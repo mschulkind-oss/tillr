@@ -2,7 +2,7 @@
 title: "The Idea Pipeline: From Owner Sentence to Landed Commit"
 status: accepted
 stage: DECIDED
-updated: 2026-12-03
+updated: 2026-12-22
 tags:
   - tillr
   - pipeline
@@ -10,7 +10,7 @@ tags:
   - design
   - queue
 summary: "Partly built design for turning an owner sentence into ranked work, routing open design questions, ordering prerequisite work, and drawing item lineage in the observatory: intake, question holds, express lanes, item kinds, and the derived_from writer are built; the lineage schema hardening, removal of the overturned finish-only edge, and lineage views remain."
-next: "Implement the two remaining tasks in tillr-idea-pipeline-plan.md: harden the typed blocked_by/derived_from store and retire the overturned after edge, then add lineage views and graduate this design."
+next: "Implement the two remaining build tasks in tillr-idea-pipeline-plan.md (retire the overturned after edge and add lineage views), then promote both documents to stage: BUILT on item-design-tillr-idea-pipeline's completion pass."
 ---
 
 # The Idea Pipeline: From Owner Sentence to Landed Commit
@@ -41,7 +41,7 @@ next: "Implement the two remaining tasks in tillr-idea-pipeline-plan.md: harden 
 
 ## 1. Item Kinds, States, and Edges
 
-> **Tree state:** `items.kind`, an `item_edges.kind` column, and the first-import `derived_from` writer are **built**. The edge table still uses the historical `blocked_by` column name for every target and does not yet install the partial unique index named below; existing `after` support also remains to be retired after owner ruling [`OQ-IP5`](#OQ-IP5). Treat `blocked_by` as the only scheduling edge kind and `derived_from` as lineage.
+> **Tree state:** `items.kind` (`2ace506c`), typed `item_edges(item_id, blocked_by, kind)` with `PRIMARY KEY (item_id, blocked_by, kind)` (`tools/tillr-item/schema/schema.go`), `migrateItemEdgesTypedPK` (`SchemaVersion = 9` in `tools/tillr/store/schema.go`, installing `idx_item_derived_parent ON item_edges(item_id) WHERE kind = 'derived_from'`), the first-import `derived_from` writer (`AddDerivedFromEdge` / `writeDerivedFromIfTargetExists` in `tools/tillr-item/item/place.go`), and scheduling-reader exclusion of `derived_from` (`d22591be`, `795f2911`) are **built**. The edge table keeps the physical `blocked_by` column name for every target; `tools/tillr-item/schema/schema.go` does not yet declare `idx_item_derived_parent` in its base DDL, and legacy `after` support (`EdgeKindAfter`) still remains to be retired after owner ruling [`OQ-IP5`](#OQ-IP5). Treat `blocked_by` as the only scheduling edge kind and `derived_from` as lineage.
 
 Each package registers its own DDL via `RegisterDDL`. `items.kind` is a store-backed column, ideas are stamped `idea` by `tillr-item idea`, and `from` is written once as `derived_from` by the sync import path. The lineage surface remains unbuilt (Section 8).
 
@@ -99,7 +99,8 @@ The tree belongs on the Item page and the Dependency Graph page of [the observat
 
 | Wire / CLI surface | Added fields | Partial-data and truthfulness contract ([observatory-design.md](../reference/observatory-design.md#truthfulness-and-provenance-contract)) |
 | :--- | :--- | :--- |
-| `/api/v1/snapshot` (`items[]`), `/api/v1/items/{id}`, `tillr view status --tree`, `tillr item show` | `kind` (`"idea" \| "design" \| "build"`), `derived_from` (`string \| null`), `derived_children` (`string[]`), `resolves_via` (`string[]`), `question_summary` (`{open, epistemic_state} \| null`) | **Standalone rows:** `derived_from: null, derived_children: []` render with no empty tree chrome. **Missing parent id:** renders an explicit `unknown parent: <id>` (`absent` badge) root stub, never dropped. **Live split (`working`, `derived_children: []`):** renders `deriving items (run live)`. **Missing or unreadable `design_doc`:** `question_summary.epistemic_state = "unreadable"` (defect badge), never `0 questions`. CLI and HTTP counts match ([OQ-OBD3](../reference/observatory-design.md#why-its-this-way)). |
+| `/api/v1/snapshot` (`items[]`), `/api/v1/items/{id}`, `tillr view status --tree` | `kind` (`"idea" \| "design" \| "build"`), `derived_from` (`string \| null`), `derived_children` (`string[]`), `resolves_via` (`string[]`, empty `[]` when `items.resolves_via` is empty and `[resolves_via]` when non-empty), `question_summary` (`{open, epistemic_state} \| null`) | **Standalone rows:** `derived_from: null, derived_children: []` render with no empty tree chrome. **Missing parent id:** renders an explicit `unknown parent: <id>` (`absent` badge) root stub, never dropped. **Live split (`working`, `derived_children: []`):** renders `deriving items (run live)`. **Missing or unreadable `design_doc`:** `question_summary.epistemic_state = "unreadable"` (defect badge), never `0 questions`. CLI and HTTP counts match ([OQ-OBD3](../reference/observatory-design.md#why-its-this-way)). |
+| `tillr item show` (`tools/tillr-item/item/show.go`) | `kind`, `derived_from` (`string \| null`), `derived_children` (`string[]`), `question_summary` (`{open, epistemic_state} \| null`); preserves existing `resolves_via` (`string`, `itemPayload.ResolvesVia` in `tools/tillr-item/item/apply.go`) so `item.record` materialization and terminal-evidence callers stay intact | Strict `Show` / `ShowWithQuestions` keeps its existing `design-doc-missing` rejection when `design_doc` is absent on disk; `ShowWithQuestionsAllowMissingDesignDoc` (`landedGraduation` / missing doc) and unreadable-source errors emit `question_summary: {open: 0, epistemic_state: "unreadable"}` (never a known `0`), readable docs emit `{open: N, epistemic_state: "known"}`, and items without `design_doc` emit `question_summary: null`. |
 
 ## 5. What is built and what is not
 
@@ -111,7 +112,7 @@ Each module owns its own tables (`RegisterDDL`); there is no single schema numbe
   (`tools/tillr-view/serveidea.go`, `TestIdeasHTTPSavesWordsAndShowsIntake` in
   `tools/tillr-view/idea_internal_test.go`). The saved row's `kind` is `idea` in the store, and
   the observatory reads that field rather than inferring it from `idea_intake`.
-- **Item kinds and the typed lineage writer: built in part.** `items.kind` is stored and saved ideas are stamped `idea`; `item_edges.kind` and `derived_from` exist, and sync writes a block's `from` once on first import. The remaining store task is to finish the migration and database invariant, then remove legacy `after` support rejected by [`OQ-IP5`](#OQ-IP5). The idea page still uses flat placement outcomes until the lineage view lands.
+- **Item kinds and the typed lineage writer: built in part.** `items.kind` is stored (`2ace506c`) and saved ideas are stamped `idea`; `item_edges(item_id, blocked_by, kind)` with `PRIMARY KEY (item_id, blocked_by, kind)`, `EdgeKindDerivedFrom`, `migrateItemEdgesTypedPK` (installing `idx_item_derived_parent` in `tools/tillr/store/schema.go`), first-import `derived_from` writing (`tools/tillr-item/item/place.go`, `sync.go`, `sync_design.go`), and scheduling-reader filtering of `derived_from` are landed (`d22591be`, `795f2911`). The remaining store task (`Task ip1`) declares `idx_item_derived_parent` in `tools/tillr-item/schema/schema.go` and removes legacy `after` support rejected by [`OQ-IP5`](#OQ-IP5). The idea page still uses flat placement outcomes until the lineage view (`Task ip2`) lands.
 - **The numbered question hold: built.** The `question-open` hold and its Vantage index
   reader are in `tools/tillr-drain/drain/plan.go`, `tools/tillr-drain/drain/schema.go` and
   `tools/tillr/vantage/vantage.go`, and `tools/tillr-view/waiting.go` surfaces the held question.
@@ -132,8 +133,8 @@ Each module owns its own tables (`RegisterDDL`); there is no single schema numbe
 - **Child items: declared in tracked Markdown.** `D-QP3` of
   [queue persistence](../reference/tillr-queue-persistence.md#why-its-this-way): a child
   item exists only in tracked Markdown (`from` names its idea).
-  [`OQ-QM1`](./tillr-queue-mirrors-designs.md#OQ-QM1) rules that build tasks move from hidden
-  comments into companion `<topic>-plan.md` files (not yet built).
+  [`OQ-QM1`](./tillr-queue-mirrors-designs.md#OQ-QM1) companion `<topic>-plan.md` sync is built,
+  and [`tillr-idea-pipeline-plan.md`](./tillr-idea-pipeline-plan.md) is this design's companion plan.
 
 ## 6. Decisions and Open Questions
 
@@ -142,7 +143,7 @@ Each module owns its own tables (`RegisterDDL`); there is no single schema numbe
 | ID | Ruling | Why |
 | :--- | :--- | :--- |
 | `D-IP1` | Keep the closed seven-state item model; add `items.kind` (`idea`, `design`, `build`, defaulting legacy rows through the repository's declared kind). *(Built in the store and intake path; the remaining work is using it consistently across lineage surfaces.)* | Preserves the single-projector guarantee while distinguishing intake, design, and code stages. |
-| `D-IP2` | **Designer's decision; the owner may overturn this.** Change `item_edges` to the logical shape `(item_id, target_id, kind)`, covering prerequisite `blocked_by` and single-parent lineage `derived_from`; enforce one lineage parent with a partial unique index, and make `tillr-drain` gate only on `blocked_by`. *(Partly built: `kind` and the first-import lineage writer exist, while the final migration and database unique index remain; see [Section 8](#8-remaining-work).)* | Separates strict tree genealogy from scheduling prerequisites in one event-logged table. [`OQ-IP5`](#OQ-IP5) rejects the formerly proposed finish-only kind. |
+| `D-IP2` | **Designer's decision; the owner may overturn this.** Change `item_edges` to the logical shape `(item_id, target_id, kind)`, covering prerequisite `blocked_by` and single-parent lineage `derived_from`; enforce one lineage parent with a partial unique index, and make `tillr-drain` gate only on `blocked_by`. *(Partly built on `HEAD` in `d22591be` and `795f2911`: `item_edges(item_id, blocked_by, kind)` with `PRIMARY KEY (item_id, blocked_by, kind)` in `tools/tillr-item/schema/schema.go`, `migrateItemEdgesTypedPK` installing `idx_item_derived_parent` in `tools/tillr/store/schema.go`, first-import `derived_from` writer in `tools/tillr-item/item/place.go`, and `derived_from` exclusion in scheduling readers exist; base-DDL index declaration and retiring legacy `after` edges remain in [Section 8](#8-remaining-work).)* | Separates strict tree genealogy from scheduling prerequisites in one event-logged table. [`OQ-IP5`](#OQ-IP5) rejects the formerly proposed finish-only kind. |
 | `D-IP3` | Intake is governed by [observatory-actions](../reference/observatory-actions.md#idea-intake-and-the-design-turn): `.txt` words files, terminal and browser saving, and an owner-selected place, with no reserved rank prefix. *(Built in `tools/tillr-item/item/idea.go` and `tools/tillr-view/serveidea.go`.)* | One intake rule, stated where the observatory's write actions are specified. |
 | `D-IP4` | Each `design` item owns one `docs/design/<slug>.md`; a draft with open questions lands on `main` and the item is held until none is open. *(Built as a planner hold: the planner holds `in-queue` items with `reason: "question-open"` from Vantage's live index in `tools/tillr-drain/drain/plan.go` without rewriting `items.state`; on 2026-11-27 [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ruled Option B - an unanswered question holds only the steps that depend on its answer, designed in [`tillr-per-step-question-holds.md`](../reference/tillr-per-step-question-holds.md), alongside `D-QM10` of [`tillr-queue-mirrors-designs.md`](./tillr-queue-mirrors-designs.md#decision-ledger).)* | Makes drafts immediately readable in Vantage while keeping unruled designs visible instead of prematurely archiving them as `landed`. |
 | `D-IP5` | Keep questions canonical in `docs/design/<slug>.md`. Owner answers arrive as Vantage review comments delivered to the document's resumed designer session ([designer sessions](../reference/tillr-designer-sessions.md); `tools/tillr-drain/drain/comment_intake.go`, `comments.go`). **Rejected:** carrying answers through a store mail row. *(Built.)* | Avoids duplicating question prose in SQLite ([OQ-OBD2](../reference/observatory-design.md#why-its-this-way)) while delivering review comments straight to the session that holds the design context. |
@@ -221,8 +222,9 @@ kind. Lineage display remains the separate second unit below.
 **Agent Details:**
 
 - **Paths:** `tools/tillr/`, `tools/tillr-item/`, `tools/tillr-store/`, `tools/tillr-drain/`,
-  `tools/tillr-view/`, the mirror of each under `yolo-packs/tillr/files/local/share/tillr/`
-  (`tillr/`, `tillr-item/`, `tillr-store/`, `tillr-drain/`, `tillr-view/`), and this document.
+  `tools/tillr-view/`, and the mirror of each under `yolo-packs/tillr/files/local/share/tillr/`
+  (`tillr/`, `tillr-item/`, `tillr-store/`, `tillr-drain/`, `tillr-view/`). Do **not** edit
+  `docs/design/` inside this `build`-seat task (`DesignDocumentRule`).
 - **Ref:** [Section 1](#1-item-kinds-states-and-edges), `D-IP1`, `D-IP2`, and the owner ruling [`OQ-IP5`](#OQ-IP5) in
   [Section 6.1](#61-settled-decisions).
 - **Where:** the item tables are in `tools/tillr-item/schema/schema.go`, registered through
@@ -265,14 +267,19 @@ a terminal reader gets the same counts from the status face.
 
 **Agent Details:**
 
-- **Waits on:** the unit above.
-- **Paths:** `tools/tillr-view/` (its Go server and `web/`, with `web/tests/`),
-  `yolo-packs/tillr/files/local/share/tillr/tillr-view/`, and this document.
+- **Waits on:** the unit above (`ip2`'s `derived_from` read schema is already present on `HEAD` in `d22591be` and `795f2911`).
+- **Paths:** `tools/tillr-item/item/show.go`, `tools/tillr-view/` (its Go server, `main.go`,
+  `status.go`, and `web/`, with `web/tests/`), and the pack mirrors under
+  `yolo-packs/tillr/files/local/share/tillr/` (`tillr-item/`, `tillr-view/`). Do **not** edit
+  `docs/design/` inside this `build`-seat task (`DesignDocumentRule`); Section 5 reconciliation and
+  `stage: BUILT` promotion run on the post-`ip2` completion pass of `item-design-tillr-idea-pipeline`.
 - **Ref:** [Section 4](#4-the-tree-view-in-the-observatory) and its wire table.
-- **Where:** the snapshot and item page are served from `tools/tillr-view/serve.go`. The item
-  page and the dependency graph are `tools/tillr-view/web/src/components/` (`DependencyGraph.tsx`).
-  The status face is `tools/tillr-view/status.go`. Run `just pack-sync` after the last source
-  edit and commit the regenerated mirror.
+- **Where:** the snapshot and item page are served from `tools/tillr-view/serve.go`, and `tillr item show`
+  is in `tools/tillr-item/item/show.go`. The item page and the dependency graph are
+  `tools/tillr-view/web/src/components/` (`ItemRunPages.tsx`, `DependencyGraph.tsx`). The status
+  face flags are registered in `statusFaceFormat` (`tools/tillr-view/main.go`) and rendered by
+  `tools/tillr-view/status.go`. Run `just pack-sync` after the last source edit and commit the
+  regenerated mirror.
 - **Verify:** Add Go tests for the wire fields, the unknown-parent root and the `--tree` counts
   against a fixture store. Add frontend tests for the tree, the hidden empty tree and the two edge
-  styles. Run the Go suite and the web test suite in `tools/tillr-view`.
+  styles. Run the targeted Go suites and the web test suite in `tools/tillr-item` and `tools/tillr-view`.
