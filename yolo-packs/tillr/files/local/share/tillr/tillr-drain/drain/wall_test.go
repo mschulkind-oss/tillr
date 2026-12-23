@@ -78,7 +78,18 @@ func newWalledFixture(t *testing.T, harness string) walledFixture {
 	if err != nil {
 		t.Fatalf("resolving the pi adapter failed: %v", err)
 	}
-	stubHarness := stub(t, "pi", "[ \"${1:-}\" != --features ] || exit 2\n"+harness)
+	// A resumable harness leaves a transcript even when a wall interrupts it.
+	// The real adapter correctly replaces a session handle whose file is absent.
+	transcript := `prev=
+for arg in "$@"; do
+    if [ "$prev" = "--session-id" ]; then
+        mkdir -p "$PI_CODING_AGENT_DIR/sessions/fixture"
+        printf '{"type":"session","version":3,"id":"%s","cwd":"%s"}\n' "$arg" "$PWD" > "$PI_CODING_AGENT_DIR/sessions/fixture/2026-11-15T06-00-00-000Z_$arg.jsonl"
+    fi
+    prev=$arg
+done
+`
+	stubHarness := stub(t, "pi", "[ \"${1:-}\" != --features ] || exit 2\n"+transcript+harness)
 	t.Setenv("PATH", filepath.Dir(stubHarness)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	argv := filepath.Join(scratch(t, "wall-argv"), "argv")
 	t.Setenv("STUB_ARGV", argv)
