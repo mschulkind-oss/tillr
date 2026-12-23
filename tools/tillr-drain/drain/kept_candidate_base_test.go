@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
@@ -31,7 +32,7 @@ func TestKeptCandidateStagesItsItemRangeOnAnotherLane(t *testing.T) {
 			d.RunRequest = &run.Request{ItemID: d.ItemID, LaneID: d.LaneID, RunID: "run-kept-candidate-n2", Backend: "fixture", Command: []string{"fixture"}, WorkingDir: WorktreeDir}
 			if route == "operator retry" {
 				d.Action, d.Reason = ActionRetry, ReasonRetry
-				d.RetryCandidate = &RetryCandidate{RunID: s.RunID, BaseSHA: base, HeadSHA: head, Available: true, WorkerSession: s}
+				d.RetryCandidate = &RetryCandidate{RunID: s.RunID, BaseSHA: base, HeadSHA: head, Available: true, WorkerSession: s, Origin: internalplanner.RetryOriginOperator}
 			} else {
 				d.Action, d.Reason = ActionDispatch, ReasonReturned
 				d.Returned = &ReturnedEnding{RunID: s.RunID, Cause: RefusalVerifyNotDone, WorkerSession: s}
@@ -94,7 +95,7 @@ func TestKeptCandidateWithItsHeadAsBaseStagesTheTrunkDivergence(t *testing.T) {
 	s := &WorkerSession{RunID: original.RunRequest.RunID, LaneID: original.LaneID, BaseSHA: head, HeadSHA: head, NodeBaseSHA: head, Workflow: w}
 	d := Decision{ItemID: original.ItemID, LaneID: "lane-2", Attempt: 2, Workflow: w, NodeIndex: 1, NodeBaseSHA: head, Action: ActionRetry, Reason: ReasonRetry}
 	d.RunRequest = &run.Request{ItemID: d.ItemID, LaneID: d.LaneID, RunID: "run-kept-self-base-n2", Backend: "fixture", Command: []string{"fixture"}, WorkingDir: WorktreeDir}
-	d.RetryCandidate = &RetryCandidate{RunID: s.RunID, BaseSHA: head, HeadSHA: head, Available: true, WorkerSession: s}
+	d.RetryCandidate = &RetryCandidate{RunID: s.RunID, BaseSHA: head, HeadSHA: head, Available: true, WorkerSession: s, Origin: internalplanner.RetryOriginAutomatic}
 	if err := appendJudgment(ctx, f.storePath, dispatchStartedKind, "run", d.RunRequest.RunID, pendingWork{Decision: d}, l.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}

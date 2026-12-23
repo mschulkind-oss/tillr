@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -314,6 +315,7 @@ func TestReadOnlyStepStagedOnLaneAheadOfItemBaseEndsClean(t *testing.T) {
 			RunID:     runID,
 			HeadSHA:   aheadHead,
 			BaseSHA:   itemBase,
+			Origin:    internalplanner.RetryOriginAutomatic,
 		},
 		RunRequest: &run.Request{
 			RunID:      runID,

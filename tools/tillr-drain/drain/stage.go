@@ -2559,3 +2559,102 @@ func (s *LaneStager) restoreSourcePin(ctx context.Context, spec StageSpec) (stri
 	}
 	return sha, nil
 }
+
+// carriedProof is the phase-1 answer for the carried heads a build attempt would stage
+// (docs/design/invalidate-stale-donor-on-trunk-update.md, D-ISD3 surface 4 and D-ISD4). It
+// records only heads that lanepool.DonorPredatesTrunkUpdate proved stale, keyed by commit.
+type carriedProof struct {
+	stale map[string]bool
+}
+
+// isStale reports whether head was proved stale. An empty head is never proved.
+func (p carriedProof) isStale(head string) bool {
+	return head != "" && p.stale[head]
+}
+
+// anyStale reports whether phase 1 proved any carried head stale.
+func (p carriedProof) anyStale() bool {
+	return len(p.stale) > 0
+}
+
+// carriedDonor is one carried head with the base it was committed on.
+type carriedDonor struct {
+	label string
+	base  string
+	head  string
+}
+
+// proveCarriedHeads is phase 1 of the build-attempt proof. It performs lookups only, and
+// returns any lookup or ancestry error before the caller changes a head, pin or lane. A
+// decision outside the build-attempt scope gate, or one with an available operator retry
+// (D-JL38), is exempt: it runs no proof and gets an empty answer.
+func (l *Loop) proveCarriedHeads(ctx context.Context, d Decision, mainSHA string) (carriedProof, error) {
+	proof := carriedProof{stale: map[string]bool{}}
+	if l.cfg.Root == "" || l.cfg.Store == "" || mainSHA == "" || DecisionOutOfScope(d) {
+		return proof, nil
+	}
+	var donors []carriedDonor
+	if d.ConflictID != "" && d.BlockConflict == nil {
+		conflict, ok, err := l.conflictForItem(ctx, d.ItemID)
+		if err != nil {
+			return proof, fmt.Errorf("prove carried heads of %s: reading answered conflict: %w", d.ItemID, err)
+		}
+		if ok {
+			if conflict.ObjectorHeadSHA != "" {
+				donors = append(donors, carriedDonor{"objector head", conflict.LastTakeInSHA, conflict.ObjectorHeadSHA})
+			}
+			if conflict.DesignBranchHeadSHA != "" {
+				donors = append(donors, carriedDonor{"design branch head", conflict.LastTakeInSHA, conflict.DesignBranchHeadSHA})
+			}
+		}
+	}
+	// An available operator retry is exempt (D-JL38); only an automatic candidate is proved.
+	if rc := d.RetryCandidate; rc != nil && rc.Available && rc.Origin == "automatic" {
+		donors = append(donors, carriedDonor{"automatic retry candidate", rc.BaseSHA, rc.HeadSHA})
+	}
+	if d.RunRequest != nil && !d.RunRequest.SessionTurn && d.Returned != nil && d.Returned.WorkerSession != nil {
+		s := d.Returned.WorkerSession
+		donors = append(donors, carriedDonor{"returned worker session", s.BaseSHA, s.HeadSHA})
+	}
+	if d.SplitDonor != nil && evaluatorNode(d) {
+		donors = append(donors, carriedDonor{"split donor", d.SplitDonor.BaseSHA, d.SplitDonor.SHA})
+	}
+	if len(donors) == 0 {
+		return proof, nil
+	}
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		for _, c := range donors {
+			if c.head == "" {
+				continue
+			}
+			stale, e := lanepool.DonorPredatesTrunkUpdate(ctx, r, l.cfg.Root, c.base, c.head, mainSHA, d.ItemID)
+			if e != nil {
+				return fmt.Errorf("prove %s %s of %s on trunk %s: %w", c.label, c.head, d.ItemID, mainSHA, e)
+			}
+			if stale {
+				proof.stale[c.head] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return carriedProof{stale: map[string]bool{}}, err
+	}
+	return proof, nil
+}
+
+// dropStaleCarriedHead is phase 2: it drops a carried head phase 1 proved stale, and only
+// that head. The kept head, its item base, the continuation and the split donor go together;
+// the objector session is not restored. Unrelated commits, sibling edits and D-JL38 operator
+// retries are left as they are.
+func dropStaleCarriedHead(spec *StageSpec, d *Decision, proof carriedProof) {
+	if !proof.anyStale() {
+		return
+	}
+	if proof.isStale(spec.KeptHeadSHA) {
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA, spec.Continue = "", "", false
+	}
+	if d.SplitDonor != nil && proof.isStale(d.SplitDonor.SHA) {
+		d.SplitDonor = nil
+	}
+}

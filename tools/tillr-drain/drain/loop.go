@@ -2918,6 +2918,15 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		request := decision.RunRequest
+		// Build-attempt proof (D-ISD1, D-ISD3, D-ISD4): an empty origin is a defect and phase 1
+		// reads only, so nothing below mutates before these lookups succeed.
+		if err := checkRetryOrigin(decision.RetryCandidate); err != nil {
+			return nil, fmt.Errorf("staging %s: %w", decision.ItemID, err)
+		}
+		proof, proofErr := l.proveCarriedHeads(ctx, decision, mainSHA)
+		if proofErr != nil {
+			return nil, fmt.Errorf("staging %s: %w", decision.ItemID, proofErr)
+		}
 		if retired, err := l.retirePreviouslyRefusedSuccessor(ctx, decision); err != nil {
 			return nil, err
 		} else if retired {
@@ -3185,6 +3194,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
+		// Phase 2: drop only the carried heads phase 1 proved stale. This runs after the
+		// candidate and returned-session carry-over is set and before the split donor is read.
+		dropStaleCarriedHead(&spec, &decision, proof)
 		if decision.SplitDonor != nil && evaluatorNode(decision) {
 			spec.KeptHeadSHA = decision.SplitDonor.SHA
 			spec.KeptItemBaseSHA = decision.SplitDonor.BaseSHA
