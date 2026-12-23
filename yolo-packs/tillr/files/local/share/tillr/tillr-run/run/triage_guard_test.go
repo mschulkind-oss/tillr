@@ -620,3 +620,58 @@ printf 'RESULT: done\n'
 		t.Fatalf("alert triage row = (%q, %q, %q), want (escalated, escalated, confirmed writable state.db from triage seat)", triageState, triageOutcome, finding)
 	}
 }
+
+func TestTriageGuardAllowsLauncherRMAndTraceSlow(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	binSrc := filepath.Join(root, "fake-bin")
+	if err := os.MkdirAll(binSrc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleLinkTarget := filepath.Join(root, "home", ".local", "bin", "tillr-watch")
+	if err := os.MkdirAll(filepath.Dir(staleLinkTarget), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staleLinkTarget, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a .yolo/bin/launch wrapper that calls `rm` on $HOME/.local/bin/<bin>
+	// before executing the underlying tool.
+	watchLauncher := "#!/bin/sh\nrm -f " + shSingleQuote(staleLinkTarget) + "\nprintf 'watch:%s\\n' \"$*\"\n"
+	if err := os.WriteFile(filepath.Join(binSrc, "tillr-watch"), []byte(watchLauncher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binSrc, "tillr"), []byte("#!/bin/sh\nprintf 'tillr:%s\\n' \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	durable := filepath.Join(root, "durable")
+	repoDir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(durable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	baseEnv := []string{
+		"HOME=" + filepath.Join(root, "home"),
+		"PATH=" + binSrc + ":" + os.Getenv("PATH"),
+	}
+	env, err := InstallTriageGuard(durable, baseEnv)
+	if err != nil {
+		t.Fatalf("prepareTriageEnvironment: %v", err)
+	}
+
+	code, out, stderr := runShWithEnv(t, repoDir, env, "tillr-watch record-triage --alert alrt-1")
+	if code != 0 || !strings.Contains(out, "watch:record-triage --alert alrt-1") {
+		t.Fatalf("tillr-watch record-triage failed: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+	if _, err := os.Stat(staleLinkTarget); !os.IsNotExist(err) {
+		t.Fatalf("expected launcher rm to remove %s, stat err=%v", staleLinkTarget, err)
+	}
+
+	code, out, stderr = runShWithEnv(t, repoDir, env, "tillr trace slow")
+	if code != 0 || !strings.Contains(out, "tillr:trace slow") {
+		t.Fatalf("tillr trace slow failed: code=%d out=%q stderr=%q", code, out, stderr)
+	}
+}

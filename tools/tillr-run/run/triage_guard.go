@@ -270,6 +270,20 @@ run_real() {
     if [ -z "$REAL_BIN" ]; then
         refuse "$BIN_NAME binary not found in PATH"
     fi
+    # Strip triage-bin from PATH before execing trusted tillr binaries/launchers so
+    # pack launchers (e.g. .yolo/bin/launch) can refresh symlinks without hitting the
+    # agent's rm/ln/mv triage-bin shims.
+    _self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    _new_path=
+    _old_ifs=$IFS
+    IFS=:
+    for _p in $PATH; do
+        [ "$_p" = "$_self_dir" ] && continue
+        _new_path=${_new_path:+$_new_path:}$_p
+    done
+    IFS=$_old_ifs
+    PATH=$_new_path
+    export PATH
     exec "$REAL_BIN" "$@"
 }
 
@@ -459,7 +473,7 @@ case "$GROUP" in
         ;;
     trace)
         case "$VERB" in
-            tick|audit|run|cost|discrepancies|-h|--help|--version) run_real "$@" ;;
+            tick|audit|run|cost|discrepancies|slow|-h|--help|--version) run_real "$@" ;;
             *) refuse "tillr trace $VERB is forbidden on the triage seat" ;;
         esac
         ;;
