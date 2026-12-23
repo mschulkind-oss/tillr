@@ -3,7 +3,7 @@ title: "Observatory Control Room - Companion Build Plan"
 status: accepted
 stage: DECIDED
 created: 2026-12-05
-updated: 2026-12-08
+updated: 2026-12-22
 tags: [design, tillr, observatory, view, drain, ux, plan]
 depends-on:
   - observatory-control-room.md
@@ -11,17 +11,17 @@ depends-on:
   - ../reference/whale-operating-model-and-alert-escalation.md
   - ./tillr-hosted-ci-watch.md
 planning-actions: none
-summary: "Companion build plan for observatory-control-room.md declaring eight concrete build tasks (ocr1 through ocr8) covering the four upstream tillr contracts and the in-place Human Control Room UI cutover with zero open questions."
+summary: "Companion build plan for observatory-control-room.md declaring eight build tasks (ocr1 through ocr8) covering the four upstream tillr contracts and the in-place Human Control Room UI cutover plus a final design-seat graduation task (ocr9) with zero open questions."
 vantage:
   status-chip: true
 ---
 
 # Observatory Control Room - Companion Build Plan
 
-**Design:** [`observatory-control-room.md`](./observatory-control-room.md) | **Design stamped at:** `49ef6ae9a892745784cf03cd9ceeb060bd6fa46d`
+**Design:** [`observatory-control-room.md`](./observatory-control-room.md)
 **Tree surveyed at:** `9eecaeca` (2026-12-05)
 
-All three open questions in [`observatory-control-room.md`](./observatory-control-room.md#decision-ledger) ([`OQ-OCR1`](./observatory-control-room.md#decision-ledger) through [`OQ-OCR3`](./observatory-control-room.md#decision-ledger)) were ruled by the owner as Option A on 2026-12-04. Tasks `ocr1` through `ocr8` wait on zero open questions (`Waits on questions: none`).
+All three open questions in [`observatory-control-room.md`](./observatory-control-room.md#decision-ledger) ([`OQ-OCR1`](./observatory-control-room.md#decision-ledger) through [`OQ-OCR3`](./observatory-control-room.md#decision-ledger)) were ruled by the owner as Option A on 2026-12-04. Tasks `ocr1` through `ocr9` wait on zero open questions (`Waits on questions: none`).
 
 ## Ground truth on HEAD
 
@@ -87,7 +87,7 @@ Implement [`D-OCR3`](./observatory-control-room.md#decision-ledger) ([§5.4](./o
 
 ### Task ocr4: Build shared Control Room Go projection and `GET /api/v1/control-room` endpoint in `tillr-view`
 
-Implement [`D-OCR5`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts--are-alerts-being-fixed-or-ignored), [§5.3](./observatory-control-room.md#53-native-efficiency-and-queue-trend-projections), [§5.5](./observatory-control-room.md#55-hosted-ci-integration)) in [`tools/tillr-view/`](../../tools/tillr-view/) (`serve.go`, `contract/provides`, and `control_room.go`). Compute multi-window throughput, queue-depth trends, scaling/efficiency metrics, three-part OQ runway, plain-English alert handling, latest slot-capacity breakdown, hosted CI summary, and anomalies once in Go inside `tillr-view` for `GET /api/v1/control-room` (extracting an importable Go package for `tillr-view` CLI subcommands and `tillr operator brief` is deferred to a follow-up).
+Implement [`D-OCR5`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts---are-alerts-being-fixed-or-ignored), [§5.3](./observatory-control-room.md#53-native-efficiency-and-queue-trend-projections), [§5.5](./observatory-control-room.md#55-hosted-ci-integration)) in [`tools/tillr-view/`](../../tools/tillr-view/) (`serve.go`, `contract/provides`, and `control_room.go`). Compute multi-window throughput, queue-depth trends, scaling/efficiency metrics, three-part OQ runway, plain-English alert handling, latest slot-capacity breakdown, hosted CI summary, and anomalies once in Go inside `tillr-view` for `GET /api/v1/control-room` (extracting an importable Go package for `tillr-view` CLI subcommands and `tillr operator brief` is deferred to a follow-up).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -116,7 +116,7 @@ Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR4`](
 
 ### Task ocr6: Build single-viewport Pulse (`/`) and plain-English Alerts & Handling (`/alerts`) screens
 
-Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), [`D-OCR9`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts--are-alerts-being-fixed-or-ignored), [§6](./observatory-control-room.md#6-completeness-failure-modes-concurrency-and-degenerate-states)) across [`tools/tillr-view/web/src/components/Home.tsx`](../../tools/tillr-view/web/src/components/Home.tsx), [`tools/tillr-view/web/src/components/AlertsPage.tsx`](../../tools/tillr-view/web/src/components/AlertsPage.tsx), and [`tools/tillr-view/web/src/styles.css`](../../tools/tillr-view/web/src/styles.css).
+Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR7`](./observatory-control-room.md#decision-ledger), [`D-OCR8`](./observatory-control-room.md#decision-ledger), [`D-OCR9`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.1](./observatory-control-room.md#31-pulse---is-the-system-healthy-and-what-needs-me), [Section 3.1a](./observatory-control-room.md#31a-alerts--handling-alerts---are-alerts-being-fixed-or-ignored), [§6](./observatory-control-room.md#6-completeness-failure-modes-concurrency-and-degenerate-states)) across [`tools/tillr-view/web/src/components/Home.tsx`](../../tools/tillr-view/web/src/components/Home.tsx), [`tools/tillr-view/web/src/components/AlertsPage.tsx`](../../tools/tillr-view/web/src/components/AlertsPage.tsx), and [`tools/tillr-view/web/src/styles.css`](../../tools/tillr-view/web/src/styles.css).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -130,7 +130,7 @@ Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR2`](
 
 ### Task ocr7: Build plain-English Queue & Priorities (`/queue`) and Trunk & Releases (`/trunk`) screens
 
-Implement [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`OQ-OCR1`](./observatory-control-room.md#decision-ledger), [`OQ-OCR2`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.2](./observatory-control-room.md#32-queue--priorities-queue--are-we-building-the-right-things-in-the-right-order), [§3.3](./observatory-control-room.md#33-trunk--releases-trunk--is-main-safe-and-whats-shipping)) across [`tools/tillr-view/web/src/components/ItemsPasses.tsx`](../../tools/tillr-view/web/src/components/ItemsPasses.tsx) and [`tools/tillr-view/web/src/components/TrunkView.tsx`](../../tools/tillr-view/web/src/components/TrunkView.tsx).
+Implement [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), [`OQ-OCR1`](./observatory-control-room.md#decision-ledger), [`OQ-OCR2`](./observatory-control-room.md#decision-ledger), and [`OQ-OCR3`](./observatory-control-room.md#decision-ledger) ([§3.2](./observatory-control-room.md#32-queue--priorities-queue---are-we-building-the-right-things-in-the-right-order), [§3.3](./observatory-control-room.md#33-trunk--releases-trunk---is-main-safe-and-whats-shipping)) across [`tools/tillr-view/web/src/components/ItemsPasses.tsx`](../../tools/tillr-view/web/src/components/ItemsPasses.tsx) and [`tools/tillr-view/web/src/components/TrunkView.tsx`](../../tools/tillr-view/web/src/components/TrunkView.tsx).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
@@ -144,14 +144,27 @@ Implement [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](
 
 ### Task ocr8: Rebuild Item Story (`/item/<id>`), verify Tier 2 forensic drill-downs, and run full web and Go verification
 
-Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR4`](./observatory-control-room.md#decision-ledger), and [`D-OCR6`](./observatory-control-room.md#decision-ledger) ([§3.4](./observatory-control-room.md#34-item-story-itemid--whats-the-full-story-on-this-piece-of-work), [§4](./observatory-control-room.md#4-tier-2-on-demand-implementation-drill-down), [§6](./observatory-control-room.md#6-completeness-failure-modes-concurrency-and-degenerate-states)) across [`tools/tillr-view/web/src/components/ItemRunPages.tsx`](../../tools/tillr-view/web/src/components/ItemRunPages.tsx) and [`tools/tillr-view/web/src/components/ItemDetailPane.tsx`](../../tools/tillr-view/web/src/components/ItemDetailPane.tsx), verify all Tier 1 → Tier 2 forensic transitions, and run the full frontend production build and Go test suite.
+Implement [`D-OCR1`](./observatory-control-room.md#decision-ledger), [`D-OCR2`](./observatory-control-room.md#decision-ledger), [`D-OCR3`](./observatory-control-room.md#decision-ledger), [`D-OCR4`](./observatory-control-room.md#decision-ledger), [`D-OCR6`](./observatory-control-room.md#decision-ledger), and [`D-OCR10`](./observatory-control-room.md#decision-ledger) ([§3.4](./observatory-control-room.md#34-item-story-itemid---whats-the-full-story-on-this-piece-of-work), [§4](./observatory-control-room.md#4-tier-2-on-demand-implementation-drill-down), [§6](./observatory-control-room.md#6-completeness-failure-modes-concurrency-and-degenerate-states)) across [`tools/tillr-view/web/src/components/ItemRunPages.tsx`](../../tools/tillr-view/web/src/components/ItemRunPages.tsx) and [`tools/tillr-view/web/src/components/ItemDetailPane.tsx`](../../tools/tillr-view/web/src/components/ItemDetailPane.tsx), verify all Tier 1 → Tier 2 forensic transitions, and run the frontend production build, Vitest suite, and targeted `tools/tillr-view` Go checks (with the full `tools/tillr-view` Go suite running in the landing gate). Advancing the design and plan documents to `stage: BUILT` is owned by [`ocr9`](#task-ocr9-graduate-observatory-control-room-design-and-companion-plan-to-stage-built) on the `design` seat after `ocr8` lands, so this `build`-seat task makes no edits under `docs/design/` (`D-DP2`).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** ocr6, ocr7
 - **Waits on questions:** none
-- **Verify:** `npm --prefix tools/tillr-view/web run build && npm --prefix tools/tillr-view/web run test && go -C tools/tillr-view test ./... && tools/gate/repo-gate pack-sync`
+- **Verify:** `npm --prefix tools/tillr-view/web run build && npm --prefix tools/tillr-view/web run test && go -C tools/tillr-view test -timeout 60s . -run 'TestControlRoom|TestContract|TestArchitecture|TestAfterEdgeSnapshotAndItemDetailProjection' && go -C tools/tillr-view test -timeout 60s ./internal/anomalies -run '^TestDetect' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
   - **c1:** Item Story (`/item/<id>`) renders a plain-English header (title, milestone/operational band, category badge, plain-language state, muted copyable item ID), a one-sentence *Why It's Here* summary naming prerequisite items by title (including prerequisites closed without landing), a Scope & Criteria section with design document metadata + **Open in Vantage ↗** button and criteria checklist explicitly marking worker self-reports as *claimed, not yet verified*, and a compact Attempt History timeline clicking directly into Tier 2 Run Forensics (`/run/<id>`).
-  - **c2:** Clicking any anomaly on Pulse, any active worker/slot, the Speed & Efficiency card, or any attempt on Item Story opens the matching Tier 2 forensic screen (`/run/<id>`, `/lane/<id>`, `/performance`, `/check/<id>`, or `/internals/*`) with full seven-state epistemic provenance intact, and Pause freezes both WebSocket invalidations and polling across all screens.
-  - **c3:** `npm --prefix tools/tillr-view/web run build`, `npm --prefix tools/tillr-view/web run test`, `go -C tools/tillr-view test ./...`, `just format`, and `just pack-sync` all pass; `docs/design/observatory-control-room.md` and this companion plan are updated to `stage: BUILT` (updating `updated`, `stage-since`, `next`, and the `**Status:**` line in `docs/design/observatory-control-room.md` so no pre-build status or next-step prose remains).
+  - **c2:** All Tier 1 → Tier 2 forensic drill-downs work with full seven-state epistemic provenance intact: run-scoped Pulse anomalies (`long_running_fixer` with a `run_id`) open Tier 2 Run Forensics (`/run/<id>`) directly while item-scoped Pulse anomalies (`wheel_spinning`, `retry_loop`, `priority_inversion`, `unmapped_hold`, or a fixer without a `run_id`) open Item Story (`/item/<id>`, with `/queue` fallback when `deep_link` is empty); the Pulse Speed & Efficiency card (already linked to `/performance` via `<a href="/performance">` in `Home.tsx`) opens `/performance` (and checks link to `/check/<id>`); any attempt on Item Story opens `/run/<id>`; lane and run rows on **Internals ▾ → Runs** (`/runs`) open `/lane/<id>` and `/run/<id>`; all `/internals/*` routes remain reachable from **Internals ▾**; and Pause freezes both WebSocket invalidations and polling across all screens.
+  - **c3:** `npm --prefix tools/tillr-view/web run build`, `npm --prefix tools/tillr-view/web run test`, targeted Go checks (`go -C tools/tillr-view test -timeout 60s . -run 'TestControlRoom|TestContract|TestArchitecture|TestAfterEdgeSnapshotAndItemDetailProjection'` and `go -C tools/tillr-view test -timeout 60s ./internal/anomalies -run '^TestDetect'`, with the full `tools/tillr-view` Go suite reserved to the landing gate because the lane `go` shim refuses unscoped `go test ./...`), `just format`, and `just pack-sync` all pass; leave `docs/design/observatory-control-room.md` and this companion plan untouched in `ocr8` (their `stage: BUILT` graduation runs on the `design` seat in `ocr9` after `ocr8` lands, per `D-DP2`).
+
+### Task ocr9: Graduate Observatory Control Room design and companion plan to stage: BUILT
+
+After `ocr8` lands on trunk, verify that the rebuilt Item Story (`/item/<id>`) and Tier 2 drill-downs are present on `HEAD`, then advance [`docs/design/observatory-control-room.md`](./observatory-control-room.md) and [`docs/design/observatory-control-room-plan.md`](./observatory-control-room-plan.md) to `stage: BUILT`. This task runs on the `design` seat because `CarriesDesignDocumentRule` (`tools/tillr-drain/internal/stager/stage.go`, enforcing `D-DP2`) forbids `build`, `edit`, `docs`, `test-write`, and `tricky` seats from editing design documents under `docs/design/`.
+
+- **Seat:** design
+- **Workflow:** scouted-design@v1
+- **After:** ocr8
+- **Waits on questions:** none
+- **Verify:** `tools/gate/repo-gate scratch && sh tools/gate/provenance.sh HEAD~1 HEAD && tools/gate/repo-gate citations HEAD~1 HEAD && tools/gate/repo-gate documents HEAD~1 HEAD`
+- **Criteria:**
+  - **c1:** Confirm `ocr8`'s Item Story rebuild and Tier 2 drill-downs are present on `HEAD`, then update `docs/design/observatory-control-room.md` (`stage: BUILT`, `stage-since`, `updated`, `next`, and the `**Status:**` line) and `docs/design/observatory-control-room-plan.md` (`stage: BUILT`, `updated`) so no pre-build status or next-step prose remains and no branch-only SHAs or scratch paths are cited.
+  - **c2:** `tools/gate/repo-gate scratch`, `sh tools/gate/provenance.sh`, `tools/gate/repo-gate citations`, and `tools/gate/repo-gate documents` all exit `0`.
