@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/upkeep"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -50,7 +51,7 @@ func (l *Loop) refreshSession(ctx context.Context, next time.Time) error {
 		}
 		l.walKeeper, l.lastCheckpoint = keeper, at
 		l.restartPending, l.notRestarted, l.retryWait = false, 0, 0
-		telemetryOwner, telemetryErr := upkeep.OpenTelemetry(ctx, l.cfg.Store, l.reportf)
+		telemetryOwner, telemetryErr := upkeep.OpenTelemetryWithRetention(ctx, l.cfg.Store, telemetryRetention(l.cfg.Root), l.reportf)
 		if telemetryErr != nil {
 			l.reportf("loop: telemetry database upkeep is unavailable: %v\n", telemetryErr)
 		} else {
@@ -438,4 +439,18 @@ func (l *Loop) stampPassIndex(timing *PassTiming) {
 		}
 	}
 	_, timing.IndexRefreshing = l.actors.IndexRefreshSince()
+}
+
+// telemetryRetention maps the [storage] settings onto telemetry upkeep windows.
+// An unreadable .tillr.toml falls back to the documented defaults.
+func telemetryRetention(root string) upkeep.Retention {
+	ret := upkeep.DefaultRetention()
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return ret
+	}
+	ret.Raw = time.Duration(cfg.Storage.RawRetentionHours) * time.Hour
+	ret.Rollup5m = time.Duration(cfg.Storage.Rollup5mDays) * 24 * time.Hour
+	ret.Rollup1h = time.Duration(cfg.Storage.Rollup1hDays) * 24 * time.Hour
+	return ret
 }

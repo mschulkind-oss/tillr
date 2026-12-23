@@ -142,7 +142,7 @@ func (l *Loop) recordBusyWrite(operation string, waited time.Duration, at time.T
 }
 
 func (l *Loop) writeTx(ctx context.Context, s *store.Store, fn func(*store.Tx) error) error {
-	return storelog.WriteTxWithBusyFacts(ctx, s, l.takeBusyWrites, l.restoreBusyWrites, l.currentSessionID, l.cfg.Now, fn)
+	return storelog.WriteTxWithBusyFacts(ctx, s, l.takeBusyWrites, l.restoreBusyWrites, l.currentSessionID, l.cfg.Now, l.reportf, fn)
 }
 
 // appendBusyTelemetry records facts flushed after a committed state.db write.

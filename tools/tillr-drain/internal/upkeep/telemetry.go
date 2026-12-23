@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/telemetry"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 )
 
 const (
@@ -18,12 +19,30 @@ const (
 	MaxRawRows      = 50_000
 	SafetyCheck     = 15 * time.Minute
 	CheckpointEvery = time.Minute
+	rollup5mDefault = 14 * 24 * time.Hour
+	rollup1hDefault = 90 * 24 * time.Hour
 )
+
+// Retention carries the [storage] tier windows that drive automatic upkeep.
+// The zero value is not valid; use DefaultRetention or fill every field.
+type Retention struct {
+	Raw      time.Duration
+	Rollup5m time.Duration
+	Rollup1h time.Duration
+	MaxRows  int
+}
+
+// DefaultRetention returns the documented defaults (24h raw, 14d 5m rollups,
+// 90d 1h rollups, 50 000 raw rows).
+func DefaultRetention() Retention {
+	return Retention{Raw: RawRetention, Rollup5m: rollup5mDefault, Rollup1h: rollup1hDefault, MaxRows: MaxRawRows}
+}
 
 // Telemetry keeps telemetry.db checkpointed independently from state.db and runs
 // rollups when raw data exceeds its retention age or row-count limit.
 type Telemetry struct {
 	path           string
+	retention      Retention
 	owner          *store.CheckpointOwner
 	now            func() time.Time
 	reportf        func(string, ...any)
@@ -36,8 +55,26 @@ type Telemetry struct {
 
 // OpenTelemetry creates telemetry.db and takes its independent checkpoint ownership.
 func OpenTelemetry(ctx context.Context, statePath string, reportf func(string, ...any)) (*Telemetry, error) {
+	return OpenTelemetryWithRetention(ctx, statePath, DefaultRetention(), reportf)
+}
+
+// OpenTelemetryWithRetention is OpenTelemetry with [storage] retention windows.
+func OpenTelemetryWithRetention(ctx context.Context, statePath string, retention Retention, reportf func(string, ...any)) (*Telemetry, error) {
 	if statePath == "" {
 		return nil, fmt.Errorf("upkeep: state database path is required")
+	}
+	defaults := DefaultRetention()
+	if retention.Raw <= 0 {
+		retention.Raw = defaults.Raw
+	}
+	if retention.Rollup5m <= 0 {
+		retention.Rollup5m = defaults.Rollup5m
+	}
+	if retention.Rollup1h <= 0 {
+		retention.Rollup1h = defaults.Rollup1h
+	}
+	if retention.MaxRows <= 0 {
+		retention.MaxRows = defaults.MaxRows
 	}
 	path := TelemetryPath(statePath)
 	db, err := telemetry.Open(ctx, path)
@@ -51,7 +88,7 @@ func OpenTelemetry(ctx context.Context, statePath string, reportf func(string, .
 	if err != nil {
 		return nil, fmt.Errorf("upkeep: own telemetry checkpoints: %w", err)
 	}
-	manager := &Telemetry{path: path, owner: owner, now: time.Now, reportf: reportf}
+	manager := &Telemetry{path: path, retention: retention, owner: owner, now: time.Now, reportf: reportf}
 	telemetry.SetAfterAppendHook(func(ctx context.Context, db *sql.DB) {
 		_ = manager.CheckDB(ctx, db)
 	})
@@ -119,13 +156,13 @@ func (t *Telemetry) CheckDB(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(ts_ms) FROM telemetry_samples`).Scan(&count, &oldest); err != nil {
 		return t.drop(err)
 	}
-	ageDue := oldest.Valid && now.Sub(time.UnixMilli(oldest.Int64)) > RawRetention
-	triggered := count > MaxRawRows || ageDue
+	ageDue := oldest.Valid && now.Sub(time.UnixMilli(oldest.Int64)) > t.retention.Raw
+	triggered := count > int64(t.retention.MaxRows) || ageDue
 	if !triggered && !t.lastCompact.IsZero() && now.Sub(t.lastCompact) < SafetyCheck {
 		return nil
 	}
-	retention := telemetry.RetentionWindows{Raw: RawRetention, Rollup5m: 14 * 24 * time.Hour, Rollup1h: 90 * 24 * time.Hour}
-	if _, err := telemetry.Compact(ctx, db, now, retention); err != nil {
+	windows := telemetry.RetentionWindows{Raw: t.retention.Raw, Rollup5m: t.retention.Rollup5m, Rollup1h: t.retention.Rollup1h}
+	if _, err := telemetry.Compact(ctx, db, now, windows); err != nil {
 		return t.drop(err)
 	}
 	t.lastCompact = now
@@ -139,12 +176,10 @@ func (t *Telemetry) drop(err error) error {
 	return nil
 }
 
-// TelemetryPath returns telemetry.db adjacent to state.db.
+// TelemetryPath returns telemetry.db adjacent to state.db. It delegates to the
+// shared telemetrydb resolver so every caller derives the same path.
 func TelemetryPath(statePath string) string {
-	if statePath == "" {
-		return ""
-	}
-	return filepath.Join(filepath.Dir(statePath), "telemetry.db")
+	return telemetrydb.SiblingPath(statePath)
 }
 
 // Exists reports whether telemetry.db is present without opening or creating it.

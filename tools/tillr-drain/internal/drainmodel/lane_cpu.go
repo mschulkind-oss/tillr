@@ -2,18 +2,11 @@ package drainmodel
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"sort"
 	"sync"
-	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
-	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
 // LaneCPUKind records one measured CPU-time slice for a lane (or trunk) broken down by
@@ -105,83 +98,6 @@ type LaneCPUFact struct {
 	FinishedAtMS int64  `json:"finished_at_ms,omitempty"`
 }
 
-// RecordLaneCPU writes a measured CPU slice to the run's lane.cpu.jsonl trace artifact
-// (when root and RunID are non-empty) and appends a drain.lane-cpu event to the store
-// (when storePath is non-empty). Measurement errors are logged to stderr and never fail
-// the caller's step.
-func RecordLaneCPU(ctx context.Context, root, storePath string, fact LaneCPUFact) {
-	if fact.Category == "" {
-		fact.Category = StepCategory(fact.Step)
-	}
-	if !ValidCPUCategory(fact.Category) || fact.CPUSource == "" {
-		return
-	}
-	if fact.CPUTimeMS < 0 {
-		fact.CPUTimeMS = 0
-	}
-	if fact.WallMS == 0 && fact.FinishedAtMS > fact.StartedAtMS && fact.StartedAtMS > 0 {
-		fact.WallMS = fact.FinishedAtMS - fact.StartedAtMS
-	}
-	if root != "" && fact.RunID != "" {
-		if err := AppendRunLine(root, fact.RunID, LaneCPUFile, fact); err != nil {
-			fmt.Fprintf(os.Stderr, "drain: could not record lane cpu trace for %s: %v\n", fact.RunID, err)
-		}
-	}
-	if storePath == "" {
-		return
-	}
-	if fact.LaneID == "" && fact.RunID == "" {
-		fact.LaneID = "trunk"
-	}
-	objectType := "lane"
-	objectID := fact.LaneID
-	if objectID == "" {
-		objectType = "run"
-		objectID = fact.RunID
-	}
-	body, err := json.Marshal(fact)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "drain: could not encode lane cpu event: %v\n", err)
-		return
-	}
-	at := time.Now().UTC()
-	if fact.FinishedAtMS > 0 {
-		at = time.UnixMilli(fact.FinishedAtMS).UTC()
-	}
-	db, err := telemetry.Open(ctx, filepath.Join(filepath.Dir(storePath), "telemetry.db"))
-	if err == nil {
-		tx, txErr := db.BeginTx(ctx, nil)
-		if txErr != nil {
-			err = txErr
-		} else {
-			res, insertErr := tx.ExecContext(ctx, `INSERT INTO telemetry_samples
-  (kind, subject_key, ts_ms, value, is_error, payload, ts, object_type, object_id)
-  VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`, LaneCPUKind, fact.Category, at.UnixMilli(), fact.CPUTimeMS, string(body), at.UnixMilli(), objectType, objectID)
-			if insertErr == nil {
-				var id int64
-				id, insertErr = res.LastInsertId()
-				if insertErr == nil {
-					_, insertErr = tx.ExecContext(ctx, `UPDATE telemetry_samples SET seq=? WHERE id=?`, id, id)
-				}
-			}
-			if insertErr != nil {
-				_ = tx.Rollback()
-				err = insertErr
-			} else if commitErr := tx.Commit(); commitErr != nil {
-				err = commitErr
-			} else {
-				telemetry.NotifyAppend(ctx, db)
-			}
-		}
-		if closeErr := db.Close(); err == nil {
-			err = closeErr
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "drain: could not append lane cpu event (%s): %v\n", fact.Step, err)
-	}
-}
-
 // LaneCPUSummary aggregates CPU milliseconds by activity category for one lane.
 type LaneCPUSummary struct {
 	LaneID       string `json:"lane_id"`
@@ -191,94 +107,6 @@ type LaneCPUSummary struct {
 	PostGateMS   int64  `json:"post_gate_ms"`
 	StagingGitMS int64  `json:"staging_git_ms"`
 	TotalMS      int64  `json:"total_ms"`
-}
-
-// ReadLaneCPUSummary reads drain.lane-cpu events at or after since and returns per-lane
-// totals sorted by lane_id.
-func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, error) {
-	byLane := map[string]*LaneCPUSummary{}
-	samplesSince := time.UnixMilli(0)
-	if !since.IsZero() {
-		samplesSince = since.UTC()
-	}
-	samples, err := telemetry.ReadTelemetryWindow(context.Background(), filepath.Join(filepath.Dir(r.StorePath()), "telemetry.db"), samplesSince, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), LaneCPUKind)
-	if err != nil {
-		return nil, err
-	}
-	if len(samples) > 0 {
-		for _, sample := range samples {
-			accumulateLaneCPU(byLane, []byte(sample.Payload))
-		}
-		return sortedLaneCPUSummaries(byLane), nil
-	}
-
-	var (
-		rows interface {
-			Next() bool
-			Scan(...any) error
-			Err() error
-			Close() error
-		}
-	)
-	if since.IsZero() {
-		rows, err = r.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, LaneCPUKind)
-	} else {
-		rows, err = r.Query(`SELECT payload FROM events WHERE kind = ? AND ts >= ? ORDER BY seq`, LaneCPUKind, since.UTC().UnixMilli())
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		accumulateLaneCPU(byLane, []byte(raw))
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return sortedLaneCPUSummaries(byLane), nil
-}
-
-func accumulateLaneCPU(byLane map[string]*LaneCPUSummary, raw []byte) {
-	var fact LaneCPUFact
-	if json.Unmarshal(raw, &fact) != nil {
-		return
-	}
-	lane := fact.LaneID
-	if lane == "" {
-		lane = "unknown"
-	}
-	s, ok := byLane[lane]
-	if !ok {
-		s = &LaneCPUSummary{LaneID: lane}
-		byLane[lane] = s
-	}
-	switch fact.Category {
-	case CPUCategoryAgent:
-		s.AgentMS += fact.CPUTimeMS
-	case CPUCategoryBuild:
-		s.BuildMS += fact.CPUTimeMS
-	case CPUCategoryPreGate:
-		s.PreGateMS += fact.CPUTimeMS
-	case CPUCategoryPostGate:
-		s.PostGateMS += fact.CPUTimeMS
-	case CPUCategoryStagingGit:
-		s.StagingGitMS += fact.CPUTimeMS
-	}
-	s.TotalMS += fact.CPUTimeMS
-}
-
-func sortedLaneCPUSummaries(byLane map[string]*LaneCPUSummary) []LaneCPUSummary {
-	out := make([]LaneCPUSummary, 0, len(byLane))
-	for _, s := range byLane {
-		out = append(out, *s)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].LaneID < out[j].LaneID })
-	return out
 }
 
 type laneCPUAccKey struct{}

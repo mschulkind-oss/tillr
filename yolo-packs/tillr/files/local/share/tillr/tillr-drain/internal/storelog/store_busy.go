@@ -62,8 +62,8 @@ func AppendBusyTelemetry(ctx context.Context, storePath string, sessionID string
 
 // WriteTxWithBusyFacts runs fn inside a store write transaction. Pending busy facts
 // are recorded in telemetry.db only after that transaction commits, and restored when
-// the transaction fails. Telemetry is best-effort: a failed telemetry append drops the
-// facts rather than retrying them into the write path.
+// the transaction fails. Telemetry is best-effort: a failed telemetry append is reported
+// through report (when non-nil) and drops the facts rather than retrying them into the write path.
 func WriteTxWithBusyFacts(
 	ctx context.Context,
 	s *store.Store,
@@ -71,6 +71,7 @@ func WriteTxWithBusyFacts(
 	restorePending func([]StoreBusyFact),
 	sessionID func() string,
 	now func() time.Time,
+	report func(format string, args ...any),
 	fn func(*store.Tx) error,
 ) error {
 	var pending []StoreBusyFact
@@ -96,6 +97,9 @@ func WriteTxWithBusyFacts(
 		fallback = now().UTC()
 	}
 	// The write has committed; a caller that cancels ctx right after must not drop its facts.
-	_ = AppendBusyTelemetry(context.WithoutCancel(ctx), s.Path(), id, pending, fallback)
+	// A failed telemetry append is reported and the facts are dropped; the write stays successful.
+	if err := AppendBusyTelemetry(context.WithoutCancel(ctx), s.Path(), id, pending, fallback); err != nil && report != nil {
+		report("loop: busy-write telemetry was not recorded: %v\n", err)
+	}
 	return nil
 }

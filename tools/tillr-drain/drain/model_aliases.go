@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -350,11 +351,11 @@ func processStateCPUMS(ps *os.ProcessState) (*int64, string) {
 func cmdCPUMS(cmd *exec.Cmd) (*int64, string) { return drainmodel.CmdCPUMS(cmd) }
 
 func recordLaneCPU(ctx context.Context, root, storePath string, fact LaneCPUFact) {
-	drainmodel.RecordLaneCPU(ctx, root, storePath, fact)
+	storelog.RecordLaneCPU(ctx, root, storePath, fact)
 }
 
 func ReadLaneCPUSummary(r *store.Reader, since time.Time) ([]LaneCPUSummary, error) {
-	return drainmodel.ReadLaneCPUSummary(r, since)
+	return storelog.ReadLaneCPUSummary(r, since)
 }
 
 func withLaneCPUAccumulator(ctx context.Context) (context.Context, *LaneCPUAccumulator) {
