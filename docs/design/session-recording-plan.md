@@ -10,7 +10,7 @@ tags: [design, tillr, observability, recording, provenance, plan]
 depends-on:
   - session-recording.md
 planning-actions: none
-summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4): sr1 (D-SR2, 59aed743) and sr2 (D-SR3, 313e3e84, retired from active dispatch under D-SR7) are built on main, and remaining tasks sr3 (shim environment wiring in run-agy and run-muse, D-SR4) and sr4 (retirement of slot-waits.jsonl readers and docs, D-SR5) wait on zero open questions."
+summary: "Companion build plan for session-recording.md declaring four independent build tasks (sr1 through sr4): sr1 (D-SR2, 59aed743), retired sr2 (D-SR3, 313e3e84, D-SR7), and sr3 (D-SR4, 9430d617) are built on main; sr4 (retirement of slot-waits.jsonl readers and docs, D-SR5) remains and waits on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -20,9 +20,9 @@ vantage:
 **Design:** [`session-recording.md`](./session-recording.md) | **Design stamped at:** `54a08348452f1d2cad7608c479418d4ed16f0777`
 **Tree surveyed at:** `7fbd6b84` (2026-12-03)
 
-Tasks `sr1` (`59aed743`, `D-SR2`) and `sr2` (`313e3e84`, `D-SR3`; retired from active dispatch under
-[`D-SR7`](./session-recording.md#D-SR7)) are built on `main`. Remaining tasks `sr3` (`D-SR4`) and
-`sr4` (`D-SR5`) wait on zero open questions (`Waits on questions: none`).
+Tasks `sr1` (`59aed743`, `D-SR2`), `sr2` (`313e3e84`, `D-SR3`; retired from active dispatch under
+[`D-SR7`](./session-recording.md#D-SR7)), and `sr3` (`9430d617`, `D-SR4`) are built on `main`.
+The remaining task `sr4` (`D-SR5`) waits on zero open questions (`Waits on questions: none`).
 
 ## Tasks
 
@@ -59,7 +59,7 @@ Implemented Slice 2 (`D-SR3` in the [Decision Ledger](./session-recording.md#122
 
 ### Task sr3: Wire `TILLR_TRACE_DIR`, `BASH_ENV`, and git trace2 unset into `run-agy` and `run-muse` (`D-SR4`)
 
-Implement Slice 3 (`D-SR4` in the [Decision Ledger](./session-recording.md#122-decision-ledger); [Section 2.2](./session-recording.md#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) and [Section 10.2](./session-recording.md#102-what-is-not-built)) across [`tools/tillr-run/backends/agy/run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`tools/tillr-run/backends/muse/run-muse`](../../tools/tillr-run/backends/muse/run-muse), [`tools/tillr-run/backends_trace_env_test.go`](../../tools/tillr-run/backends_trace_env_test.go), [`tools/tillr-run/backends/agy/README.md`](../../tools/tillr-run/backends/agy/README.md), and [`tools/tillr-run/backends/muse/README.md`](../../tools/tillr-run/backends/muse/README.md). Match [`tools/tillr-run/backends/native/run-native`](../../tools/tillr-run/backends/native/run-native): unset `GIT_TRACE2_EVENT`, `GIT_TRACE2_PARENT_SID`, `GIT_TRACE2`, and `GIT_TRACE2_PERF`, resolve `TILLR_REPO_ROOT` (skipping `git rev-parse` when `TILLR_NON_LANDING=1`), resolve `TILLR_TRACE_DIR` (falling back to `$repo_root/.tillr/loop/$TILLR_RUN_ID` when `TILLR_RUN_ID` is set), and export `TILLR_TRACE_DIR` and `BASH_ENV` pointing to `tools/tillr-trace/bash-shim.sh` whenever the shim is readable and the trace directory is writable (failing open otherwise).
+**Built in `9430d617`.** Implemented Slice 3 (`D-SR4` in the [Decision Ledger](./session-recording.md#122-decision-ledger); [Section 2.2](./session-recording.md#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) and [Section 10.2](./session-recording.md#102-what-is-not-built)) across [`tools/tillr-run/backends/agy/run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`tools/tillr-run/backends/muse/run-muse`](../../tools/tillr-run/backends/muse/run-muse), [`tools/tillr-run/backends_trace_env_test.go`](../../tools/tillr-run/backends_trace_env_test.go), [`tools/tillr-run/backends/agy/README.md`](../../tools/tillr-run/backends/agy/README.md), and [`tools/tillr-run/backends/muse/README.md`](../../tools/tillr-run/backends/muse/README.md). It matches [`tools/tillr-run/backends/native/run-native`](../../tools/tillr-run/backends/native/run-native): unset `GIT_TRACE2_EVENT`, `GIT_TRACE2_PARENT_SID`, `GIT_TRACE2`, and `GIT_TRACE2_PERF`, resolve `TILLR_REPO_ROOT` (skipping `git rev-parse` when `TILLR_NON_LANDING=1`), resolve `TILLR_TRACE_DIR` (falling back to `$repo_root/.tillr/loop/$TILLR_RUN_ID` when `TILLR_RUN_ID` is set), and export `TILLR_TRACE_DIR` and `BASH_ENV` pointing to `tools/tillr-trace/bash-shim.sh` whenever the shim is readable and the trace directory is writable (failing open otherwise).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1

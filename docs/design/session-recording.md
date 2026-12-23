@@ -3,7 +3,7 @@ title: "Session Recording - How Do We Record Agent Work Once and Query Every Cla
 status: accepted
 stage: DECIDED
 updated: 2026-12-22
-next: "Build the two remaining slices in session-recording-plan.md (sr3 and sr4; sr1 and sr2 landed in 59aed743 and 313e3e84, and sr2 is retired from active dispatch under D-SR7); no question is open."
+next: "Build the remaining slice sr4 in session-recording-plan.md (sr1, sr2, and sr3 landed in 59aed743, 313e3e84, and 9430d617; sr2 is retired from active dispatch under D-SR7); no question is open."
 tags: [design, tillr, observability, recording, provenance]
 summary: "A recording layer that fills two missing observation seams (a fail-open shell command shim and per-run preservation of staged inputs), correlates the stores a run already writes, and checks a lane's report against the commands that actually ran."
 vantage:
@@ -20,15 +20,16 @@ dispatch under [`D-SR7`](#D-SR7) on 2026-12-22). Every decision is made; no ques
 open. The command shim (valid JSON on every line, `sr2` in `313e3e84`), the per-run record
 directory, and the [`tillr-trace`](../../tools/tillr-trace/README.md) query commands (reading
 `run.record.json` usage for every backend plus both `pi` and Claude logs, `sr1` in `59aed743`) are
-built. Two slices remain owed (`sr3` and `sr4`) and seven earlier proposals are dropped;
+built, together with shim wiring in all five run adapters (`sr3` in `9430d617`). One slice remains
+owed (`sr4`) and seven earlier proposals are dropped;
 [Section 10.2](#102-what-is-not-built) lists both. The decisions of 2026-11-27 (`D-SR2` to `D-SR6`)
 and 2026-12-22 ([`D-SR7`](#D-SR7)) are the designer's, and the owner may overturn any of them.
 Where this document and the tillr-trace README differ, the README describes what runs.
 
 > **In short.** Do not build a network proxy and do not duplicate the stores a run already writes.
-> Add the two observations nothing else makes - every shell command a run starts, and the exact
-> inputs a run was staged with - and answer questions by reading those artifacts on demand, with
-> no persistent index.
+> Add the two observations nothing else makes - commands run by covered non-interactive Bash
+> processes, and the exact inputs a run was staged with - and answer questions by reading those
+> artifacts on demand, with no persistent index.
 
 **Why it matters.** Without a recording, nobody can see that a lane claimed five passing test
 suites after running four, what the model was shown on a lane that has since been reused, which
@@ -88,7 +89,7 @@ invisible.
 | Agent tool calls | Complete, from the run log, for a backend whose log shape the reader parses | Sees shell spawns only | Only by re-parsing each provider's stream format |
 | Run process (exit, timing) | Complete, from the store | Complete | Blind |
 | Staged inputs (brief, fence, base sha) | Lost when a lane is reused, unless kept per run | - | Blind |
-| Commands inside a shell | Blind | Complete: one row per command with its directory and exit code | Blind |
+| Commands inside a shell | Blind | One row per command, with directory and exit code, in a non-interactive Bash process that inherits the configured environment and loads the shim | Blind |
 | Git operations | Commit history only | A worker's own `git` commands appear as shell rows | Blind |
 
 ### 2.2 Architectural Ruling: Collector, Command/Git Shim, and In-Process Hook (No Network Proxy)
@@ -99,21 +100,25 @@ Recording uses cooperating mechanisms and rejects an out-of-process HTTP proxy:
    the run log, `proc-exec.jsonl`, the gate plan and verdict, and opens `.tillr/state.db` read-only.
    It re-captures nothing. [Section 4.5](#45-one-reader-for-every-backend-d-sr2) says what it reads
    for each backend.
-2. **A fail-open shell command shim.** Three run adapters
+2. **A fail-open shell command shim.** All five run adapters
    ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi),
-   [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) and
-   [`run-native`](../../tools/tillr-run/backends/native/run-native)) export `TILLR_TRACE_DIR` and
-   set `BASH_ENV` to [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh), so every
-   non-interactive shell a run starts appends one `proc.exec` line per command. `BASH_ENV` is
-   chosen over system-call tracing, library preloading and kernel probes because it works
-   unprivileged in a container and covers statically linked binaries. **Owed (`D-SR4`, the
-   designer's decision):** [`run-agy`](../../tools/tillr-run/backends/agy/run-agy) and
-   [`run-muse`](../../tools/tillr-run/backends/muse/run-muse) set neither variable
-   (`rg -l BASH_ENV tools/tillr-run/backends` names only the `pi`, `claude` and `native`
-   directories, 2026-11-27), so a run on either records no command. Each sets both, and unsets the
-   git trace variables, exactly as the other three do. Where a backend's agent runs its shells
-   somewhere the adapter's environment does not reach, the shim records nothing and the run's
-   command record reads `missing`; that is the fail-open outcome and not a fault.
+   [`run-claude`](../../tools/tillr-run/backends/claude/run-claude),
+   [`run-native`](../../tools/tillr-run/backends/native/run-native),
+   [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), and
+   [`run-muse`](../../tools/tillr-run/backends/muse/run-muse)) export `TILLR_TRACE_DIR` and set
+   `BASH_ENV` to [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) when the fail-open checks
+   allow it. The shim covers a non-interactive **Bash** process that inherits that environment and
+   loads the configured `BASH_ENV`; it is not a hook for every shell implementation or for an agent
+   process that starts shells outside that environment. `BASH_ENV` is chosen over system-call
+   tracing, library preloading and kernel probes because it works unprivileged in a container and
+   covers statically linked binaries. **Built (`D-SR4`, `sr3`, `9430d617`):** `run-agy` and
+   `run-muse` now use the same conditional, fail-open wiring and unset the git trace variables,
+   exactly as the other three adapters do. This completes the five-adapter wiring, not the literal
+   claim that every agent-spawned shell is observed. Where the trace directory or shim is unusable,
+   the command record has no rows and the reader reports `missing`. If covered Bash processes do
+   write rows while another shell is outside the adapter's environment, the nonempty command
+   record remains `ok`; the reader does not mark it `missing` because it cannot infer the omitted
+   commands. Both are fail-open outcomes, not faults.
 3. **Per-run preservation of staged inputs.** The brief, fence and base sha a run was staged with
    are kept in that run's own record directory, not only in the reusable lane.
 4. **Provider usage from what the agent already reported.** Tokens and dollars are read from the
@@ -330,7 +335,7 @@ bytes came back, and whether two reads returned the same content.
 
 ### 6.1 Volume
 
-The shim writes one line per shell command. In one measured corpus of 1,204 runs, logs held 6.4 GB
+In a covered non-interactive Bash process, the shim writes one line per command. In one measured corpus of 1,204 runs, logs held 6.4 GB
 and `proc-exec.jsonl` files 2.2 GB; the largest single `proc-exec.jsonl` was 152 MB. On
 2026-11-27 this workspace's 1,290 run record directories held 3.7 GB (`du -sh .tillr/loop`).
 
@@ -460,13 +465,13 @@ when the record cannot answer it; absent evidence is never promoted to proof or 
 
 ### 10.1 Scope and Files Touched (`ESTIMATE: 3–4 hours`, ~430 LoC)
 
-The core slice plus `sr1` (`D-SR2`, `59aed743`) and `sr2` (`D-SR3`, `313e3e84`) are built across
-three parts:
+The core slice plus `sr1` (`D-SR2`, `59aed743`), `sr2` (`D-SR3`, `313e3e84`), and `sr3`
+(`D-SR4`, `9430d617`) are built across three parts:
 
 | Part | Where |
 | :--- | :--- |
 | Per-run record directory holding the staged brief, fence and base sha | [`tools/tillr-drain`](../../tools/tillr-drain/) |
-| Fail-open shell command shim with JSON-safe escaping (`313e3e84`), set by three of the five run adapters | [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh), [`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-native`](../../tools/tillr-run/backends/native/run-native) |
+| Fail-open shell command shim with JSON-safe escaping (`313e3e84`), configured by all five run adapters when their fail-open checks allow it (`9430d617`) | [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh), [`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-native`](../../tools/tillr-run/backends/native/run-native), [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`run-muse`](../../tools/tillr-run/backends/muse/run-muse) |
 | Reader and query commands `tick`, `audit`, `run`, `cost`, `discrepancies` (`pi` + Claude logs and `run.record.json` usage in `59aed743`) | [`tools/tillr-trace`](../../tools/tillr-trace/) |
 
 ### 10.2 What is not built
@@ -475,14 +480,13 @@ three parts:
 usage across backends, `mixed` multi-model attribution, and `unreadable` on unrecognized logs) and
 `sr2` (`D-SR3`, `313e3e84`: JSON-safe escaping and cap handling in `bash-shim.sh`; retired from
 active dispatch in [`session-recording-plan.md`](./session-recording-plan.md#task-sr2-guarantee-every-proc-execjsonl-line-written-by-bash-shimsh-is-valid-json-d-sr3)
-under [`D-SR7`](#D-SR7)).
+under [`D-SR7`](#D-SR7)), and `sr3` (`D-SR4`, `9430d617`: shim environment wiring for `run-agy`
+and `run-muse`).
 
-**Owed.** Two independent slices remain (`sr3` and `sr4` in
-[`session-recording-plan.md`](./session-recording-plan.md)):
+**Owed.** One slice remains (`sr4` in [`session-recording-plan.md`](./session-recording-plan.md)):
 
 | Slice | Decision | Done when |
 | :--- | :--- | :--- |
-| `run-agy` and `run-muse` set the shim (`sr3`) | `D-SR4`, [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | A run on either backend leaves a `proc-exec.jsonl` with its commands, or reads `missing` where the adapter's environment does not reach the agent's shells |
 | Remove what still reads slot waits (`sr4`) | `D-SR5`, [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | The run page and `GET /api/v1/runs/{id}` carry no test-slot wait, and no code or README under `tools/` names `slot-waits.jsonl` |
 
 **Dropped (`D-SR6`, the designer's decision of 2026-11-27; the owner may overturn any line).** Each
@@ -508,9 +512,9 @@ waits on any of them:
 | Records accumulate and nobody can query them | The query commands ship with the emitter |
 | Lane reuse destroys what a run was shown | Staged inputs are kept per run, outside the lane |
 | A suite that ran before the last edit is counted as proof | The post-edit join of [Section 8.3](#83-mechanical-claim-verification-tillr-trace-verify-claims) |
-| A compound shell command hides a skipped or failed suite | One `proc.exec` row per command, independent of the outer shell's exit |
+| A compound shell command hides a skipped or failed suite in a covered Bash process | One `proc.exec` row per command, independent of the outer shell's exit |
 | The recorder fails or slows a run | The fail-open guarantees of [Section 7.1](#71-four-mechanical-fail-open-guarantees) |
-| A new agent backend records nothing | The shim sits in the adapter's environment, below the agent binary, and every adapter sets it (`D-SR4`, owed for two) |
+| A new agent backend records nothing | Each shipped adapter configures the shim environment when the fail-open checks allow it; covered commands come from non-interactive Bash processes that inherit and load it (`D-SR4`, built in `9430d617`) |
 | A backend's log is in a shape the reader does not parse, and the run reads as having done nothing | An unrecognized log reads `unreadable` and names the backend (`D-SR2`, built in `59aed743`) |
 
 ---
@@ -522,7 +526,7 @@ waits on any of them:
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-SR1 | A disproved report claim is **advisory**: it is recorded beside the verdict and never rejects a candidate before the gate. A parser heuristic that blocks a valid candidate is worse than a slow gate. Owner ruling | 2026-11-12 | [Section 8.3](#83-mechanical-claim-verification-tillr-trace-verify-claims) | Yes |
-| OQ-SR2 | The shim is enabled for **every agent-spawned shell** and never for a shell a person opens. Owner ruling | 2026-11-12 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | For runs on the `pi`, `claude` and `native` adapters; `agy` and `muse` are owed (`D-SR4`) |
+| OQ-SR2 | The shim is enabled for **every agent-spawned shell** and never for a shell a person opens. Owner ruling | 2026-11-12 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | Adapter wiring yes (`pi`, `claude`, `native`, `agy`, and `muse`), but literal every-shell coverage is not established: only non-interactive Bash processes that inherit and load the configured `BASH_ENV` are covered, and fail-open checks can leave tracing disabled |
 | OQ-SR3 | One trace **per workspace**; no shared writable file across workspaces. Owner ruling | 2026-11-12 | [Section 3.2](#32-concrete-directory-layout) | Yes |
 | OQ-SR4 | Reader over existing artifacts plus a shell shim; no HTTP proxy | 2026-11-12 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | Yes |
 | OQ-SR5 | Trace child commands through `BASH_ENV`. Git trace2 is not recorded (owner ruling, 2026-11-17) | 2026-11-17 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | Yes |
@@ -531,7 +535,7 @@ waits on any of them:
 | D-SR1 | Record worker test-slot waits fail-open, and show a per-run wall-time split and the run's scheduling decisions. Designer's decision; the owner may overturn it | 2026-11-20 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | The wall-time split and the schedule: `run_timing.go` and `run_schedule.go` in `tools/tillr-view`. The slot-wait recording is retired by `D-SR5` |
 | D-SR2 | The reader takes tokens and dollars from the run record for every backend and tool calls from the run log through a parser for each backend's log shape; an unrecognized log reads `unreadable`. **Rejected:** per-backend usage arithmetic in the reader; splitting a run's dollars across models by token share. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.5](#45-one-reader-for-every-backend-d-sr2) | Yes (`59aed743`, `sr1`) |
 | D-SR3 | Every line the shim writes is valid JSON whatever the command contains. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 7.1](#71-four-mechanical-fail-open-guarantees) | Yes (`313e3e84`, `sr2`, retired under [`D-SR7`](#D-SR7)) |
-| D-SR4 | `run-agy` and `run-muse` set the shim as the other three adapters do, which completes [`OQ-SR2`](#122-decision-ledger). Designer's decision; the owner may overturn it | 2026-11-27 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | No |
+| D-SR4 | `run-agy` and `run-muse` set the shim as the other three adapters do, completing the five-adapter wiring; this does not guarantee that every agent-spawned shell loads the shim. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 2.2](#22-architectural-ruling-collector-commandgit-shim-and-in-process-hook-no-network-proxy) | Yes (`9430d617`, `sr3`: adapter wiring); [`OQ-SR2`](#122-decision-ledger)'s literal coverage remains conditional |
 | D-SR5 | Slot-wait recording is retired, and its readers are removed, because the owner's ruling [`OQ-GTC1`](../reference/gate-test-capacity.md#OQ-GTC1) of 2026-11-25 deleted the cross-run slot pool. **Rejected:** keeping a wait that reads `not recorded` on every run. Designer's decision; the owner may overturn it | 2026-11-27 | [Section 4.4](#44-worker-test-slot-wait-recording-run-wall-time-split-and-chronological-scheduling-decisions-d-sr1) | No: the readers remain in `tools/tillr-view` |
 | D-SR6 | Seven earlier proposals are dropped: interactive sessions, a store of command output, a retention policy of this design's own, the `llm.retry`, `tick.stage` and `boundary.check` rows with written claim verdicts, restoring staged inputs, multi-workspace queries, and scrubbing at the emitter. Designer's decision; the owner may overturn any of them | 2026-11-27 | [Section 10.2](#102-what-is-not-built) | Nothing to build |
 | <a id="D-SR7"></a>`D-SR7` | **Designer's decision (not an owner ruling; the owner may overturn it).** Retire companion-plan task `sr2` (`item-session-recording-sr2`) from active dispatch in [`session-recording-plan.md`](./session-recording-plan.md#task-sr2-guarantee-every-proc-execjsonl-line-written-by-bash-shimsh-is-valid-json-d-sr3) via `- **Cancelled by ruling:**` in response to `conflict-run-item-session-recording-sr2-a1-n2`, and reconcile the design and plan wording for `D-SR3` to the shipped implementation in `313e3e84` (`__tillr_proc_json_str` and `__tillr_proc_flush` in `tools/tillr-trace/bash-shim.sh`, and `TestShimEscapesControlCharsAndCapsAt512Bytes` in `tools/tillr-trace/shim_test.go`, adjusted for builtin filtering in `27b5b429`): the cap is bash's native substring expansion at `__tillr_proc_cap=512` (`cmd=${__tillr_proc_escaped:0:$__tillr_proc_cap}` — 512 characters in the shell's active locale, i.e. 512 bytes for ASCII and character-counted in multibyte locales without pinning a byte-counting locale, with ASCII boundary fixtures tested), and when the sliced `cmd` ends in an odd-length run of backslashes `__tillr_proc_flush` removes one trailing backslash (`cmd=${cmd%\\}`) while preserving any preceding escaped `\\` pairs, leaving no remaining repository diff. **Rejected:** pinning `LC_ALL=C` in `__tillr_proc_flush` to enforce a locale-independent byte ceiling (which adds per-command locale work and risks splitting multibyte UTF-8 characters into invalid JSON), leaving `sr2` active under `## Tasks` (which re-queues a no-op build that `land` refuses when `HEAD` equals base), or deleting the `### Task sr2` heading (which drops the task's identity and `body_ref` anchor from the plan). | 2026-12-22, designer | [Section 7.1](#71-four-mechanical-fail-open-guarantees), [Section 10.2](#102-what-is-not-built) | Yes (`313e3e84`) |

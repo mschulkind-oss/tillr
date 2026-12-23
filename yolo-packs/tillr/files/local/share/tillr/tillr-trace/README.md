@@ -41,13 +41,15 @@ store at `<root>/.tillr/state.db` means `<root>/.tillr/loop`.
 
 ## The emitters
 
-[`bash-shim.sh`](./bash-shim.sh) is the shell-command recorder. The `run-pi` and
-`run-claude` adapters under `tools/tillr-run/backends/` name it in `BASH_ENV`, so every
-non-interactive `bash` a run spawns sources it and appends one line per shell command to
-`$TILLR_TRACE_DIR/proc-exec.jsonl`. The adapters resolve this directory as
-`../../../tillr-trace` from their own: the sibling directory in a checkout, and
-`~/.local/share/tillr/tillr-trace` from a pack install (`just pack-sync` mirrors this
-directory into the pack).
+[`bash-shim.sh`](./bash-shim.sh) is the shell-command recorder. All five shipped adapters
+under `tools/tillr-run/backends/` - `run-pi`, `run-claude`, `run-native`, `run-agy`, and
+`run-muse` - name it in `BASH_ENV` and set `TILLR_TRACE_DIR` when their fail-open checks allow
+it. A non-interactive Bash process that inherits that environment and loads `BASH_ENV` sources
+the shim and appends one line per command to `$TILLR_TRACE_DIR/proc-exec.jsonl`. This is not a
+hook for every shell implementation or for shells launched outside the adapter's inherited
+environment. The adapters resolve this directory as `../../../tillr-trace` from their own: the
+sibling directory in a checkout, and `~/.local/share/tillr/tillr-trace` from a pack install
+(`just pack-sync` mirrors this directory into the pack).
 
 There is no git recorder. The adapters unset `GIT_TRACE2_EVENT` for a run, because every
 test suite a run starts would inherit it and record each of its own git commands. This
