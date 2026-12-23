@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -82,6 +83,7 @@ func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
 	laneRoot := t.TempDir()
 	l := &Loop{cfg: LoopConfig{
 		LaneRoot: laneRoot,
+		Now:      time.Now,
 		Steps:    compactionRunnerSteps{},
 	}}
 	pol := &Policy{
