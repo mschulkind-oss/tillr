@@ -1403,9 +1403,18 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 	if err != nil {
 		return err
 	}
+	start := pinnedSHA
 	if pinnedSHA == "" {
-		// Proved dropped: the worktree is created at the spec's base.
-		return nil
+		// Proved dropped: nothing is restored from the pin. The worktree is created cleanly at
+		// the kept head when one is set, otherwise at the spec's base, so the primary worktree
+		// exists on disk for the workflow node that continues here. No pin replay applies.
+		start = spec.BaseSHA
+		if spec.KeptHeadSHA != "" {
+			start = spec.KeptHeadSHA
+		}
+		if start == "" {
+			return nil
+		}
 	}
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return err
@@ -1419,7 +1428,7 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 	}
 	var addErr error
 	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
-		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, pinnedSHA)
+		_, addErr = s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, start)
 		return addErr
 	}); err != nil {
 		if addErr != nil {
@@ -1427,7 +1436,9 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 		}
 		return err
 	}
-	s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
+	if pinnedSHA != "" {
+		s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
+	}
 	return nil
 }
 
@@ -2644,6 +2655,9 @@ type carriedDonor struct {
 	label string
 	base  string
 	head  string
+	// mergeBase proves the head against its merge-base with trunk, for an answered conflict whose
+	// recorded take-in is empty.
+	mergeBase bool
 }
 
 // proveCarriedHeads is phase 1 of the build-attempt proof. It performs lookups only, and
@@ -2665,30 +2679,36 @@ func (l *Loop) proveCarriedHeads(ctx context.Context, d Decision, mainSHA string
 		}
 		if ok {
 			if conflict.ObjectorHeadSHA != "" {
-				donors = append(donors, carriedDonor{"objector head", conflict.LastTakeInSHA, conflict.ObjectorHeadSHA})
+				donors = append(donors, carriedDonor{"objector head", conflict.LastTakeInSHA, conflict.ObjectorHeadSHA, conflict.LastTakeInSHA == ""})
 			}
 			if conflict.DesignBranchHeadSHA != "" {
-				donors = append(donors, carriedDonor{"design branch head", conflict.LastTakeInSHA, conflict.DesignBranchHeadSHA})
+				donors = append(donors, carriedDonor{"design branch head", conflict.LastTakeInSHA, conflict.DesignBranchHeadSHA, conflict.LastTakeInSHA == ""})
 			}
 		}
 	}
 	// An available operator retry is exempt (D-JL38); only an automatic candidate is proved.
 	if rc := d.RetryCandidate; rc != nil && rc.Available && rc.Origin == "automatic" {
-		donors = append(donors, carriedDonor{"automatic retry candidate", rc.BaseSHA, rc.HeadSHA})
+		donors = append(donors, carriedDonor{"automatic retry candidate", rc.BaseSHA, rc.HeadSHA, false})
 	}
 	if d.RunRequest != nil && !d.RunRequest.SessionTurn && d.Returned != nil && d.Returned.WorkerSession != nil {
 		s := d.Returned.WorkerSession
-		donors = append(donors, carriedDonor{"returned worker session", s.BaseSHA, s.HeadSHA})
+		donors = append(donors, carriedDonor{"returned worker session", s.BaseSHA, s.HeadSHA, false})
 	}
 	if d.SplitDonor != nil && evaluatorNode(d) {
-		donors = append(donors, carriedDonor{"split donor", d.SplitDonor.BaseSHA, d.SplitDonor.SHA})
+		donors = append(donors, carriedDonor{"split donor", d.SplitDonor.BaseSHA, d.SplitDonor.SHA, false})
 	}
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		for _, c := range donors {
 			if c.head == "" {
 				continue
 			}
-			stale, e := lanepool.DonorPredatesTrunkUpdate(ctx, r, l.cfg.Root, c.base, c.head, mainSHA, d.ItemID)
+			var stale bool
+			var e error
+			if c.mergeBase {
+				stale, e = l.staleAgainstTrunk(ctx, r, c.head, mainSHA, d.ItemID)
+			} else {
+				stale, e = lanepool.DonorPredatesTrunkUpdate(ctx, r, l.cfg.Root, c.base, c.head, mainSHA, d.ItemID)
+			}
 			if e != nil {
 				return fmt.Errorf("prove %s %s of %s on trunk %s: %w", c.label, c.head, d.ItemID, mainSHA, e)
 			}
@@ -2807,6 +2827,9 @@ func (l *Loop) applyItemPinAndLane(ctx context.Context, d Decision, proof carrie
 func dropStaleCarriedHead(spec *StageSpec, d *Decision, proof carriedProof) {
 	if !proof.anyStale() {
 		return
+	}
+	if proof.isStale(d.NodeBaseSHA) {
+		d.NodeBaseSHA = ""
 	}
 	if proof.isStale(spec.KeptHeadSHA) {
 		spec.KeptHeadSHA, spec.KeptItemBaseSHA, spec.Continue = "", "", false

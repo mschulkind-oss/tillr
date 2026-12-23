@@ -405,12 +405,16 @@ type LoopConfig struct {
 	EndedLaneQuery         func(query string, args []any)
 	GatheredHooks          runhistory.GatheredHooks
 	PendingHistoryFoldHook func()
-	RepeatReading          func()
-	ClassifyCheck          func(checkresult.Observation) checkresult.Result
-	ProcScans              *atomic.Int64
-	TmpUsagePath           string
-	TmpUsageStatfs         func(string) (TmpStatfs, error)
-	BridgeBin              string
+	// afterPhase1Proof, when set, runs between phase 1 (the carried-head proof) and phase 2
+	// (the mutations that follow it in stageDispatches). Tests use it to change the world the
+	// proof read, to show phase 2 acts on the proved verdict.
+	afterPhase1Proof func(Decision, carriedProof)
+	RepeatReading    func()
+	ClassifyCheck    func(checkresult.Observation) checkresult.Result
+	ProcScans        *atomic.Int64
+	TmpUsagePath     string
+	TmpUsageStatfs   func(string) (TmpStatfs, error)
+	BridgeBin        string
 }
 
 func (l *Loop) classifyCtx(ctx context.Context) context.Context {
@@ -2930,6 +2934,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		proof, proofErr := l.proveCarriedHeads(ctx, decision, mainSHA)
 		if proofErr != nil {
 			return nil, fmt.Errorf("staging %s: %w", decision.ItemID, proofErr)
+		}
+		if l.cfg.afterPhase1Proof != nil {
+			l.cfg.afterPhase1Proof(decision, proof)
+		}
+		// A proved-stale node base is never a reset target or a continuation point.
+		if proof.isStale(decision.NodeBaseSHA) {
+			decision.NodeBaseSHA = ""
 		}
 		if retired, err := l.retirePreviouslyRefusedSuccessor(ctx, decision); err != nil {
 			return nil, err
