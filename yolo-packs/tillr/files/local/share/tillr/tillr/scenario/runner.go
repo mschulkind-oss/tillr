@@ -24,12 +24,13 @@ import (
 // LoopbackProvider / Bedrock ConverseStream requests (routing per run/seat)
 // and claude-quota GET requests for a throwaway world.
 type ScenarioProvider struct {
-	world     *World
-	ln        net.Listener
-	srv       *http.Server
-	url       string
-	mu        sync.Mutex
-	providers map[string]*fakes.Provider
+	world      *World
+	ln         net.Listener
+	srv        *http.Server
+	url        string
+	mu         sync.Mutex
+	providers  map[string]*fakes.Provider
+	anonScouts int
 }
 
 // StartScenarioProvider starts a loopback ScenarioProvider for w.
@@ -86,6 +87,22 @@ func (sp *ScenarioProvider) serve(w http.ResponseWriter, r *http.Request) {
 	key := meta.runID
 	if key == "" {
 		key = meta.itemID + "-" + meta.seat + "-" + meta.node
+		if meta.seat == "scout" {
+			// A scout brief with no run ID is an independent side run (a compaction digest). Key it by
+			// its own session, so one scout's turns never advance another's scripted turn counter.
+			var turn struct {
+				SessionID string `json:"session_id"`
+			}
+			_ = json.Unmarshal(body, &turn)
+			sp.mu.Lock()
+			if turn.SessionID != "" {
+				key = key + "#session-" + turn.SessionID
+			} else {
+				sp.anonScouts++
+				key = fmt.Sprintf("%s#%d", key, sp.anonScouts)
+			}
+			sp.mu.Unlock()
+		}
 	}
 	p, err := sp.providerFor(key, meta)
 	if err != nil {
@@ -181,6 +198,10 @@ type briefMeta struct {
 	isJudge    bool
 }
 
+// topicOverviewBriefPrefix opens every bespoke topic-overview compaction brief
+// (contextdag.renderTopicOverviewBrief); it carries no "Run only node" line.
+const topicOverviewBriefPrefix = "Generate a concise topic-overview digest."
+
 var (
 	reItem       = regexp.MustCompile(`(?m)^- \*\*Item:\*\*\s*(\S+)`)
 	reRun        = regexp.MustCompile(`(?m)^- \*\*Run:\*\*\s*(\S+)`)
@@ -193,6 +214,11 @@ var (
 func parseBriefMeta(text string) briefMeta {
 	var m briefMeta
 	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, topicOverviewBriefPrefix) {
+		// A bespoke topic-overview compaction brief names no workflow node; it is a read-only scout.
+		m.seat = "scout"
+		m.access = "read_only"
+	}
 	if strings.HasPrefix(trimmed, "# Judge candidate") || strings.HasPrefix(trimmed, "# Split Closing Check") {
 		m.isJudge = true
 		m.access = "read_only"

@@ -450,6 +450,12 @@ func CreateWorld(ctx context.Context, opts WorldOptions) (*World, error) {
 			return nil, err
 		}
 	}
+	// The default seat map routes the compaction scout to a read-only scout seat. A bundle
+	// that scripts no scout gets the default read-only script, so that side run has a model
+	// to answer instead of a missing-script failure. Explicit bundle scripts are not replaced.
+	if err := provisionDefaultScout(w.FakeStateDir, bundle.Scripts); err != nil {
+		return nil, err
+	}
 
 	if err := w.initRepo(ctx); err != nil {
 		return nil, err
@@ -1056,4 +1062,40 @@ func (w *World) Cleanup() error {
 		return nil
 	}
 	return errors.Join(os.RemoveAll(w.Dir))
+}
+
+// defaultScoutScript is the read-only model.script a world gets for the scout seat when its
+// bundle scripts none: one turn that answers with a short digest and ends.
+const defaultScoutScript = `{
+  "record_version": 1,
+  "seat": "scout",
+  "rules": [
+    {
+      "id": "scout-default-digest",
+      "when": {
+        "turn": 1
+      },
+      "text": "Digest: no changes to report.",
+      "end": {
+        "kind": "done",
+        "summary": "Digest: no changes to report."
+      },
+      "usage": {
+        "input": 100,
+        "output": 20,
+        "cache_read": 0,
+        "cost_usd": 0.0005
+      }
+    }
+  ]
+}
+`
+
+// provisionDefaultScout writes the default read-only scout script into stateDir/scripts when
+// the bundle's scripts do not declare one. An explicit scout script is left untouched.
+func provisionDefaultScout(stateDir string, scripts map[string]string) error {
+	if _, ok := scripts["scout"]; ok {
+		return nil
+	}
+	return os.WriteFile(filepath.Join(stateDir, "scripts", "scout.json"), []byte(defaultScoutScript), 0o644)
 }

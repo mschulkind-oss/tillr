@@ -715,6 +715,11 @@ type compactionScoutRunner struct {
 	seq     int
 }
 
+// isCompactionScoutSlot reports whether lane is a compaction-scout slot.
+func isCompactionScoutSlot(lane string) bool {
+	return strings.HasPrefix(lane, compactionScoutSlotPrefix)
+}
+
 // RunScout implements contextdag.ScoutRunner.
 func (r *compactionScoutRunner) RunScout(ctx context.Context, sr contextdag.ScoutRequest) (string, error) {
 	if r.loop == nil || r.loop.cfg.Steps == nil || r.loop.cfg.LaneRoot == "" {
@@ -724,6 +729,11 @@ func (r *compactionScoutRunner) RunScout(ctx context.Context, sr contextdag.Scou
 	slot := fmt.Sprintf("%s%d", compactionScoutSlotPrefix, r.seq)
 	runID := fmt.Sprintf("compaction-%d-%d", r.loop.cfg.Now().UnixMilli(), r.seq)
 	laneDir := filepath.Join(r.loop.cfg.LaneRoot, slot)
+	// Hold the slot as a staging writer for the whole run, so ended-lane collection cannot
+	// delete its brief or session while the run reads them. Once the run returns, the slot's
+	// durable artifacts are ordinary orphan-lane state and may be collected.
+	release := r.loop.beginLaneStaging(slot)
+	defer release()
 	workDir := filepath.Join(laneDir, "work")
 	durableDir := run.DurableDir(laneDir, runID)
 	for _, dir := range []string{workDir, durableDir} {
@@ -743,6 +753,15 @@ func (r *compactionScoutRunner) RunScout(ctx context.Context, sr contextdag.Scou
 	}
 	if err := os.WriteFile(filepath.Join(laneDir, "brief-kind"), []byte("bespoke\n"), 0o644); err != nil {
 		return "", fmt.Errorf("compaction scout: write brief-kind: %w", err)
+	}
+	// A dispatch carries a minted session id, as normal staging does (stage.go); the native
+	// adapter refuses a run without one.
+	sessionID, err := sessionIDFor("")
+	if err != nil {
+		return "", fmt.Errorf("compaction scout: mint session: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(sessionID+"\n"), 0o644); err != nil {
+		return "", fmt.Errorf("compaction scout: write session-id: %w", err)
 	}
 	req := *r.policy.Request("", slot, runID, r.backend)
 	req.Seat = item.SeatScout

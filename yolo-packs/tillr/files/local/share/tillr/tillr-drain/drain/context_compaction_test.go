@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,5 +109,145 @@ func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(slotDir, name)); err != nil {
 			t.Fatalf("expected %s to exist: %v", name, err)
 		}
+	}
+}
+
+// TestCompactionScoutRunnerWritesSessionID covers a compaction scout run: the native adapter
+// refuses a run whose lane carries no UUID-shaped session-id, so RunScout must mint and write one.
+func TestCompactionScoutRunnerWritesSessionID(t *testing.T) {
+	laneRoot := t.TempDir()
+	l := &Loop{cfg: LoopConfig{
+		LaneRoot: laneRoot,
+		Now:      time.Now,
+		Steps:    compactionRunnerSteps{},
+	}}
+	pol := &Policy{
+		Backends: map[string]Backend{
+			"native-scout": {Adapter: "native", Model: "fake"},
+		},
+	}
+	runner := &compactionScoutRunner{loop: l, policy: pol, backend: "native-scout"}
+	_, _ = runner.RunScout(context.Background(), contextdag.ScoutRequest{
+		Brief: "Generate a concise topic-overview digest.\n",
+	})
+
+	raw, err := os.ReadFile(filepath.Join(laneRoot, "compaction-scout-1", SessionIDFile))
+	if err != nil {
+		t.Fatalf("read session-id: %v", err)
+	}
+	got := strings.TrimSpace(string(raw))
+	if _, err := ReadSessionID(filepath.Join(laneRoot, "compaction-scout-1")); err != nil {
+		t.Fatalf("session-id %q refused: %v", got, err)
+	}
+	if got == "" {
+		t.Fatal("session-id is empty")
+	}
+}
+
+// A compaction scout slot is a staging writer for the whole scout run: ended-lane collection
+// must not delete its brief or session while the run reads them.
+func TestReclaimSkipsCompactionScoutSlotWhileRunning(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "lane-1")
+	l := &Loop{cfg: LoopConfig{
+		Root:     f.root,
+		Store:    f.storePath,
+		LaneRoot: f.laneRoot,
+		Lanes:    []string{"lane-1"},
+		Now:      time.Now,
+	}}
+	slot := filepath.Join(f.laneRoot, compactionScoutSlotPrefix+"1")
+	if err := os.MkdirAll(filepath.Join(slot, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(slot, "brief.md")
+	if err := os.WriteFile(marker, []byte("brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(slot, "durable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	release := l.beginLaneStaging(compactionScoutSlotPrefix + "1")
+	if err := l.reclaimEndedItemLanes(context.Background()); err != nil {
+		t.Fatalf("reclaimEndedItemLanes: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("reclaim removed a running scout slot's brief: %v", err)
+	}
+	release()
+	if !isCompactionScoutSlot(compactionScoutSlotPrefix+"1") || isCompactionScoutSlot("lane-1") {
+		t.Fatal("slot predicate misclassifies lanes")
+	}
+}
+
+// RunScout holds its slot as a staging writer while the run executes, and releases it after.
+func TestCompactionScoutRunHoldsSlotStaging(t *testing.T) {
+	laneRoot := t.TempDir()
+	slot := compactionScoutSlotPrefix + "1"
+	var held bool
+	var l *Loop
+	steps := heldProbeSteps{probe: func() { held = l.stagingLanes[slot] > 0 }}
+	l = &Loop{cfg: LoopConfig{LaneRoot: laneRoot, Now: time.Now, Steps: steps}}
+	pol := &Policy{Backends: map[string]Backend{"native-scout": {Adapter: "native", Model: "fake"}}}
+	runner := &compactionScoutRunner{loop: l, policy: pol, backend: "native-scout"}
+	_, _ = runner.RunScout(context.Background(), contextdag.ScoutRequest{Brief: "Generate a concise topic-overview digest.\n"})
+	if !held {
+		t.Fatal("scout slot was not held as a staging writer during its run")
+	}
+	if l.stagingLanes[slot] != 0 {
+		t.Fatalf("scout slot still held after its run: %d", l.stagingLanes[slot])
+	}
+}
+
+// heldProbeSteps runs probe before answering a clean scout run.
+type heldProbeSteps struct {
+	stubSteps
+	probe func()
+}
+
+func (h heldProbeSteps) Run(_ context.Context, req run.Request) (run.Record, string, error) {
+	h.probe()
+	zero := 0
+	return run.Record{RunID: req.RunID, LaneID: req.LaneID, ExitCode: &zero}, "", nil
+}
+
+// A scout run that fails must surface its error rather than report a digest, so a genuine
+// side-duty failure (a non-zero run, a failed run, or a run with no extracted report) stays
+// visible to the caller and the worker keeps the prior snapshot.
+// scoutOutcomeSteps answers a scout run with a fixed error or exit code, for side-duty failures.
+type scoutOutcomeSteps struct {
+	stubSteps
+	err  error
+	code *int
+}
+
+func (s scoutOutcomeSteps) Run(_ context.Context, req run.Request) (run.Record, string, error) {
+	if s.err != nil {
+		return run.Record{}, "", s.err
+	}
+	return run.Record{RunID: req.RunID, LaneID: req.LaneID, ExitCode: s.code}, "", nil
+}
+
+func TestCompactionScoutRunnerSurfacesSideDutyFailures(t *testing.T) {
+	nonzero, zero := 2, 0
+	cases := map[string]struct {
+		steps scoutOutcomeSteps
+		want  string
+	}{
+		"run-error": {steps: scoutOutcomeSteps{err: errors.New("spend-extract: exit status 4")}, want: "compaction scout run"},
+		"exit-code": {steps: scoutOutcomeSteps{code: &nonzero}, want: "exited non-zero"},
+		"no-report": {steps: scoutOutcomeSteps{code: &zero}, want: "produced no report body"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := &compactionScoutRunner{
+				loop:    &Loop{cfg: LoopConfig{LaneRoot: t.TempDir(), Now: time.Now, Steps: tc.steps}},
+				policy:  &Policy{Backends: map[string]Backend{"native-scout": {Adapter: "native", Model: "fake"}}},
+				backend: "native-scout",
+			}
+			_, err := r.RunScout(context.Background(), contextdag.ScoutRequest{Brief: "Generate a concise topic-overview digest.\n"})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("RunScout err = %v, want one containing %q", err, tc.want)
+			}
+		})
 	}
 }
