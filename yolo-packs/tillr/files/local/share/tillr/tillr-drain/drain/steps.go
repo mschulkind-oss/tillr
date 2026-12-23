@@ -1747,6 +1747,11 @@ func (s *ProcessSteps) refuseFinishedItemMove(ctx context.Context, itemID, state
 	if s.Store == "" {
 		return nil
 	}
+	// A store that does not exist yet holds no finished item to reopen; the item binary
+	// answers for the move itself.
+	if _, err := os.Stat(s.Store); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	s2, err := store.OpenRead(ctx, s.Store)
 	if err != nil {
 		return err

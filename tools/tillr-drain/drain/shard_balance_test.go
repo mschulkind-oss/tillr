@@ -359,8 +359,11 @@ func TestPassingAfterFailure(t *testing.T) {}
 		t.Fatal(err)
 	}
 	t.Setenv("FAIL_IN_ROLL", "1")
+	// The lane-worker shim refuses whole-suite shard runs; this test is about roll's failure
+	// reporting, so run it outside a worker session.
+	t.Setenv("TILLR_RUN_ID", "")
 	var rollStderr bytes.Buffer
-	_, rollErr := roll.Roll(repo, live, true, second, &roll.Deps{Stderr: &rollStderr})
+	_, rollErr := roll.Roll(repo, live, true, second, &roll.Deps{Stderr: &rollStderr, VerifyModules: true})
 	var rf *roll.RollFailedError
 	if !errors.As(rollErr, &rf) {
 		t.Fatalf("expected *roll.RollFailedError, got %T: %v", rollErr, rollErr)

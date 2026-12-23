@@ -5841,6 +5841,7 @@ var effectfulPassSteps = []effectfulPassStep{
 			"reuse_worktree",
 			"clear_worktree",
 			"worktree_add",
+			"worktree_checkout",
 			"prepare_worker_process",
 			"spawn_worker_process",
 			"run_continuation",

@@ -60,6 +60,8 @@ func TestDesignGateRefusalContinuesRecordedSessionAndLands(t *testing.T) {
 	for _, failures := range []int{1, 3} {
 		t.Run(fmt.Sprint(failures), func(t *testing.T) {
 			f, l := designConflictFixture(t)
+			// Run artifacts belong under the fixture repo, not the lane worker's checkout.
+			t.Setenv("TILLR_REPO_ROOT", f.root)
 			doc := filepath.Join(f.root, "briefs", "item-a.md")
 			writeForkFile(t, doc, "# Doc\n\n### Build item a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** the first criterion of item-a\n")
 			runGit(t, f.root, "add", "briefs/item-a.md")

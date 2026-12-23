@@ -98,7 +98,9 @@ func TestRollHelperProcess(t *testing.T) {
 		t.Fatalf("live/tillr-drain = %q, want %q", string(got), "build tillr-drain")
 	}
 
-	deps.GetEnv = func(string) string { return "" }
+	// Module verification is opt-in (D-UD5, overturned 2026-12-22): a standalone roll that asks for it
+	// must still belong to the after-merge proof.
+	deps.GetEnv = func(string) string { return "verify-modules" }
 	if _, err := roll.RollCommit(root, live, "manual", true, storePath, deps); err == nil || !strings.Contains(err.Error(), "roll suite should belong to after-merge proof") {
 		t.Fatalf("expected after-merge proof error for standalone roll, got %v", err)
 	}
