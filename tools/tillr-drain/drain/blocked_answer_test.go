@@ -125,7 +125,7 @@ fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(fence) != "docs/work.md\n" {
+	if string(fence) != "docs/work.md\ndocs/work-plan.md\n" {
 		t.Fatalf("design fence %q", fence)
 	}
 	brief, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", routed, "brief.md"))
