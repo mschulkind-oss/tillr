@@ -15,6 +15,8 @@ covers:
   - tools/gate/change_common.go
   - tools/gate/checks/citations.json
   - tools/gate/provenance.go
+  - tools/gate/provenance.sh
+  - tools/gate/provenance.awk
   - tools/gate/checks/provenance.json
 tags: [gate, checks, flake, timing, quarantine, reference]
 summary: "Three standing rules for the gate's checks, each with the code that enforces it today: a failed check is diagnosed from its one run and never re-run to see whether it passes; a check asserts counts, orders and equalities over what the product recorded and never an elapsed duration; and a check set aside from the verdict is narrow, carries the item that repairs it, applies only to the inputs it was recorded against, and is counted apart from passes. A fourth rule covers documents: a commit cited as evidence is reachable from the head, is an upstream pin, or is marked unlanded."
@@ -219,7 +221,7 @@ it does not exercise every accepted ref prefix.
 | Every disabled entry has a repair job, verified on one pass when removed | `tools/tillr-drain/internal/mechanicjob` (`fixer-main-<tip12>` until `SeatMechanic` is built), `tillr item sync` in `tools/tillr-item/item/` (`repair-disabled-*`), and `settleRepairGate` in `tools/tillr-drain/drain/fixer_gate.go` |
 | A check declares stripped tools (`uvx`) under `"tools"` | `checkEnvWithStripped` and `runCheckWithPriorFail` in `tools/tillr-gate/run.go` |
 | A commit cited on an added Markdown line is reachable, an upstream pin, or marked `[unlanded]` | `unreachableCitations` in `tools/gate/change_common.go`, declared by `tools/gate/checks/citations.json` |
-| An added Decision Ledger row that credits the owner carries a quotation and an ISO date; a question closed or answered carries the same; "Needs your ruling: None" discloses designer's decisions | `provenanceFindings` in `tools/gate/provenance.go`, declared by `tools/gate/checks/provenance.json` and held by the `TestProvenanceCheck*` tests |
+| An added Decision Ledger row that credits the owner carries a quotation and an ISO date; a question closed or answered carries the same; "Needs your ruling: None" discloses designer's decisions | The fast check declared by `tools/gate/checks/provenance.json` runs `tools/gate/provenance.sh` and `tools/gate/provenance.awk`, held by `TestProvenanceDeclMatchesAllRules` in `tools/gate/provenance_test.go`; `provenanceFindings` in `tools/gate/provenance.go` and `TestProvenanceCheck*` in `tools/gate/change_checks_test.go` retain the Go implementation and behavioral coverage |
 | A disabled check is reported and counted apart from passes | `writeRunSummary` in `tools/tillr-gate`, held by `TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled` |
 | A set-aside of single named cases is narrow, ticketed and lapses only on removal | `tools/tillr/disabledtests`, `tools/gate/checks/disabled-tests.json`, `tools/tillr-gate/shards`, `tools/tillr-gate/goaffected`, and `tools/tillr-gate/disabled_args.go` |
 
