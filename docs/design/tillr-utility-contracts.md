@@ -2,26 +2,27 @@
 title: "Every tillr utility has a written contract: what it provides, what it expects, pinned by the provider's own unit tests"
 status: accepted
 stage: DECIDED
-updated: 2026-12-02
+updated: 2026-12-22
 tags: [tillr, contract, interface, tests, design]
-summary: "Every tillr utility under tools/tillr* has a contract with two halves: what it provides and what it expects from the others. Each promise is pinned by a fast unit test in the utility that makes it, and consumers test against the provider's own examples. OQ-UC1 and OQ-UC2 were pruned under the open-question gate as internal Go architecture decisions (Option A for both; owner may overturn)."
-next: "Implement the remaining contract and reach-in tasks in tillr-utility-contracts-plan.md (all slices unblocked)."
+summary: "Every current utility under tools/tillr* has a provider-owned contract with provides and expects manifests pinned by its own unit tests; the conformance ratchet prevents new undeclared imports, SQL reads, subprocess calls and missing entries while the remaining historical reach-ins are removed. OQ-UC1 and OQ-UC2 were pruned under the open-question gate as internal Go architecture decisions (Option A for both; owner may overturn)."
+next: "Maintain every contract on change, finish the remaining reach-in removals in tillr-utility-contracts-plan.md, and advance this design to BUILT when the conformance exception list is empty."
 depends-on:
   - ../reference/board-utilities.md
   - landing-principles.md
+  - external-ticket-bridge.md
 vantage:
   status-chip: true
 ---
 
 # Every tillr utility has a written contract
 
-**Status:** `tools/tillr-drain/contract/` and `tools/tillr-drain/contract_test.go` (`03cbaa7e`, Slice 1a / `t01`), `tools/tillr-drain/contract/drain/` and `tools/tillr-drain/drain_contract_test.go` (`028fde80`, Slice 3 / `t04`, clearing `RI-13` and `RI-14`), `tools/tillr-run/contract/` (`fac2d8cc`, Slice 4 / `t05`, clearing `RI-15`), and `tillr-watch` exit-code alignment (`94ca672e`) have landed on `HEAD` (`fd -t d '^contract$' tools` lists `tools/tillr-drain/contract` and `tools/tillr-run/contract` on `32e29dcf38da`, 2026-12-02); the remaining `contract/` directories, consumer contract tests, and conformance contract check ([§11](#11-what-i-would-build-in-order)) are cut into tasks in [`tillr-utility-contracts-plan.md`](./tillr-utility-contracts-plan.md) so the question-independent slices build while [`OQ-UC1`](#OQ-UC1)- and [`OQ-UC2`](#OQ-UC2)-dependent slices wait on those rulings (`D-UC27`, [§8.12](#812-slice-1-splits-what-tillr-view-can-verify-today-from-new-drain-entries-and-store-only-readiness)). The operator-requested prerequisites `D-UC16` through `D-UC26` ([§8.1](#81-defaults-come-from-tillrs-installation)–[§8.11](#811-candidate-and-check-declaration-reads-tolerate-unknown-tillrtoml-tables-and-keys)) and the Go port of `tillr-trace` (`9706ffb1`) have landed on `HEAD` (`ee5d0f5a`, `cc7347df`, `48b1589f`, `bc431c25`, `8231d777`, `19f56bb8`, `a78f41ff`, `1f54988f`, `501ee3cc`, `ff91d16e`, `1eeef862`, `94f6eef2`, `00d3ef1c`; `git ls-files '*.py'` returns nothing), clearing `RI-49` and `RI-50`. The baseline measurements in [§2](#2-what-exists-today-measured) were recorded on 2026-11-24 with the commands shown there, and each slice re-measures its pair before it builds.
+**Status:** Reconciled with `HEAD` (`3537bed9`, 2026-12-22). Every current `tools/tillr*` utility has `contract/provides`, `contract/expects`, and a provider-owned `Test*Contract*` unit test; `tools/tillr/conformance/contract_test.go` validates the manifests and refuses undeclared cross-utility imports, SQL, and subprocess calls. The baseline `a24daa46` and the subsequent pipeline, reader, record-type, builder, and consumer-example slices have landed. The reach-in ratchet remains intentionally non-empty for the residual exceptions named in `currentReachInAllowlist` ([§10](#10-reach-ins-today)); the design stays `DECIDED`, not `BUILT`, until those removals are complete and `t17` deletes the exemption path. `tillr-bridge`, added after the original inventory, is discovered by the same check and therefore participates without becoming an uncontracted utility. The 2026-12-17 and 2026-12-20 updates to [landing principles](./landing-principles.md), and its 2026-12-22 no-auto-revert amendment, do not conflict with the contract design: contract selection is part of the gate, while landing still evaluates the bound candidate tree once and routes later failures by their recorded verdict.
 
 > **In short.** Each utility keeps, in its own tree, a list of what it promises and a set of **contract examples**: named situations with the exact output another utility would read. The utility's own unit tests rebuild every example, and every consumer's tests take their input from those same files. A change that leaves the contract files alone therefore cannot break a consumer, and a change that edits them is a contract change by definition, made in one commit with the consumers it names.
 
 **Why it matters.** A consumer's tests hold their own copies of what a provider produces: a table's columns, a stored value's fields, a sentence. A provider can change the original, pass its own tests, and break the consumer's suite, which takes minutes and runs after the landing ([§3](#3-the-failures-this-answers)).
 
-**The shape.** A contract per utility (thirteen files beside this one), six rules, one table of pins by kind of promise, and one list of the reads that have no stated interface.
+**The shape.** A contract per utility (the original thirteen files beside this one, plus the contract for each later utility), six rules, one table of pins by kind of promise, and one list of the reads that have no stated interface.
 
 **Cost.** Every consumer test that seeds another utility's table by hand, or asserts another utility's sentence, is rewritten to read the provider's example. The wording of a hold stops being something a test may compare. A contract change costs one more edit, to a file a reviewer can see.
 
@@ -29,11 +30,11 @@ vantage:
 
 **Needs your ruling:** None; [OQ-UC1](#OQ-UC1) and [OQ-UC2](#OQ-UC2) are settled in the [Decision Ledger](#decision-ledger), and designer's decisions `D-UC1` through `D-UC16` remain overturnable by the owner.
 
-**Reads with:** [`tillr-utility-contracts-plan.md`](./tillr-utility-contracts-plan.md) (the companion implementation plan), [the common contract](../reference/board-utilities.md#the-shared-substrate-and-boundary-contract) (the four contract pieces the conformance suite holds), [landing principles](./landing-principles.md) (what the gate may and may not rest on), and the thirteen contract files in [§8](#8-the-thirteen-contracts).
+**Reads with:** [`tillr-utility-contracts-plan.md`](./tillr-utility-contracts-plan.md) (the companion implementation plan and residual work), [the common contract](../reference/board-utilities.md#the-shared-substrate-and-boundary-contract) (the four contract pieces the conformance suite holds), [landing principles](./landing-principles.md) (what the gate may and may not rest on), and the utility contracts in [§8](#8-the-utility-contracts).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, run, lane, hold and verdict. These are coined in this document:
 
-- **Utility**: one directory under `tools/` whose name starts with `tillr`. There are thirteen. It is not a Go package: the drain is one utility of many packages.
+- **Utility**: one directory under `tools/` whose name starts with `tillr`. The count is discovered, not fixed: this design began with thirteen and the later `tillr-bridge` makes fourteen. It is not a Go package: the drain is one utility of many packages.
 - **Provider** and **consumer**: for one read, the utility that produces a thing and the utility that reads it. A utility is both, for different things.
 - **Surface**: everything of a utility that code outside it can observe. Not its tests.
 - **Contract**: the part of a utility's surface it promises to keep. It changes only by an edit to that utility's contract files.
@@ -69,11 +70,11 @@ The ruling does not settle these, and the design decides them:
 
 ## 2. What exists today, measured
 
-Paths are under `tools/`. Measured on 2026-11-24.
+Paths are under `tools/`. The original pair inventory was measured on 2026-11-24; the utility count and contract-presence status were re-read on 2026-12-22.
 
-### 2.1 The thirteen utilities
+### 2.1 The utilities
 
-`fd -t d -d 1 '^tillr' tools` lists thirteen directories.
+`fd -t d -d 1 '^tillr' tools` lists fourteen directories on 2026-12-22. The original design measured thirteen; the rule remains one contract per discovered `tillr*` directory, so later utilities participate automatically.
 
 | Utility | Form | What it is | Its contract |
 | :--- | :--- | :--- | :--- |
@@ -90,6 +91,7 @@ Paths are under `tools/`. Measured on 2026-11-24.
 | `tillr-loop` | Go program and `loop` package (ported under `D-UC20` in `19f56bb8`) | The adapter the drain runs for its gate, land and verdict steps | [tillr-loop](./tillr-utility-contracts/tillr-loop.md) |
 | `tillr-trace` | Go program and a shell shim (ported in `9706ffb1`) | Reads one run's logs and records into a timeline | [tillr-trace](./tillr-utility-contracts/tillr-trace.md) |
 | `tillr-roll` | Go program and `roll` package (ported under `D-UC17` in `48b1589f`; keeper moved to `tillr-drain keep`) | Builds and installs new binaries | [tillr-roll](./tillr-utility-contracts/tillr-roll.md) |
+| `tillr-bridge` | Go program and adapter-facing packages | Receives and relays external tracker traffic through the ticket-bridge protocol | [`tools/tillr-bridge/contract`](../../tools/tillr-bridge/contract); design in [external ticket bridge](./external-ticket-bridge.md) |
 
 ### 2.2 Four ways one utility reads another
 
@@ -153,7 +155,7 @@ Two pairs inside one utility fail the same way:
 
 Together the rules make the second point of [§1](#1-the-ruling) true: if a provider's unit tests pass and its contract files are untouched, no consumer has anything new to read.
 
-**P1. One contract per utility, kept in that utility's tree.** It has two halves. *Provides* is a list of entries. *Expects* is a list of expectations, each naming one entry of one provider. Until a slice builds the files, the utility's file in [§8](#8-the-thirteen-contracts) is its contract.
+**P1. One contract per utility, kept in that utility's tree.** It has two halves. *Provides* is a list of entries. *Expects* is a list of expectations, each naming one entry of one provider. Every discovered `tools/tillr*` utility now keeps those files; the prose files in [§8](#8-the-utility-contracts) explain the original thirteen surfaces and decisions, while a later utility owns its contract under its own tree.
 
 **P2. A consumer reads only entries, and only by the path the entry names.** A Go symbol is called, a face is run, a record is decoded, a file is read. Everything else a provider has is private. A read of something private, or of an entry by another path (a table behind a reader function, a sentence beside a kind), is a reach-in.
 
@@ -264,9 +266,9 @@ A contract pins what is written in it. A provider can still change something no 
 - **One writer.** A provider writes its own `contract/` directory. A consumer's change may add to it under the second row of [§7.4](#74-failures-and-edges), and the provider's suite judges the addition.
 - **Never.** A contract test never starts a built tillr binary, never opens the live store, and never passes by being run again.
 
-## 8. The thirteen contracts
+## 8. The utility contracts
 
-Each file has the same five sections: what the utility provides, what it expects (each expectation naming its provider), which of its surface is contract and which is private, how the contract is pinned, and its reach-ins. Each is the utility's contract until a slice of [§11](#11-what-i-would-build-in-order) moves it into the utility's tree.
+The original prose file for each utility has the same five sections: what the utility provides, what it expects (each expectation naming its provider), which of its surface is contract and which is private, how the contract is pinned, and its reach-ins. The executable manifests now live under each utility's own `contract/` tree; these prose files retain the design rationale and remaining reach-in history.
 
 | Utility | Provides, in one line | Expects from | Contract |
 | :--- | :--- | :--- | :--- |
@@ -283,6 +285,7 @@ Each file has the same five sections: what the utility provides, what it expects
 | `tillr-loop` | The gate, land and verdict steps as faces; `describe` (by `D-UC20`, its Go port with no synced Python copy; by `D-UC24`, invoking compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces rather than `python3` runner scripts) | `tillr-gate`, `tillr-land`, `tillr-item`, `tillr-drain` | [tillr-loop](./tillr-utility-contracts/tillr-loop.md) |
 | `tillr-trace` | The `run` document; the shell shim's line format | `tillr-run`, `tillr-drain`, `tillr-gate` | [tillr-trace](./tillr-utility-contracts/tillr-trace.md) |
 | `tillr-roll` | The roller as a command (and by `D-UC17`, its Go port); the keeper moved to `tillr-drain keep` | `tillr-drain`, `tillr-view`, `tillr-land`, `tillr` | [tillr-roll](./tillr-utility-contracts/tillr-roll.md) |
+| `tillr-bridge` | External-ticket adapter faces and records; its richer entries advance with the bridge design | `tillr-item` tables and packages | [`tools/tillr-bridge/contract`](../../tools/tillr-bridge/contract); [external ticket bridge](./external-ticket-bridge.md) |
 
 ### 8.1 Defaults come from tillr's installation
 
@@ -305,7 +308,7 @@ The first three files are already delivered in the pack, inside `tillr-run` and 
 
 1. **A default never resolves under the operated repository's `tools/`.** Each of the four defaults resolves inside tillr's **installation**: the module directory of the utility that owns the file. That is `tools/<module>` in this repository and `~/.local/share/tillr/<module>` in a rendered pack. How a program finds its own module directory is private to it.
 2. **The owner of each default** is the utility whose tree holds it: `tillr-run` for the brief template and the adapters directory, `tillr-drain` for the fork gate, and `tillr-gate` for the two runner scripts.
-3. **The runner scripts become engine code.** `change-gate.py`, `tree-check.py` and the modules they import move into `tillr-gate`'s tree, so they are delivered with it and exist once, and under `D-UC24` ([§8.9](#89-the-remaining-python-files-move-to-go-and-a-gate-check-prevents-reintroduction)) are ported into compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces with the Python files deleted. They are no longer "the repository's gate scripts, outside tillr". The thirteen utilities stay thirteen (`D-UC1`).
+3. **The runner scripts become engine code.** `change-gate.py`, `tree-check.py` and the modules they import move into `tillr-gate`'s tree, so they are delivered with it and exist once, and under `D-UC24` ([§8.9](#89-the-remaining-python-files-move-to-go-and-a-gate-check-prevents-reintroduction)) are ported into compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces with the Python files deleted. They are no longer "the repository's gate scripts, outside tillr". This request does not create a utility; the utility set itself is discovered later under the amended `D-UC1`.
 4. **A consumer owns only its declared checks**: the files under its configured `[gate] checks_dir` directory in `.tillr.toml` (`tools/gate/checks` by default when `.tillr.toml` or `[gate] checks_dir` is absent; amended by `D-UC23` in [§8.8](#88-the-check-declarations-directory-is-configured-in-tillrtoml)), which are the declarations and the programs those declarations name. The installed runners, the trunk proof, the fixer gate and the format check read them from the candidate worktree or trunk checkout at that path.
 5. **An explicit flag still wins.** `--brief-template`, `--backends-dir`, `--gate-program` and `--registry` keep their meaning. Only the value used when the flag is absent changes.
 6. **A missing installed default is a refusal that names the installed path.** It never falls back to the operated repository's `tools/`: a fallback would let the drifted copy judge again without anyone seeing it. Under `D-UC25` ([§8.10](#810-the-loop-verifies-support-files-and-install-root-revision-at-startup)), `tillr-drain loop` and `tillr-drain loop --check` verify at startup that every support file read from the installation exists and matches the binary's `SupportRevision`, refusing to start with a message naming both the binary and the missing or mismatched install-root files, and pack launchers and `tillr-drain keep` preserve an explicit caller-supplied `TILLR_INSTALL_ROOT`.
@@ -697,6 +700,7 @@ One row per pair with a read, in the order [§11](#11-what-i-would-build-in-orde
 | :--- | :--- | :--- | :--- | :--- |
 | `tillr-view` | `tillr-drain` | I P S F | The planner's answer from `why`; hold rules, obstacles, alarms, faults, quota, presence, restart, stop and other reader packages; drain tables; drain event payloads; the loop directory | 1 |
 | `tillr-view` | `tillr-item` | I P S F | Item, criterion and edge rows; the stored wait; states; `place` and `idea` and their rejection rules; the idea words file | 2 |
+| `tillr-bridge` | `tillr-item` | I S | Ticket-link, cursor, triage and outbox tables, plus item and schema packages | Owned by the external-ticket-bridge design |
 | `tillr-drain` command package | `tillr-drain` `drain` package | I P | The package's exported names; text the engine prints | 3 |
 | `tillr-run` Go code | `tillr-run` adapter scripts | P F | The report header and footer; the ending-capability and pause-kind answers; adapter exit codes | 4 |
 | `tillr-drain` | `tillr-run` | I P S F | `run.record` and `exec`; the `run` package; lane, read-only-run and pause rows (read and written); the report footer; adapter exit codes | 6 |
@@ -776,7 +780,7 @@ For the two pairs inside one utility: the report's bytes are an example written 
 - It does not write a reference of every flag. A flag is listed only where another utility passes it.
 - It does not give tillr a versioned interface for readers outside this repository. [Tillr as separable parts](../reference/tillr-separable-parts.md) owns that, and nothing here freezes a shape for them.
 - It does not cover the operated repository's check declarations (`[gate] checks_dir` in `.tillr.toml`, defaulting to `tools/gate/checks`; `D-UC23`), the rest of this repository's `tools/gate/` that [§8.1](#81-defaults-come-from-tillrs-installation) leaves in place, or the fork-target program a fork-series landing runs. Where a utility expects something from one of them, its file names it as the provider, and the pin is left to that script's own design. The two default runner scripts are covered: by `D-UC16` they are part of `tillr-gate`.
-- It does not merge or divide a utility, and it does not decide whether the thirteen are the right thirteen.
+- It does not merge or divide a utility. The original inventory was thirteen; the contract rule is deliberately count-independent, and `tillr-bridge` is the first later utility covered by it.
 - It does not rule on the pack copy under `yolo-packs/tillr/`. A `contract/` directory is part of a utility's tree and is copied with it.
 
 ## 14. Alternatives considered
@@ -803,14 +807,14 @@ For the two pairs inside one utility: the report's bytes are an example written 
 
 ## Decision Ledger
 
-`R-UC1` is the owner's ruling. Every `D-UC` row and the pruned [`OQ-UC1`](#OQ-UC1) / [`OQ-UC2`](#OQ-UC2) rows are designer decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), which the owner may overturn. `D-UC16` through `D-UC26` plus contract tasks `t01` (`03cbaa7e`), `t04` (`028fde80`), and `t05` (`fac2d8cc`) have landed on `HEAD`; the remaining contract slices (`D-UC1` through `D-UC15`, `D-UC27`) are unblocked.
+`R-UC1` is the owner's ruling. Every `D-UC` row and the pruned [`OQ-UC1`](#OQ-UC1) / [`OQ-UC2`](#OQ-UC2) rows are designer decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), which the owner may overturn. The contract manifests, provider pins, conformance ratchet and consumer selection have landed across the original implementation plan, with later utilities covered by the same discovery. The historical reach-in inventory is now an allowlist in `tools/tillr/conformance/contract_test.go`; the design is not `BUILT` until that list is empty and its task `t17` removes the exemption path.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="OQ-UC1"></a>[`OQ-UC1`](#OQ-UC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) - internal Go architecture; owner may overturn).** A listed Go package may be part of a utility's contract (Option A), pinned by the provider's own contract examples, while removing the module cycle between `tillr-land` and `tillr-drain`. | 2026-12-02, designer | [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned) | - |
 | <a id="OQ-UC2"></a>[`OQ-UC2`](#OQ-UC2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) - internal Go architecture; owner may overturn).** `tillr-drain` provides one store-only and `--at-seq` readiness/waiting reader with contract examples (Option A), exposed as a listed Go package under [`OQ-UC1`](#OQ-UC1) Option A so `status --store`, Observatory `/api/v1/snapshot` and `/api/v1/waiting`, and `waiting --history` keep working with one rule owned by the drain. | 2026-12-02, designer | [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned) | - |
 | R-UC1 | **Owner ruling.** A change that breaks the view's suite has changed an interface that is written down; the contract cannot be broken while the unit tests pass; unit tests exist so that integration tests are never the ones that find something, and stay fast; every tillr utility has a defined API and a statement of what it expects from others | 2026-11-21, owner | [§1](#1-the-ruling) | - |
-| D-UC1 | A utility is a directory under `tools/` whose name starts with `tillr`, so there are thirteen contracts, and a part with its own suite follows the same rules | 2026-11-21, designer | [§2.1](#21-the-thirteen-utilities), [§4](#4-the-six-rules) | - |
+| D-UC1 | A utility is a directory under `tools/` whose name starts with `tillr`, and a part with its own suite follows the same rules. **Amended 2026-12-22:** the count is discovered rather than fixed; the original thirteen remain the historical inventory, and later `tillr-bridge` is required to carry the same contract | 2026-11-21, designer; amended 2026-12-22 | [§2.1](#21-the-utilities), [§4](#4-the-six-rules) | Baseline and conformance landed; the residual reach-in ratchet remains |
 | D-UC2 | A contract has two lists, provides and expects, kept in the utility's own tree; an entry's consumers are computed from the expectations that name it | 2026-11-21, designer | [§4](#4-the-six-rules), [§7.1](#71-the-steps) | - |
 | D-UC3 | Eight kinds of entry, each with one kind of pin in the provider | 2026-11-21, designer | [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned) | - |
 | D-UC4 | Behavior is pinned by contract examples the provider writes from real code; a consumer's tests read them and never type another utility's row, record or sentence. **Rejected:** consumer-written examples, a schema language, and regenerating inputs from built binaries | 2026-11-21, designer | [§6](#6-contract-examples), [§14](#14-alternatives-considered) | - |
@@ -820,7 +824,7 @@ For the two pairs inside one utility: the report's bytes are an example written 
 | D-UC8 | A contract changes in one commit with every consumer it names, and the gate selects consumers' contract tests on a changed `contract/` path and on nothing else for this reason | 2026-11-21, designer | [§7.1](#71-the-steps) | - |
 | D-UC9 | One contract check in the conformance suite, with a list of today's reach-ins that may only shrink | 2026-11-21, designer | [§7.2](#72-the-contract-check) | - |
 | D-UC10 | When a consumer suite or a heavy check still finds something first, the repair adds an example to the provider before anything else | 2026-11-21, designer | [§7.3](#73-when-something-else-still-finds-it-first) | - |
-| D-UC11 | Which of each utility's surface is contract and which is private, as each of the thirteen files states. **Amended by `D-UC16`** for who provides the default gate runners and where four defaults resolve, **by `D-UC17`** for porting the roller and its tests from Python to Go, **by `D-UC18`** for porting the Go test shard runner and its tests into `tillr-gate shards`, **by `D-UC19`** for porting the affected-packages calculator and its tests into `tillr-gate go-affected`, **by `D-UC20`** for porting the loop adapter and its tests from Python to Go and removing the synced `tillr-loop.py` copy, **by `D-UC21`** for porting the four Pi adapter helpers and their two Python test files into `tillr-run`, **by `D-UC22`** for porting the backend report extractors, shared report/usage modules, `recorded-verdict` stub extractor, and Python extractor tests to Go, **by `D-UC23`** for reading the operated repository's check declarations from `[gate] checks_dir` in `.tillr.toml` (default `tools/gate/checks`), **by `D-UC24`** for porting the remaining gate runners, gate checks, examples, test helpers, `.justfile` formatter and `tests/*.test.py` suites to Go, retiring the historical research `.py` prototypes, and adding the `no-python` gate check, **by `D-UC25`** for recording `SupportRevision` in `buildstamp` and `pack-sync`, verifying installed support files and `support-revision` parity at `tillr-drain loop` / `loop --check` startup, and preserving explicit `TILLR_INSTALL_ROOT` across pack launchers, `tillr-drain keep`, and `<checkout>/tools`, and **by `D-UC26`** for scoping candidate, gate, classification and trunk-proof `.tillr.toml` reads to `[gate] checks_dir` (`settings.ReadChecksDir` / `settings.ParseChecksDir`, ignoring unknown tables and unknown keys) while keeping `settings.Read` and `settings.ReadWithoutLanding` strict at loop startup and `--check` | 2026-11-21, designer; amended 2026-11-25, 2026-11-26, 2026-11-28 | [§8](#8-the-thirteen-contracts) | - |
+| D-UC11 | Which of each utility's surface is contract and which is private, as each of the original thirteen prose files states. **Amended by `D-UC16`** for who provides the default gate runners and where four defaults resolve, **by `D-UC17`** for porting the roller and its tests from Python to Go, **by `D-UC18`** for porting the Go test shard runner and its tests into `tillr-gate shards`, **by `D-UC19`** for porting the affected-packages calculator and its tests into `tillr-gate go-affected`, **by `D-UC20`** for porting the loop adapter and its tests from Python to Go and removing the synced `tillr-loop.py` copy, **by `D-UC21`** for porting the four Pi adapter helpers and their two Python test files into `tillr-run`, **by `D-UC22`** for porting the backend report extractors, shared report/usage modules, `recorded-verdict` stub extractor, and Python extractor tests to Go, **by `D-UC23`** for reading the operated repository's check declarations from `[gate] checks_dir` in `.tillr.toml` (default `tools/gate/checks`), **by `D-UC24`** for porting the remaining gate runners, gate checks, examples, test helpers, `.justfile` formatter and `tests/*.test.py` suites to Go, retiring the historical research `.py` prototypes, and adding the `no-python` gate check, **by `D-UC25`** for recording `SupportRevision` in `buildstamp` and `pack-sync`, verifying installed support files and `support-revision` parity at `tillr-drain loop` / `loop --check` startup, and preserving explicit `TILLR_INSTALL_ROOT` across pack launchers, `tillr-drain keep`, and `<checkout>/tools`, and **by `D-UC26`** for scoping candidate, gate, classification and trunk-proof `.tillr.toml` reads to `[gate] checks_dir` (`settings.ReadChecksDir` / `settings.ParseChecksDir`, ignoring unknown tables and unknown keys) while keeping `settings.Read` and `settings.ReadWithoutLanding` strict at loop startup and `--check` | 2026-11-21, designer; amended 2026-11-25, 2026-11-26, 2026-11-28 | [§8](#8-the-utility-contracts) | - |
 | D-UC12 | The 58 reach-ins of [§10](#10-reach-ins-today) are defects, each with the fix named | 2026-11-21, designer | [§10](#10-reach-ins-today) | - |
 | D-UC13 | The fourteen slices and their order: the four pairs of [§3](#3-the-failures-this-answers), then the check, then the pipeline, then the scripts | 2026-11-21, designer | [§11](#11-what-i-would-build-in-order) | - |
 | D-UC14 | The time limits (5 seconds for a utility's contract tests, 1 second for the check) are first guesses to be replaced by slice 1's measurement | 2026-11-21, designer | [§7.5](#75-limits-and-defaults) | - |
