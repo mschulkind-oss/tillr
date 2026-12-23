@@ -266,6 +266,14 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 // drain.seat-escalated events do not override the planner's backend selection.
 func TestASeatObstacleRoutesDirectlyToDesignSeat(t *testing.T) {
 	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
+	// The fixture lane predates the item block. Start at the recorded base and
+	// leave a real attempt, rather than treating that older checkout as one.
+	target := l.laneTarget(work.Decision.LaneID)
+	writeForkFile(t, filepath.Join(l.laneDirPath(work.Decision.LaneID), FenceFile), "attempt.txt\n")
+	runGit(t, target, "merge", "--ff-only", work.BaseSHA)
+	writeForkFile(t, filepath.Join(target, "attempt.txt"), "attempted lock order\n")
+	runGit(t, target, "add", "attempt.txt")
+	runGit(t, target, "commit", "-qm", "try lock order")
 	report := "OBSTACLE: seat\nTRIED: two designs for the lock order\nMISSING: a way to keep both locks\nRESULT: blocked\n"
 	settleReport(t, f, l, work, report)
 
