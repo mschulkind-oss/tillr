@@ -698,14 +698,19 @@ func (l *Loop) syncPostLanding(ctx context.Context, candidate Candidate, trunkAf
 			l.reportf("loop: post-landing design sync open store: %v\n", err)
 		} else {
 			for _, docPath := range designDocs {
+				// Read the document, companion plan and design index before the write
+				// transaction opens, so the write lock never waits on the filesystem or the index command.
+				in, skip, err := item.PreloadDesignLanding(ctx, l.cfg.Root, docPath, candidate.ItemID, l.cfg.QuestionsCmd)
+				if err != nil {
+					l.reportf("loop: post-landing design sync for %s (%s): %v\n", candidate.ItemID, docPath, err)
+					continue
+				}
+				if skip {
+					continue
+				}
+				in.At = l.cfg.Now().UTC()
 				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-					_, err := item.SyncDesignLanding(ctx, tx, item.SyncDesignLandingInput{
-						Root:         l.cfg.Root,
-						DocPath:      docPath,
-						OriginItemID: candidate.ItemID,
-						At:           l.cfg.Now().UTC(),
-						QuestionsCmd: l.cfg.QuestionsCmd,
-					})
+					_, err := item.SyncDesignLanding(ctx, tx, in)
 					return err
 				}); err != nil {
 					l.reportf("loop: post-landing design sync for %s (%s): %v\n", candidate.ItemID, docPath, err)

@@ -855,17 +855,19 @@ func (l *Loop) fileCommentNeedsHelp(ctx context.Context, c Candidate, docPath st
 		return err
 	}
 	if !designExists {
-		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := item.SyncDesignLanding(ctx, tx, item.SyncDesignLandingInput{
-				Root:         l.cfg.Root,
-				DocPath:      docPath,
-				OriginItemID: c.ItemID,
-				At:           l.cfg.Now().UTC(),
-				QuestionsCmd: l.cfg.QuestionsCmd,
-			})
+		// Preload the document, companion plan and design index before the write transaction opens.
+		in, skip, err := item.PreloadDesignLanding(ctx, l.cfg.Root, docPath, c.ItemID, l.cfg.QuestionsCmd)
+		if err != nil {
 			return err
-		}); err != nil {
-			return err
+		}
+		if !skip {
+			in.At = l.cfg.Now().UTC()
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.SyncDesignLanding(ctx, tx, in)
+				return err
+			}); err != nil {
+				return err
+			}
 		}
 	}
 

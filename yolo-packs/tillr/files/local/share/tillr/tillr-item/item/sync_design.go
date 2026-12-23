@@ -1590,6 +1590,11 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 
 // SyncDesignLandingInput describes a non-plan design document touched by a standalone
 // design-seat landing.
+//
+// A caller that opens the write transaction after reading the repository should use
+// PreloadDesignLanding, which fills Preloaded, DocContent, CompanionPlan and Index. A
+// preloaded input makes SyncDesignLanding perform no filesystem or index-command I/O
+// inside its transaction.
 type SyncDesignLandingInput struct {
 	Root         string
 	DocPath      string
@@ -1598,6 +1603,59 @@ type SyncDesignLandingInput struct {
 	At           time.Time
 	Index        *vantage.VantageIndex
 	QuestionsCmd []string
+	// Preloaded reports that DocContent, CompanionPlan (when HasCompanionPlan) and Index were
+	// read by the caller before the write transaction opened. It requires a non-nil Index.
+	Preloaded        bool
+	CompanionPlan    []byte
+	HasCompanionPlan bool
+}
+
+// designLandingEligible reports whether target is a document a standalone design landing
+// may register: a non-plan, non-roadmap Markdown file.
+func designLandingEligible(target string) bool {
+	return target != "" && target != "." && strings.HasSuffix(target, ".md") && !strings.HasSuffix(target, "-plan.md") && !isRoadmap(target)
+}
+
+// PreloadDesignLanding reads, before any write transaction opens, what SyncDesignLanding
+// would otherwise read under the write lock: the design document, its companion plan when
+// one exists, and the design index. It answers a Preloaded input. skip reports that the
+// landing has nothing to do: an ineligible target, or a landed graduation whose source
+// design document was deleted on purpose.
+func PreloadDesignLanding(ctx context.Context, root, docPath, originItemID string, questionsCmd []string) (in SyncDesignLandingInput, skip bool, err error) {
+	target := filepath.ToSlash(filepath.Clean(docPath))
+	if !designLandingEligible(target) {
+		return SyncDesignLandingInput{}, true, nil
+	}
+	if root == "" {
+		return SyncDesignLandingInput{}, false, Internalf("PreloadDesignLanding requires a repository root")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(target)))
+	if err != nil {
+		if os.IsNotExist(err) && isGraduateItemID(originItemID) {
+			// A landed graduation deletes its source design document on purpose:
+			// there is nothing left to mirror, so the post-landing sync skips cleanly.
+			return SyncDesignLandingInput{}, true, nil
+		}
+		return SyncDesignLandingInput{}, false, Usagef("reading design document %q: %v", target, err)
+	}
+	index, err := readDesignIndex(ctx, SyncInput{Root: root, QuestionsCmd: questionsCmd})
+	if err != nil {
+		return SyncDesignLandingInput{}, false, err
+	}
+	in = SyncDesignLandingInput{
+		Root:         root,
+		DocPath:      target,
+		DocContent:   raw,
+		OriginItemID: originItemID,
+		Index:        &index,
+		QuestionsCmd: questionsCmd,
+		Preloaded:    true,
+	}
+	if plan, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(companionPlanPath(target)))); readErr == nil {
+		in.CompanionPlan = plan
+		in.HasCompanionPlan = true
+	}
+	return in, false, nil
 }
 
 // SyncDesignLanding registers or refreshes item-design-<slug> for an unrouted non-plan
@@ -1608,11 +1666,14 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return SyncReport{}, Internalf("SyncDesignLanding requires an open write transaction")
 	}
 	target := filepath.ToSlash(filepath.Clean(in.DocPath))
-	if target == "" || target == "." || !strings.HasSuffix(target, ".md") || strings.HasSuffix(target, "-plan.md") || isRoadmap(target) {
+	if !designLandingEligible(target) {
 		return SyncReport{}, nil
 	}
+	if in.Preloaded && in.Index == nil {
+		return SyncReport{}, Internalf("SyncDesignLanding preloaded input requires its design index")
+	}
 	content := in.DocContent
-	if len(content) == 0 && in.Root != "" {
+	if !in.Preloaded && len(content) == 0 && in.Root != "" {
 		raw, err := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(target)))
 		if err != nil {
 			if os.IsNotExist(err) && isGraduateItemID(in.OriginItemID) {
@@ -1655,8 +1716,12 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	byPath := map[string]SyncDocument{
 		target: {Path: target, Content: content},
 	}
-	if in.Root != "" {
-		planPath := companionPlanPath(target)
+	planPath := companionPlanPath(target)
+	if in.Preloaded {
+		if in.HasCompanionPlan {
+			byPath[planPath] = SyncDocument{Path: planPath, Content: in.CompanionPlan}
+		}
+	} else if in.Root != "" {
 		if planRaw, readErr := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(planPath))); readErr == nil {
 			byPath[planPath] = SyncDocument{Path: planPath, Content: planRaw}
 		}
