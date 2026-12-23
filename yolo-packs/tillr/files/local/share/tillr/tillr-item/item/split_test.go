@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -894,5 +895,121 @@ func TestFileAndExtendSplitPartWorkflowAndSeat(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestSplitCallStampsScopeDigestAndEvidence(t *testing.T) {
+	ctx := context.Background()
+	s, itemID := openSplitTestStore(t)
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	sig := SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller: SplitCallerVerifier, Timestamp: t0, ItemID: itemID, RunID: "run-1",
+			DonorSHA: "head-1", BaseSHA: "base-1", Signals: []SplitSignal{sig},
+			DonorPaths: []string{"b.go", "a.go", "a.go"}, FailureEvidence: []string{"gate:x"},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller: SplitCallerVerifier, Timestamp: t0, ItemID: itemID, RunID: "run-2",
+			Signals: []SplitSignal{sig}, DonorPaths: []string{"c.go"}, FailureEvidence: []string{"gate:y"},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var answered SplitCall
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		answered, err = AnswerSplitNoSplit(ctx, tx, itemID, "run-design", "one invariant", t0.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := answered.DonorPaths, []string{"a.go", "b.go", "c.go"}; !slices.Equal(got, want) {
+		t.Fatalf("donor paths = %v, want %v", got, want)
+	}
+	if got, want := answered.FailureEvidence, []string{"gate:x", "gate:y"}; !slices.Equal(got, want) {
+		t.Fatalf("failure evidence = %v, want %v", got, want)
+	}
+	if answered.ScopeDigest == "" {
+		t.Fatal("no-split answer did not stamp scope_digest")
+	}
+
+	var current string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		current, err = CurrentSplitScopeDigest(r, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if current != answered.ScopeDigest {
+		t.Fatalf("current scope digest %q != stamped %q", current, answered.ScopeDigest)
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET edit_revision = edit_revision + 1 WHERE item_id = ?`, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		current, err = CurrentSplitScopeDigest(r, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if current == answered.ScopeDigest {
+		t.Fatal("an in-place edit did not change the scope digest")
+	}
+}
+
+func TestSplitCallAmendedStampsPostAmendmentDigest(t *testing.T) {
+	ctx := context.Background()
+	s, itemID := openSplitTestStore(t)
+	t0 := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	sig := SplitSignal{Signal: SplitSignalS12, Files: 2, AddedLines: 10, FileLimit: 5, AddedLineLimit: 200, Attempt: 4}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller: SplitCallerVerifier, Timestamp: t0, ItemID: itemID, RunID: "run-1",
+			DonorSHA: "head-1", BaseSHA: "base-1", Signals: []SplitSignal{sig},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO request_amendments (amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+			VALUES ('amend-1', ?, 1, 'run-design', '[]', '{}', 'hash-1', ?)`, itemID, t0.Format(time.RFC3339Nano))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var amended SplitCall
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		amended, err = MarkSplitCallAmended(ctx, tx, itemID, "run-design", "amend-1", t0.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var current string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		current, err = CurrentSplitScopeDigest(r, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if amended.Status != SplitCallStatusAmended || amended.ScopeDigest == "" || amended.ScopeDigest != current {
+		t.Fatalf("amended call = %+v, want status amended with digest %q", amended, current)
 	}
 }

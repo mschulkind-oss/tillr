@@ -409,7 +409,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		if err != nil {
 			return err
 		}
-		splitCall, err = l.verifierSplitCall(ctx, candidate, payload.CandidateSize, at)
+		splitCall, err = l.verifierSplitCall(ctx, candidate, payload.CandidateSize, refusalFailureKeys(computeRefusalCauses(payload)), at)
 		if err != nil {
 			return err
 		}
@@ -450,7 +450,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		// A gate refusal measures the candidate too; a verifier-accepted head never splits.
 		if size, err := l.measureCandidateSize(ctx, candidate); err == nil {
 			payload.CandidateSize = &size
-			if splitCall, err = l.verifierSplitCall(ctx, candidate, &size, at); err != nil {
+			if splitCall, err = l.verifierSplitCall(ctx, candidate, &size, refusalFailureKeys(computeRefusalCauses(payload)), at); err != nil {
 				return err
 			}
 		}

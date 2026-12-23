@@ -50,6 +50,7 @@ CriterionSupersession
 CriterionSupersessionsOf
 CurrentEditRevision
 CurrentLanding
+CurrentSplitScopeDigest
 DecidedByOwner
 DefectivePartFindings
 DeferralOrigin

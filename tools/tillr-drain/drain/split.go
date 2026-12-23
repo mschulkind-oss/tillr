@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -285,7 +286,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 // item kind, regardless of repeated findings, never re-raises an S1 reading already
 // answered by a no-split on the same candidate revision without new evidence, and
 // never splits a candidate its verifier already accepted (D-SP4).
-func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, at time.Time) (*item.SplitCall, error) {
+func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, failure []string, at time.Time) (*item.SplitCall, error) {
 	if size == nil {
 		return nil, nil
 	}
@@ -293,10 +294,15 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 	if !ok {
 		return nil, nil
 	}
+	donor, err := l.candidateDonorPaths(ctx, candidate)
+	if err != nil {
+		return nil, err
+	}
+	failure = sortedUniqueKeys(failure)
 	var answered, accepted bool
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error
-		answered, err = verifierNoSplitCovers(r, candidate, sig)
+		answered, err = verifierSplitAnswerCovers(r, candidate, sig, donor, failure)
 		if err != nil || answered {
 			return err
 		}
@@ -309,45 +315,110 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 		return nil, nil
 	}
 	return &item.SplitCall{
-		Caller:    item.SplitCallerVerifier,
-		Timestamp: at,
-		ItemID:    candidate.ItemID,
-		RunID:     candidate.RunID,
-		DonorRef:  pinRef(candidate.RunID),
-		DonorSHA:  candidate.HeadSHA,
-		BaseSHA:   candidate.BaseSHA,
-		Signals:   []item.SplitSignal{sig},
-		Status:    item.SplitCallStatusPending,
+		Caller:          item.SplitCallerVerifier,
+		Timestamp:       at,
+		ItemID:          candidate.ItemID,
+		RunID:           candidate.RunID,
+		DonorRef:        pinRef(candidate.RunID),
+		DonorSHA:        candidate.HeadSHA,
+		BaseSHA:         candidate.BaseSHA,
+		Signals:         []item.SplitSignal{sig},
+		Status:          item.SplitCallStatusPending,
+		DonorPaths:      donor,
+		FailureEvidence: failure,
 	}, nil
 }
 
-// verifierNoSplitCovers reuses a no-split answer only for the candidate revision
-// and measured trigger it answered. A new base or donor is a new split question.
-func verifierNoSplitCovers(r *store.Reader, candidate Candidate, sig item.SplitSignal) (bool, error) {
+// refusalFailureKeys names the failure causes a refusal carries, the keys
+// split_calls.failure_evidence records.
+func refusalFailureKeys(causes []RefusalCause) []string {
+	keys := make([]string, 0, len(causes))
+	for _, c := range causes {
+		if c.Cause != "" {
+			keys = append(keys, c.Cause)
+		}
+	}
+	return keys
+}
+
+func sortedUniqueKeys(keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := slices.Clone(keys)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// verifierSplitAnswerCovers reports whether a prior verifier no-split or amended answer
+// still covers this candidate (D-CAD5): the item scope is unchanged, the donor paths and
+// failure causes do not expand beyond what the answer saw, and the measured trigger has
+// not grown. Legacy rows without a scope digest fall back to the exact base and head.
+func verifierSplitAnswerCovers(r *store.Reader, candidate Candidate, sig item.SplitSignal, donor, failure []string) (bool, error) {
 	calls, err := item.ReadSplitCalls(r, candidate.ItemID)
 	if err != nil {
 		return false, err
 	}
+	var scope string
 	for _, call := range calls {
-		if call.Status != item.SplitCallStatusNoSplit || call.Caller != item.SplitCallerVerifier ||
-			call.BaseSHA != candidate.BaseSHA || call.DonorSHA != candidate.HeadSHA {
+		if call.Caller != item.SplitCallerVerifier ||
+			(call.Status != item.SplitCallStatusNoSplit && call.Status != item.SplitCallStatusAmended) {
 			continue
 		}
-		for _, previous := range call.Signals {
-			if previous.Signal != sig.Signal {
+		if call.ScopeDigest == "" {
+			if call.BaseSHA != candidate.BaseSHA || call.DonorSHA != candidate.HeadSHA {
 				continue
 			}
-			switch sig.Signal {
-			case item.SplitSignalS1:
-				if previous.Files == sig.Files && previous.AddedLines == sig.AddedLines {
-					return true, nil
+		} else {
+			if scope == "" {
+				if scope, err = item.CurrentSplitScopeDigest(r, candidate.ItemID); err != nil {
+					return false, err
 				}
-			case item.SplitSignalS12:
-				return true, nil
 			}
+			if call.ScopeDigest != scope {
+				continue
+			}
+		}
+		if !subsetOf(failure, call.FailureEvidence) {
+			continue
+		}
+		if len(call.DonorPaths) > 0 && !subsetOf(donor, call.DonorPaths) {
+			continue
+		}
+		if verifierSplitSignalCovered(call, sig) {
+			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// verifierSplitSignalCovered applies the signal rule of D-CAD5: an S12 answer covers any
+// later S12 or S1 that stays within the answered trigger, and an S1 answer covers only
+// non-growing S1 readings. An S12 answer never covers an S1 breach it did not see.
+func verifierSplitSignalCovered(call item.SplitCall, sig item.SplitSignal) bool {
+	for _, previous := range call.Signals {
+		switch sig.Signal {
+		case item.SplitSignalS12:
+			if previous.Signal == item.SplitSignalS12 || previous.Signal == item.SplitSignalS1 {
+				return true
+			}
+		case item.SplitSignalS1:
+			if previous.Signal == item.SplitSignalS1 && sig.Files <= previous.Files && sig.AddedLines <= previous.AddedLines {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// subsetOf reports whether every key in want is present in have.
+func subsetOf(want, have []string) bool {
+	for _, w := range want {
+		if !slices.Contains(have, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // verifierAcceptedHead reports whether a verifier recorded a done verdict for the

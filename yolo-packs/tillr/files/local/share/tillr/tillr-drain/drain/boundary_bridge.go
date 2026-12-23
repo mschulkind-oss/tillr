@@ -138,6 +138,14 @@ func (l *Loop) measureCandidateSize(ctx context.Context, c Candidate) (candidate
 	return boundary.MeasureCandidateSize(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, c.BaseRef, l.candidateSizeLimitsSettings(), l.git)
 }
 
+// candidateDonorPaths lists the paths the candidate changes, as split_calls.donor_paths records them.
+func (l *Loop) candidateDonorPaths(ctx context.Context, c Candidate) ([]string, error) {
+	if c.Worktree == "" {
+		return nil, nil
+	}
+	return boundary.CandidateDonorPaths(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, c.BaseRef, l.git)
+}
+
 func unformattedRepoFiles(ctx context.Context, worktree string) ([]string, error) {
 	return boundary.UnformattedRepoFiles(ctx, worktree)
 }

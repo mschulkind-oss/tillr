@@ -591,7 +591,7 @@ func TestSplitNoSplitDecisionReusedForUnchangedRevisionOnly(t *testing.T) {
 	for attempt := 2; attempt <= 5; attempt++ {
 		candidate := original
 		candidate.RunID = "run-a" + string(rune('0'+attempt))
-		call, err := l.verifierSplitCall(ctx, candidate, &size, at)
+		call, err := l.verifierSplitCall(ctx, candidate, &size, nil, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -604,26 +604,22 @@ func TestSplitNoSplitDecisionReusedForUnchangedRevisionOnly(t *testing.T) {
 		name             string
 		baseSHA, headSHA string
 	}{
-		{name: "changed candidate", baseSHA: original.BaseSHA, headSHA: "head-2"},
-		{name: "changed base revision", baseSHA: "base-2", headSHA: original.HeadSHA},
+		{name: "advanced candidate", baseSHA: original.BaseSHA, headSHA: "head-2"},
+		{name: "advanced base revision", baseSHA: "base-2", headSHA: original.HeadSHA},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			candidate := original
-			candidate.RunID = "run-new-scope-" + tc.name
+			candidate.RunID = "run-carry-" + tc.name
 			candidate.BaseSHA, candidate.HeadSHA = tc.baseSHA, tc.headSHA
-			call, err := l.verifierSplitCall(ctx, candidate, &size, at)
+			call, err := l.verifierSplitCall(ctx, candidate, &size, nil, at)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if call == nil {
-				t.Fatal("changed revision reused stale no-split decision")
-			}
-			if call.BaseSHA != candidate.BaseSHA || call.DonorSHA != candidate.HeadSHA {
-				t.Fatalf("fresh split call pinned wrong revision: %+v", call)
+			if call != nil {
+				t.Fatalf("advancing revision re-filed an unchanged-scope split call: %+v", call)
 			}
 		})
 	}
-
 }
 
 func TestSplitCallBriefIncludesAmendmentContractForFiledRequest(t *testing.T) {
@@ -860,6 +856,160 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 				if next.Seat != "verify" || next.SplitDonor == nil || next.SplitDonor.SHA != head || next.SplitDonor.BaseSHA != base {
 					t.Fatalf("expected Seat=verify with SplitDonor (%s..%s), got seat=%q donor=%+v", base, head, next.Seat, next.SplitDonor)
 				}
+			}
+		})
+	}
+}
+
+// carryForwardFixture records a verifier split call for run-a1 with the given donor paths
+// and failure causes, then settles it with the given answer ("no-split" or "amended").
+func carryForwardFixture(t *testing.T, answer string, sig item.SplitSignal, donor, failure []string) (*Loop, string, time.Time) {
+	t.Helper()
+	_, l, parent := splitFixture(t)
+	ctx := context.Background()
+	at := l.cfg.Now()
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := item.RecordSplitCall(ctx, tx, item.SplitCall{
+			Caller: item.SplitCallerVerifier, Timestamp: at, ItemID: parent,
+			RunID: "run-a1", DonorRef: pinRef("run-a1"), DonorSHA: "head-1", BaseSHA: "base-1",
+			Signals: []item.SplitSignal{sig}, Status: item.SplitCallStatusPending,
+			DonorPaths: donor, FailureEvidence: failure,
+		}); err != nil {
+			return err
+		}
+		if answer == item.SplitCallStatusAmended {
+			if _, err := tx.Exec(`INSERT INTO request_amendments (amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+				VALUES ('amend-1', ?, 1, 'run-design', '[]', '{}', 'hash-1', ?)`, parent, at.Format(time.RFC3339Nano)); err != nil {
+				return err
+			}
+			_, err := item.MarkSplitCallAmended(ctx, tx, parent, "run-design", "amend-1", at.Add(time.Minute))
+			return err
+		}
+		_, err := item.AnswerSplitNoSplit(ctx, tx, parent, "run-design", "one invariant", at.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return l, parent, at
+}
+
+func TestVerifierSplitAnswerCarriesForwardAcrossAdvancingRevisions(t *testing.T) {
+	ctx := context.Background()
+	s12 := item.SplitSignal{Signal: item.SplitSignalS12, Files: 2, AddedLines: 40, FileLimit: 5, AddedLineLimit: 200, Attempt: 2}
+	s1 := item.SplitSignal{Signal: item.SplitSignalS1, Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+	for _, answer := range []string{item.SplitCallStatusNoSplit, item.SplitCallStatusAmended} {
+		for _, tc := range []struct {
+			name    string
+			sig     item.SplitSignal
+			donor   []string
+			failure []string
+			cand    Candidate
+			covered bool
+		}{
+			{name: "S12 advanced revision same paths", sig: s12, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: true},
+			{name: "S12 in-place edit within same paths", sig: s12, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-1", HeadSHA: "head-3"}, covered: true},
+			{name: "S12 new donor path", sig: s12, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
+			{name: "S12 new failure cause", sig: s12, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
+			{name: "S1 non-growing advance", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: true},
+			{name: "S1 donor growth", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
+		} {
+			t.Run(answer+"/"+tc.name, func(t *testing.T) {
+				l, parent, at := carryForwardFixture(t, answer, tc.sig, tc.donor, tc.failure)
+				candidate := tc.cand
+				candidate.ItemID, candidate.RunID = parent, "run-next"
+				size := candidateSize{Files: 2, AddedLines: 40, FileLimit: 5, AddedLineLimit: 200}
+				if tc.sig.Signal == item.SplitSignalS1 {
+					size = candidateSize{Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+					if tc.name == "S1 donor growth" {
+						size = candidateSize{Files: 9, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+					}
+				}
+				donor := tc.donor
+				if tc.name == "S12 new donor path" {
+					donor = []string{"a.go", "b.go"}
+				}
+				failure := tc.failure
+				if tc.name == "S12 new failure cause" {
+					failure = []string{"gate:x", "gate:z"}
+				}
+				sig, ok := splitSignalFor(size, item.AttemptSplitLimit)
+				if !ok {
+					t.Fatal("candidate did not raise a split signal")
+				}
+				s, err := store.Open(ctx, l.cfg.Store, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				var covered bool
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					var err error
+					covered, err = verifierSplitAnswerCovers(r, candidate, sig, donor, failure)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if covered != tc.covered {
+					t.Fatalf("covered = %v, want %v (answer %s, at %v)", covered, tc.covered, answer, at)
+				}
+			})
+		}
+	}
+}
+
+func TestVerifierSplitAnswerLegacyEmptyDigestUsesExactSHA(t *testing.T) {
+	ctx := context.Background()
+	_, l, parent := splitFixture(t)
+	at := l.cfg.Now()
+	sig := item.SplitSignal{Signal: item.SplitSignalS12, Files: 2, AddedLines: 40, FileLimit: 5, AddedLineLimit: 200, Attempt: 2}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO split_calls (item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, amendment_id, no_split_reason, last_rejection_reason, created_at, answered_at)
+			VALUES (?, ?, 'run-legacy', '', 'head-1', 'base-1', ?, ?, 'run-design', '', 'legacy', '', ?, ?)`,
+			parent, item.SplitCallerVerifier, `[{"signal":"S12","files":2,"added_lines":40,"file_limit":5,"added_line_limit":200,"attempt":2}]`,
+			item.SplitCallStatusNoSplit, at.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		cand    Candidate
+		covered bool
+	}{
+		{name: "exact base and head", cand: Candidate{BaseSHA: "base-1", HeadSHA: "head-1"}, covered: true},
+		{name: "advanced head", cand: Candidate{BaseSHA: "base-1", HeadSHA: "head-2"}, covered: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := tc.cand
+			candidate.ItemID = parent
+			var covered bool
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				var err error
+				covered, err = verifierSplitAnswerCovers(r, candidate, sig, nil, nil)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if covered != tc.covered {
+				t.Fatalf("covered = %v, want %v", covered, tc.covered)
 			}
 		})
 	}

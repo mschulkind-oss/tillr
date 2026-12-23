@@ -531,6 +531,15 @@ CREATE INDEX IF NOT EXISTS item_edit_history_item ON item_edit_history(item_id, 
 	if err := store.RegisterColumn("item-split-calls", "split_calls", "amendment_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterColumn("item-split-calls", "split_calls", "scope_digest", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item-split-calls", "split_calls", "donor_paths", "BLOB NOT NULL DEFAULT '[]'"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item-split-calls", "split_calls", "failure_evidence", "BLOB NOT NULL DEFAULT '[]'"); err != nil {
+		panic(err)
+	}
 	// from idea.go
 	if err := store.RegisterDDL("idea-intake", `CREATE TABLE IF NOT EXISTS idea_intake (
  item_id TEXT PRIMARY KEY REFERENCES items(item_id), words_hash TEXT NOT NULL UNIQUE,

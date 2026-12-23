@@ -3,6 +3,7 @@ package boundary
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -75,4 +76,38 @@ func MeasureCandidateSize(
 		}
 	}
 	return size, nil
+}
+
+// CandidateDonorPaths lists the sorted, deduplicated repo-relative paths a candidate
+// changes in baseSHA..headSHA. It applies the same derived-mirror exclusion as
+// MeasureCandidateSize, so a carried-forward split answer is judged on the paths the
+// size measurement counts.
+func CandidateDonorPaths(
+	ctx context.Context,
+	worktree, baseSHA, headSHA, baseRef string,
+	git func(ctx context.Context, dir string, args ...string) (string, error),
+) ([]string, error) {
+	if worktree == "" || baseSHA == "" || headSHA == "" {
+		return nil, fmt.Errorf("candidate donor paths need a recorded worktree, base and head")
+	}
+	if git == nil {
+		git = BoundaryGit
+	}
+	args := []string{"diff", "--name-only", "-z", "--no-renames", "--no-relative", "--ignore-submodules=none",
+		"--end-of-options", baseSHA + "^{commit}", headSHA + "^{commit}", "--"}
+	if baseRef == "" {
+		args = append(args, ":(top,exclude)yolo-packs/tillr/files/local/share/tillr/")
+	}
+	out, err := git(ctx, worktree, args...)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths), nil
 }
