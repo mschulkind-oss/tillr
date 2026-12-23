@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -197,12 +198,14 @@ type syncBlock struct {
 // A tracked file deleted from the working tree is skipped, since there is nothing to read.
 func ReadSyncDocuments(root string) ([]SyncDocument, error) {
 	var designDirs []string
+	var roadmaps []string
 	if root != "" {
 		syncCfg, err := ReadSyncSettings(root)
 		if err != nil {
 			return nil, Usagef("%s", err)
 		}
 		designDirs = syncCfg.EffectiveDesignDirs()
+		roadmaps = syncCfg.Roadmaps
 	}
 	docs, err := docshare.ReadTrackedForDirs(root, designDirs)
 	if err != nil {
@@ -211,6 +214,37 @@ func ReadSyncDocuments(root string) ([]SyncDocument, error) {
 			return nil, Usagef("%s", err)
 		}
 		return nil, Externalf("%s", err)
+	}
+	if root != "" && len(roadmaps) > 0 {
+		seen := make(map[string]bool, len(docs))
+		for _, doc := range docs {
+			seen[doc.Path] = true
+		}
+		added := false
+		for _, rm := range roadmaps {
+			rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(rm)))
+			if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) || seen[rel] {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
+				if err := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", rel).Run(); err != nil {
+					continue
+				}
+			}
+			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, Externalf("reading %s: %v", rel, err)
+			}
+			docs = append(docs, SyncDocument{Path: rel, Content: content})
+			seen[rel] = true
+			added = true
+		}
+		if added {
+			sort.Slice(docs, func(i, j int) bool { return docs[i].Path < docs[j].Path })
+		}
 	}
 	return docs, nil
 }
