@@ -2462,6 +2462,13 @@ func StageSpecOutOfScope(spec StageSpec) bool {
 		spec.RewriteCall != nil, spec.FilingRead, len(spec.LeftUndone) > 0, spec.RetryCandidate)
 }
 
+// nonRetryOutOfScope applies the build-attempt scope gate to a planner decision without its
+// retry candidate, so the retry origin is checked only for an in-scope decision.
+func nonRetryOutOfScope(d Decision) bool {
+	return outsideBuildAttemptScope(d.BlockConflict != nil, d.DesignContinuationFrom != "", d.SplitCall != nil,
+		d.RewriteCall != nil, d.FilingRead, len(d.LeftUndone) > 0 || d.LeftUndoneCandidate != nil, nil)
+}
+
 // DecisionOutOfScope applies the same build-attempt scope gate to a planner decision.
 func DecisionOutOfScope(d Decision) bool {
 	return outsideBuildAttemptScope(d.BlockConflict != nil, d.DesignContinuationFrom != "", d.SplitCall != nil,
@@ -2535,10 +2542,49 @@ func (s *LaneStager) effectivePinVerdict(ctx context.Context, spec StageSpec) (P
 	if StageSpecOutOfScope(spec) {
 		return PinVerdict{Kind: PinVerdictExempt}, nil
 	}
-	if _, _, err := s.itemPinInspection(ctx, spec.ItemID); err != nil {
+	exists, pinSHA, err := s.itemPinInspection(ctx, spec.ItemID)
+	if err != nil {
 		return PinVerdict{}, fmt.Errorf("checking item pin for %s before staging: %w", spec.ItemID, err)
 	}
-	return v, nil
+	if !exists {
+		return PinVerdict{Kind: PinVerdictAbsent}, nil
+	}
+	if s.Store == "" || spec.BaseSHA == "" {
+		return v, nil
+	}
+	return s.proveNoVerdictPin(ctx, spec, pinSHA)
+}
+
+// proveNoVerdictPin proves an in-scope no-verdict pin read-only before any worktree change: the
+// pin is dropped when it predates spec.BaseSHA, and kept as P otherwise. Lookup and ancestry
+// errors are wrapped and returned.
+func (s *LaneStager) proveNoVerdictPin(ctx context.Context, spec StageSpec, pinSHA string) (PinVerdict, error) {
+	st, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return PinVerdict{}, fmt.Errorf("proving item pin of %s: opening store: %w", spec.ItemID, err)
+	}
+	defer st.Close()
+	base, err := s.git(ctx, s.Root, "merge-base", spec.BaseSHA, pinSHA)
+	if err != nil {
+		return PinVerdict{}, fmt.Errorf("proving item pin %s of %s against %s: merge-base: %w", pinSHA, spec.ItemID, spec.BaseSHA, err)
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return PinVerdict{}, fmt.Errorf("proving item pin %s of %s: no merge-base with %s", pinSHA, spec.ItemID, spec.BaseSHA)
+	}
+	var stale bool
+	err = st.ReadTx(ctx, func(r *store.Reader) error {
+		var e error
+		stale, e = lanepool.DonorPredatesTrunkUpdate(ctx, r, s.Root, base, pinSHA, spec.BaseSHA, spec.ItemID)
+		return e
+	})
+	if err != nil {
+		return PinVerdict{}, fmt.Errorf("proving item pin %s of %s on base %s: %w", pinSHA, spec.ItemID, spec.BaseSHA, err)
+	}
+	if stale {
+		return PinVerdict{Kind: PinVerdictDropped}, nil
+	}
+	return PinVerdict{Kind: PinVerdictKeep, SHA: pinSHA}, nil
 }
 
 // restoreSourcePin is the commit a collected non-pool lane is rebuilt from under the spec's
@@ -2670,7 +2716,10 @@ func (l *Loop) proveItemPinAndLane(ctx context.Context, r *store.Reader, d Decis
 	case !exists:
 		proof.pin = PinVerdict{Kind: PinVerdictAbsent}
 	default:
-		stale, e := l.staleAgainstTrunk(ctx, r, pinSHA, mainSHA, d.ItemID)
+		stale, e := proof.isStale(pinSHA), error(nil)
+		if !stale {
+			stale, e = l.staleAgainstTrunk(ctx, r, pinSHA, mainSHA, d.ItemID)
+		}
 		if e != nil {
 			return fmt.Errorf("prove item pin %s of %s on trunk %s: %w", pinSHA, d.ItemID, mainSHA, e)
 		}
@@ -2685,12 +2734,29 @@ func (l *Loop) proveItemPinAndLane(ctx context.Context, r *store.Reader, d Decis
 		return nil
 	}
 	lanePath := l.lanePath(d.LaneID)
-	if _, statErr := os.Stat(filepath.Join(lanePath, ".git")); statErr != nil {
-		return nil
+	if _, statErr := os.Stat(lanePath); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("prove lane %s of %s: %w", d.LaneID, d.ItemID, statErr)
 	}
-	head, err := l.revParse(ctx, lanePath, "HEAD")
+	if _, statErr := os.Stat(filepath.Join(lanePath, ".git")); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("prove lane %s .git of %s: %w", d.LaneID, d.ItemID, statErr)
+	}
+	head, err := l.git(ctx, lanePath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return fmt.Errorf("prove lane %s HEAD of %s: %w", d.LaneID, d.ItemID, err)
+	}
+	head = strings.TrimSpace(head)
+	if head == "" {
+		return fmt.Errorf("prove lane %s HEAD of %s: resolves to no commit", d.LaneID, d.ItemID)
+	}
+	if proof.isStale(head) {
+		proof.laneStale = true
+		return nil
 	}
 	stale, err := l.staleAgainstTrunk(ctx, r, head, mainSHA, d.ItemID)
 	if err != nil {

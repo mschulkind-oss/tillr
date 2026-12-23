@@ -2919,9 +2919,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		}
 		request := decision.RunRequest
 		// Build-attempt proof (D-ISD1, D-ISD3, D-ISD4): an empty origin is a defect and phase 1
-		// reads only, so nothing below mutates before these lookups succeed.
-		if err := checkRetryOrigin(decision.RetryCandidate); err != nil {
-			return nil, fmt.Errorf("staging %s: %w", decision.ItemID, err)
+		// reads only, so nothing below mutates before these lookups succeed. The non-retry
+		// scope gate runs first: an out-of-scope decision is exempt and its retry origin is not
+		// checked. An in-scope available retry with no origin is an error.
+		if !nonRetryOutOfScope(decision) {
+			if err := checkRetryOrigin(decision.RetryCandidate); err != nil {
+				return nil, fmt.Errorf("staging %s: %w", decision.ItemID, err)
+			}
 		}
 		proof, proofErr := l.proveCarriedHeads(ctx, decision, mainSHA)
 		if proofErr != nil {
@@ -3089,7 +3093,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						spec.KeptItemBaseSHA = conflict.LastTakeInSHA
 					}
 				}
-				if request.SessionTurn && conflict.ObjectorSessionID != "" {
+				if request.SessionTurn && conflict.ObjectorSessionID != "" && !proof.isStale(conflict.ObjectorHeadSHA) && !proof.isStale(conflict.DesignBranchHeadSHA) {
 					spec.SessionID = conflict.ObjectorSessionID
 					laneDir := l.laneDirPath(decision.LaneID)
 					if mkErr := os.MkdirAll(laneDir, 0o755); mkErr != nil {
@@ -3196,6 +3200,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		}
 		// Phase 2: drop only the carried heads phase 1 proved stale. This runs after the
 		// candidate and returned-session carry-over is set and before the split donor is read.
+		carriedHeadDropped := proof.isStale(spec.KeptHeadSHA)
 		dropStaleCarriedHead(&spec, &decision, proof)
 		pinVerdict, applyErr := l.applyItemPinAndLane(ctx, decision, proof)
 		if applyErr != nil {
@@ -3237,7 +3242,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				continue
 			}
 			spec.InputPaths = paths
-			if !revertedSession && !freshConflictReturn(decision) {
+			if !revertedSession && !freshConflictReturn(decision) && !carriedHeadDropped {
 				spec.Continue = spec.Continue || (decision.NodeIndex > 0 && !freshRetry && !freshCandidateReturn && decision.RetryCandidate == nil) || decision.WorkflowRestart
 			}
 			if decision.NodeIndex >= 1 && spec.KeptHeadSHA == "" &&
