@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -129,7 +132,7 @@ The owner's words follow at the very end of this brief in a byte-counted section
 
 // Validate pinned blobs, never loose worktree files. Existing source-marked items
 // (including a moved block) are not work produced by this turn.
-func ValidateIdea(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
+func ValidateIdea(ctx context.Context, root, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
 	v, err := IdeaIntakeFor(ctx, storePath, itemID)
 	if err != nil || v == nil {
 		return "", err
@@ -151,7 +154,8 @@ func ValidateIdea(ctx context.Context, storePath, itemID, worktree, baseSHA, hea
 	if len(raw) != v.Size || fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) != v.Hash {
 		return runhistory.RefusalWordsAltered + ": " + v.Path, nil
 	}
-	before, err := IdeaBlocksAt(ctx, git, worktree, baseSHA, "")
+	loc := ideaLocationsFor(root)
+	before, err := IdeaBlocksAt(ctx, git, worktree, baseSHA, "", ideaLocations{all: true})
 	if err != nil {
 		return "", err
 	}
@@ -179,7 +183,7 @@ func ValidateIdea(ctx context.Context, storePath, itemID, worktree, baseSHA, hea
 	}); err != nil {
 		return "", err
 	}
-	after, err := IdeaBlocksAt(ctx, git, worktree, headSHA, itemID)
+	after, err := IdeaBlocksAt(ctx, git, worktree, headSHA, itemID, loc)
 	if err != nil {
 		return "", err
 	}
@@ -188,17 +192,117 @@ func ValidateIdea(ctx context.Context, storePath, itemID, worktree, baseSHA, hea
 			return "", nil
 		}
 	}
-	return runhistory.RefusalIdeaNoOutcome + ": no new item block carries from=" + itemID, nil
+	detail := runhistory.RefusalIdeaNoOutcome + ": no new item block carries from=" + itemID
+	outside, err := ideaBlocksOutsideAt(ctx, git, worktree, headSHA, itemID, loc)
+	if err != nil {
+		return "", err
+	}
+	if len(outside) > 0 {
+		detail += "; found outside the outcome locations: " + strings.Join(outside, ", ")
+	}
+	return detail + "; outcomes must be under docs/, a configured [sync] roadmap, or a design directory (" + strings.Join(loc.dirs, ", ") + ") at the root or beside a configured roadmap", nil
 }
 
-func IdeaBlocksAt(ctx context.Context, git Git, worktree, sha, from string) (map[string]bool, error) {
-	names, err := git(ctx, worktree, "ls-tree", "-r", "--name-only", "-z", sha, "--", "docs/")
+// ideaLocations are the supported outcome document locations: docs/ anywhere,
+// the configured [sync] roadmaps themselves, and the design directories at the
+// root or beside each configured roadmap (winnow/docs/design/ beside
+// winnow/roadmap.md). Only configured roadmaps establish a subproject.
+type ideaLocations struct {
+	roadmaps []string
+	dirs     []string
+	// all admits every Markdown path; the base scan uses it so an identity that
+	// already exists anywhere stays old, even if a later turn moves it.
+	all bool
+}
+
+// ideaLocationsFor reads the trunk's [sync] settings, the same locations sync
+// routes as designs. Unreadable settings fall back to the defaults.
+func ideaLocationsFor(root string) ideaLocations {
+	loc := ideaLocations{dirs: append([]string(nil), settings.DefaultDesignDirs...)}
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return loc
+	}
+	loc.dirs = cfg.Sync.EffectiveDesignDirs()
+	for _, rm := range cfg.Sync.Roadmaps {
+		if p := strings.TrimSpace(filepath.ToSlash(rm)); p != "" {
+			loc.roadmaps = append(loc.roadmaps, path.Clean(p))
+		}
+	}
+	return loc
+}
+
+// outcomeDoc reports whether a tracked Markdown path at a candidate is a supported
+// outcome location.
+func (loc ideaLocations) outcomeDoc(name string) bool {
+	if loc.all {
+		return true
+	}
+	name = path.Clean(filepath.ToSlash(name))
+	if strings.HasPrefix(name, "docs/") || docshare.InDesignDir(name, loc.dirs) {
+		return true
+	}
+	for _, rm := range loc.roadmaps {
+		if name == rm {
+			return true
+		}
+		dir := path.Dir(rm)
+		if dir == "." || dir == "/" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(name, dir+"/"); ok && docshare.InDesignDir(rest, loc.dirs) {
+			return true
+		}
+	}
+	return false
+}
+
+// ideaMarkdownAt lists every tracked Markdown path at sha.
+func ideaMarkdownAt(ctx context.Context, git Git, worktree, sha string) ([]string, error) {
+	names, err := git(ctx, worktree, "ls-tree", "-r", "--name-only", "-z", sha)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range strings.Split(names, "\x00") {
+		if strings.HasSuffix(name, ".md") {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// ideaBlocksOutsideAt names the Markdown paths at sha that declare from=from
+// outside the supported outcome locations, so a refusal is diagnosable.
+func ideaBlocksOutsideAt(ctx context.Context, git Git, worktree, sha, from string, loc ideaLocations) ([]string, error) {
+	names, err := ideaMarkdownAt(ctx, git, worktree, sha)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, name := range names {
+		if loc.outcomeDoc(name) {
+			continue
+		}
+		raw, err := git(ctx, worktree, "show", sha+":"+name)
+		if err != nil {
+			return nil, err
+		}
+		if len(item.BlocksFrom(name, from, []byte(raw))) > 0 {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func IdeaBlocksAt(ctx context.Context, git Git, worktree, sha, from string, loc ideaLocations) (map[string]bool, error) {
+	names, err := ideaMarkdownAt(ctx, git, worktree, sha)
 	if err != nil {
 		return nil, err
 	}
 	ids := map[string]bool{}
-	for _, name := range strings.Split(names, "\x00") {
-		if !strings.HasSuffix(name, ".md") {
+	for _, name := range names {
+		if !loc.outcomeDoc(name) {
 			continue
 		}
 		raw, err := git(ctx, worktree, "show", sha+":"+name)

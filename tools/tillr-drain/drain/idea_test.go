@@ -104,9 +104,22 @@ func ideaOutcomeBlock(id string) string {
 }
 
 func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
-	for _, change := range []string{"words-missing", "words-altered", "idea-no-outcome", "existing-outcome", "marked-existing", "stored-existing", "quoted-outcome", "valid"} {
+	for _, change := range []string{"words-missing", "words-altered", "idea-no-outcome", "existing-outcome", "marked-existing", "stored-existing", "quoted-outcome", "valid", "subproject-valid", "subproject-roadmap", "subproject-excluded"} {
 		t.Run(change, func(t *testing.T) {
 			f, l := ideaTurnFixture(t)
+			if strings.HasPrefix(change, "subproject-") {
+				roadmap := "winnow/roadmap.md"
+				if change == "subproject-roadmap" {
+					roadmap = "winnow/planning.md"
+				}
+				writeForkFile(t, filepath.Join(f.root, ".tillr.toml"), "[sync]\nroadmaps = [\""+roadmap+"\"]\n")
+				if err := os.MkdirAll(filepath.Join(f.root, "winnow"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				writeForkFile(t, filepath.Join(f.root, roadmap), "# Winnow\n")
+				runGit(t, f.root, "add", ".tillr.toml", "winnow")
+				runGit(t, f.root, "commit", "-qm", "configure subproject roadmap")
+			}
 			if change == "existing-outcome" || change == "marked-existing" {
 				old := ideaOutcomeBlock("item-result")
 				if change == "marked-existing" {
@@ -119,6 +132,7 @@ func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
 			base := runGit(t, f.root, "rev-parse", TrunkRef)
 			target := l.laneTarget("lane-1")
 			runGit(t, target, "reset", "--hard", base)
+			runGit(t, target, "clean", "-fdq")
 			if change != "words-missing" {
 				if err := os.MkdirAll(filepath.Join(target, "docs/ideas"), 0755); err != nil {
 					t.Fatal(err)
@@ -130,6 +144,16 @@ func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
 				writeForkFile(t, filepath.Join(target, fixtureWordsPath), words)
 			}
 			outcome := ideaOutcomeBlock("item-result")
+			outPath := "docs/outcome.md"
+			fence := "docs/\n"
+			switch change {
+			case "subproject-valid":
+				outPath, fence = "winnow/docs/design/outcome.md", "docs/\nwinnow/\n"
+			case "subproject-roadmap":
+				outPath, fence = "winnow/planning.md", "docs/\nwinnow/\n"
+			case "subproject-excluded":
+				outPath, fence = "winnow/notes/outcome.md", "docs/\nwinnow/\n"
+			}
 			if change == "stored-existing" {
 				outcome = ideaOutcomeBlock("item-declared")
 			}
@@ -139,13 +163,16 @@ func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
 			if change == "quoted-outcome" {
 				outcome = "```markdown\n" + outcome + "```\n"
 			}
-			writeForkFile(t, filepath.Join(target, "docs/outcome.md"), outcome)
-			runGit(t, target, "add", "docs")
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(target, outPath)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(target, outPath), outcome)
+			runGit(t, target, "add", "docs", filepath.Dir(outPath))
 			runGit(t, target, "commit", "-qm", "idea outcome")
-			writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", FenceFile), "docs/\n")
+			writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", FenceFile), fence)
 			c := Candidate{ItemID: "item-request", RunID: "run-idea-1", LaneID: "lane-1", Worktree: target, BaseSHA: base, HeadSHA: runGit(t, target, "rev-parse", "HEAD")}
 			seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", base)
-			if change == "valid" {
+			if change == "valid" || change == "subproject-valid" || change == "subproject-roadmap" {
 				fixtureWrite(t, f, func(tx *store.Tx) error {
 					req := run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}
 					return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
@@ -157,15 +184,18 @@ func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
 			spy := &triageGateSpy{}
 			l.cfg.Steps = spy
 			_, landed, err := l.verify(context.Background(), &c, &LoopResult{}, nil)
-			if change == "valid" {
+			if change == "valid" || change == "subproject-valid" || change == "subproject-roadmap" {
 				if err != nil || !landed || spy.gates != 1 {
 					t.Fatalf("valid: gates=%d landed=%v err=%v", spy.gates, landed, err)
 				}
 				return
 			}
 			want := change
-			if change == "existing-outcome" || change == "marked-existing" || change == "stored-existing" || change == "quoted-outcome" {
+			if change == "existing-outcome" || change == "marked-existing" || change == "stored-existing" || change == "quoted-outcome" || change == "subproject-excluded" {
 				want = "idea-no-outcome"
+			}
+			if change == "subproject-excluded" && !strings.Contains(c.RefusalDetail, "winnow/notes/outcome.md") {
+				t.Fatalf("refusal does not name the excluded path: %q", c.RefusalDetail)
 			}
 			if err != nil || landed || spy.gates != 0 || !strings.HasPrefix(c.RefusalDetail, want) {
 				t.Fatalf("refusal: gates=%d landed=%v detail=%q err=%v", spy.gates, landed, c.RefusalDetail, err)

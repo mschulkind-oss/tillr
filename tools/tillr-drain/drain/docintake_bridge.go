@@ -235,7 +235,7 @@ func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byt
 }
 
 func (l *Loop) validateIdea(ctx context.Context, c Candidate) (string, error) {
-	return docintake.ValidateIdea(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+	return docintake.ValidateIdea(ctx, l.cfg.Root, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
 func (l *Loop) runCandidateCheck(ctx context.Context, c Candidate, argv []string) (string, error) {
