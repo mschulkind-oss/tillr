@@ -143,6 +143,7 @@ Borrowed from Gas City's `internal/gitcred` (`cmd_import_credential.go`), `inter
   - `source = "file:<PATH>"` (must be `0600`, read at exec time), or
   - `source = "helper"` with `argv = ["..."]` (non-interactive JSON credential provider with secret-safe error codes and a `10s` timeout).
 - **Literal-secret refusal:** `tillr pack check`, `tillr pack resolve`, and `tillr credential add` actively reject values matching secret prefixes (`ghp_`, `github_pat_`, `sk-`, `AKIA`, `xoxb-`, PEM headers) in pack files or `credentials.toml` with a clear error directing the user to a pointer.
+- **Pointer validation stays read-only:** `pack check`, `pack resolve`, and `credential add` validate credential-file mode, TOML shape, slot names, pointer types, helper argv/timeout syntax, and literal-secret absence through `cred.Load` / `cred.ValidateSlot`, but do not dereference `env:`, `file:`, or `helper` pointers. Consequently these commands never require a secret to be available, invoke a helper, or place a secret value in stdout; only an execution path that actually launches a hook resolves declared slots.
 - **Ambient secret stripping:** Orchestrator-invoked pack commands and hooks strip inherited environment variables whose names contain `TOKEN`, `SECRET`, `PASSWORD`, `PRIVATE_KEY`, `API_KEY`, `ACCESS_KEY`, or `CREDENTIAL`, injecting *only* credentials explicitly declared in the pack's `requires_credentials = ["<slot>"]` and bound in `credentials.toml`. Failure logs redact resolved secret values before writing events.
 
 ---
