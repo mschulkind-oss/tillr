@@ -539,6 +539,10 @@ func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
 		"Companion-plan schema",
 		"planning-actions: none",
 		"### Task <local_id>: <Title>",
+		"is the literal word `none` alone, with no trailing prose",
+		"The full cancellation line is `- **Cancelled by ruling:** `<doc>#<id>` — <reason>`; it is only for",
+		"Never put completed-commit prose in either field",
+		"tillr-item sync --check-plan docs/design/<stem>-plan.md --root . --json",
 	} {
 		if !strings.Contains(PlanCompanionSchemaRule, want) {
 			t.Fatalf("PlanCompanionSchemaRule missing %q: %q", want, PlanCompanionSchemaRule)

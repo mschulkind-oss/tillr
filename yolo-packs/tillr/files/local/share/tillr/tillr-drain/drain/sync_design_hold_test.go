@@ -405,7 +405,7 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndRetiresNeedsCompanionPla
 	if steps.plans != 1 || steps.works != 0 || steps.gates != 0 || steps.lands != 0 {
 		t.Fatalf("counts = plans:%d works:%d gates:%d lands:%d, want 1/0/0/0", steps.plans, steps.works, steps.gates, steps.lands)
 	}
-	for _, want := range []string{"follow the Mirrored design instructions to write its companion plan <stem>-plan.md", "write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "## Tasks", "**Waits on questions:**", "reconciliation pass", "last defense on plan quality", "rework task"} {
+	for _, want := range []string{"follow the Mirrored design instructions to write its companion plan <stem>-plan.md", "write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "## Tasks", "**Waits on questions:**", "reconciliation pass", "last defense on plan quality", "rework task", "the literal `none` alone", "Completed tasks take no cancellation line", "tillr-item sync --check-plan docs/design/<stem>-plan.md --root . --json", "- **Cancelled by ruling:** `<doc>#<id>` — <reason>"} {
 		if !strings.Contains(steps.planBrief, want) {
 			t.Fatalf("plan brief missing %q:\n%s", want, steps.planBrief)
 		}
