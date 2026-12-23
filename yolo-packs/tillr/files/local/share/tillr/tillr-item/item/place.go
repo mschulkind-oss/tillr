@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/mschulkind-oss/tillr/handaction"
+	"math/big"
 	"strings"
 	"time"
 
@@ -310,6 +311,20 @@ func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, pres
 			return keys
 		}
 	}
+	// Pass 1 keeps every key within 64 bytes across roadmap-free neighbours; Pass 2
+	// widens past 64 bytes only when roadmap boundaries block every such window.
+	for _, allowOver64 := range []bool{false, true} {
+		if keys := widenedInsertionKeys(target, rest, pos, allowOver64); keys != nil {
+			return keys
+		}
+	}
+	return []string{}
+}
+
+// widenedInsertionKeys tries each roadmap-free window of increasing width around
+// pos and returns the first whose interval holds the new keys under allowOver64.
+// It is nil when no window does.
+func widenedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowOver64 bool) []string {
 	for width := 1; width <= len(rest)+1; width++ {
 		first := max(0, pos-width+1)
 		last := min(pos, len(rest)+1-width)
@@ -339,7 +354,7 @@ func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, pres
 			if roadmapped {
 				continue
 			}
-			fresh, ok := allocateIntervalKeys(lo, hi, width)
+			fresh, ok := intervalKeys(lo, hi, width, allowOver64)
 			if !ok || len(fresh) != width {
 				continue
 			}
@@ -357,7 +372,7 @@ func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, pres
 			return keys
 		}
 	}
-	return []string{}
+	return nil
 }
 
 func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos int) []string {
@@ -399,8 +414,8 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 			if roadmapped {
 				continue
 			}
-			left, okLeft := allocateIntervalKeys(lo, target.rank, pos-start)
-			right, okRight := allocateIntervalKeys(target.rank, hi, end-pos-1)
+			left, okLeft := intervalKeys(lo, target.rank, pos-start, false)
+			right, okRight := intervalKeys(target.rank, hi, end-pos-1, false)
 			if !okLeft || !okRight {
 				continue
 			}
@@ -428,151 +443,147 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 	return nil
 }
 
-// betweenKeys returns a strict lexical gap, or false when a prefix ending in
-// zeros leaves none. A length bound makes repeated moves repair rather than grow
+// betweenKeys returns a strict lexical gap, or false when none exists within the
+// 64-byte key cap. A length bound makes repeated moves repair rather than grow
 // keys without limit. Empty hi means the list's end, not an unranked neighbour.
+// Only the lo+"m" fast path is taken directly; every other gap is allocated
+// exactly by intervalKeys with allowOver64 false, so a miss here tells the caller
+// to widen and respace its non-roadmap neighbours.
 func betweenKeys(lo, hi string) (string, bool) {
-	if hi == "" {
-		if key := lo + "m"; len(key) <= 64 {
-			return key, true
-		}
-		// lo is already at the 64-byte cap, so the open tail is advanced by
-		// changing its first byte that is below 'z' to the midpoint above it.
-		alphabet := RankAlphabet
-		if strings.ContainsRune(lo, '-') {
-			alphabet = validRankChars
-		}
-		last := len(alphabet) - 1
-		for i := 0; i < len(lo); i++ {
-			digit := strings.IndexByte(alphabet, lo[i])
-			if digit >= 0 && digit < last {
-				return lo[:i] + string(alphabet[(digit+last+1)/2]), true
-			}
-		}
+	if key := lo + "m"; len(key) <= 64 && (hi == "" || key < hi) {
+		return key, true
+	}
+	keys, ok := intervalKeys(lo, hi, 1, false)
+	if !ok || len(keys) != 1 {
 		return "", false
 	}
-	if lo >= hi {
-		return "", false
-	}
-	candidate := lo + "m"
-	if candidate < hi && len(candidate) <= 64 {
-		return candidate, true
-	}
-	common := 0
-	for common < len(lo) && common < len(hi) && lo[common] == hi[common] {
-		common++
-	}
-	alphabet := RankAlphabet
-	if strings.ContainsRune(lo, '-') || strings.ContainsRune(hi, '-') {
-		alphabet = validRankChars
-	}
-	last := len(alphabet) - 1
-	if common < len(lo) {
-		a := strings.IndexByte(alphabet, lo[common])
-		b := strings.IndexByte(alphabet, hi[common])
-		if b-a > 1 {
-			candidate = lo[:common] + string(alphabet[(a+b)/2])
-			return candidate, len(candidate) <= 64
-		}
-		// The gap is one byte wide at common: any key that keeps hi[common] below
-		// its last byte or extends lo's suffix sits between lo and hi.
-		for i := common + 1; i < len(lo); i++ {
-			digit := strings.IndexByte(alphabet, lo[i])
-			if digit >= 0 && digit < last {
-				candidate = lo[:i] + string(alphabet[(digit+last+1)/2])
-				return candidate, len(candidate) <= 64
-			}
-		}
-		if len(hi) > common+1 {
-			return hi[:common+1], true
-		}
-		return "", false
-	}
-	for i := common; i < len(hi); i++ {
-		digit := strings.IndexByte(alphabet, hi[i])
-		if digit > 0 {
-			prefix := hi[:i] + string(alphabet[(digit-1)/2])
-			if len(prefix)+1 <= 64 {
-				return prefix + "m", true
-			}
-			return prefix, len(prefix) <= 64
-		}
-	}
-	if len(hi) > common+1 {
-		return hi[:common+1], true
-	}
-	return "", false
+	return keys[0], true
 }
 
-// allocateIntervalKeys fills count strictly ascending keys inside (lo, hi) by
-// binary bisection, so respaced keys stay near log2(count) bytes deep instead of
-// forming a sequential chain. ok is false when some bisection step has no gap.
-func allocateIntervalKeys(lo, hi string, count int) ([]string, bool) {
-	if count == 0 {
+// intervalKeys returns n strictly ascending keys inside the open interval (lo, hi),
+// exact over the rank alphabet: RankAlphabet (base 36) or validRankChars (base 37,
+// minimum byte '-') when lo or hi contains '-'. lo == "" is the open lower end and
+// hi == "" is the open upper end at the tail of the order. The rules are in
+// docs/design/tillr-item-split.md (D-SP22 item 2).
+//
+// A bounded hi with lo >= hi, or hi == lo + a0 repeated k times, is a finite strict
+// gap whose keys are lo+a0^j for j = 1..k-1. An unbounded hi and every other bounded
+// hi form an infinite strict gap, allocated at the smallest width L from 1 that
+// holds n keys. With allowOver64 false, keys are capped at 64 bytes; with true,
+// finite gaps may use longer prefixes and infinite gaps may widen past 64 bytes.
+// ok is false when the gap cannot hold n keys under that policy.
+func intervalKeys(lo, hi string, n int, allowOver64 bool) ([]string, bool) {
+	if n <= 0 {
 		return nil, true
 	}
-	dst := make([]string, count)
-	if fillIntervalKeys(lo, hi, dst) {
-		return dst, true
-	}
-	// Bisection can pick a midpoint that leaves an empty sub-gap even when the
-	// whole interval has room (for example ("a", "a0000") with three keys). The
-	// sequential chain takes the first key above lo each time and still fits.
-	fresh, ok := greedyIntervalKeys(lo, hi, count)
-	if !ok {
-		return nil, false
-	}
-	return fresh, true
-}
-
-// greedyIntervalKeys takes the smallest key above the cursor each time. The
-// smallest admissible successor leaves the most room for the keys after it, so
-// the greedy sequence fits whenever any ascending sequence of count keys fits.
-func greedyIntervalKeys(lo, hi string, count int) ([]string, bool) {
 	alphabet := RankAlphabet
 	if strings.ContainsRune(lo, '-') || strings.ContainsRune(hi, '-') {
 		alphabet = validRankChars
 	}
-	dst := make([]string, 0, count)
-	cursor := lo
-	for range count {
-		next, ok := successorKey(cursor, alphabet)
-		if !ok || (hi != "" && next >= hi) {
+	a0 := alphabet[:1]
+	if _, ok := rankValue(lo, alphabet); !ok {
+		return nil, false
+	}
+	if hi != "" {
+		if _, ok := rankValue(hi, alphabet); !ok {
 			return nil, false
 		}
-		dst = append(dst, next)
-		cursor = next
-	}
-	return dst, true
-}
-
-// successorKey returns the smallest key above g that is at most 64 bytes long.
-// Extending g by its first byte is smallest; at the 64-byte cap, the last byte
-// that is not the alphabet's maximum is raised and everything after it dropped.
-func successorKey(g, alphabet string) (string, bool) {
-	if len(g) < 64 {
-		return g + alphabet[:1], true
-	}
-	for i := len(g) - 1; i >= 0; i-- {
-		digit := strings.IndexByte(alphabet, g[i])
-		if digit >= 0 && digit < len(alphabet)-1 {
-			return g[:i] + string(alphabet[digit+1]), true
+		// Finite strict gap: lo >= hi, or hi == lo + a0^k.
+		if lo >= hi || (strings.HasPrefix(hi, lo) && strings.Trim(hi[len(lo):], a0) == "") {
+			totalAvail := 0
+			if lo < hi {
+				totalAvail = len(hi) - len(lo) - 1
+			}
+			capacity := totalAvail
+			if !allowOver64 {
+				capacity = min(totalAvail, 64-len(lo))
+				capacity = max(capacity, 0)
+			}
+			if n > capacity {
+				return nil, false
+			}
+			keys := make([]string, n)
+			for j := range keys {
+				keys[j] = lo + strings.Repeat(a0, j+1)
+			}
+			return keys, true
 		}
 	}
-	return "", false
+	// Infinite strict gap: scan widths from 1 for the first L holding n keys.
+	base := big.NewInt(int64(len(alphabet)))
+	for width := 1; allowOver64 || width <= 64; width++ {
+		minVal := new(big.Int)
+		if lo != "" {
+			if len(lo) < width {
+				minVal, _ = rankValue(lo+strings.Repeat(a0, width-len(lo)), alphabet)
+			} else {
+				minVal, _ = rankValue(lo[:width], alphabet)
+				minVal.Add(minVal, big.NewInt(1))
+			}
+		}
+		maxVal := new(big.Int).Exp(base, big.NewInt(int64(width)), nil)
+		maxVal.Sub(maxVal, big.NewInt(1))
+		if hi != "" {
+			if len(hi) <= width {
+				maxVal, _ = rankValue(hi+strings.Repeat(a0, width-len(hi)), alphabet)
+				maxVal.Sub(maxVal, big.NewInt(1))
+			} else {
+				maxVal, _ = rankValue(hi[:width], alphabet)
+			}
+		}
+		avail := new(big.Int).Sub(maxVal, minVal)
+		avail.Add(avail, big.NewInt(1))
+		if avail.Cmp(big.NewInt(int64(n))) < 0 {
+			continue
+		}
+		keys := make([]string, n)
+		count := big.NewInt(int64(n))
+		for i := range keys {
+			// minVal + (i*avail + avail/2) / n: strictly increasing, all within [minVal, maxVal].
+			offset := new(big.Int).Mul(big.NewInt(int64(i)), avail)
+			offset.Add(offset, new(big.Int).Rsh(avail, 1))
+			offset.Quo(offset, count)
+			keys[i] = rankString(new(big.Int).Add(minVal, offset), width, alphabet)
+		}
+		return keys, true
+	}
+	return nil, false
 }
 
-func fillIntervalKeys(lo, hi string, dst []string) bool {
-	if len(dst) == 0 {
-		return true
+// rankValue reads a key as an integer in base len(alphabet), most significant byte
+// first. ok is false when s has a byte outside alphabet.
+func rankValue(s, alphabet string) (*big.Int, bool) {
+	v := new(big.Int)
+	base := big.NewInt(int64(len(alphabet)))
+	for i := 0; i < len(s); i++ {
+		digit := strings.IndexByte(alphabet, s[i])
+		if digit < 0 {
+			return nil, false
+		}
+		v.Mul(v, base)
+		v.Add(v, big.NewInt(int64(digit)))
 	}
-	mid := len(dst) / 2
-	key, ok := betweenKeys(lo, hi)
-	if !ok {
-		return false
+	return v, true
+}
+
+// rankString writes v as a width-byte key in base len(alphabet); v must be below
+// len(alphabet)^width.
+func rankString(v *big.Int, width int, alphabet string) string {
+	buf := make([]byte, width)
+	base := big.NewInt(int64(len(alphabet)))
+	rem := new(big.Int).Set(v)
+	digit := new(big.Int)
+	for i := width - 1; i >= 0; i-- {
+		rem.DivMod(rem, base, digit)
+		buf[i] = alphabet[digit.Int64()]
 	}
-	dst[mid] = key
-	return fillIntervalKeys(lo, key, dst[:mid]) && fillIntervalKeys(key, hi, dst[mid+1:])
+	return string(buf)
+}
+
+// allocateIntervalKeys fills count strictly ascending keys inside (lo, hi) within
+// the 64-byte key cap. It is intervalKeys with allowOver64 false.
+func allocateIntervalKeys(lo, hi string, count int) ([]string, bool) {
+	return intervalKeys(lo, hi, count, false)
 }
 
 // scopedInsertionKeys is insertionKeys for a narrowed sync (allowed non-nil). When
