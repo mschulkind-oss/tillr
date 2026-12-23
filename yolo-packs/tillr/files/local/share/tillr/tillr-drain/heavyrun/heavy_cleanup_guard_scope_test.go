@@ -182,6 +182,7 @@ func TestHeavyTwoPriorRunGuardsAreEachReconciledBeforeNextProof(t *testing.T) {
 // Two dead-supervisor guards must never share an owner token: a survivor of one test
 // process carries its token, and a shared token would attribute it to another checkout.
 func TestDeadSupervisorGuardOwnerTokensAreUnique(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	first, _ := deadSupervisorGuard(t, root, HeavyCleanupGuard+".unique-a")
 	second, _ := deadSupervisorGuard(t, root, HeavyCleanupGuard+".unique-b")

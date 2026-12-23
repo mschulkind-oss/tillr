@@ -336,6 +336,7 @@ func TestHeavyProgressEventsSilentWhenUnitsDoNotAdvance(t *testing.T) {
 func TestHeavyProgressEventsWatchDeclarationCheckLogGrowth(t *testing.T) {
 	t.Parallel()
 	t.Run("growing-log", func(t *testing.T) {
+		t.Parallel()
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
 		storePath := newHeavyProgressStore(t)
@@ -474,6 +475,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 	})
 
 	t.Run("silent-log", func(t *testing.T) {
+		t.Parallel()
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
 		storePath := newHeavyProgressStore(t)

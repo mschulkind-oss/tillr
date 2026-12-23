@@ -31,6 +31,7 @@ func TestASubreaperReapsTheOrphansItAdoptsAndLeavesItsOwnChild(t *testing.T) {
 		subreaperHelper(t, dir)
 		return
 	}
+	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -257,6 +258,7 @@ func TestReapAdoptedOrphansLeavesAnUnrelatedZombieForItsOwner(t *testing.T) {
 		}
 		return
 	}
+	t.Parallel()
 	runSubreaperHelper(t, envName, testName)
 }
 
@@ -300,5 +302,6 @@ func TestFinishHeavyTreeKillsOwnedAndLeavesAnUnrelatedZombieForItsOwner(t *testi
 		}
 		return
 	}
+	t.Parallel()
 	runSubreaperHelper(t, envName, testName)
 }
