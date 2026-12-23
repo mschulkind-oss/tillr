@@ -14,7 +14,7 @@ vantage:
 # Work reaches tillr through several doors, and every door ends in the same shape - implementation plan
 
 **Design:** [`tillr-intake-paths.md`](./tillr-intake-paths.md)
-**Design stamped at:** `8db2cbf5cd79800f47dd12fe6b230b6bb30cbb02`
+**Design stamped at:** `1e98a4e0c5478be8f8355349fca435d68d7e96fb`
 
 **Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), cancellation reconciliation, seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN8`](./tillr-intake-paths.md#D-IN8), plus [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) settled as Option A under the open-question gate) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Tasks `in1` (`364f5ad2`, extended with `alert-triage` in `e6086e3a` and retired from active dispatch via `Cancelled by ruling` under [`D-IN7`](./tillr-intake-paths.md#D-IN7)), `in2` (`23e4a8c5`), and `in5` (`894789dd`, extended with `alert-triage` in `e6086e3a` and retired from active dispatch via `Cancelled by ruling` under [`D-IN8`](./tillr-intake-paths.md#D-IN8) after `65e0e34e` retired `landing.json`) are built on `HEAD`. Under [per-step question holds](../reference/tillr-per-step-question-holds.md), the remaining tasks (`in3` and `in4`) wait on zero open questions (`Waits on questions: none`) and are dispatchable per their `After:` edges.
 
