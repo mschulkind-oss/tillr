@@ -708,3 +708,26 @@ func TestOriginWatchTelemetryKeepsIdleWithoutWakingTrigger(t *testing.T) {
 		t.Fatal("valid origin event did not wake the idle trigger")
 	}
 }
+
+const dupBridgeBlock = `[[tickets.bridge]]
+name = "fb"
+adapter = ["fake"]
+mode = "bidirectional"
+actor = "project:tillr/agent"
+`
+
+func TestOriginWatchStartupDuplicateBridgeDiagnosticIsNonFatalWithoutOrigin(t *testing.T) {
+	f, l := passFixture(t)
+	originWriteFile(t, filepath.Join(f.root, ".tillr.toml"), "\n"+dupBridgeBlock)
+	if err := os.MkdirAll(filepath.Join(f.root, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	originWriteFile(t, filepath.Join(f.root, ".tillr", "local.toml"), dupBridgeBlock)
+	if _, sup, err := l.startOriginWatch(context.Background()); err != nil || sup != nil {
+		t.Fatalf("duplicate bridge without origin watchers: sup=%v err=%v; want inert and non-fatal", sup, err)
+	}
+	originWriteFile(t, filepath.Join(f.root, ".tillr", "local.toml"), dupBridgeBlock+"\n[origin]\nwatch = 3\n")
+	if _, _, err := l.startOriginWatch(context.Background()); err == nil {
+		t.Fatal("invalid origin table alongside a duplicate bridge must still fail startup")
+	}
+}

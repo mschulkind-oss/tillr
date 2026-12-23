@@ -33,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -48,6 +49,12 @@ const (
 func (l *Loop) startOriginWatch(ctx context.Context) (context.Context, *originwatch.Supervisor, error) {
 	cfg, err := settings.ReadWithOverlay(l.cfg.Root)
 	if err != nil {
+		// Run already reports settings errors such as a ticket bridge declared in both
+		// files as a non-fatal diagnostic. Only an origin table that may be configured
+		// makes the error fatal, because then the watchers cannot be read safely.
+		if !originTableDeclared(l.cfg.Root) {
+			return ctx, nil, nil
+		}
 		return ctx, nil, err
 	}
 	if len(cfg.Origin.Watchers) == 0 {
@@ -83,6 +90,28 @@ func (l *Loop) startOriginWatch(ctx context.Context) (context.Context, *originwa
 		return ctx, nil, err
 	}
 	return originwatch.WithContext(ctx, sup), sup, nil
+}
+
+// originTableDeclared reports whether the tracked .tillr.toml or the local overlay
+// declares an [origin] table, or whether either file cannot be decoded (fail closed).
+func originTableDeclared(root string) bool {
+	for _, name := range []string{filepath.Join(root, ".tillr.toml"), filepath.Join(root, ".tillr", "local.toml")} {
+		raw, err := os.ReadFile(name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		var tables map[string]any
+		if err := toml.Unmarshal(raw, &tables); err != nil {
+			return true
+		}
+		if _, ok := tables["origin"]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Loop) recordOriginTelemetry(ctx context.Context, tel originwatch.Telemetry) {

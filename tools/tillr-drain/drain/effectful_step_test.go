@@ -36,6 +36,7 @@ var nonEffectfulPassPhases = map[string]bool{
 	"observe_running_without_run":  true,
 	"observe_slot_idle":            true,
 	"observe_trunk":                true,
+	"origin_sync":                  true,
 	"plan":                         true,
 	"read_terminal_record":         true,
 	"reconcile_landed_items":       true,
