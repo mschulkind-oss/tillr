@@ -238,3 +238,89 @@ func TestStartupProfileChoosesTheFirstOpenProfileAsStartupState(t *testing.T) {
 		t.Fatalf("startup chose an infrastructure-closed fallback: %+v", sel)
 	}
 }
+
+// A quota-closed preferred profile with an infrastructure-closed fallback stays
+// in force at index 0. Its explanation names the closure and the blocker, not
+// "all quota windows open", at startup and on an unchanged live Select.
+func TestProfileHoldExplainsClosureAndInfraBlockedFallback(t *testing.T) {
+	t.Parallel()
+	in := selInputs(0, nil, poolStatuses(0.9)...)
+	in.Closed = map[string]bool{"b1": true}
+	sel, why := StartupProfile(in)
+	if sel.Index != 0 || sel.Changed {
+		t.Fatalf("startup moved off index 0: %+v", sel)
+	}
+	for _, want := range []string{"preferred profile (1/2) stays in force: a1 five_hour used 0.90 >= 0.80", "fallback (2/2) infrastructure closure on b1"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("startup why %q lacks %q", why, want)
+		}
+	}
+	if strings.Contains(why, "all quota windows open") {
+		t.Fatalf("startup why still claims every quota window is open: %q", why)
+	}
+	live := SelectProfile(in)
+	if live.Changed || live.Index != 0 || live.Cause != "" {
+		t.Fatalf("unchanged live selection = %+v", live)
+	}
+	if got := ProfileHoldWhy(in, live); got != why {
+		t.Fatalf("live hold why %q, want %q", got, why)
+	}
+}
+
+// Recovery: once the closure clears, the explanation returns to the open text,
+// and a reopened fallback is still explained as an actual switch.
+func TestProfileHoldRecoversWhenClosuresClear(t *testing.T) {
+	t.Parallel()
+	in := selInputs(0, nil, poolStatuses(0.1)...)
+	in.Closed = map[string]bool{"b1": true}
+	sel := SelectProfile(in)
+	if got := ProfileHoldWhy(in, sel); got != "preferred profile (1/2); all quota windows open" {
+		t.Fatalf("recovered hold why = %q", got)
+	}
+	away := selInputs(0, nil, poolStatuses(0.9)...)
+	switched := SelectProfile(away)
+	if !switched.Changed || !strings.HasPrefix(ProfileWhy(away.Names, 0, switched, selAt), "switched from pref at ") {
+		t.Fatalf("actual switch explanation lost: %+v", switched)
+	}
+}
+
+// A fallback in force names the higher-ranked closure while it stays selected.
+func TestProfileHoldNamesHigherRankedClosureForFallbackInForce(t *testing.T) {
+	t.Parallel()
+	in := selInputs(1, nil, poolStatuses(0.9)...)
+	sel := SelectProfile(in)
+	if sel.Changed || sel.Index != 1 {
+		t.Fatalf("selection = %+v", sel)
+	}
+	if got := ProfileHoldWhy(in, sel); !strings.HasPrefix(got, "fallback profile (2/2) stays in force; higher-ranked profiles still closed: pref (1/2) quota-closed: a1 five_hour used 0.90") {
+		t.Fatalf("fallback hold why = %q", got)
+	}
+}
+
+// Every profile is quota-closed and the fallback is also infrastructure-closed:
+// profile 0 stays in force, and the explanation names both the preferred closure
+// and the fallback's quota and infrastructure blockers, at startup and on an
+// unchanged live Select, without recording a switch.
+func TestProfileHoldNamesInfraBlockerWhenEveryProfileIsQuotaClosed(t *testing.T) {
+	t.Parallel()
+	statuses := poolStatuses(0.9)
+	statuses[2] = selStatus("b1", []string{"quota-b"}, selAt, "", selWindow("five_hour", 0.9))
+	in := selInputs(0, nil, statuses...)
+	in.Closed = map[string]bool{"b1": true}
+	sel, why := StartupProfile(in)
+	if sel.Index != 0 || sel.Changed {
+		t.Fatalf("startup moved off index 0: %+v", sel)
+	}
+	for _, want := range []string{"a1 five_hour used 0.90 >= 0.80", "fallback (2/2) quota-closed: b1 five_hour used 0.90", "infrastructure closure on b1"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("startup why %q lacks %q", why, want)
+		}
+	}
+	live := SelectProfile(in)
+	if live.Changed || live.Index != 0 || live.Cause != "" {
+		t.Fatalf("unchanged live selection = %+v", live)
+	}
+	if got := ProfileHoldWhy(in, live); got != why {
+		t.Fatalf("live hold why %q, want %q", got, why)
+	}
+}

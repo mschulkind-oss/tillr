@@ -442,3 +442,120 @@ func TestNewLoopChoosesTheStartingProfileFromStoredReadingsWithoutASwitchEvent(t
 		t.Fatalf("open preferred startup line = %q", line)
 	}
 }
+
+// A quota-closed preferred profile whose only fallback is infrastructure-closed
+// stays in force. The startup line and the live explanation name the closure and
+// the blocker, record no drain.profile-switched event and fabricate no switch time.
+func TestProfileHoldExplainsClosureAndInfraBlockedFallbackWithoutSwitch(t *testing.T) {
+	ctx := context.Background()
+	sf := newSwitchFixture(t)
+	l := sf.l
+	backendRun(t, sf.f, "fall-broken", "fall", 2)
+	sf.reading(t, sf.at, "", 0.9)
+
+	cfg := l.cfg
+	cfg.Policy = nil
+	started, err := NewLoop(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := started.ProfileStartLine()
+	if !strings.Contains(line, "loop: profile pref (1/2 of [pref, fall]") || !strings.Contains(line, "preferred profile (1/2) stays in force: pref five_hour used 0.90 >= 0.80") || !strings.Contains(line, "infrastructure closure on fall") {
+		t.Fatalf("startup line = %q", line)
+	}
+	if strings.Contains(line, "all quota windows open") {
+		t.Fatalf("startup line still claims every window is open: %q", line)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := l.selectProfile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.policyMu.RLock()
+	why, switchedAt, from := l.policyState.Why, l.policyState.SwitchedAt, l.policyState.SwitchedFrom
+	idx := l.policyState.ProfileIndex
+	l.policyMu.RUnlock()
+	if idx != 0 || sf.profile() != "pref" {
+		t.Fatalf("unchanged selection moved to index %d profile %q", idx, sf.profile())
+	}
+	if !strings.Contains(why, "stays in force") || !strings.Contains(why, "infrastructure closure on fall") {
+		t.Fatalf("live explanation = %q", why)
+	}
+	if switchedAt != nil || from != "" {
+		t.Fatalf("unchanged selection fabricated a switch: at %v from %q", switchedAt, from)
+	}
+	if n := len(sf.switches(t)); n != 0 {
+		t.Fatalf("unchanged selection recorded %d drain.profile-switched events", n)
+	}
+}
+
+// The preferred profile is quota-closed and its only fallback is both quota-closed
+// and infrastructure-closed. The startup line and the live explanation name the
+// fallback's blockers, keep index 0 and record no drain.profile-switched event.
+func TestProfileHoldNamesFallbackQuotaAndInfraBlockersWithoutSwitch(t *testing.T) {
+	ctx := context.Background()
+	sf := newSwitchFixture(t)
+	l := sf.l
+	backendRun(t, sf.f, "fall-broken", "fall", 2)
+	sf.reading(t, sf.at, "", 0.9)
+
+	// Give the fallback a quota group too, and a stored reading at the closing fraction.
+	fallRef := l.cfg.PolicyProfileRefs[1]
+	fall, _, _, err := readPolicyContent(fallRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fall.Backends["fall"] = Backend{Adapter: fall.Backends["fall"].Adapter, Model: "m-fall", Quota: []string{"quota-fall"}, Reserve: 0.2}
+	raw, err := json.Marshal(fall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fallRef, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, sf.f, func(tx *store.Tx) error {
+		windows := `[{"kind":"five_hour","fraction":0.9}]`
+		_, err := tx.Exec(`INSERT INTO backend_quota(backend,command,observed_at,reserve,windows,error) VALUES('fall',?,?,0.2,?,'')`,
+			`["quota-fall"]`, sf.at.UnixMilli(), windows)
+		return err
+	})
+
+	cfg := l.cfg
+	cfg.Policy = nil
+	started, err := NewLoop(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := started.ProfileStartLine()
+	for _, want := range []string{"pref five_hour used 0.90 >= 0.80", "fall (2/2) quota-closed: fall", "infrastructure closure on fall"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("startup line %q lacks %q", line, want)
+		}
+	}
+	if strings.Contains(line, "all quota windows open") {
+		t.Fatalf("startup line still claims every window is open: %q", line)
+	}
+
+	for i := 0; i < 2; i++ {
+		if err := l.selectProfile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.policyMu.RLock()
+	why, switchedAt, from := l.policyState.Why, l.policyState.SwitchedAt, l.policyState.SwitchedFrom
+	idx := l.policyState.ProfileIndex
+	l.policyMu.RUnlock()
+	if idx != 0 || sf.profile() != "pref" {
+		t.Fatalf("unchanged selection moved to index %d profile %q", idx, sf.profile())
+	}
+	if !strings.Contains(why, "infrastructure closure on fall") {
+		t.Fatalf("live explanation = %q", why)
+	}
+	if switchedAt != nil || from != "" {
+		t.Fatalf("unchanged selection fabricated a switch: at %v from %q", switchedAt, from)
+	}
+	if n := len(sf.switches(t)); n != 0 {
+		t.Fatalf("unchanged selection recorded %d drain.profile-switched events", n)
+	}
+}

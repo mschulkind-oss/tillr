@@ -294,27 +294,9 @@ func ProfileDetail(names []string, sel ProfileSelection) string {
 	if sel.Index >= 0 && sel.Index < len(names) {
 		name = names[sel.Index]
 	}
-	c := sel.Closure
 	switch sel.Cause {
 	case CauseQuotaClosed, CauseAllQuotaClosed:
-		if c == nil {
-			return ""
-		}
-		if c.Reason != "" {
-			return c.Backend + " " + c.Reason
-		}
-		if c.Window.Kind != "" {
-			s := fmt.Sprintf("%s %s used %.2f >= %.2f (reserve %.2f", c.Backend, c.Window.Kind, c.Window.Fraction, 1-c.Reading.Reserve, c.Reading.Reserve)
-			if c.Window.ResetAt != nil {
-				s += "; resets " + c.Window.ResetAt.UTC().Format(time.RFC3339)
-			}
-			return s + ")"
-		}
-		s := c.Backend + " refused by the provider"
-		if c.Reading.ResetAt != nil {
-			s += "; resets " + c.Reading.ResetAt.UTC().Format(time.RFC3339)
-		}
-		return s
+		return closureDetail(sel.Closure)
 	case CauseQuotaReopened:
 		if sel.Opened == nil {
 			return name + " reopened"
@@ -326,6 +308,106 @@ func ProfileDetail(names []string, sel ProfileSelection) string {
 		return fmt.Sprintf("%s reopened (%s; reserve %.2f)", name, strings.Join(parts, ", "), sel.Opened.Reading.Reserve)
 	}
 	return ""
+}
+
+// closureDetail names one quota closure: the backend, the closing window or
+// refusal or failed probe, and any reset time.
+func closureDetail(c *ProfileClosure) string {
+	if c == nil {
+		return ""
+	}
+	if c.Reason != "" {
+		return c.Backend + " " + c.Reason
+	}
+	if c.Window.Kind != "" {
+		s := fmt.Sprintf("%s %s used %.2f >= %.2f (reserve %.2f", c.Backend, c.Window.Kind, c.Window.Fraction, 1-c.Reading.Reserve, c.Reading.Reserve)
+		if c.Window.ResetAt != nil {
+			s += "; resets " + c.Window.ResetAt.UTC().Format(time.RFC3339)
+		}
+		return s + ")"
+	}
+	s := c.Backend + " refused by the provider"
+	if c.Reading.ResetAt != nil {
+		s += "; resets " + c.Reading.ResetAt.UTC().Format(time.RFC3339)
+	}
+	return s
+}
+
+// profileName is the name of the profile at index i, or a numbered stand-in.
+func profileName(names []string, i int) string {
+	if i >= 0 && i < len(names) {
+		return names[i]
+	}
+	return fmt.Sprintf("profile %d", i+1)
+}
+
+// infraClosedBackends lists the backends of p that an infrastructure ending holds closed.
+func (in ProfileInputs) infraClosedBackends(p *Policy) []string {
+	var out []string
+	for _, name := range ActiveSeatBackends(p) {
+		if in.Closed[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// blockerText says why the profile at index i cannot be taken over: its quota
+// closure, its infrastructure-closed backends, or its missing fresh reading.
+func (in ProfileInputs) blockerText(i int, p *Policy, closure *ProfileClosure) string {
+	label := fmt.Sprintf("%s (%d/%d)", profileName(in.Names, i), i+1, len(in.Policies))
+	var parts []string
+	if closure != nil {
+		parts = append(parts, "quota-closed: "+closureDetail(closure))
+	}
+	if infra := in.infraClosedBackends(p); len(infra) > 0 {
+		parts = append(parts, "infrastructure closure on "+strings.Join(infra, ", "))
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "no fresh quota reading")
+	}
+	return label + " " + strings.Join(parts, "; ")
+}
+
+// ProfileHoldWhy explains the profile in force when no switch happened. A
+// preferred profile with a quota closure says so and names every fallback
+// that stays blocked; a fallback in force names the higher-ranked profiles
+// still closed. Only a preferred profile with no closure reads "all quota
+// windows open".
+func ProfileHoldWhy(in ProfileInputs, sel ProfileSelection) string {
+	n := len(in.Policies)
+	closures := make([]*ProfileClosure, n)
+	for i, p := range in.Policies {
+		closures[i], _ = in.profileState(p)
+	}
+	var head string
+	var from, to int
+	var lead string
+	switch {
+	case sel.AllClosed:
+		head = ProfileWhy(in.Names, 0, ProfileSelection{Index: 0, Cause: CauseAllQuotaClosed, Closure: sel.Closure}, in.At)
+		from, to = 1, n
+		lead = "; no fallback is open: "
+	case sel.Index == 0:
+		if closures[0] == nil {
+			return fmt.Sprintf("preferred profile (1/%d); all quota windows open", n)
+		}
+		head = fmt.Sprintf("preferred profile (1/%d) stays in force: %s", n, closureDetail(closures[0]))
+		from, to = 1, n
+		lead = "; no fallback is open: "
+	default:
+		head = fmt.Sprintf("fallback profile (%d/%d) stays in force", sel.Index+1, n)
+		from, to = 0, sel.Index
+		lead = "; higher-ranked profiles still closed: "
+	}
+	var blockers []string
+	for i := from; i < to; i++ {
+		blockers = append(blockers, in.blockerText(i, in.Policies[i], closures[i]))
+	}
+	if len(blockers) == 0 {
+		return head
+	}
+	return head + lead + strings.Join(blockers, "; ")
 }
 
 // ProfileWhy renders the human reason for the profile now in force.
@@ -409,10 +491,8 @@ func StartupProfile(in ProfileInputs) (sel ProfileSelection, why string) {
 		if detail := ProfileDetail(in.Names, sel); detail != "" {
 			why += ": " + detail
 		}
-	case sel.AllClosed:
-		why = ProfileWhy(in.Names, 0, ProfileSelection{Index: 0, Cause: CauseAllQuotaClosed, Closure: sel.Closure}, in.At)
 	default:
-		why = fmt.Sprintf("preferred profile (1/%d); all quota windows open", n)
+		why = ProfileHoldWhy(in, sel)
 	}
 	return sel, why
 }
@@ -479,6 +559,13 @@ func (s ProfileSwitcher) Select(ctx context.Context) error {
 	in.Policies, in.Names, in.Active = policies, names, active
 	sel := SelectProfile(in)
 	if !sel.Changed {
+		// The profile stays in force: refresh its explanation only. No event,
+		// no switch timestamp.
+		s.Mu.Lock()
+		if s.State.ProfileIndex == active {
+			s.State.Why, s.State.SkippedProfiles = ProfileHoldWhy(in, sel), sel.Skipped
+		}
+		s.Mu.Unlock()
 		return nil
 	}
 	return s.apply(ctx, names, active, sel, at)
