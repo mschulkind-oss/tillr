@@ -979,3 +979,149 @@ func TestPreLandingSettlementOfANonGraduationWithMissingDocStillSettleFails(t *t
 		t.Fatalf("conflict was answered despite the missing document: %+v", got)
 	}
 }
+
+// A conflict answer that only adds an open Vantage OQ to the design document, and does not touch
+// its companion plan, parks the item on that committed question. The plan does not declare the
+// item, so the sync would otherwise fault definition-sync-failed ("does not declare item").
+func TestALandedAnswerAddingOnlyAnOpenOQToTheDesignDocParksOnItsQuestion(t *testing.T) {
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "design before the conflict answer")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n\n## Open Questions\n\n1. 💬 **OQ-DE1: Which engine?**\n\n   <!-- vantage: question id=OQ-DE1 -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n")
+	runGit(t, f.root, "add", "docs/design/foo.md")
+	runGit(t, f.root, "commit", "-qm", "conflict answer adds OQ-DE1")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	c := item.Conflict{
+		ConflictID:      "conflict-run-item-foo-t1-a3",
+		ItemID:          "item-foo-t1",
+		RunID:           "run-item-foo-t1-a2",
+		Text:            "a conflict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     "run-item-foo-t1-a3",
+		BodyRef:         "docs/design/foo-plan.md#task-t1-build-it",
+		BlockedCriteria: []string{},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ?, design_doc = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "docs/design/foo.md", "item-foo-t1"); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	if err := l.answerBlock(ctx, Candidate{
+		ItemID:        "item-foo-t1",
+		RunID:         c.DesignRunID,
+		LaneID:        "lane-1",
+		BaseSHA:       base,
+		HeadSHA:       head,
+		BlockConflict: &c,
+	}); err != nil {
+		t.Fatalf("an OQ-only conflict answer stopped the loop: %v", err)
+	}
+	if got, _ := conflictOf(t, f, "item-foo-t1"); got.Status != "question" || got.WaitingOn != "owner" || got.QuestionRef != "docs/design/foo.md#OQ-DE1" {
+		t.Fatalf("conflict did not park on the committed OQ: %+v", got)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if got, ok := faults["item-foo-t1"]; ok {
+			t.Fatalf("the OQ-only answer faulted the item: %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A design that already carries an open OQ does not make a later answer's own question moot: an
+// answer that only edits the wording of that old question must not park on it, and an answer that
+// adds a new OQ beside an older open one parks on the new one, not the old one.
+func TestALandedAnswerParksOnlyOnTheOQItAdds(t *testing.T) {
+	const oldOQ = "1. 💬 **OQ-OLD: Which store?**\n\n   <!-- vantage: question id=OQ-OLD -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n"
+	const newOQ = "\n2. 💬 **OQ-NEW: Which cache?**\n\n   <!-- vantage: question id=OQ-NEW -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n"
+	cases := []struct {
+		name, base, head, want string
+	}{
+		{"pre-existing question alone does not suppress the fault", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + oldOQ + "\nWording edit.\n", ""},
+		{"newly added question is selected beside an older open one", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + oldOQ + newOQ, "docs/design/foo.md#OQ-NEW"},
+		{"a settled old question is not an OQ-only addition", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + strings.Replace(oldOQ, "_(empty — fill in when decided)_", "Use SQLite.", 1) + newOQ, ""},
+		{"a re-worded old question is not an OQ-only addition", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + strings.Replace(oldOQ, "Which store?", "Which database?", 1) + newOQ, ""},
+		{"a removed old question is not an OQ-only addition", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + newOQ, ""},
+		{"a binding decision added beside a new OQ is not OQ-only", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + oldOQ + newOQ + "\n## Decisions\n\nUse SQLite for all engines.\n", ""},
+		{"a binding paragraph added before a new OQ is not OQ-only", "## Open Questions\n\n" + oldOQ, "## Open Questions\n\n" + oldOQ + "\nUse SQLite for all engines.\n" + newOQ, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-foo-t1")
+			ctx := context.Background()
+			if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n\n"+tc.base)
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "design before the answer")
+			base := runGit(t, f.root, "rev-parse", "HEAD")
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n\n"+tc.head)
+			runGit(t, f.root, "add", "docs/design/foo.md")
+			runGit(t, f.root, "commit", "-qm", "conflict answer")
+			head := runGit(t, f.root, "rev-parse", "HEAD")
+			got := l.committedDesignQuestion(ctx, Candidate{BaseSHA: base, HeadSHA: head}, "docs/design/foo-plan.md")
+			want := tc.want
+			if got != want {
+				t.Fatalf("committedDesignQuestion = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// An answer commit that changes any path besides its design document is not an OQ-only change, so
+// it never parks on the question it adds: the other change has its own definition to sync.
+func TestALandedAnswerThatAlsoChangesAnotherFileIsNotOQOnly(t *testing.T) {
+	const oldOQ = "1. 💬 **OQ-OLD: Which store?**\n\n   <!-- vantage: question id=OQ-OLD -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n"
+	const newOQ = "\n2. 💬 **OQ-NEW: Which cache?**\n\n   <!-- vantage: question id=OQ-NEW -->\n\n   **Answer:**\n   > _(empty — fill in when decided)_\n"
+	for _, tc := range []struct {
+		name  string
+		extra string
+	}{
+		{"companion plan", "docs/design/foo-plan.md"},
+		{"unrelated file", "tools/unrelated.go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-foo-t1")
+			ctx := context.Background()
+			if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n\n## Open Questions\n\n"+oldOQ)
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n")
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "design before the answer")
+			base := runGit(t, f.root, "rev-parse", "HEAD")
+			writeForkFile(t, filepath.Join(f.root, "docs/design/foo.md"), "---\ntitle: Foo\nstage: DESIGN\nstatus: in-review\n---\n\n# Foo\n\n## Open Questions\n\n"+oldOQ+newOQ)
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(f.root, tc.extra)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, tc.extra), "changed in the same answer\n")
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "conflict answer with an extra change")
+			head := runGit(t, f.root, "rev-parse", "HEAD")
+			if got := l.committedDesignQuestion(ctx, Candidate{BaseSHA: base, HeadSHA: head}, "docs/design/foo-plan.md"); got != "" {
+				t.Fatalf("a mixed answer was taken as OQ-only: %q", got)
+			}
+		})
+	}
+}

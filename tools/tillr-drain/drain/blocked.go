@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/graphstore"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -950,6 +951,175 @@ func (l *Loop) answerBlock(ctx context.Context, candidate Candidate) error {
 	return err
 }
 
+// committedDesignQuestion names the open Vantage OQ that a landed answer commit adds to its design
+// document, when the commit is an OQ-only change to that design document: it changes no other
+// path (in particular not the companion plan), removes no line, re-states no question the design
+// already carried at BaseSHA, and adds at least one open question. Such an answer has no definition to sync
+// for the item: if the document does not declare the item (answerDefinitionError), the item parks on
+// the committed question rather than faulting definition-sync-failed. It returns the reference
+// (design document, "#", OQ id), or "" when the answer is not such a commit.
+func (l *Loop) committedDesignQuestion(ctx context.Context, candidate Candidate, file string) string {
+	if file == "" || l.cfg.Root == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" || candidate.BaseSHA == candidate.HeadSHA {
+		return ""
+	}
+	design := file
+	if strings.HasSuffix(file, "-plan.md") {
+		design = strings.TrimSuffix(file, "-plan.md") + ".md"
+	}
+	out, err := l.git(ctx, l.cfg.Root, "diff-tree", "-r", "--name-only", "--no-renames", candidate.BaseSHA, candidate.HeadSHA)
+	if err != nil {
+		return ""
+	}
+	paths := strings.Fields(out)
+	if len(paths) != 1 || paths[0] != design {
+		return ""
+	}
+	// The commit must only add lines: any removed or re-worded line is an edit to a question the
+	// design already carried, not an addition of an open one.
+	stat, err := l.git(ctx, l.cfg.Root, "diff", "--numstat", "--no-renames", candidate.BaseSHA, candidate.HeadSHA, "--", design)
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(stat)
+	if len(fields) < 2 || fields[1] != "0" {
+		return ""
+	}
+	text, err := l.fileAt(ctx, l.cfg.Root, candidate.HeadSHA, design)
+	if err != nil {
+		return ""
+	}
+	// Only a question the answer itself adds counts. Every question the design carried at BaseSHA
+	// must survive unchanged in state (an answer that settles or re-words an old question is not an
+	// OQ-only addition), and the question chosen is the first new open one in document order.
+	before := map[string]string{}
+	if old, err := l.fileAt(ctx, l.cfg.Root, candidate.BaseSHA, design); err == nil {
+		for id, state := range vantageQuestionStates(design, []byte(old)) {
+			before[id] = state
+		}
+	}
+	after := vantageQuestionStates(design, []byte(text))
+	for id := range before {
+		if state, ok := after[id]; !ok || state != before[id] {
+			return ""
+		}
+	}
+	for _, q := range vantageQuestionsOrdered(design, []byte(text)) {
+		if _, existed := before[q.ID]; !existed && after[q.ID] != docquestions.QuestionAnswered {
+			if !l.additionsStayInQuestion(ctx, candidate, design, text, q) {
+				return ""
+			}
+			return design + "#" + q.ID
+		}
+	}
+	return ""
+}
+
+// additionsStayInQuestion reports whether every line the answer added to the design document lies
+// inside the question's own block (its list item, through the indented lines that continue it), so
+// a decision appended elsewhere in the same document is not mistaken for an OQ-only answer.
+func (l *Loop) additionsStayInQuestion(ctx context.Context, candidate Candidate, design, text string, q docquestions.Question) bool {
+	diff, err := l.git(ctx, l.cfg.Root, "diff", "-U0", "--no-renames", candidate.BaseSHA, candidate.HeadSHA, "--", design)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(text, "\n")
+	start, end := questionBlockBounds(lines, q.Line)
+	// The Open Questions heading that introduces the block may be part of the same addition.
+	from := start
+	for k := start - 1; k >= 1; k-- {
+		if strings.TrimSpace(lines[k-1]) == "" {
+			continue
+		}
+		if openQuestionsHeadingRe.MatchString(lines[k-1]) {
+			from = k
+		}
+		break
+	}
+	for _, h := range hunkHeaderRe.FindAllStringSubmatch(diff, -1) {
+		first, _ := strconv.Atoi(h[1])
+		count := 1
+		if h[2] != "" {
+			count, _ = strconv.Atoi(h[2])
+		}
+		for n := first; n < first+count; n++ {
+			if n < from || n > end {
+				if n-1 < len(lines) && strings.TrimSpace(lines[n-1]) == "" {
+					continue
+				}
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// openQuestionsHeadingRe matches the heading that introduces a document's Open Questions section.
+var openQuestionsHeadingRe = regexp.MustCompile(`(?i)^#{1,6}\s+(?:\d+(?:\.\d+)*\.?\s+)?Open\s+Questions\b`)
+
+// hunkHeaderRe reads the new-side start and length of a unified diff hunk.
+var hunkHeaderRe = regexp.MustCompile(`(?m)^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
+
+// questionBlockBounds returns the 1-based first and last line of the list item that carries the
+// question at line (its directive line). The item starts at the nearest column-0 line at or above
+// it and runs through the indented lines after it; blank lines inside it are part of it.
+func questionBlockBounds(lines []string, line int) (int, int) {
+	start := line
+	for k := line; k > 1; k-- {
+		prev := lines[k-2]
+		if strings.TrimSpace(prev) == "" || prev[0] == ' ' || prev[0] == '\t' {
+			continue
+		}
+		start = k - 1
+		break
+	}
+	end := line
+	for end < len(lines) {
+		next := lines[end]
+		if strings.TrimSpace(next) == "" {
+			end++
+			continue
+		}
+		if next[0] != ' ' && next[0] != '\t' {
+			break
+		}
+		end++
+	}
+	return start, end
+}
+
+// vantageQuestionsOrdered lists a document's Vantage OQs in document order.
+func vantageQuestionsOrdered(relPath string, raw []byte) []docquestions.Question {
+	var qs []docquestions.Question
+	for _, q := range docquestions.ParseDocument(relPath, raw, docquestions.DefaultStages()).Questions {
+		if q.ID != "" {
+			qs = append(qs, q)
+		}
+	}
+	return qs
+}
+
+// vantageQuestionStates maps every question id a document carries to its state, whatever the state.
+func vantageQuestionStates(relPath string, raw []byte) map[string]string {
+	states := map[string]string{}
+	for _, q := range docquestions.ParseDocument(relPath, raw, docquestions.DefaultStages()).Questions {
+		if q.ID != "" {
+			states[q.ID] = q.State
+		}
+	}
+	return states
+}
+
+// vantageQuestionOrder lists the ids of a document's Vantage OQs in document order.
+func vantageQuestionOrder(relPath string, raw []byte) []string {
+	var ids []string
+	for _, q := range docquestions.ParseDocument(relPath, raw, docquestions.DefaultStages()).Questions {
+		if q.ID != "" {
+			ids = append(ids, q.ID)
+		}
+	}
+	return ids
+}
+
 func (l *Loop) recordBlockAnswer(ctx context.Context, candidate Candidate) error {
 	return l.recordBlockAnswerThen(ctx, candidate, nil)
 }
@@ -1032,6 +1202,8 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 			_, _ = l.refreshTrunkCache(ctx, trunkTip)
 		}
 	}
+	// The git reads for a parked answer run before the write transaction (git is refused inside it).
+	committedRef := l.committedDesignQuestion(ctx, candidate, file)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		// An answered conflict returns its item to the queue; a terminal item stays put.
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
@@ -1042,7 +1214,11 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		}
 		if file != "" {
 			if err := l.syncAnswerBlock(ctx, tx, c, blockID, file, raw); err != nil {
-				return err
+				var undeclared *answerDefinitionError
+				if !errors.As(err, &undeclared) || committedRef == "" {
+					return err
+				}
+				c.QuestionRef, c.QuestionRunID = committedRef, candidate.RunID
 			}
 		}
 		if c.QuestionRef != "" {
