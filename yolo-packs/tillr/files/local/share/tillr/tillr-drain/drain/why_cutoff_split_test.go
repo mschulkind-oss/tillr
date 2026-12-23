@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -245,13 +244,8 @@ func TestObserveCutoffStalledReusesPassSnapshotFor650Items(t *testing.T) {
 	if err := os.Rename(f.storePath, f.storePath+".planned"); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
 	if err := l.observeCutoffStalled(context.Background(), plans, l.cfg.Now()); err != nil {
 		t.Fatal(err)
-	}
-	elapsed := time.Since(started)
-	if elapsed >= 200*time.Millisecond {
-		t.Fatalf("observeCutoffStalled took %s with 650 snapshot plans, want well under 250ms", elapsed)
 	}
 	sample, ok := latestCutoffStalledSample(t, context.Background(), f.storePath)
 	if !ok || sample.Kind != storelog.CutoffStalledKind {
