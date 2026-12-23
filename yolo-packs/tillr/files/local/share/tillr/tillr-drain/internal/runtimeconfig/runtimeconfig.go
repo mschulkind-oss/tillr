@@ -27,6 +27,7 @@ const ChangedKind = "drain.config-changed"
 // selection that predates this set.
 const (
 	OrdinaryLanes         = "ordinary_lanes"
+	MinLanes              = "min_lanes"
 	ExpressLanes          = "express_lanes"
 	PolicyPath            = "policy_path"
 	BackendCaps           = "backend_caps"
@@ -56,11 +57,11 @@ var RequestIntakeSources = []string{
 }
 
 // Keys lists every operator-settable key in display order.
-var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused, DispatchRoadmapFocus, DispatchScopeRules}
+var Keys = []string{OrdinaryLanes, ExpressLanes, PolicyPath, BackendCaps, SeatCaps, WorkCaps, SeatProfile, DispatchIntakeSources, DispatchScopeUnpaused, DispatchRoadmapFocus, DispatchScopeRules, MinLanes}
 
 // Groups maps a `config --reset` group name to the keys it clears.
 var Groups = map[string][]string{
-	"lanes":    {OrdinaryLanes},
+	"lanes":    {OrdinaryLanes, MinLanes},
 	"express":  {ExpressLanes},
 	"policy":   {PolicyPath, SeatProfile},
 	"alloc":    {BackendCaps, SeatCaps, WorkCaps},
@@ -147,6 +148,11 @@ func Validate(key string, valueJSON []byte) error {
 	case OrdinaryLanes:
 		var n int
 		if err := json.Unmarshal(valueJSON, &n); err != nil || n < 0 {
+			return fmt.Errorf("%s must be an integer of zero or more, got %s", key, valueJSON)
+		}
+	case MinLanes:
+		var n *int
+		if err := json.Unmarshal(valueJSON, &n); err != nil || n == nil || *n < 0 {
 			return fmt.Errorf("%s must be an integer of zero or more, got %s", key, valueJSON)
 		}
 	case ExpressLanes:

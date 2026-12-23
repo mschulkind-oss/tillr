@@ -208,8 +208,16 @@ func NewControllerWithTarget(cfg Config, initialTarget, maxLanes int) *Controlle
 // Target returns the controller's current effective lane target (0 before the
 // first Update unless constructed with NewControllerWithTarget).
 func (c *Controller) Target() int {
+	return c.TargetOr(0)
+}
+
+// TargetOr returns fallback before initialization, preserving zero as a valid target.
+func (c *Controller) TargetOr(fallback int) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.initialized {
+		return fallback
+	}
 	return c.target
 }
 
@@ -291,13 +299,17 @@ func (c *Controller) Classify(sig Signals) (State, string) {
 // Update evaluates sig at timestamp now against the configured ceiling maxLanes
 // and returns the resulting AIMD decision.
 func (c *Controller) Update(now time.Time, maxLanes int, sig Signals) Decision {
+	return c.UpdateWithFloor(now, c.cfg.MinLanes, maxLanes, sig)
+}
+
+// UpdateWithFloor uses the live floor in place of the configured default without
+// resetting congestion state or cooldown. Zero is a valid floor.
+func (c *Controller) UpdateWithFloor(now time.Time, minLanes, maxLanes int, sig Signals) Decision {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if maxLanes < 0 {
-		maxLanes = 0
-	}
-	floor := min(c.cfg.MinLanes, maxLanes)
+	maxLanes = max(0, maxLanes)
+	floor := min(max(0, minLanes), maxLanes)
 
 	if !c.initialized {
 		c.target = maxLanes

@@ -317,3 +317,72 @@ func TestLoopAIMDEffectiveOrdinaryLaneLimit(t *testing.T) {
 		t.Fatalf("io_psi=20%% effectiveOrdinaryLaneLimit = %d, want 2", got)
 	}
 }
+
+func TestLoopAIMDClampsToLiveOrdinaryLaneFloor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := gateTimingStore(t, t.TempDir())
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	l := &Loop{cfg: LoopConfig{
+		Lanes:     []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "express-1"},
+		Store:     path,
+		LiveScale: true,
+		Now:       func() time.Time { return now },
+		Report:    &bytes.Buffer{},
+	}}
+	l.scale.aimdReadPSI = func() aimd.PSIReadings {
+		return aimd.PSIReadings{Available: true, CPUAvg60: 99, MemAvg60: 99, IOAvg60: 99}
+	}
+	refresh := func(startup bool) {
+		t.Helper()
+		if err := l.refreshLaneCount(ctx, startup); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sample := func(n int) {
+		for range n {
+			now = now.Add(aimd.DefaultCooldown)
+			l.evaluateAIMD(nil, now)
+		}
+	}
+	assertLimit := func(want int) {
+		t.Helper()
+		if got := l.effectiveOrdinaryLaneLimit(l.rotationLanes()); got != want {
+			t.Errorf("effective ordinary limit = %d, want %d", got, want)
+		}
+	}
+	saveFloor := func(floor int) {
+		t.Helper()
+		if _, err := ScaleTargets(ctx, path, ScaleRequest{MinLanes: &floor}); err != nil {
+			t.Fatal(err)
+		}
+		refresh(false)
+	}
+
+	refresh(true)
+	sample(8)
+	assertLimit(1) // Unset floor with a positive ceiling.
+	saveFloor(4)
+	assertLimit(4) // Takes effect on refresh, before the next AIMD sample.
+	sample(8)
+	assertLimit(4)
+	if got := l.effectiveOrdinaryLaneLimit([]string{"lane-1", "lane-2"}); got != 2 {
+		t.Errorf("floor above available lanes: limit = %d, want 2", got)
+	}
+	if err := Scale(ctx, path, 0); err != nil {
+		t.Fatal(err)
+	}
+	refresh(false)
+	assertLimit(0) // An ordinary target of zero always wins over a positive floor.
+	if err := Scale(ctx, path, 5); err != nil {
+		t.Fatal(err)
+	}
+	refresh(false)
+	assertLimit(4) // Lowering the target did not overwrite the saved floor.
+	saveFloor(0)
+	sample(8)
+	assertLimit(0)
+	if got := l.effectiveRotationLanes(); len(got) != 1 || got[0] != "express-1" {
+		t.Errorf("zero ordinary floor under congestion: rotation = %v, want only express-1", got)
+	}
+}

@@ -1065,9 +1065,10 @@ func scaleFace(args []string) int {
 	path := fs.String("store", "", "the loop's store for machine-local targets (default: <root>/.tillr/state.db)")
 	maxAgents := fs.Int("max-agents", -1, "machine-local running-agent limit; saved in the selected store's drain_runtime_config (0 stops new ordinary starts)")
 	lanes := fs.Int("lanes", -1, "alias for --max-agents; machine-local and saved in drain_runtime_config")
+	minLanes := fs.Int("min-lanes", -1, "machine-local AIMD floor for ordinary lanes (default floor 1; 0 allows backoff to zero; -1 leaves it unchanged; capped by --max-agents)")
 	express := fs.Int("express", -1, "machine-local express-agent limit; saved in drain_runtime_config (0 stops new express starts)")
 	pause := fs.Bool("pause", false, "pause the newest running workers above a lowered limit and hold them until there is room")
-	wait := fs.Bool("wait", false, "block until a running loop acknowledges the target on its next pass")
+	wait := fs.Bool("wait", false, "block until a running loop acknowledges the target on its next pass (not supported with --min-lanes)")
 	waitTimeout := fs.Duration("wait-timeout", time.Minute, "how long --wait blocks before giving up (the saved target is kept)")
 	asJSON := fs.Bool("json", false, "emit the result as JSON")
 	if err := parseFlags(fs, args); err != nil {
@@ -1085,8 +1086,14 @@ func scaleFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	if !hasOrdinary && !setFlags["express"] {
-		return fail(drain.Usagef("scale needs --max-agents N (or --lanes N), --express M, or both (counts >= 0)"))
+	if *wait && setFlags["min-lanes"] {
+		return fail(drain.Usagef("scale --wait is not supported with --min-lanes"))
+	}
+	if *minLanes < -1 {
+		return fail(drain.Usagef("scale --min-lanes must be zero or more, or -1 to leave it unchanged"))
+	}
+	if !hasOrdinary && !setFlags["express"] && *minLanes == -1 {
+		return fail(drain.Usagef("scale needs --max-agents N (or --lanes N), --express M, or --min-lanes N"))
 	}
 	if (hasOrdinary && target < 0) || (setFlags["express"] && *express < 0) {
 		return fail(drain.Usagef("scale counts must be zero or more"))
@@ -1097,6 +1104,9 @@ func scaleFace(args []string) int {
 	}
 	if setFlags["express"] {
 		req.Express = express
+	}
+	if *minLanes >= 0 {
+		req.MinLanes = minLanes
 	}
 	ctx := context.Background()
 	res, err := drain.ScaleTargets(ctx, *path, req)
@@ -1131,6 +1141,9 @@ func scaleFace(args []string) int {
 					fmt.Printf("loop: comments.max_running %d exceeds ordinary lane target %d; comment desks are clamped to %d and share the ordinary lanes\n", cfg.Comments.MaxRunning, *req.Ordinary, *req.Ordinary)
 				}
 			}
+		}
+		if req.MinLanes != nil {
+			fmt.Printf("loop: saved machine-local ordinary AIMD floor %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.MinLanes, *path)
 		}
 		if req.Express != nil {
 			fmt.Printf("loop: saved machine-local express lane target %d in %s (drain_runtime_config); takes effect on the next pass or start\n", *req.Express, *path)

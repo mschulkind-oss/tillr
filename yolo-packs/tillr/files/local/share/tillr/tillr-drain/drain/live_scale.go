@@ -39,12 +39,11 @@ func init() {
 	}
 }
 
-// ScaleRequest is what `tillr drain scale` saves: an ordinary-lane target, an express
-// target, or both (nil leaves a pool alone), and whether workers above a lowered target
-// are paused rather than left to finish.
+// ScaleRequest is what `tillr-drain scale` saves. Nil leaves a setting unchanged.
 type ScaleRequest struct {
 	Ordinary *int
 	Express  *int
+	MinLanes *int
 	Pause    bool
 }
 
@@ -52,6 +51,7 @@ type ScaleRequest struct {
 type ScaleResult struct {
 	Ordinary    *int `json:"ordinary_lanes"`
 	Express     *int `json:"express_lanes"`
+	MinLanes    *int `json:"min_lanes"`
 	Pause       bool `json:"pause"`
 	LoopPresent bool `json:"loop_present"`
 	// PauseQueued is true when a running loop will pause workers above a lowered target
@@ -65,15 +65,15 @@ func Scale(ctx context.Context, path string, count int) error {
 	return err
 }
 
-// ScaleTargets saves the requested pool targets in drain_runtime_config. Zero is a valid
-// count for either pool. With Pause and a running loop it also records a pause request
+// ScaleTargets saves the requested lane settings in drain_runtime_config. With Pause
+// and a running loop it also records a pause request
 // that the loop's next pass applies to workers above a lowered target.
 func ScaleTargets(ctx context.Context, path string, req ScaleRequest) (ScaleResult, error) {
-	res := ScaleResult{Ordinary: req.Ordinary, Express: req.Express, Pause: req.Pause}
-	if req.Ordinary == nil && req.Express == nil {
-		return res, Usagef("scale needs --max-agents N, --lanes N or --express M")
+	res := ScaleResult{Ordinary: req.Ordinary, Express: req.Express, MinLanes: req.MinLanes, Pause: req.Pause}
+	if req.Ordinary == nil && req.Express == nil && req.MinLanes == nil {
+		return res, Usagef("scale needs --max-agents N, --lanes N, --express M or --min-lanes N")
 	}
-	for _, count := range []*int{req.Ordinary, req.Express} {
+	for _, count := range []*int{req.Ordinary, req.Express, req.MinLanes} {
 		if count != nil && *count < 0 {
 			return res, Usagef("scale counts must be zero or more, got %d", *count)
 		}
@@ -91,6 +91,11 @@ func ScaleTargets(ctx context.Context, path string, req ScaleRequest) (ScaleResu
 	}
 	if req.Express != nil {
 		if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.ExpressLanes, *req.Express, operator.Username, at, res.LoopPresent); err != nil {
+			return res, err
+		}
+	}
+	if req.MinLanes != nil {
+		if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.MinLanes, *req.MinLanes, operator.Username, at, res.LoopPresent); err != nil {
 			return res, err
 		}
 	}
@@ -113,6 +118,9 @@ func ScaleTargets(ctx context.Context, path string, req ScaleRequest) (ScaleResu
 // stored targets in place. With no running loop there is nothing to wait for and it
 // returns true: the targets apply at the next start.
 func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll time.Duration) (bool, error) {
+	if res.MinLanes != nil {
+		return false, Usagef("scale --wait is not supported with --min-lanes")
+	}
 	if !res.LoopPresent {
 		return true, nil
 	}
@@ -153,6 +161,7 @@ func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll 
 // pool last acknowledged, and the gate that serializes scale-pause resumes.
 type scaleState struct {
 	express            atomic.Pointer[int]
+	minLanes           atomic.Pointer[int]
 	mu                 sync.Mutex
 	expressOverride    any
 	hasExpressOverride bool
@@ -174,6 +183,13 @@ const (
 	aimdPromptCacheTTLGapMS = 270_000
 )
 
+func (l *Loop) ordinaryLaneFloor(ceiling int) int {
+	if saved := l.scale.minLanes.Load(); saved != nil {
+		return min(*saved, ceiling)
+	}
+	return min(1, ceiling)
+}
+
 func (l *Loop) effectiveOrdinaryLaneLimit(baseLanes []string) int {
 	ceiling := ordinaryLaneCount(baseLanes)
 	if ceiling <= 0 {
@@ -185,11 +201,7 @@ func (l *Loop) effectiveOrdinaryLaneLimit(baseLanes []string) int {
 	if ctrl == nil {
 		return ceiling
 	}
-	target := ctrl.Target()
-	if target <= 0 || target > ceiling {
-		return ceiling
-	}
-	return target
+	return max(l.ordinaryLaneFloor(ceiling), min(ctrl.TargetOr(ceiling), ceiling))
 }
 
 func (l *Loop) effectiveRotationLanes() []string {
@@ -284,7 +296,7 @@ func (l *Loop) evaluateAIMDWith(readTx func(func(*store.Reader) error) error, at
 		})
 	}
 
-	dec := ctrl.Update(at, ceiling, aimd.Signals{
+	dec := ctrl.UpdateWithFloor(at, l.ordinaryLaneFloor(ceiling), ceiling, aimd.Signals{
 		PSIAvailable:         psi.Available,
 		CPUPSIAvg60:          psi.CPUAvg60,
 		MemPSIAvg60:          psi.MemAvg60,
@@ -1145,6 +1157,9 @@ func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) (err error) {
 	if !l.cfg.LiveScale {
 		return nil
 	}
+	if err := l.refreshOrdinaryLaneFloor(ctx); err != nil {
+		return err
+	}
 	if err := l.refreshExpressTarget(ctx); err != nil {
 		return err
 	}
@@ -1154,6 +1169,22 @@ func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) (err error) {
 		}
 	}
 	return l.acknowledgeScale(ctx)
+}
+
+func (l *Loop) refreshOrdinaryLaneFloor(ctx context.Context) error {
+	floor, found, err := readSavedLaneTarget(ctx, l.cfg.Store, runtimeconfig.MinLanes)
+	if err != nil {
+		return err
+	}
+	if !found {
+		l.scale.minLanes.Store(nil)
+		return nil
+	}
+	if floor < 0 {
+		return Usagef("invalid saved ordinary lane floor %d", floor)
+	}
+	l.scale.minLanes.Store(&floor)
+	return nil
 }
 
 func readSavedExpressOverride(ctx context.Context, path string) (any, bool, error) {
