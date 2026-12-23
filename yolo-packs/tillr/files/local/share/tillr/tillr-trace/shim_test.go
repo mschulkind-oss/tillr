@@ -787,3 +787,142 @@ exit 3
 		t.Fatalf("expected 1 traced command from nixBash, got: %v", rows)
 	}
 }
+
+// shimWrapperFixture builds a Nix-style store with one wrapper script, a symlink to it
+// elsewhere (a wrapper reached through a link), and a symlinked alias of the store
+// directory (the macOS /var -> /private/var shape).
+func shimWrapperFixture(t *testing.T) (work, nixStore, alias, wrapper, wrapperLink string) {
+	t.Helper()
+	work = t.TempDir()
+	nixStore = filepath.Join(work, "nix-store")
+	wrapperBinDir := filepath.Join(nixStore, "abc-gcc-wrapper", "bin")
+	if err := os.MkdirAll(wrapperBinDir, 0o755); err != nil {
+		t.Fatalf("mkdir wrapperBinDir: %v", err)
+	}
+	wrapper = filepath.Join(wrapperBinDir, "gcc")
+	body := "#!/usr/bin/env bash\nset -euo pipefail\nenv echo \"wrapped-gcc:${SEAT_ENV_APPLIED:-no}\"\nexit 3\n"
+	if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
+		t.Fatalf("write wrapper: %v", err)
+	}
+	linkDir := filepath.Join(work, "bin")
+	if err := os.MkdirAll(linkDir, 0o755); err != nil {
+		t.Fatalf("mkdir linkDir: %v", err)
+	}
+	wrapperLink = filepath.Join(linkDir, "gcc")
+	if err := os.Symlink(wrapper, wrapperLink); err != nil {
+		t.Fatalf("symlink wrapper: %v", err)
+	}
+	alias = filepath.Join(work, "store-alias")
+	if err := os.Symlink(nixStore, alias); err != nil {
+		t.Fatalf("symlink store alias: %v", err)
+	}
+	return work, nixStore, alias, wrapper, wrapperLink
+}
+
+func TestShimSkipsNixWrappersThroughASymlinkedStoreAlias(t *testing.T) {
+	work, nixStore, alias, wrapper, wrapperLink := shimWrapperFixture(t)
+	seatEnv := filepath.Join(work, "seat-bash-env.sh")
+	if err := os.WriteFile(seatEnv, []byte("SEAT_ENV_APPLIED=yes\n"), 0o644); err != nil {
+		t.Fatalf("write seatEnv: %v", err)
+	}
+	aliasWrapper := filepath.Join(alias, "abc-gcc-wrapper", "bin", "gcc")
+
+	// NIX_STORE named through the alias with the wrapper reached by its real, linked and
+	// aliased paths; and NIX_STORE named by its real path with the wrapper via the alias.
+	cases := []struct {
+		store  string
+		target string
+	}{
+		{alias, wrapper},
+		{alias, wrapperLink},
+		{alias, aliasWrapper},
+		{nixStore, aliasWrapper},
+	}
+	for i, c := range cases {
+		loopDir := filepath.Join(work, fmt.Sprintf("alias-loop-%d", i))
+		if err := os.MkdirAll(loopDir, 0o755); err != nil {
+			t.Fatalf("mkdir loopDir: %v", err)
+		}
+		env := shimEnv(t, loopDir, "run-alias-1",
+			"NIX_STORE="+c.store,
+			"TILLR_SEAT_BASH_ENV="+seatEnv,
+		)
+		res := runBash(t, work, env, c.target)
+		if res.code != 3 || res.stdout != "wrapped-gcc:yes\n" || res.stderr != "" {
+			t.Fatalf("store %s target %s result = %+v", c.store, c.target, res)
+		}
+		if _, err := os.Stat(filepath.Join(loopDir, "proc-exec.jsonl")); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(filepath.Join(loopDir, "proc-exec.jsonl"))
+			t.Fatalf("store %s target %s: expected no proc-exec.jsonl, got:\n%s", c.store, c.target, raw)
+		}
+	}
+}
+
+// TestShimDefersTheNixWrapperCheckToTheFirstDebugTrap models macOS /bin/bash 3.2, where
+// $0 is still 'bash' while BASH_ENV is sourced and only becomes the script path before the
+// first command. BASH_ARGV0 moves $0 the same way on Bash 5.x, so the driver below sets it
+// before running the wrapper. The check must then run on the first DEBUG trap, skip the
+// wrapper's rows, and remove both DEBUG and EXIT handlers while keeping the exit status.
+func TestShimDefersTheNixWrapperCheckToTheFirstDebugTrap(t *testing.T) {
+	probe := exec.Command("bash", "-c", "BASH_ARGV0=probe; test \"$0\" = probe")
+	if err := probe.Run(); err != nil {
+		t.Skip("host bash cannot move $0 with BASH_ARGV0; the deferred check cannot be simulated")
+	}
+
+	work, _, alias, wrapper, wrapperLink := shimWrapperFixture(t)
+	seatEnv := filepath.Join(work, "seat-bash-env.sh")
+	if err := os.WriteFile(seatEnv, []byte("SEAT_ENV_APPLIED=yes\n"), 0o644); err != nil {
+		t.Fatalf("write seatEnv: %v", err)
+	}
+	aliasWrapper := filepath.Join(alias, "abc-gcc-wrapper", "bin", "gcc")
+
+	for i, target := range []string{wrapper, wrapperLink, aliasWrapper} {
+		loopDir := filepath.Join(work, fmt.Sprintf("defer-loop-%d", i))
+		if err := os.MkdirAll(loopDir, 0o755); err != nil {
+			t.Fatalf("mkdir loopDir: %v", err)
+		}
+		env := shimEnv(t, loopDir, "run-defer-1",
+			"NIX_STORE="+alias,
+			"TILLR_SEAT_BASH_ENV="+seatEnv,
+		)
+		// The driver's own first commands run with $0 = 'bash'; the wrapper call is the
+		// first command after $0 changes. The trap listing proves both handlers are gone.
+		script := "BASH_ARGV0='" + target + "'\n" +
+			"\"$0\"\n" +
+			"rc=$?\n" +
+			"echo \"traps=[$(trap -p DEBUG EXIT)] rc=$rc\"\n" +
+			"exit $rc\n"
+		res := runBash(t, work, env, "-c", script)
+		if res.code != 3 || res.stdout != "wrapped-gcc:yes\ntraps=[] rc=3\n" || res.stderr != "" {
+			t.Fatalf("deferred target %s result = %+v", target, res)
+		}
+		if _, err := os.Stat(filepath.Join(loopDir, "proc-exec.jsonl")); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(filepath.Join(loopDir, "proc-exec.jsonl"))
+			t.Fatalf("deferred target %s: expected no proc-exec.jsonl, got:\n%s", target, raw)
+		}
+	}
+
+	// A non-wrapper script reached the same way keeps tracing its commands.
+	control := filepath.Join(work, "plain-control.sh")
+	if err := os.WriteFile(control, []byte("#!/usr/bin/env bash\nenv echo plain-control\n"), 0o755); err != nil {
+		t.Fatalf("write control: %v", err)
+	}
+	loopDir := filepath.Join(work, "defer-control")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatalf("mkdir loopDir: %v", err)
+	}
+	env := shimEnv(t, loopDir, "run-defer-2", "NIX_STORE="+alias)
+	res := runBash(t, work, env, "-c", "BASH_ARGV0='"+control+"'\n\"$0\"\n")
+	if res.code != 0 || res.stdout != "plain-control\n" {
+		t.Fatalf("control result = %+v", res)
+	}
+	found := false
+	for _, row := range shimRows(t, loopDir) {
+		if row["cmd"] == "env echo plain-control" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected the control script's command to be traced, rows: %v", shimRows(t, loopDir))
+	}
+}

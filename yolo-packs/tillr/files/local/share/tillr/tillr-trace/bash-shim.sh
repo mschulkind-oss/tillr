@@ -66,29 +66,54 @@ __tillr_proc_is_nix_wrapper() {
     if [ -z "$target" ] || [ -z "$store" ]; then
         return 1
     fi
+    # A bare name such as 'bash' (macOS /bin/bash 3.2 during BASH_ENV) has no path to
+    # resolve, so it is decided here without a readlink fork.
+    case $target in
+        */*) ;;
+        *) return 1 ;;
+    esac
+    local resolved=$target
     case $target in
         "$store"/*) ;;
         *)
-            if [ -L "$target" ]; then
-                target=$({ command readlink -f "$target"; } 2>/dev/null || true)
-            fi
-            case $target in
+            resolved=$({ command readlink -f "$target"; } 2>/dev/null || true)
+            [ -n "$resolved" ] || resolved=$target
+            case $resolved in
                 "$store"/*) ;;
-                *) return 1 ;;
+                *)
+                    # The store may be reached through a symlinked alias (macOS /var ->
+                    # /private/var), so compare against the store's canonical path too.
+                    local cstore=$({ command readlink -f "$store"; } 2>/dev/null || true)
+                    cstore=${cstore%/}
+                    if [ -z "$cstore" ]; then
+                        return 1
+                    fi
+                    case $resolved in
+                        "$cstore"/*) ;;
+                        *) return 1 ;;
+                    esac
+                    ;;
             esac
             ;;
     esac
-    case $target in
+    case $resolved in
         */bin/bash|*/bin/sh|*/bin/bash-*|*/bin/sh-*) return 1 ;;
     esac
     return 0
 }
 
+__tillr_proc_nix_skip=0
+__tillr_proc_defer=0
+__tillr_proc_source_arg0=
 if __tillr_proc_is_nix_wrapper; then
     unset -f __tillr_proc_is_nix_wrapper
     return 0 2>/dev/null || exit 0
 fi
-unset -f __tillr_proc_is_nix_wrapper
+# macOS /bin/bash 3.2 sources BASH_ENV before it sets $0 to the script path, so $0 can
+# still be 'bash' here. Keep the wrapper decision open: __tillr_proc_begin repeats the
+# check once, on the first DEBUG trap that sees $0 change.
+__tillr_proc_defer=1
+__tillr_proc_source_arg0=${0:-}
 
 __tillr_proc_cap=512
 __tillr_proc_pending=0
@@ -360,6 +385,23 @@ __tillr_proc_begin() {
     if [ -n "${__tillr_proc_exit_stderr:-}" ]; then
         return 0
     fi
+    # The deferred wrapper check: once, on the first trap that sees $0 differ from its
+    # value at BASH_ENV source time. A match is a Nix wrapper: flush the command before
+    # it, then leave the handlers to the DEBUG trap body, which removes them.
+    if [ "${__tillr_proc_defer:-0}" = 1 ] && [ "${0:-}" != "${__tillr_proc_source_arg0:-}" ]; then
+        __tillr_proc_defer=0
+        if __tillr_proc_is_nix_wrapper; then
+            if [ "${__tillr_proc_pending:-0}" = 1 ]; then
+                __tillr_proc_flush "$rc" || true
+            fi
+            __tillr_proc_pending=0
+            __tillr_proc_nix_skip=1
+            return 0
+        fi
+    fi
+    if [ "${__tillr_proc_nix_skip:-0}" = 1 ]; then
+        return 0
+    fi
     case $cmd in
         *'__tillr_proc_'*|*'__TILLR_PROC_'*) return 0 ;;
     esac
@@ -394,4 +436,4 @@ __tillr_proc_exit() {
 # recursively invoking DEBUG for the trap's helper functions.  DEBUG always ends with
 # status 0 so it cannot turn a failing command into a trap failure or skip real work.
 trap '{ __tillr_proc_exit_rc=$?; __tillr_proc_exit_stderr=1; __tillr_proc_active=1; __tillr_proc_exit "$__tillr_proc_exit_rc"; __tillr_proc_active=0; } 2>"${__tillr_proc_exit_stderr:=/dev/null}"' EXIT
-trap '{ __tillr_proc_debug_rc=$?; __tillr_proc_debug_cmd=${BASH_COMMAND:-}; if [ "${__tillr_proc_active:-0}" = 1 ]; then :; elif [ -n "${__tillr_proc_exit_stderr:-}" ]; then :; else __tillr_proc_active=1; __tillr_proc_begin "$__tillr_proc_debug_rc" "$__tillr_proc_debug_cmd"; __tillr_proc_active=0; fi; } 2>/dev/null' DEBUG
+trap '{ __tillr_proc_debug_rc=$?; __tillr_proc_debug_cmd=${BASH_COMMAND:-}; if [ "${__tillr_proc_active:-0}" = 1 ]; then :; elif [ -n "${__tillr_proc_exit_stderr:-}" ]; then :; else __tillr_proc_active=1; __tillr_proc_begin "$__tillr_proc_debug_rc" "$__tillr_proc_debug_cmd"; __tillr_proc_active=0; if [ "${__tillr_proc_nix_skip:-0}" = 1 ]; then trap - DEBUG EXIT; fi; fi; } 2>/dev/null' DEBUG
