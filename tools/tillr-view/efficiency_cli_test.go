@@ -244,6 +244,75 @@ func TestEfficiencyBucketsReconcileDeepStraddlers(t *testing.T) {
 	}
 }
 
+// effBucketUtil returns each bucket's run hours and lane utilization, and the summary's run hours.
+func effBucketUtil(t *testing.T, p map[string]any) (hours, util []float64, summary float64) {
+	t.Helper()
+	for _, raw := range p["buckets"].([]any) {
+		u := raw.(map[string]any)["utilization"].(map[string]any)
+		hours = append(hours, u["total_run_hours"].(float64))
+		lu, ok := u["lane_utilization"].(float64)
+		if !ok {
+			t.Fatalf("bucket lane_utilization = %v, want a number", u["lane_utilization"])
+		}
+		util = append(util, lu)
+	}
+	summary = p["summary"].(map[string]any)["utilization"].(map[string]any)["total_run_hours"].(float64)
+	return hours, util, summary
+}
+
+// TestEfficiencyBucketsLegacyDeepStraddlers checks the >24h straddlers in 6h buckets on an
+// unmigrated store: without runs_finished_at, and without the optional legacy run columns
+// either. Each clamped bucket keeps its hours and lane utilization, the hours sum to 11h,
+// and the buckets reconcile with the summary and match the migrated store.
+func TestEfficiencyBucketsLegacyDeepStraddlers(t *testing.T) {
+	wantHours := []float64{3, 6, 2}
+	wantUtil := []float64{0.75, 0.5, 0.5}
+	migratedPath, migratedDB := effFixture(t)
+	effCapacity(t, migratedDB, effAt(9), 2)
+	effDeepStraddle(t, migratedDB)
+	mHours, mUtil, mSum := effBucketUtil(t, effJSON(t, append(effPath(migratedPath), "--bucket", "6h")...))
+	if len(mHours) != 3 || !near(mSum, 11) {
+		t.Fatalf("migrated buckets = %v, summary = %v, want 3 buckets and 11h", mHours, mSum)
+	}
+	for i := range wantHours {
+		if !near(mHours[i], wantHours[i]) || !near(mUtil[i], wantUtil[i]) {
+			t.Fatalf("migrated bucket %d = %v h / %v, want %v h / %v", i, mHours[i], mUtil[i], wantHours[i], wantUtil[i])
+		}
+	}
+	variants := []struct {
+		name  string
+		stmts []string
+	}{
+		{"no runs_finished_at", []string{`DROP INDEX IF EXISTS runs_finished_at`}},
+		{"no runs_finished_at and legacy columns", effDropStmts},
+	}
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			path, db := effFixture(t)
+			effCapacity(t, db, effAt(9), 2)
+			effDeepStraddle(t, db)
+			effExec(t, db, v.stmts...)
+			hours, util, sum := effBucketUtil(t, effJSON(t, append(effPath(path), "--bucket", "6h")...))
+			if len(hours) != 3 {
+				t.Fatalf("buckets = %d, want 3", len(hours))
+			}
+			var total float64
+			for i := range wantHours {
+				if !near(hours[i], wantHours[i]) || !near(util[i], wantUtil[i]) {
+					t.Fatalf("bucket %d = %v h / %v, want %v h / %v", i, hours[i], util[i], wantHours[i], wantUtil[i])
+				}
+				if !near(hours[i], mHours[i]) || !near(util[i], mUtil[i]) {
+					t.Fatalf("bucket %d differs from the migrated store: %v h / %v", i, hours[i], util[i])
+				}
+				total += hours[i]
+			}
+			if !near(total, 11) || !near(total, sum) {
+				t.Fatalf("bucket hours = %v, summary = %v, want both 11", total, sum)
+			}
+		})
+	}
+}
+
 // TestEfficiencyNowOverrideAnchorsActiveRuns checks --now moves the end of the in-flight run.
 func TestEfficiencyNowOverrideAnchorsActiveRuns(t *testing.T) {
 	path, _ := effMainFixture(t)
