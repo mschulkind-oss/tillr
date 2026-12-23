@@ -271,6 +271,7 @@ func superviseHeavy(args []string) int {
 	if args[0] == "declaration" {
 		env = env.WithSet("TILLR_HEAVY_LOCK_FD", "3")
 	}
+	env = env.WithSet(HeavyCleanupOwnerEnv, cleanupOwnerToken(marker))
 	env.Apply(cmd)
 	// The supervisor adopts every orphan the command leaves; it reaps them as they exit
 	// rather than only after the command ends (reapWhileSupervising).
@@ -685,6 +686,13 @@ func RecoverHeavyCleanupGuardsDetailed(ctx context.Context, root, dir string, wi
 		}
 		if running {
 			return fmt.Sprintf("supervisor %d (start_ticks=%s) is still running for %s", marker.PID, marker.StartTicks, guard), recovered, nil
+		}
+		holders, err := checkoutHolders(marker)
+		if err != nil {
+			return fmt.Sprintf("cannot attribute processes in checkout %s for %s: %v", marker.Checkout, guard, err), recovered, nil
+		}
+		if len(holders) > 0 {
+			return fmt.Sprintf("processes %v of supervisor %d still run in checkout %s; cleanup not confirmed for %s", holders, marker.PID, marker.Checkout, guard), recovered, nil
 		}
 		if err := finishHeavyCleanupGuard(ctx, root, dir, guard, marker, withLock); err != nil {
 			if ctx.Err() != nil {

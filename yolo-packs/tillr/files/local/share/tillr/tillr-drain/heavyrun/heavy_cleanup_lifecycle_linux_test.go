@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,5 +96,72 @@ func TestHeavyCancelHoldsCheckoutUntilDescendantAcknowledges(t *testing.T) {
 	}
 	if _, err := os.Stat(guard); !os.IsNotExist(err) {
 		t.Fatalf("guard still present after acknowledged cleanup: %v", err)
+	}
+}
+
+// A dead supervisor whose descendant survives keeps its checkout and guard, and the
+// drain resumes proof without an operator once that descendant exits.
+func TestHeavyUnconfirmedCleanupRetainedUntilDescendantExits(t *testing.T) {
+	root, tip := heavyRepo(t)
+	guard, checkout := deadSupervisorGuard(t, root, HeavyCleanupGuard+".survivor")
+	dir := filepath.Dir(guard)
+
+	// A descendant that outlived its supervisor still runs in the checkout.
+	// One process, not a shell with children: killing a shell would orphan a transient child
+	// that still runs in the checkout for a moment and muddies the post-exit scan.
+	survivor := exec.Command("sleep", "1000")
+	survivor.Dir = checkout
+	if err := survivor.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = survivor.Wait(); close(waited) }()
+	t.Cleanup(func() { _ = survivor.Process.Kill(); <-waited })
+
+	msg, _, err := RecoverHeavyCleanupGuardsDetailed(context.Background(), root, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, strconv.Itoa(survivor.Process.Pid)) {
+		t.Fatalf("unconfirmed cleanup does not name the live descendant %d: %q", survivor.Process.Pid, msg)
+	}
+	if _, err := os.Stat(guard); err != nil {
+		t.Fatalf("guard removed while a descendant still runs in the checkout: %v", err)
+	}
+	if _, err := os.Stat(checkout); err != nil {
+		t.Fatalf("checkout removed while a descendant still runs in it: %v", err)
+	}
+
+	calls := 0
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		calls++
+		return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+	})
+	if _, err := runner.Run(context.Background()); !CleanupLost(err) {
+		t.Fatalf("err=%v, want cleanup held while the descendant runs", err)
+	}
+	if calls != 0 {
+		t.Fatalf("proof ran over an unconfirmed checkout: calls=%d", calls)
+	}
+
+	if err := survivor.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-waited
+
+	if _, err := runner.Run(context.Background()); err != nil {
+		t.Fatalf("proof did not resume after the descendant exited: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls=%d, want 1 after the descendant exited", calls)
+	}
+	if _, err := os.Stat(guard); !os.IsNotExist(err) {
+		t.Fatalf("guard not reconciled after the descendant exited: %v", err)
+	}
+	if _, err := os.Stat(checkout); !os.IsNotExist(err) {
+		t.Fatalf("checkout not reconciled after the descendant exited: %v", err)
+	}
+	if green := heavyGit(t, root, "rev-parse", GreenRef); green != tip {
+		t.Fatalf("green=%s, want %s", green, tip)
 	}
 }
