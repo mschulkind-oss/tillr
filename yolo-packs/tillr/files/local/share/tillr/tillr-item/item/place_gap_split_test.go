@@ -25,6 +25,66 @@ func rankOf(t *testing.T, s *store.Store, id string) string {
 	return rank
 }
 
+// A FileSplit with no lexical rank left before its roadmap parent inherits the
+// parent's rank, anchors ordering to it, and leaves the roadmap ranks untouched.
+func TestFileSplitBeforeTiedRoadmapParentKeepsRoadmapRankBand(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	var parentID string
+	const roadmapRank = "r-"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-before','before','in-queue',?,'docs/roadmap.md',0)`, roadmapRank); err != nil {
+			return err
+		}
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words: []byte("Split this roadmap item."), Title: "Split roadmap item",
+			Destination: item.Destination{To: "last"}, At: syncAt, By: "owner", Via: "sync",
+		})
+		if err != nil {
+			return err
+		}
+		var body struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &body); err != nil {
+			return err
+		}
+		parentID = body.ItemID
+		_, err = tx.Exec(`UPDATE items SET rank=?,roadmap_file='docs/roadmap.md' WHERE item_id=?`, roadmapRank, parentID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stmt := item.SplitStatement{
+		Parts: []item.SplitPart{
+			{Label: "alpha", Title: "Handle alpha", Share: "Handle the alpha case.", Leaves: map[string]string{"beta": "Handle the beta case."}, Required: boolPtr(true)},
+			{Label: "beta", Title: "Handle beta", Share: "Handle the beta case.", Leaves: map[string]string{"alpha": "Handle the alpha case."}, Required: boolPtr(true)},
+		},
+		Coverage: map[string][]item.SplitCoverage{},
+	}
+	var partIDs map[string]string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		partIDs, err = item.FileSplit(ctx, tx, parentID, stmt, syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("FileSplit before tied roadmap parent: %v", err)
+	}
+	for label, id := range partIDs {
+		if got := rankOf(t, s, id); got != roadmapRank {
+			t.Fatalf("part %s rank=%q, want inherited roadmap rank %q", label, got, roadmapRank)
+		}
+		if got := column(t, s, `SELECT rank_before FROM items WHERE item_id=?`, id); got != parentID {
+			t.Fatalf("part %s rank_before=%q, want parent %q", label, got, parentID)
+		}
+	}
+	if got := rankOf(t, s, parentID); got != roadmapRank {
+		t.Fatalf("parent rank changed from %q to %q", roadmapRank, got)
+	}
+	assertRanksUnchanged(t, s, map[string]string{"item-roadmap-before": roadmapRank})
+}
+
 // The split-part path: a part filed before a ranked parent lands in the gap
 // between an immutable roadmap row whose key is at the 64-byte cap and the parent.
 func TestSplitPartsSettleInBoundedGapBehindFullLengthRoadmapRank(t *testing.T) {

@@ -30,7 +30,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		works, _, err := readPendingHistory(r)
+		works, byRun, err := readPendingHistory(r)
 		if err != nil {
 			return err
 		}
@@ -66,8 +66,18 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 				if c.DesignBranchHeadSHA != "" {
 					continue
 				}
-				w := works[id]
-				if w == nil || !w.Done || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != c.DesignRunID || w.Decision.BlockConflict == nil || w.Decision.BlockConflict.ConflictID != c.ConflictID {
+				w := byRun[c.DesignRunID]
+				if w == nil || !w.Done {
+					// A workflow node can advance the current per-item pending-work row,
+					// while byRun retains the earlier node that the conflict named. Once
+					// the current work is done, that completed node is safe to settle too.
+					current := works[id]
+					if w == nil || current == nil || !current.Done {
+						continue
+					}
+					w = current
+				}
+				if w.Decision.BlockConflict == nil || w.Decision.BlockConflict.ConflictID != c.ConflictID {
 					continue
 				}
 				rec, err := terminalRecord(r, c.DesignRunID)

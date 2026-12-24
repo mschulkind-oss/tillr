@@ -157,6 +157,43 @@ func raisedForDesign(t *testing.T, f refusalLoopFixture, l *Loop, design, want s
 	}
 }
 
+func TestAwaitingDesignRunSettlesWhenLaterPendingHistoryOwnsItem(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalGate)
+
+	// A workflow continuation replaces the current per-item pending row, but the
+	// completed design node remains addressable by its run id.
+	var laterDecision Decision
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, byRun, err := readPendingHistory(tx.Reader())
+		if err != nil {
+			return err
+		}
+		original := byRun[design]
+		if original == nil || !original.Done {
+			t.Fatalf("fixture pending design work = %+v, want completed work for %s", original, design)
+		}
+		later := *original
+		decision := original.Decision
+		req := *decision.RunRequest
+		req.RunID = "run-item-a-a3"
+		decision.RunRequest = &req
+		later.Decision = decision
+		laterDecision = decision
+		if err := appendEffect(tx, dispatchStartedKind, req.RunID, &later, l.cfg.Now().Add(time.Second)); err != nil {
+			return err
+		}
+		at := l.cfg.Now().Add(time.Second)
+		return applyTerminal(tx, run.Record{RunID: req.RunID, ItemID: "item-a", LaneID: decision.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}})
+	})
+	if err := l.markExamined(context.Background(), laterDecision); err != nil {
+		t.Fatal(err)
+	}
+
+	settleDesign(t, l)
+	raisedForDesign(t, f, l, design, "was refused at the gate")
+}
+
 func TestAwaitingDesignRunSettlesAfterOperatorReleasesItemToQueue(t *testing.T) {
 	f, l := designConflictFixture(t)
 	design := endDesignRun(t, f, l, RefusalGate)
