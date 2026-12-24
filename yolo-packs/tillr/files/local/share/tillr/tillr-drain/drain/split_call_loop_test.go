@@ -20,6 +20,11 @@ func intPtr(v int) *int { return &v }
 
 func recordTestSplitCallFromRefusal(t *testing.T, f refusalLoopFixture, l *Loop, parent, runID string, files, linesPerFile int, replan bool, feedback *verifyFeedback) (base, head string, call item.SplitCall) {
 	t.Helper()
+	return recordTestSplitCallFromRefusalStep(t, f, l, parent, runID, files, linesPerFile, replan, feedback, RefusalVerifyNotDone)
+}
+
+func recordTestSplitCallFromRefusalStep(t *testing.T, f refusalLoopFixture, l *Loop, parent, runID string, files, linesPerFile int, replan bool, feedback *verifyFeedback, step string) (base, head string, call item.SplitCall) {
+	t.Helper()
 	ctx := context.Background()
 	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 2, AddedLineLimit: 5}
 	base, head = commitTestFiles(t, f.root, files, linesPerFile, runID)
@@ -33,7 +38,10 @@ func recordTestSplitCallFromRefusal(t *testing.T, f refusalLoopFixture, l *Loop,
 		VerifyReplan:   replan,
 		VerifyFeedback: feedback,
 	}
-	if err := l.recordRefusal(ctx, c, RefusalVerifyNotDone); err != nil {
+	if step == RefusalGate {
+		c.ReplayRelease = &replayLaneRelease{Released: true}
+	}
+	if err := l.recordRefusal(ctx, c, step); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.readStore(ctx, func(r *store.Reader) error {
@@ -425,12 +433,17 @@ func TestSplitCallSettleMalformedStatementRollsBackAndReturnsToDesignSeat(t *tes
 }
 
 func TestSplitCallSettleNoSplitReturnsItemToBuildOrPlanWithoutReRaisingSameS1(t *testing.T) {
-	for _, replan := range []bool{false, true} {
-		name := "build-return"
-		if replan {
-			name = "plan-return"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		step   string
+		replan bool
+	}{
+		{name: "verify-build-return", step: RefusalVerifyNotDone},
+		{name: "verify-plan-return", step: RefusalVerifyNotDone, replan: true},
+		{name: "gate-build-return", step: RefusalGate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			replan := tc.replan
 			f, l, parent := splitFixture(t)
 			ctx := context.Background()
 			l.cfg.Policy = splitTestDesignPolicy(t, "designer")
@@ -477,7 +490,7 @@ func TestSplitCallSettleNoSplitReturnsItemToBuildOrPlanWithoutReRaisingSameS1(t 
 					{Criterion: "c5", Reason: "edge case missing"},
 				},
 			}
-			base, head, _ := recordTestSplitCallFromRefusal(t, f, l, parent, refusedRunID, 3, 2, replan, feedback)
+			base, head, _ := recordTestSplitCallFromRefusalStep(t, f, l, parent, refusedRunID, 3, 2, replan, feedback, tc.step)
 
 			// Mark the refused run in `runs` as terminal so priors/latest reflect it.
 			s, err = store.Open(ctx, l.cfg.Store, true)
@@ -552,7 +565,10 @@ func TestSplitCallSettleNoSplitReturnsItemToBuildOrPlanWithoutReRaisingSameS1(t 
 			if next.Action != ActionDispatch || next.SplitCall != nil {
 				t.Fatalf("expected non-split-call dispatch after no-split, got %+v", next)
 			}
-			if next.Returned == nil || next.Returned.Cause != RefusalVerifyNotDone || !strings.Contains(next.Returned.Detail, "edge case missing") {
+			if next.Returned == nil || next.Returned.Cause != tc.step {
+				t.Fatalf("expected Returned for %s, got %+v", tc.step, next.Returned)
+			}
+			if tc.step == RefusalVerifyNotDone && !strings.Contains(next.Returned.Detail, "edge case missing") {
 				t.Fatalf("expected Returned with verifier findings, got %+v", next.Returned)
 			}
 			if replan {

@@ -5249,7 +5249,7 @@ func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 		return &ReturnedEnding{RunID: latest, Cause: cause, Detail: detail, Restart: true}
 	}
 	ws := e.WorkerSession
-	if cause == runhistory.RefusalVerifyNotDone && !e.Replan && ws == nil {
+	if (cause == runhistory.RefusalVerifyNotDone || cause == runhistory.RefusalGate) && !e.Replan && ws == nil {
 		if call, ok := p.NoSplitCalls[itemID]; ok && call.RunID == latest {
 			_ = p.withReader(func(r *store.Reader) error {
 				ws = reconstructSplitCallWorkerSession(r, call)
