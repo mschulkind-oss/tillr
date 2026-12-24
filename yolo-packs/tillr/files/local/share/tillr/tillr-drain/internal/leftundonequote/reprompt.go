@@ -1,7 +1,6 @@
 package leftundonequote
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -10,12 +9,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// Reprompt returns the re-prompt for a left_undone list that ValidateLeftUndoneEntries rejects
-// for a quote not found byte for byte in the saved request words of itemID (quote-mismatch), or
-// for a criterion_id that is a standard criterion (criterion-standard) or not a filer criterion
-// of the item (criterion-unknown), in the store at storePath. The list is validated whole first,
-// so the rejection selected is the one the refusal would carry. It returns "" when the list is
-// accepted or rejected for another reason; those refuse as before.
+// Reprompt returns one re-prompt containing every worker-fixable validation error in a
+// left_undone list. It returns "" when the list is accepted or rejected for a reason the worker
+// cannot fix in this continuation, such as a non-request item.
 func Reprompt(ctx context.Context, storePath, itemID string, entries []item.LeftUndoneEntryInput) (string, error) {
 	db, err := store.OpenRead(ctx, storePath)
 	if err != nil {
@@ -24,71 +20,88 @@ func Reprompt(ctx context.Context, storePath, itemID string, entries []item.Left
 	defer db.Close()
 	var prompt string
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		rej, ok := item.RejectionOf(item.ValidateLeftUndoneEntries(r, itemID, entries))
-		if !ok {
+		rejection, ok := item.RejectionOf(item.ValidateLeftUndoneEntries(r, itemID, entries))
+		if !ok || rejection.Rule == "not-a-request" {
 			return nil
 		}
-		switch rej.Rule {
-		case "quote-mismatch":
-			words, err := item.RequestWords(r, itemID)
-			if err != nil {
-				return err
-			}
-			for _, e := range entries {
-				if e.Quote != "" && !bytes.Contains(words, []byte(e.Quote)) {
-					prompt = quotePrompt(e.Quote, words)
-					break
-				}
-			}
-		case "criterion-standard", "criterion-unknown":
-			cid := failingCriterion(r, itemID, entries)
-			if cid == "" {
-				return nil
-			}
-			words, err := item.RequestWords(r, itemID)
-			if err != nil {
-				return err
-			}
-			prompt = criterionPrompt(cid, words)
+		problems, err := validationProblems(r, itemID, entries)
+		if err != nil || len(problems) == 0 {
+			return err
 		}
+		words, err := item.RequestWords(r, itemID)
+		if err != nil {
+			return err
+		}
+		prompt = fmt.Sprintf(
+			"Your LEFT-UNDONE list has %d validation error(s). Fix every error in this one continuation, then end with RESULT: done:\n- %s\n\nAllowed reason values (use exactly one): %s.\n\nSaved request words:\n%s",
+			len(problems), strings.Join(problems, "\n- "), allowedReasons(), words,
+		)
 		return nil
 	})
 	return prompt, err
 }
 
-// failingCriterion names the criterion_id of the first entry that ValidateLeftUndoneEntries
-// rejects as a standard or unknown criterion. Entries before it passed the whole-list check, so
-// the entry found here is the one the whole-list rejection named.
-func failingCriterion(r *store.Reader, itemID string, entries []item.LeftUndoneEntryInput) string {
-	for _, e := range entries {
-		rej, ok := item.RejectionOf(item.ValidateLeftUndoneEntries(r, itemID, []item.LeftUndoneEntryInput{e}))
-		if !ok {
-			continue
+func validationProblems(r *store.Reader, itemID string, entries []item.LeftUndoneEntryInput) ([]string, error) {
+	var problems []string
+	for i, entry := range entries {
+		if entry.Quote == "" && strings.TrimSpace(entry.CriterionID) == "" {
+			problems = append(problems, fmt.Sprintf("left_undone[%d] must name a quote from request_words or a filer criterion_id", i))
 		}
-		if rej.Rule == "criterion-standard" || rej.Rule == "criterion-unknown" {
-			return strings.TrimSpace(e.CriterionID)
+		if entry.Quote != "" {
+			probe := entry
+			probe.CriterionID = ""
+			probe.Reason = item.LeftUndoneReasonOtherSeat
+			probe.Evidence = "validation probe"
+			rej, err := entryRejection(r, itemID, probe)
+			if err != nil {
+				return nil, err
+			}
+			if rej == "quote-mismatch" {
+				problems = append(problems, fmt.Sprintf("left_undone[%d].quote %q is not found in the saved request words (inline Markdown backticks and whitespace may be omitted)", i, entry.Quote))
+			}
+		}
+		if strings.TrimSpace(entry.CriterionID) != "" {
+			probe := entry
+			probe.Quote = ""
+			probe.Reason = item.LeftUndoneReasonOtherSeat
+			probe.Evidence = "validation probe"
+			rej, err := entryRejection(r, itemID, probe)
+			if err != nil {
+				return nil, err
+			}
+			switch rej {
+			case "criterion-standard":
+				problems = append(problems, fmt.Sprintf("left_undone[%d].criterion_id %q is a standard criterion; use a filer criterion_id from the request", i, entry.CriterionID))
+			case "criterion-unknown":
+				problems = append(problems, fmt.Sprintf("left_undone[%d].criterion_id %q is not a filer criterion of this item", i, entry.CriterionID))
+			}
+		}
+		if !item.IsValidLeftUndoneReason(entry.Reason) {
+			problems = append(problems, fmt.Sprintf("left_undone[%d].reason %q is invalid; choose exactly one of %s", i, entry.Reason, allowedReasons()))
+		}
+		if strings.TrimSpace(entry.Evidence) == "" {
+			problems = append(problems, fmt.Sprintf("left_undone[%d].evidence must be non-empty", i))
 		}
 	}
-	return ""
+	return problems, nil
 }
 
-// quotePrompt names the failing quote and carries the saved request words so the worker can
-// copy a quote exactly or name a filer criterion instead.
-func quotePrompt(quote string, words []byte) string {
-	return fmt.Sprintf(
-		"Your LEFT-UNDONE quote %q is not found byte for byte in the saved request words below. "+
-			"Copy each quote exactly from these words, or name a filer criterion_id instead, then end with RESULT: done.\n\nSaved request words:\n%s",
-		quote, words,
-	)
+func entryRejection(r *store.Reader, itemID string, entry item.LeftUndoneEntryInput) (string, error) {
+	err := item.ValidateLeftUndoneEntries(r, itemID, []item.LeftUndoneEntryInput{entry})
+	if err == nil {
+		return "", nil
+	}
+	if rej, ok := item.RejectionOf(err); ok {
+		return rej.Rule, nil
+	}
+	return "", err
 }
 
-// criterionPrompt names the failing criterion_id. Standard criteria (c1..c4) are the same for
-// every request and never name a left-undone entry; the worker names a filer criterion or
-// omits criterion_id and names the sentence by its quote alone.
-func criterionPrompt(criterionID string, words []byte) string {
-	return fmt.Sprintf(
-		"Your LEFT-UNDONE criterion_id %q is not a filer criterion of this item. Standard criteria (c1..c4) are the same for every request and cannot be named in left_undone. "+
-			"Name a filer criterion_id of this item, or omit criterion_id and name the sentence by its quote alone from the saved request words below, then end with RESULT: done.\n\nSaved request words:\n%s",
-		criterionID, words,
-	)
+func allowedReasons() string {
+	return strings.Join([]string{
+		item.LeftUndoneReasonOtherSeat,
+		item.LeftUndoneReasonTreeDoesNotEstablish,
+		item.LeftUndoneReasonTreeContradicts,
+		item.LeftUndoneReasonRulingForbids,
+	}, ", ")
 }

@@ -31,6 +31,7 @@ func TestGoShimWholeSuite(t *testing.T) {
 	small := filepath.Join(mod, "small")
 	writeTests(t, big, 26)
 	writeTests(t, small, 25)
+	writeTests(t, filepath.Join(mod, "internal", "ec2runner", "ci"), 1)
 	fx := filepath.Join(filepath.Dir(r.realBin), "tmp", "fx")
 	mustWrite(t, filepath.Join(fx, "go.mod"), "module fx\n\ngo 1.21\n", 0o644)
 	writeTests(t, fx, 40)
@@ -41,6 +42,7 @@ func TestGoShimWholeSuite(t *testing.T) {
 		"cd tools/mod && go test ./...",
 		"cd tools/mod && go test -count=1 -v ./...",
 		"cd tools/mod && go test ./big",
+		"cd tools/mod && go test ./big/...",
 		"cd tools/mod && go test -run . ./big",
 		"cd tools/mod && go test -run '.*' ./...",
 		"go -C tools/mod test ./...",
@@ -66,6 +68,9 @@ func TestGoShimWholeSuite(t *testing.T) {
 		"cd tools/mod && go test -run='^$' -fuzz='^FuzzX$' -fuzztime=2s ./big",
 		"cd tools/mod && go test -run '^$' -fuzz '^FuzzX$' -fuzztime 2s ./big",
 		"cd tools/mod && go test ./small",
+		"cd tools/mod && go test -count=1 ./small/...",
+		"cd tools/mod && go test ./small/...",
+		"cd tools/mod && go test -count=1 ./internal/ec2runner/ci/...",
 		"cd tools/mod && go test -list . ./...",
 		"cd " + fx + " && go test ./...",
 		"cd " + fx + " && go test -count=1 .",

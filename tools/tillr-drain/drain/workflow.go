@@ -1099,8 +1099,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 				return true, err
 			}
-			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: luErr.Error()}
-			if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+			detail := fmt.Sprintf("LEFT-UNDONE schema is invalid: %s", luErr)
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}
+			if err := l.refuse(ctx, c, result, RefusalLeftUndoneInvalid); err != nil {
 				return true, err
 			}
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, luErr.Error()); stop != "" {

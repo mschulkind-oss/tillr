@@ -27,6 +27,42 @@ shim__go_count() {
     printf '%s\n' "$__gn"
 }
 
+# shim__go_pattern_dir <module dir> <working dir> <ellipsis pattern>: print the local package
+# directory before the final /..., or fail when the pattern cannot be mapped locally.
+shim__go_pattern_dir() {
+    __pd_mod=$1
+    __pd_cwd=$2
+    __pd_pat=$3
+    case $__pd_pat in */...) __pd_base=${__pd_pat%/...} ;; *) return 1 ;; esac
+    case $__pd_base in
+        /*) __pd_dir=$__pd_base ;;
+        . | ./* | ../*) __pd_dir=$__pd_cwd/$__pd_base ;;
+        *)
+            __pd_path=$(shim__go_mod_path "$__pd_mod/go.mod") || return 1
+            case $__pd_base in
+                "$__pd_path") __pd_dir=$__pd_mod ;;
+                "$__pd_path"/*) __pd_dir=$__pd_mod/${__pd_base#"$__pd_path"/} ;;
+                *) return 1 ;;
+            esac
+            ;;
+    esac
+    __pd_dir=$(shim_phys "$__pd_dir" 1) || return 1
+    [ -d "$__pd_dir" ] || return 1
+    printf '%s\n' "$__pd_dir"
+}
+
+# shim__go_count_tree <dir>: maximum top-level test count in <dir> or any package below it.
+# The policy limit is per package; a narrow subtree with several small packages is still narrow.
+shim__go_count_tree() {
+    __pt_max=$(shim__go_count "$1")
+    for __pt_child in "$1"/*; do
+        [ -d "$__pt_child" ] && [ ! -L "$__pt_child" ] || continue
+        __pt_n=$(shim__go_count_tree "$__pt_child")
+        [ "$__pt_n" -gt "$__pt_max" ] && __pt_max=$__pt_n
+    done
+    printf '%s\n' "$__pt_max"
+}
+
 # shim__go_narrow <pattern>: does a -run pattern select fewer than every test?
 shim__go_narrow() {
     __gp=$(printf '%s' "$1" | tr -d '^$()[:space:]')
@@ -399,11 +435,25 @@ shim__go_judge() {
     eval "set -- $__gj_pkgs"
     for __gj_p in "$@"; do
         case $__gj_p in
-            *...*) __gj_whole=1 ;;
+            *...*)
+                if __gj_pd=$(shim__go_pattern_dir "$__gj_mod" "$__gj_dir" "$__gj_p"); then
+                    __gj_mod_phys=$(shim_phys "$__gj_mod" 1)
+                    if [ "$__gj_pd" = "$__gj_mod_phys" ]; then
+                        __gj_whole=1
+                    else
+                        __gj_count=$(shim__go_count_tree "$__gj_pd")
+                        [ "$__gj_count" -gt "$__gj_total" ] && __gj_total=$__gj_count
+                    fi
+                else
+                    # Unknown non-local package patterns stay conservative: they may cover the module.
+                    __gj_whole=1
+                fi
+                ;;
             . | ./* | ../* | /*)
                 case $__gj_p in /*) __gj_pd=$__gj_p ;; *) __gj_pd=$__gj_dir/$__gj_p ;; esac
                 [ -d "$__gj_pd" ] || continue
-                __gj_total=$((__gj_total + $(shim__go_count "$__gj_pd")))
+                __gj_count=$(shim__go_count "$__gj_pd")
+                [ "$__gj_count" -gt "$__gj_total" ] && __gj_total=$__gj_count
                 ;;
         esac
     done

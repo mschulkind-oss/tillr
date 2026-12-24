@@ -4543,6 +4543,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	endingNote := ""
+	leftUndoneSchemaError := ""
 	var leftUndone []item.LeftUndoneEntryInput
 	if offered {
 		if lu, luErr := l.offeredLeftUndone(ctx, request.RunID); luErr != nil {
@@ -4552,7 +4553,8 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	} else if footer == "done" {
 		if lu, found, luErr := parseLeftUndoneBlock(log); luErr != nil {
-			endingNote = missingOutputDetail(luErr.Error())
+			leftUndoneSchemaError = fmt.Sprintf("LEFT-UNDONE schema is invalid: %s", luErr)
+			endingNote = missingOutputDetail(leftUndoneSchemaError)
 		} else if found {
 			leftUndone = lu
 		}
@@ -4799,6 +4801,13 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{err: auditErr}
 	}
 	headSHA = conflictAnswerCandidateHead(decision, headSHA, auditedHead)
+	if leftUndoneSchemaError != "" {
+		candidate := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, Workflow: decision.WorkflowRef(), RefusalDetail: leftUndoneSchemaError}
+		if err := l.refuse(ctx, candidate, result, RefusalLeftUndoneInvalid); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, leftUndoneSchemaError)}
+	}
 	if headSHA != l.headOf(ctx, lane) {
 		if _, err := l.revParse(ctx, target, headSHA+"^{commit}"); err != nil {
 			return laneOutcome{err: fmt.Errorf("audited conflict-answer head %s: %w", headSHA, err)}

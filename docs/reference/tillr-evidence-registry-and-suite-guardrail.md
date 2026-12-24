@@ -222,10 +222,13 @@ The guardrail is active whenever `TILLR_RUN_ID` is set (every worker, verify, an
 | `go test` on a module outside the repository (`$TMPDIR` / scratch fixture) | Allowed | Private fixture |
 | `go test` with a narrowing `-run` pattern (not a match-all) | Allowed | Targeted selection |
 | `go test` with no `-run` on one package of at most 25 top-level tests | Allowed | Bounded leaf package |
-| `go test` with a `...` wildcard and no narrowing `-run` | Refused, exit `1` | Unpooled whole-module run |
+| `go test ./...` (or an equivalent wildcard rooted at the module) with no narrowing `-run` | Refused, exit `1` | Unpooled whole-module run |
+| `go test ./internal/foo/bar/...` with no narrowing `-run` | Allowed when every matched package is within the configured per-package ceiling | Narrow sub-package tree, not the whole module |
 | `go test` with no narrowing `-run` on one package of more than 25 top-level tests | Refused, exit `1` | Unpooled whole-suite run |
 
 The 25-test ceiling and a module exemption are repository settings in [`.tillr.toml`](../../.tillr.toml) `[lanes]`: `whole_suite_test_ceiling` (positive integer, default `25`) and `whole_suite_modules` (repository-relative module directories, `.` for a module at the repository root, exempt by exact path from both refusals above). `tillr-run` pins both into the lane's `config.env` on every run, so a worker's environment cannot widen them. The `-run` narrowing and the grant rules in [Section 6.3](#63-single-use-grants-oq-er2) apply to every other module unchanged.
+
+For a coverage or mutation tool such as `gremlins`, first configure the tool to run the narrow package tree it is testing (for example `./internal/ec2runner/ci/...`) so the root-module `./...` refusal is not triggered. If the tool must issue un-narrowed root-module or over-ceiling coverage commands, the approved repository-owned opt-in is an exact tracked module entry: for a repository-root Go module, `[lanes] whole_suite_modules = ["."]`. For a separate module, use its repository-relative path instead. This setting is not a worker-supplied environment bypass: `tillr-run` pins it from `.tillr.toml`, and [`OQ-ER2`](#OQ-ER2) still forbids a worker from granting itself a whole suite. Repositories that use `tillr-gate` obtain per-run whole-module permission through the loop-written single-use grant described in [Section 6.3](#63-single-use-grants-oq-er2) instead.
 
 ### 6.2 Diff-derived remedies and verification-line rewriting
 
