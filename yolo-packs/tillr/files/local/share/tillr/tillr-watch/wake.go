@@ -30,7 +30,7 @@ const (
 	notifyCooldownMultiplier = 19
 	// missedHintRecheck bounds how long a foreground waiter can sleep on a
 	// wake hint the publisher dropped (publishers give up after 5 ms).
-	missedHintRecheck = time.Second
+	missedHintRecheck = 5 * time.Second
 )
 
 var (
@@ -444,6 +444,9 @@ func (s *notifyWakeSource) next(ctx context.Context, deadline <-chan time.Time) 
 		case <-s.ticks:
 			return timerWake, nil
 		case <-s.recheck:
+			if s.minNotifyInterval > 0 && !s.lastNotifyWake.IsZero() && time.Until(s.cooldownUntil) > 0 {
+				continue
+			}
 			return recheckWake, nil
 		case <-s.wakes:
 			if s.minNotifyInterval > 0 && !s.lastNotifyWake.IsZero() {

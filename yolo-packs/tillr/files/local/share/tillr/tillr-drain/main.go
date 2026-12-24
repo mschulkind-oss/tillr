@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/handaction"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 	"io"
@@ -174,6 +175,7 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 	case "scenario-admitted":
 		return scenarioAdmittedFace(rest)
 	case "loop":
+		procgroup.ApplyPriorityToPID(os.Getpid(), procgroup.ResolvePriorityPolicy(15, []string{procgroup.SubprocessNiceEnv}, []string{procgroup.SubprocessIONiceEnv}))
 		return loopFace(rest)
 	case "restart":
 		return restartFace(rest)
@@ -182,6 +184,7 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 	case "mechanic-suite":
 		return mechanicSuiteFace(rest)
 	case "keep":
+		procgroup.ApplyPriorityToPID(os.Getpid(), procgroup.ResolvePriorityPolicy(15, []string{procgroup.SubprocessNiceEnv}, []string{procgroup.SubprocessIONiceEnv}))
 		return keep.Run(rest, os.Stdout, os.Stderr)
 	case "loop-adapter":
 		return loop.Main(rest, os.Stdin, os.Stdout, os.Stderr)

@@ -18,6 +18,7 @@ import (
 	// its event kinds; no drain command or loop runs in this process.
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/discovery"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -311,6 +312,9 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		if err != nil {
 			return fail(err)
 		}
+	}
+	if face == "wait" || face == "daemon" {
+		procgroup.ApplyPriorityToPID(os.Getpid(), procgroup.ResolvePriorityPolicy(15, []string{procgroup.SubprocessNiceEnv}, []string{procgroup.SubprocessIONiceEnv}))
 	}
 	if face == "status" {
 		if err := printStatus(ctx, watch.Evaluator{Rules: rules, Root: root}, storePath, onlyUnsettled, includeResolved, recent, asJSON, out, stderr); err != nil {
