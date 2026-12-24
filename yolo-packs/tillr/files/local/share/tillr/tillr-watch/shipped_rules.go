@@ -12,15 +12,20 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
 //go:embed rules/*.toml
 var shippedRulesFS embed.FS
 
-const defaultTrunkRef = "refs/heads/" + settings.DefaultTrunkBranch
+const (
+	defaultTrunkRef               = "refs/heads/" + settings.DefaultTrunkBranch
+	trunkProofCadenceGraceMinutes = 30
+)
 
 func configuredTrunkRef(root string) (string, error) {
 	if root == "" {
@@ -33,30 +38,63 @@ func configuredTrunkRef(root string) (string, error) {
 	return cfg.TrunkRef(), nil
 }
 
-// shippedRulesForRoot returns the embedded shipped rules with defaultTrunkRef
-// resolved to the repository's configured [trunk] branch from .tillr.toml
-// (defaulting to main when unset or absent).
+// configuredTrunkProofLag returns the empty string when the shipped rule's
+// default remains in force, or a duration derived from heavy_cadence plus the
+// grace needed to start and publish a scheduled proof.
+func configuredTrunkProofLag(root string) (string, error) {
+	if root == "" {
+		return "", nil
+	}
+	cadence, _, err := testbudgets.ReadHeavyCadenceRepo(root)
+	if err != nil {
+		return "", err
+	}
+	if cadence.IntervalMinutes == 0 {
+		return "", nil
+	}
+	const maxInt64 = int64(^uint64(0) >> 1)
+	if cadence.IntervalMinutes > maxInt64-trunkProofCadenceGraceMinutes {
+		return "", fmt.Errorf("gate policy heavy_cadence.interval_minutes is too large to derive trunk-proof-lag")
+	}
+	threshold := fmt.Sprintf("%dm", cadence.IntervalMinutes+trunkProofCadenceGraceMinutes)
+	if _, err := time.ParseDuration(threshold); err != nil {
+		return "", fmt.Errorf("gate policy heavy_cadence.interval_minutes is too large to derive trunk-proof-lag: %w", err)
+	}
+	return threshold, nil
+}
+
+// shippedRulesForRoot returns the embedded shipped rules with repository
+// policy defaults resolved against gate-policy.json and .tillr.toml.
 func shippedRulesForRoot(root string) (fs.FS, error) {
 	trunkRef, err := configuredTrunkRef(root)
 	if err != nil {
 		return nil, err
 	}
-	if trunkRef == defaultTrunkRef {
+	lagThreshold, err := configuredTrunkProofLag(root)
+	if err != nil {
+		return nil, err
+	}
+	if trunkRef == defaultTrunkRef && lagThreshold == "" {
 		return shippedRulesFS, nil
 	}
-	return trunkRefFS{base: shippedRulesFS, trunkRef: trunkRef}, nil
+	return trunkRefFS{base: shippedRulesFS, trunkRef: trunkRef, trunkProofLag: lagThreshold}, nil
 }
 
 type trunkRefFS struct {
-	base     fs.FS
-	trunkRef string
+	base          fs.FS
+	trunkRef      string
+	trunkProofLag string
 }
 
 func (f trunkRefFS) rewrite(name string, data []byte) []byte {
 	if filepath.Ext(name) != ".toml" {
 		return data
 	}
-	return bytes.ReplaceAll(data, []byte(defaultTrunkRef), []byte(f.trunkRef))
+	data = bytes.ReplaceAll(data, []byte(defaultTrunkRef), []byte(f.trunkRef))
+	if name == "rules/trunk-proof-lag.toml" && f.trunkProofLag != "" {
+		data = bytes.ReplaceAll(data, []byte(`threshold_duration = "95m"`), []byte(`threshold_duration = "`+f.trunkProofLag+`"`))
+	}
+	return data
 }
 
 func (f trunkRefFS) ReadDir(name string) ([]fs.DirEntry, error) {
@@ -136,10 +174,11 @@ func loadRuntimeCLIRules(rulesPath, root, storePath string, noShipped bool) ([]w
 }
 
 type compiledRuleKey struct {
-	noShipped bool
-	trunkRef  string
-	repoDir   string
-	opts      watch.RuleLoadOptions
+	noShipped     bool
+	trunkRef      string
+	trunkProofLag string
+	repoDir       string
+	opts          watch.RuleLoadOptions
 }
 
 type compiledRuleEntry struct {
@@ -229,6 +268,7 @@ func canonicalRuleDir(repoDir string) string {
 func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, opts watch.RuleLoadOptions) ([]watch.Rule, error) {
 	var shipped fs.FS
 	var trunkRef string
+	var trunkProofLag string
 	if !noShipped {
 		var err error
 		inferred := inferRepoRoot(root, storePath)
@@ -236,10 +276,13 @@ func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, 
 		if err != nil {
 			return nil, err
 		}
-		if trunkRef == defaultTrunkRef {
-			shipped = shippedRulesFS
-		} else {
-			shipped = trunkRefFS{base: shippedRulesFS, trunkRef: trunkRef}
+		trunkProofLag, err = configuredTrunkProofLag(inferred)
+		if err != nil {
+			return nil, err
+		}
+		shipped, err = shippedRulesForRoot(inferred)
+		if err != nil {
+			return nil, err
 		}
 	}
 	repoDir, err := repoRulesDir(rulesPath, root, storePath)
@@ -250,10 +293,11 @@ func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, 
 		return nil, fmt.Errorf("--no-shipped-rules requires --rules or an existing <root>/config/tillr/watch directory")
 	}
 	key := compiledRuleKey{
-		noShipped: noShipped,
-		trunkRef:  trunkRef,
-		repoDir:   canonicalRuleDir(repoDir),
-		opts:      opts,
+		noShipped:     noShipped,
+		trunkRef:      trunkRef,
+		trunkProofLag: trunkProofLag,
+		repoDir:       canonicalRuleDir(repoDir),
+		opts:          opts,
 	}
 	return ruleLayerCache.load(key, shipped, repoDir)
 }
