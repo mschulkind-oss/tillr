@@ -207,7 +207,9 @@ func hasConditionTables(r *store.Reader) (bool, error) {
 type WaitConditionRequest struct {
 	ItemID    string
 	Condition string
-	Reason    string
+	// Label is the display label to record for the condition; empty derives it from Condition.
+	Label  string
+	Reason string
 	// Source is one of the ConditionSource* values; empty means hand.
 	Source string
 	// HeldRunID is the finished run a worker obstacle stopped on, if any.
@@ -225,6 +227,9 @@ func WaitCondition(ctx context.Context, tx *store.Tx, req WaitConditionRequest) 
 	key, label, err := NormalizeConditionKey(req.Condition)
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	if declared := strings.TrimSpace(req.Label); declared != "" {
+		label = declared
 	}
 	source := req.Source
 	if source == "" {

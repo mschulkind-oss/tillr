@@ -1551,3 +1551,48 @@ func TestSyncDesignOwnerObstacleParksOnCommittedOpenQuestion(t *testing.T) {
 		})
 	}
 }
+
+func TestObstacleAccessConditionKeepsKeyApartFromLabel(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	const key, label = "gpu driver", "GPU Driver Loaded"
+	l.cfg.PostLanding.Conditions = map[string]settings.Condition{
+		key: {Key: key, Label: label, Probe: []string{"/bin/false"}, Interval: 30 * time.Second, Timeout: 5 * time.Second},
+	}
+	cfgText := "[conditions.\"gpu driver\"]\nlabel = \"GPU Driver Loaded\"\nprobe = [\"/bin/false\"]\ninterval = \"30s\"\n"
+	if err := os.WriteFile(filepath.Join(f.root, ".tillr.toml"), []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	obs := parseObstacle("OBSTACLE: access\nCONDITION: GPU driver\nMISSING: no GPU device\nEVIDENCE: nvidia-smi failed\nRESULT: blocked\n")
+	if obs.Problem != "" {
+		t.Fatalf("parse obstacle: %s", obs.Problem)
+	}
+	if err := l.recordObstacleHold(ctx, Decision{
+		ItemID: "item-a", RunRequest: &run.Request{ItemID: "item-a", RunID: "run-item-a-a1"},
+	}, obs); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		waits, err := item.ReadConditionWaits(r)
+		if err != nil {
+			return err
+		}
+		if got := waits["item-a"]; len(got) != 1 || got[0].ConditionKey != key || got[0].Label != label {
+			t.Fatalf("condition waits = %+v, want key %q with label %q", got, key, label)
+		}
+		var declared int
+		if err := r.QueryRow(`SELECT probe_declared FROM outside_conditions WHERE condition_key = ?`, key).Scan(&declared); err != nil {
+			return err
+		}
+		if declared != 1 {
+			t.Fatalf("probe_declared = %d, want 1", declared)
+		}
+		return nil
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := declareConditionProbe(tx, "no such condition", label); err == nil {
+			t.Fatal("declaring a probe for an unrecorded condition succeeded")
+		}
+		return nil
+	})
+}

@@ -77,6 +77,10 @@ type settledMonitor struct {
 	// progress is deliberately independent from the settlement/watchdog revisions: it
 	// advances only on native model, request, and tool stream events.
 	progress *forwardprogress.Clock
+	// progressDirty says progress holds a change the sidecar does not have yet.
+	progressDirty bool
+	// writeProgress publishes the snapshot; nil means forwardprogress.WriteSidecar.
+	writeProgress func(string, forwardprogress.Snapshot) error
 	// walled says the run has a finite wall, which then bounds a quiet bash call.
 	walled bool
 	// openBash holds the ids of bash tool calls that started and have not ended.
@@ -242,10 +246,12 @@ func (m *settledMonitor) observe() error {
 			}
 		}
 	}
+	m.publishNativeProgress()
 	return nil
 }
 
-// observeNativeProgress publishes the stream's four bounded forward-progress fields.
+// observeNativeProgress applies one stream line to the four bounded forward-progress
+// fields in memory; publishNativeProgress writes them once per observe pass.
 // Heartbeats, log writes, CPU, and file status changes never enter this snapshot.
 func (m *settledMonitor) observeNativeProgress(line []byte) {
 	if m.progress == nil {
@@ -255,7 +261,23 @@ func (m *settledMonitor) observeNativeProgress(line []byte) {
 		}
 	}
 	if m.progress.ObserveAt(line, time.Now().UTC()) {
-		_ = forwardprogress.WriteSidecar(m.log, m.progress.Snapshot())
+		m.progressDirty = true
+	}
+}
+
+// publishNativeProgress writes the snapshot when this pass changed it. The write is synced,
+// so it happens at most once per pass, not once per streamed line. A failed write stays
+// pending for the next pass.
+func (m *settledMonitor) publishNativeProgress() {
+	if !m.progressDirty {
+		return
+	}
+	write := m.writeProgress
+	if write == nil {
+		write = forwardprogress.WriteSidecar
+	}
+	if write(m.log, m.progress.Snapshot()) == nil {
+		m.progressDirty = false
 	}
 }
 

@@ -1,6 +1,8 @@
 package run
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,4 +73,39 @@ func containsAny(s string, values ...string) bool {
 		}
 	}
 	return false
+}
+
+func TestSettledMonitorWritesProgressOncePerObservePass(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	var stream strings.Builder
+	for i := 1; i <= 50; i++ {
+		fmt.Fprintf(&stream, `{"type":"message_update","timestamp":%d,"message":{"role":"assistant"}}`+"\n", i*1000)
+	}
+	if err := os.WriteFile(logPath, []byte(stream.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var writes []forwardprogress.Snapshot
+	failNext := true
+	m := settledMonitor{log: logPath, writeProgress: func(_ string, s forwardprogress.Snapshot) error {
+		writes = append(writes, s)
+		if failNext {
+			failNext = false
+			return errors.New("disk full")
+		}
+		return nil
+	}}
+	// Pass 1 fails to publish, pass 2 retries it, and pass 3 has nothing left to write.
+	for pass, want := range []int{1, 2, 2} {
+		if err := m.observe(); err != nil {
+			t.Fatal(err)
+		}
+		if len(writes) != want {
+			t.Fatalf("writes after pass %d = %d, want %d", pass+1, len(writes), want)
+		}
+	}
+	for _, s := range writes {
+		if s.LastProgressAt == nil || *s.LastProgressAt != "1970-01-01T00:00:50Z" {
+			t.Fatalf("published snapshot = %+v, want the pass's last event", s)
+		}
+	}
 }

@@ -153,7 +153,8 @@ func canResumeInfrastructure(rec *run.Record, req *run.Request) bool {
 
 // normalizeDispatchSession keeps the staged handle and launch mode as one claim. A UUID
 // may reach a continuation only when the request actually resumes it; a fresh request
-// must let staging mint its own UUID rather than reusing the lane's last session-id.
+// must let staging mint its own UUID rather than reusing the lane's last session-id. It
+// runs before stageComment, so the session a designer comment run records is kept.
 func normalizeDispatchSession(req *run.Request, spec *StageSpec) {
 	if req == nil || spec == nil {
 		return
@@ -184,6 +185,11 @@ func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec
 		d.RunRequest.SessionTurn = false
 		d.RunRequest.ResumePrompt = ""
 		spec.SessionID = ""
+		// stageComment pins the designer session, so a desk run must drop that handle too.
+		d.DesignerSessionID = ""
+		if strings.HasPrefix(d.DesignerReason, "resumed-") {
+			d.DesignerReason = "resume-failed"
+		}
 		d.WorkerSessionReason = "session-collision"
 		return nil
 	}

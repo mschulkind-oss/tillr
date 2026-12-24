@@ -470,36 +470,40 @@ func claudeWindow(info map[string]any) *WindowInfo {
 
 var claudeNow = time.Now
 
+// claudePlainRefusal is a quota refusal Claude Code printed as plain text.
+type claudePlainRefusal struct {
+	window *WindowInfo
+	text   string
+}
+
 // claudePlainQuotaWindow recognizes the terminal quota line emitted by Claude Code
 // itself. Older CLIs can print this instead of a rate_limit_event and still exit 1.
-func claudePlainQuotaWindow(streamText string, now time.Time) (*WindowInfo, string, int) {
-	for _, line := range strings.Split(streamText, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[") {
-			continue
-		}
-		lower := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
-		if !strings.Contains(lower, "you've hit your ") || !strings.Contains(lower, " limit") {
-			continue
-		}
-		kind := ""
-		switch {
-		case strings.Contains(lower, "5-hour limit"):
-			kind = "five_hour"
-		case strings.Contains(lower, "weekly limit"), strings.Contains(lower, "7-day limit"), strings.Contains(lower, "seven-day limit"):
-			kind = "seven_day"
-		default:
-			continue
-		}
-		one := 1.0
-		return &WindowInfo{
-			RateLimitType: kind,
-			Status:        "rejected",
-			Utilization:   &one,
-			ResetsAt:      claudePlainQuotaReset(line, now),
-		}, line, 1
+// printedAt is when the line was printed: its reset is the first such clock time after it.
+func claudePlainQuotaWindow(line string, printedAt time.Time) *claudePlainRefusal {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[") {
+		return nil
 	}
-	return nil, "", 0
+	lower := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
+	if !strings.Contains(lower, "you've hit your ") || !strings.Contains(lower, " limit") {
+		return nil
+	}
+	kind := ""
+	switch {
+	case strings.Contains(lower, "5-hour limit"):
+		kind = "five_hour"
+	case strings.Contains(lower, "weekly limit"), strings.Contains(lower, "7-day limit"), strings.Contains(lower, "seven-day limit"):
+		kind = "seven_day"
+	default:
+		return nil
+	}
+	one := 1.0
+	return &claudePlainRefusal{text: line, window: &WindowInfo{
+		RateLimitType: kind,
+		Status:        "rejected",
+		Utilization:   &one,
+		ResetsAt:      claudePlainQuotaReset(line, printedAt),
+	}}
 }
 
 func claudePlainQuotaReset(line string, now time.Time) any {
@@ -646,11 +650,18 @@ func claudeSegmentUsage(seg claudeSegment) (*int64, bool, *float64) {
 }
 
 func ClaudeDialect(streamText string) DialectResult {
-	records, unparseable := Records(streamText)
-	plainWindow, plainText, parsedPlain := claudePlainQuotaWindow(streamText, claudeNow())
-	if parsedPlain > 0 && unparseable >= parsedPlain {
-		unparseable -= parsedPlain
-	}
+	return claudeDialectAt(streamText, claudeNow())
+}
+
+// claudeDialectAt reads a Claude stream last written at streamAt, which dates a plain-text
+// refusal whose own segment carries no timestamp.
+func claudeDialectAt(streamText string, streamAt time.Time) DialectResult {
+	var records []map[string]any
+	unparseable := 0
+	// plain is the current segment's plain-text refusal, and segmentAt that segment's latest
+	// timestamp. A later segment drops both, so an old refusal never outlives its segment.
+	var plain *claudePlainRefusal
+	var segmentAt time.Time
 	var pieces []string
 	var segments []claudeSegment
 	cur := newClaudeSegment("")
@@ -662,10 +673,32 @@ func ClaudeDialect(streamText string) DialectResult {
 			segments = append(segments, cur)
 			cur = newClaudeSegment(model)
 		}
+		plain, segmentAt = nil, time.Time{}
 	}
 
-	for index, record := range records {
+	for index, line := range SplitLines(streamText) {
+		record, blank := parseRecordLine(line)
+		if blank {
+			continue
+		}
+		if record == nil {
+			printedAt := segmentAt
+			if printedAt.IsZero() {
+				printedAt = streamAt
+			}
+			if refusal := claudePlainQuotaWindow(line, printedAt); refusal != nil {
+				plain = refusal
+			} else {
+				unparseable++
+			}
+			continue
+		}
+		records = append(records, record)
 		kind, _ := asString(record["type"])
+		if sub, _ := asString(record["subtype"]); (kind == "system" && sub == "init") ||
+			(cur.final != nil && (kind == "assistant" || kind == "result")) {
+			flush()
+		}
 		if info := asMap(record["rate_limit_info"]); info != nil {
 			cur.hasData = true
 			cur.window = claudeWindow(info)
@@ -675,11 +708,13 @@ func ClaudeDialect(streamText string) DialectResult {
 				firstAt = st
 			}
 			lastAt = st
+			if at, err := time.Parse(time.RFC3339, st); err == nil {
+				segmentAt = at
+			}
 		}
 		switch kind {
 		case "system":
 			if sub, _ := asString(record["subtype"]); sub == "init" {
-				flush()
 				if s, ok := asString(record["session_id"]); ok && s != "" {
 					if initSession == "" {
 						initSession = s
@@ -693,9 +728,6 @@ func ClaudeDialect(streamText string) DialectResult {
 				}
 			}
 		case "assistant":
-			if cur.final != nil {
-				flush()
-			}
 			msg := asMap(record["message"])
 			if msg == nil {
 				continue
@@ -742,13 +774,15 @@ func ClaudeDialect(streamText string) DialectResult {
 			cur.hasData = true
 			cur.window = claudeWindow(asMap(record["rate_limit_info"]))
 		case "result":
-			if cur.final != nil {
-				flush()
-			}
 			cur.hasData = true
 			cur.final = record
+			if isErr, _ := record["is_error"].(bool); !isErr {
+				// A refusal ends its process, so a success after one is a later execution.
+				plain = nil
+			}
 		}
 	}
+	refusal := plain
 	flush()
 
 	var (
@@ -780,8 +814,8 @@ func ClaudeDialect(streamText string) DialectResult {
 	if len(segments) > 0 {
 		window = segments[len(segments)-1].window
 	}
-	if plainWindow != nil && (window == nil || plainWindow.ResetsAt != nil) {
-		window = plainWindow
+	if refusal != nil && (window == nil || refusal.window.ResetsAt != nil) {
+		window = refusal.window
 	}
 
 	var tokens *int64
@@ -814,8 +848,8 @@ func ClaudeDialect(streamText string) DialectResult {
 		if FooterResult(partial) == "" {
 			text = partial
 		}
-		if text == "" && plainText != "" {
-			text = plainText
+		if text == "" && refusal != nil {
+			text = refusal.text
 		}
 	}
 

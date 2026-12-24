@@ -1,7 +1,10 @@
 package extract
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +248,64 @@ func TestRejectedNativeWindowWithoutUtilizationStaysUnknown(t *testing.T) {
 	native := normalizeWindow(map[string]any{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1796449800.0})
 	if native == nil || native.Utilization != nil {
 		t.Fatalf("native five_hour window = %+v, want unknown utilization", native)
+	}
+}
+
+func TestClaudeDialectPlainQuotaRefusalEndsWithItsSegment(t *testing.T) {
+	const refusal = "You've hit your 5-hour limit · resets 11am (America/New_York)"
+	const init = `{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}`
+	const done = `{"type":"result","subtype":"success","is_error":false,"result":"RESULT: done","session_id":"sess-1"}`
+	for name, stream := range map[string]string{
+		"later segment opens with init": strings.Join([]string{init, refusal, init, done}, "\n"),
+		"later segment has only result": strings.Join([]string{refusal, done}, "\n"),
+		"refusal after an error result": strings.Join([]string{init, `{"type":"result","is_error":true,"result":""}`, refusal, init, done}, "\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := ClaudeDialect(stream)
+			if res.Window != nil || res.Text != "RESULT: done" || res.Unparseable != 0 {
+				t.Fatalf("window=%+v text=%q unparseable=%d, want the successful segment alone", res.Window, res.Text, res.Unparseable)
+			}
+			report, result := Render(RenderInput{Backend: "claude", ExitCode: "0", Text: res.Text, Window: res.Window})
+			if result != "done" || strings.Contains(report, "status: rejected") {
+				t.Fatalf("result=%q report:\n%s", result, report)
+			}
+		})
+	}
+
+	// The refusal still stands when it is what ended the last segment.
+	res := ClaudeDialect(strings.Join([]string{init, done, init, refusal}, "\n"))
+	if res.Window == nil || res.Window.Status != "rejected" {
+		t.Fatalf("window = %+v, want the last segment's refusal", res.Window)
+	}
+}
+
+func TestClaudeDialectPlainQuotaResetIsDatedFromTheRefusal(t *testing.T) {
+	oldNow := claudeNow
+	claudeNow = func() time.Time { return time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { claudeNow = oldNow })
+	const refusal = "You've hit your 5-hour limit · resets 11am (America/New_York)"
+	want := time.Date(2026, 12, 24, 11, 0, 0, 0, mustLocation(t, "America/New_York")).Unix()
+
+	res := ClaudeDialect(`{"type":"system","subtype":"init","session_id":"sess-1","timestamp":"2026-12-24T12:43:00Z"}` + "\n" + refusal)
+	if res.Window == nil {
+		t.Fatal("no window for the refusal")
+	}
+	if got, ok := res.Window.ResetsAt.(float64); !ok || int64(got) != want {
+		t.Fatalf("ResetsAt from the segment timestamp = %#v, want %d", res.Window.ResetsAt, want)
+	}
+
+	// With no timestamp in the stream, the log's last write dates the refusal.
+	path := filepath.Join(t.TempDir(), "run.log")
+	if err := os.WriteFile(path, []byte(refusal+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	printed := time.Date(2026, 12, 24, 12, 43, 0, 0, time.UTC)
+	if err := os.Chtimes(path, printed, printed); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	RunCLI([]string{"--dialect", "claude", "--exit-code", "1", path}, strings.NewReader(""), &out, &errOut)
+	if line := fmt.Sprintf("reset: %d\n", want); !strings.Contains(out.String(), line) {
+		t.Fatalf("report missing %q:\n%s%s", line, out.String(), errOut.String())
 	}
 }

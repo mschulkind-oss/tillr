@@ -624,3 +624,29 @@ func TestCommentRefusedAndAnswerOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestFreshCommentRunLaunchesItsRecordedSession(t *testing.T) {
+	f, l, steps := commentFixture(t, "")
+	number := 1
+	server := stubReview(t, &number)
+	defer server.Close()
+	takeFixtureComment(t, f, server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	if result, err := l.Run(ctx); err != nil {
+		t.Fatalf("loop: %+v %v", result, err)
+	}
+	if len(steps.requests) != 1 || steps.requests[0].SessionTurn || steps.requests[0].Resume {
+		t.Fatalf("requests = %+v, want one fresh run", steps.requests)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var recorded string
+		if err := r.QueryRow("SELECT session_id FROM comment_runs WHERE run_id=?", steps.requests[0].RunID).Scan(&recorded); err != nil {
+			return err
+		}
+		if recorded == "" || recorded != steps.sessions[0] {
+			t.Fatalf("comment_runs session = %q, launched session = %q", recorded, steps.sessions[0])
+		}
+		return nil
+	})
+}

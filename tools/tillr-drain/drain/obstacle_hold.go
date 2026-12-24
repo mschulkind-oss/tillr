@@ -313,29 +313,42 @@ func (l *Loop) holdObstacleOnCondition(ctx context.Context, d Decision, obs Obst
 		reason += " (" + evidence + ")"
 	}
 	at := l.cfg.Now().UTC()
-	waitName := condition
-	if label := l.conditionSettings()[condition].Label; label != "" {
-		waitName = label
-	}
+	label := l.conditionSettings()[condition].Label
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
 			return err
 		}
 		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{
-			ItemID: d.ItemID, Condition: waitName, Reason: reason,
+			ItemID: d.ItemID, Condition: condition, Label: label, Reason: reason,
 			Source: item.ConditionSourceWorkerObstacle, HeldRunID: runID,
 			By: "tillr-drain/worker-obstacle", At: at,
 		})
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE outside_conditions SET probe_declared = 1 WHERE condition_key = ?`, condition)
-		return err
+		return declareConditionProbe(tx, condition, label)
 	})
 	if err == nil {
 		l.reportf("loop: %s holds on condition %s after access obstacle; declared probe will re-check it\n", d.ItemID, condition)
 	}
 	return err
+}
+
+// declareConditionProbe marks a recorded condition as probed and stores its declared label.
+// A condition with no row is an error: the item would wait on a key no probe re-checks.
+func declareConditionProbe(tx *store.Tx, key, label string) error {
+	res, err := tx.Exec(`UPDATE outside_conditions SET probe_declared = 1, label = COALESCE(NULLIF(?, ''), label) WHERE condition_key = ?`, label, key)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return Internalf("declaring the probe for condition %q: no such recorded condition", key)
+	}
+	return nil
 }
 
 func (l *Loop) releaseTrunkObstacleHolds(ctx context.Context) error {

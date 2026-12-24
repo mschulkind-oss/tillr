@@ -3262,6 +3262,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.KeptItemBaseSHA = decision.SplitDonor.BaseSHA
 			spec.Continue = false
 		}
+		// Drop an inherited handle before stageComment, which pins and records the session
+		// its comment run launches under; clearing later would launch a different one.
+		normalizeDispatchSession(request, &spec)
 		if err := l.stageComment(ctx, &decision, &spec); err != nil {
 			if holdErr := failStage("stage comment", err); holdErr != nil {
 				return nil, holdErr
@@ -3641,7 +3644,6 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
-		normalizeDispatchSession(request, &spec)
 		endPrepare()
 		endStageLane := timeHandoffPhase(ctx, "stage_lane")
 		observation, observeErr := pipelineStart(l.cfg.Root, spec.RunID, "stage")

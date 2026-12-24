@@ -559,18 +559,30 @@ func Records(streamText string) ([]map[string]any, int) {
 	var parsed []map[string]any
 	unparseable := 0
 	for _, line := range SplitLines(streamText) {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || launcherStatusLinePattern.MatchString(trimmed) {
+		value, blank := parseRecordLine(line)
+		if blank {
 			continue
 		}
-		var value map[string]any
-		if err := json.Unmarshal([]byte(line), &value); err != nil || value == nil {
+		if value == nil {
 			unparseable++
 			continue
 		}
 		parsed = append(parsed, value)
 	}
 	return parsed, unparseable
+}
+
+// parseRecordLine reads one stream line. blank says the line carries nothing to count; a
+// nil record on any other line means it is not a JSON object.
+func parseRecordLine(line string) (value map[string]any, blank bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || launcherStatusLinePattern.MatchString(trimmed) {
+		return nil, true
+	}
+	if err := json.Unmarshal([]byte(line), &value); err != nil {
+		return nil, false
+	}
+	return value, false
 }
 
 func MicrosToRFC3339(micros float64) string {
@@ -614,12 +626,21 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		streamPath = fs.Arg(0)
 	}
 
+	// The stream's last write is the closest record of when an untimestamped line was
+	// printed; a report extracted again later must not read the clock of that later moment.
+	streamAt := claudeNow()
+	if streamPath != "-" {
+		if info, statErr := os.Stat(streamPath); statErr == nil && info.Mode().IsRegular() {
+			streamAt = info.ModTime()
+		}
+	}
+
 	var dialectFn DialectFunc
 	switch *dialectName {
 	case "pi":
 		dialectFn = PiDialect
 	case "claude":
-		dialectFn = func(s string, _ bool) DialectResult { return ClaudeDialect(s) }
+		dialectFn = func(s string, _ bool) DialectResult { return claudeDialectAt(s, streamAt) }
 	case "agy":
 		dialectFn = func(s string, _ bool) DialectResult { return AgyDialect(s, stderr) }
 	case "muse":

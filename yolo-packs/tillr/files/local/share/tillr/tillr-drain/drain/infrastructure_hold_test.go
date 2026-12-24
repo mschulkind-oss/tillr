@@ -67,7 +67,8 @@ func TestPostConflictSessionCollisionStartsFresh(t *testing.T) {
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, prior) })
 	req := run.Request{RunID: "retry", ItemID: "item-a", LaneID: "lane-1", Backend: "claude", Command: []string{"run-claude", "--model", "model"}, SessionTurn: true}
-	d := Decision{InfrastructureFrom: prior.RunID, RunRequest: &req, WorkerSessionReason: "resumed-worker"}
+	d := Decision{InfrastructureFrom: prior.RunID, RunRequest: &req, WorkerSessionReason: "resumed-worker",
+		DesignerSessionID: oldSession, DesignerReason: "resumed-warm"}
 	spec := StageSpec{SessionID: oldSession}
 	if err := l.stageInfrastructureSession(context.Background(), &d, &spec); err != nil {
 		t.Fatal(err)
@@ -77,6 +78,9 @@ func TestPostConflictSessionCollisionStartsFresh(t *testing.T) {
 	}
 	if spec.SessionID != "" {
 		t.Fatalf("collision retry kept old session %q", spec.SessionID)
+	}
+	if d.DesignerSessionID != "" || d.DesignerReason != "resume-failed" {
+		t.Fatalf("collision retry kept designer session %q (%s)", d.DesignerSessionID, d.DesignerReason)
 	}
 
 	normalizeDispatchSession(&req, &spec)
