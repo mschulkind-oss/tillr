@@ -1507,7 +1507,9 @@ func TestGoShimConsumerRepoRefusalNamesNoGateShards(t *testing.T) {
 	if strings.Contains(errOut, "go run -C tools/tillr-gate") {
 		t.Errorf("consumer refusal names gate shards: %q", errOut)
 	}
-	for _, want := range []string{"go test ./<pkg>`", "[lanes] whole_suite_modules = [\"tools/mod\"]", "`land` or `offer-check` run this repository's gate"} {
+	for _, want := range []string{"go test ./<pkg>`", "[lanes] whole_suite_modules = [\"tools/mod\"]", "`land` or `offer-check` run this repository's gate",
+		// TILLR-404: the refused gate command is not evidence of a red trunk.
+		"declared-gate/lane-shim mismatch", "do not report this policy refusal in CHECKS as a trunk failure"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("consumer refusal lacks %q: %q", want, errOut)
 		}

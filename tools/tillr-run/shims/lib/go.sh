@@ -443,9 +443,10 @@ $__gw_repro"
         __gw_remedy="$__gw_remedy
   No reproduce command is staged in \$TILLR_EVIDENCE_FILE."
     fi
+    __gw_remedy="$__gw_remedy
+  If this command came from a declared gate check, this is a declared-gate/lane-shim mismatch: the gate runs without worker shims; do not report this policy refusal in CHECKS as a trunk failure. Run a narrow command in the lane, or use \`land\` / \`offer-check\` to run the declared gate."
     if shim__go_gate_present; then
         __gw_remedy="$__gw_remedy
-  If this command came from a declared gate check, this is a declared-gate/lane-shim mismatch: the gate runs without worker shims; do not report this policy refusal in CHECKS as a trunk failure. Run a narrow command in the lane, or use \`land\` / \`offer-check\` to run the declared gate.
   For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
     else
         __gw_remedy="$__gw_remedy
