@@ -10,7 +10,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// LoopEndedKind records that the loop ended on an error, and why.
+// LoopEndedKind records that the loop ended on a fault, or ended on a clean operator
+// stop for a started session (stop "operator-stop"), and why. Clean stops carry the
+// session_id so a later start can correlate them (D-TW-OS1).
 const LoopEndedKind = "drain.loop-ended"
 
 func init() {
@@ -28,6 +30,19 @@ type LoopEnded struct {
 	StepItem  string `json:"item_id,omitempty"`
 	Step      string `json:"step,omitempty"`
 	EndedAt   string `json:"ended_at"`
+}
+
+// LoopEndedRecorded reports whether a loop that ended with stop, in the session
+// sessionID (empty when it never started one), is recorded: every fault, and a clean
+// operator stop of a started session so a later start can correlate it (D-TW-OS1).
+func LoopEndedRecorded(stop, sessionID string) bool {
+	switch stop {
+	case "fault":
+		return true
+	case "operator-stop":
+		return sessionID != ""
+	}
+	return false
 }
 
 // RecordLoopEnded appends a LoopEndedKind event. A store that cannot take it

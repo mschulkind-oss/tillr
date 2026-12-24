@@ -143,6 +143,11 @@ func (l *Loop) publishDrainBuild(ctx context.Context) error {
 				}
 				fact.SessionRelaunch = relaunch
 				fact.PriorDomain = priorDomain
+				priorStop, err := classifyPriorOperatorStop(r, seq, &prevBuild)
+				if err != nil {
+					return err
+				}
+				fact.PriorOperatorStop = priorStop
 			case errors.Is(err, sql.ErrNoRows):
 				var prevSessionID string
 				var stopRequested int
@@ -184,6 +189,40 @@ func (l *Loop) publishDrainBuild(ctx context.Context) error {
 		}
 		return restart.PublishBuildTx(tx, fact)
 	})
+}
+
+// classifyPriorOperatorStop reports whether the prior drain.build-started (at prevSeq) ended
+// cleanly: its session has a drain.loop-ended with stop "operator-stop" after prevSeq, and no
+// stop "fault" exit at or after prevSeq or for that session (D-TW-OS1).
+func classifyPriorOperatorStop(r *store.Reader, prevSeq int64, prevBuild *restart.BuildFact) (bool, error) {
+	prevSessionID := prevBuild.SessionID
+	if prevSessionID == "" {
+		return false, nil
+	}
+	var faulted int
+	err := r.QueryRow(
+		`SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.stop') = 'fault' AND (seq > ? OR json_extract(payload, '$.session_id') = ?) LIMIT 1`,
+		loopEndedKind, prevSeq, prevSessionID,
+	).Scan(&faulted)
+	switch {
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return false, err
+	}
+	var clean int
+	err = r.QueryRow(
+		`SELECT 1 FROM events WHERE kind = ? AND seq > ? AND json_extract(payload, '$.session_id') = ? AND json_extract(payload, '$.stop') = 'operator-stop' LIMIT 1`,
+		loopEndedKind, prevSeq, prevSessionID,
+	).Scan(&clean)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 func (l *Loop) classifySessionRelaunch(r *store.Reader, now time.Time, here *presence.Owner, prevSeq int64, prevBuild *restart.BuildFact) (bool, string, error) {

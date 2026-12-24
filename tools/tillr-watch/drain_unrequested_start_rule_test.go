@@ -90,6 +90,8 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 		{"prior operator stop", `{"role":"drain"}`, wire.StopOperatorStop, false, 0},
 		{"operator stop already consumed", `{"role":"drain"}`, wire.StopOperatorStop, true, 1},
 		{"prior fault stop", `{"role":"drain"}`, wire.StopFault, false, 1},
+		{"prior operator stop provenance", `{"role":"drain","prior_operator_stop":true}`, "", false, 0},
+		{"prior operator stop provenance false", `{"role":"drain","prior_operator_stop":false}`, "", false, 1},
 		{"view start", `{"role":"view"}`, "", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

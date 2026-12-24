@@ -235,10 +235,13 @@ func (l *Loop) closeWALKeeper() {
 
 // Forwarding wrappers for loop_ended.go.
 func (l *Loop) recordLoopEnded(result LoopResult) {
-	if result.Stop != StopFault {
+	l.mu.Lock()
+	id, initialized := l.sessionID, l.sessionInitialized
+	l.mu.Unlock()
+	if !storelog.LoopEndedRecorded(result.Stop, id) {
 		return
 	}
-	storelog.RecordLoopEnded(l.cfg.Store, l.sessionInitialized, l.sessionID, result.Stop, result.Detail, result.ExitCode, result.StopItemID, result.StopStep, l.cfg.Now(), l.reportf)
+	storelog.RecordLoopEnded(l.cfg.Store, initialized, id, result.Stop, result.Detail, result.ExitCode, result.StopItemID, result.StopStep, l.cfg.Now(), l.reportf)
 }
 
 // Forwarding wrappers for loop_pass.go.

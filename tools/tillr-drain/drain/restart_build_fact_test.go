@@ -22,6 +22,7 @@ type recordedBuildFields struct {
 	ownerVal, ownerType       sql.NullString
 	relaunchVal, relaunchType sql.NullString
 	priorVal, priorType       sql.NullString
+	operatorVal, operatorType sql.NullString
 }
 
 func readLatestDrainBuildFields(t *testing.T, storePath string) recordedBuildFields {
@@ -37,7 +38,8 @@ func readLatestDrainBuildFields(t *testing.T, storePath string) recordedBuildFie
 			json_extract(payload, '$.session_id'), json_type(payload, '$.session_id'),
 			json_extract(payload, '$.loop_owner'), json_type(payload, '$.loop_owner'),
 			json_extract(payload, '$.session_relaunch'), json_type(payload, '$.session_relaunch'),
-			json_extract(payload, '$.prior_domain'), json_type(payload, '$.prior_domain')
+			json_extract(payload, '$.prior_domain'), json_type(payload, '$.prior_domain'),
+			json_extract(payload, '$.prior_operator_stop'), json_type(payload, '$.prior_operator_stop')
 			FROM events WHERE kind=? AND json_extract(payload, '$.role')=? ORDER BY seq DESC LIMIT 1`,
 			restart.BuildKind, restart.RoleDrain).Scan(
 			&got.restartVal, &got.restartType,
@@ -47,6 +49,7 @@ func readLatestDrainBuildFields(t *testing.T, storePath string) recordedBuildFie
 			&got.ownerVal, &got.ownerType,
 			&got.relaunchVal, &got.relaunchType,
 			&got.priorVal, &got.priorType,
+			&got.operatorVal, &got.operatorType,
 		)
 	}); err != nil {
 		t.Fatal(err)
@@ -578,5 +581,56 @@ func TestDrainBuildStartedPendingRestartRequest(t *testing.T) {
 	unrequestedAfterAnswered := adopt()
 	if unrequestedAfterAnswered.restartType.Valid || unrequestedAfterAnswered.stopType.Valid || unrequestedAfterAnswered.initialType.Valid || unrequestedAfterAnswered.relaunchType.Valid {
 		t.Fatalf("start after already-answered request = %+v, want all provenance omitted", unrequestedAfterAnswered)
+	}
+}
+
+func TestDrainBuildStartedPriorOperatorStopProvenance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	publishPrior := func(t *testing.T, f refusalLoopFixture, sessionID string) {
+		t.Helper()
+		if err := restart.PublishBuild(ctx, f.storePath, restart.BuildFact{
+			Role: restart.RoleDrain, Revision: "prior-rev", Digest: "prior-digest",
+			Executable: "/bin/tillr-drain", PID: 12345, At: stopClock.Add(-time.Minute),
+			SessionID: sessionID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		endings []string
+		want    string
+	}{
+		{"clean operator stop", []string{"operator-stop"}, "true"},
+		{"clean operator stop then fault", []string{"operator-stop", "fault"}, ""},
+		{"abrupt termination without a recorded end", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
+			sessionID := "prior-operator-" + strings.ReplaceAll(tc.name, " ", "-")
+			publishPrior(t, h.f, sessionID)
+			for _, stop := range tc.endings {
+				storelog.RecordLoopEnded(h.f.storePath, true, sessionID, stop, "test end", 0, "", "", stopClock, nil)
+			}
+			if err := h.l.adoptRestart(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got := readLatestDrainBuildFields(t, h.f.storePath)
+			if tc.want == "" {
+				if got.operatorType.Valid {
+					t.Fatalf("prior_operator_stop = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
+				}
+				return
+			}
+			if got.operatorType.String != "true" {
+				t.Fatalf("prior_operator_stop = %s %q, want true", got.operatorType.String, got.operatorVal.String)
+			}
+			if got.relaunchType.Valid || got.restartType.Valid || got.stopType.Valid {
+				t.Fatalf("same-domain clean stop must not set session_relaunch, restart_request or stop_request: %+v", got)
+			}
+		})
 	}
 }

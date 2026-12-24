@@ -105,3 +105,40 @@ func TestALoopThatEndsOnAnErrorRecordsItsEnd(t *testing.T) {
 }
 
 type loopEndedForTest struct{ event.Event }
+
+func TestALoopRecordsCleanOperatorStopOnlyForAStartedSession(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	holdWALKeeper(t, f.storePath)
+	countEnded := func() []string {
+		t.Helper()
+		var stops []string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			evs, err := r.Events(0)
+			if err != nil {
+				return err
+			}
+			for _, e := range evs {
+				if e.Kind == loopEndedKind {
+					stops = append(stops, string(e.Payload))
+				}
+			}
+			return nil
+		})
+		return stops
+	}
+
+	l.recordLoopEnded(LoopResult{Stop: StopOperatorStop, Detail: "asked to stop"})
+	if got := countEnded(); len(got) != 0 {
+		t.Fatalf("operator stop without a session recorded loop-ended: %v", got)
+	}
+	l.mu.Lock()
+	l.sessionID = "started-session"
+	l.mu.Unlock()
+	l.recordLoopEnded(LoopResult{Stop: StopOperatorStop, Detail: "asked to stop"})
+	l.recordLoopEnded(LoopResult{Stop: StopQueueDrained, Detail: "queue empty"})
+	got := countEnded()
+	if len(got) != 1 || !strings.Contains(got[0], `"stop":"operator-stop"`) || !strings.Contains(got[0], `"session_id":"started-session"`) {
+		t.Fatalf("loop-ended after a started session's operator stop = %v, want one operator-stop record", got)
+	}
+}

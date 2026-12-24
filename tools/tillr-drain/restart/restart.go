@@ -848,6 +848,11 @@ type BuildFact struct {
 	SessionRelaunch bool `json:"session_relaunch,omitempty"`
 	// PriorDomain is the prior loop's process domain when SessionRelaunch is true.
 	PriorDomain string `json:"prior_domain,omitempty"`
+	// PriorOperatorStop is true when startup selects a prior drain.build-started
+	// (no carried restart request and no newer drain.stop-requested) whose session
+	// ended cleanly with a matching drain.loop-ended carrying stop == "operator-stop"
+	// and no vetoing stop == "fault" exit (D-TW-OS1).
+	PriorOperatorStop bool `json:"prior_operator_stop,omitempty"`
 	// ScenarioRun is the admitting scenario run ID for this build.
 	ScenarioRun string `json:"scenario_run,omitempty"`
 }

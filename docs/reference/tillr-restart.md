@@ -97,7 +97,17 @@ through three append-only event kinds and no table of its own:
   prior foreign-domain loop with no prior `drain.loop-ended` `stop == "fault"`,
   no carried in-place `restart_request`, and no `stop_request`, including when a
   pending `drain.restart-request` from `tillr-drain keep` is also recorded), and
-  `prior_domain` (the prior loop's process domain when `session_relaunch` is `true`).
+  `prior_domain` (the prior loop's process domain when `session_relaunch` is `true`),
+  and `prior_operator_stop` (`true` when the prior `drain.build-started`'s session
+  ended with a `drain.loop-ended` carrying `stop == "operator-stop"` after it, with
+  no `stop == "fault"` exit for that session). A `stop == "fault"` `drain.loop-ended`
+  at any sequence after the prior `drain.build-started`, from any session, vetoes the
+  marker, so a clean stop does not suppress an alert when a later fault occurred. A
+  carried in-place `restart_request` or a newer `drain.stop-requested` bypasses this
+  classification entirely (those starts stay quiet through their own provenance, and
+  `prior_operator_stop` stays `false`). `drain.loop-ended` is recorded on clean
+  operator stops only for a started session, so operators can tell from the event
+  why a clean stop did or did not suppress `drain-unrequested-start`.
 
 ### Resolving and comparing the candidate binary
 
