@@ -536,11 +536,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		}
 	})
 
-<<<<<<< ours
-	t.Run("repeated design-doc-tradeoffs stops only at the same place", func(t *testing.T) {
-=======
 	t.Run("repeated design-doc-tradeoffs stops for the owner only at the same place", func(t *testing.T) {
->>>>>>> theirs
 		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
 		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
 		if r1.Action != ActionReturn {
@@ -553,11 +549,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		v2Diff := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 5")
 		r2Diff := DecideWithOptions(verdicts(v2Diff), r1.Keys, "fixed section 3", DecideOptions{})
 		if r2Diff.Action != ActionReturn || len(r2Diff.Repeats) != 0 {
-<<<<<<< ours
-			t.Fatalf("different place route = %+v, want ActionReturn without a repeat", r2Diff)
-=======
 			t.Fatalf("different place route = %+v, want ActionReturn as a new finding", r2Diff)
->>>>>>> theirs
 		}
 		// A different file is not a repeat.
 		v2File := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", "docs/design/other.md", "Section 3")
@@ -570,11 +562,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		f1 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 3"}
 		f2 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-status", File: doc, Place: "Header"}
 		prior := []string{reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{f1, f2})}
-<<<<<<< ours
-		// f2 was fixed, f1 moved and a new finding appeared: neither finding repeats.
-=======
 		// f2 was fixed, f1 moved and a new finding appeared: these are forward progress.
->>>>>>> theirs
 		v := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 7")
 		n := proseComplianceVerdict("design-document-style", "design-doc-new", doc, "Section 1")
 		v.Objections = append(v.Objections, n.Objections...)
@@ -582,11 +570,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		for i := 0; i < 3; i++ { // the same input routes the same way every time
 			r := DecideWithOptions(verdicts(v), prior, "fixed", DecideOptions{})
 			if r.Action != ActionReturn || len(r.Repeats) != 0 {
-<<<<<<< ours
-				t.Fatalf("route %d = %+v, want ActionReturn without a repeat", i, r)
-=======
 				t.Fatalf("route %d = %+v, want ActionReturn for changed findings", i, r)
->>>>>>> theirs
 			}
 		}
 	})

@@ -292,19 +292,11 @@ func ComplianceKeyTuples(key string) [][4]string {
 	return out
 }
 
-<<<<<<< ours
-// ComplianceRepeats returns the (policy, heading, file, place) tuples of objs that a prior
-// recorded compliance key already objected to, as sorted, de-duplicated wording-independent
-// keys. A finding that moved to another place is forward progress, not an identical repeat.
-// A non-empty result is an identical repeat for the owner (OQ-DR2); nothing is counted, so
-// no attempt or round budget exists (OQ-PT6).
-=======
 // ComplianceRepeats returns the (policy, heading, file, finding location) tuples of objs
 // that a prior recorded compliance key already objected to. A changed place or offending
 // line names a different finding, even when it invokes the same rule in the same file. A
 // non-empty result is an identical repeat for the owner (OQ-DR2); nothing is counted, so no
 // attempt or round budget exists (OQ-PT6).
->>>>>>> theirs
 func ComplianceRepeats(prior []string, objs []Objection) []string {
 	seen := map[[4]string]bool{}
 	for _, k := range prior {
@@ -314,11 +306,7 @@ func ComplianceRepeats(prior []string, objs []Objection) []string {
 	}
 	var hits []string
 	for _, o := range objs {
-<<<<<<< ours
-		key := [4]string{o.Policy, o.Heading, o.File, o.Place}
-=======
 		key := [4]string{o.Policy, o.Heading, o.File, complianceFindingPlace(o.Place, o.LineQuote)}
->>>>>>> theirs
 		if o.Policy != "" && seen[key] {
 			hits = append(hits, "compliance-repeat:"+strings.Join(key[:], "\x1f"))
 		}

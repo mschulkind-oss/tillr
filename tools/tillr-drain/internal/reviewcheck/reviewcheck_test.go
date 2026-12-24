@@ -489,32 +489,12 @@ func TestProseOnlyComplianceHelpers(t *testing.T) {
 	}
 }
 
-<<<<<<< ours
-func TestComplianceRepeatsKeysSpecificFindingByPlace(t *testing.T) {
-=======
 func TestComplianceRepeatsMatchesFindingPlaceAndIgnoresWording(t *testing.T) {
->>>>>>> theirs
 	t.Parallel()
 	prior := []string{ComplianceKey([]ComplianceFinding{
 		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "old term"},
 		{Policy: "p", Heading: "g", File: "a.md", Place: "S2", LineQuote: "fixed term"},
 	})}
-<<<<<<< ours
-	moved := []Objection{
-		{Policy: "p", Heading: "h", File: "a.md", Place: "S9", Text: "reworded"},
-		{Policy: "p", Heading: "h", File: "a.md", Place: "S10"},
-		{Policy: "p", Heading: "h", File: "b.md", Place: "S1"},
-		{Policy: "", Heading: "h", File: "a.md", Place: "S1"},
-	}
-	if got := ComplianceRepeats(prior, moved); len(got) != 0 {
-		t.Fatalf("moved findings repeated: %q", got)
-	}
-
-	same := []Objection{{Policy: "p", Heading: "h", File: "a.md", Place: "S1", Text: "different wording"}}
-	got := ComplianceRepeats(prior, same)
-	if len(got) != 1 || got[0] != "compliance-repeat:p\x1fh\x1fa.md\x1fS1" {
-		t.Fatalf("ComplianceRepeats = %q, want the same wording-independent finding key", got)
-=======
 	objs := []Objection{
 		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "old term", Text: "reworded"},
 		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "new term", Text: "same place, different finding"},
@@ -525,9 +505,8 @@ func TestComplianceRepeatsMatchesFindingPlaceAndIgnoresWording(t *testing.T) {
 	got := ComplianceRepeats(prior, objs)
 	if len(got) != 1 || !strings.Contains(got[0], "p\x1fh\x1fa.md\x1fS1") {
 		t.Fatalf("ComplianceRepeats = %q, want one repeat of (p, h, a.md, S1)", got)
->>>>>>> theirs
 	}
-	if r := ComplianceRepeats(nil, same); len(r) != 0 {
+	if r := ComplianceRepeats(nil, objs); len(r) != 0 {
 		t.Fatalf("no prior must not repeat: %q", r)
 	}
 }
