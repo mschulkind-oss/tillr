@@ -209,3 +209,37 @@ func TestPendingProjectionCatchesUpUnhookedReopen(t *testing.T) {
 	s.wantKinds("after a hooked write", []string{"item-a"}, "drain.started")
 	s.wantStoredRows("closed item-c is evicted", 2)
 }
+
+// A store written before the projection caught up unhooked events can have a row whose head
+// has already passed them. The first read sees them, the first append rebuilds once.
+func TestPendingProjectionHealsIncompleteRowsOnce(t *testing.T) {
+	s := newProjectionStore(t, "item-a", "item-b")
+	s.start("item-a", "run-a1")
+	s.unhooked("land.landing", "landing", "landing-a1", `{"run_id":"run-a1"}`)
+	s.start("item-b", "run-b1")
+	loseLanding := func() {
+		t.Helper()
+		s.write(func(tx *store.Tx) error {
+			_, err := tx.Exec(`DELETE FROM active_item_pending_events WHERE kind='land.landing'`)
+			return err
+		})
+	}
+	loseLanding()
+	s.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM meta WHERE key='pending_projection_rebuild_v2'`)
+		return err
+	})
+	s.wantStoredRows("pre-fix store", 2)
+	s.wantKinds("first read", []string{"item-a"}, "drain.started", "land.landing")
+	s.wantKinds("first full read", nil, "drain.started", "land.landing", "drain.started")
+
+	s.start("item-b", "run-b2")
+	s.wantStoredRows("first append", 4)
+	s.wantKinds("healed", []string{"item-a"}, "drain.started", "land.landing")
+
+	// A second rebuild would restore the row deleted here.
+	loseLanding()
+	s.start("item-b", "run-b3")
+	s.wantStoredRows("second append", 4)
+	s.wantKinds("not rebuilt again", []string{"item-a"}, "drain.started")
+}

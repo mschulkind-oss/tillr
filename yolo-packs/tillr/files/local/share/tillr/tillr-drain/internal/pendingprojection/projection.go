@@ -54,6 +54,11 @@ CREATE INDEX IF NOT EXISTS active_item_pending_events_object
   ON active_item_pending_events(object_id, seq);
 `
 
+// rebuildMarkerKey is the meta row that says this store's projection was rebuilt whole by a
+// version that also catches up events from programs without the append hook. Rows written
+// before that can lack such events below the recorded head, where no catch-up looks.
+const rebuildMarkerKey = "pending_projection_rebuild_v2"
+
 const terminalStates = `'landed','closed','resolved-elsewhere','completed'`
 
 // directItemSQL is the item an events row names itself, without looking up a run. The
@@ -90,7 +95,7 @@ var pendingKinds = func() map[string]bool {
 }()
 
 // Rebuild deterministically replaces the active pending-work projection and records
-// the source head in the same state.db transaction.
+// the source head and the rebuild marker in the same state.db transaction.
 func Rebuild(ctx context.Context, tx store.MigrationExec) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM active_item_pending_events`); err != nil {
 		return err
@@ -122,9 +127,10 @@ JOIN (
   SELECT seq, COALESCE(
     `+directItemSQL+`,
     (SELECT r.item_id FROM runs r WHERE r.run_id = json_extract(payload, '$.run_id')),
-    (SELECT r.item_id FROM runs r WHERE r.run_id = object_id)
+    (SELECT r.item_id FROM runs r WHERE r.run_id = object_id),
+    (`+introducingItemSQL+`)
   ) AS item_id
-  FROM events
+  FROM events outside
   WHERE `+pendingRowSQL+`
 ) resolved ON resolved.seq = e.seq
 JOIN active_item_work a ON a.item_id = resolved.item_id`); err != nil {
@@ -138,12 +144,40 @@ SET head_seq = COALESCE((SELECT MAX(seq) FROM active_item_pending_events p WHERE
 	return recordHead(ctx, tx)
 }
 
-// recordHead stamps the source head the projection was rebuilt from.
+// introducingItemSQL is the item whose own event introduced the run that the outer row
+// names, for a run with no runs row. The unary + keeps the lookup on the object index.
+const introducingItemSQL = `SELECT ` + directItemSQL + ` FROM events
+    WHERE object_type='run' AND object_id=COALESCE(json_extract(outside.payload,'$.run_id'),outside.object_id)
+      AND +json_valid(payload) AND +` + directItemSQL + ` IS NOT NULL LIMIT 1`
+
+// recordHead stamps the source head the projection was rebuilt from, and that it was rebuilt.
 func recordHead(ctx context.Context, tx store.MigrationExec) error {
 	_, err := tx.ExecContext(ctx, `
-INSERT INTO meta(key,value) VALUES('projection_head_seq',(SELECT COALESCE(MAX(seq),0) FROM events))
+INSERT INTO meta(key,value) VALUES('projection_head_seq',(SELECT COALESCE(MAX(seq),0) FROM events)),('`+rebuildMarkerKey+`','1')
 ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 	return err
+}
+
+// rebuilt reports whether the store carries the rebuild marker.
+func rebuilt(q querier) (bool, error) {
+	var found bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM meta WHERE key=?)`, rebuildMarkerKey).Scan(&found)
+	return found, err
+}
+
+// txExec runs Rebuild inside an append's transaction, whose event is what wakes subscribers.
+type txExec struct{ tx *store.Tx }
+
+func (x txExec) QueryContext(_ context.Context, query string, args ...any) (*sql.Rows, error) {
+	return x.tx.Query(query, args...)
+}
+
+func (x txExec) ExecContext(_ context.Context, query string, args ...any) (sql.Result, error) {
+	return x.tx.ExecNoWake(query, args...)
+}
+
+func (x txExec) QueryRowContext(_ context.Context, query string, args ...any) *sql.Row {
+	return x.tx.QueryRow(query, args...)
 }
 
 // querier is the read half shared by a write transaction and a read transaction.
@@ -176,8 +210,23 @@ func projectedHead(q querier) (int64, error) {
 
 // projectAppend projects one appended event. Programs that do not link this package append
 // events without running it, so it first projects whatever they left after the recorded
-// head: the head never moves past an event the projection has not seen.
+// head: the head never moves past an event the projection has not seen. The first append to
+// a store without the rebuild marker rebuilds the projection whole instead.
 func projectAppend(tx *store.Tx, e event.Event, seq int64) error {
+	healed, err := rebuilt(tx)
+	if err != nil {
+		return err
+	}
+	if !healed {
+		migrated, err := hasTable(tx, "active_item_work")
+		if err != nil || !migrated {
+			// Migration rebuilds the whole projection when it creates the tables.
+			return err
+		}
+		if err := Rebuild(context.Background(), txExec{tx}); err != nil {
+			return fmt.Errorf("pendingprojection: rebuilding a projection from before %s: %w", rebuildMarkerKey, err)
+		}
+	}
 	head, err := projectedHead(tx)
 	if err != nil {
 		return err
@@ -323,11 +372,18 @@ WITH direct AS MATERIALIZED (
 SELECT seq FROM history WHERE +seq<=?2`, nil
 }
 
-// unprojectedItems names the active items that have no projection row, limited to itemIDs
-// when any are given. The items table must exist.
+// unprojectedItems names the active items whose history the projection may not hold, limited
+// to itemIDs when any are given: those with no projection row, or every active item when the
+// store predates the rebuild marker. The items table must exist.
 func unprojectedItems(q querier, itemIDs []string) ([]string, error) {
-	query := `SELECT i.item_id FROM items i WHERE i.state NOT IN (` + terminalStates + `)
-AND NOT EXISTS (SELECT 1 FROM active_item_work a WHERE a.item_id=i.item_id)`
+	healed, err := rebuilt(q)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT i.item_id FROM items i WHERE i.state NOT IN (` + terminalStates + `)`
+	if healed {
+		query += ` AND NOT EXISTS (SELECT 1 FROM active_item_work a WHERE a.item_id=i.item_id)`
+	}
 	var args []any
 	if len(itemIDs) != 0 {
 		query += ` AND i.item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
@@ -463,7 +519,8 @@ func rawPayload(payload json.RawMessage) string {
 // ReadEvents reads the active projection. itemIDs limits the result to the planner's active
 // item set; an empty set is the complete active projection. A reader cannot write, so what
 // the next hooked append will catch up is read from the log here: the history of active
-// items with no row, and events appended since the recorded head.
+// items with no row (or of all of them, before the one-time rebuild), and events appended
+// since the recorded head.
 func ReadEvents(r *store.Reader, itemIDs []string) ([]event.Event, error) {
 	query := `SELECT p.seq,p.ts,p.kind,p.object_type,p.object_id,p.revision,p.payload
 FROM active_item_pending_events p
