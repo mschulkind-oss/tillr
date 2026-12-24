@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func (compactionRunnerSteps) Run(_ context.Context, req run.Request) (run.Record
 	return run.Record{RunID: req.RunID, LaneID: req.LaneID, ExitCode: &zero}, "", nil
 }
 
-func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
+func TestCompactionScoutRunnerStagesBespokeBriefAcceptedByRunClaude(t *testing.T) {
 	laneRoot := t.TempDir()
 	l := &Loop{cfg: LoopConfig{
 		LaneRoot: laneRoot,
@@ -89,10 +90,10 @@ func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
 	}}
 	pol := &Policy{
 		Backends: map[string]Backend{
-			"agy-scout": {Adapter: "run-agy", Model: "gemini-4-hydrogen-medium"},
+			"claude-scout": {Adapter: "run-claude", Model: "claude-haiku"},
 		},
 	}
-	runner := &compactionScoutRunner{loop: l, policy: pol, backend: "agy-scout"}
+	runner := &compactionScoutRunner{loop: l, policy: pol, backend: "claude-scout"}
 	_, _ = runner.RunScout(context.Background(), contextdag.ScoutRequest{
 		Brief: "# Compaction\n\nSummarize.\n",
 	})
@@ -109,6 +110,16 @@ func TestCompactionScoutRunnerWritesBespokeBriefKind(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(slotDir, name)); err != nil {
 			t.Fatalf("expected %s to exist: %v", name, err)
 		}
+	}
+
+	preflight, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(slotDir, "brief.md")
+	cmd := exec.Command("sh", "-c", `. "$1"; PROG=run-claude; preflight_brief "$2"`, "preflight", preflight, brief)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run-claude preflight refused compaction scout brief: %v: %s", err, out)
 	}
 }
 
