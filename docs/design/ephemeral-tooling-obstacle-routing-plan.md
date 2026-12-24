@@ -2,7 +2,7 @@
 title: "Route transient and ad-hoc lane shell command failures back to the worker - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-24
 planning-actions: none
 depends-on:
   - ephemeral-tooling-obstacle-routing.md
@@ -19,10 +19,10 @@ The implementation named by [`D-ETO1`](./ephemeral-tooling-obstacle-routing.md#D
 
 ## Ground truth and boundaries
 
-- `IsEphemeralToolingCommand` owns the four structural rules: expanded shell/git/POSIX utility names, quote-aware unquoted compound shell syntax, inline interpreter invocations, and temporary or lane-scratch script paths.
-- The two routing entry points are `triage.RouteObstacle` and `(*Loop).holdToolingDefect`. Both must return ephemeral/ad-hoc commands to the reporting worker through `RefusalNoOp` with `EphemeralToolingEvidenceKey` before repository-path eligibility or defect filing.
+- `IsEphemeralToolingCommand` unwraps at most one leading safe working-directory wrapper (`UnwrapSafeWorkingDirWrapper`: `cd [-L|-P|--] <dir> && <inner>` or `env -C/--chdir <dir> [KEY=VALUE ...] [--] <inner>` with a deterministic non-temp, non-scratch `<dir>` free of shell metacharacters, expansions, and substitutions; chained wrappers stay ephemeral) before applying the four structural rules: expanded shell/git/POSIX utility names, quote-aware unquoted compound shell syntax (including `&`/`&&`), inline interpreter invocations, and temporary or lane-scratch script paths. The 2026-12-23 safe working-directory wrapper revision (Flapboard `TILLR-487`) is tracked by its own filed request; `Task eto1` and `Task eto2` below cover the initial four-class matrix and repeat-ladder proof.
+- The two routing entry points are `triage.RouteObstacle` and `(*Loop).holdToolingDefect`. Both must return ephemeral/ad-hoc commands (including safe cwd wrappers around ad-hoc inner commands and unsafe compound wrappers) to the reporting worker through `RefusalNoOp` with `EphemeralToolingEvidenceKey` before repository-path eligibility or defect filing.
 - `holdToolingDefect` must preserve working-method interception ahead of ephemeral classification. Neither entry point may write a defect item, `drain.obstacle-hold`, or a defect wait for a command in any of the four ephemeral classes.
-- Repository build/test tools, quoted pipes in repository-tool arguments, repository script paths, interpreter module invocations, and other non-ephemeral tools retain the existing defect or out-of-repository/unreproducible hold behavior.
+- Repository build/test tools (bare or inside a single safe working-directory wrapper whose `<dir>` resolves inside the repository/worktree), quoted pipes in repository-tool arguments, repository script paths, interpreter module invocations, and other non-ephemeral tools retain the existing defect (with bare/wrapped deduplication, and the first report's full whitespace-normalized command and its evidence up to `DefectEvidenceLimit` in the defect criterion) or out-of-repository/unreproducible hold behavior.
 - Repeat handling remains the existing `repeatedEnding` identity check: the same producer, `RefusalNoOp`, and normalized `EphemeralToolingEvidenceKey` is a repeat. The plan adds no counter, timer, schema field, flag, or special retry branch.
 - Any source edit under `tools/tillr-drain/` runs `just format` and `just pack-sync` in the same writing task and commits the corresponding `yolo-packs/tillr/` files.
 
