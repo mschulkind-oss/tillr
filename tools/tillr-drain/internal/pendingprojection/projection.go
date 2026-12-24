@@ -198,14 +198,22 @@ func itemForAppend(tx *store.Tx, e event.Event) (string, error) {
 	}
 	if runID != "" {
 		var itemID string
-		err := tx.QueryRow(`SELECT item_id FROM runs WHERE run_id=?`, runID).Scan(&itemID)
-		if err == nil {
-			return itemID, nil
-		}
-		if err != sql.ErrNoRows {
+		// A store whose run table is not linked into this program has no run to resolve
+		// through it; fall through to the pending-event lookup, as Rebuild does.
+		var hasRuns int
+		if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
 			return "", err
 		}
-		err = tx.QueryRow(`SELECT item_id FROM active_item_pending_events WHERE object_id=? LIMIT 1`, runID).Scan(&itemID)
+		if hasRuns > 0 {
+			err := tx.QueryRow(`SELECT item_id FROM runs WHERE run_id=?`, runID).Scan(&itemID)
+			if err == nil {
+				return itemID, nil
+			}
+			if err != sql.ErrNoRows {
+				return "", err
+			}
+		}
+		err := tx.QueryRow(`SELECT item_id FROM active_item_pending_events WHERE object_id=? LIMIT 1`, runID).Scan(&itemID)
 		if err == nil {
 			return itemID, nil
 		}
