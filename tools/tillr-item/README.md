@@ -519,9 +519,11 @@ The following rules describe Git-landing, including its refusal names
   the model it runs. Swapping which model fills a seat, or moving the seat to another
   backend, is a policy edit that touches no item.
 - **Sync is the only intake from documents, and it never destroys a local fact.** `sync`
-  reads every `<!-- tillr: item ... -->` directive that starts a line outside a fenced block
-  in the Markdown git tracks under `docs/`, and writes the items they declare through the
-  same record→row mapping `apply` uses. The directive grammar and the field mapping are
+  mirrors unparked design documents linked from configured `[sync] roadmaps` (or
+  `--roadmap`) and their companion `*-plan.md` files into queue items, without
+  requiring HTML comment directives in plain-Markdown roadmaps. Legacy document blocks
+  (where still present) are written through the same record→row mapping `apply` uses,
+  as documented in
   [the queue-persistence reference](../../docs/reference/tillr-queue-persistence.md#block-grammar-and-attributes).
   A new item is `in-queue`, or `not-started` when a roadmap's `## Icebox` or
   `## Exploration` section contains its block or links to its document. Parking also
