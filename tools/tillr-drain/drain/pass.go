@@ -1927,7 +1927,7 @@ func (l *Loop) applyPlanTrunk(ctx context.Context, p plannedApplication, mainSHA
 		}
 		return false, nil, nil
 	}
-	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
+	if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && !isStoreSchemaNewerError(err) && p.decision.ItemID != "" && l.cfg.Store != "" {
 		reason := ReasonSettleFailed
 		if isDispatch(p.decision) {
 			reason = ReasonStageFailed
@@ -3963,7 +3963,7 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var missingWT *targetWorktreeMissingError
 	var packSyncErr *packSyncError
 	var undeclared *answerDefinitionError
-	if c.itemID == "" || (isStoreBusyError(c.outcome.err) && !(c.step == "run" && errors.As(c.outcome.err, &started))) {
+	if c.itemID == "" || isStoreSchemaNewerError(c.outcome.err) || (isStoreBusyError(c.outcome.err) && !(c.step == "run" && errors.As(c.outcome.err, &started))) {
 		return false
 	}
 	reason := ReasonSettleFailed
@@ -4519,7 +4519,7 @@ plans:
 		}
 		if d.Action == ActionHold {
 			if err := l.releasePathHeldCandidate(ctx, p); err != nil {
-				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && d.ItemID != "" && l.cfg.Store != "" {
+				if !stoppedByOperator(ctx, err) && ctx.Err() == nil && !errors.Is(err, errRestartPending) && !isStoreReadFailure(err) && !isStoreBusyError(err) && !isStoreSchemaNewerError(err) && d.ItemID != "" && l.cfg.Store != "" {
 					if holdErr := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonSettleFailed, "clean up: "+err.Error()); holdErr == nil {
 						continue
 					}
@@ -5015,7 +5015,7 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
 		if stageErr != nil {
 			l.cancelDecisionProbes(d)
-			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || isStoreBusyError(stageErr) {
+			if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || errors.Is(stageErr, errRestartPending) || isStoreReadFailure(stageErr) || isStoreBusyError(stageErr) || isStoreSchemaNewerError(stageErr) {
 				result.StopItemID, result.StopStep = d.ItemID, "stage"
 				return false, false, stageErr
 			}
