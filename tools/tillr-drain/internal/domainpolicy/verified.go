@@ -18,7 +18,7 @@ var embeddedEscalationRouting string
 
 // CompileVerified binds a domain pack to the live drain and seat registries and
 // to topology parsed from checked-in .sm files before any store is opened.
-func CompileVerified(dir string, loop, seats map[string]bool) (*tillrpolicy.EffectivePolicy, error) {
+func CompileVerified(dir string, loop, seats map[string]bool, options ...tillrpolicy.Option) (*tillrpolicy.EffectivePolicy, error) {
 	states, edges, err := discoverStateMachineTopology(dir)
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func CompileVerified(dir string, loop, seats map[string]bool) (*tillrpolicy.Effe
 	sort.Strings(seatIDs)
 	sort.Strings(registered)
 
-	return Compile(dir,
+	compileOptions := []tillrpolicy.Option{
 		tillrpolicy.WithLoopHandlers(loopIDs...),
 		tillrpolicy.WithSeatHandlers(seatIDs...),
 		tillrpolicy.WithHookHandlers(),
@@ -59,7 +59,9 @@ func CompileVerified(dir string, loop, seats map[string]bool) (*tillrpolicy.Effe
 			"whale":    "whale_held",
 			"owner":    "owner_wait",
 		}),
-	)
+	}
+	compileOptions = append(compileOptions, options...)
+	return Compile(dir, compileOptions...)
 }
 
 func discoverStateMachineTopology(root string) ([]policyescalation.StateMachineState, []policyescalation.StateMachineEdge, error) {

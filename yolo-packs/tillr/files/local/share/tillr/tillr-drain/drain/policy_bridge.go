@@ -7,7 +7,9 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	domainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-run/run"
 	tillrpolicy "github.com/mschulkind-oss/tillr/domainpolicy"
 	"github.com/mschulkind-oss/tillr/store"
@@ -95,11 +97,31 @@ func readPolicyContentAt(root, ref string) (*Policy, []byte, string, error) {
 }
 func EffectivePolicy(root, ref string) (*Policy, error) { return policy.EffectivePolicy(root, ref) }
 
+var compiledInSMStates = []string{
+	string(runrecovery.StateRunEnded),
+	string(runrecovery.StateRetryBreakerHeld),
+	string(runrecovery.StateRunLinkMissingHeld),
+	string(runrecovery.StateRunUnjudgedHeld),
+	string(runrecovery.StateRepeatingCallHeld),
+	string(runrecovery.StateFreshAttempt),
+	string(runrecovery.StateGenerationCleared),
+	string(holdlifecycle.StateUnheld),
+	string(holdlifecycle.StateTransientFaultHeld),
+	string(holdlifecycle.StateCandidateFaultHeld),
+	string(holdlifecycle.StateTriageFaultHeld),
+	string(holdlifecycle.StateStaleBaseFaultHeld),
+	string(holdlifecycle.StateStaleBaseRestage),
+	string(holdlifecycle.StateNonRetryableFaultHeld),
+	string(holdlifecycle.StateRetryAuthorized),
+	string(holdlifecycle.StateRetryRefused),
+	string(holdlifecycle.StateCleared),
+}
+
 // CompileDomainPolicy verifies the repository's escalation pack against the live
 // drain registries and parsed .sm topology.
 func CompileDomainPolicy(root string) (*tillrpolicy.EffectivePolicy, error) {
 	loop, seats := domainPolicyRegistryBindings()
-	return domainpolicy.CompileVerified(root, loop, seats)
+	return domainpolicy.CompileVerified(root, loop, seats, tillrpolicy.WithKnownSMStates(compiledInSMStates...))
 }
 func ReadSeatProfile(ctx context.Context, storePath string) (SeatProfileSelection, bool, error) {
 	return policy.ReadSeatProfile(ctx, storePath)

@@ -464,7 +464,8 @@ func verifyCompiledPolicy(ladders map[string]CompiledLadder, retries map[string]
 		if cfg.RegisteredHandlers != nil && hold.HandlerKind != HandlerHistory && hold.HandlerKind != HandlerOwner && !cfg.RegisteredHandlers[hold.HandlerID] {
 			return nil, fmt.Errorf("%s: hold %q references unregistered handler_id %q", hold.Source, hold.ID, hold.HandlerID)
 		}
-		if cfg.SMEdges != nil && hold.HandlerKind != HandlerHistory {
+		_, hasFullStateTopology := cfg.SMStates[hold.SMState]
+		if cfg.SMEdges != nil && hasFullStateTopology && hold.HandlerKind != HandlerHistory {
 			hasOutgoing := false
 			for edge := range cfg.SMEdges {
 				if edge.From == hold.SMState {
@@ -476,7 +477,7 @@ func verifyCompiledPolicy(ladders map[string]CompiledLadder, retries map[string]
 				return nil, fmt.Errorf("%s: hold %q sm_state %q has no outgoing statemap route", hold.Source, hold.ID, hold.SMState)
 			}
 		}
-		if hold.OnTimeout != "" && cfg.SMEdges != nil {
+		if hold.OnTimeout != "" && cfg.SMEdges != nil && hasFullStateTopology {
 			to, err := targetState(hold.OnTimeout, holdsByID, cfg.RungSMStates)
 			if err != nil {
 				return nil, fmt.Errorf("%s: hold %q on_timeout %w", hold.Source, hold.ID, err)

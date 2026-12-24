@@ -49,6 +49,24 @@ func TestLoopSettingsRefusedBeforeStartingOrChecking(t *testing.T) {
 	}
 }
 
+func TestLoopCheckCompilesEmbeddedDomainPolicyWithoutStateMachineFiles(t *testing.T) {
+	root := scratch(t, "check-embedded-domain-policy")
+	storePath := filepath.Join(root, "store.db")
+	policy := filepath.Join(root, "policy.json")
+	writeFile(t, policy, `{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`)
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, out := invoke(t, "loop", "--check", "--root", root, "--store", storePath, "--policy", policy,
+		"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true")
+	if code != 0 {
+		t.Fatalf("loop --check = %d, %s; want startup verification to use compiled-in statemap states", code, out)
+	}
+}
+
 func TestCheckLoopStartupCompilesDeclaredSpecs(t *testing.T) {
 	root := scratch(t, "checkloop-startup")
 	loopDir := filepath.Join(root, "config", "tillr", "workflows")
