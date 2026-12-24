@@ -734,6 +734,47 @@ func (l *Loop) stageAndLaunchClaimed(ctx context.Context, d Decision, base strin
 	return l.launchStagedRun(ctx, *ready, at, nil, result)
 }
 
+// stageInlineWithoutOwningPass gives a multi-item inline pass the same ownership
+// boundary as the stage coordinator: claiming the stage is serial, while the
+// potentially slow filesystem work is not. A completion merges the dispatch count
+// and reports any failure on the pass that next owns the queue.
+func (l *Loop) stageInlineWithoutOwningPass(ctx context.Context, d Decision, base string, at time.Time, watch *laneWatch) {
+	l.mu.Lock()
+	l.stageLaunch.Ensure()
+	l.stageLaunch.Stage.MarkStart(d.ItemID, d.RunRequest.RunID)
+	l.stageLaunch.MarkOffered(d.ItemID)
+	l.mu.Unlock()
+	l.workers.Add(1)
+	go func() {
+		defer l.workers.Done()
+		local := &LoopResult{}
+		cancelled, err := l.stageAndLaunchInline(ctx, d, base, at, watch, local)
+		if err != nil || cancelled {
+			l.cancelDecisionProbes(d)
+		}
+		if err != nil && !stoppedByOperator(ctx, err) && ctx.Err() == nil &&
+			!errors.Is(err, errRestartPending) && !isStoreReadFailure(err) &&
+			!isStoreBusyError(err) && !isStoreSchemaNewerError(err) {
+			if holdErr := l.holdStageFailed(context.WithoutCancel(ctx), d, "stage", err); holdErr == nil {
+				_ = l.cancelStagingIfNotReplaced(context.WithoutCancel(ctx), d)
+				err = nil
+			} else {
+				err = holdErr
+			}
+		}
+		l.mu.Lock()
+		l.stageLaunch.Stage.MarkDone(d.ItemID, d.RunRequest.RunID)
+		l.mu.Unlock()
+		l.sendCompletion(context.WithoutCancel(ctx), runCompletion{
+			itemID:  d.ItemID,
+			step:    "start",
+			outcome: laneOutcome{err: err},
+			result:  local,
+		})
+		l.signalPassWake()
+	}()
+}
+
 // stageAndLaunchInline runs Step 1 and Step 2 when a caller invokes pass()
 // directly without starting Loop.Run's outside-pass coordinators.
 func (l *Loop) stageAndLaunchInline(ctx context.Context, d Decision, base string, at time.Time, watch *laneWatch, result *LoopResult) (bool, error) {

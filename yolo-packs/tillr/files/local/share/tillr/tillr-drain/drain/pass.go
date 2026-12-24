@@ -4493,6 +4493,18 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	}
 	var busySkipped int
 	var lastBusyErr error
+	// Inline pass tests and poll-only callers do not run the stage coordinator. If this
+	// pass has work for more than one item, stage those claims as independent bounded
+	// pass-owned jobs so one blocked stage cannot keep the pass owner from offering the
+	// rest of the queue. Production actor mode retains the dedicated stage coordinator.
+	inlineStageItems := map[string]bool{}
+	for _, p := range plans {
+		if isDispatch(p.decision) {
+			inlineStageItems[p.decision.ItemID] = true
+		}
+	}
+	asyncInlineStages := !l.isStageCoordinatorActive() && len(inlineStageItems) > 1
+	reentriesByItem := map[string]int{}
 	// inertJudge marks plans that offer nothing for a lane: faulted judges no coordinator takes.
 	inertJudge := map[int]bool{}
 plans:
@@ -4612,7 +4624,7 @@ plans:
 		before := l.dispatchDeclines.Load()
 		beforeStateChanged := l.stateChangedDeclines.Load()
 		beforeApplied := timing.Applied
-		cancelled, changed, err := l.applyReadyPlan(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result)
+		cancelled, changed, err := l.applyReadyPlanBounded(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result, asyncInlineStages)
 		endApply()
 		if err != nil {
 			if isStoreBusyError(err) && ctx.Err() == nil {
@@ -4648,7 +4660,8 @@ plans:
 			l.mu.Lock()
 			canReplan := l.laneRefusedNow || !l.stageLaunch.HasFaults()
 			l.mu.Unlock()
-			if canReplan && replans < len(l.lanes())+1 {
+			if canReplan && replans < len(l.lanes())+1 && canReenterSameItemPass(reentriesByItem[d.ItemID]) {
+				reentriesByItem[d.ItemID]++
 				replans++
 				// A lane this pass just refused stays out until the next pass: a
 				// re-check now would see its pinned HEAD as retained and offer it again.
@@ -4665,20 +4678,7 @@ plans:
 						queued[rest.decision.ItemID] = true
 					}
 				}
-				var again []plannedApplication
-				for _, next := range fresh {
-					if next.decision.Action != ActionDispatch && next.decision.Action != ActionRetry {
-						continue
-					}
-					if next.decision.ItemID == d.ItemID {
-						// Offer it again, now, on the lane the fresh plan chose. The
-						// rest of this pass's plans stay as they were: one that
-						// conflicts with the re-plan is refused as stale when applied.
-						again = append([]plannedApplication{next}, again...)
-					} else if !queued[next.decision.ItemID] {
-						again = append(again, next)
-					}
-				}
+				again := fairReentryPlans(fresh, queued, d.ItemID)
 				if len(again) > 0 {
 					plans = append(plans[:i+1], append(again, plans[i+1:]...)...)
 					continue plans
@@ -4958,9 +4958,39 @@ func (l *Loop) judgeWaitsForConflictRepair(d Decision, work *pendingWork, mainSH
 	return false
 }
 
+// fairReentryPlans puts newly available unrelated work before the failed item's
+// one bounded re-entry. Already queued items remain in their original slice.
+func fairReentryPlans(fresh []plannedApplication, queued map[string]bool, retryItem string) []plannedApplication {
+	var unrelated, retry []plannedApplication
+	for _, next := range fresh {
+		if next.decision.Action != ActionDispatch && next.decision.Action != ActionRetry {
+			continue
+		}
+		if next.decision.ItemID == retryItem {
+			retry = append(retry, next)
+		} else if !queued[next.decision.ItemID] {
+			unrelated = append(unrelated, next)
+		}
+	}
+	return append(unrelated, retry...)
+}
+
+// maxSameItemPassReentries bounds automatic same-item re-offers after a staging
+// cancellation. A yielded item remains eligible and is planned again on the next pass;
+// the bound is fairness, not a retry or item-attempt limit.
+const maxSameItemPassReentries = 1
+
+func canReenterSameItemPass(reentries int) bool {
+	return reentries < maxSameItemPassReentries
+}
+
 // applyReadyPlan is shared by the queue pass and an item-local completion handoff.
 // It leaves cancellation replanning to the queue pass, which owns lane offers.
 func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA *string, at time.Time, timing *PassTiming, watch *laneWatch, result *LoopResult) (cancelled, stale bool, err error) {
+	return l.applyReadyPlanBounded(ctx, p, mainSHA, at, timing, watch, result, false)
+}
+
+func (l *Loop) applyReadyPlanBounded(ctx context.Context, p plannedApplication, mainSHA *string, at time.Time, timing *PassTiming, watch *laneWatch, result *LoopResult, asyncInlineStage bool) (cancelled, stale bool, err error) {
 	d := p.decision
 	if d.Action == ActionDispatch || d.Action == ActionRetry {
 		if pending, err := l.runDispatchHeld(ctx); err != nil {
@@ -5010,6 +5040,10 @@ func (l *Loop) applyReadyPlan(ctx context.Context, p plannedApplication, mainSHA
 		l.reserveDecisionProbes(d)
 		if l.isStageCoordinatorActive() {
 			l.signalStageWake()
+			return false, false, nil
+		}
+		if asyncInlineStage {
+			l.stageInlineWithoutOwningPass(ctx, d, base, at, watch)
 			return false, false, nil
 		}
 		cancelled, stageErr := l.stageAndLaunchInline(ctx, d, base, at, watch, result)
