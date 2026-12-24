@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -329,7 +330,7 @@ func TestStageDispatchesBetweenNodeRebaseTrunkGreen(t *testing.T) {
 	}
 }
 
-func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
+func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 	ctx := context.Background()
 	f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
 
@@ -418,34 +419,53 @@ func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
 		t.Fatalf("conflict return left BaseSHAFile at %s, want %s", got, targetSHA)
 	}
 
-	// If GC later removes the worktree, the conflict answer must start the producer
-	// on the advanced trunk instead of restoring and rebasing the pinned conflict.
+	// The planner still carries the answered conflict record after stage_prepare
+	// preserves the old candidate and resets the lane. Its next dispatch must be a
+	// new conflict return on trunk, not another restoration of p1Head.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().UTC()
+		if err := applyTerminal(tx, run.Record{
+			RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, c.RunID, struct{}{}, at); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-" + c.ItemID, ItemID: c.ItemID, RunID: c.RunID,
+			Status: "answered", WaitingOn: "build", ObjectorHeadSHA: p1Head,
+			DesignBranchHeadSHA: p1Head, Text: "resolve the trunk conflict",
+		}, l.cfg.Now().UTC())
+	})
 	runGit(t, f.root, "worktree", "remove", "--force", target)
 	l.cfg.Stage = &LaneStager{
 		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
 		Template: filepath.Join(f.root, "brief-template.md"),
 	}
 	writeCollectFile(t, filepath.Join(f.root, "brief-template.md"), "# {{ITEM_ID}}\n{{TASK}}\n")
-	returned := Decision{
-		Action: ActionDispatch, ItemID: c.ItemID, LaneID: c.LaneID, Workflow: wf,
-		NodeIndex: 0, Attempt: 2, Reason: ReasonReturned,
-		Returned: &ReturnedEnding{RunID: c.RunID, Cause: RefusalConflict, Detail: "base.txt"},
-		RunRequest: &run.Request{
-			RunID: "run-" + c.ItemID + "-a2-n1", ItemID: c.ItemID, LaneID: c.LaneID,
-			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
-		},
+	returnedPlan := decisionFor(t, l, c.ItemID)
+	if returnedPlan.decision.Action != ActionDispatch || returnedPlan.decision.Reason != ReasonConflictAnswered || returnedPlan.decision.Returned == nil || returnedPlan.decision.Returned.Cause != RefusalConflict {
+		t.Fatalf("next planner pass = %+v, want dispatch %s carrying the conflict refusal", returnedPlan.decision, ReasonConflictAnswered)
 	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return appendEffect(tx, dispatchStartedKind, returned.RunRequest.RunID, pendingWork{
-			Decision: returned, BaseSHA: targetSHA, Ready: true,
-		}, l.cfg.Now())
-	})
-	staged, err = l.stageDispatches(ctx, []Decision{returned}, targetSHA, &LoopResult{})
+	if returnedPlan.decision.NodeBaseSHA != "" {
+		t.Fatalf("next planner pass NodeBaseSHA = %s, want current trunk (empty) instead of conflicted %s", returnedPlan.decision.NodeBaseSHA, p1Head)
+	}
+	ok, returnedWork, err := l.applyPlan(ctx, returnedPlan, targetSHA, l.cfg.Now())
+	if err != nil || !ok || returnedWork == nil {
+		t.Fatalf("apply next planner pass: ok=%v work=%+v err=%v", ok, returnedWork, err)
+	}
+	staged, err = l.stageDispatches(ctx, []Decision{returnedWork.Decision}, targetSHA, &LoopResult{})
 	if err != nil {
 		t.Fatalf("stage returned producer: %v\n%s", err, report.String())
 	}
 	if len(staged) != 1 {
 		t.Fatalf("returned producer staged %d decisions, want 1\n%s", len(staged), report.String())
+	}
+	if staged[0].NodeBaseSHA != targetSHA {
+		t.Fatalf("staged NodeBaseSHA = %s, want latest trunk %s", staged[0].NodeBaseSHA, targetSHA)
 	}
 	if got := runGit(t, target, "rev-parse", "HEAD"); got != targetSHA {
 		t.Fatalf("returned producer HEAD = %s, want latest trunk %s", got, targetSHA)

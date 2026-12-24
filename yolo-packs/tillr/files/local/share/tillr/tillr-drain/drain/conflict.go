@@ -299,7 +299,7 @@ func (l *Loop) nextItemAttempt(ctx context.Context, itemID string) (int, error) 
 // A new conflict return starts on trunk even when it resumes a worker's conversation
 // or the producer is not node zero. Later successors can still carry Returned as context.
 func freshConflictReturn(d Decision) bool {
-	return d.Reason == ReasonReturned && !d.WorkflowRestart && d.Returned != nil && d.Returned.Cause == RefusalConflict
+	return (d.Reason == ReasonReturned || d.Reason == ReasonConflictAnswered) && !d.WorkflowRestart && d.Returned != nil && d.Returned.Cause == RefusalConflict
 }
 
 // recordConflict appends the `drain.refusal` that says the candidate hit a squash conflict,

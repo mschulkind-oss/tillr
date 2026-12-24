@@ -2584,7 +2584,14 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							decision.NodeBaseSHA = decision.BlockConflict.ObjectorHeadSHA
 						}
 					} else if decision.ConflictID != "" && decision.BlockConflict == nil {
-						if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" {
+						// A conflict-answered producer resumes on the conflict record's head only
+						// until its dispatch actually reaches staging. If that staging rebase
+						// conflicts, the drain has already preserved the old head and reset the
+						// lane. Reusing the same objector head here would restore the conflict on
+						// every planner pass. An empty base asks applyPlan to use current trunk.
+						if decision.Returned != nil && decision.Returned.Cause == runhistory.RefusalConflict {
+							decision.NodeBaseSHA = ""
+						} else if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" {
 							resumeHead := conflict.DesignBranchHeadSHA
 							if resumeHead == "" {
 								resumeHead = conflict.ObjectorHeadSHA
