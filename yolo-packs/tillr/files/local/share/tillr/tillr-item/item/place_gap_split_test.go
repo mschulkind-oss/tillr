@@ -168,16 +168,69 @@ func TestUnrankedTailRespacesRankedPrefixWithoutRoadmapChange(t *testing.T) {
 	assertRanksUnchanged(t, s, roadmapRanks)
 }
 
-// A genuinely empty roadmap-bounded gap still refuses, with no store mutation.
+// A genuinely empty roadmap-bounded gap: an anchored split part falls back to the
+// anchor's rank with rank_before set (D-SP22 item 3), leaving every roadmap rank and
+// sibling rank untouched; an unanchored placement into the same gap still refuses.
 func TestTiedRoadmapGapStillRefusesWithoutMutation(t *testing.T) {
+	ctx := context.Background()
+	seed := func(t *testing.T) *store.Store {
+		s := syncStore(t)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, row := range []string{
+				`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-a','a','in-queue','r-00500','docs/roadmap.md',0)`,
+				`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-b','b','in-queue','r-00500','docs/roadmap.md',0)`,
+				`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-zz','z','in-queue','',0)`,
+			} {
+				if _, err := tx.Exec(row); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	t.Run("anchored", func(t *testing.T) {
+		s := seed(t)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Place(ctx, tx, "item-zz", item.Destination{Before: "item-roadmap-b"}, syncAt, "tillr-alert-route", "tillr-drain")
+			return err
+		}); err != nil {
+			t.Fatalf("anchored Place into a tied roadmap gap: %v", err)
+		}
+		assertRanksUnchanged(t, s, map[string]string{"item-roadmap-a": "r-00500", "item-roadmap-b": "r-00500", "item-zz": "r-00500"})
+		if got := column(t, s, `SELECT rank_before FROM items WHERE item_id='item-zz'`); got != "item-roadmap-b" {
+			t.Fatalf("rank_before=%q, want item-roadmap-b", got)
+		}
+	})
+
+	t.Run("unanchored", func(t *testing.T) {
+		s := seed(t)
+		err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.Place(ctx, tx, "item-zz", item.Destination{After: "item-roadmap-a"}, syncAt, "tillr-alert-route", "tillr-drain")
+			return err
+		})
+		var ee *item.ExitError
+		if !errors.As(err, &ee) || ee.Rule != "placement-gap-exhausted" {
+			t.Fatalf("unanchored Place into a tied roadmap gap: err = %v, want rule placement-gap-exhausted", err)
+		}
+		assertRanksUnchanged(t, s, map[string]string{"item-roadmap-a": "r-00500", "item-roadmap-b": "r-00500", "item-zz": ""})
+	})
+}
+
+// An anchored split part preceded by a below-band row enters the roadmap band at
+// "r-" rather than between that row and the roadmap item (D-SP22 item 1). The
+// below-band row keeps its rank, and the update event records rank_before.
+func TestAnchoredPartClampsToRoadmapBandFloorAndRecordsRankBefore(t *testing.T) {
 	s := syncStore(t)
 	ctx := context.Background()
-	before := map[string]string{"item-roadmap-a": "r-00500", "item-roadmap-b": "r-00500", "item-zz": ""}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, row := range []string{
-			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-a','a','in-queue','r-00500','docs/roadmap.md',0)`,
-			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-b','b','in-queue','r-00500','docs/roadmap.md',0)`,
-			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-zz','z','in-queue','',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-fixer','f','in-queue','0001',0)`,
+			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-a','a','in-queue','r-00010','docs/roadmap.md',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-part','p','in-queue','',0)`,
 		} {
 			if _, err := tx.Exec(row); err != nil {
 				return err
@@ -187,13 +240,18 @@ func TestTiedRoadmapGapStillRefusesWithoutMutation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := item.Place(ctx, tx, "item-zz", item.Destination{Before: "item-roadmap-b"}, syncAt, "tillr-alert-route", "tillr-drain")
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Place(ctx, tx, "item-part", item.Destination{Before: "item-roadmap-a"}, syncAt, "tillr-alert-route", "tillr-drain")
 		return err
-	})
-	var ee *item.ExitError
-	if !errors.As(err, &ee) || ee.Rule != "placement-gap-exhausted" {
-		t.Fatalf("Place into a tied roadmap gap: err = %v, want rule placement-gap-exhausted", err)
+	}); err != nil {
+		t.Fatalf("anchored Place: %v", err)
 	}
-	assertRanksUnchanged(t, s, before)
+	got := rankOf(t, s, "item-part")
+	if !strings.HasPrefix(got, "r-") || got >= "r-00010" {
+		t.Fatalf("part rank=%q, want a key in the r- band below r-00010", got)
+	}
+	assertRanksUnchanged(t, s, map[string]string{"item-fixer": "0001", "item-roadmap-a": "r-00010", "item-part": got})
+	if rb := column(t, s, `SELECT json_extract(payload,'$.rank_before') FROM events WHERE kind=? AND object_id='item-part' ORDER BY seq DESC LIMIT 1`, item.UpdateKind); rb != "item-roadmap-a" {
+		t.Fatalf("last item.update rank_before=%q, want item-roadmap-a", rb)
+	}
 }

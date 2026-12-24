@@ -66,7 +66,7 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 			pos = i + 1
 		}
 	}
-	if _, keys := scopedInsertionKeys(target, rest, pos, allowed, false); keys != nil {
+	if _, keys := scopedInsertionKeys(target, rest, pos, allowed, false, ""); keys != nil {
 		if len(keys) == 0 {
 			return Rejectionf("placement-gap-exhausted", id, "cannot place item %q without changing a roadmap rank", id)
 		}
@@ -74,6 +74,6 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 			return err
 		}
 	}
-	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from, allowed)
+	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from, allowed, "")
 	return err
 }

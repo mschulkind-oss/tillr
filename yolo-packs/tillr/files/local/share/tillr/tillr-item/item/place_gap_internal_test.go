@@ -191,7 +191,7 @@ func TestIntervalInsertionKeysTiedSiblingNarrowerWindow(t *testing.T) {
 		{id: "item-roadmap-b", rank: "r-00010---", roadmap: true},
 	}
 	target := orderedItem{id: "item-part"}
-	keys := intervalInsertionKeys(target, rest, 3, false)
+	keys := intervalInsertionKeys(target, rest, 3, false, "")
 	if len(keys) != 5 {
 		t.Fatalf("intervalInsertionKeys = %q; want 5 keys", keys)
 	}
@@ -217,7 +217,7 @@ func TestTargetPreservingFallsBackFromFullZTarget(t *testing.T) {
 		{id: "item-c", rank: strings.Repeat("z", 63) + "y"},
 	}
 	target := orderedItem{id: "item-b", rank: z64}
-	keys := intervalInsertionKeys(target, rest, 2, true)
+	keys := intervalInsertionKeys(target, rest, 2, true, "")
 	if len(keys) != 3 {
 		t.Fatalf("intervalInsertionKeys = %q; want 3 keys", keys)
 	}

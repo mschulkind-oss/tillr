@@ -179,13 +179,16 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	}
 	if pos == old && target.rank != "" {
 		if storedTarget.RankBefore != anchor {
+			if _, err := placeWrite(tx, target, target, target.rank, at, by, via, why, "", anchor); err != nil {
+				return record.Envelope{}, err
+			}
 			if _, err := tx.Exec(`UPDATE items SET rank_before=? WHERE item_id=?`, anchor, id); err != nil {
 				return record.Envelope{}, Internalf("recording rank anchor: %v", err)
 			}
 		}
 		return result(old + 1)
 	}
-	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "", nil)
+	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "", nil, anchor)
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -200,55 +203,18 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 // insertOrdered shares the sparse key choice and crowded-order respacing between
 // manual moves and first-import placement. The caller decides which rows belong
 // in its order; sync includes keyed terminal sources, unlike the place face.
-func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, why, from string, allowed map[string]bool) (int64, error) {
+func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, why, from string, allowed map[string]bool, anchor string) (int64, error) {
 	var seq int64
 	if err := tx.Reader().QueryRow(`SELECT event_seq FROM items WHERE item_id=?`, target.id).Scan(&seq); err != nil {
 		return 0, Internalf("reading the placement receipt: %v", err)
 	}
-	key, respaced := scopedInsertionKeys(target, rest, pos, allowed, why != placeSyncImport)
+	key, respaced := scopedInsertionKeys(target, rest, pos, allowed, why != placeSyncImport, anchor)
 	if respaced != nil && len(respaced) == 0 {
 		return 0, Rejectionf("placement-gap-exhausted", target.id, "cannot place item %q without changing a roadmap rank", target.id)
 	}
 	write := func(v orderedItem, key string) error {
-		payload, _, err := readStoredItem(tx.Reader(), v.id)
+		next, err := placeWrite(tx, target, v, key, at, by, via, why, from, anchor)
 		if err != nil {
-			return err
-		}
-		payload.Rank = key
-		payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		var fields map[string]any
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			return err
-		}
-		fields["placed_by"] = by
-		fields["placed_via"] = via
-		if v.id == target.id {
-			fields["placed_why"] = why
-			if why != placeSyncImport {
-				if kind := handaction.For(by, 0, handaction.MoveBlocker); kind != 0 {
-					fields[handaction.Field] = int(kind)
-				}
-			}
-		}
-		if v.id == target.id && from != "" {
-			// This immutable receipt finds prior siblings even after their blocks
-			// are retired. It is not the idea pipeline's future derived_from edge.
-			fields["placed_from"] = from
-		}
-		delete(fields, "allowed_paths")
-		raw, err = json.Marshal(fields)
-		if err != nil {
-			return err
-		}
-		next, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &v.id, Payload: raw, At: at})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE items SET rank=?,updated_at=?,event_seq=? WHERE item_id=?`, key, at.UnixMilli(), next, v.id); err != nil {
 			return err
 		}
 		if v.id == target.id {
@@ -274,9 +240,60 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 	return seq, nil
 }
 
+// placeWrite appends the item.update receipt for moving v to key and stores that rank.
+// For the placed target it records why, the operator's hand action, the sibling it
+// was placed from, and the rank anchor in rank_before (mirroring the items row).
+func placeWrite(tx *store.Tx, target orderedItem, v orderedItem, key string, at time.Time, by, via, why, from, anchor string) (int64, error) {
+	payload, _, err := readStoredItem(tx.Reader(), v.id)
+	if err != nil {
+		return 0, err
+	}
+	payload.Rank = key
+	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
+	if v.id == target.id {
+		payload.RankBefore = anchor
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return 0, err
+	}
+	fields["placed_by"] = by
+	fields["placed_via"] = via
+	if v.id == target.id {
+		fields["placed_why"] = why
+		if why != placeSyncImport {
+			if kind := handaction.For(by, 0, handaction.MoveBlocker); kind != 0 {
+				fields[handaction.Field] = int(kind)
+			}
+		}
+	}
+	if v.id == target.id && from != "" {
+		// This immutable receipt finds prior siblings even after their blocks
+		// are retired. It is not the idea pipeline's future derived_from edge.
+		fields["placed_from"] = from
+	}
+	delete(fields, "allowed_paths")
+	raw, err = json.Marshal(fields)
+	if err != nil {
+		return 0, err
+	}
+	next, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &v.id, Payload: raw, At: at})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`UPDATE items SET rank=?,updated_at=?,event_seq=? WHERE item_id=?`, key, at.UnixMilli(), next, v.id); err != nil {
+		return 0, err
+	}
+	return next, nil
+}
+
 // insertionKeys is the shared allocation for writing placement and scoped
 // previews. A non-nil slice supplies every key after crowded-order respacing.
-func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool) (string, []string) {
+func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool, anchor string) (string, []string) {
 	lo, hi := "", ""
 	if pos > 0 {
 		lo = rest[pos-1].rank
@@ -284,6 +301,7 @@ func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarg
 	if pos < len(rest) {
 		hi = rest[pos].rank
 	}
+	lo = bandFloor(lo, hi, anchor)
 	key, ok := betweenKeys(lo, hi)
 	if (pos > 0 && lo == "") || (pos < len(rest) && hi == "") || (pos > 0 && pos < len(rest) && lo >= hi) {
 		ok = false
@@ -297,7 +315,18 @@ func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarg
 	if keys := unrankedTailKeys(target, rest, pos); keys != nil {
 		return "", keys
 	}
-	return "", intervalInsertionKeys(target, rest, pos, preserveTarget)
+	return "", intervalInsertionKeys(target, rest, pos, preserveTarget, anchor)
+}
+
+// bandFloor clamps lo up to the "r-" roadmap band when a placement is anchored
+// before a roadmap-governed row (anchor != "") whose rank starts with "r-" and the
+// preceding bound sorts below it. Rows below the band keep their ranks; the
+// new keys land at or above "r-", matching SetRankBefore and recomputeAnchoredRanks.
+func bandFloor(lo, hi, anchor string) string {
+	if anchor != "" && strings.HasPrefix(hi, "r-") && lo < "r-" {
+		return "r-"
+	}
+	return lo
 }
 
 // intervalInsertionKeys widens the re-keyed interval only as far as needed to
@@ -305,16 +334,16 @@ func insertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarg
 // existing key when that key fits the requested slot. Roadmap-governed rows are
 // hard boundaries and keep their ranks. An empty, non-nil result means no
 // writable interval can hold the placement.
-func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool) []string {
+func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, preserveTarget bool, anchor string) []string {
 	if preserveTarget {
-		if keys := targetPreservingInsertionKeys(target, rest, pos); keys != nil {
+		if keys := targetPreservingInsertionKeys(target, rest, pos, anchor); keys != nil {
 			return keys
 		}
 	}
 	// Pass 1 keeps every key within 64 bytes across roadmap-free neighbours; Pass 2
 	// widens past 64 bytes only when roadmap boundaries block every such window.
 	for _, allowOver64 := range []bool{false, true} {
-		if keys := widenedInsertionKeys(target, rest, pos, allowOver64); keys != nil {
+		if keys := widenedInsertionKeys(target, rest, pos, allowOver64, anchor); keys != nil {
 			return keys
 		}
 	}
@@ -324,7 +353,7 @@ func intervalInsertionKeys(target orderedItem, rest []orderedItem, pos int, pres
 // widenedInsertionKeys tries each roadmap-free window of increasing width around
 // pos and returns the first whose interval holds the new keys under allowOver64.
 // It is nil when no window does.
-func widenedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowOver64 bool) []string {
+func widenedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowOver64 bool, anchor string) []string {
 	for width := 1; width <= len(rest)+1; width++ {
 		first := max(0, pos-width+1)
 		last := min(pos, len(rest)+1-width)
@@ -341,6 +370,7 @@ func widenedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allow
 				}
 				hi = rest[index].rank
 			}
+			lo = bandFloor(lo, hi, anchor)
 			roadmapped := false
 			for i := start; i < end && !roadmapped; i++ {
 				if i != pos {
@@ -375,7 +405,7 @@ func widenedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allow
 	return nil
 }
 
-func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos int) []string {
+func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos int, anchor string) []string {
 	if target.rank == "" {
 		return nil
 	}
@@ -387,7 +417,7 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 			lo, hi := "", ""
 			if start > 0 {
 				lo = rest[start-1].rank
-				if lo == "" || lo >= target.rank {
+				if lo == "" {
 					continue
 				}
 			}
@@ -400,6 +430,10 @@ func targetPreservingInsertionKeys(target orderedItem, rest []orderedItem, pos i
 				if hi != "" && target.rank >= hi {
 					continue
 				}
+			}
+			lo = bandFloor(lo, hi, anchor)
+			if lo >= target.rank {
+				continue
 			}
 			roadmapped := false
 			for i := start; i < end && !roadmapped; i++ {
@@ -593,21 +627,29 @@ func allocateIntervalKeys(lo, hi string, count int) ([]string, bool) {
 // (!InOrder), it allocates a single key below the tie for target alone; when that
 // is refused too, the new item takes the tie key if id order holds the placement.
 // Otherwise it is insertionKeys.
-func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowed map[string]bool, preserveTarget bool) (string, []string) {
-	key, keys := insertionKeys(target, rest, pos, preserveTarget)
+func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowed map[string]bool, preserveTarget bool, anchor string) (string, []string) {
+	key, keys := insertionKeys(target, rest, pos, preserveTarget, anchor)
 	if keys == nil {
 		return key, keys
+	}
+	// An anchored placement with no writable interval takes the roadmap anchor's
+	// rank and leaves every sibling and roadmap rank untouched; sync later separates
+	// the anchors. Unanchored placements keep their refusal.
+	if anchor != "" && len(keys) == 0 && pos < len(rest) && rest[pos].id == anchor && rest[pos].rank != "" {
+		return rest[pos].rank, nil
 	}
 	// If the crowded gap has no available token, a target that sorts after the
 	// lower neighbor can keep that neighbor's rank. It then sorts after that
 	// lower tie and before the next rank, without re-keying the lower or upper row.
-	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos].rank != "" &&
+	// Anchored placements skip this shortcut: their strict keys from
+	// intervalInsertionKeys must not be discarded for the lower neighbor.
+	if anchor == "" && pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos].rank != "" &&
 		rest[pos-1].rank < rest[pos].rank && rest[pos-1].id < target.id {
 		return rest[pos-1].rank, nil
 	}
 	// Equal neighbors cannot leave a lexical gap. The target may still take the
 	// tie without rewriting either row when id order supplies the exact slot.
-	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
+	if anchor == "" && pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
 		rest[pos-1].id < target.id && target.id < rest[pos].id {
 		return rest[pos].rank, nil
 	}
@@ -652,7 +694,7 @@ func scopedInsertionKeys(target orderedItem, rest []orderedItem, pos int, allowe
 	// store orders by item id, so this holds the placement only when the id already
 	// sorts between the two neighbors; otherwise the refusal stands.
 	if pos > 0 && pos < len(rest) && rest[pos-1].rank != "" && rest[pos-1].rank == rest[pos].rank &&
-		rest[pos-1].id < target.id && target.id < rest[pos].id {
+		rest[pos-1].id < target.id && target.id < rest[pos].id && anchor == "" {
 		return rest[pos].rank, nil
 	}
 	return key, keys
@@ -771,7 +813,7 @@ func unrankedTailKeys(target orderedItem, rest []orderedItem, pos int) []string 
 	if !ok {
 		// The ranked prefix has no open tail key, so respace only that prefix.
 		// Every unranked row stays empty, and roadmap rows stay hard boundaries.
-		prefix := intervalInsertionKeys(target, rest[:start], start, false)
+		prefix := intervalInsertionKeys(target, rest[:start], start, false, "")
 		if len(prefix) == 0 {
 			return []string{}
 		}

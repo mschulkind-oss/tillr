@@ -103,7 +103,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		return rest
 	}
 	insert := func(id, from string, rest []orderedItem, pos int) error {
-		key, keys := scopedInsertionKeys(all[id], rest, pos, plan.allowed, false)
+		key, keys := scopedInsertionKeys(all[id], rest, pos, plan.allowed, false, "")
 		if len(keys) == 0 && keys != nil {
 			return Rejectionf("placement-gap-exhausted", id, "cannot place item %q without changing a roadmap rank", id)
 		}
