@@ -54,6 +54,23 @@ func TestGatePriorityPolicyDefaultsAndOverrides(t *testing.T) {
 	})
 }
 
+func TestHeavyGatePriorityPreservesInheritedNiceTarget(t *testing.T) {
+	t.Setenv(gateNiceEnv, "")
+	t.Setenv(procgroup.SubprocessNiceEnv, "")
+
+	if got := effectiveGatePriorityPolicy(5, true); got.NiceDisabled || got.NiceLevel != 5 {
+		t.Fatalf("heavy inherited nice = (%d, disabled=%v), want (5, false)", got.NiceLevel, got.NiceDisabled)
+	}
+	if got := effectiveGatePriorityPolicy(5, false); got.NiceDisabled || got.NiceLevel != 10 {
+		t.Fatalf("ordinary inherited nice = (%d, disabled=%v), want default (10, false)", got.NiceLevel, got.NiceDisabled)
+	}
+
+	t.Setenv(gateNiceEnv, "15")
+	if got := effectiveGatePriorityPolicy(5, true); got.NiceDisabled || got.NiceLevel != 15 {
+		t.Fatalf("explicit heavy nice = (%d, disabled=%v), want override (15, false)", got.NiceLevel, got.NiceDisabled)
+	}
+}
+
 func TestShouldLowerGateProcessPriority(t *testing.T) {
 	t.Parallel()
 	for _, face := range []string{"run", "checks", "change-gate", "tree-check", "shadow", "shards", "go-affected"} {

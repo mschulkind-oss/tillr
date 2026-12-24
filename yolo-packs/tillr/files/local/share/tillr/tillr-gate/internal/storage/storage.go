@@ -21,11 +21,23 @@ const (
 	// Tier1MinFreePctEnv overrides the minimum free percentage of filesystem capacity
 	// required on Tier 1 before spilling to Tier 2 (default 25).
 	Tier1MinFreePctEnv = "TILLR_TIER1_MIN_FREE_PCT"
+	// Tier1MinFreeInodesEnv overrides the minimum free inode count required on Tier 1.
+	Tier1MinFreeInodesEnv = "TILLR_TIER1_MIN_FREE_INODES"
+	// Tier1MinFreeInodePctEnv overrides the minimum free percentage of filesystem inodes.
+	Tier1MinFreeInodePctEnv = "TILLR_TIER1_MIN_FREE_INODE_PCT"
 
 	// DefaultTier1MinFreeBytes is the default absolute free-space floor for Tier 1 (2 GiB).
 	DefaultTier1MinFreeBytes uint64 = 2 << 30
 	// DefaultTier1MinFreePct is the default percentage free-space floor for Tier 1 (25%).
 	DefaultTier1MinFreePct uint64 = 25
+	// DefaultTier1MinFreeInodes is the conservative inode floor for Tier 1 scratch.
+	DefaultTier1MinFreeInodes uint64 = 10_000
+	// DefaultTier1MinFreeInodePct is the conservative percentage floor for Tier 1 inodes.
+	DefaultTier1MinFreeInodePct uint64 = 1
+	// DefaultScratchMinFreeBytes is the hard fail-fast floor for the selected scratch mount.
+	DefaultScratchMinFreeBytes uint64 = 256 << 20
+	// DefaultScratchMinFreeInodes is the hard fail-fast floor for the selected scratch mount.
+	DefaultScratchMinFreeInodes uint64 = 1_024
 )
 
 // ResolveGateCacheRoot returns the base directory for rebuildable gate caches
@@ -87,21 +99,44 @@ func HasTier1Headroom(dir string) bool {
 	if probeDir == "" {
 		return false
 	}
-	total, avail, err := statfsBytes(probeDir)
+	total, avail, inodes, freeInodes, err := statfsHeadroom(probeDir)
 	if err != nil || total == 0 {
 		return false
 	}
 	minBytes := parseEnvUint64(Tier1MinFreeBytesEnv, DefaultTier1MinFreeBytes)
 	minPct := parseEnvUint64(Tier1MinFreePctEnv, DefaultTier1MinFreePct)
-	if minPct > 100 {
+	minInodes := parseEnvUint64(Tier1MinFreeInodesEnv, DefaultTier1MinFreeInodes)
+	minInodePct := parseEnvUint64(Tier1MinFreeInodePctEnv, DefaultTier1MinFreeInodePct)
+	if minPct > 100 || minInodePct > 100 {
 		return false
 	}
-	pctBytes := (total/100)*minPct + ((total%100)*minPct)/100
-	required := minBytes
-	if pctBytes > required {
-		required = pctBytes
+	pctBytes := percentageOf(total, minPct)
+	requiredBytes := max(minBytes, pctBytes)
+	pctInodes := percentageOf(inodes, minInodePct)
+	requiredInodes := max(minInodes, pctInodes)
+	return avail >= requiredBytes && (inodes == 0 || freeInodes >= requiredInodes)
+}
+
+// HasScratchHeadroom reports whether the selected scratch mount has enough room to
+// start a check. ResolveEphemeralDir handles percentage-based spillover; this hard
+// floor avoids refusing a healthy spill target merely because it has less than the
+// preferred percentage of a very large filesystem free.
+func HasScratchHeadroom(dir string) bool {
+	probeDir := nearestExistingDir(dir)
+	if probeDir == "" {
+		return false
 	}
-	return avail >= required
+	_, avail, inodes, freeInodes, err := statfsHeadroom(probeDir)
+	if err != nil {
+		return false
+	}
+	minBytes := parseEnvUint64(Tier1MinFreeBytesEnv, DefaultScratchMinFreeBytes)
+	minInodes := parseEnvUint64(Tier1MinFreeInodesEnv, DefaultScratchMinFreeInodes)
+	return avail >= minBytes && (inodes == 0 || freeInodes >= minInodes)
+}
+
+func percentageOf(total, pct uint64) uint64 {
+	return (total/100)*pct + ((total%100)*pct)/100
 }
 
 func parseEnvUint64(key string, fallback uint64) uint64 {

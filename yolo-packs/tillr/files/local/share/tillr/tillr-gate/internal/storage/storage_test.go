@@ -48,6 +48,26 @@ func TestResolveGateCacheRoot(t *testing.T) {
 	})
 }
 
+func TestHasScratchHeadroomChecksBytesAndInodes(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(Tier1MinFreeBytesEnv, "1152921504606846976") // 1 EiB
+	t.Setenv(Tier1MinFreeInodesEnv, "0")
+	if HasScratchHeadroom(dir) {
+		t.Fatal("scratch with less than the configured byte floor reported headroom")
+	}
+
+	t.Setenv(Tier1MinFreeBytesEnv, "0")
+	t.Setenv(Tier1MinFreeInodesEnv, "18446744073709551615")
+	if HasScratchHeadroom(dir) {
+		t.Fatal("scratch with fewer than the configured inode floor reported headroom")
+	}
+
+	t.Setenv(Tier1MinFreeInodesEnv, "0")
+	if !HasScratchHeadroom(dir) {
+		t.Fatal("scratch with zero byte and inode floors did not report headroom")
+	}
+}
+
 func TestResolveEphemeralDirAndSpillover(t *testing.T) {
 	tier1 := t.TempDir()
 	tier2 := t.TempDir()

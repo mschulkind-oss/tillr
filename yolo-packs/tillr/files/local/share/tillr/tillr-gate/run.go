@@ -29,6 +29,7 @@ import (
 	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/goflags"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -360,6 +361,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 	var mu sync.Mutex
 	completed := make([]bool, n)
 	running := make([]bool, n)
+	infraFailure := false
 	// Checks launch external process trees. Keep independent checks able to
 	// overlap even on one CPU, but never fan out to every core on a large host.
 	limit := min(8, max(2, runtime.GOMAXPROCS(0)))
@@ -407,6 +409,22 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				}
 			}
 			break
+		}
+		if infraFailure {
+			for i := 0; i < n; i++ {
+				if completed[i] || running[i] {
+					continue
+				}
+				outcomes[i] = notRunCheck(checks[i].CheckID, ResultError, options.measureLanding)
+				outcomes[i].Cause = "infra-enospc: remaining checks not started after scratch exhaustion"
+				completed[i] = true
+				doneCount++
+			}
+			if active == 0 {
+				break
+			}
+			cond.Wait()
+			continue
 		}
 		startedAny := false
 		for _, i := range order {
@@ -463,6 +481,9 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				mu.Lock()
 				outcomes[index] = outcome
 				errs[index] = memoryErr
+				if isNoSpaceResult(outcome) {
+					infraFailure = true
+				}
 				active--
 				running[index] = false
 				completed[index] = true
@@ -577,6 +598,11 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 			return outcome
 		}
 	}
+	if check.Tier == "heavy" && !storage.HasScratchHeadroom(checkTmpParent()) {
+		outcome.Result = ResultError
+		outcome.Cause = enospcCause + ": preflight found insufficient free bytes or inodes"
+		return outcome
+	}
 	logFile, logPath, err := openCheckLog(logDir, index, check.CheckID, priorFail)
 	if err != nil {
 		return outcome
@@ -655,8 +681,14 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 			cmd.Env = append(cmd.Env, checkProfileEnv+"="+checkProfilePath)
 		}
 	}
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	var killPID atomic.Int64
+	noSpaceOutput := newNoSpaceWriter(logFile, func() {
+		if pid := killPID.Load(); pid > 0 {
+			_ = procgroup.Signal(int(pid), syscall.SIGKILL)
+		}
+	})
+	cmd.Stdout = noSpaceOutput
+	cmd.Stderr = noSpaceOutput
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := inheritHeavyOwnership(cmd); err != nil {
 		fmt.Fprintln(logFile, err)
@@ -684,7 +716,11 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		return outcome
 	}
 	if cmd.Process != nil {
+		killPID.Store(int64(cmd.Process.Pid))
 		applyGateSubprocessPriority(cmd.Process.Pid)
+		if noSpaceOutput.Found() {
+			_ = procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
+		}
 	}
 	if options.measureLanding {
 		outcome.Execution = executionRan
@@ -748,7 +784,12 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		ProcessError:  processErr,
 		SilentSamples: state.SilentSamples,
 	}
-	if state.TimedOut {
+	if noSpaceOutput.Found() {
+		obs.ExitCode = nil
+		obs.ProcessError = true
+		outcome.Cause = enospcCause
+		fmt.Fprintf(logFile, "check %q stopped after infrastructure error: %s\n", check.CheckID, enospcCause)
+	} else if state.TimedOut {
 		obs.ExitCode = nil
 		obs.ProcessError = true
 		processErr = true
