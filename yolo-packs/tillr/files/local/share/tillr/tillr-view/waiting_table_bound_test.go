@@ -48,6 +48,31 @@ func TestWaitingTableBoundsLongDetailCellAndJSONKeepsIt(t *testing.T) {
 	}
 }
 
+func TestWaitingTableBoundsEveryVariableColumn(t *testing.T) {
+	long := strings.Repeat("x", maxTableCellRunes*2)
+	rows := []waitingRow{{
+		Place:  42,
+		ItemID: long,
+		Class:  long,
+		Where:  long,
+		Why:    long,
+		Mover:  strings.Repeat("m", maxTableMoverRunes*2),
+		Since:  long,
+	}}
+	var out bytes.Buffer
+	if err := printWaiting(&out, rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimRight(out.String(), "\n"), "\n") {
+		if strings.HasPrefix(line, "summary:") {
+			continue
+		}
+		if strings.Contains(line, strings.Repeat("x", maxTableCellRunes+1)) || strings.Contains(line, strings.Repeat("m", maxTableMoverRunes+1)) {
+			t.Fatalf("unbounded table cell in line: %q", line)
+		}
+	}
+}
+
 func TestBoundTableCellQuotesControlsAndTruncatesByRune(t *testing.T) {
 	if got := boundTableCell("a\tb\nc", maxTableCellRunes); got != `a\tb\nc` {
 		t.Fatalf("boundTableCell control quoting = %q", got)

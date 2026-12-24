@@ -114,12 +114,7 @@ func whyFace(args []string) int {
 		FallbackCharter: defName,
 	})
 	defer restoreCharter()
-	var questions drain.QuestionSource
-	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
-		questions = &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
-	} else {
-		questions = docquestions.NewTreeQuestions(*root)
-	}
+	questions := whyQuestionSource(ctx, *root, *questionsCmd)
 	var questionsIndexStatus *drain.QuestionsIndexStatus
 	if *questionsIndex != "" {
 		if *questionsCmd != "" {
@@ -441,6 +436,16 @@ func whyFace(args []string) int {
 		return fail(drain.Externalf("writing why: %v", err))
 	}
 	return record.ExitOK
+}
+
+// whyQuestionSource keeps the read-only why query off the external Vantage command unless
+// the caller explicitly supplies one. An omitted command is answered lazily by the Go
+// tree reader (or by a saved index below), so a cold why does not wait on uvx.
+func whyQuestionSource(ctx context.Context, root, command string) drain.QuestionSource {
+	if fields := commandFields(command); len(fields) > 0 {
+		return &drain.VantageQuestions{Root: root, Command: fields, Context: ctx}
+	}
+	return docquestions.NewTreeQuestions(root)
 }
 
 // whyTrunk reads the trunk's proof and answers it only when the trunk is unproved. A root

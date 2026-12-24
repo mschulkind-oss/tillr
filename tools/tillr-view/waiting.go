@@ -1824,9 +1824,13 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if class == "moving" && row.Position == "running" {
 				class += " (running)"
 			}
-			cells := []string{place, boundTableCell(identity, maxTableCellRunes), class, row.Where, boundTableCell(why, maxTableCellRunes), boundTableCell(row.Mover, maxTableMoverRunes), row.Since}
+			cells := []string{place, identity, class, row.Where, why, row.Mover, row.Since}
 			for i, cell := range cells {
-				cells[i] = escapeTableCell(cell)
+				limit := maxTableCellRunes
+				if i == 5 {
+					limit = maxTableMoverRunes
+				}
+				cells[i] = boundTableCell(cell, limit)
 			}
 			if _, err := fmt.Fprintln(table, strings.Join(cells, "\t")); err != nil {
 				return err
