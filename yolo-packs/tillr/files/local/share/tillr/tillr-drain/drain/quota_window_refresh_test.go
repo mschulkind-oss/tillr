@@ -134,10 +134,19 @@ func TestIdleBackendWindowHoldWakesPastRetryAndReopensOnOpenWindows(t *testing.T
 	if n := quotaUpdatedSince(t, f, before); n == 0 {
 		t.Fatal("idle backend-window hold past retry did not poll quota (no drain.quota-updated)")
 	}
-	// The stored closure expired at reset, so ReopenBackendWindow leaves the row alone
-	// and no backend-window hold is derived from it. The fresh open reading clears the
-	// shut verdict, so the backend is no longer held.
+	// The fresh healthy reading clears the persisted closure even after its reset has passed.
+	if got := backendWindowState(t, f); got != "open" {
+		t.Fatalf("expired row state after healthy reading = %q, want open", got)
+	}
 	fixtureRead(t, f, func(r *store.Reader) error {
+		var status string
+		if err := r.QueryRow(`SELECT status FROM backend_windows WHERE backend='fixture'`).Scan(&status); err != nil {
+			return err
+		}
+		if status != "open" {
+			t.Fatalf("expired row status after healthy reading = %q, want open", status)
+		}
+
 		windows, err := policy.ReadBackendWindows(r, clock)
 		if err != nil {
 			return err
@@ -188,6 +197,16 @@ func TestStartupQuotaRefreshReopensOnlyBelowReserveLine(t *testing.T) {
 				t.Fatalf("row state %q, want %q", got, tc.want)
 			}
 			if tc.want == "open" {
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var status string
+					if err := r.QueryRow(`SELECT status FROM backend_windows WHERE backend='fixture'`).Scan(&status); err != nil {
+						return err
+					}
+					if status != "open" {
+						t.Fatalf("row status %q, want open", status)
+					}
+					return nil
+				})
 				fixtureRead(t, f, func(r *store.Reader) error {
 					var n int
 					err := r.QueryRow(`SELECT count(*) FROM events WHERE kind='drain.backend-quota-reopened' AND object_id='fixture'`).Scan(&n)

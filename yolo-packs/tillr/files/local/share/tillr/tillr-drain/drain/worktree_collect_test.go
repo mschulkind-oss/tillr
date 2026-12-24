@@ -191,6 +191,138 @@ func TestWorktreeCollectImmediateOnOwnerAndItemWait(t *testing.T) {
 	}
 }
 
+func TestWorktreeCollectReclaimsEndedPendingBackendWindowRun(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-phantom")
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	const itemID = "item-phantom"
+	const runID = "run-item-phantom-a3-n1"
+	_, worktree, scratch, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET state='exited', exit_code=-1, end_cause='signal', finished_at=? WHERE run_id=?`, l.cfg.Now().UnixMilli(), runID); err != nil {
+			return err
+		}
+		d := Decision{ItemID: itemID, LaneID: itemID, Attempt: 3, Action: ActionDispatch, NodeIndex: 1,
+			Workflow:   &Workflow{Stages: []WorkflowStage{{ID: "setup", Seat: "build"}, {ID: "build", Seat: "build"}}},
+			RunRequest: &run.Request{ItemID: itemID, LaneID: itemID, RunID: runID, Backend: "fixture"}}
+		if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: d}, l.cfg.Now()); err != nil {
+			return err
+		}
+		_, err := l.appendItemFaultTx(tx, ItemFault{
+			ItemID: itemID, RunID: runID, LaneID: itemID, Reason: ReasonBackendWindow,
+			Detail: "pi-build exited -1",
+		})
+		return err
+	})
+
+	inUse, err := l.isItemLaneInUseNow(ctx, itemID, itemID)
+	if err != nil {
+		t.Fatalf("isItemLaneInUseNow: %v", err)
+	}
+	if inUse {
+		t.Fatal("ended run with a backend-window hold was reported in use")
+	}
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	for _, path := range []string{worktree, scratch} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("ended pending worktree survived collection at %s: %v (snapshot=%+v reports=%q)", path, err, snap, reports.String())
+		}
+	}
+}
+
+// An abandoned pending run releases its lane to the disk bound; below the bound the
+// checkout stays warm for a retry, and a landed one stays until its landing is proven.
+func TestWorktreeCollectKeepsEndedPendingRunsWarmBelowBudget(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
+	var worktrees []string
+	for _, state := range []string{StateInQueue, StateLanded} {
+		id := "item-ended-" + state
+		runID := "run-" + id + "-a1-n1"
+		_, worktree, _, _, _ := stageFixtureItemDir(t, f, id, runID)
+		worktrees = append(worktrees, worktree)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE runs SET state='timed-out' WHERE run_id=?`, runID); err != nil {
+				return err
+			}
+			d := Decision{ItemID: id, LaneID: id, Attempt: 1, Action: ActionDispatch,
+				RunRequest: &run.Request{ItemID: id, LaneID: id, RunID: runID, Backend: "fixture"}}
+			return appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: d}, l.cfg.Now())
+		})
+	}
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, worktree := range worktrees {
+		if _, err := os.Stat(worktree); err != nil {
+			t.Errorf("ended pending worktree collected below budget: %v\n%s", err, reports.String())
+		}
+	}
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, worktree := range worktrees {
+		if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+			t.Errorf("ended pending worktree %s survived over budget: %v\n%s", worktree, err, reports.String())
+		}
+	}
+}
+
+// Overshoot reports restate disk usage and change no plan input, so byte drift under a
+// held budget must not wake the scheduling pass that would trigger the next measurement.
+func TestWorktreeBudgetOvershootDoesNotWakeIdleLoop(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	const itemID, runID = "item-held-bytes", "run-held-bytes-a1-n1"
+	_, _, scratch, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=? WHERE lane_id=?`, runID, itemID)
+		return err
+	})
+	before, err := l.readEventHeadSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rounds = 3
+	for i := range rounds {
+		writeCollectFile(t, filepath.Join(scratch, fmt.Sprintf("grow-%d", i)), strings.Repeat("x", 8192))
+		worktreebudget.InvalidateLaneRoot(f.laneRoot)
+		if _, err := l.collectIdleWorktrees(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := l.readEventHeadSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND seq>?`, worktreeBudgetOvershootKind, before).Scan(&n)
+	})
+	if n != rounds {
+		t.Fatalf("overshoot events = %d, want %d: byte drift must be reported for this test to mean anything", n, rounds)
+	}
+	if woke, err := l.hasNonTelemetryEventAfter(ctx, before); err != nil || woke {
+		t.Errorf("overshoot reports woke the idle loop: woke=%v err=%v", woke, err)
+	}
+	if again, err := l.hasActionableEventsSince(ctx, before, after); err != nil || again {
+		t.Errorf("overshoot reports asked for another settle pass: again=%v err=%v", again, err)
+	}
+}
+
 func TestWorktreeCollectDefinitionSyncHoldReportsIdleAndReclaims(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t, "item-held")

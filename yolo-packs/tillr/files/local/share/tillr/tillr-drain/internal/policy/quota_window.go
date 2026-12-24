@@ -222,9 +222,8 @@ func init() {
 func ReopenBackendWindow(tx *store.Tx, backend string, probeSeq int64, at time.Time) error {
 	var state string
 	var gen int64
-	var resetAt int64
-	err := tx.QueryRow(`SELECT closure_state, window_gen, reset_at FROM backend_windows WHERE backend=?`, backend).Scan(&state, &gen, &resetAt)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != BackendClosureClosed) || (err == nil && resetAt <= at.UnixMilli()) {
+	err := tx.QueryRow(`SELECT closure_state, window_gen FROM backend_windows WHERE backend=?`, backend).Scan(&state, &gen)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != BackendClosureClosed) {
 		return nil
 	}
 	if err != nil {
@@ -259,6 +258,9 @@ func ReopenBackendWindowWithGen(tx *store.Tx, backend string, expectedGen, probe
 	if err := statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
 		ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at,
 	}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE backend_windows SET status='open' WHERE backend=?`, backend); err != nil {
 		return err
 	}
 	return runhistory.AppendEffectOn(tx, BackendQuotaReopenedKind, "backend", backend, reopened, at)

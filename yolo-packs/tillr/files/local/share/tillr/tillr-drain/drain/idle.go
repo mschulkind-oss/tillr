@@ -50,6 +50,10 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "session"
 	case CgroupPidsKind:
 		return objectType == "cgroup"
+	case worktreeBudgetOvershootKind:
+		// The report restates disk usage, which drifts by bytes on every measurement.
+		// The transition that unblocks planning is detected from the cached snapshot.
+		return objectType == "loop"
 	case HeavyFaultKind:
 		// A heavy fault records one failed attempt and changes no plan input, so it must not
 		// wake an idle loop; the next real change still does.

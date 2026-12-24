@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -83,7 +84,8 @@ func stageFixtureItemDir(t *testing.T, f refusalLoopFixture, itemID, runID strin
 			itemID, 1, "build", runID, "done"); err != nil {
 			return err
 		}
-		return nil
+		// Real staging indexes each new directory; collection only reads the index.
+		return lanepool.UpsertLaneDir(tx, lanepool.LaneDir{LaneID: itemID, ItemID: itemID, Path: itemDir})
 	})
 	return itemDir, worktree, scratchDir, durableDir, head
 }

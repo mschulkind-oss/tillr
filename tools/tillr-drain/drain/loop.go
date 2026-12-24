@@ -8612,7 +8612,7 @@ func (l *Loop) hasActionableEventsSince(ctx context.Context, beforeSeq, afterSeq
 				return err
 			}
 			switch kind {
-			case laneKeptKind, examinationOwnerKind:
+			case laneKeptKind, examinationOwnerKind, worktreeBudgetOvershootKind:
 				continue
 			case candidateLaneKind:
 				var cl candidateLane
