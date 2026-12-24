@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/graphstore"
@@ -22,6 +23,9 @@ func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base stri
 			footer = ""
 		}
 		return l.restartUnreadWorkflowNode(ctx, d, base, rec, footer)
+	}
+	if d.RunRequest != nil && (d.RunRequest.Resume || d.RunRequest.SessionTurn) && internalplanner.IsMissingSessionFailure(rec, log) {
+		return l.restartStaleSessionNode(ctx, d, base, rec)
 	}
 	if err := l.recordBackendWindow(ctx, rec); err != nil {
 		return err
@@ -59,6 +63,27 @@ func (l *Loop) holdFailedWorkflowNode(ctx context.Context, d Decision, base stri
 	d.UnreadFooter = ""
 	d.UnreadReportRestart = false
 	return l.restartWorkflowNode(ctx, d, base, rec, "restart", "workflow infrastructure failure")
+}
+
+// restartStaleSessionNode retries a node whose resumed harness session is gone. That is the
+// node's stale session, not a broken backend: end the node's conversation, drop every resume
+// field the retry would otherwise carry, and restart in a new session. No infrastructure
+// failure is counted, and the backend window is not recorded.
+func (l *Loop) restartStaleSessionNode(ctx context.Context, d Decision, base string, rec run.Record) error {
+	if err := l.forgetNodeSession(ctx, d); err != nil {
+		return err
+	}
+	req := *d.RunRequest
+	req.Resume, req.SessionTurn, req.FreshSession, req.ResumePrompt = false, false, false, ""
+	d.RunRequest = &req
+	// The decision's copy of the binding names the missing session; staging prefers it over the store.
+	// The decision's copy of the binding names the missing session; staging prefers it over the store.
+	d.NodeSession = nil
+	d.WorkerSessionReason = ""
+	d.InfrastructureFrom = ""
+	d.UnreadFooter = ""
+	d.UnreadReportRestart = false
+	return l.restartWorkflowNode(ctx, d, base, rec, "restart", "stale session")
 }
 
 // Restart a workflow node that exited normally without a readable RESULT footer,

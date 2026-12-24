@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -104,9 +105,34 @@ func ClassifyUnsavedBackendOutcomes(r *store.Reader, out []policy.BackendOutcome
 				closes = false
 			}
 		}
+		if closes && IsMissingSessionFailure(rec, log) {
+			closes = false
+		}
 		out[i].Closes = closes
 	}
 	return nil
+}
+
+// IsMissingSessionFailure reports whether a run ended because the harness no longer has
+// the session it was told to resume. That is the item's stale session: retrying the same
+// id repeats the failure, so it is not evidence that the backend is broken.
+func IsMissingSessionFailure(rec run.Record, log string) bool {
+	if rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 {
+		return false
+	}
+	for _, text := range []string{rec.StderrTail, rec.EndingException, log, policy.RawLogTail(rec.ArtifactRefs)} {
+		if HasMissingSessionDiagnostic(text) {
+			return true
+		}
+	}
+	return false
+}
+
+var missingSessionDiagnostic = regexp.MustCompile(`No session found matching '[^']+'`)
+
+// HasMissingSessionDiagnostic matches the harness's explicit missing-session message.
+func HasMissingSessionDiagnostic(s string) bool {
+	return s != "" && missingSessionDiagnostic.MatchString(s)
 }
 
 func SeedBackendOutcomesState(r *store.Reader, head int64, byRun map[string]*PendingWork) (*policy.BackendOutcomesState, error) {
