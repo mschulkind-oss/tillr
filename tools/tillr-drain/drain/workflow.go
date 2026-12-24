@@ -2866,7 +2866,7 @@ func (l *Loop) preVerifySizeGate(ctx context.Context, d Decision, runID, worktre
 	if sizeErr != nil {
 		return false, nil
 	}
-	if _, held, err := l.verifierSplitSignalFor(ctx, cand.ItemID, size, attemptFromRunID(cand.ItemID, cand.RunID)); err != nil {
+	if _, held, err := l.verifierSplitSignalFor(ctx, cand.ItemID, size, ""); err != nil {
 		return false, err
 	} else if !held {
 		return false, nil

@@ -440,32 +440,28 @@ func TestVerifyNotDoneHoldsForOperatorRetry(t *testing.T) {
 		call = readPendingSplitCall(t, f, "item-a")
 		return call != nil
 	})
-	if s.verifies != 3 || call.RunID != attemptRunID("item-a", 4)+"-n2" ||
+	if s.verifies != 4 || call.RunID != attemptRunID("item-a", 4)+"-n3" ||
 		call.BaseSHA != s.firstHead || call.DonorSHA != ru.HeadSHA || call.DonorRef != pinRef(call.RunID) ||
 		len(call.Signals) != 1 || call.Signals[0].Signal != item.SplitSignalS12 ||
 		call.Signals[0].Attempt != 4 || call.Signals[0].Files != 2 || call.Signals[0].AddedLines != 2 {
-		t.Fatalf("attempt-four pre-verify call = %+v, verifies=%d, want S12 on the rebuilt repair", call, s.verifies)
+		t.Fatalf("attempt-four judge-refusal call = %+v, verifies=%d, want S12 on the rebuilt repair", call, s.verifies)
 	}
 	runsAtSplit := len(s.runs)
-	runVerifyReturn(t, f, l, s, func() bool { return s.verifies >= 4 })
+	runVerifyReturn(t, f, l, s, func() bool { return s.verifies >= 5 })
 	postResetVerify := s.verifiedRun
 	afterSplit := s.runs[runsAtSplit:]
-	if len(afterSplit) != 2 || afterSplit[0].Seat != "design" || afterSplit[1].NodeID != "verify" || s.verified != call.DonorSHA {
-		t.Fatalf("after split: runs=%+v verified=%s, want design answer then verify on donor %s", afterSplit, s.verified, call.DonorSHA)
+	if len(afterSplit) != 3 || afterSplit[0].Seat != "design" || afterSplit[1].NodeID != "work" || afterSplit[2].NodeID != "verify" || s.verified != call.DonorSHA {
+		t.Fatalf("after split: runs=%+v verified=%s, want design answer, repair, then verify on donor %s", afterSplit, s.verified, call.DonorSHA)
 	}
-	if _, ok := readEscalation(); ok {
-		t.Fatal("first refusal after design settlement escalated immediately")
-	}
-	runVerifyReturn(t, f, l, s, func() bool { _, ok := readEscalation(); return ok })
-	if next, ok := readEscalation(); !ok || s.verifies <= 4 || next.PreviousRunID != postResetVerify ||
-		next.RunID != s.verifiedRun || next.HeadSHA != call.DonorSHA || next.RepeatedFinding != ru.RepeatedFinding {
-		t.Fatalf("after design settlement escalation=%+v verifies=%d, want repeat of %s on donor %s", next, s.verifies, postResetVerify, call.DonorSHA)
+	if next, ok := readEscalation(); !ok || s.verifies != 5 || next.PreviousRunID != call.RunID ||
+		next.RunID != postResetVerify || next.HeadSHA != call.DonorSHA || next.RepeatedFinding != ru.RepeatedFinding {
+		t.Fatalf("after split answer escalation=%+v verifies=%d, want repeat of %s on donor %s", next, s.verifies, call.RunID, call.DonorSHA)
 	}
 	if n := storeCount(t, f, `SELECT COUNT(*) FROM split_calls WHERE item_id='item-a'`); n != 1 {
 		t.Fatalf("split_calls = %d, want only the attempt-four call", n)
 	}
-	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies+1 {
-		t.Fatalf("refusal history has %d events, want %d verifier refusals and the attempt-4 S12 refusal", n, s.verifies)
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='drain.refusal' AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')='verify-not-done'`); n != s.verifies {
+		t.Fatalf("refusal history has %d events, want %d verifier refusals", n, s.verifies)
 	}
 }
 

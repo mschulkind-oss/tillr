@@ -281,19 +281,34 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 	}
 }
 
-// verifierSplitSignalFor evaluates S1 and S12 for a candidate. S12 is an
+// verifierSplitSignalFor evaluates S1 and S12 for a candidate. S12 counts only
+// substantive verifier refusals in the current landing cycle; infrastructure
+// and other non-verdict attempts do not advance its threshold. S12 is also an
 // indivisibility check for one-file, one-criterion sync-design items: a split
 // call cannot produce smaller independent parts, so the normal retry path is
 // the useful response. S1 still applies when that one-file candidate exceeds a
 // measured size limit.
-func (l *Loop) verifierSplitSignalFor(ctx context.Context, itemID string, size candidateSize, attempt int) (item.SplitSignal, bool, error) {
-	sig, ok := splitSignalFor(size, attempt)
-	if !ok || sig.Signal != item.SplitSignalS12 || size.Files > 1 {
-		return sig, ok, nil
+func (l *Loop) verifierSplitSignalFor(ctx context.Context, itemID string, size candidateSize, currentVerifierRunID string) (item.SplitSignal, bool, error) {
+	if sig, ok := splitSignalFor(size, 0); ok {
+		return sig, true, nil
+	}
+	attempts, err := l.substantiveVerifierRefusals(ctx, itemID, currentVerifierRunID)
+	if err != nil {
+		return item.SplitSignal{}, false, err
+	}
+	if currentVerifierRunID != "" {
+		attempts++
+	}
+	if attempts < item.AttemptSplitLimit {
+		return item.SplitSignal{}, false, nil
+	}
+	sig, _ := splitSignalFor(size, attempts)
+	if size.Files > 1 {
+		return sig, true, nil
 	}
 	var intakeSource string
 	var criteria int
-	err := l.readStore(ctx, func(r *store.Reader) error {
+	err = l.readStore(ctx, func(r *store.Reader) error {
 		err := r.QueryRow(`SELECT COALESCE(intake_source, ''),
 			(SELECT COUNT(*) FROM item_criteria WHERE item_id = items.item_id)
 			FROM items WHERE item_id = ?`, itemID).Scan(&intakeSource, &criteria)
@@ -311,6 +326,24 @@ func (l *Loop) verifierSplitSignalFor(ctx context.Context, itemID string, size c
 	return sig, true, nil
 }
 
+func (l *Loop) substantiveVerifierRefusals(ctx context.Context, itemID, currentVerifierRunID string) (int, error) {
+	var attempts int
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(DISTINCT object_id) FROM events
+			WHERE kind = ? AND json_valid(payload)
+			AND json_extract(payload, '$.item_id') = ?
+			AND json_extract(payload, '$.step') = ?
+			AND json_type(payload, '$.verify_feedback') = 'object'
+			AND (? = '' OR object_id <> ?)
+			AND seq > COALESCE((
+				SELECT MAX(seq) FROM events
+				WHERE kind = 'land.landing' AND json_valid(payload)
+				AND json_extract(payload, '$.item_id') = ?
+			), 0)`, RefusalKind, itemID, RefusalVerifyNotDone, currentVerifierRunID, currentVerifierRunID, itemID).Scan(&attempts)
+	})
+	return attempts, err
+}
+
 // verifierSplitCall evaluates whether a refusal (or the step before verify) should
 // record a verifier split call. It routes on measured S1 or S12, never re-raises a
 // reading covered by a split answer, and never splits a candidate its verifier
@@ -319,7 +352,11 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 	if size == nil {
 		return nil, nil
 	}
-	sig, ok, err := l.verifierSplitSignalFor(ctx, candidate.ItemID, *size, attemptFromRunID(candidate.ItemID, candidate.RunID))
+	currentVerifierRunID := ""
+	if candidate.VerifyFeedback != nil {
+		currentVerifierRunID = candidate.RunID
+	}
+	sig, ok, err := l.verifierSplitSignalFor(ctx, candidate.ItemID, *size, currentVerifierRunID)
 	if err != nil {
 		return nil, err
 	}

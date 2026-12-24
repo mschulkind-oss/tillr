@@ -113,7 +113,7 @@ func TestVerifierSplitCallHighAttemptSubLimitItemSplits(t *testing.T) {
 		t.Helper()
 		if err := l.recordRefusal(ctx, Candidate{
 			ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, attempt) + "-n1",
-			Worktree: f.root, BaseSHA: base, HeadSHA: head,
+			Worktree: f.root, BaseSHA: base, HeadSHA: head, VerifyFeedback: &verifyFeedback{},
 		}, RefusalVerifyNotDone); err != nil {
 			t.Fatal(err)
 		}
@@ -131,11 +131,11 @@ func TestVerifierSplitCallHighAttemptSubLimitItemSplits(t *testing.T) {
 		return calls
 	}
 
-	for _, attempt := range []int{1, 2} {
+	for _, attempt := range []int{1, 2, 3} {
 		refuse(attempt)
 	}
 	if calls := callsFor(); len(calls) != 0 {
-		t.Fatalf("attempts 1-2 on a sub-limit item recorded split calls: %+v", calls)
+		t.Fatalf("attempts 1-3 on a sub-limit item recorded split calls: %+v", calls)
 	}
 
 	refuse(item.AttemptSplitLimit)
@@ -145,6 +145,39 @@ func TestVerifierSplitCallHighAttemptSubLimitItemSplits(t *testing.T) {
 	}
 	if sig := calls[0].Signals; len(sig) != 1 || sig[0].Signal != item.SplitSignalS12 || sig[0].Attempt != item.AttemptSplitLimit || sig[0].AddedLines != 20 {
 		t.Fatalf("unexpected S12 signal: %+v", sig)
+	}
+}
+
+func TestVerifierSplitCallS12IgnoresHighRawAttemptAfterNonJudgeEndings(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200}
+	base, head := commitTestFiles(t, f.root, 2, 10, "judge-after-obstacles")
+	for attempt := 1; attempt < 8; attempt++ {
+		if err := l.recordRefusal(ctx, Candidate{
+			ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, attempt) + "-n1",
+			Worktree: f.root, BaseSHA: base, HeadSHA: head,
+		}, RefusalToolingDefect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.recordRefusal(ctx, Candidate{
+		ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, 8) + "-n2",
+		Worktree: f.root, BaseSHA: base, HeadSHA: head, VerifyFeedback: &verifyFeedback{},
+	}, RefusalVerifyNotDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		calls, err := item.ReadSplitCalls(r, parent)
+		if err != nil {
+			return err
+		}
+		if len(calls) != 0 {
+			t.Fatalf("first substantive verifier refusal after tooling obstacles recorded S12: %+v", calls)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -184,10 +217,20 @@ func TestVerifierSplitCallS12SkipsIndivisibleSyncDesign(t *testing.T) {
 			})
 
 			base, head := commitTestFiles(t, f.root, tc.files, tc.linesPerFile, "indivisible")
-			err := l.recordRefusal(ctx, Candidate{
-				ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, item.AttemptSplitLimit) + "-n1",
-				Worktree: f.root, BaseSHA: base, HeadSHA: head,
-			}, RefusalVerifyNotDone)
+			refuse := func(attempt int) error {
+				return l.recordRefusal(ctx, Candidate{
+					ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, attempt) + "-n1",
+					Worktree: f.root, BaseSHA: base, HeadSHA: head, VerifyFeedback: &verifyFeedback{},
+				}, RefusalVerifyNotDone)
+			}
+			if tc.wantSignal != item.SplitSignalS1 {
+				for attempt := 1; attempt < item.AttemptSplitLimit; attempt++ {
+					if err := refuse(attempt); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			err := refuse(item.AttemptSplitLimit)
 			if err != nil {
 				t.Fatal(err)
 			}
