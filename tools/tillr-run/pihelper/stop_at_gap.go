@@ -24,6 +24,7 @@ const (
 	endedEvent            = "tillr_harness_ended"
 	defaultExitBound      = 120.0
 	defaultParkedGrace    = 2.0
+	parkedSignalGrace     = 250 * time.Millisecond
 	owedRecheckInterval   = 1 * time.Second
 	owedWakesPollInterval = 50 * time.Millisecond
 	defaultSettledGrace   = 30.0
@@ -277,29 +278,11 @@ func EndSettled(proc *os.Process, waitCh <-chan error, bound time.Duration) []st
 	return actions
 }
 
-// EndParked enforces the absolute park deadline without extending it for disposal.
+// EndParked ends a process after its absolute park deadline. It leaves a short
+// scheduling window after each SIGTERM so a cooperative harness can finish its
+// shutdown before the adapter escalates to SIGKILL.
 func EndParked(proc *os.Process, waitCh <-chan error) []string {
-	actions := []string{}
-	if proc == nil {
-		return actions
-	}
-	sigs := []syscall.Signal{syscall.SIGTERM, syscall.SIGTERM, syscall.SIGKILL}
-	for _, sig := range sigs {
-		select {
-		case <-waitCh:
-			return actions
-		default:
-		}
-		if err := proc.Signal(sig); err != nil {
-			if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
-				break
-			}
-			break
-		}
-		actions = append(actions, fmt.Sprintf("%s to pi %d", sigName(sig), proc.Pid))
-	}
-	<-waitCh
-	return actions
+	return EndSettled(proc, waitCh, parkedSignalGrace)
 }
 
 func sigName(sig syscall.Signal) string {
