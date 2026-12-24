@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1381,5 +1382,92 @@ func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
 	}
 	if changed.ConsecutiveRefusalAttempts != 1 {
 		t.Fatalf("changed ending streak = %d, want 1", changed.ConsecutiveRefusalAttempts)
+	}
+}
+
+func TestConflictAnswerConditionWaitAddedDuringCheckHoldsRedispatch(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Steps = &landingDesignSteps{root: f.root, storePath: f.storePath}
+	answer, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+	answerRunID := answer.RunRequest.RunID
+
+	lane := l.lanePath(answer.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** calls MissingFunc\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer")
+
+	answerRec := makeTerminalRunRecord(t, answer, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	if handled, err := l.settleNode(context.Background(), answer, answerRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, answer.LaneID)
+		return err
+	})
+
+	checkPlan := decisionFor(t, l, "item-a")
+	if checkPlan.decision.Action != ActionDispatch || checkPlan.decision.Workflow == nil || checkPlan.decision.Workflow.Name != "conflict-answer" || checkPlan.decision.NodeIndex != 1 {
+		t.Fatalf("expected active conflict-answer check dispatch, got %+v", checkPlan.decision)
+	}
+	ok, checkWork, err := l.applyPlan(context.Background(), checkPlan, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan check: ok=%v err=%v", ok, err)
+	}
+	check := checkWork.Decision
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{
+			ItemID: "item-a", Condition: "proxy-design-convergence-review", Reason: "hold after active review", Source: item.ConditionSourceHand, HeldRunID: check.RunRequest.RunID, By: "owner",
+		})
+		return err
+	})
+
+	contradiction := conflictcheck.Contradiction{
+		Category: conflictcheck.CategoryWrongSymbolOrType, Path: "briefs/item-a.md",
+		Claim: "c1 says MissingFunc exists", Checked: "tools/item-a/main.go#MissingFunc",
+		SymbolOrKey: "MissingFunc", Actual: "no such function exists",
+	}
+	verdict, err := json.Marshal(conflictcheck.Verdict{
+		Verdict: conflictcheck.OutcomeContradiction, ReadPaths: []string{"briefs/item-a.md", "tools/item-a/main.go"}, Contradictions: []conflictcheck.Contradiction{contradiction},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, check.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdictPath, verdict, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkConflict := *check.BlockConflict
+	checkConflict.DesignRunID = check.RunRequest.RunID
+	check.BlockConflict = &checkConflict
+	checkRec := makeTerminalRunRecord(t, check, "RESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, checkRec) })
+	if handled, err := l.settleNode(context.Background(), check, checkRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("check contradiction settleNode = (%v, %v)", handled, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, answer.LaneID)
+		return err
+	})
+
+	held := decisionFor(t, l, "item-a").decision
+	if held.Action != ActionHold || held.Reason != ReasonConditionWait || !reflect.DeepEqual(held.ConditionKeys, []string{"proxy-design-convergence-review"}) {
+		t.Fatalf("redispatch while condition active = %+v, want condition-wait hold", held)
+	}
+	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != answerRunID {
+		t.Fatalf("conflict after rejected check = %+v (ok=%v)", c, ok)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "proxy-design-convergence-review", By: "owner", Why: "review complete"})
+		return err
+	})
+	released := decisionFor(t, l, "item-a").decision
+	if released.Action != ActionDispatch || released.Workflow == nil || released.Workflow.Name != "conflict-answer" {
+		t.Fatalf("redispatch after condition answer = %+v, want conflict-answer dispatch", released)
 	}
 }

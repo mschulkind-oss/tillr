@@ -3454,6 +3454,13 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.Attempt = p.nextAttempt(item.ItemID)
 			return decision
 		}
+		if conflict.Status != "question" && len(p.conditionWaits[item.ItemID]) > 0 {
+			decision.Action, decision.Reason, decision.From = drainmodel.ActionHold, p.conditionHoldReason(item.ItemID), "held"
+			decision.Attempt = p.nextAttempt(item.ItemID)
+			decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
+			decision.ConditionKeys = conditionhold.Keys(p.conditionWaits[item.ItemID])
+			return decision
+		}
 		if cutoff := p.heldBehindMilestoneCutoff(item); cutoff != "" {
 			decision.Action, decision.Reason, decision.From = drainmodel.ActionHold, cutoff, "held"
 			decision.Attempt = p.nextAttempt(item.ItemID)

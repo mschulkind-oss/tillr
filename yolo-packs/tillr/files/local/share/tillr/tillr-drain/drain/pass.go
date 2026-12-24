@@ -392,6 +392,18 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			identifyDecision(&d)
 			return d, nil
 		}
+		if isConflictAnswerWorkflow(d) {
+			if holdReason, keys, err := conditionWaitHold(r, d.ItemID); err != nil {
+				return Decision{}, err
+			} else if holdReason != "" {
+				d.Action, d.Reason, d.From, d.To = ActionHold, holdReason, "held", ""
+				d.RunRequest = nil
+				d.ConditionKeys = keys
+				d.Inputs = inputs
+				identifyDecision(&d)
+				return d, nil
+			}
+		}
 		// A milestone cutoff holds continuations too: a loop restart resumes Ready work without
 		// fresh planning, so the same predicate `tillr-drain why` uses must gate it here.
 		if holdReason, err := heldBehindMilestoneCutoffByID(r, d.ItemID); err != nil {
@@ -2558,6 +2570,15 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			if holdReason != "" {
 				return decline(holdReason, "change or clear dispatch_intake_sources with tillr-drain dispatch-scope")
+			}
+			if isConflictAnswerWorkflow(d) {
+				conditionHold, _, conditionErr := conditionWaitHold(tx.Reader(), d.ItemID)
+				if conditionErr != nil {
+					return conditionErr
+				}
+				if conditionHold != "" {
+					return decline(conditionHold, "clear or satisfy the item's active condition wait with tillr-item condition")
+				}
 			}
 			// The milestone cutoff is re-read in this claim transaction too: a cutoff set after
 			// planning must hold the dispatch, as `tillr-drain why` would report it now.

@@ -24,6 +24,28 @@ func readConditionWaits(r *store.Reader) (map[string][]item.ConditionWait, error
 
 func conditionKeys(waits []item.ConditionWait) []string { return conditionhold.Keys(waits) }
 
+func conditionWaitHold(r *store.Reader, itemID string) (string, []string, error) {
+	waits, err := readConditionWaits(r)
+	if err != nil {
+		return "", nil, err
+	}
+	itemWaits := waits[itemID]
+	if len(itemWaits) == 0 {
+		return "", nil, nil
+	}
+	meta, err := conditionhold.LoadMeta(r)
+	if err != nil {
+		return "", nil, err
+	}
+	configs := make(map[string]settings.Condition, len(meta))
+	for key, entry := range meta {
+		if entry.ProbeDeclared {
+			configs[key] = settings.Condition{Probe: []string{"declared"}}
+		}
+	}
+	return conditionhold.HoldReason(itemWaits, configs, meta), conditionKeys(itemWaits), nil
+}
+
 func conditionWaitRefs(waits []item.ConditionWait) []ConditionWaitRef {
 	return conditionhold.Refs(waits)
 }
