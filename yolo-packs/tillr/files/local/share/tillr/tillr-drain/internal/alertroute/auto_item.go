@@ -20,9 +20,10 @@ import (
 // triage seat rather than refusing them under D-OD8, which covers only rules that
 // point at tillr code.
 var consumerItemRuleIDs = map[string]bool{
-	"drain-item-fifth-attempt": true,
-	"fast-gate-run-slow":       true,
-	"fast-gate-median-slow":    true,
+	"drain-item-fifth-attempt":         true,
+	"drain-repeated-verifier-refusals": true,
+	"fast-gate-run-slow":               true,
+	"fast-gate-median-slow":            true,
 }
 
 var consumerCoreRulePathIDs = map[string]bool{

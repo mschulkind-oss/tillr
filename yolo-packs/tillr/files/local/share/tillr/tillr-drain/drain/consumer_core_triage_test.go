@@ -326,10 +326,20 @@ func TestRouteResolvedAlertsFailsClosedInConsumerRepo(t *testing.T) {
 }
 
 func TestSubjectItemRuleInConsumerRepoEscalatesToItemRefusalHistory(t *testing.T) {
+	// Both rules ship with auto-item remediation, so routeAutoItems sees them
+	// before triage does and must not refuse them as tillr code faults.
+	for _, ruleID := range []string{"drain-item-fifth-attempt", "drain-repeated-verifier-refusals"} {
+		t.Run(ruleID, func(t *testing.T) { testSubjectItemRuleEscalation(t, ruleID) })
+	}
+}
+
+func testSubjectItemRuleEscalation(t *testing.T, ruleID string) {
+	t.Helper()
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
 	rules := triageTestRules()
-	rules[0].ID = "drain-item-fifth-attempt"
+	rules[0].ID = ruleID
+	rules[0].Delivery.Remediation = watch.RemediationAutoItem
 	rules[0].When.GroupBy = "item_id"
 	rules[0].Reads.Events = []string{"drain.refusal", triageTestClearKind}
 
