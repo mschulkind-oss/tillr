@@ -166,6 +166,11 @@ func (t *Tx) Append(e event.Event) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	for _, hook := range appendHooks() {
+		if err := hook(t, e, seq); err != nil {
+			return 0, fmt.Errorf("store: projecting appended %q event: %w", e.Kind, err)
+		}
+	}
 	t.notify.appended = append(t.notify.appended, appendedEvent{ev: e, seq: seq})
 	return seq, nil
 }

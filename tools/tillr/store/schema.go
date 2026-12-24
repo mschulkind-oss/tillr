@@ -9,6 +9,8 @@ import (
 
 // SchemaVersion is the schema this package migrates a store to.
 //
+// Version 10 adds bounded active-item projections for pending planner work.
+//
 // Version 8 adds the kind TEXT NOT NULL DEFAULT ” column to items so one charter
 // can enforce per-kind lifecycles via Definition.LifecycleFor(kind) (D-CK2).
 //
@@ -46,7 +48,7 @@ import (
 // first write-open and recorded as 2 by that same transaction; the version tells the
 // faces that never migrate the truth, and the hook is what makes such a store
 // writable.
-const SchemaVersion = 9
+const SchemaVersion = 10
 
 // MetaDDL is the store's own administration: the meta rows a store is described by
 // and the record of which migrations have been applied.

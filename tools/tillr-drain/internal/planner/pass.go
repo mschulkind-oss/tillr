@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/judgesettle"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/pendingprojection"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
@@ -89,33 +91,7 @@ func ReadPending(r *store.Reader) (map[string]*PendingWork, error) {
 // runs inside write transactions, where a read of the whole log (mostly worker records) held
 // the write lock past a landing's busy timeout on 2026-11-19 (whole_log_test.go).
 // TestEveryFoldReadsTheKindsItSelects holds this list to the fold's cases.
-var PendingHistoryKinds = []string{
-	runhistory.DispatchStartedKind, runhistory.DispatchStagedKind, flowgraph.NodeAdvancedKind, flowgraph.GraphChangedKind,
-	storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
-	"land.landing",
-	run.ResumeKind,
-	runhistory.ExaminationClaimedKind,
-	runhistory.ExaminationReleasedKind,
-	runhistory.CandidateReadyKind, runhistory.CandidateRetirementKind, runhistory.CandidatePreparedKind, runhistory.CandidateCarriedKind,
-	runhistory.CandidateRewriteConflictKind,
-	JudgeLandedKind,
-	CandidateGatedKind,
-	storelog.BoundaryCheckKind,
-	runhistory.LoopOrphanedKind,
-	heavyproof.RedCapHeldKind,
-	lanepool.DirtyHeldKind,
-	gatespans.GateStallHeldKind,
-	RepairHeldKind,
-	runhistory.ItemFaultClearedKind,
-	runhistory.ExaminationOwnerKind,
-	stager.CandidateReleaseStartedKind, stager.CandidateLaneKind,
-	stager.CandidateAssignedKind,
-	stager.CandidateStagedKind,
-	runhistory.DesignQuotaRefusedKind,
-	runhistory.ExaminationDoneKind,
-	CandidateDiscardedKind,
-	storelog.CandidateRegateKind,
-}
+var PendingHistoryKinds = pendingprojection.Kinds
 
 // PendingFolds counts full pending-history folds in this process: observation
 // for tests that keep an application's fold in its read phase.
@@ -139,6 +115,31 @@ func RegisterReopenPausedJudgeUnreadable(
 	reopenPausedJudgeUnreadableForItemsFn = forItems
 }
 
+func readProjectedPendingEvents(r *store.Reader, itemIDs, runIDs []string) ([]event.Event, error) {
+	events, err := pendingprojection.ReadEvents(r, itemIDs)
+	if err != nil || len(events) != 0 {
+		return events, err
+	}
+	if len(itemIDs) != 0 || len(runIDs) != 0 {
+		objectIDs := append(append([]string(nil), itemIDs...), runIDs...)
+		return r.EventsForObjects(0, objectIDs, PendingHistoryKinds...)
+	}
+	var projected, eventHead int64
+	var watermark string
+	if err := r.QueryRow(`SELECT value FROM meta WHERE key='projection_head_seq'`).Scan(&watermark); err == nil {
+		_, _ = fmt.Sscan(watermark, &projected)
+	}
+	if eventHead, err = r.EventHeadSeq(); err != nil {
+		return nil, err
+	}
+	if projected >= eventHead {
+		return events, nil
+	}
+	// Compatibility for legacy databases or raw test inserts predating the projection.
+	// Normal migrated stores with a current watermark never scan the full event log.
+	return r.EventsOfKind(0, PendingHistoryKinds...)
+}
+
 // ReadPendingHistory returns the folded pending-work maps keyed by item and by run.
 func ReadPendingHistory(r *store.Reader) (map[string]*PendingWork, map[string]*PendingWork, error) {
 	state, err := ReadPendingHistoryState(r)
@@ -153,7 +154,11 @@ func ReadPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult
 		return ReadPendingHistory(r)
 	}
 	state := NewPendingHistoryState()
-	if err := FoldPendingHistoryWithMeta(r, 0, state, nil, &PendingFoldMeta{Classify: classify}); err != nil {
+	events, err := readProjectedPendingEvents(r, nil, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := FoldPendingHistoryWithMeta(r, 0, state, events, &PendingFoldMeta{Classify: classify}); err != nil {
 		return nil, nil, err
 	}
 	return state.Works, state.ByRun, nil
@@ -182,18 +187,15 @@ func PendingCheckoutLanes(r *store.Reader, itemIDs []string) (map[string]bool, e
 	return lanes, nil
 }
 
-// ReadPendingHistoryForItems folds PendingHistoryKinds scoped to itemIDs and runIDs
-// via events_by_object so callers never scan finished items' dispatch history.
+// ReadPendingHistoryForItems folds only active projection rows for itemIDs. runIDs
+// keeps the caller's existing contract but the item projection is the association index.
 func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*PendingWork, map[string]*PendingWork, error) {
 	PendingFolds.Add(1)
 	state := NewPendingHistoryState()
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return state.Works, state.ByRun, nil
 	}
-	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
-	objectIDs = append(objectIDs, itemIDs...)
-	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, PendingHistoryKinds...)
+	events, err := readProjectedPendingEvents(r, itemIDs, runIDs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -367,7 +369,11 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 	}
 	if events == nil {
 		var err error
-		events, err = r.EventsOfKind(seq, PendingHistoryKinds...)
+		if seq == 0 {
+			events, err = readProjectedPendingEvents(r, nil, nil)
+		} else {
+			events, err = r.EventsOfKind(seq, PendingHistoryKinds...)
+		}
 		if err != nil {
 			return err
 		}

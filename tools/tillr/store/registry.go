@@ -46,7 +46,32 @@ var (
 	registeredMachines        []MachineSpec
 	registeredVersionSteps    []ownerVersionStep
 	materializers             = map[string]materializerEntry{}
+	registeredAppendHooks     []AppendHook
 )
+
+// AppendHook updates a projection owned outside the store substrate after an event
+// has been appended. The callback runs before the caller's transaction commits, so a
+// rollback cannot leave an event and its projection at different heads.
+type AppendHook func(tx *Tx, event event.Event, seq int64) error
+
+// RegisterAppendHook installs an in-transaction event projection hook. Owners register
+// at package initialization, keeping projection updates in the source write boundary.
+func RegisterAppendHook(hook AppendHook) error {
+	if hook == nil {
+		return fmt.Errorf("store: an append hook cannot be nil")
+	}
+	registryMu.Lock()
+	registeredAppendHooks = append(registeredAppendHooks, hook)
+	registryMu.Unlock()
+	return nil
+}
+
+func appendHooks() []AppendHook {
+	registryMu.RLock()
+	hooks := append([]AppendHook(nil), registeredAppendHooks...)
+	registryMu.RUnlock()
+	return hooks
+}
 
 // RegisterDDL adds one owner's DDL to the schema the store migrates to. The defect
 // the registry exists to catch is two writers of one table set, so an owner already
