@@ -46,7 +46,7 @@ func (l *Loop) restartUnreadParallelNode(node Decision, rec run.Record, unreadFo
 	request.ReadOnlyGroup = node.RunRequest.ReadOnlyGroup
 	request.NodeID = node.Workflow.Stages[node.NodeIndex].ID
 	request.WorkingDir = node.RunRequest.WorkingDir
-	if ms := resolveStageTimeoutMS(node.Workflow.Stages[node.NodeIndex], request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+	if ms := resolveStageTimeoutMS(node.WithItemTimeout(node.Workflow.Stages[node.NodeIndex]), request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 		request.ApplyTimeoutMS(ms)
 	}
 	request.CorrelationID = node.RunRequest.CorrelationID
@@ -69,7 +69,7 @@ func (l *Loop) parallelInterrupted(node Decision, rec run.Record) (Decision, boo
 	request.ReadOnlyGroup = node.RunRequest.ReadOnlyGroup
 	request.NodeID = node.Workflow.Stages[node.NodeIndex].ID
 	request.WorkingDir = node.RunRequest.WorkingDir
-	if ms := resolveStageTimeoutMS(node.Workflow.Stages[node.NodeIndex], request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+	if ms := resolveStageTimeoutMS(node.WithItemTimeout(node.Workflow.Stages[node.NodeIndex]), request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 		request.ApplyTimeoutMS(ms)
 	}
 	request.CorrelationID = node.RunRequest.CorrelationID

@@ -102,23 +102,15 @@ func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defau
 	return fallback
 }
 
-// withItemTimeout returns w with the item's own timeout on every write stage that is not an
-// evaluation seat. It replaces a stage's timeout_ms because a dispatched graph stores the
-// timeout it resolved. Later stages, restarts and failovers resolve from this graph, and the
-// lane lease expires on the request's timeout, so the override reaches all of them. w is
-// never modified.
-func withItemTimeout(w *workflow.Workflow, timeoutMS int) *workflow.Workflow {
-	if w == nil || timeoutMS <= 0 {
-		return w
+// WithItemTimeout returns stage with the item's own timeout when stage is a write stage that
+// is not on an evaluation seat, and stage unchanged otherwise. Pass its result to
+// ResolveStageTimeoutMS when building a run request. Never store it in d.Workflow: a returned
+// item runs its stored graph again, and must then follow the item's current timeout.
+func (d Decision) WithItemTimeout(stage workflow.WorkflowStage) workflow.WorkflowStage {
+	if d.ItemTimeoutMS > 0 && stage.Kind == "agent" && stage.Access == "write" && !IsEvalSeat(stage.Seat) {
+		stage.TimeoutMS = d.ItemTimeoutMS
 	}
-	bounded := *w
-	bounded.Stages = append([]workflow.WorkflowStage(nil), w.Stages...)
-	for i := range bounded.Stages {
-		if stage := &bounded.Stages[i]; stage.Kind == "agent" && stage.Access == "write" && !IsEvalSeat(stage.Seat) {
-			stage.TimeoutMS = timeoutMS
-		}
-	}
-	return &bounded
+	return stage
 }
 
 // ResolveStageMaxTurns returns the effective turn cap for a workflow stage.
@@ -315,11 +307,14 @@ type Decision struct {
 	// OrphanedRestart marks the one orphan replay allowed for a conflict-answer node.
 	OrphanedRestart bool `json:"orphaned_restart,omitempty"`
 	// OrphanedRepeat routes a consecutive orphan of that replay into fault settlement.
-	OrphanedRepeat        bool                   `json:"orphaned_repeat,omitempty"`
-	NodeInfraFailures     int                    `json:"node_infra_failures,omitempty"`
-	WorkflowRelease       bool                   `json:"workflow_release,omitempty"`
-	FreshNodeStage        bool                   `json:"fresh_node_stage,omitempty"`
-	Workflow              *flowgraph.Workflow    `json:"workflow,omitempty"`
+	OrphanedRepeat    bool                `json:"orphaned_repeat,omitempty"`
+	NodeInfraFailures int                 `json:"node_infra_failures,omitempty"`
+	WorkflowRelease   bool                `json:"workflow_release,omitempty"`
+	FreshNodeStage    bool                `json:"fresh_node_stage,omitempty"`
+	Workflow          *flowgraph.Workflow `json:"workflow,omitempty"`
+	// ItemTimeoutMS is the item's own wall timeout as this attempt was planned, 0 for none.
+	// Workflow keeps its own timeouts; WithItemTimeout applies this one to each request.
+	ItemTimeoutMS         int                    `json:"item_timeout_ms,omitempty"`
 	SelectedWorkflow      string                 `json:"selected_workflow,omitempty"`
 	WorkflowSource        string                 `json:"workflow_source,omitempty"`
 	NodeIndex             int                    `json:"node_index,omitempty"`

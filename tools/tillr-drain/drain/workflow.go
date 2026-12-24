@@ -454,7 +454,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 			}
 		}
 		next.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, runID, judgeBackend)
-		if ms := resolveStageTimeoutMS(stage, next.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+		if ms := resolveStageTimeoutMS(next.WithItemTimeout(stage), next.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 			next.RunRequest.ApplyTimeoutMS(ms)
 		}
 	}

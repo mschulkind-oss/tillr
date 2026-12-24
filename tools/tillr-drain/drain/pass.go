@@ -642,7 +642,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			} else {
 				request = policy.Request(d.ItemID, d.LaneID, d.RunRequest.RunID, backend)
 				if request != nil {
-					ms := resolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], request.TimeoutMS, d.RunRequest.TimeoutMS)
+					ms := resolveStageTimeoutMS(d.WithItemTimeout(d.Workflow.Stages[d.NodeIndex]), request.TimeoutMS, d.RunRequest.TimeoutMS)
 					if ms > 0 {
 						request.ApplyTimeoutMS(ms)
 					}
@@ -3813,7 +3813,7 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 							Backend:    "command",
 							Command:    append([]string(nil), pre.Command...),
 							WorkingDir: req.WorkingDir,
-							TimeoutMS:  d.Workflow.Stages[d.NodeIndex].TimeoutMS,
+							TimeoutMS:  d.WithItemTimeout(d.Workflow.Stages[d.NodeIndex]).TimeoutMS,
 							EnvRefs:    []string{},
 						}
 						preRec, preLog, preErr := l.cfg.Steps.Run(runCtx, preReq)

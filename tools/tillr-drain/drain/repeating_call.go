@@ -132,7 +132,7 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 	request := policy.Request(d.ItemID, d.LaneID, markRunID(d.RunRequest.RunID, "fresh"), rc.NextBackend)
 	request.NodeID = d.Workflow.Stages[d.NodeIndex].ID
 	request.WorkingDir = d.RunRequest.WorkingDir
-	if ms := resolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+	if ms := resolveStageTimeoutMS(d.WithItemTimeout(d.Workflow.Stages[d.NodeIndex]), request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 		request.ApplyTimeoutMS(ms)
 	}
 	stampDecisionRequest(d, request)

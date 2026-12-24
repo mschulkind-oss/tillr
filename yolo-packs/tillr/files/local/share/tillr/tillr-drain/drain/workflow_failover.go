@@ -156,7 +156,7 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 		d.NodeInfraFailures = 0 // The quota retry is pinned to the refusing backend.
 	}
 	d.Action, d.Reason = ActionDispatch, "workflow-node-"+reason
-	if ms := resolveStageTimeoutMS(d.Workflow.Stages[d.NodeIndex], request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+	if ms := resolveStageTimeoutMS(d.WithItemTimeout(d.Workflow.Stages[d.NodeIndex]), request.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 		request.ApplyTimeoutMS(ms)
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)

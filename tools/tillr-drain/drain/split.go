@@ -1239,6 +1239,7 @@ func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pen
 	}
 	if work != nil && work.Decision.Workflow != nil {
 		d.RewriteWorkflow = work.Decision.Workflow
+		d.ItemTimeoutMS = work.Decision.ItemTimeoutMS
 		d.RewriteNodeIndex = work.Decision.NodeIndex
 		d.RewriteNodeBase = work.Decision.NodeBaseSHA
 		d.RewriteAttempt = work.Decision.Attempt
@@ -1605,6 +1606,7 @@ func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, re
 			From:           "running",
 			To:             "running",
 			Workflow:       decision.RewriteWorkflow,
+			ItemTimeoutMS:  decision.ItemTimeoutMS,
 			NodeIndex:      decision.RewriteNodeIndex,
 			NodeBaseSHA:    decision.RewriteNodeBase,
 			PreviousReport: decision.RewritePreviousReport,
@@ -1620,7 +1622,7 @@ func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, re
 	} else if l.cfg.Policy != nil {
 		backend := l.cfg.Policy.FirstBackend(request.ItemID, stage.Seat)
 		restored.Decision.RunRequest = l.cfg.Policy.Request(request.ItemID, lane, runID, backend)
-		if ms := resolveStageTimeoutMS(stage, restored.Decision.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+		if ms := resolveStageTimeoutMS(restored.Decision.WithItemTimeout(stage), restored.Decision.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 			restored.Decision.RunRequest.ApplyTimeoutMS(ms)
 		}
 	} else {
@@ -1661,6 +1663,7 @@ func leftUndoneDecision(p *planner, row itemRow, work *pendingWork, entries []it
 	}
 	if work.Decision.Workflow != nil {
 		d.LeftUndoneWorkflow = work.Decision.Workflow
+		d.ItemTimeoutMS = work.Decision.ItemTimeoutMS
 		d.LeftUndoneNodeIndex = work.Decision.NodeIndex
 		d.LeftUndoneNodeBase = work.Decision.NodeBaseSHA
 	}
@@ -1803,12 +1806,13 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 		}
 		restored := pendingWork{
 			Decision: Decision{
-				ItemID:      request.ItemID,
-				LaneID:      lane,
-				Attempt:     decision.Attempt,
-				Workflow:    decision.LeftUndoneWorkflow,
-				NodeIndex:   decision.LeftUndoneNodeIndex,
-				NodeBaseSHA: decision.LeftUndoneNodeBase,
+				ItemID:        request.ItemID,
+				LaneID:        lane,
+				Attempt:       decision.Attempt,
+				Workflow:      decision.LeftUndoneWorkflow,
+				ItemTimeoutMS: decision.ItemTimeoutMS,
+				NodeIndex:     decision.LeftUndoneNodeIndex,
+				NodeBaseSHA:   decision.LeftUndoneNodeBase,
 			},
 			Ready:     decision.LeftUndoneWorkflow != nil,
 			Candidate: decision.LeftUndoneCandidate,
@@ -1867,7 +1871,7 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 			} else if l.cfg.Policy != nil {
 				backend := l.cfg.Policy.FirstBackend(request.ItemID, stage.Seat)
 				restored.Decision.RunRequest = l.cfg.Policy.Request(request.ItemID, lane, runID, backend)
-				if ms := resolveStageTimeoutMS(stage, restored.Decision.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+				if ms := resolveStageTimeoutMS(restored.Decision.WithItemTimeout(stage), restored.Decision.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 					restored.Decision.RunRequest.ApplyTimeoutMS(ms)
 				}
 			} else {

@@ -615,10 +615,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}
-	// A dispatched graph stores the timeout it resolved, so clearing the item's timeout also
-	// drops the stored selection; the next attempt then loads the workflow's own value.
-	timeoutCleared := before.TimeoutMS != 0 && after.TimeoutMS == 0
-	if after.Workflow != before.Workflow || timeoutCleared {
+	if after.Workflow != before.Workflow {
 		if err := ClearWorkflowSelection(tx, itemID); err != nil {
 			return EditItemResult{}, err
 		}

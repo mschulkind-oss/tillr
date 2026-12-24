@@ -2526,7 +2526,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
 					if !conflictWorkflow {
-						w = withItemTimeout(w, item.TimeoutMS)
+						decision.ItemTimeoutMS = item.TimeoutMS
 					}
 					decision.Workflow = w
 					decision.NodeIndex = resumeNode
@@ -2626,13 +2626,16 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							}
 						}
 						if ms := ResolveStageTimeoutMS(stage, policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
-							decision.RunRequest.ApplyTimeoutMS(ms)
 							if w.Stages[resumeNode].TimeoutMS != ms {
 								resolved := *w
 								resolved.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
 								resolved.Stages[resumeNode].TimeoutMS = ms
 								decision.Workflow = &resolved
 							}
+						}
+						// The graph above keeps the workflow's timeout; only the request takes the item's.
+						if ms := ResolveStageTimeoutMS(decision.WithItemTimeout(stage), policyTimeoutMS, tick.DefaultNodeTimeoutMS); ms > 0 {
+							decision.RunRequest.ApplyTimeoutMS(ms)
 						}
 					}
 				} else if decision.RunRequest != nil && decision.BlockConflict == nil && gateBuildReturn(decision.Returned) && !decision.RunRequest.SessionTurn {

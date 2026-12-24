@@ -245,7 +245,7 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		}
 		node.RunRequest.WorkingDir = d.RunRequest.WorkingDir
 		node.RunRequest.NodeID = stage.ID
-		if ms := resolveStageTimeoutMS(stage, node.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
+		if ms := resolveStageTimeoutMS(node.WithItemTimeout(stage), node.RunRequest.TimeoutMS, l.cfg.DefaultNodeTimeoutMS); ms > 0 {
 			node.RunRequest.ApplyTimeoutMS(ms)
 		}
 		node.RunRequest.ReadOnlyGroup = group

@@ -566,3 +566,51 @@ func TestExportImportRoundTripsCriterionSupersessions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A read-only open does not migrate, so export must read a store that predates items.timeout_ms.
+func TestExportReadsStoreWithoutTimeoutColumn(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := openTestStoreAt(t, path)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := SeedItems(tx, SeedItem{ItemID: "item-legacy", Title: "Legacy item", State: "in-queue"}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`ALTER TABLE items DROP COLUMN timeout_ms`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		env, err := Export(ctx, r, ExportOptions{})
+		if err != nil {
+			return err
+		}
+		var payload QueueExportPayload
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			return err
+		}
+		if len(payload.Items) != 1 || payload.Items[0].ItemID != "item-legacy" || payload.Items[0].TimeoutMS != 0 {
+			t.Errorf("exported items = %+v, want item-legacy with no timeout", payload.Items)
+		}
+		it, err := readExportItem(ctx, r, "item-legacy")
+		if err != nil {
+			return err
+		}
+		if it.ItemID != "item-legacy" || it.TimeoutMS != 0 {
+			t.Errorf("readExportItem = %+v, want item-legacy with no timeout", it)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

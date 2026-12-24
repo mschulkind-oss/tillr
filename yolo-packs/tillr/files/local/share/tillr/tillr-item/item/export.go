@@ -510,13 +510,17 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		WorkflowSelections:          []ExportWorkflowSelection{},
 	}
 
+	timeoutCol, err := timeoutColumn(r)
+	if err != nil {
+		return record.Envelope{}, err
+	}
 	included := make(map[string]bool)
 	rows, err := r.Query(`
 		SELECT item_id, title, COALESCE(body_ref, ''), task, state, COALESCE(design_doc, ''),
 		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, timeout_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, ` + timeoutCol + `
 		  FROM items
 		 ORDER BY CASE WHEN rank = '' THEN 1 ELSE 0 END, rank ASC, item_id ASC`)
 	if err != nil {
@@ -1750,12 +1754,16 @@ func exportItemToPayload(it ExportItem, state string) (itemPayload, error) {
 func readExportItem(ctx context.Context, r *store.Reader, itemID string) (ExportItem, error) {
 	var it ExportItem
 	var dueAt, recur sql.NullInt64
-	err := r.QueryRow(`
+	timeoutCol, err := timeoutColumn(r)
+	if err != nil {
+		return ExportItem{}, err
+	}
+	err = r.QueryRow(`
 		SELECT item_id, title, COALESCE(body_ref, ''), task, state, COALESCE(design_doc, ''),
 		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, timeout_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, `+timeoutCol+`
 		  FROM items WHERE item_id = ?`, itemID).Scan(
 		&it.ItemID, &it.Title, &it.BodyRef, &it.Task, &it.State, &it.DesignDoc,
 		&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.SharedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
