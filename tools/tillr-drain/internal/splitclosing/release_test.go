@@ -259,7 +259,14 @@ func TestOperatorRetryOfHeldCheckClearsHoldAndKeepsSplitWait(t *testing.T) {
 		}}, true
 	}
 	env.StartRun = func(_ context.Context, req run.Request) error { started = append(started, req.Seat); return nil }
-	env.RevParse = func(context.Context, string, string) (string, error) { return "tree", nil }
+	env.TrunkRef = "refs/heads/main"
+	env.RevParse = func(_ context.Context, _, ref string) (string, error) {
+		if ref == env.TrunkRef {
+			return "new-trunk", nil
+		}
+		return "tree", nil
+	}
+	env.ContainsCommit = func(context.Context, string, string, string) (bool, error) { return true, nil }
 	env.BraceLiteralCount = func(string) int { return 0 }
 	env.RequestWordsSuffix = func([]byte) string { return "" }
 	env.Root = t.TempDir()
@@ -287,7 +294,14 @@ func advanceStartsCheck(t *testing.T, env *Env) *[]string {
 		}}, true
 	}
 	env.StartRun = func(_ context.Context, req run.Request) error { started = append(started, req.Seat); return nil }
-	env.RevParse = func(context.Context, string, string) (string, error) { return "tree", nil }
+	env.TrunkRef = "refs/heads/main"
+	env.RevParse = func(_ context.Context, _, ref string) (string, error) {
+		if ref == env.TrunkRef {
+			return "new-trunk", nil
+		}
+		return "tree", nil
+	}
+	env.ContainsCommit = func(context.Context, string, string, string) (bool, error) { return true, nil }
 	env.BraceLiteralCount = func(string) int { return 0 }
 	env.RequestWordsSuffix = func([]byte) string { return "" }
 	env.Root = t.TempDir()
