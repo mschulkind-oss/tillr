@@ -39,6 +39,17 @@ const (
 	expectedBodyWithoutFooter = "paths changed: src/example.go\nverification: go test ./... -> ok\n"
 )
 
+// stubRunScript stands in for tillr-run, which the adapters reach through TILLR_RUN_BIN or
+// PATH. Only `wall N -- cmd...` matters here: it runs cmd as a child of this shell, so the
+// child's parent command line carries the wall arguments the case asserts. Other runner
+// subcommands are not exercised by these cases and succeed without doing anything.
+const stubRunScript = `#!/bin/sh
+case ${1-} in
+  wall) shift 2; [ "${1-}" = -- ] && shift; "$@"; exit $? ;;
+  *) exit 0 ;;
+esac
+`
+
 var expectedHeaderKeys = []string{
 	"backend", "model", "route", "effort", "session", "exit code",
 	"started", "finished", "stream lines", "events", "unparseable lines",
@@ -389,6 +400,7 @@ func newBackendWorkspace(t *testing.T) *backendWorkspace {
 	for _, spec := range dialects {
 		_ = os.WriteFile(filepath.Join(bin, spec.harness), []byte(stubHarnessScript), 0o755)
 	}
+	_ = os.WriteFile(filepath.Join(bin, "tillr-run"), []byte(stubRunScript), 0o755)
 	logPath := filepath.Join(root, "calls.log")
 	_ = os.WriteFile(logPath, nil, 0o644)
 	repo := repoRoot(t)
@@ -453,6 +465,38 @@ func (w *backendWorkspace) newLane(brief string) string {
 	return lane
 }
 
+// hermeticEnv is the parent environment without the tillr and yolo variables the adapters
+// read: the brief path, runner binary, durable and temp directories, and side-duty dir.
+// Inherited values point an adapter at the live jail's files, so a case would test that
+// state rather than the fixture. The temp directory is set by TILLR_RUN_TMPDIR, which the
+// pi adapter uses as-is and does not delete on exit, so the case never removes a shared
+// directory; both temp locations sit under root, which t.TempDir removes after the test.
+// The pi adapter also needs an agent directory, which the case supplies under root rather
+// than inheriting the live one.
+func hermeticEnv(root string) []string {
+	keep := map[string]bool{"TILLR_PI_FEATURES": true}
+	var env []string
+	for _, e := range os.Environ() {
+		name, _, _ := strings.Cut(e, "=")
+		if keep[name] {
+			env = append(env, e)
+			continue
+		}
+		if strings.HasPrefix(name, "TILLR_") || strings.HasPrefix(name, "YOLO_") || name == "TMPDIR" || name == "PATH" {
+			continue
+		}
+		env = append(env, e)
+	}
+	_ = os.MkdirAll(filepath.Join(root, "tmp"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pi-agent"), 0o755)
+	return append(env,
+		"TMPDIR="+filepath.Join(root, "tmp"),
+		"TILLR_RUN_TMPDIR="+filepath.Join(root, "tmp"),
+		"YOLO_DURABLE_DIR="+filepath.Join(root, "durable"),
+		"PI_CODING_AGENT_DIR="+filepath.Join(root, "pi-agent"),
+	)
+}
+
 func (w *backendWorkspace) invoke(backend, lane, stream, pathOverride string, exitCode int, args ...string) (int, string, string) {
 	w.t.Helper()
 	if stream == "" {
@@ -460,24 +504,16 @@ func (w *backendWorkspace) invoke(backend, lane, stream, pathOverride string, ex
 	}
 	cmd := exec.Command(filepath.Join(w.backendsDir, backend, "run-"+backend), args...)
 	cmd.Dir = filepath.Join(lane, "worktree")
-	var env []string
-	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "TILLR_RESUME_PROMPT_FILE=") || strings.HasPrefix(e, "TILLR_SESSION_MODE=") || strings.HasPrefix(e, "TILLR_RUN_EXEC_ID=") || strings.HasPrefix(e, "PATH=") {
-			continue
-		}
-		env = append(env, e)
-	}
 	p := w.bin + string(os.PathListSeparator) + os.Getenv("PATH")
 	if pathOverride != "" {
 		p = pathOverride
 	}
-	env = append(env,
+	cmd.Env = append(hermeticEnv(w.root),
 		"PATH="+p,
 		"STUB_LOG="+w.log,
 		"STUB_STREAM="+stream,
 		"STUB_EXIT="+strconv.Itoa(exitCode),
 	)
-	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -539,7 +575,7 @@ func TestPreflightAndAdapterArgv(t *testing.T) {
 			brief string
 		}
 		cases := map[string]preflightCase{
-			"no model":        {req, ""},
+			"no model": {req, ""},
 			"another backend": {append([]string{"--backend", "some-other-adapter", "--model", "fixture-model-x"}, func() []string {
 				if backend != "agy" {
 					return []string{"--effort", "medium"}
