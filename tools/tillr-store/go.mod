@@ -17,6 +17,7 @@ require (
 	github.com/klauspost/compress v1.18.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mschulkind-oss/tillr-gate v0.0.0 // indirect
+	github.com/mschulkind-oss/tillr/tools/statemap v0.0.0
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -37,3 +38,5 @@ replace github.com/mschulkind-oss/tillr-item => ../tillr-item
 replace github.com/mschulkind-oss/tillr-land => ../tillr-land
 
 replace github.com/mschulkind-oss/tillr-run => ../tillr-run
+
+replace github.com/mschulkind-oss/tillr/tools/statemap => ../statemap

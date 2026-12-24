@@ -1,5 +1,3 @@
-// Package pendingprojection owns the bounded state.db projection used by the
-// planner's cold reads.
 package pendingprojection
 
 import (
@@ -82,6 +80,15 @@ func Rebuild(ctx context.Context, tx store.MigrationExec) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM active_item_work`); err != nil {
 		return err
 	}
+	// A store whose item or run tables are not linked into this program has no active
+	// items to project: the empty projection is the correct rebuild.
+	var present int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('items','runs')`).Scan(&present); err != nil {
+		return err
+	}
+	if present < 2 {
+		return recordHead(ctx, tx)
+	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO active_item_work(item_id, head_seq, updated_at)
 SELECT item_id, 0, unixepoch('subsec') * 1000
@@ -116,12 +123,15 @@ UPDATE active_item_work
 SET head_seq = COALESCE((SELECT MAX(seq) FROM active_item_pending_events p WHERE p.item_id=active_item_work.item_id),0)`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	return recordHead(ctx, tx)
+}
+
+// recordHead stamps the source head the projection was rebuilt from.
+func recordHead(ctx context.Context, tx store.MigrationExec) error {
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO meta(key,value) VALUES('projection_head_seq',(SELECT COALESCE(MAX(seq),0) FROM events))
-ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
-		return err
-	}
-	return nil
+ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
+	return err
 }
 
 func projectAppend(tx *store.Tx, e event.Event, seq int64) error {
