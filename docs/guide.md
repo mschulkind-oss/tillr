@@ -499,6 +499,43 @@ loop: dispatched 1, landed 1, rejected 0, infra failures 0
 - **`loop: stopped after 2 tick(s): queue-drained`** - nothing else is dispatchable and
   `--exit-when-drained` ended the loop with exit `0`.
 
+### When a large queue still runs at 0-1 lanes
+
+First separate **capacity** from **admission**. A saved `--lanes 10` target is a ceiling; the AIMD
+controller may lower its effective ordinary-lane target. Set a machine-local floor when the host
+has enough memory and I/O headroom:
+
+```console
+$ tillr-drain scale --store .tillr/state.db --lanes 10 --min-lanes 4
+```
+
+`--min-lanes` is persistent and clamps AIMD's ordinary-lane target, but an explicit ordinary
+target of zero still wins. It does not override a queue hold, an unavailable backend, an
+unproved trunk, a dependency, or a release-cutoff boundary. The default floor is one; use zero
+only when intentionally allowing AIMD to stop all ordinary work. Express work is separate.
+
+If the floor is already at the desired count, inspect admission rather than increasing the
+ceiling again. `tillr view waiting --store .tillr/state.db --text` summarizes held items, while
+`tillr drain why` explains the current plan. Also check for `intake-source-paused`, scope-cutoff,
+trunk-proof, backend, capacity, and item-fault reasons. A queue count is not itself a count of
+currently admissible items.
+
+Recent throughput work changes what the loop does below the ceiling:
+
+- routine anchored `build` items can use the one-step `single-worker@v1` path without removing the
+  mandatory gate;
+- soft anti-collision scheduling prefers a file-disjoint ready peer within the same priority
+  class, then falls back to queue-first overlapping work rather than holding it; and
+- planner, active-state, lane-directory, Git-history, and Observatory reads are bounded to
+  active/delta-sized data rather than replaying the whole historical store.
+
+These mechanisms reduce workflow latency, rebase contention, and slow planner passes; they do not
+turn held work into dispatchable work. For a Go repository, also keep the pre-merge gate affected-
+package scoped and within the configured CPU budget, put broad slow suites in the post-merge
+heavy tier, and share `GOCACHE` across lanes. Under a healthy `mem_psi` and `io_psi` signal,
+moderate CPU saturation is usually better than collapsing the lane target; protect against
+memory thrashing and I/O congestion rather than optimizing individual-worker wall time alone.
+
 *(Known gap: this end-to-end landing output was verified with a local stub `pi` in a temporary
 directory rather than a live model provider, because this verification environment does not
 invoke external model credentials.)*
