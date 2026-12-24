@@ -468,6 +468,7 @@ type ItemRow struct {
 	TrunkRepair bool
 	Title       string
 	State       string
+	CloseReason string
 	Rank        string
 	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
 	Allowed       []string

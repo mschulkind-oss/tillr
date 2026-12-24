@@ -1110,18 +1110,18 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		report.UnsharedOpenOldest = oldest
 		// Only Git-landing promises to remove a deliverable terminal item's block. Another use may
 		// declare these spellings as unfinished states with ordinary document updates.
-		staleLanding := func(state string) bool {
-			return d.Name == definition.GitLeanName && (state == "landed" || state == "resolved-elsewhere") && d.IsFinished(state)
+		staleLanding := func(st storedState) bool {
+			return d.Name == definition.GitLeanName && d.IsFinished(st.state) && (st.state == "landed" || st.state == "resolved-elsewhere" || IsResolvedElsewhereClose(st.state, st.closeReason))
 		}
 		for _, b := range blocks {
-			if st, ok := held[b.payload.ItemID]; ok && staleLanding(st.state) {
+			if st, ok := held[b.payload.ItemID]; ok && staleLanding(st) {
 				report.StaleDocBlockIDs = append(report.StaleDocBlockIDs, b.payload.ItemID)
 			}
 		}
 		report.StaleDocBlocks = len(report.StaleDocBlockIDs)
 	}
-	staleLanding := func(state string) bool {
-		return d.Name == definition.GitLeanName && (state == "landed" || state == "resolved-elsewhere") && d.IsFinished(state)
+	staleLanding := func(st storedState) bool {
+		return d.Name == definition.GitLeanName && d.IsFinished(st.state) && (st.state == "landed" || st.state == "resolved-elsewhere" || IsResolvedElsewhereClose(st.state, st.closeReason))
 	}
 
 	// Classify every block of a file with no finding.
@@ -1134,7 +1134,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		}
 		// A landed block is stale document residue, not a definition to apply.
 		// Skipping just this block lets its file's other items sync normally.
-		if st, ok := held[b.payload.ItemID]; ok && staleLanding(st.state) {
+		if st, ok := held[b.payload.ItemID]; ok && staleLanding(st) {
 			continue
 		}
 		desired := b.payload
@@ -1186,6 +1186,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, desired.ItemID, desired.BlockedBy, stored.BlockedBy); err != nil {
 			return syncPlan{}, err
 		}
+		desired.BlockedBy = omitResolvedElsewhereBlockers(held, desired.BlockedBy)
 		// Only a whole sync can observe that a roadmap no longer parks this document.
 		unpark := !in.Partial && stored.State == "not-started" && !b.parked
 		park := stored.State == "in-queue" && b.parked && d.HasState("not-started")
@@ -1414,6 +1415,7 @@ func orderFileWrites(perFile map[string]*fileWrites, order []string) ([]fileWrit
 type storedState struct {
 	kind         string
 	state        string
+	closeReason  string
 	designDoc    string
 	bodyRef      string
 	roadmapFile  string
@@ -1475,7 +1477,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if hasRequests {
 		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
 	}
-	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), `+roadmapFileColumn+`, CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+intakeSourceColumn+`, `+argsColumn+` FROM items`, AddKind)
+	rows, err := r.Query(`SELECT item_id, `+kindColumn+`, state, COALESCE(close_reason, ''), COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), `+roadmapFileColumn+`, CASE WHEN `+designCond+` THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+intakeSourceColumn+`, `+argsColumn+` FROM items`, AddKind)
 	if err != nil {
 		return nil, Internalf("reading the stored items: %v", err)
 	}
@@ -1484,7 +1486,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	for rows.Next() {
 		var id string
 		var st storedState
-		if err := rows.Scan(&id, &st.kind, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.roadmapFile, &st.filedBy, &st.intakeSource, &st.storeDeclared); err != nil {
+		if err := rows.Scan(&id, &st.kind, &st.state, &st.closeReason, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.roadmapFile, &st.filedBy, &st.intakeSource, &st.storeDeclared); err != nil {
 			return nil, Internalf("reading a stored item: %v", err)
 		}
 		held[id] = st
@@ -1690,6 +1692,19 @@ func readDepAddedTargets(r *store.Reader, itemID string) (map[string]bool, error
 		return nil, Internalf("reading item.dep events for %q: %v", itemID, err)
 	}
 	return added, nil
+}
+
+// omitResolvedElsewhereBlockers keeps a plan block from resurrecting an edge that the
+// store already closed with the resolved-elsewhere disposition.
+func omitResolvedElsewhereBlockers(held map[string]storedState, blockers []string) []string {
+	kept := make([]string, 0, len(blockers))
+	for _, blocker := range blockers {
+		if st, ok := held[blocker]; ok && IsResolvedElsewhereClose(st.state, st.closeReason) {
+			continue
+		}
+		kept = append(kept, blocker)
+	}
+	return kept
 }
 
 // preserveRuntimeBlockedBy merges runtime-added blocked_by edges from storedBlockedBy

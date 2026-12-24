@@ -506,6 +506,27 @@ func TestSyncParksDocumentsTheRoadmapIceboxes(t *testing.T) {
 
 // The two residue counters: open store items no block declares, and blocks whose item the
 // store holds in a landing terminal state.
+func TestSyncDoesNotRestoreResolvedElsewhereCloseBlocker(t *testing.T) {
+	s := syncStore(t)
+	defer s.Close()
+	blockerDoc := doc("docs/blocker.md", "### Blocker\n<!-- tillr: item id=\"item-blocker\" paths=\"blocker/\" -->\n- **c1:** deliver blocker\n")
+	dependentDoc := doc("docs/dependent.md", "### Dependent\n<!-- tillr: item id=\"item-dependent\" paths=\"dependent/\" blocked_by=\"item-blocker\" -->\n- **c1:** deliver dependent\n")
+	runSync(t, s, "", blockerDoc, dependentDoc)
+	if got := count(t, s, `SELECT count(*) FROM item_edges WHERE item_id='item-dependent' AND blocked_by='item-blocker'`); got != 1 {
+		t.Fatalf("initial blocker edge count = %d, want 1", got)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.Close(context.Background(), tx, "item-blocker", "resolved-elsewhere", "owner", syncAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runSync(t, s, "", blockerDoc, dependentDoc)
+	if got := count(t, s, `SELECT count(*) FROM item_edges WHERE item_id='item-dependent' AND blocked_by='item-blocker'`); got != 0 {
+		t.Fatalf("sync restored %d edge(s) to a resolved-elsewhere close", got)
+	}
+}
+
 func TestSyncCountsUnsharedOpenAndStaleDocBlocks(t *testing.T) {
 	s := syncStore(t)
 	runSync(t, s, "",

@@ -13,6 +13,7 @@ func TestResolvedElsewhereDependencyWaitReleaseRequiresProof(t *testing.T) {
 		name          string
 		beforeWait    string
 		resolvesVia   string
+		closeReason   string
 		wantState     string
 		wantWaitingOn bool
 	}{
@@ -35,6 +36,12 @@ func TestResolvedElsewhereDependencyWaitReleaseRequiresProof(t *testing.T) {
 			wantWaitingOn: true,
 		},
 		{
+			name:        "resolved-elsewhere close prevents a later stale wait",
+			beforeWait:  "closed",
+			closeReason: "resolved-elsewhere",
+			wantState:   "in-queue",
+		},
+		{
 			name:          "unproved resolution holds waiter",
 			beforeWait:    "resolved-elsewhere",
 			resolvesVia:   "unknown:proof",
@@ -54,7 +61,7 @@ func TestResolvedElsewhereDependencyWaitReleaseRequiresProof(t *testing.T) {
 					return err
 				}
 				if tc.beforeWait != "" {
-					if _, err := tx.Exec(`UPDATE items SET state=?, resolves_via=? WHERE item_id=?`, tc.beforeWait, tc.resolvesVia, blockerID); err != nil {
+					if _, err := tx.Exec(`UPDATE items SET state=?, resolves_via=?, close_reason=? WHERE item_id=?`, tc.beforeWait, tc.resolvesVia, tc.closeReason, blockerID); err != nil {
 						return err
 					}
 				}

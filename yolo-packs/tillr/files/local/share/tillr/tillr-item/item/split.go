@@ -97,6 +97,16 @@ func IsDefectiveClose(state, closeReason string) bool {
 	return state == "closed" && strings.HasPrefix(closeReason, "defective:")
 }
 
+// IsResolvedElsewhereClose reports whether a close command explicitly recorded
+// the legacy spelling of a resolved-elsewhere disposition.
+func IsResolvedElsewhereClose(state, closeReason string) bool {
+	if state != "closed" {
+		return false
+	}
+	reason := strings.TrimSpace(closeReason)
+	return reason == "resolved-elsewhere" || reason == "resolved elsewhere"
+}
+
 type DefectiveVerdict struct {
 	CriterionID string          `json:"criterion_id"`
 	Reason      string          `json:"reason"`

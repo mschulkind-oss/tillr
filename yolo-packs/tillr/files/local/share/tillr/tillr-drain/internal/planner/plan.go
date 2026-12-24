@@ -434,10 +434,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 
 	states := make(map[string]string, len(items))
 	itemFindings := make(map[string]bool, len(items))
-	for _, item := range items {
-		states[item.ItemID] = item.State
-		if item.HasFinding {
-			itemFindings[item.ItemID] = true
+	for _, itemRow := range items {
+		states[itemRow.ItemID] = itemRow.State
+		if itemRow.HasFinding || item.IsResolvedElsewhereClose(itemRow.State, itemRow.CloseReason) {
+			itemFindings[itemRow.ItemID] = true
 		}
 	}
 	var edgeTargets []string
@@ -7042,6 +7042,7 @@ const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHE
 func itemSelect(r *store.Reader) (string, error) {
 	dueCols := "NULL, NULL"
 	findingCol := "0"
+	closeReasonCol := "''"
 	kindCol := "''"
 	intakeSourceCol := "''"
 	categoryCol := "''"
@@ -7062,6 +7063,11 @@ func itemSelect(r *store.Reader) (string, error) {
 		}
 		if hasFinding {
 			findingCol = "COALESCE(finding, '') != ''"
+		}
+		if hasCloseReason, err := hasItemsColumn(r, "close_reason"); err != nil {
+			return "", err
+		} else if hasCloseReason {
+			closeReasonCol = "COALESCE(close_reason, '')"
 		}
 		hasKind, err := hasItemsKindColumn(r)
 		if err != nil {
@@ -7098,7 +7104,7 @@ func itemSelect(r *store.Reader) (string, error) {
 			roadmapFileCol = "COALESCE(roadmap_file, '')"
 		}
 	}
-	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, ` + closeReasonCol + `, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + `, ` + roadmapFileCol + ` FROM items `, nil
 }
 
@@ -7106,7 +7112,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 	var row ItemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.CloseReason, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ItemRow{}, err
 		}
@@ -7549,12 +7555,23 @@ func readMissingItemStatesAndFindings(r *store.Reader, states map[string]string,
 	}
 	findingCol := "0"
 	if findings != nil {
-		var hasFinding bool
+		var hasFinding, hasCloseReason bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'finding')`).Scan(&hasFinding); err != nil {
+			return storelog.ReadFailure(err)
+		}
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'close_reason')`).Scan(&hasCloseReason); err != nil {
 			return storelog.ReadFailure(err)
 		}
 		if hasFinding {
 			findingCol = "COALESCE(finding, '') != ''"
+		}
+		if hasCloseReason {
+			resolvedClose := "(state = 'closed' AND TRIM(COALESCE(close_reason, '')) IN ('resolved-elsewhere', 'resolved elsewhere'))"
+			if hasFinding {
+				findingCol = "(" + findingCol + " OR " + resolvedClose + ")"
+			} else {
+				findingCol = resolvedClose
+			}
 		}
 	}
 	const chunk = 400

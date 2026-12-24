@@ -93,7 +93,7 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err := checkMove(d, lc, id, p.State, lc.Closed, MoveReceipt{Reason: reason, By: by}); err != nil {
 		return record.Envelope{}, err
 	}
-	if p.Finding == nil && !IsDefectiveClose(lc.Closed, reason) {
+	if p.Finding == nil && !IsDefectiveClose(lc.Closed, reason) && !IsResolvedElsewhereClose(lc.Closed, reason) {
 		if err := refuseOpenDependents(tx.Reader(), d, id); err != nil {
 			return record.Envelope{}, err
 		}

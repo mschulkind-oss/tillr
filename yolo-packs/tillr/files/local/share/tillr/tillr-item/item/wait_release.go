@@ -48,15 +48,15 @@ func fulfilsWaitChain(r *store.Reader, itemID string, seen map[string]bool) (boo
 		return false, nil
 	}
 	seen[itemID] = true
-	var state, resolvesVia string
-	err := r.QueryRow(`SELECT state, COALESCE(resolves_via, '') FROM items WHERE item_id=?`, itemID).Scan(&state, &resolvesVia)
+	var state, resolvesVia, closeReason string
+	err := r.QueryRow(`SELECT state, COALESCE(resolves_via, ''), COALESCE(close_reason, '') FROM items WHERE item_id=?`, itemID).Scan(&state, &resolvesVia, &closeReason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if state == "landed" {
+	if state == "landed" || IsResolvedElsewhereClose(state, closeReason) {
 		return true, nil
 	}
 	if state != "resolved-elsewhere" {

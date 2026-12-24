@@ -219,6 +219,37 @@ func TestCloseRefusesWithOpenDependents(t *testing.T) {
 	}
 }
 
+func TestCloseResolvedElsewhereReleasesOpenDependent(t *testing.T) {
+	db := filepath.Join(scratch(t, "close-resolved-elsewhere"), "state.db")
+	for _, id := range []string{"blocker", "dependent"} {
+		it := base(id, "item "+id)
+		it.State = "in-queue"
+		if id == "dependent" {
+			it.BlockedBy = []string{"blocker"}
+		}
+		if code, out := apply(t, db, envelope(t, "item.record", "rec-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d %s", id, code, out)
+		}
+	}
+	if code, out := run(t, "state", "--store", db, "--item", "dependent", "--state", "blocked", "--waiter", "item:blocker", "--reason", "needs the upstream delivery", "--now", "2026-11-16T11:00:00Z"); code != 0 {
+		t.Fatalf("block dependent: %d %s", code, out)
+	}
+	if code, out := run(t, "close", "--store", db, "--item", "blocker", "--reason", "resolved-elsewhere", "--by", "owner", "--now", "2026-11-16T12:00:00Z"); code != 0 {
+		t.Fatalf("close resolved blocker: %d %s", code, out)
+	}
+	if got := stateRow(t, db, "blocker"); got != "closed" {
+		t.Fatalf("blocker state = %q, want closed", got)
+	}
+	if got := stateRow(t, db, "dependent"); got != "in-queue" {
+		t.Fatalf("dependent state = %q, want in-queue", got)
+	}
+	if code, out := run(t, "show", "--store", db, "--item", "dependent"); code != 0 {
+		t.Fatalf("show dependent: %d %s", code, out)
+	} else if p := lifecyclePayload(t, out); p["waiting_on"] != nil || p["underlying_state"] != nil {
+		t.Fatalf("dependent retained blocked metadata: %+v", p)
+	}
+}
+
 func TestCloseDefectUnblocksDownstreamWaiter(t *testing.T) {
 	db := filepath.Join(scratch(t, "close-defect-unblocks"), "state.db")
 	defectID := "defect-tool-123"
