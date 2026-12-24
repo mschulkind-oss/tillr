@@ -11,4 +11,5 @@ cat > "$dir/prompt-$turn"
 if [ "${FAKE_RECORD_ON:-0}" = "$turn" ]; then
     "$FAKE_ENDING_GUARD" record verdict --result done --summary "turn $turn judged" >/dev/null
 fi
-printf '{"status":"SUCCESS","response":"turn %s\\nRESULT: done\\n"}\n' "$turn"
+printf '{"event":"init","conversation_id":"00000000-0000-4000-8000-000000000001"}\n'
+printf '{"event":"result","result":{"status":"SUCCESS","conversation_id":"00000000-0000-4000-8000-000000000001","response":"turn %s\\nRESULT: done\\n"}}\n' "$turn"

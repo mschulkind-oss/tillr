@@ -439,10 +439,13 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 				Step:      run.Node,
 			}
 			if run.LogPath != "" {
-				if fi, err := os.Stat(run.LogPath); err == nil {
+				if fi, err := os.Stat(run.LogPath); err == nil && fi.Size() > 0 {
 					age := now.Sub(fi.ModTime()).Milliseconds()
 					if age < 0 {
 						age = 0
+					}
+					if run.ElapsedMS != nil && age > *run.ElapsedMS {
+						age = *run.ElapsedMS
 					}
 					lane.LastActivityMS = &age
 					act := readLiveActivity(run.LogPath)

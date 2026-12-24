@@ -32,6 +32,27 @@ type activityEvent struct {
 	AssistantMessageEvent struct {
 		Type string `json:"type"`
 	} `json:"assistantMessageEvent"`
+	Event      string `json:"event"`
+	StepUpdate *struct {
+		State     string `json:"state"`
+		StepType  string `json:"step_type"`
+		ToolName  string `json:"tool_name"`
+		TextDelta string `json:"text_delta"`
+		ToolInfo  struct {
+			Name       string `json:"name"`
+			Parameters struct {
+				CommandLine  string `json:"CommandLine"`
+				Path         string `json:"Path"`
+				TargetFile   string `json:"TargetFile"`
+				AbsolutePath string `json:"AbsolutePath"`
+				Query        string `json:"Query"`
+				Command      string `json:"command"`
+				FilePath     string `json:"file_path"`
+				LowerPath    string `json:"path"`
+				Pattern      string `json:"pattern"`
+			} `json:"parameters"`
+		} `json:"tool_info"`
+	} `json:"step_update"`
 }
 
 // readLiveActivity reads only the tail of a pi stream log. Unreadable logs give a zero value.
@@ -72,6 +93,55 @@ func parseLiveActivity(tail []byte, partialFirst bool) liveActivity {
 		if json.Unmarshal(line, &e) != nil {
 			continue // a half-written last line
 		}
+		if e.Event != "" {
+			switch e.Event {
+			case "init", "result":
+				if out.State == "" {
+					out.State = "waiting"
+				}
+			case "step_update":
+				if su := e.StepUpdate; su != nil {
+					switch su.StepType {
+					case "tool":
+						if out.State == "" {
+							if su.State == "ACTIVE" {
+								out.State = "tool"
+							} else {
+								out.State = "waiting"
+							}
+						}
+						if !toolSeen {
+							toolSeen = true
+							out.Tool = su.ToolName
+							if out.Tool == "" {
+								out.Tool = su.ToolInfo.Name
+							}
+							out.Target = agyActivityTarget(su.ToolInfo.Parameters)
+						}
+					case "agent_response":
+						if out.State == "" {
+							if su.State == "ACTIVE" {
+								if su.TextDelta != "" {
+									out.State = "streaming"
+								} else {
+									out.State = "thinking"
+								}
+							} else {
+								out.State = "waiting"
+							}
+						}
+					case "user_input":
+						if out.State == "" {
+							out.State = "waiting"
+						}
+					}
+				}
+			}
+			if out.State != "" && toolSeen {
+				break
+			}
+			continue
+		}
 		if out.State == "" {
 			switch e.Type {
 			case "message_update":
@@ -107,7 +177,25 @@ func parseLiveActivity(tail []byte, partialFirst bool) liveActivity {
 }
 
 func activityTarget(e activityEvent) string {
-	for _, v := range []string{e.Args.Command, e.Args.Path, e.Args.File, e.Args.Pattern} {
+	return truncateActivityTarget(e.Args.Command, e.Args.Path, e.Args.File, e.Args.Pattern)
+}
+
+func agyActivityTarget(p struct {
+	CommandLine  string `json:"CommandLine"`
+	Path         string `json:"Path"`
+	TargetFile   string `json:"TargetFile"`
+	AbsolutePath string `json:"AbsolutePath"`
+	Query        string `json:"Query"`
+	Command      string `json:"command"`
+	FilePath     string `json:"file_path"`
+	LowerPath    string `json:"path"`
+	Pattern      string `json:"pattern"`
+}) string {
+	return truncateActivityTarget(p.CommandLine, p.TargetFile, p.AbsolutePath, p.Path, p.Query, p.Command, p.LowerPath, p.FilePath, p.Pattern)
+}
+
+func truncateActivityTarget(candidates ...string) string {
+	for _, v := range candidates {
 		v = strings.Join(strings.Fields(v), " ")
 		if v != "" {
 			if r := []rune(v); len(r) > 60 {

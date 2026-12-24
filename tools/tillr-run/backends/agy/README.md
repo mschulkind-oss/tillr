@@ -23,7 +23,7 @@ run-agy --backend agy --model ID [--brief PATH] [--target PATH] [--timeout SECON
 It runs, from the target as its working directory, with the brief on stdin:
 
 ```
-tillr-run wall <wall> -- agy --input-format text --output-format json --model <policy model> \
+tillr-run wall <wall> -- agy --input-format text --output-format stream-json --model <policy model> \
     --print-timeout <wall>s --dangerously-skip-permissions < ../brief.md
 ```
 

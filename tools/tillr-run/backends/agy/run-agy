@@ -21,7 +21,7 @@
 #     tool call is auto-denied while the envelope still says SUCCESS, `response` comes
 #     back empty and `denied_actions` names the write that never happened.
 #
-# Writes: stdout is the single JSON envelope; the harness's stderr goes to `stream.err`
+# Writes: stdout is NDJSON stream-json events; the harness's stderr goes to `stream.err`
 # beside the brief. Exit: the harness's own code, or 124 from the wall, or 2 from a
 # refusal that ran nothing.
 set -eu
@@ -150,10 +150,10 @@ if [ "$probe" -eq 1 ]; then
     YOLO_NO_LAUNCH_FLAGS=1
     export YOLO_NO_LAUNCH_FLAGS
     isolate_agy_home 0
-    # Pass --input-format text --output-format json without bare --print: on agy 1.5.25,
+    # Pass --input-format text --output-format stream-json without bare --print: on agy 1.5.25,
     # --print requires a string prompt argument (consuming a following flag or exiting 2 at
-    # the end), whereas --input-format text --output-format json reads the prompt from stdin.
-    set -- agy --input-format text --output-format json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions
+    # the end), whereas --input-format text --output-format stream-json reads the prompt from stdin.
+    set -- agy --input-format text --output-format stream-json --model "$model" --print-timeout "${wall}s" --dangerously-skip-permissions
     if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
         set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
     fi
@@ -228,9 +228,9 @@ fi
 # nothing in this adapter turns an unbounded brief into a bounded run.
 bounded=
 if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then bounded=1; fi
-# Pass --input-format text --output-format json without bare --print so agy reads the
+# Pass --input-format text --output-format stream-json without bare --print so agy reads the
 # brief from stdin without treating a flag or missing arg as a --print value.
-set -- agy --input-format text --output-format json --model "$model"
+set -- agy --input-format text --output-format stream-json --model "$model"
 if [ -n "$bounded" ]; then
     set -- "$@" --print-timeout "${wall}s"
 fi
@@ -258,18 +258,21 @@ conv_id=
 turn_prompt=$prompt
 nudge_file=$(lane_path "$brief" ending-nudge.md)
 turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
-all_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-all.XXXXXX") || refuse "cannot create scratch file for the combined turn envelopes"
+fifo=$(mktemp -u "${TMPDIR:-/tmp}/run-agy-fifo.XXXXXX") || refuse "cannot create scratch fifo for live stream"
+mkfifo "$fifo" || refuse "cannot create fifo for live stream"
+trap 'rm -f -- "$turn_out" "$fifo"' EXIT INT TERM
 : >"$err"
-: >"$all_out"
 while :; do
+    : >"$turn_out"
+    tee "$turn_out" <"$fifo" &
+    tee_pid=$!
     rc=0
     if [ -n "$conv_id" ]; then
-        "$@" --resume "$conv_id" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+        "$@" --resume "$conv_id" <"$turn_prompt" >"$fifo" 2>>"$err" || rc=$?
     else
-        "$@" <"$turn_prompt" >"$turn_out" 2>>"$err" || rc=$?
+        "$@" <"$turn_prompt" >"$fifo" 2>>"$err" || rc=$?
     fi
-    cat "$turn_out" >>"$all_out"
-    printf '\n' >>"$all_out"
+    wait "$tee_pid" || true
     if [ "$rc" -ne 0 ] || ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"SUCCESS"' "$turn_out"; then
         break
     fi
@@ -282,6 +285,4 @@ while :; do
     "$ending_guard" nudge >"$nudge_file"
     turn_prompt=$nudge_file
 done
-cat "$all_out"
-rm -f -- "$turn_out" "$all_out"
 exit "$rc"

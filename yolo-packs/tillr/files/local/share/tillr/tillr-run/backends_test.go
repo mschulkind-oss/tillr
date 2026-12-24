@@ -1014,7 +1014,7 @@ printf '{"status":"SUCCESS","response":"ok","usage":{"input_tokens":3,"output_to
 				}
 			}
 			joined := strings.Join(got, " ")
-			for _, want := range []string{"--input-format text", "--output-format json", "--model gemini-flash-low", "--dangerously-skip-permissions"} {
+			for _, want := range []string{"--input-format text", "--output-format stream-json", "--model gemini-flash-low", "--dangerously-skip-permissions"} {
 				if !strings.Contains(joined, want) {
 					t.Fatalf("argv %q missing %q", got, want)
 				}

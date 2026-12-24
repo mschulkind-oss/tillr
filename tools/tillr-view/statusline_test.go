@@ -1245,3 +1245,88 @@ func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
 		})
 	}
 }
+
+func TestReadLiveActivityAndSpendAGYStreamJSON(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"event":"init","conversation_id":"c1"}`,
+		`{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response","usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":10,"cache_read_tokens":30}}}`,
+		`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"go test ./..."}}}}`,
+	}, "\n") + "\n"
+	logPath := filepath.Join(t.TempDir(), "stream.log")
+	if err := os.WriteFile(logPath, []byte(stream), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	act := readLiveActivity(logPath)
+	if act.State != "tool" || act.Tool != "run_command" || act.Target != "go test ./..." {
+		t.Fatalf("readLiveActivity = %+v, want tool/run_command/go test ./...", act)
+	}
+	spend := readLiveSpend(logPath)
+	if spend.Turns == nil || *spend.Turns != 1 {
+		t.Fatalf("Turns = %v, want 1", spend.Turns)
+	}
+	if spend.Tokens == nil || *spend.Tokens != 160 {
+		t.Fatalf("Tokens = %v, want 160", spend.Tokens)
+	}
+
+	// Thinking vs streaming states.
+	thinking := parseLiveActivity([]byte(`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response"}}`+"\n"), false)
+	if thinking.State != "thinking" {
+		t.Fatalf("thinking.State = %q, want thinking", thinking.State)
+	}
+	streaming := parseLiveActivity([]byte(`{"event":"step_update","step_update":{"state":"ACTIVE","step_type":"agent_response","text_delta":"hi"}}`+"\n"), false)
+	if streaming.State != "streaming" {
+		t.Fatalf("streaming.State = %q, want streaming", streaming.State)
+	}
+}
+
+func TestStatuslineEmptyLogOmitsQuietAndClampsToElapsed(t *testing.T) {
+	t.Run("empty log omits LastActivityMS", func(t *testing.T) {
+		h := newRunningHarness(t)
+		logPath := runLogPath(h.laneRoot, "lane-1", "run-live")
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(logPath, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := readStatusline(t.Context(), h.store, h.loopDir, h.laneRoot, "", h.now, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Lanes) != 1 {
+			t.Fatalf("len(out.Lanes) = %d, want 1", len(out.Lanes))
+		}
+		if out.Lanes[0].LastActivityMS != nil {
+			t.Fatalf("empty log LastActivityMS = %v, want nil", *out.Lanes[0].LastActivityMS)
+		}
+	})
+
+	t.Run("stale log clamps LastActivityMS to ElapsedMS", func(t *testing.T) {
+		h := newRunningHarness(t)
+		logPath := runLogPath(h.laneRoot, "lane-1", "run-live")
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(logPath, []byte(`{"event":"init"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		staleMtime := h.now.Add(-10 * time.Minute)
+		if err := os.Chtimes(logPath, staleMtime, staleMtime); err != nil {
+			t.Fatal(err)
+		}
+		out, err := readStatusline(t.Context(), h.store, h.loopDir, h.laneRoot, "", h.now, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Lanes) != 1 {
+			t.Fatalf("len(out.Lanes) = %d, want 1", len(out.Lanes))
+		}
+		lane := out.Lanes[0]
+		if lane.ElapsedMS == nil {
+			t.Fatal("expected non-nil ElapsedMS")
+		}
+		if lane.LastActivityMS == nil || *lane.LastActivityMS != *lane.ElapsedMS {
+			t.Fatalf("stale log LastActivityMS = %v, want clamped to ElapsedMS (%d)", lane.LastActivityMS, *lane.ElapsedMS)
+		}
+	})
+}

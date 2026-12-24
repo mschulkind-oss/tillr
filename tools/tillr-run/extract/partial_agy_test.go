@@ -159,3 +159,38 @@ func TestAgyIncompleteOnNoisyOutputOrDeniedActions(t *testing.T) {
 		}
 	})
 }
+
+func TestAgyDialectParsesStreamJSON(t *testing.T) {
+	t.Run("complete stream-json does not double count step_update usage", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"event":"init","conversation_id":"conv-stream-1"}`,
+			`{"event":"step_update","step_update":{"conversation_id":"conv-stream-1","step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":10,"output_tokens":5,"thinking_tokens":2,"cache_read_tokens":3}}}`,
+			`{"event":"step_update","step_update":{"conversation_id":"conv-stream-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command"}}`,
+			`{"event":"result","result":{"conversation_id":"conv-stream-1","status":"SUCCESS","response":"Done.\nRESULT: done\n","usage":{"input_tokens":10,"output_tokens":5,"thinking_tokens":2,"cache_read_tokens":3}}}`,
+		}, "\n") + "\n"
+		res := extract.AgyDialect(stream, &bytes.Buffer{})
+		if res.Unparseable != 0 || res.Events != 4 || res.Session != "conv-stream-1" {
+			t.Fatalf("AgyDialect = %+v, want Events=4 Session=conv-stream-1 Unparseable=0", res)
+		}
+		if res.Tokens == nil || *res.Tokens != 20 || res.PartialTokens {
+			t.Fatalf("Tokens = %v partial=%v, want 20 partial=false", res.Tokens, res.PartialTokens)
+		}
+		if res.IncompleteReason != "" || !strings.Contains(res.Text, "RESULT: done") {
+			t.Fatalf("unexpected text/incomplete: %+v", res)
+		}
+	})
+
+	t.Run("truncated mid-stream preserves session and marks incomplete without unparseable", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"event":"init","conversation_id":"conv-trunc-1"}`,
+			`{"event":"step_update","step_update":{"conversation_id":"conv-trunc-1","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"view_file"}}`,
+		}, "\n") + "\n"
+		res := extract.AgyDialect(stream, &bytes.Buffer{})
+		if res.Unparseable != 0 || res.Events != 2 || res.Session != "conv-trunc-1" {
+			t.Fatalf("AgyDialect = %+v, want Events=2 Session=conv-trunc-1 Unparseable=0", res)
+		}
+		if !strings.Contains(res.IncompleteReason, "result") {
+			t.Fatalf("IncompleteReason = %q, want mention of missing result", res.IncompleteReason)
+		}
+	})
+}

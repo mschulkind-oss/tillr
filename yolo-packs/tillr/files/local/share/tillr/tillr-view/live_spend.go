@@ -153,6 +153,7 @@ func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 	)
 	reader := bufio.NewReaderSize(r, 1<<20)
 	turnMarker := []byte(`"type":"turn_end"`)
+	agyStepMarker := []byte(`"event":"step_update"`)
 	loopMarker := []byte(`"loop_detected"`)
 	for {
 		line, err := readBoundedLine(reader, liveSpendMaxLine)
@@ -197,6 +198,64 @@ func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 						}
 						if u.Cost != nil && u.Cost.Total != nil {
 							cost, sawUSD = cost+*u.Cost.Total, true
+						}
+					}
+				}
+			}
+			if bytes.Contains(line, agyStepMarker) {
+				var e struct {
+					Event      string `json:"event"`
+					StepUpdate *struct {
+						State    string `json:"state"`
+						StepType string `json:"step_type"`
+						ToolName string `json:"tool_name"`
+						ToolInfo struct {
+							Name       string `json:"name"`
+							Parameters struct {
+								CommandLine string `json:"CommandLine"`
+							} `json:"parameters"`
+						} `json:"tool_info"`
+						Usage *struct {
+							InputTokens     *int64 `json:"input_tokens"`
+							OutputTokens    *int64 `json:"output_tokens"`
+							ThinkingTokens  *int64 `json:"thinking_tokens"`
+							CacheReadTokens *int64 `json:"cache_read_tokens"`
+							TotalTokens     *int64 `json:"total_tokens"`
+						} `json:"usage"`
+					} `json:"step_update"`
+				}
+				if json.Unmarshal(line, &e) == nil && e.Event == "step_update" && e.StepUpdate != nil && e.StepUpdate.State == "DONE" {
+					su := e.StepUpdate
+					switch su.StepType {
+					case "agent_response":
+						if u := su.Usage; u != nil {
+							turns++
+							var sum int64
+							hasParts := false
+							for _, ptr := range []*int64{u.InputTokens, u.OutputTokens, u.ThinkingTokens, u.CacheReadTokens} {
+								if ptr != nil {
+									sum += *ptr
+									hasParts = true
+								}
+							}
+							if hasParts {
+								tokens, sawTok = tokens+sum, true
+							} else if u.TotalTokens != nil {
+								tokens, sawTok = tokens+*u.TotalTokens, true
+							}
+						}
+					case "tool":
+						name := su.ToolName
+						if name == "" {
+							name = su.ToolInfo.Name
+						}
+						switch strings.ToLower(name) {
+						case "view_file", "read":
+							reads++
+						case "run_command", "bash", "shell":
+							if isSearchShellCommand(su.ToolInfo.Parameters.CommandLine) {
+								search++
+							}
 						}
 					}
 				}
