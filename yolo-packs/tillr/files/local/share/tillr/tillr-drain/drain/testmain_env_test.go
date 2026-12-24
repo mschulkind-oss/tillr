@@ -2,6 +2,7 @@ package drain
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -18,10 +19,16 @@ import (
 // its parent test set on purpose (probe flags, fault specs) instead of scrubbing them as ambient.
 const scrubMarkerEnv = "TILLR_DRAIN_TESTMAIN_ENV_SCRUBBED"
 
+// sandboxContextKeys describe the Landlock sandbox a test process runs under: the policy the
+// gate enforces and the granted notify directory. They name no worker, so the scrub keeps them;
+// without them the tests skip sibling alias handling and write where the sandbox forbids.
+var sandboxContextKeys = []string{"TILLR_LANDLOCK_POLICY", "TILLR_NOTIFY_DIR"}
+
 // ambientWorkerEnv returns environ without the lane worker's identity and hook state: every
 // TILLR_* and BOARD_DRAIN_* variable (TILLR_REPO_ROOT and BOARD_DRAIN_RUN included), BASH_ENV,
-// and the scratch, shim and git-guard entries on PATH. A test that runs git or a seat against
-// the ambient environment would otherwise act as the worker that launched it.
+// and the scratch, shim and git-guard entries on PATH, except the sandboxContextKeys. A test that
+// runs git or a seat against the ambient environment would otherwise act as the worker that
+// launched it. The kernel keeps enforcing the sandbox regardless of what the environment says.
 func ambientWorkerEnv(environ []string) []string {
 	if environ == nil {
 		environ = []string{}
@@ -34,6 +41,7 @@ func ambientWorkerEnv(environ []string) []string {
 	}
 	s := subprocenv.WorkerIsolated(environ)
 	s.StripPrefixes = append(s.StripPrefixes, "TILLR_", "BOARD_DRAIN_")
+	s.KeepKeys = append(s.KeepKeys, sandboxContextKeys...)
 	s.StripKeys = append(s.StripKeys, "BASH_ENV")
 	// proctest sets this process-local mark in init, before TestMain scrubs the
 	// environment; detached test children need it after their parent exits.
@@ -174,5 +182,127 @@ func TestAmbientWorkerDeltaMatchesScrub(t *testing.T) {
 	sort.Strings(unset)
 	if !reflect.DeepEqual(unset, []string{"BASH_ENV", "TILLR_REPO_ROOT"}) {
 		t.Errorf("unset = %v", unset)
+	}
+}
+
+// TestAmbientWorkerEnvKeepsSandboxContext pins that the scrub keeps the Landlock sandbox context
+// (the policy path and the granted notify directory) while still removing worker identity and
+// hook variables. Without the policy path, the tests skip sibling alias handling and fall back to
+// writes the sandbox forbids.
+func TestAmbientWorkerEnvKeepsSandboxContext(t *testing.T) {
+	environ := []string{
+		"HOME=/home/worker",
+		"TILLR_LANDLOCK_POLICY=/tmp/policy.json",
+		"TILLR_NOTIFY_DIR=/tmp/th-1-1/n",
+		"TILLR_RUN_ID=run-1",
+		"TILLR_ITEM_ID=item-1",
+		"TILLR_LAUNCHER=/worker/launch",
+		"BOARD_DRAIN_RUN=run-1",
+		"BASH_ENV=/worker/env.sh",
+	}
+	vals := map[string]string{}
+	for _, kv := range ambientWorkerEnv(environ) {
+		k, v, _ := strings.Cut(kv, "=")
+		vals[k] = v
+	}
+	if vals["TILLR_LANDLOCK_POLICY"] != "/tmp/policy.json" {
+		t.Errorf("TILLR_LANDLOCK_POLICY = %q, want kept", vals["TILLR_LANDLOCK_POLICY"])
+	}
+	if vals["TILLR_NOTIFY_DIR"] != "/tmp/th-1-1/n" {
+		t.Errorf("TILLR_NOTIFY_DIR = %q, want kept", vals["TILLR_NOTIFY_DIR"])
+	}
+	for _, k := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_LAUNCHER", "BOARD_DRAIN_RUN", "BASH_ENV"} {
+		if _, ok := vals[k]; ok {
+			t.Errorf("%s survived the scrub", k)
+		}
+	}
+	set, unset := ambientWorkerDelta(environ)
+	if set["TILLR_LANDLOCK_POLICY"] != "" || set["TILLR_NOTIFY_DIR"] != "" {
+		t.Errorf("sandbox context changed by delta: set = %v", set)
+	}
+	sort.Strings(unset)
+	want := []string{"BASH_ENV", "BOARD_DRAIN_RUN", "TILLR_ITEM_ID", "TILLR_LAUNCHER", "TILLR_RUN_ID"}
+	if !reflect.DeepEqual(unset, want) {
+		t.Errorf("unset = %v, want %v", unset, want)
+	}
+}
+
+// sandboxProbeEnv marks the re-executed child of TestSandboxContextSurvivesTestMainScrub. The
+// child drops the scrub marker the parent set, so its TestMain runs the real ambient scrub.
+const sandboxProbeEnv = "TESTMAIN_SANDBOX_PROBE"
+
+// TestSandboxContextSurvivesTestMainScrub re-executes this test binary without the scrub marker,
+// so the child's TestMain scrubs its ambient worker environment as a real worker run would. The
+// child must keep the sandbox context, drop worker identity, create no sibling alias in a
+// detached-style checkout, and place socket directories under the granted notify directory.
+//
+// It needs the policy and notify directory the gate sets under --landlock. Without them it skips
+// rather than passing on a stand-in policy, so a green run means the probe ran sandboxed.
+func TestSandboxContextSurvivesTestMainScrub(t *testing.T) {
+	if os.Getenv(sandboxProbeEnv) == "1" {
+		probeSandboxContext(t)
+		return
+	}
+	policy := os.Getenv(testinputs.LandlockPolicyEnv)
+	notify := os.Getenv("TILLR_NOTIFY_DIR")
+	if policy == "" || notify == "" {
+		t.Skip("needs the Landlock policy and notify directory the gate sets under --landlock")
+	}
+	if len(notify) > 40 {
+		t.Skipf("notify directory too long for a unix socket: %s", notify)
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		switch k {
+		case scrubMarkerEnv, sandboxProbeEnv:
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env,
+		sandboxProbeEnv+"=1",
+		"TESTMAIN_SANDBOX_PROBE_NOTIFY="+notify,
+		"TESTMAIN_SANDBOX_PROBE_POLICY="+policy,
+		"TILLR_RUN_ID=run-probe",
+		"TILLR_ITEM_ID=item-probe",
+		"BOARD_DRAIN_RUN=run-probe",
+	)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxContextSurvivesTestMainScrub$", "-test.v")
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("re-executed child failed: %v\n%s", err, out)
+	}
+}
+
+// probeSandboxContext runs in the re-executed child, after its TestMain scrub.
+func probeSandboxContext(t *testing.T) {
+	t.Helper()
+	if got, want := os.Getenv(testinputs.LandlockPolicyEnv), os.Getenv("TESTMAIN_SANDBOX_PROBE_POLICY"); got == "" || got != want {
+		t.Errorf("child TILLR_LANDLOCK_POLICY = %q, want %q", got, want)
+	}
+	if got, want := os.Getenv("TILLR_NOTIFY_DIR"), os.Getenv("TESTMAIN_SANDBOX_PROBE_NOTIFY"); got == "" || got != want {
+		t.Errorf("child TILLR_NOTIFY_DIR = %q, want %q", got, want)
+	}
+	for _, k := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "BOARD_DRAIN_RUN"} {
+		if v, ok := os.LookupEnv(k); ok {
+			t.Errorf("%s survived the TestMain scrub: %q", k, v)
+		}
+	}
+	// A detached-style checkout below the temp directory: Track must not write the alias.
+	module := filepath.Join(t.TempDir(), "detached", "module")
+	if err := os.MkdirAll(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := testinputs.Track(module); err != nil {
+		t.Fatalf("Track under the sandbox: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(module, ".sibling-inputs")); !os.IsNotExist(err) {
+		t.Errorf(".sibling-inputs created under the sandbox (lstat err = %v)", err)
+	}
+	// Socket directories must land under the granted short notify directory.
+	granted := os.Getenv("TILLR_NOTIFY_DIR")
+	if dir := socketRuntimeDir(t); filepath.Dir(dir) != granted {
+		t.Errorf("socketRuntimeDir = %q, want a child of %q", dir, granted)
 	}
 }
