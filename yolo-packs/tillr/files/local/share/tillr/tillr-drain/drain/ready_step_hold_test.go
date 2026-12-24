@@ -148,10 +148,16 @@ func TestReadyStepHoldApplyPlanRecordedTransitionAndDispatch(t *testing.T) {
 		t.Fatalf("events after transition = %+v", evs)
 	}
 
-	// Dispatch clears the ready_step_holds row immediately.
+	// Dispatch clears the ready_step_holds row immediately, and the claim plus
+	// clear must share one write rather than syncing a second transaction per plan.
 	gen4 := "gen-4"
-	if ok, _, err := l.applyPlanRecorded(ctx, dispatchPlan, &tip, l.cfg.Now().Add(30*time.Second), &gen4); err != nil || !ok {
+	writes := 0
+	observeCtx := store.ObserveWrites(ctx, func(_, _ time.Time) { writes++ })
+	if ok, _, err := l.applyPlanRecorded(observeCtx, dispatchPlan, &tip, l.cfg.Now().Add(30*time.Second), &gen4); err != nil || !ok {
 		t.Fatalf("dispatch applyPlanRecorded = (%v, %v), want (true, nil)", ok, err)
+	}
+	if writes != 1 {
+		t.Fatalf("dispatch applyPlanRecorded made %d write transactions, want 1", writes)
 	}
 	if rows := readReadyStepHoldRows(t, f.storePath); len(rows) != 0 {
 		t.Fatalf("expected ready_step_holds cleared on dispatch, got %+v", rows)

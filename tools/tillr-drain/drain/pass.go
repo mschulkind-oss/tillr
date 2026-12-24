@@ -2273,6 +2273,18 @@ func readyStepHoldObservation(p plannedApplication, passID string) readystephold
 	}
 }
 
+func reconcileReadyStepHoldInTx(tx *store.Tx, p plannedApplication, at time.Time, passID string) error {
+	if p.decision.ItemID == "" {
+		return nil
+	}
+	obs := readyStepHoldObservation(p, passID)
+	delta, err := readystephold.PlanItemDelta(tx.Reader(), obs)
+	if err != nil || delta.Empty() {
+		return err
+	}
+	return readystephold.ApplyDelta(tx, delta, at, obs.PassID)
+}
+
 func (l *Loop) reconcileReadyStepHoldItem(ctx context.Context, p plannedApplication, at time.Time, passID string) error {
 	if l.cfg.Store == "" || p.decision.ItemID == "" {
 		return nil
@@ -2299,11 +2311,7 @@ func (l *Loop) reconcileReadyStepHoldItem(ctx context.Context, p plannedApplicat
 	defer sw.Close()
 	return l.writeTx(ctx, sw, func(tx *store.Tx) error {
 		tx.SuppressNotify()
-		d, err := readystephold.PlanItemDelta(tx.Reader(), obs)
-		if err != nil || d.Empty() {
-			return err
-		}
-		return readystephold.ApplyDelta(tx, d, at, obs.PassID)
+		return reconcileReadyStepHoldInTx(tx, p, at, passID)
 	})
 }
 
@@ -2392,14 +2400,6 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		}
 		return false, nil, nil
 	}
-	defer func() {
-		if !ok || applyErr != nil {
-			return
-		}
-		if err := l.reconcileReadyStepHoldItem(ctx, p, at, *generation); err != nil {
-			applyErr = err
-		}
-	}()
 	purePass := l.actorsActive() || (p.start != nil && p.start.purePass)
 	// Refresh before claiming; a claimed dispatch is never checked after staging.
 	if !purePass && (p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry) && p.decision.RunRequest != nil {
@@ -3378,6 +3378,14 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			return err
 		}
 		applied = d.Action != ActionHold
+		if applied {
+			// A successful claim and the ready-step hold transition describe one
+			// state change. Commit them together instead of opening and syncing a
+			// second writer for every applied plan.
+			if err := reconcileReadyStepHoldInTx(tx, p, at, nextGeneration); err != nil {
+				return err
+			}
+		}
 		return nil
 	}))
 	if err == errSeatWindowClosed {
