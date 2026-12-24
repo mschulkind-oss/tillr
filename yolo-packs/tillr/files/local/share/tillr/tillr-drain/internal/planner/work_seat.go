@@ -44,11 +44,15 @@ func rebindCurrentBuilderSeat(w *flowgraph.Workflow, node int, from, to string) 
 	return &copy
 }
 
+func isWorkThenJudge(w *flowgraph.Workflow) bool {
+	return w != nil && (w.Name == "work-then-judge" || w.Name == "work-then-judge-long")
+}
+
 // rebindWorkThenJudgeSeat gives the work stage of a work-then-judge workflow the item's
 // current seat, cloning the workflow so a retained snapshot is never mutated in place.
 // The judge stage keeps its own review seat. An unmapped seat fails as workflow-unknown-seat.
 func rebindWorkThenJudgeSeat(w *flowgraph.Workflow, seat string, policy *policyPkg.Policy) (*flowgraph.Workflow, error) {
-	if w == nil || seat == "" || (w.Name != "work-then-judge" && w.Name != "work-then-judge-long") {
+	if seat == "" || !isWorkThenJudge(w) {
 		return w, nil
 	}
 	if policy != nil && policy.Seats[seat] == "" {

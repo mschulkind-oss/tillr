@@ -8,6 +8,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 const (
@@ -17,18 +18,21 @@ const (
 )
 
 type fastPathResult struct {
-	// collapseToSingleWorker collapses a default scout/classify-fronted workflow to
-	// single-worker@v1 targeting build directly.
+	// collapseToSingleWorker collapses a default scout/classify-fronted or
+	// work-then-judge workflow to single-worker@v1 targeting build directly.
 	collapseToSingleWorker bool
 	// skipClassify suppresses PlanDelivery's prepended classify stage.
 	skipClassify bool
 }
 
 // evaluateBuildFastPath decides whether an unclassified build item can skip
-// scout/classify overhead and route directly to build (single-worker@v1).
+// scout/classify overhead, or a default synchronous judge, and route directly to build
+// (single-worker@v1). The landing gate still runs on every collapsed item.
 //
 // It requires no design, dependency, conflict, split/rewrite, or fork-delivery
 // ambiguity, and respects explicit block-level non-single-worker workflows.
+//   - Path-anchored build items on a default work-then-judge workflow collapse to
+//     single-worker@v1 (routineAnchoredBuild); every other judged selection is kept.
 //   - Express items with a default scout-fronted workflow collapse scout -> single-worker@v1;
 //     when they are already path-anchored (allowed_paths), trunk-repair, or non-request
 //     express items, they also skip classify.
@@ -48,7 +52,7 @@ func (p *planner) evaluateBuildFastPath(
 	if it.Seat != "build" || it.Delivery.Kind != "" {
 		return fastPathResult{}
 	}
-	isScoutOrClassifyFronted := false
+	isScoutOrClassifyFronted, isDefaultJudged := false, false
 	if selected != "" && selected != flowgraph.SingleWorkerWorkflow {
 		if source == "block" {
 			return fastPathResult{}
@@ -57,10 +61,14 @@ func (p *planner) evaluateBuildFastPath(
 			return fastPathResult{}
 		}
 		firstSeat := w.Stages[0].Seat
-		if firstSeat != "scout" && firstSeat != "classify" {
+		switch {
+		case firstSeat == "scout" || firstSeat == "classify":
+			isScoutOrClassifyFronted = true
+		case source == "default" && isWorkThenJudge(w):
+			isDefaultJudged = true
+		default:
 			return fastPathResult{}
 		}
-		isScoutOrClassifyFronted = true
 	}
 	if isDesignItemRow(it) || it.DesignDoc != "" || it.QuestionWaits != nil {
 		return fastPathResult{}
@@ -86,6 +94,11 @@ func (p *planner) evaluateBuildFastPath(
 		return fastPathResult{}
 	}
 
+	if isDefaultJudged {
+		routine := p.routineAnchoredBuild(it, selected, filedBy)
+		return fastPathResult{collapseToSingleWorker: routine, skipClassify: routine}
+	}
+
 	if it.Express {
 		anchoredOrNonRequest := len(it.Allowed) > 0 || it.TrunkRepair || (it.IntakeSource != "" && it.IntakeSource != item.IntakeSourceRequest)
 		if anchoredOrNonRequest {
@@ -106,6 +119,58 @@ func (p *planner) evaluateBuildFastPath(
 	return fastPathResult{}
 }
 
+// routineAnchoredBuild answers whether a build item on a default work-then-judge workflow
+// needs no synchronous judge. evaluateBuildFastPath has already excluded other seats,
+// explicit workflows, and design, dependency, conflict, split, rewrite and fork-delivery
+// ambiguity. An item is also not routine when it:
+//   - names no allowed_paths, so nothing supports a direct write claim;
+//   - asks for a judge itself (judge="agent");
+//   - would be promoted to design by Principle Zero; or
+//   - was already dispatched on the judged graph, which stays frozen.
+func (p *planner) routineAnchoredBuild(it ItemRow, selected, filedBy string) bool {
+	if len(it.Allowed) == 0 || it.JudgeMode == "agent" {
+		return false
+	}
+	if promote, _ := itemmeta.ShouldPromoteFeatureRequest(principleZeroInput(it, selected, filedBy, it.Allowed)); promote {
+		return false
+	}
+	return !p.dispatchedOnWorkflow(it, selected)
+}
+
+// dispatchedOnWorkflow answers whether the item's stored selection already holds an
+// expanded graph of the selected workflow. A selection is stored only with a claim, so a
+// ready item with no run has none and costs no read. An unreadable selection counts as
+// dispatched, which keeps the judge.
+func (p *planner) dispatchedOnWorkflow(it ItemRow, selected string) bool {
+	if it.State == lifecycleFor(p.rules(), it.Kind).Ready && p.Latest[it.ItemID] == "" {
+		return false
+	}
+	var stored, graph string
+	if err := p.withReader(func(r *store.Reader) error {
+		var err error
+		stored, _, graph, err = item.ReadWorkflowSelection(r, it.ItemID)
+		return err
+	}); err != nil {
+		return true
+	}
+	return graph != "" && stored == selected
+}
+
+func principleZeroInput(it ItemRow, selected, filedBy string, writePaths []string) itemmeta.PrincipleZeroInput {
+	return itemmeta.PrincipleZeroInput{
+		ItemID:           it.ItemID,
+		Title:            it.Title,
+		Category:         it.Category,
+		Seat:             it.Seat,
+		Workflow:         selected,
+		IntakeSource:     it.IntakeSource,
+		RoadmapMilestone: it.RoadmapMilestone,
+		TrunkRepair:      it.TrunkRepair,
+		FiledBy:          filedBy,
+		WritePaths:       writePaths,
+	}
+}
+
 func (p *planner) isTrivialSingleFileRequest(it ItemRow, selected, filedBy string) bool {
 	if it.IntakeSource != "" && it.IntakeSource != item.IntakeSourceRequest {
 		return false
@@ -122,22 +187,11 @@ func (p *planner) isTrivialSingleFileRequest(it ItemRow, selected, filedBy strin
 	if !ok {
 		return false
 	}
-	promote, _ := itemmeta.ShouldPromoteFeatureRequest(itemmeta.PrincipleZeroInput{
-		ItemID:           it.ItemID,
-		Title:            it.Title,
-		Category:         it.Category,
-		Seat:             it.Seat,
-		Workflow:         selected,
-		IntakeSource:     it.IntakeSource,
-		RoadmapMilestone: it.RoadmapMilestone,
-		TrunkRepair:      it.TrunkRepair,
-		FiledBy:          filedBy,
-		WritePaths:       []string{singleFile},
-	})
+	promote, _ := itemmeta.ShouldPromoteFeatureRequest(principleZeroInput(it, selected, filedBy, []string{singleFile}))
 	return !promote
 }
 
-// fastPathSingleWorkerWorkflow collapses a scout/classify-fronted workflow to
+// fastPathSingleWorkerWorkflow collapses a scout/classify-fronted or judged workflow to
 // single-worker@v1 targeting the build work stage directly.
 func fastPathSingleWorkerWorkflow(w *flowgraph.Workflow, selected, source string, defaultNodeTimeoutMS int) (*flowgraph.Workflow, string, string) {
 	if defaultNodeTimeoutMS <= 0 {

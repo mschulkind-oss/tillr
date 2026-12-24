@@ -526,3 +526,108 @@ func TestSelectWorkflowRefreshesDefaultAndPreservesExplicit(t *testing.T) {
 		return nil
 	})
 }
+
+func judgedDefaultFixture(t *testing.T, allowed string) (refusalLoopFixture, *Loop, *workThenJudgeNormalFailSteps) {
+	t.Helper()
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	l.cfg.WorkflowDefaults = map[string]string{"build": "work-then-judge@v1", "tricky": "work-then-judge@v1"}
+	l.cfg.Policy.Seats["tricky"] = "fixture"
+	setAllowedPaths(t, f, allowed)
+	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base}
+	l.cfg.Steps = steps
+	return f, l, steps
+}
+
+func setAllowedPaths(t *testing.T, f refusalLoopFixture, allowed string) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths=?, body_ref='' WHERE item_id='item-a'`, allowed)
+		return err
+	})
+}
+
+func passUntilRuns(t *testing.T, l *Loop, steps *workThenJudgeNormalFailSteps, want int) []string {
+	t.Helper()
+	result := &LoopResult{}
+	var nodes []string
+	for i := 0; i < 8 && len(nodes) < want; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+		steps.mu.Lock()
+		nodes = nodes[:0]
+		for _, req := range steps.runs {
+			nodes = append(nodes, req.NodeID)
+		}
+		steps.mu.Unlock()
+	}
+	return nodes
+}
+
+// TestWorkflowDefaultJudgedBuildDispatch checks the planned graph for a work-then-judge
+// default: a routine anchored build gets one worker, and every judged selection keeps both
+// stages.
+func TestWorkflowDefaultJudgedBuildDispatch(t *testing.T) {
+	const ref = "work-then-judge@v1"
+	for _, tc := range []struct {
+		name, seat, block, allowed, selected, source string
+		stages                                       int
+	}{
+		{"routine build", "build", "", `["tools/item-a/"]`, singleWorkerWorkflow, "implicit", 1},
+		{"unanchored build", "build", "", `[]`, ref, "default", 2},
+		{"explicit build", "build", ref, `["tools/item-a/"]`, ref, "block", 2},
+		{"tricky", "tricky", "", `["tools/item-a/"]`, ref, "default", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := judgedDefaultFixture(t, tc.allowed)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET seat=?, workflow=? WHERE item_id='item-a'`, tc.seat, tc.block)
+				return err
+			})
+			d := mustPlanItem(t, l, "item-a").decision
+			if d.SelectedWorkflow != tc.selected || d.WorkflowSource != tc.source || len(d.Workflow.Stages) != tc.stages {
+				t.Fatalf("selection = (%q, %q, %d stages), want (%q, %q, %d)", d.SelectedWorkflow, d.WorkflowSource, len(d.Workflow.Stages), tc.selected, tc.source, tc.stages)
+			}
+			if d.Workflow.Stages[0].ID != "work" || d.Workflow.Stages[0].Seat != tc.seat {
+				t.Fatalf("first stage = %+v, want work on %s", d.Workflow.Stages[0], tc.seat)
+			}
+		})
+	}
+}
+
+// TestWorkflowDefaultFastPathSurvivesRestart checks that the stored one-worker graph is the
+// one a restarted loop reads for the in-progress item, although the default is still judged.
+func TestWorkflowDefaultFastPathSurvivesRestart(t *testing.T) {
+	f, l, steps := judgedDefaultFixture(t, `["tools/item-a/"]`)
+	if nodes := passUntilRuns(t, l, steps, 1); len(nodes) != 1 || nodes[0] != "work" {
+		t.Fatalf("runs = %v, want [work]", nodes)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		row := itemRow{ItemID: "item-a", Seat: "build", State: StateInProgress}
+		w, selected, source, err := selectWorkflow(r, f.root, row, l.cfg.WorkflowDefaults, l.cfg.Policy)
+		if err != nil || w == nil || len(w.Stages) != 1 || selected != singleWorkerWorkflow || source != "implicit" {
+			t.Fatalf("restarted selection = (%+v, %q, %q, %v), want the stored one-worker graph", w, selected, source, err)
+		}
+		return nil
+	})
+}
+
+// TestWorkflowDefaultJudgedGraphStaysFrozen dispatches an unanchored item on the judged
+// default, then makes it look routine. A restarted loop must still run the judge, and a
+// rejection must return to the judged graph rather than collapse to one worker.
+func TestWorkflowDefaultJudgedGraphStaysFrozen(t *testing.T) {
+	f, l, steps := judgedDefaultFixture(t, `[]`)
+	steps.rejectAttempts = 1
+	if nodes := passUntilRuns(t, l, steps, 1); len(nodes) != 1 || nodes[0] != "work" {
+		t.Fatalf("runs = %v, want [work]", nodes)
+	}
+	setAllowedPaths(t, f, `["tools/item-a/"]`)
+	l, err := NewLoop(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nodes := passUntilRuns(t, l, steps, 4); strings.Join(nodes, ",") != "work,judge,work,judge" {
+		t.Fatalf("runs = %v, want the judged graph on both attempts", nodes)
+	}
+}

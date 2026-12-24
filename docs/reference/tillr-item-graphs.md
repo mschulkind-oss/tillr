@@ -48,7 +48,7 @@ summary: "How tillr expands versioned JSON workflows into finite, cycle-free ite
 
 An item in tillr represents one deliverable with one set of frozen criteria, and - for Git-landing definitions - one gate run and one squashed trunk commit. Inside an attempt, that item may execute as a finite, cycle-free **item graph** expanded from versioned JSON workflow files under [`config/tillr/workflows/`](../../config/tillr/workflows/). Each executable node is one `tillr run exec` invocation - either an agent on a policy-mapped seat or a registered command - sharing the item's claimed lane and worktree. Ready read-only nodes run together up to `max_parallel`; writing nodes chain commits one at a time in stage order; and a designated planning stage may propose replacing a later, unstarted stage with another tracked workflow inside one atomic store transaction.
 
-In this repository, [`.tillr.toml`](../../.tillr.toml) currently sets no `[workflows.default]` table, so document-declared items without an explicit `workflow` attribute and `tillr item request` filings (`single-worker@v1` for `build`, `design`, and other seats) run as the implicit `single-worker@v1` worker, whereas `tillr item doc-triage` (`doc-triage@v1`) and explicit `workflow` blocks run multi-node graphs.
+In this repository, [`.tillr.toml`](../../.tillr.toml) sets `[workflows.default]` to `single-worker@v1` for `build` and `work-then-judge@v1` for `docs`, `tricky`, `plan`, and `design`. Items without an explicit `workflow` attribute take their seat's default, whereas `tillr item doc-triage` (`doc-triage@v1`) and explicit `workflow` blocks run multi-node graphs.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -98,6 +98,7 @@ Workflows reach an item from three places:
    - Generated repair items (`IsGeneratedRepair`) always take `single-worker@v1` with `source = "repair"`.
    - If `workflow_selections` already holds a row for `item_id` (`item.ReadWorkflowSelection`), that stored `workflow`, `source`, and expanded `graph` snapshot are reused so edits to tracked workflow files do not alter an already-selected item.
    - Otherwise `items.workflow` wins (`source = "block"`, binding `items.workflow_args` via `loadWorkflowWith`), followed by `WorkflowDefaults[item.Seat]` (`source = "default"`), and finally `single-worker@v1` (`source = "implicit"`).
+   - When a repository's `build` default is `work-then-judge@v1`, the planner still gives a routine item one worker (`routineAnchoredBuild` in `tools/tillr-drain/internal/planner/fast_path.go`). A routine item names `allowed_paths`, does not ask for an agent judge, and has no open design, dependency, conflict, split, rewrite, or fork-delivery question. The planner records it as `single-worker@v1` with `source = "implicit"`. Explicit workflows, other seats, and items already dispatched on the judged graph keep their judge.
 
 On the item's first claim, `recordWorkflowSelection` inserts `(item_id, workflow, source, graph)` into `workflow_selections` with `ON CONFLICT(item_id) DO NOTHING`.
 

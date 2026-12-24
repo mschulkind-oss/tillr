@@ -4,8 +4,9 @@ path = "config/tillr/charters/git-lean"
 workflows = "config/tillr/charters/git-lean/workflows"
 
 [workflows.default]
-# Route all ordinary work through the lean two-node build -> judge workflow.
-build = "work-then-judge@v1"
+# Routine build items run one worker and then the gate. The other seats keep the
+# two-node work -> judge workflow, as does any item that names it explicitly.
+build = "single-worker@v1"
 docs = "work-then-judge@v1"
 tricky = "work-then-judge@v1"
 plan = "work-then-judge@v1"

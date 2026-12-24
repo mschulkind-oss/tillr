@@ -350,3 +350,77 @@ func TestPlanTrivialSingleFileRequestFastPathAndClassifyFiniteTimeout(t *testing
 		})
 	}
 }
+
+func workThenJudgeFixture(seat string) *flowgraph.Workflow {
+	return &flowgraph.Workflow{
+		Name:    "work-then-judge",
+		Version: 1,
+		Stages: []flowgraph.WorkflowStage{
+			{ID: "work", Kind: "agent", Seat: seat, Access: "write"},
+			{ID: "judge", Kind: "agent", Seat: "review", Access: "read_only"},
+		},
+		Edges: []flowgraph.WorkflowEdge{{From: "work", To: "judge"}},
+	}
+}
+
+// TestRoutineAnchoredBuildFastPath pins which items on a work-then-judge selection lose the
+// synchronous judge: only a path-anchored build item selected by the repository default.
+func TestRoutineAnchoredBuildFastPath(t *testing.T) {
+	const id = "item-request-routine"
+	const judged = "work-then-judge@v1"
+	for _, tc := range []struct {
+		name   string
+		source string
+		known  map[string]bool
+		deps   bool
+		change func(*ItemRow, *planner)
+		want   bool
+	}{
+		{name: "routine anchored build", want: true},
+		{name: "routine express build", change: func(it *ItemRow, _ *planner) { it.Express = true }, want: true},
+		{name: "anchored build with a fork catalog", known: map[string]bool{"fork-a": true}, want: true},
+		{name: "answered conflict", change: func(_ *ItemRow, p *planner) {
+			p.Conflicts = map[string]item.Conflict{id: {Status: "answered"}}
+		}, want: true},
+		{name: "unanchored", change: func(it *ItemRow, _ *planner) { it.Allowed = nil }},
+		{name: "unanchored express", change: func(it *ItemRow, _ *planner) { it.Allowed, it.Express = nil, true }},
+		{name: "explicit block workflow", source: "block"},
+		{name: "explicit override workflow", source: "override"},
+		{name: "item asks for an agent judge", change: func(it *ItemRow, _ *planner) { it.JudgeMode = "agent" }},
+		{name: "tricky seat", change: func(it *ItemRow, _ *planner) { it.Seat = "tricky" }},
+		{name: "design seat", change: func(it *ItemRow, _ *planner) { it.Seat = "design" }},
+		{name: "docs seat", change: func(it *ItemRow, _ *planner) { it.Seat = "docs" }},
+		{name: "plan seat", change: func(it *ItemRow, _ *planner) { it.Seat = "plan" }},
+		{name: "design document", change: func(it *ItemRow, _ *planner) { it.DesignDoc = "docs/design/foo.md" }},
+		{name: "feature owed a design", change: func(it *ItemRow, _ *planner) { it.Category = "feature" }},
+		{name: "dependency", deps: true},
+		{name: "open conflict", change: func(_ *ItemRow, p *planner) {
+			p.Conflicts = map[string]item.Conflict{id: {Status: "raised"}}
+		}},
+		{name: "split decision", change: func(_ *ItemRow, p *planner) {
+			p.splitCalls = map[string]item.SplitCall{id: {}}
+		}},
+		{name: "rewrite decision", change: func(_ *ItemRow, p *planner) {
+			p.rewriteCalls = map[string]item.RewriteCall{id: {}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it := ItemRow{
+				ItemID: id, Title: "fix: guard two callers", Category: "fix", Seat: "build", State: drainmodel.StateInQueue,
+				IntakeSource: item.IntakeSourceRequest, Allowed: []string{"tools/a/a.go", "tools/a/b.go"},
+			}
+			p := &planner{}
+			if tc.change != nil {
+				tc.change(&it, p)
+			}
+			source := tc.source
+			if source == "" {
+				source = "default"
+			}
+			got := p.evaluateBuildFastPath(it, workThenJudgeFixture(it.Seat), judged, source, tc.known, tc.deps, "owner")
+			if want := (fastPathResult{collapseToSingleWorker: tc.want, skipClassify: tc.want}); got != want {
+				t.Fatalf("evaluateBuildFastPath = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
