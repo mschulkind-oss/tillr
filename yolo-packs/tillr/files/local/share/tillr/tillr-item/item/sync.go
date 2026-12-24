@@ -1177,6 +1177,11 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		if desired.Workflow == "" {
 			desired.Workflow = stored.Workflow
 		}
+		// An operator's explicit seat (tillr-item edit --seat) is stored state the
+		// block does not own: later document reconciliations must not reset it.
+		if stored.SeatOverride {
+			desired.Seat = stored.Seat
+		}
 		var err error
 		if desired.BlockedBy, err = preserveRuntimeBlockedBy(r, held, desired.ItemID, desired.BlockedBy, stored.BlockedBy); err != nil {
 			return syncPlan{}, err
