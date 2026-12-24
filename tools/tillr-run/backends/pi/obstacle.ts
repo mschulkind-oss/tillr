@@ -29,6 +29,7 @@ export interface ObstacleArgs {
 	tried?: string;
 	missing?: string;
 	question?: string;
+	condition?: string;
 }
 
 export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields: Record<string, string> } {
@@ -171,6 +172,7 @@ export default function obstacle(pi: any) {
 				tried: { type: "string" },
 				missing: { type: "string" },
 				question: { type: "string" },
+				condition: { type: "string", description: "For an access obstacle, name an exact repository-declared condition with a probe." },
 			},
 			additionalProperties: false,
 		},

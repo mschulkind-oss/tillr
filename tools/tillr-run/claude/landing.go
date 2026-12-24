@@ -71,11 +71,12 @@ var obstacleRequired = ObstacleRequired
 // ObstacleOptional maps a kind to its optional uppercase field names: a report may carry
 // them, and omitting one never makes the obstacle incomplete.
 var ObstacleOptional = map[string][]string{
+	"access":     {"CONDITION"},
 	"definition": {"DECISIONS"},
 }
 
 var obstacleFields = []string{
-	"criteria", "evidence", "decisions", "paths", "checks", "base", "command", "tried", "missing", "question",
+	"criteria", "evidence", "decisions", "paths", "checks", "base", "command", "tried", "missing", "question", "condition",
 }
 
 var (

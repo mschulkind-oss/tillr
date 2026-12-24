@@ -229,6 +229,7 @@ export const OBSTACLE_REQUIRED: Record<string, string[]> = {
 
 // Optional fields: a report may carry them, and omitting one never makes it incomplete.
 export const OBSTACLE_OPTIONAL: Record<string, string[]> = {
+	access: ["CONDITION"],
 	definition: ["DECISIONS"],
 };
 

@@ -173,7 +173,7 @@ probe = ["/bin/true"]
 	text := string(textOut)
 	for _, want := range []string{
 		"condition-wait-probed: models present",
-		"models present (1 waiting; mover: drain; probe: absent)",
+		"models present (1 waiting; mover: drain; probe: absent; last: 2026-12-08T12:00:00Z; next: 2026-12-08T12:01:00Z)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("why probed text missing %q:\n%s", want, text)
@@ -192,7 +192,7 @@ probe = ["/bin/true"]
 		t.Fatalf("Conditions len = %d, want 1: %+v", len(ans.Conditions), ans.Conditions)
 	}
 	g := ans.Conditions[0]
-	if g.HoldReason != "condition-wait-probed: models present" || g.Mover != "drain" || g.Class != "waits on the loop" || !g.ProbeConfigured || g.LastProbeStatus != "absent" {
+	if g.HoldReason != "condition-wait-probed: models present" || g.Mover != "drain" || g.Class != "waits on the loop" || !g.ProbeConfigured || g.LastProbeStatus != "absent" || g.NextProbeAt != "2026-12-08T12:01:00Z" {
 		t.Fatalf("unexpected probed group: %+v", g)
 	}
 
@@ -217,7 +217,7 @@ probe = ["/bin/true"]
 	errText := string(errTextOut)
 	for _, want := range []string{
 		"condition-probe-failed: models present",
-		"models present (1 waiting; mover: triage; probe: error)",
+		"models present (1 waiting; mover: triage; probe: error; last: 2026-12-08T12:00:00Z)",
 	} {
 		if !strings.Contains(errText, want) {
 			t.Fatalf("why probe-failed text missing %q:\n%s", want, errText)

@@ -160,6 +160,8 @@ type ConditionHoldGroup struct {
 	ProbeConfigured bool              `json:"probe_configured"`
 	LastProbeStatus string            `json:"last_probe_status,omitempty"`
 	LastProbeAt     string            `json:"last_probe_at,omitempty"`
+	LastProbeDetail string            `json:"last_probe_detail,omitempty"`
+	NextProbeAt     string            `json:"next_probe_at,omitempty"`
 	ClearCommand    string            `json:"clear_command"`
 	Items           []ConditionWaiter `json:"items"`
 }
@@ -279,6 +281,8 @@ func BuildGroupsWithMeta(rows []RowInput, storePath string, configs map[string]s
 					ProbeConfigured: probed,
 					LastProbeStatus: m.LastProbeStatus,
 					LastProbeAt:     m.LastProbeAt,
+					LastProbeDetail: m.LastProbeDetail,
+					NextProbeAt:     nextProbeAt(m, cfg, probed),
 					ClearCommand:    ClearCommand(storePath, w.ConditionKey),
 				}
 				byKey[w.ConditionKey] = g
@@ -306,6 +310,17 @@ func BuildGroupsWithMeta(rows []RowInput, storePath string, configs map[string]s
 		out = append(out, *byKey[k])
 	}
 	return out
+}
+
+func nextProbeAt(meta ConditionMeta, cfg settings.Condition, probed bool) string {
+	if !probed || meta.LastProbeStatus != "absent" || meta.LastProbeAt == "" {
+		return ""
+	}
+	last, err := time.Parse(time.RFC3339Nano, meta.LastProbeAt)
+	if err != nil || cfg.Interval <= 0 {
+		return ""
+	}
+	return last.Add(cfg.Interval).UTC().Format(time.RFC3339Nano)
 }
 
 // ClearCommand formats the one-line operator command to clear one condition.

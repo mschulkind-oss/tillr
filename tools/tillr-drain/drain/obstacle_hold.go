@@ -190,6 +190,9 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 				RefusalDetail: invalidAccessObstacleDetail(obs, invalid),
 			}, RefusalNoOp)
 		}
+		if condition := declaredObstacleProbe(obs, l.conditionSettings()); condition != "" {
+			return l.holdObstacleOnCondition(ctx, d, obs, condition, runID)
+		}
 	}
 	var checks []string
 	if obs.Kind == ObstacleTrunk {
@@ -275,6 +278,62 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 		if IsRemoteSyncItem(d.ItemID) {
 			l.escalateRemoteSyncPushState(ctx, d.ItemID, hold.Mover, obs.Kind)
 		}
+	}
+	return err
+}
+
+// declaredObstacleProbe resolves only exact, repository-declared condition names with
+// probes. A worker may name CONDITION explicitly or use MISSING as an exact condition
+// label, but it cannot supply a command or invent a probe at runtime.
+func declaredObstacleProbe(obs Obstacle, configs map[string]settings.Condition) string {
+	candidates := []string{obs.Field("CONDITION"), obs.Field("MISSING")}
+	for _, candidate := range candidates {
+		key, _, err := item.NormalizeConditionKey(candidate)
+		if err != nil {
+			continue
+		}
+		if cfg, ok := configs[key]; ok && len(cfg.Probe) > 0 {
+			return key
+		}
+		if candidate == obs.Field("CONDITION") && candidate != "" {
+			return ""
+		}
+	}
+	return ""
+}
+
+func (l *Loop) holdObstacleOnCondition(ctx context.Context, d Decision, obs Obstacle, condition, runID string) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	reason := obs.Field("MISSING")
+	if evidence := obs.Field("EVIDENCE"); evidence != "" {
+		reason += " (" + evidence + ")"
+	}
+	at := l.cfg.Now().UTC()
+	waitName := condition
+	if label := l.conditionSettings()[condition].Label; label != "" {
+		waitName = label
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
+			return err
+		}
+		_, err := item.WaitCondition(ctx, tx, item.WaitConditionRequest{
+			ItemID: d.ItemID, Condition: waitName, Reason: reason,
+			Source: item.ConditionSourceWorkerObstacle, HeldRunID: runID,
+			By: "tillr-drain/worker-obstacle", At: at,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE outside_conditions SET probe_declared = 1 WHERE condition_key = ?`, condition)
+		return err
+	})
+	if err == nil {
+		l.reportf("loop: %s holds on condition %s after access obstacle; declared probe will re-check it\n", d.ItemID, condition)
 	}
 	return err
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -110,6 +112,106 @@ func putTrunkObstacleChecks(t *testing.T, root string) {
 	writeForkFile(t, filepath.Join(checks, "gate-budget-test.json"), `{"id":"gate-budget-test","scope":"tree","tier":"heavy"}`)
 	writeForkFile(t, filepath.Join(checks, "go-tool-unit.json"), `{"id":"go-tool/unit","scope":"tree","tier":"heavy"}`)
 	writeForkFile(t, filepath.Join(checks, "tillr-docs.json"), `{"id":"tillr-docs","scope":"tree","tier":"landing"}`)
+}
+
+func TestObstacleAccessDeclaredProbeAutoResumes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		report string
+	}{
+		{
+			name: "names condition",
+			report: "OBSTACLE: access\nCONDITION: VPN ready\n" +
+				"MISSING: private subnet SSH is unavailable\nEVIDENCE: ssh timed out\nRESULT: blocked\n",
+		},
+		{
+			name:   "missing exactly matches condition",
+			report: "OBSTACLE: access\nMISSING: VPN ready\nEVIDENCE: ssh timed out\nRESULT: blocked\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			marker := filepath.Join(f.root, "vpn-ready")
+			now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+			l.cfg.Now = func() time.Time { return now }
+			l.cfg.PostLanding.Conditions = map[string]settings.Condition{
+				"vpn ready": {
+					Key: "vpn ready", Label: "VPN ready",
+					Probe:    []string{"/bin/test", "-f", marker},
+					Interval: 30 * time.Second, Timeout: 5 * time.Second,
+				},
+			}
+			cfgText := "[conditions.\"vpn ready\"]\nlabel = \"VPN ready\"\nprobe = [\"/bin/test\", \"-f\", " + strconv.Quote(marker) + "]\ninterval = \"30s\"\n"
+			if err := os.WriteFile(filepath.Join(f.root, ".tillr.toml"), []byte(cfgText), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			const runID = "run-item-a-a1"
+			obs := parseObstacle(tc.report)
+			if obs.Problem != "" {
+				t.Fatalf("parse obstacle: %s", obs.Problem)
+			}
+			if err := l.recordObstacleHold(ctx, Decision{
+				ItemID: "item-a", RunRequest: &run.Request{ItemID: "item-a", RunID: runID},
+			}, obs); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := l.probeConditions(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				waits, err := item.ReadConditionWaits(r)
+				if err != nil {
+					return err
+				}
+				got := waits["item-a"]
+				if len(got) != 1 || got[0].ConditionKey != "vpn ready" || got[0].Source != item.ConditionSourceWorkerObstacle || got[0].HeldRunID != runID {
+					t.Fatalf("condition waits while probe fails = %+v", got)
+				}
+				var obstacleHolds int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = 'item-a'`, obstacles.HeldKind).Scan(&obstacleHolds); err != nil {
+					return err
+				}
+				if obstacleHolds != 0 {
+					t.Fatalf("ordinary obstacle holds = %d, want 0 for attached condition", obstacleHolds)
+				}
+				answer, err := Why(r, Pass{Root: f.root, StorePath: f.storePath}, l.cfg.Policy, nil)
+				if err != nil {
+					return err
+				}
+				if len(answer.Conditions) != 1 || answer.Conditions[0].LastProbeStatus != "absent" || answer.Conditions[0].NextProbeAt != now.Add(30*time.Second).Format(time.RFC3339Nano) {
+					t.Fatalf("failed probe condition view = %+v", answer.Conditions)
+				}
+				return nil
+			})
+
+			if err := os.WriteFile(marker, []byte("ready\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Minute)
+			if err := l.probeConditions(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				waits, err := item.ReadConditionWaits(r)
+				if err != nil {
+					return err
+				}
+				if len(waits["item-a"]) != 0 {
+					t.Fatalf("condition waits after passing probe = %+v", waits["item-a"])
+				}
+				var releases int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = 'item-a' AND json_extract(payload, '$.run_id') = ?`, item.WaitReleasedKind, runID).Scan(&releases); err != nil {
+					return err
+				}
+				if releases != 1 {
+					t.Fatalf("held run releases = %d, want 1", releases)
+				}
+				return nil
+			})
+		})
+	}
 }
 
 // TestRequestObstacleHoldsRecordKindAndFields covers every obstacle kind on a filed

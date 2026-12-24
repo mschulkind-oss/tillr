@@ -67,6 +67,7 @@ var ObstacleRequired = map[string][]string{
 // one never makes the obstacle incomplete. A definition obstacle may list the settled
 // decision IDs it breaks on DECISIONS.
 var ObstacleOptional = map[string][]string{
+	ObstacleAccess:     {"CONDITION"},
 	ObstacleDefinition: {"DECISIONS"},
 }
 

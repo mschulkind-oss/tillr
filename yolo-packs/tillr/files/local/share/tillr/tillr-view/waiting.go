@@ -116,6 +116,8 @@ type conditionHoldGroup struct {
 	ProbeConfigured bool              `json:"probe_configured"`
 	LastProbeStatus string            `json:"last_probe_status,omitempty"`
 	LastProbeAt     string            `json:"last_probe_at,omitempty"`
+	LastProbeDetail string            `json:"last_probe_detail,omitempty"`
+	NextProbeAt     string            `json:"next_probe_at,omitempty"`
 	ClearCommand    string            `json:"clear_command"`
 	Items           []conditionWaiter `json:"items"`
 }
@@ -1892,12 +1894,24 @@ func printWaitingConditions(w io.Writer, groups []conditionHoldGroup) error {
 			if status == "" {
 				status = "pending"
 			}
-			header = fmt.Sprintf("  %s (%d waiting; mover: %s; probe: %s)", g.ConditionKey, len(g.Items), g.Mover, status)
+			details := ""
+			if g.LastProbeAt != "" {
+				details += "; last: " + g.LastProbeAt
+			}
+			if g.NextProbeAt != "" {
+				details += "; next: " + g.NextProbeAt
+			}
+			header = fmt.Sprintf("  %s (%d waiting; mover: %s; probe: %s%s)", g.ConditionKey, len(g.Items), g.Mover, status, details)
 		} else {
 			header = fmt.Sprintf("  %s (%d waiting; mover: %s; clear: %s)", g.ConditionKey, len(g.Items), g.Mover, g.ClearCommand)
 		}
 		if _, err := fmt.Fprintln(w, header); err != nil {
 			return err
+		}
+		if g.LastProbeDetail != "" {
+			if _, err := fmt.Fprintf(w, "    probe result: %s\n", strings.Join(strings.Fields(g.LastProbeDetail), " ")); err != nil {
+				return err
+			}
 		}
 		for _, item := range g.Items {
 			reason := strings.Join(strings.Fields(item.Reason), " ")

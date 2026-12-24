@@ -1,5 +1,5 @@
 # kind: required fields; optional fields after a semicolon
-access: MISSING EVIDENCE
+access: MISSING EVIDENCE; CONDITION
 definition: CRITERIA EVIDENCE; DECISIONS
 owner: QUESTION
 seat: TRIED MISSING
