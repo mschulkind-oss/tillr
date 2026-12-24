@@ -277,6 +277,36 @@ func TestRefusedPushDirtyPathChangesNothing(t *testing.T) {
 	}
 }
 
+// NFF-shaped stderr from a hook is not a porcelain ref rejection. It remains an
+// operator-held NFF state instead of triggering replay and then being mislabeled dirty.
+func TestNFFHookFailureDoesNotRebaseDirtyCheckout(t *testing.T) {
+	t.Parallel()
+	p := newPushFixture(t)
+	p.remoteCommit(t, "remote.txt", "remote\n")
+	writeForkFile(t, filepath.Join(p.f.root, "remote.txt"), "owner\n")
+	hook := filepath.Join(p.f.root, ".git", "hooks", "pre-push")
+	writeForkFile(t, hook, "#!/bin/sh\necho \"error: cannot lock ref 'refs/heads/main': reference exists\" >&2\nexit 1\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := runGit(t, p.f.root, "rev-parse", "HEAD")
+
+	_, err := p.l.pushGreenOnce(context.Background(), p.l.cfg.PostLanding.Push)
+	var state *pushStateError
+	if !errors.As(err, &state) || state.Kind != pushKindNFF {
+		t.Fatalf("pushGreenOnce = %T (%v), want *pushStateError(%q)", err, err, pushKindNFF)
+	}
+	if !strings.Contains(state.Detail, "Pull and rebase") {
+		t.Fatalf("NFF detail = %q, want pull/rebase hint", state.Detail)
+	}
+	if runGit(t, p.f.root, "rev-parse", "HEAD") != before {
+		t.Fatal("hook output caused the trunk to be rebased")
+	}
+	if b, err := os.ReadFile(filepath.Join(p.f.root, "remote.txt")); err != nil || string(b) != "owner\n" {
+		t.Fatalf("owner content changed: %q, %v", b, err)
+	}
+}
+
 // A push that fails for another reason is no refusal: nothing is fetched or rebased.
 func TestOrdinaryPushFailureDoesNotRebase(t *testing.T) {
 	t.Parallel()

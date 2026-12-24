@@ -470,7 +470,10 @@ func SessionOwnerGone(r *store.Reader, storePath string, owner Owner) bool {
 	if err != nil || here == nil {
 		return false
 	}
-	if FromOtherDomain(&owner, here) {
+	// A container relaunch can change both the PID namespace and the recorded UID.
+	// Either mismatch makes this process table unable to prove liveness, so use the
+	// lease beside the shared store rather than incorrectly treating the owner as local.
+	if owner.Domain != here.Domain || owner.UID != here.UID {
 		if !SameBoot(owner.Domain, here.Domain) {
 			return true
 		}

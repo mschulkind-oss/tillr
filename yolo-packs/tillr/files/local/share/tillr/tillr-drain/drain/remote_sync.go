@@ -91,8 +91,10 @@ func (l *Loop) pushGreenOnce(ctx context.Context, p settings.Push) (string, erro
 	}
 	green, err := pushGreenChecked(ctx, l.cfg.Root, p, l.greenProofHold)
 	var refused *refusedPushError
-	var state *pushStateError
-	if errors.As(err, &refused) || errors.As(err, &state) && state.Kind == pushKindNFF {
+	// Only a porcelain ref-status rejection carries this marker. NFF-looking
+	// stderr from a hook or broker is an operator-held push state, not evidence
+	// that the remote moved and not permission to rewrite the checkout.
+	if errors.As(err, &refused) {
 		res, err := l.healRefusedPushResult(ctx, p, err)
 		if err == nil {
 			l.maybeRollAfterRemoteSync(ctx, res)

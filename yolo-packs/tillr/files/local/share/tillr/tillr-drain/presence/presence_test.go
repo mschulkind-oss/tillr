@@ -563,6 +563,10 @@ func TestSweepStaleLoopPresence(t *testing.T) {
 
 func TestOwnerDeadAndSessionOwnerGone(t *testing.T) {
 	path, s := openPresenceTestStore(t)
+	identity, err := StoreIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	here, err := CurrentOwner()
 	if err != nil {
 		t.Fatal(err)
@@ -609,6 +613,16 @@ func TestOwnerDeadAndSessionOwnerGone(t *testing.T) {
 
 	foreignDiffBoot := *here
 	foreignDiffBoot.Domain = "other-boot:" + ns
+	foreignUIDRelaunch := *here
+	foreignUIDRelaunch.Domain = boot + ":" + ns + "-relaunched"
+	foreignUIDRelaunch.UID++
+	foreignUIDPresence, err := OpenLoopPresence(identity, foreignUIDRelaunch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := foreignUIDPresence.Close(); err != nil {
+		t.Fatal(err)
+	}
 	foreignZeroPID := foreignDiffBoot
 	foreignZeroPID.PID = 0
 
@@ -630,6 +644,9 @@ func TestOwnerDeadAndSessionOwnerGone(t *testing.T) {
 		}
 		if SessionOwnerGone(r, path, foreignSameBoot) {
 			t.Fatal("SessionOwnerGone(foreign same boot without presence file) = true, want false")
+		}
+		if !SessionOwnerGone(r, path, foreignUIDRelaunch) {
+			t.Fatal("SessionOwnerGone(unheld presence after UID-changing relaunch) = false, want true")
 		}
 		if !SessionOwnerGone(r, path, foreignDiffBoot) {
 			t.Fatal("SessionOwnerGone(foreign different boot) = false, want true")
