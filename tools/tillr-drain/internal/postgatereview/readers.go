@@ -92,6 +92,7 @@ func ComplianceReader(in reviewcheck.ComplianceInput, fp FingerprintContext) Rea
 					Policy:    f.Policy,
 					Heading:   f.Heading,
 					Place:     f.Place,
+					LineQuote: f.LineQuote,
 					ProseOnly: reviewcheck.IsProseOnlyCompliance(f.Policy, f.Heading),
 				})
 			}

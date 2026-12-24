@@ -319,6 +319,23 @@ func readPriorRunsCommon(
 		class         AttemptClass
 		closes, saved bool
 	}
+	postGateReaders := map[string]bool{}
+	judgeRequests, err := r.EventsOfKind(0, "drain.judge.request")
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	for _, e := range judgeRequests {
+		if e.ObjectType != "run" || e.ObjectID == nil {
+			continue
+		}
+		var payload struct {
+			PostGateReader string `json:"post_gate_reader"`
+		}
+		if json.Unmarshal(e.Payload, &payload) == nil && payload.PostGateReader != "" {
+			postGateReaders[*e.ObjectID] = true
+		}
+	}
+
 	byID := make(map[string]disposition, len(outcomes))
 	for _, o := range outcomes {
 		if _, seen := byID[o.Rec.RunID]; !seen {
@@ -425,6 +442,12 @@ func readPriorRunsCommon(
 				(cand.order == prev.order && (cand.startedAt > prev.startedAt || (cand.startedAt == prev.startedAt && cand.rowid > prev.rowid))) {
 				newest[row.itemID] = cand
 			}
+		}
+		// Readers inspect a writer attempt but do not replace it in attempt history.
+		// Otherwise a finished post-gate compliance reader becomes the latest "attempt"
+		// and hides a retry that correctly names its writer run.
+		if postGateReaders[row.rec.RunID] {
+			continue
 		}
 		// Old stores have no workflow tables. Ordinary judges stay excluded there;
 		// with node runs, an evaluator is itself a workflow run and may be returned.

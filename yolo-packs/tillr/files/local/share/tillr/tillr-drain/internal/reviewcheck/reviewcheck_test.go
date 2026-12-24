@@ -113,7 +113,7 @@ func TestReviewCheckComplianceKey(t *testing.T) {
 	a := ComplianceFinding{Policy: "p", Heading: "h", File: "f", Place: "OQ-1", Why: "one wording", LineQuote: "x"}
 	b := ComplianceFinding{Policy: "p", Heading: "h", File: "g", Place: "OQ-2"}
 	a2 := a
-	a2.Why, a2.LineQuote, a2.RuleQuote = "other words", "y", "z"
+	a2.Why, a2.RuleQuote = "other words", "z"
 	if ComplianceKey([]ComplianceFinding{a, b}) != ComplianceKey([]ComplianceFinding{b, a2, a}) {
 		t.Error("key depends on order, wording or duplicates")
 	}
@@ -121,6 +121,11 @@ func TestReviewCheckComplianceKey(t *testing.T) {
 	c.Place = "OQ-3"
 	if ComplianceKey([]ComplianceFinding{a}) == ComplianceKey([]ComplianceFinding{c}) {
 		t.Error("place not in key")
+	}
+	d := a
+	d.LineQuote = "a different offending term"
+	if ComplianceKey([]ComplianceFinding{a}) == ComplianceKey([]ComplianceFinding{d}) {
+		t.Error("offending line not in key")
 	}
 }
 
@@ -484,12 +489,17 @@ func TestProseOnlyComplianceHelpers(t *testing.T) {
 	}
 }
 
+<<<<<<< ours
 func TestComplianceRepeatsKeysSpecificFindingByPlace(t *testing.T) {
+=======
+func TestComplianceRepeatsMatchesFindingPlaceAndIgnoresWording(t *testing.T) {
+>>>>>>> theirs
 	t.Parallel()
 	prior := []string{ComplianceKey([]ComplianceFinding{
-		{Policy: "p", Heading: "h", File: "a.md", Place: "S1"},
-		{Policy: "p", Heading: "g", File: "a.md", Place: "S2"},
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "old term"},
+		{Policy: "p", Heading: "g", File: "a.md", Place: "S2", LineQuote: "fixed term"},
 	})}
+<<<<<<< ours
 	moved := []Objection{
 		{Policy: "p", Heading: "h", File: "a.md", Place: "S9", Text: "reworded"},
 		{Policy: "p", Heading: "h", File: "a.md", Place: "S10"},
@@ -504,6 +514,18 @@ func TestComplianceRepeatsKeysSpecificFindingByPlace(t *testing.T) {
 	got := ComplianceRepeats(prior, same)
 	if len(got) != 1 || got[0] != "compliance-repeat:p\x1fh\x1fa.md\x1fS1" {
 		t.Fatalf("ComplianceRepeats = %q, want the same wording-independent finding key", got)
+=======
+	objs := []Objection{
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "old term", Text: "reworded"},
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S1", LineQuote: "new term", Text: "same place, different finding"},
+		{Policy: "p", Heading: "h", File: "a.md", Place: "S9", LineQuote: "old term", Text: "same rule, different place"},
+		{Policy: "p", Heading: "h", File: "b.md", Place: "S1"},
+		{Policy: "", Heading: "h", File: "a.md", Place: "S1"},
+	}
+	got := ComplianceRepeats(prior, objs)
+	if len(got) != 1 || !strings.Contains(got[0], "p\x1fh\x1fa.md\x1fS1") {
+		t.Fatalf("ComplianceRepeats = %q, want one repeat of (p, h, a.md, S1)", got)
+>>>>>>> theirs
 	}
 	if r := ComplianceRepeats(nil, same); len(r) != 0 {
 		t.Fatalf("no prior must not repeat: %q", r)

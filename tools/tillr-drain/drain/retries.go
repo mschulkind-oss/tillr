@@ -71,6 +71,78 @@ func answeredDesignRunCircuitRetry(r *store.Reader, itemID, runID string) (answe
 	return true, states[itemID].Tripped, nil
 }
 
+// postGateRetryRuns resolves either spelling of a held post-gate attempt to the reader run
+// whose outcome is validated and the writer run the planner must retry. This keeps the old
+// reader-run command valid while allowing operators to name the worker attempt directly.
+func postGateRetryRuns(r *store.Reader, itemID, requestedRunID string) (inspectRunID, supersedeRunID string, err error) {
+	var requestedItem, requestedState string
+	if err := r.QueryRow(
+		`SELECT COALESCE(item_id, ''), state FROM runs WHERE run_id = ?`, requestedRunID,
+	).Scan(&requestedItem, &requestedState); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return requestedRunID, requestedRunID, nil
+		}
+		return "", "", readFailure(err)
+	}
+	if requestedItem != itemID || !terminalRunStates[requestedState] {
+		return requestedRunID, requestedRunID, nil
+	}
+
+	var writerRunID string
+	if err := r.QueryRow(
+		`SELECT COALESCE(json_extract(payload, '$.writer_run_id'), '')
+		   FROM events
+		  WHERE kind = ? AND object_type = 'run' AND object_id = ? AND json_valid(payload)
+		    AND COALESCE(json_extract(payload, '$.post_gate_reader'), '') <> ''
+		  ORDER BY seq DESC LIMIT 1`, judgeRequestKind, requestedRunID,
+	).Scan(&writerRunID); err == nil && writerRunID != "" {
+		var writerItem, writerState string
+		if err := r.QueryRow(`SELECT COALESCE(item_id, ''), state FROM runs WHERE run_id = ?`, writerRunID).Scan(&writerItem, &writerState); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return requestedRunID, requestedRunID, nil
+			}
+			return "", "", readFailure(err)
+		}
+		if writerItem == itemID && terminalRunStates[writerState] {
+			return requestedRunID, writerRunID, nil
+		}
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", readFailure(err)
+	}
+
+	var latest string
+	if err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return requestedRunID, requestedRunID, nil
+		}
+		return "", "", readFailure(err)
+	}
+	if latest == requestedRunID {
+		return requestedRunID, requestedRunID, nil
+	}
+
+	var child bool
+	if err := r.QueryRow(
+		`SELECT EXISTS (
+		   SELECT 1 FROM events
+		   WHERE kind = ? AND object_type = 'run' AND object_id = ?
+		     AND json_valid(payload)
+		     AND COALESCE(json_extract(payload, '$.writer_run_id'), '') = ?
+		     AND COALESCE(json_extract(payload, '$.post_gate_reader'), '') <> ''
+		 )`, judgeRequestKind, latest, requestedRunID,
+	).Scan(&child); err != nil {
+		return "", "", readFailure(err)
+	}
+	if child {
+		return latest, requestedRunID, nil
+	}
+	return requestedRunID, requestedRunID, nil
+}
+
 func latestRetryRunCommand(r *store.Reader, itemID string) string {
 	var latest string
 	if err := r.QueryRow(
@@ -145,6 +217,11 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, readFailure(err)
 	}
 	lc := lifecycleFor(declared.Parsed, kind)
+	inspectRunID, retrySupersedesRunID, err := postGateRetryRuns(tx.Reader(), req.ItemID, req.RunID)
+	if err != nil {
+		return Retry{}, err
+	}
+	req.RunID = inspectRunID
 	// splitHeld is true when the run this retry supersedes is the closing check holding a
 	// split parent on its parts. Such a parent stays blocked on waiting_on.source="split":
 	// the retry is recorded, and the split closing check releases the hold it names.
@@ -421,9 +498,9 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}
 
 	retry := Retry{
-		RetryID:         retryID(req.ItemID, req.RunID),
+		RetryID:         retryID(req.ItemID, retrySupersedesRunID),
 		ItemID:          req.ItemID,
-		SupersedesRunID: req.RunID,
+		SupersedesRunID: retrySupersedesRunID,
 		RequestedBy:     req.By,
 		Reason:          req.Why,
 		RequestedAt:     at,
@@ -439,7 +516,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		// Keep one authorization per run. The only replacement is an explicit gate
 		// acknowledgment when the existing authorization does not cover the verdict.
 		replace := false
-		if existingItemID == req.ItemID && existingRunID == req.RunID && req.Acknowledge == RetryAckGateFailed {
+		if existingItemID == req.ItemID && existingRunID == retry.SupersedesRunID && req.Acknowledge == RetryAckGateFailed {
 			acks, err := readRetryAcks(tx.Reader())
 			if err != nil {
 				return Retry{}, err

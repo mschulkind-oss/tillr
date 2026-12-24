@@ -70,9 +70,16 @@ func Decide(res RunResult, prior []string, writerResponse string) Route {
 // DecideWithOptions routes a reader run with candidate-level context. Prose-only
 // compliance objections on a design document already landed on trunk degrade to advisory
 // in a build/implementation phase. Otherwise a compliance objection repeating the same
+<<<<<<< ours
 // prior (policy, heading, file, place) is an identical repeat and stops for the owner
 // (OQ-DR2). A finding that moved is repaired normally. Nothing counts rounds or attempts
 // (OQ-PT6).
+=======
+// prior (policy, heading, file, finding location) is an identical repeat and stops for the
+// owner (OQ-DR2). A different place or offending line is a different finding, even under
+// the same rule. Nothing
+// counts rounds or attempts (OQ-PT6).
+>>>>>>> theirs
 func DecideWithOptions(res RunResult, prior []string, writerResponse string, opts DecideOptions) Route {
 	if len(res.Unreadable) > 0 {
 		return Route{Action: ActionUnreadable, Unreadable: append([]string(nil), res.Unreadable...)}
@@ -125,7 +132,20 @@ func DecideWithOptions(res RunResult, prior []string, writerResponse string, opt
 		Advisory:      advisory,
 	}
 	rep := reviewcheck.IdenticalRepeats(prior, keys)
-	rep = append(rep, reviewcheck.ComplianceRepeats(prior, objs)...)
+	coveredCompliance := map[[4]string]bool{}
+	for _, key := range rep {
+		for _, tuple := range reviewcheck.ComplianceKeyTuples(key) {
+			coveredCompliance[tuple] = true
+		}
+	}
+	for _, repeat := range reviewcheck.ComplianceRepeats(prior, objs) {
+		body := strings.TrimPrefix(repeat, "compliance-repeat:")
+		parts := strings.Split(body, "\x1f")
+		if len(parts) == 4 && coveredCompliance[[4]string{parts[0], parts[1], parts[2], parts[3]}] {
+			continue
+		}
+		rep = append(rep, repeat)
+	}
 	if len(rep) > 0 {
 		r.Action = ActionOwnerStop
 		r.Repeats = rep

@@ -245,12 +245,14 @@ func ValidateCompliance(raw []byte, in ComplianceInput) (ComplianceVerdict, erro
 	return v, nil
 }
 
-// ComplianceKey is the wording-independent repeat key of a compliance objection: the
-// sorted, de-duplicated (policy, heading, file, place) tuples (D-DP8, D-RJ4).
+// ComplianceKey is the repeat key of a compliance objection: the sorted, de-duplicated
+// (policy, heading, file, finding location) tuples (D-DP8, D-RJ4). The location carries
+// both the reported place and the exact offending line, so a new term under the same rule
+// is forward progress rather than an identical repeat.
 func ComplianceKey(findings []ComplianceFinding) string {
 	tuples := make([]string, 0, len(findings))
 	for _, f := range findings {
-		tuples = append(tuples, strings.Join([]string{f.Policy, f.Heading, f.File, f.Place}, "\x1f"))
+		tuples = append(tuples, strings.Join([]string{f.Policy, f.Heading, f.File, complianceFindingPlace(f.Place, f.LineQuote)}, "\x1f"))
 	}
 	return "compliance:" + joinSorted(tuples)
 }
@@ -264,7 +266,7 @@ func ComplianceKeyFromObjections(objs []Objection) string {
 		if o.Policy == "" {
 			continue
 		}
-		tuples = append(tuples, strings.Join([]string{o.Policy, o.Heading, o.File, o.Place}, "\x1f"))
+		tuples = append(tuples, strings.Join([]string{o.Policy, o.Heading, o.File, complianceFindingPlace(o.Place, o.LineQuote)}, "\x1f"))
 	}
 	if len(tuples) == 0 {
 		return ""
@@ -272,8 +274,8 @@ func ComplianceKeyFromObjections(objs []Objection) string {
 	return "compliance:" + joinSorted(tuples)
 }
 
-// ComplianceKeyTuples decodes the (policy, heading, file, place) tuples encoded in a
-// key produced by ComplianceKey. Non-compliance or unparseable keys return nil.
+// ComplianceKeyTuples decodes the (policy, heading, file, finding location) tuples encoded
+// in a key produced by ComplianceKey. Non-compliance or unparseable keys return nil.
 func ComplianceKeyTuples(key string) [][4]string {
 	body, ok := strings.CutPrefix(key, "compliance:")
 	if !ok || body == "" {
@@ -290,11 +292,19 @@ func ComplianceKeyTuples(key string) [][4]string {
 	return out
 }
 
+<<<<<<< ours
 // ComplianceRepeats returns the (policy, heading, file, place) tuples of objs that a prior
 // recorded compliance key already objected to, as sorted, de-duplicated wording-independent
 // keys. A finding that moved to another place is forward progress, not an identical repeat.
 // A non-empty result is an identical repeat for the owner (OQ-DR2); nothing is counted, so
 // no attempt or round budget exists (OQ-PT6).
+=======
+// ComplianceRepeats returns the (policy, heading, file, finding location) tuples of objs
+// that a prior recorded compliance key already objected to. A changed place or offending
+// line names a different finding, even when it invokes the same rule in the same file. A
+// non-empty result is an identical repeat for the owner (OQ-DR2); nothing is counted, so no
+// attempt or round budget exists (OQ-PT6).
+>>>>>>> theirs
 func ComplianceRepeats(prior []string, objs []Objection) []string {
 	seen := map[[4]string]bool{}
 	for _, k := range prior {
@@ -304,7 +314,11 @@ func ComplianceRepeats(prior []string, objs []Objection) []string {
 	}
 	var hits []string
 	for _, o := range objs {
+<<<<<<< ours
 		key := [4]string{o.Policy, o.Heading, o.File, o.Place}
+=======
+		key := [4]string{o.Policy, o.Heading, o.File, complianceFindingPlace(o.Place, o.LineQuote)}
+>>>>>>> theirs
 		if o.Policy != "" && seen[key] {
 			hits = append(hits, "compliance-repeat:"+strings.Join(key[:], "\x1f"))
 		}
@@ -328,6 +342,13 @@ func strictDecode(raw []byte, v any) error {
 		return fmt.Errorf("verdict holds more than one JSON value")
 	}
 	return nil
+}
+
+func complianceFindingPlace(place, lineQuote string) string {
+	if lineQuote == "" {
+		return place
+	}
+	return place + "\x1d" + squash(lineQuote)
 }
 
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }

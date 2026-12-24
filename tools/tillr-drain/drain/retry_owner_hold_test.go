@@ -3,12 +3,104 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestRetryAcceptsWriterRunForLatestPostGateReaderHold(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	writerRunID := d.RunRequest.RunID
+	readerRunID := writerRunID + "-pgr-compliance-29a3e147-judge-fresh"
+	readerAt := l.cfg.Now().Add(time.Second)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{
+			RunID:        readerRunID,
+			ItemID:       d.ItemID,
+			LaneID:       d.LaneID,
+			Backend:      "fixture",
+			Seat:         "compliance",
+			Node:         "post-gate-compliance-29a3e147",
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			StartedAt:    readerAt.Format(time.RFC3339),
+			FinishedAt:   readerAt.Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(map[string]string{
+			"writer_run_id":    writerRunID,
+			"post_gate_reader": "compliance",
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind: judgeRequestKind, ObjectType: "run", ObjectID: &readerRunID,
+			Payload: payload, At: readerAt,
+		}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE items SET state='blocked', waiting_on=? WHERE item_id=?`,
+			`{"waiter":"owner","reason":"compliance-repeat"}`, d.ItemID)
+		return err
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		priors, err := readPriorRuns(r)
+		if err != nil {
+			return err
+		}
+		_, latest := indexPriorRuns(priors)
+		if latest[d.ItemID] != writerRunID {
+			t.Fatalf("latest worker attempt = %q, want %q (reader %q is not an attempt)", latest[d.ItemID], writerRunID, readerRunID)
+		}
+		for _, requested := range []string{writerRunID, readerRunID} {
+			inspect, supersede, err := postGateRetryRuns(r, d.ItemID, requested)
+			if err != nil {
+				return err
+			}
+			if inspect != readerRunID || supersede != writerRunID {
+				t.Fatalf("postGateRetryRuns(%q) = (%q, %q), want (%q, %q)", requested, inspect, supersede, readerRunID, writerRunID)
+			}
+		}
+		return nil
+	})
+
+	var retry Retry
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		var err error
+		retry, err = AuthorizeRetry(ctx, tx, RetryRequest{
+			ItemID: d.ItemID, RunID: writerRunID, By: "whale",
+			Why: "repair the latest post-gate compliance finding", At: readerAt.Add(time.Second),
+		})
+		return err
+	})
+	if retry.SupersedesRunID != writerRunID {
+		t.Fatalf("retry supersedes %q, want writer run %q", retry.SupersedesRunID, writerRunID)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		var waiting sql.NullString
+		if err := r.QueryRow(`SELECT state, waiting_on FROM items WHERE item_id=?`, d.ItemID).Scan(&state, &waiting); err != nil {
+			return err
+		}
+		if state != StateInQueue || waiting.String != "" {
+			t.Fatalf("after retry: state=%q waiting_on=%q, want in-queue", state, waiting.String)
+		}
+		return nil
+	})
+}
 
 // A run held on an owner obstacle leaves its item blocked on the design seat. When a verify-triage
 // fault also names that run, tillr-drain retry must supersede the run and return the item

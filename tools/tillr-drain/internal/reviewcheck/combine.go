@@ -29,6 +29,7 @@ type Objection struct {
 	Policy    string // compliance policy id, when Reader == ReaderCompliance
 	Heading   string // compliance rule id/heading, when Reader == ReaderCompliance
 	Place     string // compliance finding location, when Reader == ReaderCompliance
+	LineQuote string // exact offending line, when Reader == ReaderCompliance
 	ProseOnly bool   // true for style/prose-only compliance objections
 }
 

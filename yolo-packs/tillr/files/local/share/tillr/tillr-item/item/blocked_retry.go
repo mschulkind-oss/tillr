@@ -239,8 +239,22 @@ func isRunSuperseded(r *store.Reader, itemID, runID string) (bool, error) {
 	}
 	var exists bool
 	err = r.QueryRow(
-		`SELECT EXISTS (SELECT 1 FROM retries WHERE item_id = ? AND supersedes_run_id = ?)`,
-		itemID, runID,
+		`SELECT EXISTS (
+		   SELECT 1 FROM retries WHERE item_id = ? AND supersedes_run_id = ?
+		   UNION ALL
+		   SELECT 1
+		     FROM events judge
+		     JOIN retries retry
+		       ON retry.item_id = ?
+		      AND retry.supersedes_run_id = CASE WHEN json_valid(judge.payload)
+		           THEN json_extract(judge.payload, '$.writer_run_id') END
+		    WHERE judge.kind = 'drain.judge.request'
+		      AND judge.object_type = 'run'
+		      AND judge.object_id = ?
+		      AND json_valid(judge.payload)
+		      AND COALESCE(json_extract(judge.payload, '$.post_gate_reader'), '') <> ''
+		 )`,
+		itemID, runID, itemID, runID,
 	).Scan(&exists)
 	return exists, err
 }
