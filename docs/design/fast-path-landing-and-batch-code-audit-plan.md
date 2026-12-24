@@ -1,7 +1,7 @@
 ---
 title: "Implementation plan: fast-path landing and batch code-audit"
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-12-24
 updated: 2026-12-24
 planning-actions: none
@@ -25,7 +25,7 @@ vantage:
 
 # Implementation plan: fast-path landing and batch code-audit
 
-**Status:** 2026-12-24. All five tasks have landed, but fp-5 needs two corrections, so the stage stays `DECIDED`. See [Build state](#build-state). Written against `360b88870e46f4caebefe7ffd7d4639769c66262`.
+**Status:** 2026-12-24. All five tasks are built. See [Build state](#build-state). Written against `360b88870e46f4caebefe7ffd7d4639769c66262`.
 
 **Design:** [`fast-path-landing-and-batch-code-audit.md`](./fast-path-landing-and-batch-code-audit.md).
 
@@ -35,7 +35,7 @@ Precedence: the design wins on behavior; the current tree wins on facts; this pl
 
 ## Build state
 
-Checked on 2026-12-24 against `3ec47104c17ce148742dab3c4fcf482b759f0990`; fp-5 was checked again at `6a338865c2c6a0988f758325150ae6beba81547e`.
+Checked on 2026-12-24 against `3ec47104c17ce148742dab3c4fcf482b759f0990`; fp-5 was checked again at `51c518a4aa7b13f7ec08a41585dda668b6a24dd2`.
 
 | Task | Landed in | State |
 | :--- | :--- | :--- |
@@ -43,19 +43,14 @@ Checked on 2026-12-24 against `3ec47104c17ce148742dab3c4fcf482b759f0990`; fp-5 w
 | fp-2, soft disjoint dispatch | `c3281bb4` | Built. `Loop.derivedPathInputs` now gives the planner the running settings' derived paths, and `Loop.trunkLandRevision` reads the revision the lander will use from the trunk commit. The paths are excluded only when the two revisions match. `TestPassIgnoresDerivedPathsTheTrunkDeclares` and `TestLandedRegeneratorReachesTheRunningPlanner` cover it. |
 | fp-3, single-worker default | `263d8aac` | Built. |
 | fp-4, ten-commit code-audit | `5469d26f` | Built. `Loop.Run` starts the actor and each landing wakes it. |
-| fp-5, regeneration before the gate | `9e79645f`, `b2f77c2b` | Built and connected, with two corrections owed below. The first commit is the `tillr-land` half. The second makes `ProcessSteps.Land` gate the regenerated commit and land again with that verdict, and declares `pack-sync` in `.tillr.toml`. `TestLandRegatesExactCommitBeforeRetry` covers the exchange. |
+| fp-5, regeneration before the gate | `9e79645f`, `b2f77c2b` | Built. The first commit is the `tillr-land` half. The second makes `ProcessSteps.Land` gate the regenerated commit and land again with that verdict, and declares `pack-sync` in `.tillr.toml`. `TestLandRegatesExactCommitBeforeRetry` covers the exchange. |
 
-Three pieces of fp-5 remain, and one commit can carry them all:
+The completion check found two defects in fp-5. Both are fixed:
 
-1. **Declare everything `pack-sync` writes.** Set `derived_paths` in `.tillr.toml` to the four `pack-sync` entries in [Section 6.1 of the design](./fast-path-landing-and-batch-code-audit.md#61-strict-repository-declaration). `TestRepositorySettingsLoadPackSyncRegenerator` in `tools/tillr-drain/drain/derived_paths_test.go` pins the old single value, so change the test first and watch it fail. Check with `settings.MatchAnyScopePath` that:
-   - the entry covers a path under `packmirror.MirrorRoot`, a path under `packmirror.StatemapMirrorRoot`, `packmirror.TillrStatemapSkillDst`, `packmirror.SupportRevisionRelPath` and `packmirror.SupportArchiveRelPath`; and
-   - it does not cover `packmirror.StatemapSkillSrc` or `tools/tillr/buildstamp/support.go`.
-2. **Kill the process group through the helper.** In `regenCheckout.run` in `tools/tillr-land/land/regenerators.go`, replace both `syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)` calls with `procgroup.Kill(cmd.Process.Pid)`. `Setpgid` makes the process ID the group ID, so the target does not change. `TestNoDirectGroupKillOutsideHelper` in `tools/tillr/procgroup/procgroup_test.go` is already the failing test. Run the regenerator tests in `tools/tillr-land/land/` as well. If a trunk repair has already replaced the calls, skip this piece.
-3. **Close out the documents.** Once pieces 1 and 2 are in the tree, set this plan and the design to `stage: BUILT` and update the `fp-5` entry in `docs/roadmap.md`.
+- **Undeclared outputs.** `.tillr.toml` declared only `yolo-packs/tillr/**`, but `pack-sync` also writes the statemap pack's mirror and two support files. The lander would have refused a landing where regeneration changed one of them. The commit that marked this plan `BUILT` declares all four entries, and `TestRepositorySettingsLoadPackSyncRegenerator` checks them against the paths in `packmirror`.
+- **Raw group kills.** `regenCheckout.run` called `syscall.Kill` on the process group directly. `9728a179` replaced both calls with `procgroup.Kill`, and `TestNoDirectGroupKillOutsideHelper` covers them.
 
-Run `just pack-sync` after the Go edits and commit the mirrors it changes.
-
-**If the gate is red for another reason.** These three pieces are all the work left here. A check that fails the same way on the base, in files this work does not touch, belongs to its trunk repair. Report a `trunk` obstacle and leave the candidate as it is: it needs a new gate run after the repair, not a design change. `TestNoDirectGroupKillOutsideHelper` is the exception while the lander still has raw kills, because piece 2 fixes them.
+One limit remains. The `yolo-packs/tillr/**` pattern also covers hand-written pack files, such as `yolo-packs/tillr/skills/whale/SKILL.md`. The planner therefore does not steer two items away from editing the same one at once. That costs only a scheduling hint: a real conflict is still found when the second item lands.
 
 ## Current map and tree correction
 

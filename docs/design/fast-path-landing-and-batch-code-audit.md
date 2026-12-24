@@ -1,11 +1,11 @@
 ---
 title: "Fast landing: avoid predictable collisions, keep routine work light, audit landed batches"
 status: accepted
-stage: DECIDED
+stage: BUILT
 stage-since: 2026-12-24
 updated: 2026-12-24
 verified: 2026-12-24
-verified_commit: 3ec47104c17ce148742dab3c4fcf482b759f0990
+verified_commit: 51c518a4aa7b13f7ec08a41585dda668b6a24dd2
 tags:
   - tillr
   - drain
@@ -28,11 +28,12 @@ vantage:
 
 # Fast landing: avoid predictable collisions, keep routine work light, audit landed batches
 
-**Status:** 2026-12-24. Decided and mostly built; two corrections to regeneration are still owed, so the stage stays `DECIDED`. Checked against `3ec47104c17ce148742dab3c4fcf482b759f0990`; regeneration was checked again at `6a338865c2c6a0988f758325150ae6beba81547e`.
+**Status:** 2026-12-24. Built. Checked against `51c518a4aa7b13f7ec08a41585dda668b6a24dd2`, plus the complete `pack-sync` declaration made with this update.
 
-- **Built:** strict regenerator settings, soft disjoint dispatch, the single-worker default, the ten-commit code-audit, regeneration inside `tillr-land`, derived-path exclusion in the drain's planner, and the drain's answer to `regenerated-tree-ungated`. For that answer, `ProcessSteps.Land` gates the regenerated commit and lands again with `--regenerated-verdict`.
-- **Owed, declaration:** `.tillr.toml` declares only `yolo-packs/tillr/**` for `pack-sync`, but the command writes three other tracked outputs. A landing where regeneration changes one of them is refused. [Section 6.1](#61-strict-repository-declaration) gives the full list.
-- **Owed, group kill:** the lander stops a regenerator's process group with raw `syscall.Kill` calls, which the repository's `TestNoDirectGroupKillOutsideHelper` forbids. [Section 6.2](#62-regenerate-before-the-final-gate) names the helper to use.
+- **Dispatch and routine work:** soft disjoint dispatch, derived-path exclusion in the drain's planner, and the single-worker default.
+- **Audit:** the detached ten-commit code-audit.
+- **Regeneration:** strict settings, regeneration inside `tillr-land`, and the drain's answer to `regenerated-tree-ungated`. For that answer, `ProcessSteps.Land` gates the regenerated commit and lands again with `--regenerated-verdict`.
+- **This repository's declaration:** `.tillr.toml` declares every tracked path `pack-sync` writes, as listed in [Section 6.1](#61-strict-repository-declaration).
 
 The [build plan](./fast-path-landing-and-batch-code-audit-plan.md#build-state) has the evidence for each task. [Section 2](#2-terms-and-current-seams) describes the tree before the build, at `360b88870e46f4caebefe7ffd7d4639769c66262`.
 

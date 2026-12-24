@@ -50,7 +50,12 @@ disabled_tests = "tools/gate/disabled-tests.json"
 [[land.regenerators]]
 id = "pack-sync"
 command = ["just", "pack-sync"]
-derived_paths = ["yolo-packs/tillr/**"]
+derived_paths = [
+  "yolo-packs/tillr/**",
+  "yolo-packs/statemap/files/local/share/statemap/**",
+  "tools/tillr/buildstamp/support-revision",
+  "tools/tillr/buildstamp/support.tar.gz",
+]
 timeout = "10m"
 
 [[tickets.route]]

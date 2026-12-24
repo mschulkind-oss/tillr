@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/packmirror"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -63,9 +64,23 @@ func TestRepositorySettingsLoadPackSyncRegenerator(t *testing.T) {
 		t.Fatalf("regenerators = %+v", cfg.Land.Regenerators)
 	}
 	got := cfg.Land.Regenerators[0]
-	if got.ID != "pack-sync" || !slices.Equal(got.Command, []string{"just", "pack-sync"}) ||
-		!slices.Equal(got.DerivedPaths, []string{"yolo-packs/tillr/**"}) {
+	if got.ID != "pack-sync" || !slices.Equal(got.Command, []string{"just", "pack-sync"}) {
 		t.Fatalf("pack-sync regenerator = %+v", got)
+	}
+	// The lander refuses a tree when the command writes a path the entry does not declare,
+	// so the entry must cover every output of packmirror.Sync and none of its sources.
+	for path, want := range map[string]bool{
+		packmirror.MirrorRoot + "/tillr-land/main.go":    true,
+		packmirror.StatemapMirrorRoot + "/spec/model.go": true,
+		packmirror.TillrStatemapSkillDst:                 true,
+		packmirror.SupportRevisionRelPath:                true,
+		packmirror.SupportArchiveRelPath:                 true,
+		packmirror.StatemapSkillSrc:                      false,
+		"tools/tillr/buildstamp/support.go":              false,
+	} {
+		if covered := settings.MatchAnyScopePath(got.DerivedPaths, path); covered != want {
+			t.Errorf("derived_paths %q covers %s = %t, want %t", got.DerivedPaths, path, covered, want)
+		}
 	}
 	if got.Timeout.String() != "10m0s" {
 		t.Fatalf("timeout = %s", got.Timeout)
