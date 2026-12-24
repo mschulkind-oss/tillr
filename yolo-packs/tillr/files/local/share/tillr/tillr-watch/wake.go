@@ -30,7 +30,7 @@ const (
 	notifyCooldownMultiplier = 19
 	// missedHintRecheck bounds how long a foreground waiter can sleep on a
 	// wake hint the publisher dropped (publishers give up after 5 ms).
-	missedHintRecheck = 5 * time.Second
+	missedHintRecheck = 2 * time.Second
 )
 
 var (
