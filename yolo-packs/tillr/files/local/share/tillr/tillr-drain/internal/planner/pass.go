@@ -98,6 +98,18 @@ var PendingHistoryKinds = pendingprojection.Kinds
 // for tests that keep an application's fold in its read phase.
 var PendingFolds atomic.Int64
 
+// countPendingFold counts one full fold globally and on the store's cache entry.
+func countPendingFold(r *store.Reader) {
+	PendingFolds.Add(1)
+	path := r.StorePath()
+	if path == "" {
+		path, _ = runhistory.ReaderStorePath(r)
+	}
+	if path != "" {
+		PendingHistoryCacheFor(path).Folds.Add(1)
+	}
+}
+
 // PendingDeltaFoldHook observes the fold itself, including incremental reads.
 var PendingDeltaFoldHook func()
 
@@ -189,7 +201,7 @@ func PendingCheckoutLanes(r *store.Reader, itemIDs []string) (map[string]bool, e
 // ReadPendingHistoryForItems folds active work and outstanding terminal work for
 // itemIDs. runIDs supports callers using the legacy event lookup.
 func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*PendingWork, map[string]*PendingWork, error) {
-	PendingFolds.Add(1)
+	countPendingFold(r)
 	state := NewPendingHistoryState()
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return state.Works, state.ByRun, nil
@@ -341,7 +353,7 @@ func ReadPendingHistoryState(r *store.Reader) (*PendingHistoryState, error) {
 }
 
 func ReadPendingHistoryStateWithHook(r *store.Reader, hook func()) (*PendingHistoryState, error) {
-	PendingFolds.Add(1)
+	countPendingFold(r)
 	if hook != nil {
 		hook()
 	}

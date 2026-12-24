@@ -120,7 +120,6 @@ const AuxiliaryAttemptKind = internalplanner.AuxiliaryAttemptKind
 
 var (
 	pendingHistoryKinds = internalplanner.PendingHistoryKinds
-	pendingFolds        = &internalplanner.PendingFolds
 	planDefinitionCalls = internalplanner.PlanDefinitionCalls
 	planItemsHook       = internalplanner.PlanItemsHook
 )

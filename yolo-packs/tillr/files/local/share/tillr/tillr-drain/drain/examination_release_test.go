@@ -425,9 +425,8 @@ func TestCandidateReleaseLosesClaimBeforeResetIntent(t *testing.T) {
 	// The last liveness scan precedes the reset-intent writer. Reap the
 	// newly acquired lease here, not before releaseCandidate claims it.
 	scan := liveRunWorkers
-	t.Cleanup(func() { liveRunWorkers = scan })
 	reaped := false
-	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+	l.cfg.LiveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
 		procs, err := scan(path, id, here)
 		if err == nil && path == f.storePath && id == "" && !reaped {
 			reapCandidateClaim(t, f, c, l.cfg.Now())

@@ -506,9 +506,7 @@ func TestReclaimDetachedGateKeepsLeaseOnClosedItemWhenProcessIsLive(t *testing.T
 	}
 	writeForkFile(t, filepath.Join(dir, GateDoneFile), string(donePayload))
 
-	origWorkers := liveRunWorkers
-	t.Cleanup(func() { liveRunWorkers = origWorkers })
-	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+	l.cfg.LiveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
 		if id == runID {
 			return []*runFaceOwner{{LoopOwner: *owner}}, nil
 		}

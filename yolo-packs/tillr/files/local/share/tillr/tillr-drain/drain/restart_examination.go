@@ -13,11 +13,11 @@ import (
 )
 
 func (l *Loop) interruptBuildRun(id string) error {
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}
-	workers, err := liveRunWorkers(l.cfg.Store, id, here)
+	workers, err := l.liveRunWorkers(l.cfg.Store, id, here)
 	if err != nil {
 		return err
 	}
@@ -245,7 +245,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		readySeq     int64
 		terminal     bool
 	}
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}
@@ -428,7 +428,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				if err != nil {
 					return err
 				}
-				workers, err := liveRunWorkers(l.cfg.Store, rid, here)
+				workers, err := l.liveRunWorkers(l.cfg.Store, rid, here)
 				if err != nil {
 					return err
 				}

@@ -268,7 +268,7 @@ func (l *Loop) heldChildrenLanes() (out []string) {
 }
 
 func (l *Loop) processInLane(p *runFaceOwner, lane string) (bool, error) {
-	return procguard.ProcessInCheckout(p, filepath.Join(l.cfg.LaneRoot, lane))
+	return l.processInCheckout(p, filepath.Join(l.cfg.LaneRoot, lane))
 }
 
 func holdLaneChildrenRefusal(lane string, pids []int, leftBy, endedRunID string) *LaneRefusalError {

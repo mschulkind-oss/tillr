@@ -464,10 +464,10 @@ func (a *deliveryAdapter) startOwnership(ctx context.Context) error {
 }
 
 func (a *deliveryAdapter) withLoopOwner(owner LoopOwner, change func() error) error {
-	here := currentLoopOwner
-	a.t.Cleanup(func() { currentLoopOwner = here })
-	currentLoopOwner = func() (*LoopOwner, error) { return &owner, nil }
-	defer func() { currentLoopOwner = here }()
+	here := a.l.cfg.CurrentLoopOwner
+	a.t.Cleanup(func() { a.l.cfg.CurrentLoopOwner = here })
+	a.l.cfg.CurrentLoopOwner = func() (*LoopOwner, error) { return &owner, nil }
+	defer func() { a.l.cfg.CurrentLoopOwner = here }()
 	return change()
 }
 

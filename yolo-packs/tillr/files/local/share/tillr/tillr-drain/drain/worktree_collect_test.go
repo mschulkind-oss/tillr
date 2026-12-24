@@ -1526,12 +1526,10 @@ func TestCollectIdleWorktreesScansLiveRunWorkersAtMostOnce(t *testing.T) {
 	})
 
 	var calls atomic.Int64
-	orig := liveRunWorkers
-	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+	l.cfg.LiveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
 		calls.Add(1)
 		return nil, nil
 	}
-	t.Cleanup(func() { liveRunWorkers = orig })
 
 	worktreebudget.InvalidateLaneRoot(f.laneRoot)
 	walksBefore := worktreebudget.DefaultCacheWalks()
@@ -1692,23 +1690,21 @@ func TestPeriodicDirGCReportsIncompleteProcessProbeOnce(t *testing.T) {
 	}
 	for _, stage := range []string{"owner", "scan", "cwd"} {
 		t.Run(stage, func(t *testing.T) {
-			owner, scan, checkout := currentLoopOwner, liveRunWorkers, processInCheckout
-			t.Cleanup(func() { currentLoopOwner, liveRunWorkers, processInCheckout = owner, scan, checkout })
+			l, reports := newWorktreeCollectTestLoop(t, f)
 			failure := errors.New("fixture " + stage + " failed")
-			currentLoopOwner = func() (*LoopOwner, error) {
+			l.cfg.CurrentLoopOwner = func() (*LoopOwner, error) {
 				if stage == "owner" {
 					return nil, failure
 				}
 				return &LoopOwner{}, nil
 			}
-			liveRunWorkers = func(string, string, *LoopOwner) ([]*runFaceOwner, error) {
+			l.cfg.LiveRunWorkers = func(string, string, *LoopOwner) ([]*runFaceOwner, error) {
 				if stage == "scan" {
 					return nil, failure
 				}
 				return []*runFaceOwner{{}}, nil
 			}
-			processInCheckout = func(*runFaceOwner, string) (bool, error) { return false, failure }
-			l, reports := newWorktreeCollectTestLoop(t, f)
+			l.cfg.ProcessInCheckout = func(*runFaceOwner, string) (bool, error) { return false, failure }
 			l.runPeriodicDirGC(context.Background())
 			if strings.Count(reports.String(), failure.Error()) != 1 {
 				t.Fatalf("want one probe error, got %s", reports)

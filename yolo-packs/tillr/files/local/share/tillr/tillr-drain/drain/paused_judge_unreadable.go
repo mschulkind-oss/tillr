@@ -94,10 +94,6 @@ func reopenPausedJudgeUnreadableSnapshot(r *store.Reader, s *pendingHistoryState
 	return reopenPausedJudgeUnreadableSnapshotForItems(r, s, alreadyCloned, nil)
 }
 
-// pausedJudgeReopenFullScans counts how many times reopenPausedJudgeUnreadableSnapshotForItems
-// ran its SQLite scan of runs/items/events rather than serving from cache.
-var pausedJudgeReopenFullScans atomic.Int64
-
 type pausedJudgeEligibleReadOnceKey struct{}
 
 type pausedJudgeFileStat struct {
@@ -147,6 +143,7 @@ type pausedJudgeEligibleCacheEntry struct {
 	hasRunRowID bool
 	snap        pausedJudgeEligibleSnapshot
 	hasSnapshot bool
+	fullScans   atomic.Int64
 }
 
 var pausedJudgeEligibleCaches sync.Map // cleaned absolute store path -> *pausedJudgeEligibleCacheEntry
@@ -354,7 +351,11 @@ func filterPausedJudgeEligible(snap pausedJudgeEligibleSnapshot, scopeItemIDs []
 }
 
 func loadPausedJudgeEligibleFull(r *store.Reader, scopeItemIDs []string) (pausedJudgeEligibleSnapshot, error) {
-	pausedJudgeReopenFullScans.Add(1)
+	if path := r.StorePath(); path != "" {
+		pausedJudgeEligibleCacheFor(path).fullScans.Add(1)
+	} else if path, _ := runhistory.ReaderStorePath(r); path != "" {
+		pausedJudgeEligibleCacheFor(path).fullScans.Add(1)
+	}
 	var candidateItems []string
 	if scopeItemIDs == nil {
 		rows, err := r.Query(`SELECT DISTINCT item_id FROM runs WHERE state = ? AND item_id IS NOT NULL AND item_id != ''`, run.StatePaused)

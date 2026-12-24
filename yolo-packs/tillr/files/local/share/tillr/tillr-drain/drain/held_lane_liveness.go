@@ -11,7 +11,7 @@ import (
 
 // Read process evidence outside the store writer, with face starts serialized.
 func (l *Loop) heldLaneProcesses(c Candidate, owner *LoopOwner) (map[string]bool, string, error) {
-	procs, err := liveRunWorkers(l.cfg.Store, "", owner)
+	procs, err := l.liveRunWorkers(l.cfg.Store, "", owner)
 	if err != nil {
 		return nil, "", err
 	}
@@ -20,7 +20,7 @@ func (l *Loop) heldLaneProcesses(c Candidate, owner *LoopOwner) (map[string]bool
 		live[proc.RunID] = true
 		inside, err := l.processInLane(proc, c.LaneID)
 		if err == nil && !inside && c.BaseRef != "" {
-			inside, err = processInCheckout(proc, c.Worktree)
+			inside, err = l.processInCheckout(proc, c.Worktree)
 		}
 		if err != nil {
 			return nil, "", err

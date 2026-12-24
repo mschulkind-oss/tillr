@@ -58,20 +58,25 @@ func (l *Loop) partialUsageForRun(laneID, runID string) (*run.Usage, error) {
 }
 
 func (l *Loop) liveChildProcessChecker() func(dir string) bool {
-	return LiveChildProcessChecker(l.cfg.Store, func(err error) {
+	return liveChildProcessCheckerWith(l.cfg.Store, func(err error) {
 		l.reportf("loop: %v\n", err)
-	})
+	}, l.currentLoopOwner, l.liveRunWorkers, l.processInCheckout)
 }
 
 // LiveChildProcessChecker scans Linux /proc at most once per cleanup sweep.
 // An incomplete probe protects the directory and reports the first error.
 func LiveChildProcessChecker(storePath string, reportError func(error)) func(dir string) bool {
+	return liveChildProcessCheckerWith(storePath, reportError, currentLoopOwner, liveRunWorkers, processInCheckout)
+}
+
+// liveChildProcessCheckerWith is LiveChildProcessChecker with the probes injected.
+func liveChildProcessCheckerWith(storePath string, reportError func(error), ownerOf func() (*LoopOwner, error), workersOf func(string, string, *LoopOwner) ([]*runFaceOwner, error), inCheckout func(*runFaceOwner, string) (bool, error)) func(dir string) bool {
 	snapshot := sync.OnceValues(func() ([]*runFaceOwner, error) {
-		here, err := currentLoopOwner()
+		here, err := ownerOf()
 		if err != nil {
 			return nil, fmt.Errorf("identifying process owner: %w", err)
 		}
-		return liveRunWorkers(storePath, "", here)
+		return workersOf(storePath, "", here)
 	})
 	var reported sync.Once
 	protect := func(err error) bool {
@@ -89,7 +94,7 @@ func LiveChildProcessChecker(storePath string, reportError func(error)) func(dir
 			return protect(err)
 		}
 		for _, p := range marked {
-			inside, err := processInCheckout(p, dir)
+			inside, err := inCheckout(p, dir)
 			if err != nil {
 				return protect(fmt.Errorf("checking pid %d in %s: %w", p.PID, dir, err))
 			}

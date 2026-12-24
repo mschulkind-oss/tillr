@@ -505,11 +505,11 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 	}
 
 	// 1. Idle lane belongs to active item-a (in-queue): must skip readPending.
-	before := pendingFolds.Load()
+	before := pendingHistoryCacheFor(f.storePath).Folds.Load()
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		t.Fatalf("active idle lane reclaimEndedItemLanes: %v", err)
 	}
-	if folds := pendingFolds.Load() - before; folds != 0 {
+	if folds := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; folds != 0 {
 		t.Errorf("active idle lane folded pending history %d times, want 0", folds)
 	}
 
@@ -518,11 +518,11 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 		_, err := tx.Exec(`UPDATE lanes SET state = 'leased', retention_state='leased', run_id = 'busy-run' WHERE lane_id = 'lane-1'`)
 		return err
 	})
-	before = pendingFolds.Load()
+	before = pendingHistoryCacheFor(f.storePath).Folds.Load()
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		t.Fatalf("leased lane reclaimEndedItemLanes: %v", err)
 	}
-	if folds := pendingFolds.Load() - before; folds != 0 {
+	if folds := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; folds != 0 {
 		t.Errorf("all-leased lanes folded pending history %d times, want 0", folds)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -560,11 +560,11 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 	if !watchedDirty {
 		t.Fatal("opening bracket did not capture lane-1's dirty status")
 	}
-	before = pendingFolds.Load()
+	before = pendingHistoryCacheFor(f.storePath).Folds.Load()
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		t.Fatalf("ended item reclaimEndedItemLanes: %v", err)
 	}
-	if folds := pendingFolds.Load() - before; folds != 1 {
+	if folds := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; folds != 1 {
 		t.Errorf("ended item reclamation folded pending history %d times, want 1", folds)
 	}
 	if status := runGit(t, l.lanePath("lane-1"), "status", "--porcelain", "--untracked-files=all"); status != "" {
@@ -581,11 +581,11 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 	}
 
 	// 4. Repeat pass while ended item's lane-1 sits idle and already clean: must skip readPending.
-	before = pendingFolds.Load()
+	before = pendingHistoryCacheFor(f.storePath).Folds.Load()
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		t.Fatalf("repeat clean ended lane reclaimEndedItemLanes: %v", err)
 	}
-	if folds := pendingFolds.Load() - before; folds != 0 {
+	if folds := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; folds != 0 {
 		t.Errorf("already-clean ended lane folded pending history %d times on repeat pass, want 0", folds)
 	}
 

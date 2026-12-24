@@ -283,7 +283,7 @@ func (l *Loop) claimSettledCandidateDirect(ctx context.Context, d Decision, timi
 			return nil, false, err
 		}
 	}
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return nil, false, err
 	}
@@ -841,7 +841,7 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		copyWork := *work
 		copyWork.Decision = d
 		claimedWork := &copyWork
-		owner, err := currentLoopOwner()
+		owner, err := l.currentLoopOwner()
 		if err != nil {
 			return err
 		}

@@ -544,7 +544,7 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		copyWork := *work
 		copyWork.Decision = d
 		claimedWork := &copyWork
-		owner, err := currentLoopOwner()
+		owner, err := l.currentLoopOwner()
 		if err != nil {
 			return err
 		}

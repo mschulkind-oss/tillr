@@ -55,7 +55,7 @@ func (l *Loop) pinnedCandidate(ctx context.Context, c Candidate) error {
 // The ordinary examination path may instead borrow its own existing claim.
 // Both use the existing no-expiry examiner lease and dead-owner recovery.
 func (l *Loop) claimCandidateRelease(ctx context.Context, work *pendingWork, reason string, examining bool) (*LoopOwner, bool, error) {
-	owner, err := currentLoopOwner()
+	owner, err := l.currentLoopOwner()
 	if err != nil {
 		return nil, false, err
 	}
@@ -642,7 +642,7 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}
@@ -700,7 +700,7 @@ func (l *Loop) reclaimStrandedHeldLease(ctx context.Context, w *pendingWork, her
 	if err != nil {
 		return false, err
 	}
-	workers, err := liveRunWorkers(l.cfg.Store, runID, here)
+	workers, err := l.liveRunWorkers(l.cfg.Store, runID, here)
 	if err != nil {
 		return false, err
 	}
@@ -900,7 +900,7 @@ func (l *Loop) releaseRefusedAssignment(ctx context.Context, work *pendingWork) 
 	if err := l.pinnedCandidate(ctx, c); err != nil {
 		return Externalf("lane %s refused pinned candidate %s, and its pin cannot be read back: %v", c.LaneID, c.RunID, err)
 	}
-	owner, err := currentLoopOwner()
+	owner, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}

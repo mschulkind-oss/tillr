@@ -423,6 +423,11 @@ type LoopConfig struct {
 	TmpUsagePath     string
 	TmpUsageStatfs   func(string) (TmpStatfs, error)
 	BridgeBin        string
+	// LiveRunWorkers, CurrentLoopOwner, and ProcessInCheckout replace the process probes
+	// for this loop only (nil uses the package defaults in procguard_bridge.go).
+	LiveRunWorkers    func(path, id string, here *LoopOwner) ([]*runFaceOwner, error)
+	CurrentLoopOwner  func() (*LoopOwner, error)
+	ProcessInCheckout func(p *runFaceOwner, path string) (bool, error)
 }
 
 func (l *Loop) classifyCtx(ctx context.Context) context.Context {
@@ -430,6 +435,29 @@ func (l *Loop) classifyCtx(ctx context.Context) context.Context {
 		return withClassifyCheck(ctx, l.cfg.ClassifyCheck)
 	}
 	return ctx
+}
+
+// liveRunWorkers, currentLoopOwner, and processInCheckout route the process probes
+// through LoopConfig; a nil seam uses the package default.
+func (l *Loop) liveRunWorkers(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+	if l != nil && l.cfg.LiveRunWorkers != nil {
+		return l.cfg.LiveRunWorkers(path, id, here)
+	}
+	return liveRunWorkers(path, id, here)
+}
+
+func (l *Loop) currentLoopOwner() (*LoopOwner, error) {
+	if l != nil && l.cfg.CurrentLoopOwner != nil {
+		return l.cfg.CurrentLoopOwner()
+	}
+	return currentLoopOwner()
+}
+
+func (l *Loop) processInCheckout(p *runFaceOwner, path string) (bool, error) {
+	if l != nil && l.cfg.ProcessInCheckout != nil {
+		return l.cfg.ProcessInCheckout(p, path)
+	}
+	return processInCheckout(p, path)
 }
 
 // LoopResult is what the loop did and why it stopped.

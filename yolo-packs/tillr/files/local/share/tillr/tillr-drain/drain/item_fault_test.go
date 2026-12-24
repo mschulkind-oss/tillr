@@ -629,11 +629,11 @@ func TestRecoverClearedSettleFaultCandidatesSkipsInertHistory(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, examinationDoneKind, "run-recoverable", map[string]string{}, l.cfg.Now())
 	})
-	before := pendingFolds.Load()
+	before := pendingHistoryCacheFor(f.storePath).Folds.Load()
 	if err := l.recoverClearedSettleFaultCandidates(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingFolds.Load() - before; got != 0 {
+	if got := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; got != 0 {
 		t.Fatalf("recovery entered pending history %d times without an eligible clear", got)
 	}
 }

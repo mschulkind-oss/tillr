@@ -546,19 +546,19 @@ func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
 	base := newPendingHistoryState()
 
 	// 1. Cold call performs 1 full scan.
-	beforeScans := pausedJudgeReopenFullScans.Load()
+	beforeScans := pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+	if got := pausedJudgeEligibleCacheFor(storePath).fullScans.Load() - beforeScans; got != 1 {
 		t.Fatalf("cold reopen performed %d full scans, want 1", got)
 	}
 
 	// 2. Repeated ReadTx with unchanged store performs 0 full scans.
-	beforeScans = pausedJudgeReopenFullScans.Load()
+	beforeScans = pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		if _, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil); err != nil {
 			return err
@@ -569,7 +569,7 @@ func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 0 {
+	if got := pausedJudgeEligibleCacheFor(storePath).fullScans.Load() - beforeScans; got != 0 {
 		t.Fatalf("warm unchanged reopen performed %d full scans, want 0", got)
 	}
 
@@ -587,14 +587,14 @@ func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	beforeScans = pausedJudgeReopenFullScans.Load()
+	beforeScans = pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 0 {
+	if got := pausedJudgeEligibleCacheFor(storePath).fullScans.Load() - beforeScans; got != 0 {
 		t.Fatalf("telemetry-only event reopen performed %d full scans, want 0", got)
 	}
 
@@ -612,14 +612,14 @@ func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	beforeScans = pausedJudgeReopenFullScans.Load()
+	beforeScans = pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+	if got := pausedJudgeEligibleCacheFor(storePath).fullScans.Load() - beforeScans; got != 1 {
 		t.Fatalf("non-telemetry event reopen performed %d full scans, want 1", got)
 	}
 
@@ -630,14 +630,14 @@ func TestReopenPausedJudgeUnreadableSnapshotCacheAndInvalidation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	beforeScans = pausedJudgeReopenFullScans.Load()
+	beforeScans = pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := pausedJudgeReopenFullScans.Load() - beforeScans; got != 1 {
+	if got := pausedJudgeEligibleCacheFor(storePath).fullScans.Load() - beforeScans; got != 1 {
 		t.Fatalf("direct SQL UPDATE reopen performed %d full scans, want 1", got)
 	}
 }
@@ -700,7 +700,7 @@ func BenchmarkReopenPausedJudgeUnreadableSnapshotCached(b *testing.B) {
 	}
 
 	b.ResetTimer()
-	beforeScans := pausedJudgeReopenFullScans.Load()
+	beforeScans := pausedJudgeEligibleCacheFor(storePath).fullScans.Load()
 	for i := 0; i < b.N; i++ {
 		if err := s.ReadTx(ctx, func(r *store.Reader) error {
 			_, _, err := reopenPausedJudgeUnreadableSnapshotForItems(r, base, false, nil)
@@ -710,5 +710,5 @@ func BenchmarkReopenPausedJudgeUnreadableSnapshotCached(b *testing.B) {
 		}
 	}
 	b.StopTimer()
-	b.ReportMetric(float64(pausedJudgeReopenFullScans.Load()-beforeScans)/float64(b.N), "fullscans/op")
+	b.ReportMetric(float64(pausedJudgeEligibleCacheFor(storePath).fullScans.Load()-beforeScans)/float64(b.N), "fullscans/op")
 }

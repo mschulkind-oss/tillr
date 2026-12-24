@@ -355,11 +355,11 @@ func (l *Loop) observeRunningWithoutRun(ctx context.Context) error {
 		return nil
 	}
 	live := func() (map[string]bool, error) {
-		here, err := currentLoopOwner()
+		here, err := l.currentLoopOwner()
 		if err != nil {
 			return nil, err
 		}
-		procs, err := liveRunWorkers(l.cfg.Store, "", here)
+		procs, err := l.liveRunWorkers(l.cfg.Store, "", here)
 		if err != nil {
 			return nil, err
 		}

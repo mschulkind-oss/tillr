@@ -113,7 +113,7 @@ func equalLeaseHolder(a, b *string) bool {
 }
 
 func (l *Loop) setAsideLaneHeld(sessions []recoverySession, c Candidate, leasedRun *string) (bool, error) {
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return false, err
 	}
@@ -181,7 +181,7 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 	if err := l.finishReleaseIntent(ctx, runID); err != nil {
 		return result, err
 	}
-	owner, err := currentLoopOwner()
+	owner, err := l.currentLoopOwner()
 	if err != nil {
 		return result, err
 	}

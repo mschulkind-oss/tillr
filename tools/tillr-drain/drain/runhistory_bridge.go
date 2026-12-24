@@ -170,11 +170,11 @@ func endNonTerminalRunRow(ctx context.Context, tx *store.Tx, runID, reason strin
 
 func (l *Loop) awaitBuildReader(ctx context.Context, id string) error {
 	return runhistory.AwaitBuildReader(ctx, l.cfg.Store, id, l.cfg.Now, func(storePath, runID string) (bool, error) {
-		here, err := currentLoopOwner()
+		here, err := l.currentLoopOwner()
 		if err != nil {
 			return false, err
 		}
-		live, err := liveRunWorkers(storePath, runID, here)
+		live, err := l.liveRunWorkers(storePath, runID, here)
 		return len(live) > 0, err
 	})
 }

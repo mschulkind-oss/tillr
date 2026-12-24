@@ -513,8 +513,7 @@ func TestRunWorktreeCollectionKeepsLandingWorktreeUntilCoordinatorFinishes(t *te
 		landed = true
 	}
 	probe := liveRunWorkers
-	t.Cleanup(func() { liveRunWorkers = probe })
-	liveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
+	l.cfg.LiveRunWorkers = func(path, id string, here *LoopOwner) ([]*runFaceOwner, error) {
 		if path != f.storePath || id != req.RunID || !landed || swept {
 			return probe(path, id, here)
 		}

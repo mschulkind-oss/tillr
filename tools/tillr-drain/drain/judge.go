@@ -314,7 +314,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		}
 		var liveFaces []*runFaceOwner
 		if rec == nil && l.cfg.Restart != nil {
-			here, err := currentLoopOwner()
+			here, err := l.currentLoopOwner()
 			if err != nil {
 				return c, false, err
 			}

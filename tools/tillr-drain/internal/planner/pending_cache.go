@@ -167,6 +167,7 @@ type PendingHistoryCacheEntry struct {
 	state         *PendingHistoryState
 	active        map[string]bool // items active when state was last extended
 	EventsFolded  atomic.Int64
+	Folds         atomic.Int64
 }
 
 var pendingHistoryCaches sync.Map // cleaned absolute store path -> *PendingHistoryCacheEntry

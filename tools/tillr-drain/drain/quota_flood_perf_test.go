@@ -126,7 +126,7 @@ func TestMeasureExaminationEventFloodPlanRead(t *testing.T) {
 		}
 		t.Logf("readPendingHistory (warm ReadOnce) -> %v", time.Since(t4))
 
-		beforeFolds := pendingFolds.Load()
+		beforeFolds := pendingHistoryCacheFor(f.storePath).Folds.Load()
 		t5 := time.Now()
 		_, err = planDefinition(r, Pass{Now: at.Add(time.Hour).Format(time.RFC3339)}, nil, nil, declared.Parsed)
 		if err != nil {
@@ -134,8 +134,8 @@ func TestMeasureExaminationEventFloodPlanRead(t *testing.T) {
 		}
 		warmPlan := time.Since(t5)
 		t.Logf("planDefinition (warm cache) -> %v", warmPlan)
-		if gotFolds := pendingFolds.Load() - beforeFolds; gotFolds != 0 {
-			t.Errorf("warm planDefinition triggered %d pendingFolds, want 0", gotFolds)
+		if gotFolds := pendingHistoryCacheFor(f.storePath).Folds.Load() - beforeFolds; gotFolds != 0 {
+			t.Errorf("warm planDefinition triggered %d pending-history folds, want 0", gotFolds)
 		}
 
 		rows, err := r.Query(fmt.Sprintf(`EXPLAIN QUERY PLAN SELECT seq, ts, kind, object_type, object_id, revision, payload FROM events WHERE object_id IN (?, ?) AND seq > ? AND +kind IN ('a','b') ORDER BY seq`), "item-open-1", "run-item-open-1-1", 0)

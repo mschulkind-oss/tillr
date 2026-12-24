@@ -548,19 +548,17 @@ func TestStaleLandingReleaseKeepsSuccessorsLease(t *testing.T) {
 			}
 
 			// Only the process identity changes. Both owners claim through the coordinator.
-			here := currentLoopOwner
-			t.Cleanup(func() { currentLoopOwner = here })
 			owner := foreignOwner(t)
 			successor := func() (*LoopOwner, error) { return &owner, nil }
-			currentLoopOwner = successor
+			l.cfg.CurrentLoopOwner = successor
 			next := claim()
-			currentLoopOwner = here
+			l.cfg.CurrentLoopOwner = nil
 			release(old)
 			assertLaneLeasedTo(t, f.storePath, c.LaneID, c.RunID)
 			if !sameExaminationOwner(pendingForTest(t, f, c.ItemID), &owner) {
 				t.Fatal("stale release cleared the successor's examination claim")
 			}
-			currentLoopOwner = successor
+			l.cfg.CurrentLoopOwner = successor
 			release(next)
 			if state, id, _ := laneRow(t, f, c.LaneID); state != run.LaneStateIdle || id != "" {
 				t.Fatalf("after successor released: lane = %q/%q; want idle", state, id)

@@ -76,7 +76,7 @@ func (l *Loop) publishDrainBuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}

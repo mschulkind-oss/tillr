@@ -3139,7 +3139,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err := correlate(tx, &d); err != nil {
 				return err
 			}
-			owner, err := currentLoopOwner()
+			owner, err := l.currentLoopOwner()
 			if err != nil {
 				return err
 			}
@@ -3365,7 +3365,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					return err
 				}
 			}
-			owner, err := currentLoopOwner()
+			owner, err := l.currentLoopOwner()
 			if err != nil {
 				return err
 			}
@@ -3510,13 +3510,13 @@ const (
 //
 // The process table is read once, before the write transaction opens.
 func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
-	here, err := currentLoopOwner()
+	here, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}
 	var marked []*runFaceOwner
 	for _, node := range parallelNodes(d) {
-		workers, err := liveRunWorkers(l.cfg.Store, node.RunRequest.RunID, here)
+		workers, err := l.liveRunWorkers(l.cfg.Store, node.RunRequest.RunID, here)
 		if err != nil {
 			return err
 		}

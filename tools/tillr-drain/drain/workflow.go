@@ -489,7 +489,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		return err
 	}
 	defer s.Close()
-	owner, err := currentLoopOwner()
+	owner, err := l.currentLoopOwner()
 	if err != nil {
 		return err
 	}

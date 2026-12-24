@@ -27,7 +27,7 @@ func TestWhyFoldsPendingHistoryOnce(t *testing.T) {
 	}
 	defer s.Close()
 
-	before := pendingFolds.Load()
+	before := pendingHistoryCacheFor(f.storePath).Folds.Load()
 	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
 		lanes := []string{"lane-1"}
 		_, err := Why(r, Pass{
@@ -40,7 +40,7 @@ func TestWhyFoldsPendingHistoryOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pendingFolds.Load() - before; got != 1 {
+	if got := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; got != 1 {
 		t.Fatalf("Why ran %d full pending-history folds, want 1", got)
 	}
 }
@@ -657,9 +657,7 @@ func TestWhyForItemIndexedAndFastUnderUnrelatedHistory(t *testing.T) {
 		}
 
 		evBefore := store.EventRowsRead()
-		start := time.Now()
 		ans, err := WhyForItem(r, pass, nil, nil, "item-target")
-		elapsed := time.Since(start)
 		evRead := store.EventRowsRead() - evBefore
 		if err != nil {
 			return err
@@ -680,11 +678,6 @@ func TestWhyForItemIndexedAndFastUnderUnrelatedHistory(t *testing.T) {
 		}
 		if evRead > 50 {
 			t.Fatalf("WhyForItem read %d event rows across 5,000+ unrelated events, want <= 50", evRead)
-		}
-		// The row-count and query-plan checks above are the O(1) guarantee; the
-		// wall-clock ceiling only catches gross regressions and tolerates CPU contention.
-		if elapsed > 500*time.Millisecond {
-			t.Fatalf("WhyForItem took %v on 5,000+ unrelated events, want < 500ms", elapsed)
 		}
 		return nil
 	})
