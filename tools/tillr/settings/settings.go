@@ -234,6 +234,7 @@ type Settings struct {
 	Hooks               Hooks
 	Pool                Pool
 	Storage             Storage
+	Land                Land
 }
 
 // Pool configures per-item lane worktree reuse: selective clean exclusions,
@@ -659,8 +660,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	}
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, origin, conditions, hooks, pool or storage)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" && table != "land" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, origin, conditions, hooks, pool, storage or land)")
 		}
 		if table == "charter" {
 			if str, ok := tables[table].(string); ok {
@@ -710,6 +711,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.Storage = storageCfg
+			continue
+		}
+		if table == "land" {
+			landCfg, err := parseLand(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Land = landCfg
 			continue
 		}
 		if table == "hooks" {
@@ -1622,6 +1631,14 @@ func (s Settings) StartupLine() string {
 		}
 		encodedNames, _ := json.Marshal(names)
 		line += " origin.watchers=" + string(encodedNames)
+	}
+	if len(s.Land.Regenerators) > 0 {
+		ids := make([]string, len(s.Land.Regenerators))
+		for i, regenerator := range s.Land.Regenerators {
+			ids[i] = regenerator.ID
+		}
+		encodedIDs, _ := json.Marshal(ids)
+		line += " land.regenerators=" + string(encodedIDs)
 	}
 	if s.Hooks.Enabled() {
 		line += fmt.Sprintf(" hooks.on_land=%d hooks.on_close=%d hooks.on_blocked=%d hooks.timeout_seconds=%d", len(s.Hooks.OnLand), len(s.Hooks.OnClose), len(s.Hooks.OnBlocked), s.Hooks.TimeoutSeconds)
