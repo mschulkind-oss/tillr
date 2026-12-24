@@ -651,7 +651,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	type ruleSubj struct{ ruleID, subject string }
 	dupCounts := map[ruleSubj]int{}
 	if hasSettlement && opts.Recent == 0 {
-		dupRows, err := rd.Query(`SELECT rule_id, subject_key, COUNT(*) - 1 FROM alert_episodes WHERE COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')<>'settled' GROUP BY rule_id, subject_key HAVING COUNT(*) > 1`)
+		dupRows, err := rd.Query(`SELECT rule_id, subject_key, COUNT(*) - 1 FROM alert_episodes WHERE settlement_state<>'settled' GROUP BY rule_id, subject_key HAVING COUNT(*) > 1`)
 		if err != nil {
 			return err
 		}
@@ -718,7 +718,7 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		where = "state<>'resolved'"
 		if opts.OnlyUnsettled {
 			if hasSettlement {
-				where = "COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')<>'settled'"
+				where = "settlement_state<>'settled'"
 				if !opts.IncludeResolved {
 					where += " AND state<>'resolved'"
 				}

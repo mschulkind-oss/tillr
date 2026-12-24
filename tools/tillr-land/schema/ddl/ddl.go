@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS landings (
 );
 
 CREATE INDEX IF NOT EXISTS landings_item_run ON landings (item_id, run_id);
+CREATE INDEX IF NOT EXISTS landings_trunk_after_result ON landings (trunk_after, result, item_id);
 
 -- A landing that began publishing and has not recorded its receipt: written by the
 -- publication's first short write, deleted by the write that records the receipt. While a
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS landing_claims (
 
 CREATE INDEX IF NOT EXISTS landing_claims_item ON landing_claims (item_id);
 CREATE INDEX IF NOT EXISTS landings_trunk ON landings (trunk_before, trunk_after);
+CREATE INDEX IF NOT EXISTS landing_claims_active_item ON landing_claims (item_id, run_id) WHERE state IN ('prepared', 'publishing');
 
 -- Revision-bound Candidate machine rows keyed by (item_id, base_sha, tree_sha, kind).
 -- Retired candidates and landing_attempts below remain read-only history (D4).

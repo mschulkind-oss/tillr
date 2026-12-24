@@ -77,6 +77,9 @@ func init() {
 			panic(err)
 		}
 	}
+	if err := store.RegisterPostColumnDDL("watch-alert-active-indexes", alertEpisodesUnsettledIndexDDL); err != nil {
+		panic(err)
+	}
 	if err := store.RegisterColumn("watch", "foreground_delivery", "last_reminder_batch_at", "INTEGER"); err != nil {
 		panic(err)
 	}
@@ -167,6 +170,14 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
 CREATE UNIQUE INDEX IF NOT EXISTS alert_episodes_one_active
     ON alert_episodes(rule_id, subject_key) WHERE state != 'resolved';
 CREATE INDEX IF NOT EXISTS alert_episodes_history ON alert_episodes(rule_id,subject_key,episode_num);
+CREATE INDEX IF NOT EXISTS alert_episodes_active_status
+    ON alert_episodes(opened_seq, alert_id) WHERE state != 'resolved';
+`
+
+const alertEpisodesUnsettledIndexDDL = `
+CREATE INDEX IF NOT EXISTS alert_episodes_unsettled
+    ON alert_episodes(unsettled_at, opened_at, alert_id)
+    WHERE state != 'resolved' AND settlement_state != 'settled';
 `
 
 const foregroundDeliveryDDL = `CREATE TABLE IF NOT EXISTS foreground_delivery (

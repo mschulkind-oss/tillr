@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS read_only_runs (
 );
 CREATE INDEX IF NOT EXISTS read_only_group_members ON read_only_runs(group_id,settled);
 CREATE INDEX IF NOT EXISTS read_only_active_lanes ON read_only_runs(lane_id,run_id) WHERE settled=0;
+CREATE INDEX IF NOT EXISTS read_only_active_items ON read_only_runs(item_id,run_id,group_id,lane_id) WHERE settled=0;
 
 -- Drain writes quota pauses; the executor removes them atomically with resume.
 -- requested distinguishes a peer still stopping from a terminal run waiting to resume.

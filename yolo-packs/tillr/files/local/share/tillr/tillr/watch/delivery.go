@@ -551,7 +551,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated'),
 			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, ` + trackingExpr + `, ` + quietWakeExpr + `, ` + rungExpr + `, a.bundle_json
 			FROM alert_episodes a
-			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'
+			WHERE a.settlement_state <> 'settled'
 			AND a.state <> 'resolved'`
 		var args []any
 		if hasDelivery {

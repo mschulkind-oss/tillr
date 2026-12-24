@@ -122,7 +122,7 @@ func TestItemTableReaderIntakeSourcePresentAndAbsent(t *testing.T) {
 			event_seq INTEGER
 		);
 		INSERT INTO items(item_id, state, seat, waiting_on, kind, intake_source, updated_at, event_seq) VALUES
-			('item-design-a', 'resolved-elsewhere', 'design', NULL, 'design', 'sync-design', 10, 1),
+			('item-design-a', 'blocked', 'design', NULL, 'design', 'sync-design', 10, 1),
 			('item-null', 'in-queue', 'build', NULL, '', NULL, 20, 2);
 	`)
 	if err != nil {
@@ -194,7 +194,7 @@ CREATE TABLE item_splits(parent_id TEXT PRIMARY KEY, statement BLOB);`); err != 
 		return fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00"+label)))
 	}
 	statement := `{"parts":[{"label":"required","required":true},{"label":"optional","required":false},{"label":"superseded","required":true,"replaced_by":["new"]}]}`
-	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES (?, 'resolved-elsewhere'), (?, 'landed')`, "parent", partID("parent", "required")); err != nil {
+	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES (?, 'blocked'), (?, 'landed')`, "parent", partID("parent", "required")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO item_splits(parent_id,statement) VALUES ('parent', ?)`, statement); err != nil {
@@ -214,7 +214,7 @@ CREATE TABLE item_splits(parent_id TEXT PRIMARY KEY, statement BLOB);`); err != 
 		t.Fatalf("GetItem(parent) = %+v, %v, %v", row, ok, err)
 	}
 	// A missing required part row and a split with no active required parts are both false.
-	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES ('missing-parent','resolved-elsewhere'), ('zero-parent','resolved-elsewhere'); INSERT INTO item_splits VALUES ('missing-parent', '{"parts":[{"label":"missing","required":true}]}'), ('zero-parent', '{"parts":[{"label":"optional","required":false}]}');`); err != nil {
+	if _, err := db.Exec(`INSERT INTO items(item_id,state) VALUES ('missing-parent','blocked'), ('zero-parent','blocked'); INSERT INTO item_splits VALUES ('missing-parent', '{"parts":[{"label":"missing","required":true}]}'), ('zero-parent', '{"parts":[{"label":"optional","required":false}]}');`); err != nil {
 		t.Fatal(err)
 	}
 	all, err = rd.ListAllItems(db)

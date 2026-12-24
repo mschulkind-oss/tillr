@@ -20,7 +20,7 @@ func init() {
 	}
 }
 
-func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRow, loadedStates map[string]sql.NullString, allSplitParents bool) error {
+func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRow, loadedStates map[string]sql.NullString) error {
 	if len(parents) == 0 {
 		return nil
 	}
@@ -32,12 +32,8 @@ func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRo
 	for id := range parents {
 		args = append(args, id)
 	}
-	query := `SELECT parent_id, statement FROM item_splits`
-	queryArgs := []any(nil)
-	if !allSplitParents {
-		query += ` WHERE parent_id IN (?` + strings.Repeat(",?", len(args)-1) + `)`
-		queryArgs = args
-	}
+	query := `SELECT parent_id, statement FROM item_splits WHERE parent_id IN (?` + strings.Repeat(",?", len(args)-1) + `)`
+	queryArgs := args
 	rows, err := rd.Query(query, queryArgs...)
 	if err != nil {
 		return err
@@ -155,6 +151,12 @@ func watchHasItemCol(rd watch.StateQuerier, col string) (bool, error) {
 	return has, err
 }
 
+func watchHasItemIndex(rd watch.StateQuerier, index string) (bool, error) {
+	var has bool
+	err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=? AND tbl_name='items')`, index).Scan(&has)
+	return has, err
+}
+
 func (watchItemTableReader) HasItemKind(rd watch.StateQuerier) (bool, error) {
 	return watchHasItemCol(rd, "kind")
 }
@@ -224,7 +226,7 @@ func (watchItemTableReader) GetItem(rd watch.StateQuerier, itemID string) (watch
 		return watch.ItemRow{}, false, err
 	}
 	rows := map[string]watch.ItemRow{itemID: row}
-	if err := markSplitPartsLanded(rd, rows, nil, false); err != nil {
+	if err := markSplitPartsLanded(rd, rows, nil); err != nil {
 		return watch.ItemRow{}, false, err
 	}
 	return rows[itemID], true, nil
@@ -291,7 +293,7 @@ func (watchItemTableReader) GetItems(rd watch.StateQuerier, itemIDs []string) (m
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	if err := markSplitPartsLanded(rd, out, nil, false); err != nil {
+	if err := markSplitPartsLanded(rd, out, nil); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -320,7 +322,13 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 	if hasEventSeq {
 		cols += ", COALESCE(event_seq, 0)"
 	}
-	rows, err := rd.Query(`SELECT ` + cols + ` FROM items`)
+	table := "items"
+	if indexed, err := watchHasItemIndex(rd, "items_active"); err != nil {
+		return nil, err
+	} else if indexed {
+		table = "items INDEXED BY items_active"
+	}
+	rows, err := rd.Query(`SELECT ` + cols + ` FROM ` + table + ` WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`)
 	if err != nil {
 		return nil, err
 	}
@@ -350,11 +358,7 @@ func (watchItemTableReader) ListAllItems(rd watch.StateQuerier) (map[string]watc
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	states := make(map[string]sql.NullString, len(out))
-	for id, row := range out {
-		states[id] = row.State
-	}
-	if err := markSplitPartsLanded(rd, out, states, true); err != nil {
+	if err := markSplitPartsLanded(rd, out, nil); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -377,7 +381,15 @@ func (watchItemTableReader) ListFixerItems(rd watch.StateQuerier, openOnly bool)
 	if hasUpdatedAt {
 		updExpr = "COALESCE(updated_at, 0)"
 	}
-	q := `SELECT item_id, state, ` + waitExpr + `, ` + updExpr + ` FROM items WHERE item_id >= 'fixer-main-' AND item_id < 'fixer-main.'`
+	table := "items"
+	if openOnly {
+		if indexed, err := watchHasItemIndex(rd, "items_active"); err != nil {
+			return nil, err
+		} else if indexed {
+			table = "items INDEXED BY items_active"
+		}
+	}
+	q := `SELECT item_id, state, ` + waitExpr + `, ` + updExpr + ` FROM ` + table + ` WHERE item_id >= 'fixer-main-' AND item_id < 'fixer-main.'`
 	if openOnly {
 		q += ` AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')`
 	}

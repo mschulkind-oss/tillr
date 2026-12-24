@@ -316,6 +316,7 @@ func init() {
 	}
 	if err := store.RegisterPostColumnDDL("item-active-indexes", `
 CREATE INDEX IF NOT EXISTS items_active ON items (state, rank, item_id) WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere');
+CREATE INDEX IF NOT EXISTS holds_active ON holds (item_id, hold_id, release_after_attempt) WHERE state='active';
 `); err != nil {
 		panic(err)
 	}

@@ -117,6 +117,12 @@ func hasColumn(r Reader, table, column string) (bool, error) {
 	return n > 0, err
 }
 
+func hasIndex(r Reader, table, index string) (bool, error) {
+	var n int
+	err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name=? AND name=?`, table, index).Scan(&n)
+	return n > 0, err
+}
+
 // ReadSnapshot reads every table the reconciler needs through r. Call it inside one read
 // transaction so the tables describe the same moment. A table an older store lacks reads
 // as empty.
@@ -125,7 +131,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("statepartition: listing tables: %w", err)
 	}
-	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, SplitRequiredParts: map[string][]string{}, AwaitingConflictRuns: map[string]string{}}
+	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}, BlockerStates: map[string]string{}, SplitRequiredParts: map[string][]string{}, SplitPartStates: map[string]string{}, AwaitingConflictRuns: map[string]string{}}
 	each := func(query string, scan func(*sql.Rows) error, args ...any) error {
 		rows, err := r.Query(query, args...)
 		if err != nil {
@@ -140,7 +146,15 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		return rows.Err()
 	}
 	if have["items"] {
-		if err := each(`SELECT item_id, state FROM items ORDER BY item_id`, func(rows *sql.Rows) error {
+		indexed, err := hasIndex(r, "items", "items_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		query := `SELECT item_id, state FROM items WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere') ORDER BY item_id`
+		if indexed {
+			query = `SELECT item_id, state FROM items INDEXED BY items_active WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere') ORDER BY item_id`
+		}
+		if err := each(query, func(rows *sql.Rows) error {
 			var it Item
 			err := rows.Scan(&it.ItemID, &it.State)
 			s.Items = append(s.Items, it)
@@ -159,15 +173,21 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		if hasSeat {
 			seatExpr = `coalesce(seat,'')`
 		}
-		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM runs`, func(rows *sql.Rows) error {
+		indexed, err := hasIndex(r, "runs", "runs_live")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		runTable := "runs"
+		if indexed {
+			runTable = "runs INDEXED BY runs_live"
+		}
+		if err := each(`SELECT run_id, coalesce(item_id,''), coalesce(lane_id,''), state, `+seatExpr+` FROM `+runTable+` WHERE state IN ('staged', 'running', 'stopping')`, func(rows *sql.Rows) error {
 			var id, item, laneID, state, seat string
 			if err := rows.Scan(&id, &item, &laneID, &state, &seat); err != nil {
 				return err
 			}
 			runItem[id] = item
-			if isLiveRunState(state) {
-				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID, Seat: seat})
-			}
+			s.Runs = append(s.Runs, Run{RunID: id, ItemID: item, LaneID: laneID, Seat: seat})
 			return nil
 		}); err != nil {
 			return Snapshot{}, err
@@ -175,10 +195,17 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	}
 	roMember := map[string]roMembership{}
 	if have["read_only_runs"] {
-		if err := each(`SELECT run_id, coalesce(group_id,''), coalesce(item_id,''), coalesce(lane_id,''), coalesce(settled,0) FROM read_only_runs`, func(rows *sql.Rows) error {
+		indexed, err := hasIndex(r, "read_only_runs", "read_only_active_items")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		table := "read_only_runs"
+		if indexed {
+			table = "read_only_runs INDEXED BY read_only_active_items"
+		}
+		if err := each(`SELECT run_id, coalesce(group_id,''), coalesce(item_id,''), coalesce(lane_id,'') FROM `+table+` WHERE settled=0`, func(rows *sql.Rows) error {
 			var id, groupID, item, laneID string
-			var settled int
-			if err := rows.Scan(&id, &groupID, &item, &laneID, &settled); err != nil {
+			if err := rows.Scan(&id, &groupID, &item, &laneID); err != nil {
 				return err
 			}
 			if _, known := runItem[id]; !known {
@@ -189,7 +216,7 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 					runItem[groupID] = item
 				}
 			}
-			if settled == 0 && groupID != "" {
+			if groupID != "" {
 				roMember[id] = roMembership{groupID: groupID, itemID: item, laneID: laneID}
 			}
 			return nil
@@ -234,6 +261,12 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			}
 			c.Retained = !until.Valid
 			c.ItemID = runItem[c.RunID]
+			if c.ItemID == "" && c.RunID != "" && have["runs"] {
+				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM runs WHERE run_id=?`, c.RunID).Scan(&c.ItemID)
+			}
+			if c.ItemID == "" && c.RunID != "" && have["read_only_runs"] {
+				_ = r.QueryRow(`SELECT coalesce(item_id,'') FROM read_only_runs WHERE run_id=? OR group_id=? LIMIT 1`, c.RunID, c.RunID).Scan(&c.ItemID)
+			}
 			isROGroup := c.RunID != "" && roGroupByLane[c.LaneID] == c.RunID
 			c.LeaseState = LeaseStateFromLaneRow(retState, "leased", until.Valid, isROGroup)
 			s.Checkouts = append(s.Checkouts, c)
@@ -242,12 +275,30 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	if have["landings"] {
-		query := `SELECT item_id, result, 'final' FROM landings`
+	if have["items"] && have["landings"] {
+		itemsIndexed, err := hasIndex(r, "items", "items_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		landingsIndexed, err := hasIndex(r, "landings", "landings_item_run")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		itemTable, landingTable, join := "items i", "landings l", " JOIN "
+		if itemsIndexed {
+			itemTable = "items i INDEXED BY items_active"
+		}
+		if itemsIndexed && landingsIndexed {
+			join = " CROSS JOIN "
+		}
+		if landingsIndexed {
+			landingTable = "landings l INDEXED BY landings_item_run"
+		}
+		query := `SELECT DISTINCT l.item_id, l.result, 'final' FROM ` + itemTable + join + landingTable + ` ON l.item_id=i.item_id WHERE i.state NOT IN ('landed', 'closed', 'resolved-elsewhere') AND l.result='landed'`
 		if ok, err := hasColumn(r, "landings", "kind"); err != nil {
 			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
 		} else if ok {
-			query = `SELECT item_id, result, kind FROM landings`
+			query = `SELECT DISTINCT l.item_id, l.result, l.kind FROM ` + itemTable + join + landingTable + ` ON l.item_id=i.item_id WHERE i.state NOT IN ('landed', 'closed', 'resolved-elsewhere') AND l.result='landed' AND l.kind='final'`
 		}
 		if err := each(query, func(rows *sql.Rows) error {
 			var c Receipt
@@ -258,9 +309,17 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	if have["candidates"] && have["landing_attempts"] {
+	if have["items"] && have["candidates"] && have["landing_attempts"] {
 		// A legacy landed attempt is a final receipt: the retired ledger predates early cuts.
-		if err := each(`SELECT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE a.result='landed'`, func(rows *sql.Rows) error {
+		indexed, err := hasIndex(r, "items", "items_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		from := "items i JOIN candidates c"
+		if indexed {
+			from = "items i INDEXED BY items_active CROSS JOIN candidates c"
+		}
+		if err := each(`SELECT DISTINCT c.item_id FROM `+from+` ON c.item_id=i.item_id JOIN landing_attempts a ON a.candidate_id=c.candidate_id WHERE i.state NOT IN ('landed', 'closed', 'resolved-elsewhere') AND a.result='landed'`, func(rows *sql.Rows) error {
 			c := Receipt{Result: "landed", Kind: "final"}
 			err := rows.Scan(&c.ItemID)
 			s.Receipts = append(s.Receipts, c)
@@ -270,13 +329,24 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		}
 	}
 	if have["landing_claims"] {
-		query := `SELECT item_id, run_id FROM landing_claims`
+		table := "landing_claims"
+		indexed, err := hasIndex(r, "landing_claims", "landing_claims_active_item")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		if indexed {
+			table = "landing_claims INDEXED BY landing_claims_active_item"
+		}
+		query := `SELECT item_id, run_id FROM ` + table
 		hasState, err := hasColumn(r, "landing_claims", "state")
 		if err != nil {
 			return Snapshot{}, err
 		}
 		if hasState {
 			query += ` WHERE state IN ('prepared', 'publishing')`
+		} else if indexed {
+			// The index can only exist on a schema with state; keep legacy stores readable.
+			query = `SELECT item_id, run_id FROM landing_claims`
 		}
 		if err := each(query, func(rows *sql.Rows) error {
 			var item, run string
@@ -290,7 +360,15 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 	if have["holds"] {
 		// The Hold machine's table is not built yet; a store that has one is read, and a
 		// store without it has no revision-bound holds to violate.
-		if err := each(`SELECT hold_id, item_id, release_after_attempt FROM holds WHERE state='active'`, func(rows *sql.Rows) error {
+		indexed, err := hasIndex(r, "holds", "holds_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		table := "holds"
+		if indexed {
+			table = "holds INDEXED BY holds_active"
+		}
+		if err := each(`SELECT hold_id, item_id, release_after_attempt FROM `+table+` WHERE state='active'`, func(rows *sql.Rows) error {
 			var h Hold
 			err := rows.Scan(&h.HoldID, &h.ItemID, &h.AfterAttempt)
 			s.Holds = append(s.Holds, h)
@@ -299,12 +377,26 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	if have["item_edges"] {
-		query := `SELECT item_id, blocked_by FROM item_edges`
+	if have["items"] && have["item_edges"] {
+		indexed, err := hasIndex(r, "items", "items_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		from := "items i JOIN item_edges e"
+		if indexed {
+			from = "items i INDEXED BY items_active CROSS JOIN item_edges e"
+		}
+		query := `SELECT e.item_id, e.blocked_by FROM ` + from + ` ON e.item_id=i.item_id WHERE i.state NOT IN ('landed', 'closed', 'resolved-elsewhere')`
 		if ok, err := hasColumn(r, "item_edges", "kind"); err != nil {
 			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
 		} else if ok {
-			query += ` WHERE kind='blocked_by'`
+			query += ` AND e.kind='blocked_by'`
+		}
+		blockerSet := map[string]bool{}
+		var extraBlockers []string
+		active := map[string]bool{}
+		for _, it := range s.Items {
+			active[it.ItemID] = true
 		}
 		if err := each(query, func(rows *sql.Rows) error {
 			var item, by string
@@ -312,16 +404,31 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 				return err
 			}
 			s.Blockers[item] = append(s.Blockers[item], by)
+			if !active[by] && !blockerSet[by] {
+				blockerSet[by] = true
+				extraBlockers = append(extraBlockers, by)
+			}
 			return nil
 		}); err != nil {
+			return Snapshot{}, err
+		}
+		if err := readItemStates(r, s.BlockerStates, extraBlockers); err != nil {
 			return Snapshot{}, err
 		}
 	}
 	if err := readSharedProofState(r, have, &s); err != nil {
 		return Snapshot{}, err
 	}
-	if have["item_splits"] {
-		if err := each(`SELECT parent_id, statement FROM item_splits`, func(rows *sql.Rows) error {
+	if have["items"] && have["item_splits"] {
+		indexed, err := hasIndex(r, "items", "items_active")
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		}
+		from := "items i JOIN item_splits p"
+		if indexed {
+			from = "items i INDEXED BY items_active CROSS JOIN item_splits p"
+		}
+		if err := each(`SELECT p.parent_id, p.statement FROM `+from+` ON p.parent_id=i.item_id WHERE i.state NOT IN ('landed', 'closed', 'resolved-elsewhere')`, func(rows *sql.Rows) error {
 			var parentID string
 			var raw []byte
 			if err := rows.Scan(&parentID, &raw); err != nil {
@@ -337,6 +444,29 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 			return nil
 		}); err != nil {
 			return Snapshot{}, err
+		}
+		var partIDs []string
+		partSeen := map[string]bool{}
+		for _, req := range s.SplitRequiredParts {
+			for _, id := range req {
+				if !partSeen[id] {
+					partSeen[id] = true
+					partIDs = append(partIDs, id)
+				}
+			}
+		}
+		if err := readItemStates(r, s.SplitPartStates, partIDs); err != nil {
+			return Snapshot{}, err
+		}
+		if have["landings"] {
+			if err := readReceiptsForItems(r, &s, partIDs); err != nil {
+				return Snapshot{}, err
+			}
+		}
+		if have["candidates"] && have["landing_attempts"] {
+			if err := readLegacyReceiptsForItems(r, &s, partIDs); err != nil {
+				return Snapshot{}, err
+			}
 		}
 	}
 	if have["events"] {
@@ -575,11 +705,11 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	if have["landings"] {
-		query := `SELECT item_id, result, 'final' FROM landings WHERE item_id IN (` + ph + `)`
+		query := `SELECT DISTINCT item_id, result, 'final' FROM landings WHERE item_id IN (` + ph + `) AND result='landed'`
 		if ok, err := hasColumn(r, "landings", "kind"); err != nil {
 			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
 		} else if ok {
-			query = `SELECT item_id, result, kind FROM landings WHERE item_id IN (` + ph + `)`
+			query = `SELECT DISTINCT item_id, result, kind FROM landings WHERE item_id IN (` + ph + `) AND result='landed' AND kind='final'`
 		}
 		if err := each(query, func(rows *sql.Rows) error {
 			var c Receipt
@@ -591,7 +721,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	if have["candidates"] && have["landing_attempts"] {
-		if err := each(`SELECT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+ph+`) AND a.result='landed'`, func(rows *sql.Rows) error {
+		if err := each(`SELECT DISTINCT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+ph+`) AND a.result='landed'`, func(rows *sql.Rows) error {
 			c := Receipt{Result: "landed", Kind: "final"}
 			err := rows.Scan(&c.ItemID)
 			s.Receipts = append(s.Receipts, c)
@@ -737,11 +867,11 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 				}
 			}
 			if have["landings"] {
-				query := `SELECT item_id, result, 'final' FROM landings WHERE item_id IN (` + epph + `)`
+				query := `SELECT DISTINCT item_id, result, 'final' FROM landings WHERE item_id IN (` + epph + `) AND result='landed'`
 				if ok, err := hasColumn(r, "landings", "kind"); err != nil {
 					return Snapshot{}, fmt.Errorf("statepartition: %w", err)
 				} else if ok {
-					query = `SELECT item_id, result, kind FROM landings WHERE item_id IN (` + epph + `)`
+					query = `SELECT DISTINCT item_id, result, kind FROM landings WHERE item_id IN (` + epph + `) AND result='landed' AND kind='final'`
 				}
 				if err := each(query, func(rows *sql.Rows) error {
 					var c Receipt
@@ -753,7 +883,7 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 				}
 			}
 			if have["candidates"] && have["landing_attempts"] {
-				if err := each(`SELECT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+epph+`) AND a.result='landed'`, func(rows *sql.Rows) error {
+				if err := each(`SELECT DISTINCT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+epph+`) AND a.result='landed'`, func(rows *sql.Rows) error {
 					c := Receipt{Result: "landed", Kind: "final"}
 					err := rows.Scan(&c.ItemID)
 					s.Receipts = append(s.Receipts, c)
@@ -770,6 +900,114 @@ func ReadSnapshotForItems(r Reader, itemIDs []string) (Snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+func readItemStates(r Reader, dst map[string]string, itemIDs []string) error {
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	for start := 0; start < len(itemIDs); start += 900 {
+		end := min(start+900, len(itemIDs))
+		ids := itemIDs[start:end]
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id IN (`+strings.Repeat("?,", len(ids)-1)+`?)`, args...)
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		for rows.Next() {
+			var id, state string
+			if err := rows.Scan(&id, &state); err != nil {
+				rows.Close()
+				return fmt.Errorf("statepartition: %w", err)
+			}
+			dst[id] = state
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+	}
+	return nil
+}
+
+func readReceiptsForItems(r Reader, s *Snapshot, itemIDs []string) error {
+	if len(itemIDs) == 0 {
+		return nil
+	}
+	hasKind, err := hasColumn(r, "landings", "kind")
+	if err != nil {
+		return fmt.Errorf("statepartition: %w", err)
+	}
+	for start := 0; start < len(itemIDs); start += 900 {
+		end := min(start+900, len(itemIDs))
+		ids := itemIDs[start:end]
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		query := `SELECT DISTINCT item_id, result, 'final' FROM landings WHERE item_id IN (` + strings.Repeat("?,", len(ids)-1) + `?) AND result='landed'`
+		if hasKind {
+			query = `SELECT DISTINCT item_id, result, kind FROM landings WHERE item_id IN (` + strings.Repeat("?,", len(ids)-1) + `?) AND result='landed' AND kind='final'`
+		}
+		rows, err := r.Query(query, args...)
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		for rows.Next() {
+			var receipt Receipt
+			if err := rows.Scan(&receipt.ItemID, &receipt.Result, &receipt.Kind); err != nil {
+				rows.Close()
+				return fmt.Errorf("statepartition: %w", err)
+			}
+			s.Receipts = append(s.Receipts, receipt)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+	}
+	return nil
+}
+
+func readLegacyReceiptsForItems(r Reader, s *Snapshot, itemIDs []string) error {
+	for start := 0; start < len(itemIDs); start += 900 {
+		end := min(start+900, len(itemIDs))
+		ids := itemIDs[start:end]
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		rows, err := r.Query(`SELECT DISTINCT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE c.item_id IN (`+strings.Repeat("?,", len(ids)-1)+`?) AND a.result='landed'`, args...)
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		for rows.Next() {
+			var receipt Receipt
+			if err := rows.Scan(&receipt.ItemID); err != nil {
+				rows.Close()
+				return fmt.Errorf("statepartition: %w", err)
+			}
+			receipt.Result, receipt.Kind = "landed", "final"
+			s.Receipts = append(s.Receipts, receipt)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+	}
+	return nil
 }
 
 // readAwaitingConflictRunsForItems reads only the latest item.conflict event per named item

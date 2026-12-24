@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS delivery_cursors (
 );
 `
 
-const sqliteStateSchema = sqliteStateMetaDDL + sourceCursorsDDL + alertEpisodesDDL + watchEventsDDL +
+const sqliteStateSchema = sqliteStateMetaDDL + sourceCursorsDDL + alertEpisodesDDL + alertEpisodesUnsettledIndexDDL + watchEventsDDL +
 	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL + alertEscalationsDDL + watchConsumersDDL
 
 // watchConsumersDDL holds one last_seq cursor per named subscribe consumer.
