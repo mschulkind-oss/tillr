@@ -466,9 +466,13 @@ func (l *Loop) trunkMovedSinceSync(ctx context.Context) bool {
 	return ok && trunkSHA != synced
 }
 
+// captureIdleState records the store a nothing-dispatchable pass read. The infrastructure
+// streak is not a gate: it stays above zero after an ended infrastructure-class run, and
+// with no active run, stage fault or dispatchable work a full pass would only repeat the
+// same answer. Stage-fault backoff (stageFaultBackoffReadyLocked) still paces those faults.
 func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.Time) *idlePlanState {
 	if l.cfg.Store == "" || l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
-		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.heavyInFlight() || l.infrastructureStreak() > 0 || l.hasStageFaults() {
+		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.heavyInFlight() || l.hasStageFaults() {
 		return nil
 	}
 	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
@@ -633,7 +637,7 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 		return false
 	}
 	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
-		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() || l.heavyInFlight() || l.infrastructureStreak() > 0 ||
+		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() || l.heavyInFlight() ||
 		l.hasStageFaults() || l.completions.Len() > 0 {
 		return false
 	}
@@ -715,7 +719,7 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 	}
 	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
 		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() ||
-		l.heavyInFlight() || l.infrastructureStreak() > 0 || l.hasStageFaults() ||
+		l.heavyInFlight() || l.hasStageFaults() ||
 		l.completions.Len() > 0 {
 		return false
 	}
