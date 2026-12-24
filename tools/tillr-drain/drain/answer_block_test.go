@@ -815,6 +815,98 @@ func TestALandedDefectiveVerdictAnswerOnACompanionPlanTaskSyncsWithoutDefinition
 	})
 }
 
+// A plan-synced item whose normal conflict answer has resolved stays declared by its
+// companion plan task. A later clean sync must clear a stale definition check from the
+// answer instead of replaying the old landed run against the resolved conflict.
+func TestAResolvedPlanSyncedConflictAnswerClearsStaleDefinitionHold(t *testing.T) {
+	const itemID = "item-mangle-docs-design-database-engines-de2"
+	const designPath = "mangle/docs/design/database-engines.md"
+	const planPath = "mangle/docs/design/database-engines-plan.md"
+	f, l := passFixture(t, itemID)
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"config":{"stages":{"DESIGN":"open","DECIDED":"ready"}},"documents":[{"path":"` + designPath + `","stage":"DESIGN","status":"in-review","questions":[]},{"path":"` + planPath + `","stage":"DECIDED","status":"accepted","questions":[]}]}}'`}
+	ctx := context.Background()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.root, planPath)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, designPath), "---\ntitle: Database engines\nstage: DESIGN\nstatus: in-review\n---\n\n# Database engines\n")
+	writeForkFile(t, filepath.Join(f.root, planPath), "---\ntitle: Database engines plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - database-engines.md\n---\n\n## Tasks\n\n### Task de2: Verify engine semantics\n\n- **Seat:** build\n- **After:** none\n- **Waits on questions:** `"+designPath+"#OQ-DE1`\n- **Criteria:**\n  - **c1:** resolve the engine wait\n")
+	runGit(t, f.root, "add", designPath, planPath)
+	runGit(t, f.root, "commit", "-qm", "plan task waits for OQ-DE1")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(f.root, planPath), "---\ntitle: Database engines plan\nstage: DECIDED\nstatus: accepted\nplanning-actions: none\ndepends-on:\n  - database-engines.md\n---\n\n## Tasks\n\n### Task de2: Verify engine semantics\n\n- **Seat:** build\n- **After:** none\n- **Waits on questions:** none\n- **Criteria:**\n  - **c1:** the waits are resolved\n")
+	runGit(t, f.root, "add", planPath)
+	runGit(t, f.root, "commit", "-qm", "resolve the plan task's question wait")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+
+	c := item.Conflict{
+		ConflictID:      "conflict-run-item-mangle-docs-design-database-engines-de2-a4-n1",
+		ItemID:          itemID,
+		RunID:           "run-item-mangle-docs-design-database-engines-de2-a3",
+		Text:            "a conflict",
+		Status:          "awaiting",
+		WaitingOn:       "design",
+		DesignRunID:     "run-item-mangle-docs-design-database-engines-de2-a4",
+		BodyRef:         planPath + "#task-de2-verify-engine-semantics",
+		BlockedCriteria: []string{},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET intake_source = ?, body_ref = ?, design_doc = ? WHERE item_id = ?`, item.IntakeSourceSyncPlan, c.BodyRef, designPath, itemID); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	if err := l.answerBlock(ctx, Candidate{ItemID: itemID, RunID: c.DesignRunID, LaneID: "lane-1", BaseSHA: base, HeadSHA: head, BlockConflict: &c}); err != nil {
+		t.Fatalf("project-prefixed companion plan landed answer failed: %v", err)
+	}
+	if got, _ := conflictOf(t, f, itemID); got.Status != "answered" || got.WaitingOn != "build" || got.AnswerHead != head {
+		t.Fatalf("conflict was not answered: %+v", got)
+	}
+	if fault, held := faultOf(t, f, itemID); held {
+		t.Fatalf("landed answer faulted the plan-synced item: %+v", fault)
+	}
+
+	// A stale check left by the answer is now obsolete: the whole sync read a plan whose
+	// task has no question wait, and the conflict is already resolved.
+	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: c.DesignRunID}, ReasonDefinitionSyncFailed, "landed conflict answer "+c.ConflictID+" does not declare item "+itemID+" in "+planPath); err != nil {
+		t.Fatal(err)
+	}
+	designRaw, err := os.ReadFile(filepath.Join(f.root, designPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planRaw, err := os.ReadFile(filepath.Join(f.root, planPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		report, err := item.Sync(ctx, tx.Reader(), tx, item.SyncInput{
+			Root:         f.root,
+			Partial:      true,
+			QuestionsCmd: l.cfg.QuestionsCmd,
+			Documents: []item.SyncDocument{
+				{Path: designPath, Content: designRaw},
+				{Path: planPath, Content: planRaw},
+			},
+			At: l.cfg.Now().UTC(),
+		})
+		if err != nil {
+			return err
+		}
+		if len(report.Findings) != 0 || len(report.Frozen) != 0 {
+			t.Errorf("clean companion plan sync reported findings=%v frozen=%v", report.Findings, report.Frozen)
+		}
+		return nil
+	})
+	if err := l.settleDefinitionHolds(ctx, SyncOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	if fault, held := faultOf(t, f, itemID); held {
+		t.Fatalf("resolved plan-synced conflict retained a stale definition check: %+v", fault)
+	}
+}
+
 // A landed conflict answer on an item whose roadmap is paused under dispatch-scope and
 // excluded from [sync] roadmaps, with its ### Task heading in a nested design directory's
 // companion plan, settles without a definition-sync-failed fault. The tree is read through

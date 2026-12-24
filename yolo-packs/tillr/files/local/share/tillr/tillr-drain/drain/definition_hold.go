@@ -53,7 +53,8 @@ func (l *Loop) settleDefinitionHolds(ctx context.Context, outcome SyncOutcome) e
 			if f.Reason != ReasonDefinitionSyncFailed {
 				continue
 			}
-			if c, ok := conflicts[f.ItemID]; ok && c.Status == "awaiting" && c.DesignRunID != "" {
+			c, hasConflict := conflicts[f.ItemID]
+			if hasConflict && c.Status == "awaiting" && c.DesignRunID != "" {
 				head, landed, err := examinedLanding(r, f.ItemID, c.DesignRunID)
 				if err != nil {
 					return err
@@ -64,7 +65,12 @@ func (l *Loop) settleDefinitionHolds(ctx context.Context, outcome SyncOutcome) e
 					continue
 				}
 			}
-			if _, failing := outcome.ItemFaults[f.ItemID]; f.RunID == "" && !failing {
+			_, failing := outcome.ItemFaults[f.ItemID]
+			// A run-bound check exists to make the still-awaiting landed answer apply again.
+			// Once the conflict moved on (for example, its referenced question was answered),
+			// a clean whole-document sync supersedes that old check without replaying the run.
+			conflictMovedOn := hasConflict && c.Status != "awaiting"
+			if !failing && (f.RunID == "" || conflictMovedOn) {
 				superseded = append(superseded, f)
 			}
 		}
