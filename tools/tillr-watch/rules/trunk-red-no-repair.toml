@@ -1,19 +1,20 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a red trunk
-# proof goes 10m without a successful revert, verified drop, or completed green proof.
-# Filing a fixer does not show that it was admitted, started, or repaired trunk.
+# proof goes 10m without a successful revert, verified drop, completed green proof,
+# or an express trunk-repair item entering the active queue.
+# Filing an ordinary or blocked fixer does not show that repair is moving.
 [[rule]]
 id = "trunk-red-no-repair"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-progress", "drain.revert"]
+events = ["drain.heavy-progress", "drain.revert", "item.add"]
 
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
 after = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
-match = '(event.kind == "drain.revert" and event.result in ["reverted", "dropped"]) or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green")'
+match = '(event.kind == "drain.revert" and event.result in ["reverted", "dropped"]) or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green") or (event.kind == "item.add" and event.express == true and event.trunk_repair == true and event.state == "in-queue")'
 threshold_duration = "10m"
 window = "24h"
 

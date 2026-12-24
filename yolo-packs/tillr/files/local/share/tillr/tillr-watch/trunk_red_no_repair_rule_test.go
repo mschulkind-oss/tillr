@@ -141,6 +141,28 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 		}
 	})
 
+	t.Run("active_express_trunk_repair_prevents_reopening", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
+		s, e, now := openEvaluator(t, t0)
+		if notices := pendingAt(t, e, now, t0); len(notices) != 0 {
+			t.Fatalf("expected no notice before the red proof, got %+v", notices)
+		}
+
+		appendRedProof(t, s, "red-active", t0)
+		appendEvent(t, s, "item.add", "item", "item-express-repair", t0.Add(5*time.Minute), map[string]any{
+			"item_id":      "item-express-repair",
+			"state":        "in-queue",
+			"express":      true,
+			"trunk_repair": true,
+		})
+		if notices := pendingAt(t, e, now, t0.Add(10*time.Minute)); len(notices) != 0 {
+			t.Fatalf("active express trunk repair must prevent the notice, got %+v", notices)
+		}
+		if notices := pendingAt(t, e, now, t0.Add(20*time.Minute)); len(notices) != 0 {
+			t.Fatalf("active express trunk repair must not reopen the notice, got %+v", notices)
+		}
+	})
+
 	t.Run("suppressed_and_cleared_by_drain_revert", func(t *testing.T) {
 		t0 := time.Date(2026, 12, 4, 13, 0, 0, 0, time.UTC)
 		s, e, now := openEvaluator(t, t0)
