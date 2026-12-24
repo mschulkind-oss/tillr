@@ -376,6 +376,16 @@ func (h RepoHost) pruneMissingPreservedWork(ctx context.Context, p preserved.Pre
 }
 
 func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, reason string) error {
+	return h.preserveWorkForItemFromBase(ctx, lane, runID, "", base, reason)
+}
+
+// PreserveWorkForItemFromBase is the candidate-recovery form of preservation. The caller's
+// candidate record supplies the item when a retry has no historical dispatch row to look up.
+func (h RepoHost) PreserveWorkForItemFromBase(ctx context.Context, lane, runID, itemID, base, reason string) error {
+	return h.preserveWorkForItemFromBase(ctx, lane, runID, itemID, base, reason)
+}
+
+func (h RepoHost) preserveWorkForItemFromBase(ctx context.Context, lane, runID, itemID, base, reason string) error {
 	if runID == "" {
 		return nil
 	}
@@ -505,7 +515,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 			}
 			p = preserved.PreservedWork{RunID: runID, LaneID: lane, Ref: ref, Repository: target, Reason: reason, Files: snapshot.Files, Summary: snapshot.Summary, Unmerged: snapshot.Unmerged,
 				UntrackedFiles: snapshot.Untracked.Files, UntrackedBytes: snapshot.Untracked.Bytes, TopUntrackedDirs: snapshot.Untracked.TopDirs, SkippedSpecial: snapshot.Untracked.Skipped}
-			p.ItemID, err = h.PreservationItem(ctx, runID)
+			p.ItemID, err = h.preservationItem(ctx, runID, itemID)
 			if err != nil {
 				return err
 			}
@@ -541,22 +551,25 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 			return err
 		}
 		if head != base {
-			fenceBody, err := os.ReadFile(filepath.Join(h.laneDirPath(lane), FenceFile))
-			if err != nil {
-				return err
-			}
-			fence := FenceEntries(string(fenceBody))
-			prefix := h.fencePrefix(ctx, target)
-			stats, err := h.git(ctx, target, "diff", "--numstat", "-z", "--no-renames", base, head)
-			if err != nil {
-				return err
-			}
-			files, summary, err := SnapshotSummary(stats, prefix, fence)
-			if err != nil {
-				return err
+			var files []preserved.PreservedFile
+			summary := "committed candidate retained"
+			fenceBody, fenceErr := os.ReadFile(filepath.Join(h.laneDirPath(lane), FenceFile))
+			if fenceErr == nil {
+				fence := FenceEntries(string(fenceBody))
+				prefix := h.fencePrefix(ctx, target)
+				stats, err := h.git(ctx, target, "diff", "--numstat", "-z", "--no-renames", base, head)
+				if err != nil {
+					return err
+				}
+				files, summary, err = SnapshotSummary(stats, prefix, fence)
+				if err != nil {
+					return err
+				}
+			} else if itemID == "" || !errors.Is(fenceErr, os.ErrNotExist) {
+				return fenceErr
 			}
 			p = preserved.PreservedWork{RunID: runID, LaneID: lane, Ref: ref, Repository: target, Reason: reason, Files: files, Summary: summary}
-			p.ItemID, err = h.PreservationItem(ctx, runID)
+			p.ItemID, err = h.preservationItem(ctx, runID, itemID)
 			if err != nil {
 				return err
 			}
@@ -585,6 +598,13 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 	}
 	h.reportf("loop: earlier work exists at %s: %s (%s)\n", p.Ref, p.Summary, p.Reason)
 	return boundErr
+}
+
+func (h RepoHost) preservationItem(ctx context.Context, runID, candidateItemID string) (string, error) {
+	if candidateItemID != "" {
+		return candidateItemID, nil
+	}
+	return h.PreservationItem(ctx, runID)
 }
 
 func (h RepoHost) PreservationItem(ctx context.Context, runID string) (string, error) {

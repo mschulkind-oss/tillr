@@ -195,6 +195,20 @@ func (l *Loop) routeConflict(ctx context.Context, candidate Candidate, landed La
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {
 		return "", false, err
 	}
+	if err := l.preserveConflictLane(ctx, candidate); err != nil {
+		if holdErr := l.holdItemFault(ctx, candidate, ReasonPreserveFailed,
+			fmt.Sprintf("preserving conflicted lane before reset to trunk %s: %v", shortSHA(mainSHA), err)); holdErr != nil {
+			return "", false, holdErr
+		}
+		return "", false, errItemFaultHeld
+	}
+	if err := l.resetConflictLaneToTrunk(ctx, candidate, mainSHA); err != nil {
+		if holdErr := l.holdItemFault(ctx, candidate, ReasonSettleFailed,
+			fmt.Sprintf("resetting conflicted lane to trunk %s: %v", shortSHA(mainSHA), err)); holdErr != nil {
+			return "", false, holdErr
+		}
+		return "", false, errItemFaultHeld
+	}
 	if mainSHA != "" {
 		if _, err := l.refreshTrunkCache(ctx, mainSHA); err != nil {
 			return "", false, err
@@ -204,9 +218,40 @@ func (l *Loop) routeConflict(ctx context.Context, candidate Candidate, landed La
 	if err := l.recordConflict(ctx, candidate, landed, "", key, false, successor); err != nil {
 		return "", false, err
 	}
-	l.reportf("loop: %s conflicted on %s; pinned refs/tillr/runs/%s and returned it to its producer on the latest trunk\n",
-		candidate.ItemID, shortSHA(mainSHA), candidate.RunID)
+	l.reportf("loop: %s conflicted on %s; pinned refs/tillr/runs/%s, preserved %s, reset its lane to the latest trunk, and returned it to its producer\n",
+		candidate.ItemID, shortSHA(mainSHA), candidate.RunID, preservedPrefix+candidate.RunID)
 	return "", false, nil
+}
+
+// preserveConflictLane retains the conflicted checkout before conflictFix makes the lane
+// reusable. The run ref is mutable staging evidence; the preserved namespace is the durable
+// snapshot a later stage cannot repin or overwrite.
+func (l *Loop) preserveConflictLane(ctx context.Context, candidate Candidate) error {
+	if l.nonLanding || candidate.LaneID == "" || candidate.Worktree == "" || candidate.RunID == "" || l.laneWorktreeMissing(candidate.LaneID) {
+		return nil
+	}
+	return l.preserveWorkForItemFromBase(ctx, candidate.LaneID, candidate.RunID, candidate.ItemID, candidate.BaseSHA, "stage conflict returned to producer")
+}
+
+// resetConflictLaneToTrunk moves both the checkout and its staging bases together. A caller
+// must hold the item on error; continuing with either half stale would retry the same rebase.
+func (l *Loop) resetConflictLaneToTrunk(ctx context.Context, candidate Candidate, trunkSHA string) error {
+	if l.nonLanding || candidate.LaneID == "" || candidate.Worktree == "" || l.laneWorktreeMissing(candidate.LaneID) {
+		return nil
+	}
+	if trunkSHA == "" {
+		return fmt.Errorf("latest trunk SHA is empty")
+	}
+	if err := l.resetLaneTo(ctx, candidate.LaneID, trunkSHA); err != nil {
+		return err
+	}
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		path := filepath.Join(l.laneDirPath(candidate.LaneID), name)
+		if err := os.WriteFile(path, []byte(trunkSHA+"\n"), 0o644); err != nil {
+			return fmt.Errorf("recording %s=%s: %w", name, trunkSHA, err)
+		}
+	}
+	return nil
 }
 
 // nextItemAttempt allocates the next attempt ordinal using the planner's attempt inputs

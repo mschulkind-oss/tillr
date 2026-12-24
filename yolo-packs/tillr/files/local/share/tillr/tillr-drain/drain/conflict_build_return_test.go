@@ -102,7 +102,24 @@ func TestConflictBuildReturnRetainsWorkStageAndRestartsOnSecondIdentical(t *test
 		TrunkBefore:   trunkTip,
 		ConflictPaths: []string{"CONFLICT (content): Merge conflict in base.txt"},
 	}, &LoopResult{}, &PassTiming{}); err != nil {
-		t.Fatalf("conflictFix: %v", err)
+		fault, _ := faultOf(t, f, cand.ItemID)
+		t.Fatalf("conflictFix: %v; fault=%+v", err, fault)
+	}
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != trunkTip {
+		t.Fatalf("lane remained at conflicted HEAD %s; want trunk %s", got, trunkTip)
+	}
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		raw, err := os.ReadFile(filepath.Join(l.laneDirPath("lane-1"), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(raw)); got != trunkTip {
+			t.Fatalf("%s after conflict = %s, want trunk %s", name, got, trunkTip)
+		}
+	}
+	preserved := preservedPrefix + cand.RunID
+	if got := runGit(t, f.root, "rev-parse", preserved+"^1"); got != candHead {
+		t.Fatalf("%s retained %s as parent 1, want conflicted commit %s", preserved, got, candHead)
 	}
 	if err := l.markExamined(ctx, Decision{ItemID: "item-a", LaneID: "lane-1", RunRequest: cand.Request}); err != nil {
 		t.Fatal(err)
@@ -126,11 +143,8 @@ func TestConflictBuildReturnRetainsWorkStageAndRestartsOnSecondIdentical(t *test
 	if d.NodeBaseSHA != "" {
 		t.Fatalf("NodeBaseSHA = %q, want empty so conflict repair stages on trunk tip", d.NodeBaseSHA)
 	}
-
-	// Verify staging resets to trunk tip and carries conflict paths, markers, and pinned ref.
-	if err := l.resetLaneTo(ctx, d.LaneID, trunkTip); err != nil {
-		t.Fatal(err)
-	}
+	// Verify the next pass stages without any manual lane repair and carries the conflict
+	// evidence onto the trunk tip.
 	markers := l.conflictReturnMarkers(ctx, d.Returned)
 	if !strings.Contains(markers, "<<<<<<<") {
 		t.Fatalf("conflictReturnMarkers missing merge markers:\n%s", markers)
@@ -141,7 +155,7 @@ func TestConflictBuildReturnRetainsWorkStageAndRestartsOnSecondIdentical(t *test
 		Node: &d.Workflow.Stages[d.NodeIndex], Returned: d.Returned, ConflictMarkers: markers,
 	}
 	if err := l.cfg.Stage.Stage(ctx, spec); err != nil {
-		t.Fatalf("Stage: %v", err)
+		t.Fatalf("second pass Stage: %v", err)
 	}
 	if got := runGit(t, target, "rev-parse", "HEAD"); got != trunkTip {
 		t.Fatalf("staged HEAD = %s, want trunkTip %s", got, trunkTip)

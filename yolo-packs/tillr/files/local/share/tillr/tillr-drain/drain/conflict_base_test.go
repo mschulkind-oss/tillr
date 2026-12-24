@@ -6,7 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // captureStager records what conflictFix asked to stage and then refuses, so a test reads
@@ -64,6 +67,47 @@ func conflictBaseFixture(t *testing.T, conflicting bool) (*Loop, Candidate, stri
 }
 
 // mergeTreeOut is the lander's merge, whose conflict exit status is part of the answer.
+func TestConflictFixHoldsWhenLaneCannotRecordLatestBase(t *testing.T) {
+	l, candidate, _, _ := conflictBaseFixture(t, true)
+	baseFile := filepath.Join(l.laneDirPath(candidate.LaneID), BaseSHAFile)
+	if err := os.Remove(baseFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(baseFile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := l.conflictFix(context.Background(), candidate, LandOutcome{
+		Result:        LandSquashConflict,
+		ConflictPaths: []string{"CONFLICT (content): Merge conflict in shared.txt"},
+	}, &LoopResult{}, &PassTiming{})
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("conflictFix error = %v, want held item fault", err)
+	}
+	if got := runGit(t, candidate.Worktree, "rev-parse", "HEAD"); got != runGit(t, l.cfg.Root, "rev-parse", TrunkRef) {
+		t.Fatalf("failed base write left lane at %s instead of trunk", got)
+	}
+
+	s, err := store.OpenRead(context.Background(), l.cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults[candidate.ItemID]
+		if !ok || fault.Reason != ReasonSettleFailed || !strings.Contains(fault.Detail, BaseSHAFile) {
+			return errors.New("missing settle-failed detail for " + BaseSHAFile)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func mergeTreeOut(root, base, trunk, head string) string {
 	out, _ := exec.Command("git", "-C", root, "merge-tree", "--write-tree", "--merge-base="+base, trunk, head).CombinedOutput()
 	return string(out)

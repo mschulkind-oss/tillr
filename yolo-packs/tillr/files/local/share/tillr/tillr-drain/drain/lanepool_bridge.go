@@ -182,6 +182,10 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 	return l.lanepoolHost().PreserveWorkFromBase(ctx, lane, runID, base, reason)
 }
 
+func (l *Loop) preserveWorkForItemFromBase(ctx context.Context, lane, runID, itemID, base, reason string) error {
+	return l.lanepoolHost().PreserveWorkForItemFromBase(ctx, lane, runID, itemID, base, reason)
+}
+
 func (l *Loop) preservationItem(ctx context.Context, runID string) (string, error) {
 	return l.lanepoolHost().PreservationItem(ctx, runID)
 }
