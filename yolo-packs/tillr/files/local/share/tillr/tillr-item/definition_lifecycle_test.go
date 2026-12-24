@@ -287,9 +287,11 @@ func TestDefinitionGitLandingPreservesFinishedWaitingMetadata(t *testing.T) {
 	if code, out = findingState(t, db, "item_042", "resolved-elsewhere", "--resolves-via", "doc:docs/decision.md"); code != 0 {
 		t.Fatalf("finish: %d %s", code, out)
 	}
+	// A finished move settles the wait: TILLR-432 made every finished move clear
+	// waiting_on and underlying_state (state.go), so the finished row keeps neither.
 	p := lifecyclePayload(t, out)
-	if p["waiting_on"] == nil || p["underlying_state"] != "not-started" {
-		t.Fatalf("Git-landing finished move cleared historical waiting metadata: %s", out)
+	if p["waiting_on"] != nil || p["underlying_state"] != nil {
+		t.Fatalf("Git-landing finished move kept waiting metadata: %s", out)
 	}
 }
 

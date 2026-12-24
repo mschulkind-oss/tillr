@@ -113,6 +113,7 @@ invalid-intake-source
 invalid-item
 invalid-judge
 invalid-recur-interval
+invalid-timeout
 item-exists
 item-missing
 item-not-closed
