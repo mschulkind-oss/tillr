@@ -17,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1529,5 +1531,79 @@ func TestWorktreeCollectKeepsUnfinishedAttemptScratchUnderLRUBound(t *testing.T)
 	}
 	if !inUse {
 		t.Errorf("item with an unfinished attempt awaiting n2 must be in use under lru-bound")
+	}
+
+	// The independent per-run scratch GC must receive the same predecessor protection. Make the
+	// directory old enough that age expiry would remove it if n1 were not in activeRuns.
+	old := l.cfg.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(scN1, old, old); err != nil {
+		t.Fatal(err)
+	}
+	activeRuns := map[string]bool{}
+	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dirgc.SweepLaneScratch(ctx, dirgc.ScratchSweepOptions{
+		Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, ActiveRuns: activeRuns,
+		RetainAge: 24 * time.Hour, Now: l.cfg.Now(), RemoveDir: os.RemoveAll,
+	}); err != nil {
+		t.Fatalf("scratch GC: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(scN1, splitStatementFile)); err != nil {
+		t.Fatalf("scratch GC lost n1 split input: %v", err)
+	}
+}
+
+// TestWorktreeCollectPreservesObstacleScratchEvidence reproduces TILLR-475: an exited tooling
+// obstacle leaves nested, reusable evidence in its run scratch while the item waits on the hold.
+// Neither lru-bound whole-lane collection nor age-based per-run scratch GC may delete it.
+func TestWorktreeCollectPreservesObstacleScratchEvidence(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	const itemID = "item-tillr-475-obstacle-evidence"
+	const runID = "run-item-tillr-475-obstacle-evidence-a1-n1"
+	_, _, scratchDir, _, _ := stageFixtureItemDir(t, f, itemID, runID)
+	evidence := filepath.Join(scratchDir, "ec2", "evidence", "a46-remote.tgz")
+	writeCollectFile(t, evidence, "completed arm records\n")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id=?`, itemID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id=?`, time.Now().UnixMilli()-30000, runID); err != nil {
+			return err
+		}
+		hold := obstacles.NewHold(itemID, runID, ObstacleTooling, map[string]string{
+			"COMMAND": "ssh experiment", "EVIDENCE": evidence,
+		}, nil, "", nil)
+		return appendEffectOn(tx, obstacles.HeldKind, "item", itemID, hold, time.Now().UTC())
+	})
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if got, err := os.ReadFile(evidence); err != nil || string(got) != "completed arm records\n" {
+		t.Fatalf("obstacle evidence after lru collection = (%q, %v)", got, err)
+	}
+
+	old := l.cfg.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(scratchDir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	activeRuns := map[string]bool{}
+	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dirgc.SweepLaneScratch(ctx, dirgc.ScratchSweepOptions{
+		Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, ActiveRuns: activeRuns,
+		RetainAge: 24 * time.Hour, Now: l.cfg.Now(), RemoveDir: os.RemoveAll,
+	}); err != nil {
+		t.Fatalf("scratch GC: %v", err)
+	}
+	if got, err := os.ReadFile(evidence); err != nil || string(got) != "completed arm records\n" {
+		t.Fatalf("obstacle evidence after scratch GC = (%q, %v)", got, err)
 	}
 }

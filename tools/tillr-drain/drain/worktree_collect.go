@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -1934,6 +1935,12 @@ func (l *Loop) sweepLaneScratch(ctx context.Context, lanes map[string]bool, maxR
 		return
 	}
 	_, activeRuns := l.inFlightLanesAndRuns()
+	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {
+		if ctx.Err() == nil {
+			l.reportf("loop: reading scratch retention runs failed: %v\n", err)
+		}
+		return
+	}
 	rep, err := lanepool.SweepLaneScratchForStore(ctx, l.cfg.Store, lanepool.ScratchSweepOptions{
 		Root:             l.cfg.Root,
 		LaneRoot:         l.cfg.LaneRoot,
@@ -1971,6 +1978,12 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		return
 	}
 	activeLanes, activeRuns := l.inFlightLanesAndRuns()
+	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {
+		if ctx.Err() == nil {
+			l.reportf("loop: reading periodic GC scratch retention runs failed: %v\n", err)
+		}
+		return
+	}
 	_, diskBudgetBytes := l.effectiveWorktreeBounds()
 	for _, lane := range l.heldChildrenLanes() {
 		activeLanes[lane] = true
@@ -2851,6 +2864,33 @@ func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error
 	})
 }
 
+// protectAttemptScratchRuns adds scratch-producing predecessors of unfinished attempts and
+// runs with active obstacle holds to activeRuns. It keeps every scratch collector on the same
+// protection rule, not only the idle-worktree collector that already calls
+// protectUnfinishedAttemptRunsIn.
+func (l *Loop) protectAttemptScratchRuns(ctx context.Context, activeRuns map[string]bool) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.ReadTx(ctx, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		_, err = protectUnfinishedAttemptRunsIn(r, l, declared.Parsed, works, byRun, activeRuns, nil, nil)
+		return err
+	})
+}
+
 // unfinishedAttempt collects one non-terminal item's current unfinished attempt (D-WBE6): its
 // attempt number, the run IDs that anchor it, and the lanes that may hold its scratch.
 type unfinishedAttempt struct {
@@ -2859,12 +2899,13 @@ type unfinishedAttempt struct {
 	lanes   []string
 }
 
-// protectUnfinishedAttemptRunsIn implements D-WBE6. For every non-terminal item whose current
-// attempt is unfinished (an unfinished pending work, a live or interrupted node run, an active or
-// leased run, or an unsettled drain.candidate), it adds that attempt's runs to activeRunIDs: the
-// anchoring runs and their transitive parent or answer ancestors, every node run of the attempt,
-// and lane scratch whose run belongs to the attempt. Ended scratch of earlier attempts is not
-// touched. It returns the protected item IDs and, when inUse is non-nil, marks them in inUse.
+// protectUnfinishedAttemptRunsIn implements D-WBE6 and obstacle evidence retention. For every
+// non-terminal item whose current attempt is unfinished (an unfinished pending work, a live or
+// interrupted node run, an active or leased run, an unsettled drain.candidate, or an active
+// obstacle hold), it adds that attempt's runs to activeRunIDs: the anchoring runs and their
+// transitive parent or answer ancestors, every node run of the attempt, and lane scratch whose run
+// belongs to the attempt. Ended scratch of earlier attempts is not touched. It returns the
+// protected item IDs and, when inUse is non-nil, marks them in inUse.
 func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definition.Definition, works, byRun map[string]*pendingWork, activeRunIDs map[string]bool, scratch map[string][]poolScratchEntry, inUse map[string]bool) (map[string]bool, error) {
 	attempts := map[string]*unfinishedAttempt{}
 	note := func(itemID, runID string, attempt int) {
@@ -2916,6 +2957,16 @@ func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definitio
 		return nil, err
 	}
 	rows.Close()
+
+	holds, _, err := obstacles.Read(r)
+	if err != nil {
+		return nil, err
+	}
+	for itemID, hold := range holds {
+		if hold.RunID != "" {
+			note(itemID, hold.RunID, drainmodel.AttemptFromRunID(itemID, hold.RunID))
+		}
+	}
 
 	for runID := range activeRunIDs {
 		var itemID string
