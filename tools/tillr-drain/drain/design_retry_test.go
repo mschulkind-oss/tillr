@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -574,5 +575,45 @@ func TestDesignRetryClearsRetryCircuitBreakerOnAnsweredConflict(t *testing.T) {
 				t.Fatalf("the breaker still holds the item after the retry: %+v", p.decision)
 			}
 		})
+	}
+}
+
+// TILLR-497: the token ceiling (OQ-QB5) holds a raised conflict for the whale even when no
+// attempt failed. The hold says the token ceiling is what tripped, and one explicit retry
+// dispatches the design seat without raising that ceiling.
+func TestTokenBreakerOnRaisedConflictNamesTokenCeilingAndRetryDispatchesDesign(t *testing.T) {
+	f, l := designConflictFixture(t)
+	c, ok := conflictOf(t, f, "item-a")
+	if !ok || c.Status != "raised" || c.WaitingOn != "design" {
+		t.Fatalf("fixture: conflict = %+v, want raised/design", c)
+	}
+	const runID = "run-item-a-a8-n1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		c.RunID = runID
+		if err := item.RecordConflict(tx, c, l.cfg.Now()); err != nil {
+			return err
+		}
+		ts := l.cfg.Now().Add(time.Second).UnixMilli()
+		_, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+			 VALUES (?, 'item-a', 'lane-1', 'fixture', ?, 0, ?, ?, '[]', 100, 18402627)`,
+			runID, run.StateExited, ts, ts+1000)
+		return err
+	})
+
+	held := decisionFor(t, l, "item-a").decision
+	want := "retry-circuit-breaker: token ceiling reached; 0 failed attempts, 18402627 tokens in generation (ceiling: 4 attempts / 15000000 tokens)"
+	if held.Action != ActionHold || held.Reason != want {
+		t.Fatalf("decision = %s %q, want hold %q", held.Action, held.Reason, want)
+	}
+	if rule := holdrules.For(held.Reason); rule.HandlerKind != holdrules.HandlerWhale {
+		t.Fatalf("handler = %+v, want the whale", rule)
+	}
+
+	if _, err := retryDesignRun(t, f, l, runID); err != nil {
+		t.Fatalf("retry of the token-held run was refused: %v", err)
+	}
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionDispatch || d.BlockConflict == nil {
+		t.Fatalf("decision after retry = %+v, want the conflict's design dispatch", d)
 	}
 }

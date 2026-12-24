@@ -117,6 +117,11 @@ func (s CircuitBreakerState) Reason() string {
 		return ""
 	}
 	var details []string
+	if s.CumulativeTokens >= s.MaxTokens && s.MaxTokens > 0 {
+		// The token ceiling holds an item whatever its failure count, so name it: the counts
+		// alone read as a breaker that tripped on "0 failed attempts".
+		details = append(details, "token ceiling reached")
+	}
 	if s.PingPongCycles >= s.MaxPingPongCycles && s.MaxPingPongCycles > 0 {
 		details = append(details, fmt.Sprintf("%d design/review ping-pong cycles without progress (ceiling: %d)", s.PingPongCycles, s.MaxPingPongCycles))
 	}
