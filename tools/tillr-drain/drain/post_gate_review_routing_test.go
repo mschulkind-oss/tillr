@@ -225,7 +225,8 @@ func (s *postGateQuotaSteps) Run(_ context.Context, req run.Request) (run.Record
 	s.mu.Unlock()
 	report := filepath.Join(s.dir, fmt.Sprintf("quota-%d.md", seq))
 	pgWrite(s.t, report, fmt.Sprintf("# run report\nrate limit kind: seven_day\nfraction: 1\nstatus: rejected\nreset: %d\n---\nquota exhausted\n", s.reset.Unix()))
-	exit := 1
+	// Claude's stream-json error can be terminal while the process still exits 0.
+	exit := 0
 	return run.Record{
 		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
 		State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}},

@@ -39,7 +39,10 @@ func RefusedWindow(rec run.Record) (kind string, fraction float64, reset time.Ti
 }
 
 func readRefusedWindow(rec run.Record) (kind string, fraction float64, reset time.Time, ok bool, err error) {
-	if rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode == 0 || *rec.ExitCode == AdapterWallExit {
+	// Claude can report an API 429 in stream-json while its CLI still exits 0. The
+	// pinned rejected-window headers below are the refusal evidence; process status
+	// alone must not turn that into a silent, missing-output answer.
+	if rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode == AdapterWallExit {
 		return "", 0, time.Time{}, false, nil
 	}
 	var reportRef string

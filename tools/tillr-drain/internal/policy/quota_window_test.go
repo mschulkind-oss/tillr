@@ -26,11 +26,12 @@ func TestRefusedWindowRequiresPinnedHeaderAndRefusal(t *testing.T) {
 		want       bool
 	}{
 		{"spent", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n---\n", run.StateExited, 1, true},
+		{"Claude refusal with zero exit", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n---\n", run.StateExited, 0, true},
 		{"undelimited body", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n", run.StateExited, 1, false},
 		{"body is not facts", "---\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n", run.StateExited, 1, false},
 		{"unknown fraction", "rate limit kind: five_hour\nfraction: unknown\nstatus: rejected\nreset: 1794794400\n---\n", run.StateExited, 1, false},
 		{"malformed reset", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: nope\n---\n", run.StateExited, 1, false},
-		{"not a refusal", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n---\n", run.StateExited, 0, false},
+		{"allowed window", "rate limit kind: five_hour\nfraction: 1\nstatus: allowed\nreset: 1794794400\n---\n", run.StateExited, 0, false},
 		{"wall", "rate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1794794400\n---\n", run.StateTimedOut, 124, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

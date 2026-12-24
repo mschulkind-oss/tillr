@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,33 +138,34 @@ func TestAdapterFaultNodeHoldsTheItemOnTheFirstEnding(t *testing.T) {
 	})
 }
 
-// A judge run that Claude refused with HTTP 429 usage_limit_reached exits 1 with no tokens
-// and no verdict. Its extracted report must read as a refused backend window for either
-// subscription window, so the judge routes to backend availability instead of a second
-// doomed judge call or judge-unreadable.
+// A judge run that Claude refused with HTTP 429 usage_limit_reached has no verdict. Claude
+// may exit either 1 or 0, so both forms must read as a refused backend window for either
+// subscription window instead of causing a second doomed judge call or judge-unreadable.
 func TestJudgeUsageLimitReachedIsAQuotaRefusalForEitherWindow(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"five_hour", "seven_day"} {
-		t.Run(kind, func(t *testing.T) {
-			stream := filepath.Join(t.TempDir(), "stream.jsonl")
-			report := filepath.Join(t.TempDir(), "report.md")
-			body := `{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}` + "\n" +
-				`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"` + kind + `"}}` + "\n" +
-				`{"type":"assistant","message":{"id":"msg_err","model":"<synthetic>","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[{"type":"text","text":"You've hit your limit"}]},"error":"rate_limit","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached"}` + "\n" +
-				`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your limit","session_id":"sess-1"}` + "\n"
-			writeForkFile(t, stream, body)
-			var out bytes.Buffer
-			if code := extract.RunCLI([]string{"--dialect", "claude", "--backend", "claude-build", "--model", "test-model", "--effort", "medium", "--exit-code", "1", "--out", report, stream}, nil, &out, &out); code != extract.ExitIncomplete {
-				t.Fatalf("extract exit = %d, want %d: %s", code, extract.ExitIncomplete, out.String())
-			}
-			rec := run.Record{
-				RunID: "judge-run", ItemID: "item", LaneID: "lane", Backend: "claude-build",
-				State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(1),
-				ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}},
-			}
-			if !judgeQuotaRefusal(rec) {
-				t.Fatalf("judgeQuotaRefusal = false for a %s usage_limit_reached judge run; want the backend window", kind)
-			}
-		})
+		for _, processExit := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s-exit-%d", kind, processExit), func(t *testing.T) {
+				stream := filepath.Join(t.TempDir(), "stream.jsonl")
+				report := filepath.Join(t.TempDir(), "report.md")
+				body := `{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-sonnet-4-5-20250929"}` + "\n" +
+					`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1796449800,"rateLimitType":"` + kind + `"}}` + "\n" +
+					`{"type":"assistant","message":{"id":"msg_err","model":"<synthetic>","role":"assistant","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"content":[{"type":"text","text":"You've hit your limit"}]},"error":"rate_limit","is_api_error_message":true,"api_error_status":429,"api_error":"usage_limit_reached"}` + "\n" +
+					`{"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your limit","session_id":"sess-1"}` + "\n"
+				writeForkFile(t, stream, body)
+				var out bytes.Buffer
+				if code := extract.RunCLI([]string{"--dialect", "claude", "--backend", "claude-build", "--model", "test-model", "--effort", "medium", "--exit-code", fmt.Sprint(processExit), "--out", report, stream}, nil, &out, &out); code != extract.ExitIncomplete {
+					t.Fatalf("extract exit = %d, want %d: %s", code, extract.ExitIncomplete, out.String())
+				}
+				rec := run.Record{
+					RunID: "judge-run", ItemID: "item", LaneID: "lane", Backend: "claude-build",
+					State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(processExit),
+					ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: report}},
+				}
+				if !judgeQuotaRefusal(rec) {
+					t.Fatalf("judgeQuotaRefusal = false for a %s usage_limit_reached judge run exiting %d; want the backend window", kind, processExit)
+				}
+			})
+		}
 	}
 }
