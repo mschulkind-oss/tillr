@@ -667,18 +667,49 @@ func (c shimGitConfig) isPrimaryCheckoutMutation(scan gitScanResult) bool {
 		return false
 	}
 	switch scan.sub {
-	case "commit", "update-ref", "checkout", "switch", "reset":
+	case "commit", "update-ref", "checkout", "switch", "reset",
+		"merge", "cherry-pick", "revert", "rebase", "pull", "am",
+		"stash", "restore", "clean":
 		return true
 	}
 	return false
 }
 
+// targetsPrimaryCheckout reports whether the invocation uses the primary checkout's files or its git
+// directory. Both count: `--git-dir=<primary>/.git` run from a lane has the lane as its top directory
+// but moves the primary's HEAD, index and branch.
 func (c shimGitConfig) targetsPrimaryCheckout(scan gitScanResult, realGit string) bool {
 	if c.repoRoot == "" {
 		return false
 	}
 	top, ok := c.runRealGit(realGit, scan.global, "rev-parse", "--show-toplevel")
-	return ok && canonicalPath(top) == canonicalPath(c.repoRoot)
+	if ok && canonicalPath(top) == canonicalPath(c.repoRoot) {
+		return true
+	}
+	gitDir, ok := c.runRealGit(realGit, scan.global, "rev-parse", "--absolute-git-dir")
+	if !ok || gitDir == "" {
+		return false
+	}
+	primary := c.primaryGitDir(realGit)
+	return primary != "" && canonicalPath(gitDir) == canonicalPath(primary)
+}
+
+// primaryGitDir is the primary checkout's own git directory, found from its path alone: the caller's
+// GIT_DIR family would otherwise answer for a different repository.
+func (c shimGitConfig) primaryGitDir(realGit string) string {
+	cmd := exec.Command(realGit, "-C", c.repoRoot, "rev-parse", "--absolute-git-dir")
+	for _, kv := range os.Environ() {
+		switch key, _, _ := strings.Cut(kv, "="); key {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR":
+		default:
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(string(out), "\r\n")
 }
 
 func (c shimGitConfig) commonDirOf(dir string, scan gitScanResult, realGit string) string {

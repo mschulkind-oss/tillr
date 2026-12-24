@@ -48,13 +48,37 @@ shim__git_common_of() {
     (cd -P -- "$__gc" 2>/dev/null && pwd -P)
 }
 
+# shim__git_primary_mutation <subcommand>: a command that moves a checkout's HEAD, branch, index or files.
+shim__git_primary_mutation() {
+    case $1 in
+        commit | update-ref | checkout | switch | reset) return 0 ;;
+        merge | cherry-pick | revert | rebase | pull | am) return 0 ;;
+        stash | restore | clean) return 0 ;;
+    esac
+    return 1
+}
+
+# shim__git_targets_primary_checkout: the invocation uses the primary checkout's files or its git
+# directory. Both count: --git-dir=<primary>/.git run from a lane has the lane as its top directory but
+# moves the primary's HEAD, index and branch.
 shim__git_targets_primary_checkout() {
     [ -n "${TILLR_REPO_ROOT:-}" ] || return 1
     [ -n "${TILLR_TARGET_DIR:-}" ] || return 1
     [ "$TILLR_TARGET_DIR" != "$TILLR_REPO_ROOT" ] || return 1
-    __gt=$(shim__git_run rev-parse --show-toplevel 2>/dev/null) || return 1
+    # --show-toplevel fails inside a git directory, which the second comparison still covers.
+    if __gt=$(shim__git_run rev-parse --show-toplevel 2>/dev/null) && [ -n "$__gt" ]; then
+        __gt=$(cd -P -- "$__gt" 2>/dev/null && pwd -P) || __gt=
+        [ "$__gt" = "$TILLR_REPO_ROOT" ] && return 0
+    fi
+    __gt=$(shim__git_run rev-parse --absolute-git-dir 2>/dev/null) || return 1
     __gt=$(cd -P -- "$__gt" 2>/dev/null && pwd -P) || return 1
-    [ "$__gt" = "$TILLR_REPO_ROOT" ]
+    # The caller's GIT_DIR family would otherwise answer for a different repository.
+    __gt_primary=$(
+        unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+        "$__greal" -C "$TILLR_REPO_ROOT" rev-parse --absolute-git-dir 2>/dev/null
+    ) || return 1
+    __gt_primary=$(cd -P -- "$__gt_primary" 2>/dev/null && pwd -P) || return 1
+    [ -n "$__gt" ] && [ "$__gt" = "$__gt_primary" ]
 }
 
 # shim__git_branch_protected <name>: a branch the lane must not move (name without refs/heads/).
@@ -889,13 +913,14 @@ shim_main_git() {
     fi
     [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || shim_forward git "$@"
     shim__git_scan "$@"
-    case $__gsub in
-        commit | update-ref | checkout | switch | reset) ;;
-        branch | worktree | rebase | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push)
-            [ "${TILLR_GIT_LANDING:-}" = 1 ] || shim_forward git "$@"
-            ;;
-        *) shim_forward git "$@" ;;
-    esac
+    if ! shim__git_primary_mutation "$__gsub"; then
+        case $__gsub in
+            branch | worktree | receive-pack | gc | repack | prune | pack-refs | fetch | push)
+                [ "${TILLR_GIT_LANDING:-}" = 1 ] || shim_forward git "$@"
+                ;;
+            *) shim_forward git "$@" ;;
+        esac
+    fi
     __greal=$(shim_resolve git) || shim_forward git "$@"
     __glive=0
     __gcommon=$(shim__git_common_of "") || __gcommon=
@@ -905,16 +930,12 @@ shim_main_git() {
         eval "shim__git_dest_live $__grest" && __glive=1
     fi
     [ "$__glive" = 1 ] || shim_forward git "$@"
-    case $__gsub in
-        commit | update-ref | checkout | switch | reset)
-            if shim__git_targets_primary_checkout; then
-                shim_guard git primary-checkout \
-                    "git $__gsub targets the primary repository checkout outside the worker's lane worktree" \
-                    "run git $__gsub from the worker's lane worktree \$TILLR_TARGET_DIR, never from \$TILLR_REPO_ROOT" \
-                    "$TILLR_REPO_ROOT" "$@"
-            fi
-            ;;
-    esac
+    if shim__git_primary_mutation "$__gsub" && shim__git_targets_primary_checkout; then
+        shim_guard git primary-checkout \
+            "git $__gsub targets the primary repository checkout outside the worker's lane worktree" \
+            "run git $__gsub from the worker's lane worktree \$TILLR_TARGET_DIR, never from \$TILLR_REPO_ROOT" \
+            "$TILLR_REPO_ROOT" "$@"
+    fi
     [ "${TILLR_GIT_LANDING:-}" = 1 ] || shim_forward git "$@"
     eval "shim__git_judge $__grest" && shim_forward git "$@"
     shim_guard git "$SHIM_RULE" "$SHIM_WHY" "$SHIM_REMEDY" "$SHIM_HIT" "$@"

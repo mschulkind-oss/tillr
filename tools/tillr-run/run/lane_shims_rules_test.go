@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -618,6 +619,98 @@ func TestGitShimRefusesPrimaryCheckoutWritesOnANonstandardTrunkBranch(t *testing
 				})
 			}
 		})
+	}
+}
+
+// Every history- or worktree-moving command is refused in the primary checkout, however the command
+// names it: by directory, by git directory, or through the environment. The same commands stay usable
+// in the lane. Both shim implementations hold the rule, with or without the landing rules.
+func TestGitShimRefusesPrimaryCheckoutMutationsByDirectoryAndGitDir(t *testing.T) {
+	for _, implementation := range []string{"go", "shell"} {
+		for _, landing := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/landing=%t", implementation, landing), func(t *testing.T) {
+				r := newLaneRigWith(t, landing)
+				if implementation == "shell" {
+					// No TillrRunBin: the POSIX shim is staged instead of the compiled one.
+					env, err := InstallLaneShims(LaneShimSpec{
+						DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+						OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
+						WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.scratch), "loop"), GitLanding: landing,
+					}, r.env)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.env = env
+				}
+				// A trunk name the landing rules do not protect, so only the primary-checkout rule can refuse.
+				gitIn(t, r.root, "branch", "-m", "main", "MS/dev")
+				gitIn(t, r.root, "commit", "-q", "--allow-empty", "-m", "setup trunk")
+				gitIn(t, r.lane1, "merge", "-q", "--ff-only", "MS/dev")
+				gitIn(t, r.lane1, "commit", "-q", "--allow-empty", "-m", "lane work")
+				mustWrite(t, filepath.Join(r.root, "README.md"), "owner edit\n", 0o644)
+				mustWrite(t, filepath.Join(r.root, "untracked.txt"), "owner file\n", 0o644)
+				before := gitIn(t, r.root, "rev-parse", "refs/heads/MS/dev")
+
+				gitDir := filepath.Join(r.root, ".git")
+				refused := []struct{ name, cmd string }{
+					{"merge", "git -C " + r.root + " merge --ff-only tillr/lane-01"},
+					{"cherry-pick", "git -C " + r.root + " cherry-pick --allow-empty tillr/lane-01"},
+					{"revert", "git -C " + r.root + " revert --no-edit HEAD"},
+					{"rebase", "git -C " + r.root + " rebase tillr/lane-01"},
+					{"pull", "git -C " + r.root + " pull --ff-only . tillr/lane-01"},
+					{"am", "git -C " + r.root + " am /dev/null"},
+					{"stash", "git -C " + r.root + " stash"},
+					{"restore", "git -C " + r.root + " restore README.md"},
+					{"clean", "git -C " + r.root + " clean -fq untracked.txt"},
+					{"merge from inside the primary", "cd " + r.root + " && git merge --ff-only tillr/lane-01"},
+					{"update-ref --git-dir=", "git --git-dir=" + gitDir + " update-ref refs/heads/MS/dev tillr/lane-01"},
+					{"update-ref --git-dir as two words", "git --git-dir " + gitDir + " update-ref refs/heads/MS/dev tillr/lane-01"},
+					{"update-ref relative --git-dir", "git -C " + r.root + "/.tillr --git-dir=../.git update-ref refs/heads/MS/dev tillr/lane-01"},
+					{"update-ref GIT_DIR", "GIT_DIR=" + gitDir + " git update-ref refs/heads/MS/dev tillr/lane-01"},
+					{"update-ref from inside the git directory", "git -C " + gitDir + " update-ref refs/heads/MS/dev tillr/lane-01"},
+					{"merge --git-dir with the lane as work tree", "git --git-dir=" + gitDir + " --work-tree=" + r.lane1 + " merge --ff-only tillr/lane-01"},
+					{"restore into the primary through the lane git directory", "git --git-dir=" + gitDir + "/worktrees/worktree --work-tree=" + r.root + " restore README.md"},
+				}
+				for _, tc := range refused {
+					t.Run("refuse "+tc.name, func(t *testing.T) {
+						_, errOut, code := r.sh(t, "cd "+r.lane1+" && "+tc.cmd)
+						if code != 1 || !strings.Contains(errOut, "tillr-shim (git/primary-checkout)") {
+							t.Errorf("exit %d stderr %q", code, errOut)
+						}
+						if got := gitIn(t, r.root, "rev-parse", "refs/heads/MS/dev"); got != before {
+							t.Errorf("trunk ref moved from %s to %s", before, got)
+						}
+						if got, err := os.ReadFile(filepath.Join(r.root, "README.md")); err != nil || string(got) != "owner edit\n" {
+							t.Errorf("primary README.md is %q, %v", got, err)
+						}
+						if !exists(filepath.Join(r.root, "untracked.txt")) {
+							t.Error("primary untracked file was removed")
+						}
+					})
+				}
+
+				laneGitDir := gitIn(t, r.lane1, "rev-parse", "--absolute-git-dir")
+				allowed := []struct{ name, cmd string }{
+					{"merge", "git merge -q MS/dev"},
+					{"cherry-pick", "git cherry-pick --allow-empty HEAD"},
+					{"revert", "echo r > r.txt && git add r.txt && git commit -q -m r && git revert --no-edit HEAD"},
+					{"restore", "echo edit > README.md && git restore README.md"},
+					{"stash", "echo edit > README.md && git stash -q && git stash drop -q"},
+					{"clean", "touch junk.txt && git clean -fq junk.txt"},
+					{"update-ref with the lane git directory", "git --git-dir=" + laneGitDir + " update-ref refs/heads/tillr/lane-01 HEAD"},
+					{"commit with GIT_DIR naming the lane", "GIT_DIR=" + laneGitDir + " git commit -q --allow-empty -m work"},
+					{"read of the primary", "git -C " + r.root + " status -s && git --git-dir=" + gitDir + " log -1"},
+					{"merge in a fixture repository", `git init -q "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty -m x && git --git-dir="$TMPDIR/fx/.git" --work-tree="$TMPDIR/fx" merge -q HEAD`},
+				}
+				for _, tc := range allowed {
+					t.Run("allow "+tc.name, func(t *testing.T) {
+						if _, errOut, code := r.sh(t, "cd "+r.lane1+" && "+tc.cmd); code != 0 {
+							t.Errorf("exit %d stderr %q", code, errOut)
+						}
+					})
+				}
+			})
+		}
 	}
 }
 
