@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr/definition"
 )
 
@@ -58,6 +59,57 @@ func TestConfiguredDefinitionAcceptsDesignDirsAndRoadmaps(t *testing.T) {
 		if def.MatchesDocumentPath(p) {
 			t.Errorf("%s wrongly a document path: %v", p, def.DocumentPaths)
 		}
+	}
+}
+
+// A conflict-answer split in a configured monorepo design directory must have an early
+// cut even when the embedded charter itself does not name that nested document prefix.
+func TestConflictAnswerEarlyCutUsesConfiguredDesignDirs(t *testing.T) {
+	root := ownerQuestionScopeRepo(t, "[sync]\ndesign_dirs = [\"mangle/docs/design/\"]\n")
+	laneRoot := t.TempDir()
+	l := &Loop{cfg: LoopConfig{Root: root, LaneRoot: laneRoot}}
+	lane := "lane-conflict-answer"
+	target := l.laneTarget(lane)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn := func(dir string, args ...string) string {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "user.name=tillr", "-c", "user.email=tillr@example.invalid"}, args...)
+		out, err := exec.Command("git", full...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	base := gitIn(root, "rev-parse", "HEAD")
+	gitIn(root, "worktree", "add", "--detach", target, base)
+	t.Cleanup(func() { _ = exec.Command("git", "-C", root, "worktree", "remove", "--force", target).Run() })
+	for _, rel := range []string{
+		"mangle/docs/design/database-engines.md",
+		"mangle/docs/design/database-engines-plan.md",
+	} {
+		path := filepath.Join(target, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# Split design\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(target, "add", "mangle/docs/design/database-engines.md", "mangle/docs/design/database-engines-plan.md")
+	gitIn(target, "commit", "-qm", "docs: split database engines work")
+	head := gitIn(target, "rev-parse", "HEAD")
+
+	paths, ok := l.earlyCutPaths(context.Background(), bgactors.EarlyCutRequest{
+		ItemID: "item-database-engines", LaneID: lane, BranchHead: head, TriggerBase: base,
+	})
+	if !ok {
+		t.Fatal("configured design split did not produce an early cut")
+	}
+	want := "mangle/docs/design/database-engines-plan.md,mangle/docs/design/database-engines.md"
+	if got := strings.Join(paths, ","); got != want {
+		t.Fatalf("early cut paths = %q, want %q", got, want)
 	}
 }
 

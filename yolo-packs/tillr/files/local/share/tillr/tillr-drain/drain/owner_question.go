@@ -934,7 +934,7 @@ func (l *Loop) earlyCutPaths(ctx context.Context, req bgactors.EarlyCutRequest) 
 	if target == "" {
 		return nil, false
 	}
-	def, err := l.readDefinition(ctx)
+	def, err := l.configuredDefinition(ctx)
 	if err != nil {
 		l.reportf("loop: early cut %s: reading definition: %v\n", req.ItemID, err)
 		return nil, false
@@ -988,7 +988,7 @@ func (l *Loop) executeAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRe
 	if repo == "" {
 		repo = target
 	}
-	def, err := l.readDefinition(ctx)
+	def, err := l.configuredDefinition(ctx)
 	if err != nil {
 		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
 		return
