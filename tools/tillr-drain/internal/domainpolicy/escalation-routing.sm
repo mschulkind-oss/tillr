@@ -1,5 +1,5 @@
 machine escalation_routing
-  package escalation
+  package domainpolicy
   rationale:
     Declarative escalation hold routing and terminal authority endpoints.
     Escalation policy sm_state values and timeout targets bind to this graph.
