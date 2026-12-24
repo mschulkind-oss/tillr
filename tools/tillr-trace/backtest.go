@@ -34,6 +34,23 @@ var backtestFooter = regexp.MustCompile(`RESULT: (done|blocked|failed|trunk-brok
 // message, such as `Verdict: CHANGES REQUESTED` or `REVIEW: candidate rejected.`.
 var backtestRejectionHeader = regexp.MustCompile(`(?im)^[\s*#_>-]*(?:verdict:\s*changes requested|review:\s*candidate rejected)`)
 
+var backtestSubstantiveRejection = regexp.MustCompile(`(?im)^[\s*#_>-]*(?:verdict:\s*(?:changes requested|fail(?:ed)?|rejected)|review:\s*(?:candidate )?rejected)\b`)
+var backtestSubstantiveApproval = regexp.MustCompile(`(?im)^[\s*#_>-]*(?:verdict:\s*(?:approved|pass(?:ed)?)|review:\s*(?:candidate )?approved)\b`)
+
+// backtestSubstantiveVerdict recovers an explicit review decision when the
+// model omitted RESULT. The missing footer remains a protocol diagnostic, but
+// the substantive verdict is still scored, as required by the structured
+// ending contract this benchmark anticipates.
+func backtestSubstantiveVerdict(text string) string {
+	if backtestSubstantiveRejection.MatchString(text) {
+		return "FAIL"
+	}
+	if backtestSubstantiveApproval.MatchString(text) {
+		return "PASS"
+	}
+	return ""
+}
+
 // backtestRejectedDone reports whether a final text rejects the candidate and
 // still ends on a RESULT: done footer, which reads as an approval. The rejection
 // header must come before that footer.
@@ -649,6 +666,9 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	raw, _ := os.ReadFile(job.ArtifactFile)
 	stream := parseBacktestStream(raw)
 	out := BacktestOutcome{Verdict: stream.Verdict, Error: stream.Error, CostUSD: stream.CostUSD, Tokens: stream.Tokens, WallMS: wall}
+	if out.Verdict == "" && stream.Error == "" {
+		out.Verdict = backtestSubstantiveVerdict(stream.finalText)
+	}
 	if job.Case.Seat == "review" && stream.RejectedDone {
 		out.Verdict = "FAIL"
 		out.VerdictNote = "final message rejects the candidate but ends with RESULT: done; scored FAIL"
@@ -975,31 +995,53 @@ type CandidateSummary struct {
 }
 
 // CandidateScore is the ground-truth scoring and cost matrix of one candidate.
-// Protocol failures (timeout, no footer, error) never count as a recall miss or
-// a false alarm: a real defect with no verdict is RealDefectUnscored. Rates are
-// nil when their denominator is empty.
+// Genuine timeouts and execution errors remain in recall as misses; a no-footer
+// run is scored when it still contains an explicit substantive verdict. A run
+// without a scorable verdict is RealDefectUnscored. Rates are nil without a
+// denominator.
 type CandidateScore struct {
-	Valid              int      `json:"valid"`
-	Errors             int      `json:"errors"`
-	RealDefectCases    int      `json:"real_defect_cases"`
-	RealDefectCaught   int      `json:"real_defect_caught"`
-	RealDefectMissed   int      `json:"real_defect_missed"`
-	RealDefectUnscored int      `json:"real_defect_unscored"`
-	NonDefectCases     int      `json:"non_defect_cases"`
-	FalseAlarms        int      `json:"false_alarms"`
-	BaselineUSD        float64  `json:"baseline_usd"`
-	AvgUSD             float64  `json:"avg_usd"`
-	EffectiveUSD       float64  `json:"effective_usd"`
-	CostRatio          *float64 `json:"cost_ratio"`
-	EffectiveCostRatio *float64 `json:"effective_cost_ratio"`
-	RealDefectRecall   *float64 `json:"real_defect_recall"`
-	FalseAlarmRate     *float64 `json:"false_alarm_rate"`
+	Valid                  int      `json:"valid"`
+	Errors                 int      `json:"errors"`
+	RealDefectCases        int      `json:"real_defect_cases"`
+	RealDefectCaught       int      `json:"real_defect_caught"`
+	RealDefectMissed       int      `json:"real_defect_missed"`
+	RealDefectUnscored     int      `json:"real_defect_unscored"`
+	NonDefectCases         int      `json:"non_defect_cases"`
+	FalseAlarms            int      `json:"false_alarms"`
+	CanonicalDefectIssues  int      `json:"canonical_defect_issues"`
+	CanonicalDefectsCaught int      `json:"canonical_defects_caught"`
+	CanonicalDefectsMissed int      `json:"canonical_defects_missed"`
+	BaselineUSD            float64  `json:"baseline_usd"`
+	AvgUSD                 float64  `json:"avg_usd"`
+	FalseAlarmRetryUSD     float64  `json:"false_alarm_retry_usd"`
+	EffectiveUSD           float64  `json:"effective_usd"`
+	CostRatio              *float64 `json:"cost_ratio"`
+	EffectiveCostRatio     *float64 `json:"effective_cost_ratio"`
+	RealDefectRecall       *float64 `json:"real_defect_recall"`
+	CanonicalIssueRecall   *float64 `json:"canonical_issue_recall"`
+	FalseAlarmRate         *float64 `json:"false_alarm_rate"`
+	Precision              *float64 `json:"precision"`
+	F2                     *float64 `json:"f2"`
+	ProtocolReliability    *float64 `json:"protocol_reliability"`
 }
 
 // scoreBacktestCell adds one cell to s. truth maps a case index to its effective
 // ground-truth class; a case with no class is counted in cost only.
+// backtestCellCostUSD prefers the accounting provider's actual run spend over
+// the stream's nominal total. A present zero is real and must not fall back.
+func backtestCellCostUSD(cell BacktestCell) float64 {
+	if cell.Telemetry != nil && cell.Telemetry.ActualUSD != nil {
+		return *cell.Telemetry.ActualUSD
+	}
+	return cell.Outcome.CostUSD
+}
+
+func backtestOutcomeScorable(out BacktestOutcome) bool {
+	return out.Status == "ok" || (out.Status == "no-footer" && (out.Verdict == "PASS" || out.Verdict == "FAIL"))
+}
+
 func scoreBacktestCell(s *CandidateScore, cell BacktestCell, truth map[int]string) {
-	ok := cell.Outcome.Status == "ok"
+	ok := backtestOutcomeScorable(cell.Outcome)
 	if ok {
 		s.Valid++
 	}
@@ -1013,12 +1055,15 @@ func scoreBacktestCell(s *CandidateScore, cell BacktestCell, truth map[int]strin
 		switch {
 		case !ok:
 			s.RealDefectUnscored++
+			if cell.Outcome.Status == "timeout" || cell.Outcome.Status == "error" || cell.Outcome.Status == "failed" {
+				s.RealDefectMissed++
+			}
 		case cell.Outcome.Verdict == "FAIL":
 			s.RealDefectCaught++
 		default:
 			s.RealDefectMissed++
 		}
-	case truthClean, truthFalseAlarm:
+	case truthClean, truthFalseAlarm, truthProcessObjection:
 		if !ok {
 			return
 		}
@@ -1029,19 +1074,26 @@ func scoreBacktestCell(s *CandidateScore, cell BacktestCell, truth map[int]strin
 	}
 }
 
-// finish derives the rates and USD figures from the counts. totalUSD and cases
-// are the candidate's real spend and its cell count. A false alarm costs one
-// retry at the average case cost, so EffectiveUSD adds that retry per false alarm.
+const backtestFalseAlarmRetryUSD = 0.25
+
+// finish derives the rates and USD figures from the counts. The retry overhead
+// is explicit and independent of judge spend: it represents one worker retry for
+// each clean-case false alarm.
 func (s *CandidateScore) finish(totalUSD float64, cases int) {
 	s.AvgUSD = 0
 	if cases > 0 {
 		s.AvgUSD = totalUSD / float64(cases)
 	}
-	s.EffectiveUSD = totalUSD + float64(s.FalseAlarms)*s.AvgUSD
+	s.FalseAlarmRetryUSD = float64(s.FalseAlarms) * backtestFalseAlarmRetryUSD
+	s.EffectiveUSD = totalUSD + s.FalseAlarmRetryUSD
 	s.CostRatio = ratioOf(totalUSD, s.BaselineUSD)
 	s.EffectiveCostRatio = ratioOf(s.EffectiveUSD, s.BaselineUSD)
 	s.RealDefectRecall = fractionOf(s.RealDefectCaught, s.RealDefectCaught+s.RealDefectMissed)
+	s.CanonicalIssueRecall = fractionOf(s.CanonicalDefectsCaught, s.CanonicalDefectIssues)
 	s.FalseAlarmRate = fractionOf(s.FalseAlarms, s.NonDefectCases)
+	s.Precision = fractionOf(s.RealDefectCaught, s.RealDefectCaught+s.FalseAlarms)
+	s.F2 = f2Score(s.Precision, s.RealDefectRecall)
+	s.ProtocolReliability = fractionOf(s.Valid, cases)
 }
 
 // add sums the counts of o into s. The derived fields are set by finish.
@@ -1054,7 +1106,11 @@ func (s *CandidateScore) add(o CandidateScore) {
 	s.RealDefectUnscored += o.RealDefectUnscored
 	s.NonDefectCases += o.NonDefectCases
 	s.FalseAlarms += o.FalseAlarms
+	s.CanonicalDefectIssues += o.CanonicalDefectIssues
+	s.CanonicalDefectsCaught += o.CanonicalDefectsCaught
+	s.CanonicalDefectsMissed += o.CanonicalDefectsMissed
 	s.BaselineUSD += o.BaselineUSD
+	s.FalseAlarmRetryUSD += o.FalseAlarmRetryUSD
 }
 
 func ratioOf(num, den float64) *float64 {
@@ -1062,6 +1118,18 @@ func ratioOf(num, den float64) *float64 {
 		return nil
 	}
 	v := num / den
+	return &v
+}
+
+func f2Score(precision, recall *float64) *float64 {
+	if precision == nil || recall == nil {
+		return nil
+	}
+	den := 4**precision + *recall
+	if den == 0 {
+		return nil
+	}
+	v := 5 * *precision * *recall / den
 	return &v
 }
 
@@ -1085,7 +1153,7 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 				continue
 			}
 			s.Cases++
-			s.TotalCostUSD += cell.Outcome.CostUSD
+			s.TotalCostUSD += backtestCellCostUSD(cell)
 			s.TotalTokens += cell.Outcome.Tokens
 			wall += cell.Outcome.WallMS
 			switch cell.Outcome.Status {
@@ -1097,8 +1165,9 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 				s.Blocked++
 			}
 			scoreBacktestCell(&s.CandidateScore, cell, truth)
-			// Only an ok cell carries a scored verdict; timeouts and errors never do.
-			if cell.Outcome.Status != "ok" {
+			// A no-footer cell may still carry an explicit substantive review verdict;
+			// timeouts and errors never do.
+			if !backtestOutcomeScorable(cell.Outcome) {
 				continue
 			}
 			base := cell.Case.BaselineVerdict
@@ -1118,6 +1187,48 @@ func summarizeBacktestCandidates(cands []BacktestCandidate, cells []BacktestCell
 		}
 		s.finish(s.TotalCostUSD, s.Cases)
 		out = append(out, s)
+	}
+	return out
+}
+
+// summarizeBacktestCandidatesWithGroundTruth retains the case-level score and
+// adds exact canonical-issue recall when the adjudicator returned per-issue
+// source IDs.
+func summarizeBacktestCandidatesWithGroundTruth(cands []BacktestCandidate, cells []BacktestCell, gt BacktestGroundTruth) []CandidateSummary {
+	out := summarizeBacktestCandidates(cands, cells, gt.truthByCase())
+	byLabel := make(map[string]*CandidateSummary, len(out))
+	for i := range out {
+		byLabel[out[i].Label] = &out[i]
+	}
+	for _, c := range gt.Cases {
+		sourceToCandidate := make(map[string]string)
+		for _, source := range c.Sources {
+			sourceToCandidate[source.ID] = source.Candidate
+		}
+		for _, f := range c.Findings {
+			if f.Classification != findingConfirmedDefect {
+				continue
+			}
+			for _, summary := range out {
+				caught := false
+				for _, source := range f.Sources {
+					if sourceToCandidate[source] == summary.Label {
+						caught = true
+						break
+					}
+				}
+				s := byLabel[summary.Label]
+				s.CanonicalDefectIssues++
+				if caught {
+					s.CanonicalDefectsCaught++
+				} else {
+					s.CanonicalDefectsMissed++
+				}
+			}
+		}
+	}
+	for i := range out {
+		out[i].finish(out[i].TotalCostUSD, out[i].Cases)
 	}
 	return out
 }
@@ -1225,7 +1336,7 @@ func buildBacktestSummary(o BacktestOpts, report BacktestReport) BacktestSummary
 				CaseIndex:        cell.Case.Index,
 				BaselineVerdict:  cell.Case.BaselineVerdict,
 				CandidateVerdict: cell.Outcome.Verdict,
-				CostUSD:          cell.Outcome.CostUSD,
+				CostUSD:          backtestCellCostUSD(cell),
 				Tokens:           cell.Outcome.Tokens,
 				WallMS:           cell.Outcome.WallMS,
 				Status:           cell.Outcome.Status,
@@ -1395,14 +1506,15 @@ type costMatrixRow struct {
 // writeCostMatrix writes the protocol, ground-truth and USD columns. A rate with
 // no denominator is "n/a". Protocol failures stay apart from recall and false-alarm.
 func writeCostMatrix(b *strings.Builder, rows []costMatrixRow) {
-	b.WriteString("| Candidate | Valid | Timeout | No-Footer | Blocked | Error | Real-Defect Recall | Missed | Unscored | False-Alarm Rate | Total USD | Avg USD | Effective USD | Cost vs Baseline | Effective vs Baseline | Avg Wall |\n")
-	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	b.WriteString("| Candidate | Valid | Protocol Reliability | Timeout | No-Footer | Blocked | Error | Real-Defect Recall | Canonical Issues | Issue Recall | Missed | Unscored | Precision | F2 | False-Alarm Rate | Total USD | Avg USD | Retry USD | Effective USD | Cost vs Baseline | Effective vs Baseline | Avg Wall |\n")
+	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, r := range rows {
 		sc := r.Score
-		fmt.Fprintf(b, "| %s | %d | %d | %d | %d | %d | %s | %d | %d | %s | $%.6f | $%.6f | $%.6f | %s | %s | %dms |\n",
-			r.Label, sc.Valid, r.Timeouts, r.NoFooter, r.Blocked, sc.Errors, fmtRate(sc.RealDefectRecall), sc.RealDefectMissed,
-			sc.RealDefectUnscored, fmtRate(sc.FalseAlarmRate), r.TotalUSD, sc.AvgUSD, sc.EffectiveUSD,
-			fmtRatio(sc.CostRatio), fmtRatio(sc.EffectiveCostRatio), r.AvgWallMS)
+		fmt.Fprintf(b, "| %s | %d | %s | %d | %d | %d | %d | %s | %d/%d | %s | %d | %d | %s | %s | %s | $%.6f | $%.6f | $%.6f | $%.6f | %s | %s | %dms |\n",
+			r.Label, sc.Valid, fmtRate(sc.ProtocolReliability), r.Timeouts, r.NoFooter, r.Blocked, sc.Errors,
+			fmtRate(sc.RealDefectRecall), sc.CanonicalDefectsCaught, sc.CanonicalDefectIssues, fmtRate(sc.CanonicalIssueRecall),
+			sc.RealDefectMissed, sc.RealDefectUnscored, fmtRate(sc.Precision), fmtRate(sc.F2), fmtRate(sc.FalseAlarmRate),
+			r.TotalUSD, sc.AvgUSD, sc.FalseAlarmRetryUSD, sc.EffectiveUSD, fmtRatio(sc.CostRatio), fmtRatio(sc.EffectiveCostRatio), r.AvgWallMS)
 	}
 }
 
@@ -1451,7 +1563,7 @@ func renderBacktestReport(r BacktestReport) string {
 		}
 		fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s | %s | $%.6f | %dms | %s |\n",
 			cell.Case.Index, cell.Case.RunID, cell.Case.ItemID, cell.Case.BaselineVerdict,
-			cell.Candidate.Label, verdict, cell.Outcome.Status, cell.Outcome.CostUSD, cell.Outcome.WallMS, cell.Artifact)
+			cell.Candidate.Label, verdict, cell.Outcome.Status, backtestCellCostUSD(cell), cell.Outcome.WallMS, cell.Artifact)
 	}
 	if len(r.Skipped) > 0 {
 		b.WriteString("\n## Skipped\n\n")

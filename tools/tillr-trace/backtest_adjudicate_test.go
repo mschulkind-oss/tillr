@@ -196,15 +196,15 @@ func TestBacktestScoreProtocolFailuresStayOutOfRecall(t *testing.T) {
 		adjCell(real, "m", "ok", "PASS", 0),    // missed
 	}
 	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, cells, truth)[0]
-	if got.RealDefectCaught != 1 || got.RealDefectMissed != 1 || got.RealDefectUnscored != 2 {
-		t.Fatalf("real-defect counts = caught %d missed %d unscored %d, want 1 1 2",
+	if got.RealDefectCaught != 1 || got.RealDefectMissed != 2 || got.RealDefectUnscored != 2 {
+		t.Fatalf("real-defect counts = caught %d missed %d unscored %d, want 1 2 2",
 			got.RealDefectCaught, got.RealDefectMissed, got.RealDefectUnscored)
 	}
 	if got.FalseAlarms != 1 || got.NonDefectCases != 2 {
 		t.Fatalf("false alarms = %d of %d ok non-defect cells, want 1 of 2", got.FalseAlarms, got.NonDefectCases)
 	}
-	if got.RealDefectRecall == nil || *got.RealDefectRecall != 0.5 {
-		t.Fatalf("recall = %v, want 0.5 (1 caught, 1 missed)", got.RealDefectRecall)
+	if got.RealDefectRecall == nil || math.Abs(*got.RealDefectRecall-1.0/3.0) > 1e-9 {
+		t.Fatalf("recall = %v, want 1/3 (timeout remains in denominator; no-footer has no substantive verdict)", got.RealDefectRecall)
 	}
 	if got.FalseAlarmRate == nil || *got.FalseAlarmRate != 0.5 {
 		t.Fatalf("false-alarm rate = %v, want 0.5", got.FalseAlarmRate)
@@ -222,13 +222,13 @@ func TestBacktestScoreEffectiveUSDAddsFalseAlarmRetries(t *testing.T) {
 	}
 	truth := map[int]string{1: truthClean}
 	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, cells, truth)[0]
-	// Total real spend 0.6; baseline 1.0; average per cell 0.3; one false alarm adds one 0.3 retry.
+	// Total real spend 0.6; baseline 1.0; average per cell 0.3; one false alarm adds the fixed $0.25 worker retry.
 	assertNear(t, "total", got.TotalCostUSD, 0.6)
 	assertNear(t, "baseline", got.BaselineUSD, 1.0)
 	assertNear(t, "avg", got.AvgUSD, 0.3)
-	assertNear(t, "effective", got.EffectiveUSD, 0.9)
+	assertNear(t, "effective", got.EffectiveUSD, 0.85)
 	assertNear(t, "cost ratio", *got.CostRatio, 0.6)
-	assertNear(t, "effective ratio", *got.EffectiveCostRatio, 0.9)
+	assertNear(t, "effective ratio", *got.EffectiveCostRatio, 0.85)
 }
 
 func TestBacktestScoreRatesAreNilWithoutDenominator(t *testing.T) {
@@ -253,6 +253,81 @@ func TestBacktestCostMatrixHeadsRecallAndEffectiveUSD(t *testing.T) {
 		if !strings.Contains(head, col) {
 			t.Fatalf("cost matrix missing column %q:\n%s", col, head)
 		}
+	}
+}
+
+func TestBacktestBlindUnionIncludesFindingsWithoutCandidateLabels(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	artifact := filepath.Join(dir, "candidate.jsonl")
+	text := "Blocker: the parser accepts an invalid revision.\nRESULT: failed"
+	if err := os.WriteFile(artifact, []byte(backtestTurnLine("assistant", text)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cell := adjCell(BacktestCase{Index: 3, BaselineVerdict: "PASS"}, "github-copilot/secret-model:high", "ok", "FAIL", 0)
+	cell.Artifact = artifact
+	pool, sources := blindUnionFindings("PASS", []BacktestCell{cell})
+	if strings.Contains(pool, cell.Candidate.Label) || strings.Contains(pool, "secret-model") {
+		t.Fatalf("blind pool leaked candidate identity:\n%s", pool)
+	}
+	if !strings.Contains(pool, "parser accepts an invalid revision") || !strings.Contains(pool, "source-001") {
+		t.Fatalf("blind pool omitted substantive finding or source id:\n%s", pool)
+	}
+	if len(sources) != 1 || sources[0].Candidate != cell.Candidate.Label {
+		t.Fatalf("local source mapping = %+v", sources)
+	}
+}
+
+func TestBacktestStructuredAdjudicationParsesCanonicalFindings(t *testing.T) {
+	text := `analysis
+ADJUDICATION_JSON: {"class":"real_defect","reason":"evidence supports the bug","findings":[{"issue_id":"issue-001","classification":"confirmed_defect","severity":"blocker","summary":"invalid revision accepted","sources":["source-001"]},{"issue_id":"issue-002","classification":"factually_wrong","summary":"invented failure","sources":["source-002"]}]}`
+	got, ok := parseAdjudicationResult(text)
+	if !ok || got.Class != truthRealDefect || len(got.Findings) != 2 {
+		t.Fatalf("structured adjudication = %+v, %v", got, ok)
+	}
+	if got.Findings[0].IssueID != "issue-001" || got.Findings[0].Classification != findingConfirmedDefect {
+		t.Fatalf("canonical finding = %+v", got.Findings[0])
+	}
+	if _, ok := parseAdjudicationResult(`ADJUDICATION_JSON: {"class":"real_defect","findings":[{"issue_id":"x","classification":"unknown"}]}`); ok {
+		t.Fatal("unknown finding classification must be rejected")
+	}
+}
+
+func TestBacktestScoresCanonicalIssuesByAnonymousSource(t *testing.T) {
+	c := BacktestCase{Index: 7, BaselineVerdict: "PASS"}
+	cells := []BacktestCell{
+		adjCell(c, "one", "ok", "FAIL", 0.1),
+		adjCell(c, "two", "ok", "PASS", 0.2),
+	}
+	gt := BacktestGroundTruth{Cases: []GroundTruthCase{{
+		CaseIndex: 7, Class: truthRealDefect,
+		Sources: []GroundTruthSource{{ID: "source-001", Candidate: "one"}, {ID: "source-002", Candidate: "two"}},
+		Findings: []GroundTruthFinding{
+			{IssueID: "issue-001", Classification: findingConfirmedDefect, Sources: []string{"source-001"}},
+			{IssueID: "issue-002", Classification: findingConfirmedDefect, Sources: []string{"source-002"}},
+		},
+	}}}
+	got := summarizeBacktestCandidatesWithGroundTruth([]BacktestCandidate{{Label: "one"}, {Label: "two"}}, cells, gt)
+	for _, candidate := range got {
+		if candidate.CanonicalDefectIssues != 2 || candidate.CanonicalDefectsCaught != 1 || candidate.CanonicalDefectsMissed != 1 {
+			t.Fatalf("%s canonical score = %+v", candidate.Label, candidate.CandidateScore)
+		}
+		if candidate.CanonicalIssueRecall == nil || *candidate.CanonicalIssueRecall != 0.5 {
+			t.Fatalf("%s canonical recall = %v", candidate.Label, candidate.CanonicalIssueRecall)
+		}
+	}
+}
+
+func TestBacktestUsesActualUSDAndScoresSubstantiveNoFooterVerdict(t *testing.T) {
+	actual := 0.07
+	c := BacktestCase{Index: 9, BaselineVerdict: "PASS", BaselineCostUSD: 0.14}
+	cell := adjCell(c, "m", "no-footer", "FAIL", 0.9)
+	cell.Telemetry = &BacktestTelemetry{ActualUSD: &actual}
+	got := summarizeBacktestCandidates([]BacktestCandidate{{Label: "m"}}, []BacktestCell{cell}, map[int]string{9: truthClean})[0]
+	if got.TotalCostUSD != actual || got.Valid != 1 || got.FalseAlarms != 1 || got.ProtocolReliability == nil || *got.ProtocolReliability != 1 {
+		t.Fatalf("actual-cost/no-footer score = %+v", got)
+	}
+	if got.F2 != nil {
+		t.Fatalf("F2 without a real-defect denominator = %v, want nil", got.F2)
 	}
 }
 

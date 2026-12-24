@@ -83,10 +83,7 @@ func summarizePairedLoopCost(entries []PairedLoopEntry) PairedLoopCostReport {
 func pairedEntriesFromCells(cells []BacktestCell) []PairedLoopEntry {
 	entries := make([]PairedLoopEntry, 0, len(cells))
 	for _, cell := range cells {
-		workUSD := cell.Outcome.CostUSD
-		if cell.Telemetry != nil && cell.Telemetry.ActualUSD != nil {
-			workUSD = *cell.Telemetry.ActualUSD
-		}
+		workUSD := backtestCellCostUSD(cell)
 		accepted := cell.Outcome.Status == "ok" && cell.Outcome.Verdict == "PASS"
 		if cell.Gate != nil && !cell.Gate.Passed {
 			accepted = false
@@ -118,7 +115,7 @@ func buildYardstickCaseFromCells(caseID, pairID, revision string, baselineCell, 
 	usageOf := func(cell BacktestCell) map[string]int64 {
 		u := map[string]int64{
 			"tokens":      max(0, cell.Outcome.Tokens),
-			"cost_micros": max(0, int64(cell.Outcome.CostUSD*1_000_000)),
+			"cost_micros": max(0, int64(backtestCellCostUSD(cell)*1_000_000)),
 		}
 		return u
 	}

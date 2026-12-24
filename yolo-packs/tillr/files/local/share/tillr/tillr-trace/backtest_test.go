@@ -500,6 +500,9 @@ var backtestSummaryKeys = map[string]bool{
 	"real_defect_missed": true, "real_defect_unscored": true, "non_defect_cases": true,
 	"false_alarms": true, "baseline_usd": true, "avg_usd": true, "effective_usd": true,
 	"cost_ratio": true, "effective_cost_ratio": true, "real_defect_recall": true, "false_alarm_rate": true,
+	"canonical_defect_issues": true, "canonical_defects_caught": true, "canonical_defects_missed": true,
+	"canonical_issue_recall": true, "precision": true, "f2": true, "protocol_reliability": true,
+	"false_alarm_retry_usd": true,
 }
 
 func TestBacktestSummaryIsSanitized(t *testing.T) {

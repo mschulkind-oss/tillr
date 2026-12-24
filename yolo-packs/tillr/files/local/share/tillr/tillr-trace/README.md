@@ -159,9 +159,17 @@ listed in `--help`.
   (default under the run's durable directory, else a temp directory), and each worktree is removed
   after its cell. `--dry-run` prints the selected cohort and runs no candidate. `--help`
   lists every flag.
+- **`benchmark --adjudicate DIR --adjudicator SPEC`** pools every candidate's substantive
+  findings behind anonymous source IDs, records canonical issue adjudications in
+  `ground-truth.json`, and keeps human overrides for later rescoring. AI adjudications are
+  marked provisional. The ground-truth matrix reports case and canonical-issue recall,
+  false-alarm rate, precision, F2, and protocol reliability separately.
 - **`benchmark --summary-out FILE --repo-tag TAG`** writes a sanitized summary for sharing.
   It holds aggregate counts and anonymized per-case tuples only, with no paths, commit SHAs,
-  item or run ids, titles or brief text.
+  item or run ids, titles or brief text. USD totals prefer measured actual spend from accounting
+  telemetry (including actual zero), and effective USD adds the explicit worker-retry overhead
+  for clean-case false alarms. GitHub Copilot usage is valued as token-based spend, not a
+  per-request charge.
 - **`benchmark-aggregate SUMMARY...`** combines summaries from several repositories for the
   same seat and node into one decision report: weighted overall totals per candidate and a
   per-repo breakdown. It refuses summaries from different seats or nodes and repeated repo

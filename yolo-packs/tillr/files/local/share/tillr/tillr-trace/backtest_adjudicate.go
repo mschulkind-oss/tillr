@@ -30,21 +30,52 @@ const (
 	truthProcessObjection = "process_objection"
 	truthFalseAlarm       = "false_alarm"
 	truthClean            = "clean"
+
+	findingConfirmedDefect = "confirmed_defect"
+	findingFactuallyWrong  = "factually_wrong"
+	findingNitOrProcess    = "nit_or_process"
+	findingUnresolved      = "unresolved"
 )
 
 var truthClasses = map[string]bool{
 	truthRealDefect: true, truthProcessObjection: true, truthFalseAlarm: true, truthClean: true,
 }
 
+var findingClasses = map[string]bool{
+	findingConfirmedDefect: true, findingFactuallyWrong: true,
+	findingNitOrProcess: true, findingUnresolved: true,
+}
+
+// GroundTruthFinding is one deduplicated issue from the blinded union. Sources
+// name the anonymous source IDs shown to the adjudicator, never model labels.
+type GroundTruthFinding struct {
+	IssueID        string   `json:"issue_id"`
+	Classification string   `json:"classification"`
+	Severity       string   `json:"severity,omitempty"`
+	Summary        string   `json:"summary"`
+	Sources        []string `json:"sources,omitempty"`
+	Provisional    bool     `json:"provisional,omitempty"`
+}
+
+// GroundTruthSource resolves a blind pool source back to a candidate only in
+// the local cohort artifact. It is never included in the adjudicator prompt.
+type GroundTruthSource struct {
+	ID        string `json:"id"`
+	Candidate string `json:"candidate"`
+}
+
 // GroundTruthCase is one adjudicated case. Class is the adjudicator's (or the
 // unanimous verdict's) call; Override, when set, replaces it and OverriddenBy
 // names the human who set it. Both survive every later write.
 type GroundTruthCase struct {
-	CaseIndex    int    `json:"case_index"`
-	Class        string `json:"class"`
-	Reason       string `json:"reason"`
-	Override     string `json:"override,omitempty"`
-	OverriddenBy string `json:"overridden_by,omitempty"`
+	CaseIndex    int                  `json:"case_index"`
+	Class        string               `json:"class"`
+	Reason       string               `json:"reason"`
+	Override     string               `json:"override,omitempty"`
+	OverriddenBy string               `json:"overridden_by,omitempty"`
+	Provisional  bool                 `json:"provisional,omitempty"`
+	Sources      []GroundTruthSource  `json:"sources,omitempty"`
+	Findings     []GroundTruthFinding `json:"findings,omitempty"`
 }
 
 // Effective is the class scoring uses: the override when a human set one.
@@ -106,8 +137,34 @@ func loadBacktestGroundTruth(dir string) (BacktestGroundTruth, error) {
 		if c.Override != "" && !truthClasses[c.Override] {
 			return gt, fmt.Errorf("%s: case %d has override %q", path, c.CaseIndex, c.Override)
 		}
+		if err := validateGroundTruthFindings(c.Findings, c.Sources); err != nil {
+			return gt, fmt.Errorf("%s: case %d: %w", path, c.CaseIndex, err)
+		}
 	}
 	return gt, nil
+}
+
+func validateGroundTruthFindings(findings []GroundTruthFinding, sources []GroundTruthSource) error {
+	knownSources := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		knownSources[source.ID] = true
+	}
+	seenIssues := make(map[string]bool)
+	for _, finding := range findings {
+		if strings.TrimSpace(finding.IssueID) == "" || seenIssues[finding.IssueID] {
+			return fmt.Errorf("empty or duplicate issue_id %q", finding.IssueID)
+		}
+		seenIssues[finding.IssueID] = true
+		if !findingClasses[finding.Classification] {
+			return fmt.Errorf("issue %q has classification %q", finding.IssueID, finding.Classification)
+		}
+		for _, source := range finding.Sources {
+			if len(knownSources) > 0 && !knownSources[source] {
+				return fmt.Errorf("issue %q names unknown source %q", finding.IssueID, source)
+			}
+		}
+	}
+	return nil
 }
 
 // writeBacktestGroundTruth writes ground-truth.json in dir, cases sorted by index.
@@ -126,12 +183,15 @@ type AdjudicationJob struct {
 	CaseIndex int
 	Findings  string
 	Diff      string
+	Sources   []GroundTruthSource
 }
 
 // AdjudicationResult is one class with the adjudicator's stated reason.
 type AdjudicationResult struct {
-	Class  string
-	Reason string
+	Class       string               `json:"class"`
+	Reason      string               `json:"reason,omitempty"`
+	Provisional bool                 `json:"provisional,omitempty"`
+	Findings    []GroundTruthFinding `json:"findings,omitempty"`
 }
 
 // Adjudicator classifies one contested case. The default is PiAdjudicator; tests
@@ -149,6 +209,7 @@ type PiAdjudicator struct {
 }
 
 var adjudicationFooter = regexp.MustCompile(`ADJUDICATION:\s*(real_defect|process_objection|false_alarm|clean)\b`)
+var adjudicationJSONFooter = regexp.MustCompile(`(?m)^ADJUDICATION_JSON:\s*(\{.*\})\s*$`)
 
 func (a PiAdjudicator) Adjudicate(ctx context.Context, job AdjudicationJob) (AdjudicationResult, error) {
 	bin := a.Bin
@@ -168,11 +229,18 @@ func (a PiAdjudicator) Adjudicate(ctx context.Context, job AdjudicationJob) (Adj
 	if stream.Error != "" {
 		return AdjudicationResult{}, fmt.Errorf("adjudicate case %d: %s", job.CaseIndex, stream.Error)
 	}
-	class, ok := parseAdjudicationFooter(stream.finalText)
+	res, ok := parseAdjudicationResult(stream.finalText)
 	if !ok {
 		return AdjudicationResult{}, fmt.Errorf("adjudicate case %d: no ADJUDICATION footer", job.CaseIndex)
 	}
-	return AdjudicationResult{Class: class, Reason: truncateBacktestText(strings.TrimSpace(stream.finalText), 1024)}, nil
+	res.Provisional = true
+	if res.Reason == "" {
+		res.Reason = truncateBacktestText(strings.TrimSpace(stream.finalText), 1024)
+	}
+	for i := range res.Findings {
+		res.Findings[i].Provisional = true
+	}
+	return res, nil
 }
 
 // parseAdjudicationFooter returns the class of the last ADJUDICATION footer.
@@ -184,22 +252,38 @@ func parseAdjudicationFooter(text string) (string, bool) {
 	return m[len(m)-1][1], true
 }
 
+// parseAdjudicationResult accepts the structured union-of-findings footer and
+// retains the simple footer for older adjudicator runs.
+func parseAdjudicationResult(text string) (AdjudicationResult, bool) {
+	m := adjudicationJSONFooter.FindAllStringSubmatch(text, -1)
+	if len(m) > 0 {
+		var res AdjudicationResult
+		if json.Unmarshal([]byte(m[len(m)-1][1]), &res) == nil && truthClasses[res.Class] {
+			for _, f := range res.Findings {
+				if f.IssueID == "" || !findingClasses[f.Classification] {
+					return AdjudicationResult{}, false
+				}
+			}
+			return res, true
+		}
+	}
+	class, ok := parseAdjudicationFooter(text)
+	return AdjudicationResult{Class: class}, ok
+}
+
 func adjudicationPrompt(job AdjudicationJob) string {
-	return fmt.Sprintf(`You adjudicate one contested backtest case: candidate models disagreed about one historical change.
+	return fmt.Sprintf(`You adjudicate one contested backtest case. The pooled sources are anonymous; infer nothing from source order, and do not prefer any model family.
 
-Candidate findings (verdict or failure per candidate):
+Blind union of reviewer findings (source IDs are opaque):
 %s
 
-Diff the candidates produced from the base commit (may be empty):
+Frozen diff from the base commit (may be empty):
 %s
 
-Classify the case with exactly one class:
-- real_defect: the change has a defect a reviewer must block.
-- process_objection: the reviewer objects to process or scope, not to the change.
-- false_alarm: a FAIL on this change would be wrong; the change is acceptable.
-- clean: the change is acceptable and nothing is wrong with it.
+Deduplicate equivalent issues into canonical issue_ids. Inspect repository files when the diff needs context. Classify each pooled finding as confirmed_defect, factually_wrong, nit_or_process, or unresolved. List every source ID that reported the canonical finding. Also classify the case as real_defect, process_objection, false_alarm, or clean.
 
-Read repository files only when the diff needs them. End with one line: ADJUDICATION: <class>
+End with exactly one JSON line, with no model labels:
+ADJUDICATION_JSON: {"class":"real_defect","reason":"short evidence-based reason","findings":[{"issue_id":"issue-001","classification":"confirmed_defect","severity":"major","summary":"short canonical issue","sources":["source-001"]}]}
 `, job.Findings, job.Diff)
 }
 
@@ -233,9 +317,10 @@ func adjudicateBacktestCohort(adj Adjudicator, timeout time.Duration, report Bac
 		if adj == nil {
 			return fmt.Errorf("case %d is contested and needs an adjudicator", c.Index)
 		}
+		findings, sources := blindUnionFindings(c.BaselineVerdict, cells)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		res, err := adj.Adjudicate(ctx, AdjudicationJob{CaseIndex: c.Index,
-			Findings: unionFindings(c.BaselineVerdict, cells), Diff: firstDiff(cells)})
+			Findings: findings, Diff: firstDiff(cells), Sources: sources})
 		cancel()
 		if err != nil {
 			return err
@@ -243,7 +328,11 @@ func adjudicateBacktestCohort(adj Adjudicator, timeout time.Duration, report Bac
 		if !truthClasses[res.Class] {
 			return fmt.Errorf("case %d: adjudicator returned class %q", c.Index, res.Class)
 		}
-		gt.Cases = append(gt.Cases, GroundTruthCase{CaseIndex: c.Index, Class: res.Class, Reason: res.Reason})
+		if err := validateGroundTruthFindings(res.Findings, sources); err != nil {
+			return fmt.Errorf("case %d: %w", c.Index, err)
+		}
+		gt.Cases = append(gt.Cases, GroundTruthCase{CaseIndex: c.Index, Class: res.Class, Reason: res.Reason,
+			Provisional: res.Provisional, Sources: sources, Findings: res.Findings})
 	}
 	return nil
 }
@@ -252,7 +341,7 @@ func adjudicateBacktestCohort(adj Adjudicator, timeout time.Duration, report Bac
 func okVerdicts(cells []BacktestCell) []string {
 	var out []string
 	for _, cell := range cells {
-		if cell.Outcome.Status == "ok" {
+		if backtestOutcomeScorable(cell.Outcome) {
 			out = append(out, cell.Outcome.Verdict)
 		}
 	}
@@ -268,24 +357,70 @@ func unanimousWith(verdicts []string, baseline string) bool {
 	return true
 }
 
-// unionFindings lists the recorded verdict and every candidate's outcome, with
-// the checks that failed. Each candidate's line is its own finding.
-func unionFindings(baseline string, cells []BacktestCell) string {
+// blindUnionFindings lists the full substantive response and failed checks from
+// every candidate behind opaque source IDs. Model labels and harnesses never
+// enter the adjudicator prompt. The source map is retained only in the local
+// ground-truth artifact so issue recall can be attributed later.
+func blindUnionFindings(baseline string, cells []BacktestCell) (string, []GroundTruthSource) {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- recorded verdict: %s\n", baseline)
+	fmt.Fprintf(&b, "- recorded reviewer outcome: %s\n", baseline)
+	ids := make(map[string]string)
+	var sources []GroundTruthSource
 	for _, cell := range cells {
+		id := ids[cell.Candidate.Label]
+		if id == "" {
+			id = fmt.Sprintf("source-%03d", len(ids)+1)
+			ids[cell.Candidate.Label] = id
+			sources = append(sources, GroundTruthSource{ID: id, Candidate: cell.Candidate.Label})
+		}
 		v := cell.Outcome.Verdict
 		if v == "" {
-			v = "-"
+			v = "no substantive verdict"
 		}
-		fmt.Fprintf(&b, "- candidate %s: %s (%s)\n", cell.Candidate.Label, v, cell.Outcome.Status)
+		fmt.Fprintf(&b, "\n### %s\nOutcome: %s (%s)\n", id, v, cell.Outcome.Status)
+		if text := backtestCellFindingText(cell); text != "" {
+			for _, identity := range []string{cell.Candidate.Label, cell.Candidate.Model, cell.Candidate.Harness} {
+				if strings.TrimSpace(identity) != "" {
+					text = strings.ReplaceAll(text, identity, "[redacted]")
+				}
+			}
+			fmt.Fprintf(&b, "Response:\n%s\n", truncateBacktestText(text, 16000))
+		}
 		for _, check := range cell.CheckOutputs {
 			if check.IsError || (check.ExitCode != nil && *check.ExitCode != 0) {
-				fmt.Fprintf(&b, "  failed check %q: %s\n", check.Command, check.Output)
+				fmt.Fprintf(&b, "Failed check %q:\n%s\n", check.Command, truncateBacktestText(check.Output, 8000))
 			}
 		}
 	}
-	return b.String()
+	return b.String(), sources
+}
+
+func unionFindings(baseline string, cells []BacktestCell) string {
+	text, _ := blindUnionFindings(baseline, cells)
+	return text
+}
+
+func backtestCellFindingText(cell BacktestCell) string {
+	if cell.Artifact == "" {
+		return cell.Outcome.VerdictNote
+	}
+	raw, err := os.ReadFile(cell.Artifact)
+	if err != nil {
+		return cell.Outcome.VerdictNote
+	}
+	var stream backtestStream
+	switch strings.ToLower(cell.Candidate.Harness) {
+	case "claude", "agy":
+		stream = parseBacktestStreamJSON(raw)
+	case "codex":
+		stream = parseBacktestCodexJSONL(raw)
+	default:
+		stream = parseBacktestStream(raw)
+	}
+	if text := strings.TrimSpace(stream.finalText); text != "" {
+		return text
+	}
+	return cell.Outcome.VerdictNote
 }
 
 func firstDiff(cells []BacktestCell) string {

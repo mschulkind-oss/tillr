@@ -150,6 +150,9 @@ func runHarnessCLI(
 		Tokens:  stream.Tokens,
 		WallMS:  wall,
 	}
+	if out.Verdict == "" && stream.Error == "" {
+		out.Verdict = backtestSubstantiveVerdict(stream.finalText)
+	}
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		out.Status = "timeout"

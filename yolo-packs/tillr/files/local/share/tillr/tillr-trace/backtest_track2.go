@@ -237,7 +237,7 @@ func buildTrack2Report(repo string, cells []BacktestCell) (Track2Report, error) 
 			Guardrails: g,
 			Score:      scoreTrack2(d, g),
 			NoFooter:   d.Outcome == "NO_FOOTER",
-			CostUSD:    cell.Outcome.CostUSD,
+			CostUSD:    backtestCellCostUSD(cell),
 		})
 	}
 	rep.Candidates = summarizeTrack2(rep.Rows)

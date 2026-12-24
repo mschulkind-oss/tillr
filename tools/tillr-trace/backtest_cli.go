@@ -234,7 +234,7 @@ func emitBacktestReport(o BacktestOpts, report BacktestReport, jsonOut, sumOut, 
 	if err != nil {
 		return fail(err)
 	}
-	report.Candidates = summarizeBacktestCandidates(backtestCandidatesOf(report.Cells), report.Cells, gt.truthByCase())
+	report.Candidates = summarizeBacktestCandidatesWithGroundTruth(backtestCandidatesOf(report.Cells), report.Cells, gt)
 	body, err := marshalBacktest(report)
 	if err != nil {
 		return fail(err)
