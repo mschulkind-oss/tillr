@@ -87,6 +87,21 @@ func TestCompileFilesVerifiesLiveTopologyAndHandlers(t *testing.T) {
 	}
 }
 
+func TestCompileFilesAcceptsBoundExecutableHumanWait(t *testing.T) {
+	opts := append(verificationTopology(),
+		WithStateMachineStates(StateMachineState{Name: "held", Kind: "human_wait"}),
+		WithLoopHandlers("drain:probe-api", WhaleBoundPromoteHandlerID),
+		WithSeatHandlers("seat:worker", "seat:designer"),
+	)
+	compiled, err := compileVerificationSpec(t, opts...)
+	if err != nil {
+		t.Fatalf("bound human_wait compile: %v", err)
+	}
+	if len(compiled.StateMachineChecks) != 1 || compiled.StateMachineChecks[0].Status != "ok" {
+		t.Fatalf("state machine checks = %+v", compiled.StateMachineChecks)
+	}
+}
+
 func TestCompileFilesVerifiesSeatAndHookCapabilities(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, id, want string

@@ -77,6 +77,8 @@ Consolidate the closed seven-value `HandlerKind` and owner-handler contract so p
 
 Move the git-lean-specific exact and prefix hold rows from `holdrules.Rules` into the embedded `git-lean` `escalation/default.toml`, retain only reserved core holds plus loader/validator logic in core, and make runtime presentation and clearing resolution consume the immutable compiled domain policy. Reproduce every dynamic-detail reason through `match_prefix = true` without Go `HasPrefix` switch tables, then verify backward-compatible rendering of existing store reasons and the zero-config default.
 
+The six migrated `sm-rem-3` rows are extraction inputs: `retry-circuit-breaker -> retry_breaker_held`, `run-link-missing -> run_link_missing_held`, `run-unjudged -> run_unjudged_held`, `repeating-call -> repeating_call_held`, `stale-base -> stale_base_fault_held`, and `adapter-refused -> triage_fault_held`. Their generated states and executable handlers are bound by the policy; this task moves their display metadata without creating a parallel policy or transition owner.
+
 - **After:** del-r4
 - **Seat:** `tricky`
 - **Waits on questions:** none

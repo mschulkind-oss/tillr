@@ -425,8 +425,8 @@ func verifyCompiledPolicy(ladders map[string]CompiledLadder, retries map[string]
 				if hold.HandlerKind == HandlerOwner && state.Kind != "human_wait" {
 					return nil, fmt.Errorf("%s: hold %q owner handler requires human_wait sm_state, got %q", hold.Source, hold.ID, state.Kind)
 				}
-				if hold.HandlerKind != HandlerOwner && state.Kind != "wait" {
-					return nil, fmt.Errorf("%s: hold %q active handler requires wait sm_state, got %q", hold.Source, hold.ID, state.Kind)
+				if hold.HandlerKind != HandlerOwner && state.Kind != "wait" && state.Kind != "human_wait" {
+					return nil, fmt.Errorf("%s: hold %q active handler requires wait or human_wait sm_state, got %q", hold.Source, hold.ID, state.Kind)
 				}
 			}
 		}

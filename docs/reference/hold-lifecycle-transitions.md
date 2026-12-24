@@ -17,6 +17,7 @@ stateDiagram-v2
     note right of candidate_fault_held
         held
     end note
+    state "triage_fault_held (human_wait: owner=whale)" as triage_fault_held
     note right of triage_fault_held
         held
     end note
@@ -83,7 +84,7 @@ stateDiagram-v2
 | `unheld` | initial | — | — | Item has no active fault hold in item_faults. |
 | `transient_fault_held` | held | — | — | Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes. |
 | `candidate_fault_held` | held | — | — | Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone. |
-| `triage_fault_held` | held | — | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
+| `triage_fault_held` | human_wait, held | whale | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
 | `stale_base_fault_held` | human_wait, held | seat:designer | — | Preserved stale-base work requires an explicit design-seat recovery before retry. |
 | `stale_base_restage` | terminal | — | — | A clean or safely advanced stale base is restaged without an item fault. |
 | `non_retryable_fault_held` | held | — | — | Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal. |

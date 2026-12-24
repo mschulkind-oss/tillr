@@ -100,11 +100,11 @@ func TestCompileEmptyRepoResolvesToEmbeddedDefault(t *testing.T) {
 	if len(snap.Loops) != 1 || snap.Loops[0].Workflow != "post-gate-review" {
 		t.Fatalf("unexpected Loops: %+v", snap.Loops)
 	}
-	if len(snap.EscalationHandlers) != 3 {
-		t.Fatalf("len(EscalationHandlers) = %d, want 3", len(snap.EscalationHandlers))
+	if len(snap.EscalationHandlers) != 9 {
+		t.Fatalf("len(EscalationHandlers) = %d, want 9", len(snap.EscalationHandlers))
 	}
-	if len(snap.StateMachineChecks) != 3 {
-		t.Fatalf("len(StateMachineChecks) = %d, want 3", len(snap.StateMachineChecks))
+	if len(snap.StateMachineChecks) != 9 {
+		t.Fatalf("len(StateMachineChecks) = %d, want 9", len(snap.StateMachineChecks))
 	}
 
 	// Verify EffectivePolicy immutability against caller mutations.

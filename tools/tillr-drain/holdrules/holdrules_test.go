@@ -28,6 +28,24 @@ func TestRunLinkMissingDetailResolvesToItsRule(t *testing.T) {
 	}
 }
 
+func TestMigratedHoldHistoryStillResolvesWhyRules(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		base   string
+	}{
+		{"retry-circuit-breaker: 4 failed attempts", "retry-circuit-breaker"},
+		{"run-link-missing: run run-x has no finish", "run-link-missing"},
+		{"run-unjudged", "run-unjudged"},
+		{"repeating-call", "repeating-call"},
+		{"stale-base", "stale-base"},
+		{"adapter-refused: the adapter rejected the brief", "adapter-refused"},
+	} {
+		if got := For(tc.reason); got != Rules[tc.base] {
+			t.Errorf("For(%q) = %+v, want historical rule %q", tc.reason, got, tc.base)
+		}
+	}
+}
+
 func TestIceboxDetailResolvesToItsRule(t *testing.T) {
 	got := For(`icebox: "AutoQA" in docs/tillr/roadmap.md`)
 	if got != Rules["icebox"] {

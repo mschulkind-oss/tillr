@@ -24,7 +24,8 @@ state transient_fault_held held
 state candidate_fault_held held
   rationale: Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone.
 
-state triage_fault_held held
+state triage_fault_held human_wait held
+  owner whale
   rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
 
 state stale_base_fault_held human_wait held

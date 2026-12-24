@@ -40,3 +40,60 @@ handler_id = "rung:whale"
 sm_state = "held"
 timeout = "30m"
 on_timeout = "escalate:whale"
+
+[[holds]]
+id = "retry-circuit-breaker"
+match_prefix = true
+class = "needs you"
+where = "queue"
+mover = "whale; inspect the failed attempts and amend the item or authorize an explicit retry with tillr drain retry"
+handler_kind = "whale"
+handler_id = "rung:whale"
+sm_state = "retry_breaker_held"
+
+[[holds]]
+id = "run-link-missing"
+match_prefix = true
+class = "waits on work"
+where = "lane"
+mover = "drain; recover run outcome or file a deduplicated defect item"
+handler_kind = "drain"
+handler_id = "drain:recoverOrFileDefect"
+sm_state = "run_link_missing_held"
+
+[[holds]]
+id = "run-unjudged"
+class = "needs a cause"
+where = "lane"
+mover = "authorize a retry acknowledging the unjudged run: `tillr drain retry --item <item> --run <the held run>`"
+handler_kind = "whale"
+handler_id = "rung:whale"
+sm_state = "run_unjudged_held"
+
+[[holds]]
+id = "repeating-call"
+class = "waits on work"
+where = "lane"
+mover = "drain; start a fresh session or file a deduplicated defect item"
+handler_kind = "drain"
+handler_id = "drain:restartFreshOrFileDefect"
+sm_state = "repeating_call_held"
+
+[[holds]]
+id = "stale-base"
+class = "needs you"
+where = "queue"
+mover = "design seat; inspect what was searched in the hold detail and update the item's base or landing, then tillr drain clear-fault"
+handler_kind = "designer"
+handler_id = "seat:designer"
+sm_state = "stale_base_fault_held"
+
+[[holds]]
+id = "adapter-refused"
+match_prefix = true
+class = "needs you"
+where = "lane"
+mover = "correct what the adapter's words name, then tillr drain clear-fault"
+handler_kind = "whale"
+handler_id = "rung:whale"
+sm_state = "triage_fault_held"
