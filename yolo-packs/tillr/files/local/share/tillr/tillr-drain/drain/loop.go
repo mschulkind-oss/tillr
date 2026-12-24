@@ -2931,6 +2931,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		request := decision.RunRequest
+		if freshConflictAnswerStagesOnTrunk(decision) {
+			decision.ConflictAnswerOnTrunk = true
+			decision.NodeBaseSHA = ""
+		}
 		// Build-attempt proof (D-ISD1, D-ISD3, D-ISD4): an empty origin is a defect and phase 1
 		// reads only, so nothing below mutates before these lookups succeed. The non-retry
 		// scope gate runs first: an out-of-scope decision is exempt and its retry origin is not

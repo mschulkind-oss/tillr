@@ -2527,7 +2527,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							decision.Returned.WorkerSession.NodeBaseSHA = ac.Call.DonorSHA
 						}
 					}
-					if conflictWorkflow && decision.BlockConflict != nil && (objectorHeadStale(decision.BlockConflict) || (e != nil && e.Cause == runhistory.RefusalConflict) || p.History.Refusals[p.Latest[item.ItemID]] == runhistory.RefusalConflict || priorConflictDesignEndedOnTrunk(p, item.ItemID, decision.BlockConflict, e)) {
+					if conflictWorkflow && decision.BlockConflict != nil && ((decision.BlockConflict.ObjectorHeadSHA != "" && decision.NodeIndex == 0 && decision.DesignContinuationHead == "") || conflictAnswerSkipsObjectorHead(decision)) {
 						decision.ConflictAnswerOnTrunk = true
 					}
 					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {

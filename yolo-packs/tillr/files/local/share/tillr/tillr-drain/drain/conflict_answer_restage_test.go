@@ -14,6 +14,59 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestFreshConflictAnswerStagesOnTrunkInsteadOfFailingObjectorHead(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	lastTakeIn := runGit(t, f.root, "rev-parse", TrunkRef)
+	lane := l.lanePath("lane-1")
+
+	runGit(t, lane, "checkout", "-q", "--detach", lastTakeIn)
+	writeForkFile(t, filepath.Join(lane, "failing-objector.txt"), "deliberately failing build\n")
+	runGit(t, lane, "add", "failing-objector.txt")
+	runGit(t, lane, "commit", "-qm", "build: deliberately failing objector")
+	objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(f.root, "current-trunk.txt"), "current trunk\n")
+	runGit(t, f.root, "add", "current-trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "main: advance after objector failure")
+	trunkHead := runGit(t, f.root, "rev-parse", TrunkRef)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a1",
+			Text: "answer the build objection", Status: "raised", WaitingOn: "design",
+			ObjectorHeadSHA: objectorHead, LastTakeInSHA: lastTakeIn,
+		}, l.cfg.Now().UTC())
+	})
+	l.cfg.Lanes = []string{"lane-1"}
+
+	p := decisionFor(t, l, "item-a")
+	if p.decision.NodeBaseSHA != "" {
+		t.Fatalf("planned NodeBaseSHA = %s, want current trunk base", p.decision.NodeBaseSHA)
+	}
+	if !p.decision.ConflictAnswerOnTrunk {
+		t.Fatal("fresh conflict answer did not select trunk mode")
+	}
+	ok, work, err := l.applyPlan(ctx, p, trunkHead, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, trunkHead, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches: staged=%d err=%v", len(staged), err)
+	}
+	if got := runGit(t, lane, "rev-parse", "HEAD"); got != trunkHead {
+		t.Fatalf("lane HEAD = %s, want current trunk %s (not objector %s)", got, trunkHead, objectorHead)
+	}
+	if _, err := os.Stat(filepath.Join(lane, "current-trunk.txt")); err != nil {
+		t.Fatalf("current trunk file missing from design worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(lane, "failing-objector.txt")); !os.IsNotExist(err) {
+		t.Fatalf("failing objector commit reached the design worktree: %v", err)
+	}
+}
+
 // A conflict-answer run returned by OBSTACLE: trunk must be restaged from the trunk tip
 // on every retry. The stale objector commit is a base, not work this retry should restore.
 func TestConflictAnswerRestageAfterTrunkObstacleDoesNotRestoreStaleObjectorWork(t *testing.T) {
@@ -446,13 +499,13 @@ func TestConflictAnswerAfterLandingConflictRefusalStagesOnTrunkTip(t *testing.T)
 	})
 	l.cfg.Lanes = []string{"lane-1"}
 
-	// Before any RefusalConflict: ObjectorHeadSHA has build commits, so it IS preserved.
+	// A fresh answer starts on trunk even when ObjectorHeadSHA carries build commits.
 	p1 := decisionFor(t, l, "item-a")
-	if p1.decision.NodeBaseSHA != objectorHead {
-		t.Fatalf("before RefusalConflict: NodeBaseSHA = %s, want ObjectorHeadSHA %s", p1.decision.NodeBaseSHA, objectorHead)
+	if p1.decision.NodeBaseSHA != "" {
+		t.Fatalf("before RefusalConflict: NodeBaseSHA = %s, want current trunk", p1.decision.NodeBaseSHA)
 	}
-	if conflictAnswerSkipsObjectorHead(p1.decision) {
-		t.Fatal("before RefusalConflict: expected conflictAnswerSkipsObjectorHead to be false")
+	if !p1.decision.ConflictAnswerOnTrunk {
+		t.Fatal("before RefusalConflict: fresh answer did not select trunk mode")
 	}
 
 	// Simulate attempt 2 failing at landing with RefusalConflict after trunk moved.

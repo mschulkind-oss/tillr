@@ -1913,6 +1913,14 @@ func objectorHeadStale(c *item.Conflict) bool {
 	return c != nil && c.ObjectorHeadSHA != "" && c.ObjectorHeadSHA == c.LastTakeInSHA
 }
 
+// freshConflictAnswerStagesOnTrunk reports whether a new conflict-answer@v1 answer
+// node starts from current trunk instead of the objector's potentially failing commit.
+// A resumed designer continuation keeps its own branch head as its continuation point.
+func freshConflictAnswerStagesOnTrunk(d Decision) bool {
+	return d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && d.Workflow != nil && d.Workflow.Name == "conflict-answer" &&
+		d.NodeIndex == 0 && d.DesignContinuationHead == ""
+}
+
 // conflictAnswerSkipsObjectorHead reports whether a conflict-answer@v1 run should stage
 // on the current trunk tip rather than pinning to BlockConflict.ObjectorHeadSHA: either
 // because ObjectorHeadSHA carries no build commits (ObjectorHeadSHA == LastTakeInSHA),
