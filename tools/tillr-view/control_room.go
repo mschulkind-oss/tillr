@@ -323,9 +323,32 @@ func buildControlRoomStore(ctx context.Context, r *store.Reader, root, vantageBa
 	now = now.UTC()
 	nowMS := now.UnixMilli()
 
-	items, err := readItems(r)
+	var terminalItemIDs []string
+	terminalRows, terminalErr := r.Query(`SELECT item_id FROM items WHERE state IN ('landed', 'closed', 'resolved-elsewhere') ORDER BY event_seq DESC LIMIT ?`, archiveMaxLimit)
+	if terminalErr == nil {
+		for terminalRows.Next() {
+			var id string
+			if scanErr := terminalRows.Scan(&id); scanErr != nil {
+				terminalRows.Close()
+				return controlRoomData{}, scanErr
+			}
+			terminalItemIDs = append(terminalItemIDs, id)
+		}
+		if err := terminalRows.Err(); err != nil {
+			terminalRows.Close()
+			return controlRoomData{}, err
+		}
+		terminalRows.Close()
+	} else if !isMissingTable(terminalErr) && !isMissingColumn(terminalErr) {
+		return controlRoomData{}, terminalErr
+	}
+	items, err := readActiveItems(r, terminalItemIDs)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
+	}
+	itemIDs := make([]string, len(items))
+	for i := range items {
+		itemIDs[i] = items[i].ItemID
 	}
 	hasCategoryCol := false
 	if len(items) > 0 {
@@ -343,38 +366,53 @@ func buildControlRoomStore(ctx context.Context, r *store.Reader, root, vantageBa
 			}
 		}
 	}
-	edges, err := readAllEdges(r)
+	edges, err := readEdgesForItems(r, itemIDs)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	runs, err := readRuns(r)
+	runs, err := readRecentRuns(r, archiveMaxLimit)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	dispatches, err := readAllDispatches(r)
+	liveRuns, err := readLiveRuns(r)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	landings, err := readLandingHistory(r)
+	seenRuns := make(map[string]bool, len(runs))
+	for _, run := range runs {
+		seenRuns[run.RunID] = true
+	}
+	for _, run := range liveRuns {
+		if !seenRuns[run.RunID] {
+			runs = append(runs, run)
+		}
+	}
+	dispatches, err := readDispatchesForItems(r, itemIDs)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	ticks, err := readDrainTicks(r)
+	landingPage, err := readLandingHistoryPage(r, archiveQuery{limit: archiveMaxLimit})
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	candidates, err := readCandidates(r)
+	landings := landingPage.Rows
+	ticks, err := readRecentDrainTicks(r, archiveMaxLimit)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	attempts, err := readAllAttempts(r)
+	candidates, err := readCandidatesForItems(r, itemIDs)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
 	}
-	usageRuns, err := readUsageRuns(r)
-	if err != nil && !isMissingTable(err) {
-		return controlRoomData{}, err
+	attempts := []storeAttempt{}
+	for _, candidate := range candidates {
+		rows, readErr := readAttempts(r, candidate.CandidateID)
+		if readErr != nil && !isMissingTable(readErr) {
+			return controlRoomData{}, readErr
+		}
+		attempts = append(attempts, rows...)
 	}
+	usageRuns := runs
 	alertsData, err := readControlRoomAlertsData(r, items, runs, now)
 	if err != nil && !isMissingTable(err) {
 		return controlRoomData{}, err
@@ -661,11 +699,13 @@ func projectControlRoomTrunkSQL(r *store.Reader, now time.Time, landings []landi
 		return out, err
 	}
 
-	rows, err := r.Query(`SELECT ts,
-		COALESCE(json_extract(payload, '$.tip_sha'), ''),
-		COALESCE(json_extract(payload, '$.phase'), ''),
-		COALESCE(json_extract(payload, '$.fixer_id'), '')
-		FROM events WHERE kind = 'drain.heavy-progress' AND json_valid(payload) ORDER BY seq ASC`)
+	rows, err := r.Query(`SELECT ts, tip_sha, phase, fixer_id FROM (
+		SELECT seq, ts,
+			COALESCE(json_extract(payload, '$.tip_sha'), '') AS tip_sha,
+			COALESCE(json_extract(payload, '$.phase'), '') AS phase,
+			COALESCE(json_extract(payload, '$.fixer_id'), '') AS fixer_id
+		FROM events WHERE kind = 'drain.heavy-progress' AND json_valid(payload)
+		ORDER BY seq DESC LIMIT 200) ORDER BY seq ASC`)
 	if err != nil && !isMissingTable(err) {
 		return out, err
 	}

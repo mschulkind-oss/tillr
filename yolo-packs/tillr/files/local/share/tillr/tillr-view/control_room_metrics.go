@@ -593,13 +593,15 @@ func projectControlRoomEfficiencySQL(
 	fastGateCPU = append(fastGateCPU, rollupFastGate...)
 	laneGateCPU = append(laneGateCPU, rollupLaneGate...)
 
-	rows, err := r.Query(`SELECT kind, ts,
-		CASE WHEN kind = 'drain.fast-gate-timing' AND json_valid(payload) THEN json_extract(payload, '$.total_cpu_ms') END,
-		CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN COALESCE(json_extract(payload, '$.category'), '') END,
-		CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN json_extract(payload, '$.cpu_time_ms') END
+	rows, err := r.Query(`SELECT kind, ts, fast_cpu, lane_category, lane_cpu FROM (
+		SELECT kind, ts,
+			CASE WHEN kind = 'drain.fast-gate-timing' AND json_valid(payload) THEN json_extract(payload, '$.total_cpu_ms') END AS fast_cpu,
+			CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN COALESCE(json_extract(payload, '$.category'), '') END AS lane_category,
+			CASE WHEN kind = 'drain.lane-cpu' AND json_valid(payload) THEN json_extract(payload, '$.cpu_time_ms') END AS lane_cpu
 		FROM events
 		WHERE kind IN ('drain.fast-gate-timing', 'drain.lane-cpu', 'drain.candidate-regate', 'drain.candidate-rewrite-conflict', 'drain.join-conflict')
-		  AND ts >= ? AND ts <= ?`, minWindowMS, nowMS)
+		  AND ts >= ? AND ts <= ?
+		ORDER BY ts DESC, seq DESC LIMIT 200)`, minWindowMS, nowMS)
 	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}

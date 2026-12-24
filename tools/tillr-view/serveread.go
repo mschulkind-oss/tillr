@@ -1914,6 +1914,44 @@ func readGlobalSpendSummary(r *store.Reader) (totalCost float64, costSeen bool, 
 	return totalCost, costSeen, unreported, costUnreported, nil
 }
 
+func readItemRunsPage(r *store.Reader, itemID string, q archiveQuery) ([]storeRun, string, error) {
+	args := []any{itemID}
+	where := "item_id = ?"
+	if q.before != nil {
+		where += " AND event_seq < ?"
+		args = append(args, *q.before)
+	}
+	args = append(args, q.limit+1)
+	rows, err := queryRuns(r, `SELECT `+runsSelectColumns+` FROM runs WHERE `+where+` ORDER BY event_seq DESC, run_id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var out []storeRun
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	more := len(out) > q.limit
+	if more {
+		out = out[:q.limit]
+	}
+	cursor := ""
+	if more {
+		cursor = archiveCursor(out[len(out)-1].EventSeq, true)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, cursor, nil
+}
+
 func readRunsForItems(r *store.Reader, itemIDs []string) ([]storeRun, error) {
 	if len(itemIDs) == 0 {
 		return nil, nil

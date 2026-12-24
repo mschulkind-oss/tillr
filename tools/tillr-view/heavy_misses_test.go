@@ -11,10 +11,31 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// insertHeavyMissesEvent writes historical evidence without materializing state projections.
+// This fixture owns only the event ledger read by heavy-misses; the subsystem may not be linked
+// into the test binary, so append hooks cannot assume its tables exist here.
+func insertHeavyMissesEvent(t *testing.T, ctx context.Context, db *store.Store, kind, typ, id string, payload map[string]any, when time.Time) int64 {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seq int64
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		result, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES (?, ?, ?, ?, ?)`, kind, typ, id, raw, when.UnixMilli())
+		if err == nil {
+			seq, err = result.LastInsertId()
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return seq
+}
 
 func TestHeavyMissesReadsBoundLandingAndCheckEvidence(t *testing.T) {
 	root := t.TempDir()
@@ -88,20 +109,7 @@ func checkBoundLandingAndCheckEvidence(t *testing.T, root, base, commit, tree, b
 	at := from.Add(time.Minute)
 	var seq int64
 	emit := func(kind, typ, id string, payload map[string]any, when time.Time) int64 {
-		t.Helper()
-		if err := event.Register(kind, "view-test"); err != nil {
-			t.Fatal(err)
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
-			seq, err = tx.Append(event.Event{Kind: kind, ObjectType: typ, ObjectID: &id, Payload: raw, At: when})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		seq = insertHeavyMissesEvent(t, ctx, db, kind, typ, id, payload, when)
 		return seq
 	}
 	verdict := func(id, run, baseSHA, treeSHA, result string, when time.Time) int64 {
@@ -359,22 +367,7 @@ func TestHeavyMissesFixerCreationChecks(t *testing.T) {
 			}
 			defer db.Close()
 			emit := func(kind, typ, id string, payload map[string]any, when time.Time) int64 {
-				t.Helper()
-				if err := event.Register(kind, "view-test"); err != nil {
-					t.Fatal(err)
-				}
-				raw, err := json.Marshal(payload)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var seq int64
-				if err := db.WriteTx(ctx, func(tx *store.Tx) error {
-					seq, err = tx.Append(event.Event{Kind: kind, ObjectType: typ, ObjectID: &id, Payload: raw, At: when})
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-				return seq
+				return insertHeavyMissesEvent(t, ctx, db, kind, typ, id, payload, when)
 			}
 			land := func(commit string) {
 				base, tree := strings.Repeat("b", 40), strings.Repeat("c", 40)

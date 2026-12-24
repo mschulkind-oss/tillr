@@ -256,19 +256,14 @@ func readLandingHistory(r *store.Reader) ([]landingRow, error) {
 }
 
 func (s *server) landingsPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
-	rows, err := readLandingHistory(r)
-	if err != nil {
-		if isMissingTable(err) {
-			if declared, defErr := definition.ForReader(r); defErr == nil && declared.Parsed.Completes != "landing" {
-				rows = []landingRow{}
-			} else {
-				return nil, failure(codeTableAbsent, "the landings history is unavailable: %v", err)
+	if id := req.PathValue("id"); id != "" {
+		rows, err := readLandingHistory(r)
+		if err != nil {
+			if isMissingTable(err) {
+				return nil, failure(codeLandingNotFound, "the store carries no landing %q", id)
 			}
-		} else {
 			return nil, failure(codeStoreUnreadable, "reading the landings history: %v", err)
 		}
-	}
-	if id := req.PathValue("id"); id != "" {
 		for _, row := range rows {
 			if row.LandingID == id {
 				return row, nil
@@ -276,7 +271,19 @@ func (s *server) landingsPayload(r *store.Reader, req *http.Request) (any, *apiF
 		}
 		return nil, failure(codeLandingNotFound, "the store carries no landing %q: read /api/v1/landings for the history it carries", id)
 	}
-	return struct {
-		Rows []landingRow `json:"rows"`
-	}{rows}, nil
+	q, fail := parseArchiveQuery(req)
+	if fail != nil {
+		return nil, fail
+	}
+	page, err := readLandingHistoryPage(r, q)
+	if err != nil {
+		if isMissingTable(err) {
+			if declared, defErr := definition.ForReader(r); defErr == nil && declared.Parsed.Completes != "landing" {
+				return landingHistoryPage{Rows: []landingRow{}, NextCursor: ""}, nil
+			}
+			return nil, failure(codeTableAbsent, "the landings history is unavailable: %v", err)
+		}
+		return nil, failure(codeStoreUnreadable, "reading the landings history: %v", err)
+	}
+	return page, nil
 }

@@ -1004,8 +1004,14 @@ func decorateWhyPassSplits(r *store.Reader, rows []whyPassRow) error {
 	return nil
 }
 
-func splitSnapshotDecorations(r *store.Reader) (map[string]string, map[string]*whySplitPart, error) {
-	splits, err := readAllSplits(r)
+func splitSnapshotDecorations(r *store.Reader, activeItemIDs ...[]string) (map[string]string, map[string]*whySplitPart, error) {
+	var splits map[string]splitStatement
+	var err error
+	if len(activeItemIDs) > 0 {
+		splits, err = readSplitsForItems(r, activeItemIDs[0])
+	} else {
+		splits, err = readAllSplits(r)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

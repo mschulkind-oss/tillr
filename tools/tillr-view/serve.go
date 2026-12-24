@@ -1596,7 +1596,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	}
 	places := itemPlaces(items)
 	unblocksCounts := unblocksCountsForItems(declared.Parsed, items, edgesByItem)
-	splitProgress, splitParts, err := splitSnapshotDecorations(r)
+	splitProgress, splitParts, err := splitSnapshotDecorations(r, activeItemIDs)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2201,6 +2201,7 @@ type itemData struct {
 	Verdicts       []verdictView             `json:"verdicts"`
 	ClosedBlockers []string                  `json:"closed_blockers"`
 	Runs           []itemRunView             `json:"runs"`
+	NextCursor     string                    `json:"next_cursor"`
 	OwnerDecisions []ownerDecisionView       `json:"owner_decisions"`
 	// LandingCalls are the item's landing calls, each with its derived state; ParkedOnCall is
 	// true while its session is suspended on an unanswered one.
@@ -2337,6 +2338,10 @@ type itemTxState struct {
 // itemRead collects all SQLite rows for `GET /api/v1/items/:id` inside ReadTx
 // without spawning git or reading files from disk.
 func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure) {
+	archive, fail := parseArchiveQuery(req)
+	if fail != nil {
+		return nil, fail
+	}
 	id := req.PathValue("id")
 	it, found, err := readItem(r, id)
 	if err != nil {
@@ -2581,10 +2586,11 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 	}
 	out.LinkedAlerts = linkedAlerts
 	var active *storeRun
-	itemRuns, err := readItemRuns(r, id)
+	itemRuns, runsNextCursor, err := readItemRunsPage(r, id, archive)
 	if err != nil && !isMissingTable(err) {
 		return nil, unreadable(err)
 	}
+	out.NextCursor = runsNextCursor
 	dead, deadErr := deadRunsReader(r, s.loopDir())()
 	if deadErr != nil {
 		dead = map[string]bool{}
@@ -2598,9 +2604,11 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	for _, run := range liveRuns(lanes, itemRuns, allocations) {
-		if run.ItemID == id {
-			itemRuns = append(itemRuns, run)
+	if archive.before == nil {
+		for _, run := range liveRuns(lanes, itemRuns, allocations) {
+			if run.ItemID == id {
+				itemRuns = append(itemRuns, run)
+			}
 		}
 	}
 	// Preserve the usage summary's unfinished allocations, including lost leases.
@@ -2609,7 +2617,7 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 		known[run.RunID] = true
 	}
 	for runID, a := range allocations {
-		if a.ItemID == id && !known[runID] {
+		if archive.before == nil && a.ItemID == id && !known[runID] {
 			itemRuns = append(itemRuns, storeRun{RunID: runID, ItemID: id, LaneID: a.LaneID,
 				Backend: a.Backend, Seat: a.Seat, Workflow: a.Workflow, Node: a.Node, StartedAtMS: a.StartedAtMS})
 		}

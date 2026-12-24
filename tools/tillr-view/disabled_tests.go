@@ -185,9 +185,9 @@ func readOpenItemsForCoverage(ctx context.Context, r *store.Reader) []openCovera
 	if r == nil {
 		return nil
 	}
-	rows, err := r.Query(`SELECT item_id, title, state, COALESCE(prose, '') FROM items ORDER BY rank, item_id`)
+	rows, err := r.Query(`SELECT item_id, title, state, COALESCE(prose, '') FROM items WHERE state NOT IN ('not-started', 'done', 'landed', 'closed', 'resolved-elsewhere') ORDER BY rank, item_id`)
 	if isMissingColumn(err) {
-		rows, err = r.Query(`SELECT item_id, title, state, '' FROM items ORDER BY item_id`)
+		rows, err = r.Query(`SELECT item_id, title, state, '' FROM items WHERE state NOT IN ('not-started', 'done', 'landed', 'closed', 'resolved-elsewhere') ORDER BY item_id`)
 	}
 	if err != nil {
 		return nil
@@ -208,7 +208,13 @@ func readOpenItemsForCoverage(ctx context.Context, r *store.Reader) []openCovera
 		return nil
 	}
 	critByItem := make(map[string][]string)
-	if crows, err := r.Query(`SELECT item_id, text FROM item_criteria ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")); err == nil {
+	ids := make([]any, len(items))
+	marks := make([]string, len(items))
+	for i := range items {
+		ids[i] = items[i].id
+		marks[i] = "?"
+	}
+	if crows, err := r.Query(`SELECT item_id, text FROM item_criteria WHERE item_id IN (`+strings.Join(marks, ",")+`) ORDER BY item_id, `+itemmeta.CriterionOrderSQL("criterion_id"), ids...); err == nil {
 		for crows.Next() {
 			var id, text string
 			if crows.Scan(&id, &text) == nil {

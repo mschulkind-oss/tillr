@@ -47,7 +47,7 @@ func TestLanesStillCarryWorkerRecordsOfLaneRuns(t *testing.T) {
 
 func TestWorkerRecordsClaimsAndChildTranscript(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('run.progress','run','run-2','{"run_id":"run-2","item_id":"item-seed-02","criterion_id":"c1"}',1000)`)
+	h.exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES ('run.progress','run','run-1','{"run_id":"run-1","item_id":"item-seed-02","criterion_id":"c1"}',1000)`)
 	status, itemBody, raw := h.get("/api/v1/items/item-seed-02")
 	if status != http.StatusOK || len(itemBody["data"].(map[string]any)["progress"].([]any)) != 1 {
 		t.Fatalf("claim absent: %d %s", status, raw)

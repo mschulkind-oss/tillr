@@ -583,7 +583,7 @@ func assembleLanesCounted(r *store.Reader, storePath, loop, lanes string, now ti
 }
 
 func assembleLanesStore(r *store.Reader, storePath, loop string) ([]laneRow, error) {
-	d, err := readStoreDomainIn(r, loop)
+	d, err := readActiveStoreDomainIn(r, loop)
 	if err != nil {
 		return nil, err
 	}
@@ -593,12 +593,36 @@ func assembleLanesStore(r *store.Reader, storePath, loop string) ([]laneRow, err
 		return nil, err
 	}
 	d.lanes = ensureConfiguredStoreLanes(d.lanes, configured, heldByLane)
-	verdicts, err := readGateVerdicts(r)
+	runIDs := make([]string, 0, len(d.runs)+len(d.allocations))
+	seenRunIDs := map[string]bool{}
+	for _, run := range d.runs {
+		if !seenRunIDs[run.RunID] {
+			seenRunIDs[run.RunID] = true
+			runIDs = append(runIDs, run.RunID)
+		}
+	}
+	for runID := range d.allocations {
+		if !seenRunIDs[runID] {
+			seenRunIDs[runID] = true
+			runIDs = append(runIDs, runID)
+		}
+	}
+	verdicts, err := readGateVerdictsFor(r, runIDs)
 	if err != nil {
 		return nil, err
 	}
 	seats := map[string]string{}
-	rs, err := r.Query(`SELECT item_id, seat FROM items`)
+	itemArgs := make([]any, len(d.items))
+	itemMarks := make([]string, len(d.items))
+	for i := range d.items {
+		itemArgs[i] = d.items[i].ItemID
+		itemMarks[i] = "?"
+	}
+	seatSQL := `SELECT item_id, seat FROM items WHERE 0`
+	if len(itemMarks) > 0 {
+		seatSQL = `SELECT item_id, seat FROM items WHERE item_id IN (` + strings.Join(itemMarks, ",") + `)`
+	}
+	rs, err := r.Query(seatSQL, itemArgs...)
 	if err != nil && !isMissingColumn(err) && !isMissingTable(err) {
 		return nil, err
 	}
@@ -634,7 +658,7 @@ func assembleLanesStore(r *store.Reader, storePath, loop string) ([]laneRow, err
 	// dispatches.seat), and it outranks the item's seat: an item's seat can change after the
 	// run started, and the lane is describing the run. A run's own recorded seat (runs.seat
 	// / run.allocate) outranks both.
-	dispatched, err := dispatchSeats(r)
+	dispatched, err := dispatchSeatsFor(r, runIDs)
 	if err != nil {
 		return nil, err
 	}

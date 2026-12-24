@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +23,30 @@ import (
 
 var viewBinary = testbin.New("tillr-view", ".", ".")
 
+const viewTestParallelLimit = 32
+
 func viewBinPath(t testing.TB) string {
 	t.Helper()
 	return viewBinary.Path(t)
 }
 
 func TestMain(m *testing.M) {
+	// The suite mixes inexpensive in-process checks with process and Go-build heavy tests.
+	// Go otherwise derives -test.parallel from the host's CPU count, which can make dozens
+	// of launches contend until the package's fixed 120s budget expires. Keep caller choices,
+	// but cap the implicit setting without increasing it on smaller hosts.
+	parallelExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "test.parallel" {
+			parallelExplicit = true
+		}
+	})
+	if !parallelExplicit && runtime.GOMAXPROCS(0) > viewTestParallelLimit {
+		if err := flag.Set("test.parallel", fmt.Sprint(viewTestParallelLimit)); err != nil {
+			fmt.Fprintf(os.Stderr, "tillr-view test parallel limit: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(func() int {
 		defer viewBinary.Cleanup()
 		// Shared builds made by tests in this package live under roots the run removes: the

@@ -86,6 +86,14 @@ func readWorkingMethodCounts(r *store.Reader) (*workingMethodCounts, error) {
 }
 
 func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
+	return readStoreDomainMode(r, loopDir, false)
+}
+
+func readActiveStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
+	return readStoreDomainMode(r, loopDir, true)
+}
+
+func readStoreDomainMode(r *store.Reader, loopDir string, activeOnly bool) (*storeDomain, error) {
 	d := &storeDomain{
 		deadRuns: deadRunsReader(r, loopDir),
 		criteria: map[string][]storeCriterion{},
@@ -102,7 +110,12 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	if p, pErr := shadowpartition.PartitionSnapshot(r); pErr == nil {
 		d.partition = p
 	}
-	if d.items, err = readItems(r); err != nil {
+	if activeOnly {
+		d.items, err = readActiveItems(r, nil)
+	} else {
+		d.items, err = readItems(r)
+	}
+	if err != nil {
 		if !isMissingTable(err) {
 			return nil, err
 		}
@@ -111,12 +124,29 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	if d.waits, err = readRecordedWaits(r); err != nil && !isMissingTable(err) {
 		return nil, err
 	}
+	itemIDs := make([]string, len(d.items))
+	for i := range d.items {
+		itemIDs[i] = d.items[i].ItemID
+	}
 	if byDoc, all, nErr := readUnacknowledgedDependencyNotices(r); nErr != nil {
 		return nil, nErr
 	} else {
 		d.noticesByDoc, d.notices = byDoc, all
 	}
-	if rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")); err == nil {
+	criteriaSQL := `SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")
+	criteriaArgs := []any{}
+	if activeOnly && len(itemIDs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
+		criteriaSQL = `SELECT item_id, criterion_id, text, state FROM item_criteria WHERE item_id IN (` + marks + `) ORDER BY item_id, ` + itemmeta.CriterionOrderSQL("criterion_id")
+		criteriaArgs = make([]any, len(itemIDs))
+		for i := range itemIDs {
+			criteriaArgs[i] = itemIDs[i]
+		}
+	}
+	if activeOnly && len(itemIDs) == 0 {
+		criteriaSQL = `SELECT item_id, criterion_id, text, state FROM item_criteria WHERE 0`
+	}
+	if rows, err := r.Query(criteriaSQL, criteriaArgs...); err == nil {
 		for rows.Next() {
 			var c storeCriterion
 			if rows.Scan(&c.ItemID, &c.CriterionID, &c.Text, &c.State) == nil {
@@ -125,22 +155,61 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 		}
 		rows.Close()
 	}
-	if edges, err := readAllEdges(r); err == nil {
+	if activeOnly {
+		if edges, edgeErr := readEdgesForItems(r, itemIDs); edgeErr == nil {
+			d.edges = edges
+		}
+	} else if edges, edgeErr := readAllEdges(r); edgeErr == nil {
 		d.edges = edges
 	}
-	if d.candidates, err = readCandidates(r); err != nil && !isMissingTable(err) {
+	if activeOnly {
+		d.candidates, err = readCandidatesForItems(r, itemIDs)
+	} else {
+		d.candidates, err = readCandidates(r)
+	}
+	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}
-	if d.runs, err = readRuns(r); err != nil {
+	if activeOnly {
+		d.runs, err = readRecentRuns(r, archiveMaxLimit)
+		if err == nil {
+			live, liveErr := readLiveRuns(r)
+			if liveErr != nil && !isMissingTable(liveErr) {
+				return nil, liveErr
+			}
+			seen := map[string]bool{}
+			for _, run := range d.runs {
+				seen[run.RunID] = true
+			}
+			for _, run := range live {
+				if !seen[run.RunID] {
+					d.runs = append(d.runs, run)
+				}
+			}
+		}
+	} else {
+		d.runs, err = readRuns(r)
+	}
+	if err != nil {
 		if !isMissingTable(err) {
 			return nil, err
 		}
 		d.runs = nil
 	}
-	if d.dispatches, err = readAllDispatches(r); err != nil && !isMissingTable(err) {
+	if activeOnly {
+		d.dispatches, err = readDispatchesForItems(r, itemIDs)
+	} else {
+		d.dispatches, err = readAllDispatches(r)
+	}
+	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}
-	if d.ticks, err = readDrainTicks(r); err != nil && !isMissingTable(err) {
+	if activeOnly {
+		d.ticks, err = readRecentDrainTicks(r, archiveMaxLimit)
+	} else {
+		d.ticks, err = readDrainTicks(r)
+	}
+	if err != nil && !isMissingTable(err) {
 		return nil, err
 	}
 	if d.lanes, err = readLanesWith(r, d.deadRuns); err != nil && !isMissingTable(err) {
@@ -149,13 +218,15 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	if d.allocations, err = readAllocations(r); err != nil && !isMissingTable(err) {
 		return nil, err
 	}
-	if d.calls, err = readLandingCalls(r); err != nil {
-		return nil, err
-	}
-	if cpu, hasCPU, cErr := readCPUSummary(r, performanceRange{}); cErr == nil && hasCPU {
-		d.cpu = cpu
-	} else if cErr != nil && !isMissingTable(cErr) {
-		return nil, cErr
+	if !activeOnly {
+		if d.calls, err = readLandingCalls(r); err != nil {
+			return nil, err
+		}
+		if cpu, hasCPU, cErr := readCPUSummary(r, performanceRange{}); cErr == nil && hasCPU {
+			d.cpu = cpu
+		} else if cErr != nil && !isMissingTable(cErr) {
+			return nil, cErr
+		}
 	}
 	if d.history, err = readiness.ReadForItems(r, readinessRuns(d.runs), queuedItemIDs(d.items)); err != nil {
 		return nil, err
