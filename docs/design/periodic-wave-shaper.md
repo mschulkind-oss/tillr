@@ -5,7 +5,7 @@ stage: DECIDED
 updated: 2026-12-24
 tags: [design, tillr, drain, scheduling, throughput, advisory]
 summary: "A detached, periodic, read-only session looks at the next 20 to 30 runnable items and recent trunk history, then writes one strict JSON report of expiring hints: already_satisfied, path_hints, sequence_or_bundle and risk_tier. Hints only break ties or show advice. A missing, late, stale or malformed report leaves the drain exactly as it is today."
-next: "Write the companion implementation plan against the current tree, starting with path_hints because its consumer, fp-2 soft disjoint dispatch, already exists."
+next: "Build ws1 from the companion implementation plan, periodic-wave-shaper-plan.md."
 depends-on:
   - fast-path-landing-and-batch-code-audit.md
   - ../reference/operating-rulings.md
