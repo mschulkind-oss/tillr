@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,43 @@ func TestRemoteSyncPreGateTreeCheck(t *testing.T) {
 		return err
 	})
 	checkRemoteSyncCandidate(t, p, st, wt, "", "")
+}
+
+func TestRemoteSyncPreGateAcceptsReplayAdvancedFromStaleBase(t *testing.T) {
+	ctx := context.Background()
+	p := newPushFixture(t)
+	original, wt := fileTreeCheckRepair(t, p, "three.txt")
+
+	// Rewrite the lane directly onto the fetched remote tip. That runtime parent
+	// is not the staged replay base and need not contain it in its ancestry.
+	runGit(t, wt, "checkout", "-q", "--detach", original.RemoteTip)
+	if err := os.MkdirAll(filepath.Join(wt, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(wt, ".tillr", "upstream.txt"), "already on the advanced replay\n")
+	runGit(t, wt, "add", ".tillr/upstream.txt")
+	runGit(t, wt, "commit", "-qm", "advance replay past the candidate base")
+
+	writeForkFile(t, filepath.Join(wt, "three.txt"), "resolved\n")
+	runGit(t, wt, "add", "three.txt")
+	runGit(t, wt, "commit", "-qm", "resolve advanced replay conflict")
+	candidate := Candidate{
+		ItemID: original.ItemID, Worktree: wt, BaseSHA: original.BaseSHA,
+		HeadSHA: runGit(t, wt, "rev-parse", "HEAD"),
+	}
+	fenceFile := filepath.Join(t.TempDir(), "fence.txt")
+	writeForkFile(t, fenceFile, "three.txt\n")
+	if detail, err := p.l.fenceViolationAt(ctx, candidate, fenceFile); err != nil || detail != "" {
+		t.Fatalf("advanced replay pre-gate check = %q, %v; want clean", detail, err)
+	}
+
+	writeForkFile(t, filepath.Join(wt, "one.txt"), "candidate tamper\n")
+	runGit(t, wt, "add", "one.txt")
+	runGit(t, wt, "commit", "--amend", "--no-edit", "-q")
+	candidate.HeadSHA = runGit(t, wt, "rev-parse", "HEAD")
+	if detail, err := p.l.fenceViolationAt(ctx, candidate, fenceFile); err != nil || !strings.Contains(detail, "one.txt") {
+		t.Fatalf("tampered advanced replay pre-gate check = %q, %v; want one.txt", detail, err)
+	}
 }
 
 func TestRemoteSyncPreservesMechanicalNonConflictingChanges(t *testing.T) {

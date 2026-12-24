@@ -64,8 +64,8 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 		Source: checkresult.ResultWord,
 		Word:   verdict.Result,
 	}).Outcome == checkresult.Pass
-	if verdict.BaseSHA != st.BaseSHA || verdict.TreeSHA != tree || !verdictOK {
-		return refuse("remote-sync needs a passing gate verdict bound to the staged base and candidate tree")
+	if verdict.BaseSHA != c.BaseSHA || verdict.TreeSHA != tree || !verdictOK {
+		return refuse("remote-sync needs a passing gate verdict bound to the candidate base and tree")
 	}
 	trunkRef := l.trunkRef()
 	before, err := l.revParse(ctx, root, "refs/heads/"+trunkRef)
