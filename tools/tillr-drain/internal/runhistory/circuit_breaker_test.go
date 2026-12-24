@@ -155,6 +155,31 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 		t.Fatalf("item-acquitted = %+v, want 0 failed attempts and not tripped", got["item-acquitted"])
 	}
 
+	// A persisted explicit raise supersedes the default token ceiling.
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		id := "item-tokens"
+		_, err := tx.Append(event.Event{
+			Kind:       CircuitBreakerCeilingKind,
+			ObjectType: "item",
+			ObjectID:   &id,
+			Payload:    []byte(`{"item_id":"item-tokens","max_tokens":20000000}`),
+			At:         baseAt.Add(8 * time.Minute),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-tokens"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got["item-tokens"].Tripped || got["item-tokens"].MaxTokens != 20_000_000 {
+		t.Fatalf("raised item-tokens = %+v, want 20M ceiling and no trip", got["item-tokens"])
+	}
+
 	// Recording an explicit amendment on item-attempts resets its generation.
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 		id := "item-attempts"

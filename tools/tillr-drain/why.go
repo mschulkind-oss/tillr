@@ -44,6 +44,7 @@ func whyFace(args []string) int {
 	questionsIndex := fs.String("questions-index", "", "an index document `vantage-check index --format json` already produced, read instead of running the index command; `-` reads it from stdin (the observatory hands one cached walk to every planner it asks)")
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
 	asJSON := fs.Bool("json", false, "print rows and summary as JSON")
+	fix := fs.Bool("fix", false, "print the one exact runnable unblock command for the named item")
 	aboveCutoff := fs.Bool("above-cutoff", false, "show only items admitted by the active milestone cutoff")
 	charterFlag := fs.String("charter", "", "charter name or bundle directory/definition path (overrides .tillr.toml [charter])")
 	workflowsDirFlag := fs.String("workflows-dir", "", "directory containing workflow *.json files (overrides charter and default workflows)")
@@ -64,6 +65,9 @@ func whyFace(args []string) int {
 		itemID = fs.Arg(0)
 	} else if fs.NArg() != 0 {
 		return fail(drain.Usagef("why takes at most one item"))
+	}
+	if *fix && itemID == "" {
+		return fail(drain.Usagef("why --fix needs one item"))
 	}
 	if err := storepath.Require(fs); err != nil {
 		return fail(drain.Usagef("%v", err))
@@ -238,6 +242,13 @@ func whyFace(args []string) int {
 	if itemID != "" {
 		for _, row := range answer.Rows {
 			if row.ItemID == itemID {
+				if *fix {
+					if row.UnblockCommand == "" {
+						return fail(drain.Usagef("item %q has no exact CLI unblock for %q; mover: %s", itemID, row.Reason, row.Mover))
+					}
+					fmt.Println(row.UnblockCommand)
+					return record.ExitOK
+				}
 				var report any = row
 				if *asJSON {
 					report = struct {
@@ -254,6 +265,9 @@ func whyFace(args []string) int {
 					return fail(drain.Externalf("writing why: %v", err))
 				}
 				if !*asJSON {
+					if row.UnblockCommand != "" {
+						fmt.Printf("unblock: %s\n", row.UnblockCommand)
+					}
 					fmt.Println(formatWhyLanes(answer.Lanes, answer.LanesSource))
 					if line := formatWhyWorktrees(answer.Worktrees); line != "" {
 						fmt.Println(line)

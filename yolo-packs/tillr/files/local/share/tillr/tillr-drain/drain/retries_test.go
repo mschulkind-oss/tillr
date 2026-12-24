@@ -36,14 +36,25 @@ func TestAuthorizeRetryClosesBypassedConflictAndReRaisesOnRepeat(t *testing.T) {
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := AuthorizeRetry(ctx, tx, RetryRequest{
-			ItemID: id,
-			RunID:  run1,
-			By:     "operator",
-			Why:    "stay within R-OD1",
-			At:     l.cfg.Now(),
+			ItemID:            id,
+			RunID:             run1,
+			By:                "operator",
+			Why:               "stay within R-OD1",
+			At:                l.cfg.Now(),
+			ResetAttempts:     true,
+			RaiseTokenCeiling: 20_000_000,
 		})
 		return err
 	})
+
+	var raisedCeilings int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.retry-token-ceiling' AND object_id = ?
+			AND json_extract(payload, '$.max_tokens') = 20000000`, id).Scan(&raisedCeilings)
+	})
+	if raisedCeilings != 1 {
+		t.Fatalf("raised token-ceiling events = %d, want 1", raisedCeilings)
+	}
 
 	cClosed, ok := conflictOf(t, f, id)
 	if !ok {

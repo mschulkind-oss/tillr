@@ -195,7 +195,7 @@ func TestRetryHelpNamesTheDesignRunForm(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("retry --help exited %d: %s", code, out)
 	}
-	for _, want := range []string{"design run", "raises the item's conflict again", "names the exact command it would accept"} {
+	for _, want := range []string{"design run", "raises the item's conflict again", "--reset-attempts", "--raise-token-ceiling", "names the exact command it would accept"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("retry --help does not say %q:\n%s", want, out)
 		}

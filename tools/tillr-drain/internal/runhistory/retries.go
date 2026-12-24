@@ -84,6 +84,11 @@ type RetryRequest struct {
 	Why         string
 	At          time.Time
 	Acknowledge string
+	// ResetAttempts makes the generation reset explicit in the command. AuthorizeRetry
+	// has always started a new generation; the flag is an operator-facing spelling for it.
+	ResetAttempts bool
+	// RaiseTokenCeiling raises this item's cumulative-token ceiling from the default.
+	RaiseTokenCeiling int64
 	// HandAction is the operator hand-action kind (1 to 7) the command states; zero
 	// leaves the drain to infer it. It is recorded only when By is the operator.
 	HandAction int

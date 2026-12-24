@@ -22,13 +22,18 @@ const IdenticalRepeatPrefix = "Identical repeat:"
 
 const backendQuotaRefusedKind = "drain.backend-quota-refused"
 
+// CircuitBreakerCeilingKind records an explicit per-item token ceiling raise.
+const CircuitBreakerCeilingKind = "drain.retry-token-ceiling"
+
 // staleBaseRecordedKind is the drain.stale-base finding lanepool.StaleBaseKind records for
 // a run staged on a base that lacked the commit its item was ready on.
 const staleBaseRecordedKind = "drain.stale-base"
 
 func init() {
-	if err := event.Register(staleBaseRecordedKind, drainmodel.Utility); err != nil {
-		panic(err)
+	for _, kind := range []string{staleBaseRecordedKind, CircuitBreakerCeilingKind} {
+		if err := event.Register(kind, drainmodel.Utility); err != nil {
+			panic(err)
+		}
 	}
 }
 
@@ -534,6 +539,40 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		evRows.Close()
 	}
 
+	// A token-ceiling raise remains in force for later generations until another
+	// explicit raise supersedes it. Ordinary retries still reset the attempt count.
+	tokenCeilings := map[string]int64{}
+	if hasEvents {
+		ceilingRows, err := r.Query(
+			`SELECT object_id, payload FROM events
+			  WHERE kind = ? AND object_id IN (SELECT value FROM json_each(?))
+			  ORDER BY seq`,
+			CircuitBreakerCeilingKind, string(idsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for ceilingRows.Next() {
+			var itemID string
+			var raw []byte
+			if err := ceilingRows.Scan(&itemID, &raw); err != nil {
+				ceilingRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			var p struct {
+				MaxTokens int64 `json:"max_tokens"`
+			}
+			if json.Unmarshal(raw, &p) == nil && p.MaxTokens > 0 {
+				tokenCeilings[itemID] = p.MaxTokens
+			}
+		}
+		if err := ceilingRows.Err(); err != nil {
+			ceilingRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		ceilingRows.Close()
+	}
+
 	// 3. Read latest generation reset per item (explicit retries or amendments).
 	resets := map[string]CircuitBreakerReset{}
 	updateReset := func(itemID string, cand CircuitBreakerReset) {
@@ -899,7 +938,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		if len(byItem[id]) == 0 {
 			continue
 		}
-		out[id] = EvaluateCircuitBreaker(id, byItem[id], resets[id], DefaultCircuitBreakerMaxFailedAttempts, DefaultCircuitBreakerMaxTokens)
+		maxTokens := tokenCeilings[id]
+		if maxTokens <= 0 {
+			maxTokens = DefaultCircuitBreakerMaxTokens
+		}
+		out[id] = EvaluateCircuitBreaker(id, byItem[id], resets[id], DefaultCircuitBreakerMaxFailedAttempts, maxTokens)
 	}
 	return out, nil
 }

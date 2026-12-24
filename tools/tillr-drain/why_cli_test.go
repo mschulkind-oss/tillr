@@ -53,6 +53,14 @@ func TestWhyShowsSkippedRoadmapEntries(t *testing.T) {
 	}
 }
 
+func TestWhyFixNeedsOneItem(t *testing.T) {
+	path := fixture(t)
+	code, out := invoke(t, "why", "--store", path, "--fix")
+	if code != 2 || !strings.Contains(string(out), "why --fix needs one item") {
+		t.Fatalf("why --fix without item: %d %s", code, out)
+	}
+}
+
 func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
 	t.Parallel()
 	path := fixture(t)

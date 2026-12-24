@@ -55,13 +55,14 @@ type waitingRow struct {
 	LaneID           string                 `json:"lane_id,omitempty"`
 	Document         string                 `json:"document"`
 	// Observation identifies a repository condition, never an item or design document.
-	Observation string `json:"observation,omitempty"`
-	Class       string `json:"class"`
-	Position    string `json:"position,omitempty"`
-	Where       string `json:"where"`
-	Why         string `json:"why"`
-	HumanPhrase string `json:"human_phrase,omitempty"`
-	Mover       string `json:"mover"`
+	Observation    string `json:"observation,omitempty"`
+	Class          string `json:"class"`
+	Position       string `json:"position,omitempty"`
+	Where          string `json:"where"`
+	Why            string `json:"why"`
+	HumanPhrase    string `json:"human_phrase,omitempty"`
+	Mover          string `json:"mover"`
+	UnblockCommand string `json:"unblock_command,omitempty"`
 	// Cause is a post-run hold's cause statement (stage and normalized error); CauseNote
 	// says so when such a hold was recorded without one.
 	Cause       *waitingCause   `json:"cause,omitempty"`
@@ -1824,7 +1825,11 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if class == "moving" && row.Position == "running" {
 				class += " (running)"
 			}
-			cells := []string{place, identity, class, row.Where, why, row.Mover, row.Since}
+			mover := row.Mover
+			if row.UnblockCommand != "" {
+				mover += "; unblock: " + row.UnblockCommand
+			}
+			cells := []string{place, identity, class, row.Where, why, mover, row.Since}
 			for i, cell := range cells {
 				limit := maxTableCellRunes
 				if i == 5 {

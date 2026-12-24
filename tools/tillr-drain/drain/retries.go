@@ -127,6 +127,9 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	if req.At.IsZero() {
 		return Retry{}, Usagef("a retry authorization needs the injected clock: --now <RFC 3339>")
 	}
+	if req.RaiseTokenCeiling > 0 && req.RaiseTokenCeiling <= runhistory.DefaultCircuitBreakerMaxTokens {
+		return Retry{}, Usagef("--raise-token-ceiling must be greater than the default %d", runhistory.DefaultCircuitBreakerMaxTokens)
+	}
 	at := req.At.UTC()
 
 	var state string
@@ -460,6 +463,21 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 			retry.RequestedAt.UnixMilli(),
 		); err != nil {
 			return Retry{}, Internalf("recording the retry for %q: %v", req.ItemID, err)
+		}
+	}
+	if req.RaiseTokenCeiling > 0 {
+		body, err := json.Marshal(struct {
+			ItemID    string `json:"item_id"`
+			MaxTokens int64  `json:"max_tokens"`
+		}{req.ItemID, req.RaiseTokenCeiling})
+		if err != nil {
+			return Retry{}, Internalf("encoding the token ceiling raise for %q: %v", req.ItemID, err)
+		}
+		if _, err := tx.Append(event.Event{
+			Kind: runhistory.CircuitBreakerCeilingKind, ObjectType: "item", ObjectID: &req.ItemID,
+			Payload: body, At: at,
+		}); err != nil {
+			return Retry{}, Internalf("recording the token ceiling raise for %q: %v", req.ItemID, err)
 		}
 	}
 	ack := req.Acknowledge

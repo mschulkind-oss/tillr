@@ -641,7 +641,7 @@ func onceFace(args []string) int {
 // names an item and a run in a store that already exists, and creating one to hold a claim
 // about nothing is the shape this refusal removes.
 // retryHelp is the retry face's own help, ahead of its flags.
-const retryHelp = `Usage: tillr drain retry [--store <path>] --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged] [--re-gate] [--root <repository>] [--lane-root <path>]
+const retryHelp = `Usage: tillr drain retry [--store <path>] --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged] [--reset-attempts] [--raise-token-ceiling <tokens>] [--re-gate] [--root <repository>] [--lane-root <path>]
 
 Records one operator's authorization, with who asked and why. Three forms, chosen by the run or --re-gate:
 
@@ -659,6 +659,10 @@ Records one operator's authorization, with who asked and why. Three forms, chose
   worker run, keeping the earlier failing verdict and refusing when the lane no longer
   holds that head.
 
+An explicit retry always starts a fresh attempt generation. --reset-attempts states that
+intent in the command. --raise-token-ceiling persists a higher cumulative-token ceiling
+for this item instead of silently reusing the default 15M ceiling.
+
 Every refusal names the exact command it would accept, or says that none exists and who
 moves instead.
 
@@ -673,6 +677,8 @@ func retryFace(args []string) int {
 	why := fs.String("why", "", "why the retry is authorized")
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	acknowledge := fs.String("acknowledge", "", "the outcome the retry acknowledges: gate-failed or unjudged (default: neither)")
+	resetAttempts := fs.Bool("reset-attempts", false, "explicitly start a fresh retry-attempt generation (the default for every retry)")
+	raiseTokenCeiling := fs.Int64("raise-token-ceiling", 0, "persist a per-item cumulative-token ceiling greater than the default 15000000")
 	reGate := fs.Bool("re-gate", false, "gate the refused candidate's same head again without a worker run")
 	root := fs.String("root", ".", "the repository holding the store and lane")
 	laneRoot := fs.String("lane-root", "", "the lanes directory (used with --re-gate; default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
@@ -689,6 +695,12 @@ func retryFace(args []string) int {
 	}
 	if *path == "" || *itemID == "" || *runID == "" || *by == "" || *why == "" {
 		return fail(drain.Usagef("retry needs --store <path> (or --root <repository>), --item <id>, --run <id>, --by <who> and --why <reason>"))
+	}
+	if *raiseTokenCeiling < 0 {
+		return fail(drain.Usagef("--raise-token-ceiling must be greater than zero"))
+	}
+	if *reGate && (*resetAttempts || *raiseTokenCeiling > 0) {
+		return fail(drain.Usagef("--re-gate cannot be combined with --reset-attempts or --raise-token-ceiling"))
 	}
 	kind, err := handaction.Parse(*handAction)
 	if err != nil {
@@ -769,6 +781,7 @@ func retryFace(args []string) int {
 		retry, err = drain.AuthorizeRetry(ctx, tx, drain.RetryRequest{
 			StorePath: *path, ItemID: *itemID, RunID: *runID, By: *by, Why: *why, At: at.UTC(),
 			Acknowledge: *acknowledge, HandAction: int(kind),
+			ResetAttempts: *resetAttempts, RaiseTokenCeiling: *raiseTokenCeiling,
 		})
 		return err
 	}); err != nil {

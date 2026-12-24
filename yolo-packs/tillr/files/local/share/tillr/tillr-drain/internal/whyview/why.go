@@ -113,6 +113,7 @@ type WhyRow struct {
 	BehindCutoff    bool                     `json:"behind_cutoff,omitempty"`
 	Where           string                   `json:"where"`
 	Mover           string                   `json:"mover"`
+	UnblockCommand  string                   `json:"unblock_command,omitempty"`
 	Since           string                   `json:"since"`
 	ClassSource     string                   `json:"class_source"`
 	WaitingOn       []string                 `json:"waiting_on"`

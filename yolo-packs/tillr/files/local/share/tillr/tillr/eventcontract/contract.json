@@ -204,6 +204,7 @@
         "drain.restart-answer",
         "drain.restart-request",
         "drain.retirement",
+        "drain.retry-token-ceiling",
         "drain.retry.ack",
         "drain.retry.design",
         "drain.retry.stage",

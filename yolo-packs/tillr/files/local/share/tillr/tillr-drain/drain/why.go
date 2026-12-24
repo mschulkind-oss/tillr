@@ -111,6 +111,71 @@ func PopulateWhyDocPrereqs(root string, tick *Pass, in WhyDocPrereqInputs) error
 	return nil
 }
 
+// whyUnblockCommand reduces a hold to one copy-and-run command. It deliberately
+// covers only holds whose next write is mechanically knowable from the row; owner
+// decisions and external repairs remain named in Mover.
+func whyUnblockCommand(r *store.Reader, row WhyRow, storePath string, answeredObstacles int) string {
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	storeArg := ""
+	if storePath != "" {
+		storeArg = " --store " + q(storePath)
+	}
+
+	// Prefer an already sequence-bound fault command. Its fault event sequence is the
+	// important part; dropping the prose around it would lose no safety.
+	if start := strings.Index(row.Mover, "tillr drain "); start >= 0 {
+		cmd := strings.TrimSpace(row.Mover[start:])
+		if end := strings.IndexAny(cmd, ";\n"); end >= 0 {
+			cmd = strings.TrimSpace(cmd[:end])
+		}
+		if !strings.Contains(cmd, "<") && !strings.Contains(cmd, ">") {
+			return cmd
+		}
+	}
+
+	switch {
+	case strings.HasPrefix(row.Reason, ReasonRetryCircuitBreaker):
+		var runID string
+		if err := r.QueryRow(`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+			ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`, row.ItemID,
+			run.StateExited, run.StateFailedToStart, run.StateTimedOut).Scan(&runID); err != nil || runID == "" {
+			return ""
+		}
+		cmd, err := acceptedBuildRetryCommand(r, row.ItemID, runID)
+		if err != nil || cmd == "" {
+			return ""
+		}
+		cmd = strings.NewReplacer("--by <who>", "--by operator", "--why <reason>", "--why 'retry circuit breaker after review'").Replace(cmd)
+		if storeArg != "" && !strings.Contains(cmd, " --store ") {
+			cmd = strings.Replace(cmd, " --item ", storeArg+" --item ", 1)
+		}
+		cmd += " --reset-attempts"
+		if strings.Contains(row.Why, "tokens in generation") {
+			cmd += fmt.Sprintf(" --raise-token-ceiling %d", runhistory.DefaultCircuitBreakerMaxTokens*2)
+		}
+		return cmd
+	case row.Reason == ReasonConflictWhale || row.Reason == ReasonConflictOwner:
+		conflicts, err := item.ReadConflictsForItems(r, []string{row.ItemID})
+		if err != nil {
+			return ""
+		}
+		cmd, err := acceptedConflictRetryCommand(r, row.ItemID, conflicts[row.ItemID])
+		if err != nil || cmd == "" {
+			return ""
+		}
+		cmd = strings.NewReplacer("--by <who>", "--by operator", "--why <reason>", "--why 'resolve reviewed conflict hold'").Replace(cmd)
+		if storeArg != "" && !strings.Contains(cmd, " --store ") {
+			cmd = strings.Replace(cmd, " --item ", storeArg+" --item ", 1)
+		}
+		return cmd
+	case row.Reason == "lane-holds-unlanded-change":
+		return fmt.Sprintf("tillr drain set-aside%s --item %s --why 'preserve unlanded candidate and reset lane'", storeArg, q(row.ItemID))
+	case answeredObstacles > 0 && row.State == StateBlocked:
+		return fmt.Sprintf("tillr item state%s --item %s --state in-queue --reason 'answered obstacles reviewed' --by operator", storeArg, q(row.ItemID))
+	}
+	return ""
+}
+
 // WhyForItem includes a named landed item without adding landed history to the
 // queue-wide report. When itemID is non-empty, it scopes event reads to the
 // named item, its dependencies/split family, and active lanes, falling back to
@@ -2065,6 +2130,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				}
 			}
 		}
+		row.UnblockCommand = whyUnblockCommand(r, row, tick.StorePath, answerCounts[it.ItemID])
 		if belowCutoff[it.ItemID] {
 			markWhyRowBehindCutoff(&row)
 		}
