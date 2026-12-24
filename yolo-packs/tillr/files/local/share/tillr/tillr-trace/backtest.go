@@ -665,7 +665,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
 	}
-	cmd.Env = piRunnerEnv(baseEnv)
+	cmd.Env = append(piRunnerEnv(baseEnv), "YOLO_NO_LAUNCH_FLAGS=1")
 	cmd.Stdin = prompt
 	cmd.Stdout = artifact
 	start := time.Now()

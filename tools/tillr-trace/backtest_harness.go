@@ -26,6 +26,12 @@ func (r MultiHarnessRunner) binFor(harness string) string {
 	if b := strings.TrimSpace(r.Bins[h]); b != "" {
 		return b
 	}
+	if h == "pi" {
+		if found, err := exec.LookPath("pi"); err == nil {
+			return found
+		}
+		return "pi"
+	}
 	return resolveHarnessBinary(h)
 }
 
