@@ -225,7 +225,7 @@ The guardrail is active whenever `TILLR_RUN_ID` is set (every worker, verify, an
 | `go test` with a `...` wildcard and no narrowing `-run` | Refused, exit `1` | Unpooled whole-module run |
 | `go test` with no narrowing `-run` on one package of more than 25 top-level tests | Refused, exit `1` | Unpooled whole-suite run |
 
-The 25-test ceiling and a module exemption are repository settings in [`.tillr.toml`](../../.tillr.toml) `[lanes]`: `whole_suite_test_ceiling` (positive integer, default `25`) and `whole_suite_modules` (repository-relative module directories, exempt by exact path from both refusals above). `tillr-run` pins both into the lane's `config.env` on every run, so a worker's environment cannot widen them. The `-run` narrowing and the grant rules in [Section 6.3](#63-single-use-grants-oq-er2) apply to every other module unchanged.
+The 25-test ceiling and a module exemption are repository settings in [`.tillr.toml`](../../.tillr.toml) `[lanes]`: `whole_suite_test_ceiling` (positive integer, default `25`) and `whole_suite_modules` (repository-relative module directories, `.` for a module at the repository root, exempt by exact path from both refusals above). `tillr-run` pins both into the lane's `config.env` on every run, so a worker's environment cannot widen them. The `-run` narrowing and the grant rules in [Section 6.3](#63-single-use-grants-oq-er2) apply to every other module unchanged.
 
 ### 6.2 Diff-derived remedies and verification-line rewriting
 

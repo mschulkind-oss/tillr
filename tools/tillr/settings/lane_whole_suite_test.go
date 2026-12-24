@@ -39,12 +39,26 @@ func TestLaneWholeSuiteSettings(t *testing.T) {
 		}
 	})
 
+	t.Run("module at the repository root is accepted", func(t *testing.T) {
+		dir := root(t)
+		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte("[lanes]\nwhole_suite_modules = [\".\"]\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := settings.ReadLaneWholeSuite(dir)
+		if err != nil || !reflect.DeepEqual(got.Modules, []string{"."}) {
+			t.Fatalf("ReadLaneWholeSuite = %+v, %v; want modules [.]", got, err)
+		}
+		s, err := settings.Read(dir)
+		if err != nil || !reflect.DeepEqual(s.Lanes.WholeSuiteModules, []string{"."}) {
+			t.Fatalf("Settings.Lanes = %+v, %v; want modules [.]", s.Lanes, err)
+		}
+	})
+
 	for _, tc := range []struct{ name, body, want string }{
 		{"zero ceiling", "whole_suite_test_ceiling = 0", "lanes.whole_suite_test_ceiling: expected a positive integer"},
 		{"string ceiling", "whole_suite_test_ceiling = \"25\"", "lanes.whole_suite_test_ceiling: expected a positive integer"},
 		{"module wildcard", "whole_suite_modules = [\"tools/*\"]", "lanes.whole_suite_modules: expected"},
 		{"module escapes repo", "whole_suite_modules = [\"../outside\"]", "lanes.whole_suite_modules: expected"},
-		{"module is repo root", "whole_suite_modules = [\".\"]", "lanes.whole_suite_modules: expected"},
 		{"module with space", "whole_suite_modules = [\"tools/a b\"]", "lanes.whole_suite_modules: expected"},
 		{"modules not array", "whole_suite_modules = \"tools/mod\"", "lanes.whole_suite_modules: expected"},
 	} {

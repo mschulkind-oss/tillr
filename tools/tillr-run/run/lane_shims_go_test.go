@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 func writeTests(t *testing.T, dir string, n int) {
@@ -406,6 +409,69 @@ func TestGoShimWholeSuiteConfigured(t *testing.T) {
 		}
 		if !refused(t, []string{"TILLR_GO_WHOLE_SUITE_MODULES=tools/other"}, "cd tools/other && go test ./...") {
 			t.Fatal("worker-set module list bypassed the guard")
+		}
+	})
+}
+
+// TestGoShimConsumerRemedyUnblocksWholeSuite follows the refusal's own remedy (TILLR-319): in a
+// repository without tools/tillr-gate, writing the printed [lanes] whole_suite_modules line to
+// .tillr.toml admits the refused `go test ./...`, for a standalone tool module and for a module at
+// the repository root. A repository with tools/tillr-gate keeps the grant remedy instead.
+func TestGoShimConsumerRemedyUnblocksWholeSuite(t *testing.T) {
+	remedy := regexp.MustCompile("`\\[lanes\\] (whole_suite_modules = \\[\"[^\"]*\"\\])`")
+	setup := func(t *testing.T, module string) (*laneRig, string) {
+		t.Helper()
+		r := newLaneRig(t)
+		mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+		mod := filepath.Join(r.lane1, module)
+		mustWrite(t, filepath.Join(mod, "go.mod"), "module consumer\n\ngo 1.21\n", 0o644)
+		writeTests(t, filepath.Join(mod, "big"), 26)
+		return r, "cd " + mod + " && go test ./..."
+	}
+
+	for _, module := range []string{"fathom", "."} {
+		t.Run("no gate, module "+module, func(t *testing.T) {
+			r, cmd := setup(t, module)
+			nested := filepath.Join(r.lane1, "nested")
+			mustWrite(t, filepath.Join(nested, "go.mod"), "module nested\n\ngo 1.21\n", 0o644)
+			_, errOut, code := r.sh(t, cmd)
+			match := remedy.FindStringSubmatch(errOut)
+			if code != 1 || match == nil {
+				t.Fatalf("refusal names no whole_suite_modules remedy: exit %d err %q", code, errOut)
+			}
+			mustWrite(t, filepath.Join(r.root, ".tillr.toml"), "[lanes]\n"+match[1]+"\n", 0o644)
+			cfg, err := settings.ReadLaneWholeSuite(r.root)
+			if err != nil {
+				t.Fatalf("the printed remedy is not a valid setting: %v", err)
+			}
+			r.env, err = InstallLaneShims(LaneShimSpec{
+				DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+				OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-lane-01",
+				WorkDir: r.lane1, LogDir: filepath.Dir(r.log), GitLanding: true,
+				WholeSuiteTestCeiling: cfg.TestCeiling, WholeSuiteModules: cfg.Modules,
+			}, r.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out, errOut, code := r.sh(t, cmd); code != 0 || !strings.Contains(out, "real-go test ./...") {
+				t.Errorf("still refused after following the remedy: exit %d out %q err %q", code, out, errOut)
+			}
+			// The exemption is by exact path, so it never spreads to another module, even from the root.
+			if _, errOut, code := r.sh(t, "cd "+nested+" && go test ./..."); code != 1 || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") {
+				t.Errorf("exempting %q admitted module nested: exit %d err %q", module, code, errOut)
+			}
+		})
+	}
+
+	t.Run("gate present", func(t *testing.T) {
+		r, cmd := setup(t, "fathom")
+		mustWrite(t, filepath.Join(r.lane1, "tools", "tillr-gate", "go.mod"), "module github.com/mschulkind-oss/tillr-gate\n\ngo 1.21\n", 0o644)
+		_, errOut, code := r.sh(t, cmd)
+		if code != 1 || !strings.Contains(errOut, "the loop stages the grant") || !strings.Contains(errOut, "shards fathom -k 6") {
+			t.Errorf("gated refusal lacks the grant remedy: exit %d err %q", code, errOut)
+		}
+		if strings.Contains(errOut, "whole_suite_modules") {
+			t.Errorf("gated refusal names the consumer opt-in: %q", errOut)
 		}
 	})
 }

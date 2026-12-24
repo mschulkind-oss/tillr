@@ -1809,6 +1809,8 @@ func ParseLaneWholeSuite(path string, raw []byte) (LaneWholeSuite, error) {
 	return cfg, nil
 }
 
+// parseWholeSuiteModules accepts "." for a module at the repository root: the go shim names that
+// module "." and matches entries by exact path, so "." exempts no nested module.
 func parseWholeSuiteModules(path string, value any) ([]string, error) {
 	const expected = "an array of repository-relative module directories without whitespace, wildcards or .."
 	items, ok := value.([]any)
@@ -1818,7 +1820,7 @@ func parseWholeSuiteModules(path string, value any) ([]string, error) {
 	mods := make([]string, 0, len(items))
 	for _, item := range items {
 		str, ok := item.(string)
-		if !ok || str == "" || strings.ContainsAny(str, " \t\r\n\x00*?[") || !filepath.IsLocal(str) || filepath.Clean(str) != str || str == "." {
+		if !ok || str == "" || strings.ContainsAny(str, " \t\r\n\x00*?[") || !filepath.IsLocal(str) || filepath.Clean(str) != str {
 			return nil, fmt.Errorf("%s: lanes.whole_suite_modules: expected %s", path, expected)
 		}
 		mods = append(mods, str)
