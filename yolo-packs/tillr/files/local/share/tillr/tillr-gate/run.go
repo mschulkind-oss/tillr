@@ -784,6 +784,7 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		ProcessError:  processErr,
 		SilentSamples: state.SilentSamples,
 	}
+	noSpaceOutput.Flush()
 	if noSpaceOutput.Found() {
 		obs.ExitCode = nil
 		obs.ProcessError = true

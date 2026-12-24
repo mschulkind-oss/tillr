@@ -95,7 +95,7 @@ func TestOfferCheckRefusesInfraWhenNoTmpRoom(t *testing.T) {
 	}
 }
 
-func TestOfferCheckGateENOSPCWithConfigEditIsInfraNotCached(t *testing.T) {
+func TestOfferCheckGateDiskFullWithConfigEditIsInfraNotCached(t *testing.T) {
 	prevFree := tmpspill.FreeSpaceFn
 	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return tmpspill.MinFreeBytes(), nil }
 	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
