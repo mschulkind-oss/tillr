@@ -319,3 +319,53 @@ func TestLandingOfferSurvivesALandedSiblingReplay(t *testing.T) {
 		t.Fatalf("commits over the item base = %q, want only the work", got)
 	}
 }
+
+// A parked obstacle whose call ID another run already recorded is held once, and the hold
+// names both the recording run and the parked candidate. The existing record is not rewritten,
+// and repeated or restarted passes append nothing.
+func TestParkedObstacleHoldsADuplicateCallIDNamingBothCandidates(t *testing.T) {
+	f, l, work, path := parkedRun(t, definitionOffer(""))
+	runID := work.Decision.RunRequest.RunID
+	offer := definitionOffer(work.BaseSHA)
+	if err := writeLandingArtifact(filepath.Dir(path), landingOfferFile, *offer); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callOffered, offer.CallID, landingCall{landingOffer: *offer, ItemID: "item-b", RunID: "other-run", Tool: "obstacle"}, l.cfg.Now().UTC())
+	})
+	before := parkedEventCount(t, f)
+	reconcileParked(t, l)
+	fault, held := ItemFault{}, false
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held = readFaultsForTest(t, r)["item-a"]
+		return nil
+	})
+	for _, want := range []string{"parked-obstacle-offer-invalid (duplicate-call-id):", "other-run", "item-b", runID, offer.CallID} {
+		if !held || fault.Reason != ReasonCandidateMismatch || !strings.Contains(fault.Detail, want) {
+			t.Fatalf("fault = %+v (held=%v), want detail naming %q", fault, held, want)
+		}
+	}
+	if got := nodeOutcomeOf(t, f, runID); got != "fault" {
+		t.Fatalf("node outcome = %q, want fault", got)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		var owner string
+		if err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(json_extract(payload,'$.run_id')),'') FROM events WHERE kind=? AND object_type='call' AND object_id=?`, callOffered, offer.CallID).Scan(&count, &owner); err != nil {
+			return err
+		}
+		if count != 1 || owner != "other-run" {
+			t.Fatalf("call records = %d owned by %q, want the one record of other-run", count, owner)
+		}
+		return nil
+	})
+	if raw, err := os.ReadFile(path); err != nil || len(raw) == 0 {
+		t.Fatalf("offer file removed: %v", err)
+	}
+	reconcileParked(t, l)
+	restarted := f.loop(t, &obstacleSteps{recordingSteps: &recordingSteps{}}, &itemContentStager{})
+	reconcileParked(t, restarted)
+	if after := parkedEventCount(t, f); after != before+1 {
+		t.Fatalf("repeated passes appended %d events, want only the one hold", after-before)
+	}
+}

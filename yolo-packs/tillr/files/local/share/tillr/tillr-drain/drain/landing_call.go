@@ -2543,3 +2543,21 @@ func (l *Loop) releaseCallAlreadyAnsweredSettleFaults(ctx context.Context) error
 	}
 	return err
 }
+
+// recordedCallOwner describes the run and item that already recorded a call ID as offered,
+// for a duplicate-call-id hold.
+func recordedCallOwner(r *store.Reader, callID string) (string, error) {
+	var raw []byte
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'call' AND object_id = ? ORDER BY seq LIMIT 1`, callOffered, callID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "an earlier record", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var existing landingCall
+	if err := json.Unmarshal(raw, &existing); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("run %s (item %s)", existing.RunID, existing.ItemID), nil
+}

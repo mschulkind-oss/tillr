@@ -2567,21 +2567,23 @@ func (l *Loop) reconcileParkedObstacle(ctx context.Context, o parkedObstacle, at
 		return err
 	}
 	if !o.settled && o.call == nil {
-		duplicate := false
+		duplicate := ""
 		if err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
 			seen, err := judgmentSeen(tx, callOffered, "call", call.CallID)
 			if err != nil {
 				return err
 			}
-			if duplicate = seen != 0; duplicate {
-				return nil
+			if seen != 0 {
+				// Read the record that already claims the call ID, so the hold names both candidates.
+				duplicate, err = recordedCallOwner(tx.Reader(), call.CallID)
+				return err
 			}
 			return appendLandingCallEvent(tx, callOffered, call.CallID, call, at)
 		}); err != nil {
 			return err
 		}
-		if duplicate {
-			return l.holdParkedOffer(ctx, o, fmt.Sprintf("(duplicate-call-id): %s names call %s, which another run already recorded", path, call.CallID), at)
+		if duplicate != "" {
+			return l.holdParkedOffer(ctx, o, fmt.Sprintf("(duplicate-call-id): %s names call %s, which %s already recorded; parked run %s on item %s conflicts with that candidate and is held", path, call.CallID, duplicate, runID, itemID), at)
 		}
 	}
 	if !o.settled && o.release == "" {
