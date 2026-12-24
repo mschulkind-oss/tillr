@@ -77,15 +77,20 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, payload string
-		want          int
+		name, payload    string
+		priorStop        string
+		consumeWithStart bool
+		want             int
 	}{
-		{"no request", `{"role":"drain"}`, 1},
-		{"requested", `{"role":"drain","restart_request":"restart-drain-1"}`, 0},
-		{"stopped", `{"role":"drain","stop_request":"stop-drain-1"}`, 0},
-		{"initial", `{"role":"drain","initial":true}`, 0},
-		{"session relaunch", `{"role":"drain","session_relaunch":true,"prior_domain":"prev-boot:pid:[1]"}`, 0},
-		{"view start", `{"role":"view"}`, 0},
+		{"no request", `{"role":"drain"}`, "", false, 1},
+		{"requested", `{"role":"drain","restart_request":"restart-drain-1"}`, "", false, 0},
+		{"stopped", `{"role":"drain","stop_request":"stop-drain-1"}`, "", false, 0},
+		{"initial", `{"role":"drain","initial":true}`, "", false, 0},
+		{"session relaunch", `{"role":"drain","session_relaunch":true,"prior_domain":"prev-boot:pid:[1]"}`, "", false, 0},
+		{"prior operator stop", `{"role":"drain"}`, wire.StopOperatorStop, false, 0},
+		{"operator stop already consumed", `{"role":"drain"}`, wire.StopOperatorStop, true, 1},
+		{"prior fault stop", `{"role":"drain"}`, wire.StopFault, false, 1},
+		{"view start", `{"role":"view"}`, "", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -98,6 +103,23 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 			e := watch.Evaluator{Store: s, Rules: rules[i : i+1], Clock: func() time.Time { return now }}
 			if _, err := e.Evaluate(ctx); err != nil {
 				t.Fatal(err)
+			}
+			if tc.priorStop != "" {
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					body := []byte(`{"stop":"` + tc.priorStop + `"}`)
+					_, err := tx.Append(event.Event{Kind: "drain.loop-ended", ObjectType: "session", At: now.Add(-time.Second), Payload: body})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.consumeWithStart {
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					_, err := tx.Append(event.Event{Kind: wire.BuildStartedKind, ObjectType: "build", At: now, Payload: []byte(`{"role":"drain","initial":true}`)})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{Kind: wire.BuildStartedKind, ObjectType: "build", At: now, Payload: []byte(tc.payload)})

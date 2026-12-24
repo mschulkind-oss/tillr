@@ -506,6 +506,10 @@ func addGuidanceEventTopKeys(text string, out map[string]struct{}) {
 	}
 }
 
+func ruleCorrelatesDrainStarts(r Rule) bool {
+	return slices.Contains(r.Reads.Events, "drain.build-started") && slices.Contains(r.Reads.Events, "drain.loop-ended")
+}
+
 func addRuleEventTopKeys(r Rule, out map[string]struct{}) {
 	add := func(path string) {
 		if key := topLevelEventKey(path); key != "" {
@@ -514,6 +518,9 @@ func addRuleEventTopKeys(r Rule, out map[string]struct{}) {
 	}
 	for _, k := range []string{"item_id", "seat", "object_type", "object_id", "revision"} {
 		out[k] = struct{}{}
+	}
+	if ruleCorrelatesDrainStarts(r) {
+		out["stop"] = struct{}{}
 	}
 	if r.When.GroupBy != "" && r.When.GroupBy != "global" {
 		add(r.When.GroupBy)
@@ -647,6 +654,40 @@ func (c *evalCache) gensMatch(want []uint64, kinds []string) bool {
 		}
 	}
 	return true
+}
+
+type drainStartCorrelation struct {
+	priorLoopStop string
+}
+
+// correlateDrainStart attaches the one loop result that the next drain build
+// can consume. It is derived only for rules that read both event kinds; the
+// marker is consumed by that build so an old clean stop cannot quiet a later
+// unrelated restart.
+func (c *drainStartCorrelation) correlate(r Rule, rec Observation) Observation {
+	if !ruleCorrelatesDrainStarts(r) {
+		return rec
+	}
+	switch rec.Kind {
+	case "drain.loop-ended":
+		stop, _ := rec.Lookup("stop").(string)
+		if stop != "" {
+			c.priorLoopStop = stop
+		}
+	case "drain.build-started":
+		if role, _ := rec.Lookup("role").(string); role == "drain" {
+			if c.priorLoopStop != "" {
+				fields := maps.Clone(rec.Fields)
+				if fields == nil {
+					fields = make(map[string]any, 1)
+				}
+				fields["prior_drain_loop_stop"] = c.priorLoopStop
+				rec.Fields = fields
+			}
+			c.priorLoopStop = ""
+		}
+	}
+	return rec
 }
 
 func (c *evalCache) forEachEvent(kinds []string, visit func(Observation) error) error {
@@ -1097,7 +1138,9 @@ func deriveCached(r Rule, now time.Time, facts subjectFacts, cache *evalCache, f
 		maxExcludedOldTS int64 = math.MinInt64
 		minFutureTS      int64 = math.MaxInt64
 	)
+	correlation := drainStartCorrelation{}
 	err := cache.forEachEvent(kinds, func(rec Observation) error {
+		rec = correlation.correlate(r, rec)
 		if rec.Seq <= firstLoadedSeq {
 			return nil
 		}
@@ -1181,7 +1224,9 @@ func deriveFromSource(
 		firstLoadedSeq = resolveBaseline(r.ID, cursor)
 	}
 	skipped := skippedLines
+	correlation := drainStartCorrelation{}
 	for _, rec := range records {
+		rec = correlation.correlate(r, rec)
 		if rec.Seq <= firstLoadedSeq {
 			continue
 		}
