@@ -267,6 +267,31 @@ func TestProfileHoldExplainsClosureAndInfraBlockedFallback(t *testing.T) {
 	}
 }
 
+// A reading whose reset timestamp has just passed is stale until it is
+// re-probed. It must not make a quota-closed preferred profile sound open.
+func TestProfileHoldDoesNotCallAnExpiredReadingOpen(t *testing.T) {
+	t.Parallel()
+	statuses := poolStatuses(0.9)
+	reset := selAt
+	statuses[0].Windows[0].ResetAt = &reset
+	statuses[1].Windows[0].ResetAt = &reset
+	in := selInputs(0, nil, statuses...)
+	in.Closed = map[string]bool{"b1": true}
+	sel := SelectProfile(in)
+	why := ProfileHoldWhy(in, sel)
+	if sel.Changed || sel.Index != 0 {
+		t.Fatalf("selection = %+v, want index 0 held before a fresh reset probe", sel)
+	}
+	for _, want := range []string{"preferred profile (1/2) stays in force", "no fresh quota reading", "fallback (2/2) infrastructure closure on b1"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("hold why %q lacks %q", why, want)
+		}
+	}
+	if strings.Contains(why, "all quota windows open") {
+		t.Fatalf("expired quota reading still explained as open: %q", why)
+	}
+}
+
 // Recovery: once the closure clears, the explanation returns to the open text,
 // and a reopened fallback is still explained as an actual switch.
 func TestProfileHoldRecoversWhenClosuresClear(t *testing.T) {

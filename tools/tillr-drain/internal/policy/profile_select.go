@@ -352,10 +352,9 @@ func (in ProfileInputs) infraClosedBackends(p *Policy) []string {
 	return out
 }
 
-// blockerText says why the profile at index i cannot be taken over: its quota
-// closure, its infrastructure-closed backends, or its missing fresh reading.
-func (in ProfileInputs) blockerText(i int, p *Policy, closure *ProfileClosure) string {
-	label := fmt.Sprintf("%s (%d/%d)", profileName(in.Names, i), i+1, len(in.Policies))
+// blockerReason says why a profile cannot be taken over: its quota closure,
+// its infrastructure-closed backends, or its missing fresh reading.
+func (in ProfileInputs) blockerReason(p *Policy, closure *ProfileClosure) string {
 	var parts []string
 	if closure != nil {
 		parts = append(parts, "quota-closed: "+closureDetail(closure))
@@ -366,19 +365,25 @@ func (in ProfileInputs) blockerText(i int, p *Policy, closure *ProfileClosure) s
 	if len(parts) == 0 {
 		parts = append(parts, "no fresh quota reading")
 	}
-	return label + " " + strings.Join(parts, "; ")
+	return strings.Join(parts, "; ")
+}
+
+func (in ProfileInputs) blockerText(i int, p *Policy, closure *ProfileClosure) string {
+	label := fmt.Sprintf("%s (%d/%d)", profileName(in.Names, i), i+1, len(in.Policies))
+	return label + " " + in.blockerReason(p, closure)
 }
 
 // ProfileHoldWhy explains the profile in force when no switch happened. A
-// preferred profile with a quota closure says so and names every fallback
-// that stays blocked; a fallback in force names the higher-ranked profiles
-// still closed. Only a preferred profile with no closure reads "all quota
-// windows open".
+// preferred profile with a quota closure or another non-open state says so and
+// names every fallback that stays blocked; a fallback in force names the
+// higher-ranked profiles still closed. Only a strictly open preferred profile
+// reads "all quota windows open".
 func ProfileHoldWhy(in ProfileInputs, sel ProfileSelection) string {
 	n := len(in.Policies)
 	closures := make([]*ProfileClosure, n)
+	open := make([]bool, n)
 	for i, p := range in.Policies {
-		closures[i], _ = in.profileState(p)
+		closures[i], open[i] = in.profileState(p)
 	}
 	var head string
 	var from, to int
@@ -389,10 +394,17 @@ func ProfileHoldWhy(in ProfileInputs, sel ProfileSelection) string {
 		from, to = 1, n
 		lead = "; no fallback is open: "
 	case sel.Index == 0:
-		if closures[0] == nil {
+		if closures[0] == nil && open[0] {
 			return fmt.Sprintf("preferred profile (1/%d); all quota windows open", n)
 		}
-		head = fmt.Sprintf("preferred profile (1/%d) stays in force: %s", n, closureDetail(closures[0]))
+		reason := in.blockerReason(in.Policies[0], closures[0])
+		if closures[0] != nil {
+			reason = closureDetail(closures[0])
+			if infra := in.infraClosedBackends(in.Policies[0]); len(infra) > 0 {
+				reason += "; infrastructure closure on " + strings.Join(infra, ", ")
+			}
+		}
+		head = fmt.Sprintf("preferred profile (1/%d) stays in force: %s", n, reason)
 		from, to = 1, n
 		lead = "; no fallback is open: "
 	default:

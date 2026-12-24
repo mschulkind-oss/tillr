@@ -229,4 +229,28 @@ func TestRefreshQuotasSharedPoolProbesOnceAndRetainsInactiveProfiles(t *testing.
 			t.Fatalf("inactive profile backend %s after re-probe = %+v, want fraction 0.25", name, q)
 		}
 	}
+
+	// The reset boundary invalidates the young reading immediately. Probe the
+	// inactive preferred pool before the ordinary probe interval and retake it
+	// when the fresh post-reset reading is below reserve.
+	at = time.Date(2026, 11, 28, 14, 0, 0, 0, time.UTC)
+	nextReset := at.Add(2 * time.Hour).Format(time.RFC3339)
+	updatedBody = fmt.Sprintf(`{"windows":[{"kind":"five_hour","fraction":0.15,"reset_at":%q}]}`, nextReset)
+	if err := os.WriteFile(p0Payload, []byte(updatedBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshQuotas(ctx, dir, storePath, &mu, []*Policy{p0, p1}, 1, now, func(string, ...any) {}); err != nil {
+		t.Fatalf("RefreshQuotas at reset: %v", err)
+	}
+	if b, _ := os.ReadFile(p0Calls); string(b) != "xxx" {
+		t.Fatalf("preferred profile probe count at reset = %d (%q), want 3", len(b), string(b))
+	}
+	got = readMap()
+	sel := SelectProfile(ProfileInputs{
+		Policies: []*Policy{p0, p1}, Names: []string{"preferred", "fallback"}, Active: 1,
+		Statuses: []QuotaStatus{got["sub-a"], got["other-sub"]}, At: at,
+	})
+	if !sel.Changed || sel.Index != 0 || sel.Cause != CauseQuotaReopened {
+		t.Fatalf("selection at reset = %+v, want prompt switch back", sel)
+	}
 }
