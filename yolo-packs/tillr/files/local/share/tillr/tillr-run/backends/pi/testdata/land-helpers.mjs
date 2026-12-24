@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,7 +36,11 @@ export function tillrRunBin() {
     }
     const scratchBase = process.env.YOLO_DURABLE_DIR || tmpdir();
     mkdirSync(scratchBase, { recursive: true });
-    builtRunDir = mkdtempSync(join(scratchBase, 'tillr-run-bin-'));
+    // One directory per tillr-run source tree, reused by every invocation under this temp root:
+    // repeated, cancelled or killed runs rebuild into it instead of leaving a new directory each time.
+    const key = createHash('sha256').update(tillrRunDir).digest('hex').slice(0, 16);
+    builtRunDir = join(scratchBase, `tillr-run-bin-${key}`);
+    mkdirSync(builtRunDir, { recursive: true });
     builtRunBin = join(builtRunDir, 'tillr-run');
     execFileSync('go', ['build', '-o', builtRunBin, '.'], { cwd: tillrRunDir, stdio: 'inherit' });
     process.env.TILLR_RUN_BIN = builtRunBin;
@@ -44,9 +49,6 @@ export function tillrRunBin() {
 }
 
 export function cleanupTillrRunBin() {
-  if (builtRunDir) {
-    rmSync(builtRunDir, { recursive: true, force: true });
-  }
   if (templateRepoDir) {
     rmSync(templateRepoDir, { recursive: true, force: true });
     templateRepoDir = undefined;

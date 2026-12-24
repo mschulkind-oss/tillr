@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import landTool, { executeLand } from '../land.ts';
 import noChangeTool, { executeNoChange } from '../no_change.ts';
@@ -338,4 +339,31 @@ test('run-pi call-blocks with a pre-existing landing answer does not enter promp
   assert.equal(r.status, 0, r.stderr);
   assert.equal(existsSync(join(dir, 'landing-delivery')), false);
   assert.match(readFileSync(join(dir, 'stdin'), 'utf8'), /## Task/);
+});
+
+test('repeated and killed tillr-run builds under one temp root reuse one tillr-run-bin dir', async (t) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'tr-bin-reuse-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const env = { ...process.env, YOLO_DURABLE_DIR: scratch };
+  delete env.TILLR_RUN_BIN;
+  const helpers = fileURLToPath(new URL('./land-helpers.mjs', import.meta.url));
+  const script = `import { tillrRunBin } from ${JSON.stringify(helpers)}; console.log(tillrRunBin());`;
+  const bins = () => readdirSync(scratch).filter((name) => name.startsWith('tillr-run-bin-'));
+  for (let i = 0; i < 3; i++) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env, encoding: 'utf8', timeout: 120000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /tillr-run-bin-[^/]+\/tillr-run\n$/);
+  }
+  // The child builds (or reuses) the stable directory, then reports ready and waits. Only once it
+  // is ready is it signalled; its exit listener is attached before the signal, and the exit must
+  // be caused by that SIGTERM.
+  const child = `import { tillrRunBin } from ${JSON.stringify(helpers)}; tillrRunBin(); console.log('ready'); setInterval(() => {}, 1000);`;
+  const killed = spawn(process.execPath, ['--input-type=module', '-e', child], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = new Promise((resolve) => killed.once('exit', (code, signal) => resolve({ code, signal })));
+  const ready = new Promise((resolve) => killed.stdout.on('data', (d) => { if (String(d).includes('ready')) resolve(); }));
+  await Promise.race([ready, exited.then((r) => { throw new Error(`child exited before ready: ${JSON.stringify(r)}`); })]);
+  killed.kill('SIGTERM');
+  const result = await exited;
+  assert.equal(result.signal, 'SIGTERM', `child was not killed by SIGTERM: ${JSON.stringify(result)}`);
+  assert.equal(bins().length, 1, `expected one reused dir, got ${bins().join(', ')}`);
 });

@@ -1,6 +1,8 @@
 package drain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
@@ -99,11 +101,10 @@ func TestMain(m *testing.M) {
 			if os.Getenv("TILLR_RUN_BIN") == "" {
 				if tillrRunDir, err := filepath.Abs(filepath.Join("..", "..", "tillr-run")); err == nil {
 					if _, err := os.Stat(filepath.Join(tillrRunDir, "go.mod")); err == nil {
-						dir, err := os.MkdirTemp("", "tillr-run-bin-")
+						dir, err := tillrRunBinDir(tillrRunDir)
 						if err != nil {
 							return 1
 						}
-						defer os.RemoveAll(dir)
 						bin := filepath.Join(dir, "tillr-run")
 						build := exec.Command("go", "-C", tillrRunDir, "build", "-buildvcs=false", "-ldflags=-s -w", "-o", bin, ".")
 						if out, err := build.CombinedOutput(); err != nil {
@@ -164,4 +165,41 @@ func TestTestMainStripsInheritedLauncher(t *testing.T) {
 // under test reads instead of setting them on the process.
 func mapEnv(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
+}
+
+// tillrRunBinDir returns the directory the eager tillr-run test binary is built into. It is one
+// stable directory per tillr-run source tree under the temp root, so repeated, cancelled or killed
+// test processes reuse it rather than each leaving a new tillr-run-bin-* directory behind.
+func tillrRunBinDir(tillrRunDir string) (string, error) {
+	sum := sha256.Sum256([]byte(tillrRunDir))
+	dir := filepath.Join(os.TempDir(), "tillr-run-bin-"+hex.EncodeToString(sum[:8]))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func TestTillrRunBinDirIsReused(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
+	first, err := tillrRunBinDir("/src/tillr-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		again, err := tillrRunBinDir("/src/tillr-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again != first {
+			t.Fatalf("binary dir changed across invocations: %s then %s", first, again)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("want one tillr-run-bin directory under the temp root, got %d", len(entries))
+	}
 }
