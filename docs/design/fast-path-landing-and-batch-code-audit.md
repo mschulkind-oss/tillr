@@ -28,10 +28,11 @@ vantage:
 
 # Fast landing: avoid predictable collisions, keep routine work light, audit landed batches
 
-**Status:** 2026-12-24. Decided and mostly built; one connection is still owed, so the stage stays `DECIDED`. Checked against `3ec47104c17ce148742dab3c4fcf482b759f0990`.
+**Status:** 2026-12-24. Decided and mostly built; two corrections to regeneration are still owed, so the stage stays `DECIDED`. Checked against `3ec47104c17ce148742dab3c4fcf482b759f0990`; regeneration was checked again at `6a338865c2c6a0988f758325150ae6beba81547e`.
 
-- **Built:** strict regenerator settings, soft disjoint dispatch, the single-worker default, the ten-commit code-audit, regeneration inside `tillr-land`, and derived-path exclusion in the drain's planner.
-- **Owed:** the drain does not handle the lander's `regenerated-tree-ungated` answer. It never gates the regenerated commit or lands again with `--regenerated-verdict`, so [Section 6.2](#62-regenerate-before-the-final-gate) works through `tillr-land one` but not through the drain. This repository declares no regenerator until that is built.
+- **Built:** strict regenerator settings, soft disjoint dispatch, the single-worker default, the ten-commit code-audit, regeneration inside `tillr-land`, derived-path exclusion in the drain's planner, and the drain's answer to `regenerated-tree-ungated`. For that answer, `ProcessSteps.Land` gates the regenerated commit and lands again with `--regenerated-verdict`.
+- **Owed, declaration:** `.tillr.toml` declares only `yolo-packs/tillr/**` for `pack-sync`, but the command writes three other tracked outputs. A landing where regeneration changes one of them is refused. [Section 6.1](#61-strict-repository-declaration) gives the full list.
+- **Owed, group kill:** the lander stops a regenerator's process group with raw `syscall.Kill` calls, which the repository's `TestNoDirectGroupKillOutsideHelper` forbids. [Section 6.2](#62-regenerate-before-the-final-gate) names the helper to use.
 
 The [build plan](./fast-path-landing-and-batch-code-audit-plan.md#build-state) has the evidence for each task. [Section 2](#2-terms-and-current-seams) describes the tree before the build, at `360b88870e46f4caebefe7ffd7d4639769c66262`.
 
@@ -45,7 +46,7 @@ The [build plan](./fast-path-landing-and-batch-code-audit-plan.md#build-state) h
 
 **Start at** [Section 3](#3-soft-file-disjoint-scheduling) for the throughput mechanism the owner prioritized, then [Section 7](#7-failure-concurrency-and-observability) for the boundaries that keep the fast path safe.
 
-**Needs your ruling:** None. All decisions below are settled owner rulings from the request that authorized this document; the plan must not reopen them.
+**Needs your ruling:** None. D-FP1 through D-FP12 are settled owner rulings from the request that authorized this document; the plan must not reopen them. D-FP13 and D-FP14 are the designer's, and the owner may overturn them.
 
 **Reads with:** [the companion build plan](./fast-path-landing-and-batch-code-audit-plan.md) (file-level tasks), [landing principles](./landing-principles.md) (safety invariants), and [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md) (the existing path-claim and overlap machinery this design extends rather than duplicates).
 
@@ -181,7 +182,12 @@ A repository may declare ordered regenerators in `.tillr.toml`:
 [[land.regenerators]]
 id = "pack-sync"
 command = ["just", "pack-sync"]
-derived_paths = ["yolo-packs/tillr/**"]
+derived_paths = [
+  "yolo-packs/tillr/**",
+  "yolo-packs/statemap/files/local/share/statemap/**",
+  "tools/tillr/buildstamp/support-revision",
+  "tools/tillr/buildstamp/support.tar.gz",
+]
 timeout = "10m"
 
 [[land.regenerators]]
@@ -196,6 +202,8 @@ timeout = "2m"
 
 Every entry requires a unique ID, a non-empty argv array, at least one repository-relative `derived_paths` pattern, and a positive duration. Patterns are relative to the repository and may not name the repository root, escape it, or address a symlinked external path. The config parser rejects unknown keys and malformed values rather than running a partial list.
 
+An entry must declare every tracked path its command can write, including outputs that sit among source files. The `pack-sync` entry above is the complete list for this repository. `Sync` in `tools/tillr/packmirror/packmirror.go` writes the tillr pack, the statemap pack's mirror (`StatemapMirrorRoot`), and two support files that are built into the binaries (`SupportRevisionRelPath` and `SupportArchiveRelPath`). Name the two support files exactly, because the rest of `tools/tillr/buildstamp/` is hand-written source. Do not declare `yolo-packs/statemap/skills/statemap/SKILL.md`, which `pack-sync` only reads.
+
 Regenerators are ordered as declared. This is necessary when one generator consumes another's output. The default list is empty.
 
 ### 6.2 Regenerate before the final gate
@@ -203,6 +211,8 @@ Regenerators are ordered as declared. This is necessary when one generator consu
 `tillr-land` owns the effectful regeneration step. For a candidate that must be rebased or squashed onto the current trunk, it prepares an isolated temporary checkout of that exact post-rebase tree, runs each configured command there, and verifies the command's mutations.
 
 A command may change only paths admitted by the union of its declared `derived_paths`. Any source-path edit, undeclared generated path, or non-repository write is a landing refusal with the command ID and paths in its evidence. A process timeout or non-zero exit produces a `regenerator-failed` refusal; a missing executable is an external/tooling fault and does not convict the candidate's source behavior.
+
+Each command runs in its own process group. The lander kills that group on timeout and again after the command exits, so no child can write to the checkout while it is being read. Both kills go through `procgroup.Kill` in `tools/tillr/procgroup/`, never a raw `syscall.Kill` with a negative process ID. That helper refuses to signal group 1 or lower, the lander's own group, or its parent's group.
 
 After all commands succeed, the lander derives a new commit/tree from the generated content. The normal final gate binds to **that** tree. The publication step refuses if the tree passed by the final gate differs from the prepared regenerated tree. This preserves the existing rule that the landed tree is the gated tree.
 
@@ -294,3 +304,5 @@ Worker-side generation still collides on mirrors, and it gives the worker author
 | D-FP10 | The exact post-regeneration tree is the tree the final gate binds and the lander publishes. | Owner request, 2026-12-24 | [Section 6.2](#62-regenerate-before-the-final-gate) |
 | D-FP11 | Declared derived paths are removed from worker conflict sets only when the matching trusted regenerator config is loaded by planner and lander. | Owner request, 2026-12-24 | [Section 6.3](#63-conflict-set-exclusion-is-conditional) |
 | D-FP12 | None of the mechanisms introduces a global queue, a gate lock, direct store access by an agent, or a landing of an ungated generated tree. | Owner request, 2026-12-24 | [Section 7](#7-failure-concurrency-and-observability) |
+| D-FP13 | A regenerator declares every tracked path its command can write. For `pack-sync` that is the tillr pack, the statemap pack's mirror, and the two named support files. | Designer, 2026-12-24; the owner may overturn | [Section 6.1](#61-strict-repository-declaration) |
+| D-FP14 | The lander kills a regenerator's process group only through `procgroup.Kill`. | Designer, 2026-12-24; the owner may overturn | [Section 6.2](#62-regenerate-before-the-final-gate) |
