@@ -1452,7 +1452,7 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 		}
 	})
 
-	t.Run("intake retries an obstacle naming a moved base without settle-failed", func(t *testing.T) {
+	t.Run("intake submits an obstacle naming a moved base and preserves unfinished replay", func(t *testing.T) {
 		_, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
 		base := l.laneBase(d.LaneID)
 		dir := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
@@ -1460,15 +1460,58 @@ func TestLandingOfferMissingCommitAutoRetries(t *testing.T) {
 			CallID:   "call-obstacle-moved-base",
 			Tool:     "obstacle",
 			Base:     "0000000000000000000000000000000000000000",
-			Obstacle: &landingOfferObstacle{Kind: "definition", Fields: map[string]string{"question": "q"}},
+			Obstacle: &landingOfferObstacle{Kind: "definition", Fields: map[string]string{"criteria": "plan", "evidence": "plan-wrong: q"}},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
-		if err != nil || got != landingOfferMissingCommit {
-			t.Fatalf("intakeLandingOffer(obstacle on moved base) = (%v, %v), want (%v, nil): a no-op retry, not a settle fault", got, err, landingOfferMissingCommit)
+		for i := 0; i < 2; i++ {
+			got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
+			if err != nil || got != landingOfferSubmitted {
+				t.Fatalf("intakeLandingOffer(obstacle on moved base, pass %d) = (%v, %v), want (%v, nil)", i+1, got, err, landingOfferSubmitted)
+			}
+		}
+		var raw []byte
+		db, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=?`, callOffered, "call-obstacle-moved-base").Scan(&raw)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var call landingCall
+		if err := json.Unmarshal(raw, &call); err != nil {
+			t.Fatal(err)
+		}
+		if call.Tool != "obstacle" || call.BaseIssue == nil || call.BaseIssue.OfferedBase != "0000000000000000000000000000000000000000" || call.BaseIssue.StagedBase != base {
+			t.Fatalf("recorded obstacle base issue = %+v", call.BaseIssue)
 		}
 	})
+
+	for _, kind := range []string{"access", "definition"} {
+		t.Run("valid commitless "+kind+" obstacle", func(t *testing.T) {
+			_, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+			base := l.laneBase(d.LaneID)
+			fields := map[string]string{"evidence": "observed"}
+			if kind == "access" {
+				fields["missing"] = "credential"
+			} else {
+				fields["criteria"] = "plan"
+			}
+			if err := writeLandingArtifact(run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID), landingOfferFile, landingOffer{
+				CallID: "call-" + kind, Tool: "obstacle", Base: base,
+				Obstacle: &landingOfferObstacle{Kind: kind, Fields: fields},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := l.intakeLandingOffer(ctx, d, run.Record{RunID: d.RunRequest.RunID}, base)
+			if err != nil || got != landingOfferSubmitted {
+				t.Fatalf("intakeLandingOffer(%s obstacle) = (%v, %v), want (%v, nil)", kind, got, err, landingOfferSubmitted)
+			}
+		})
+	}
 
 	t.Run("zero-commit parked resume keeps the run linked", func(t *testing.T) {
 		f, l, steps, d := continuationDispatchFixtureWithWorkflow(t, "kill -TERM $$", true, false)

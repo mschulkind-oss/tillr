@@ -102,9 +102,39 @@ func writeTILLR290Receipt(t *testing.T, l *Loop, runID string, rb trunkgreen.Reb
 	}
 }
 
-// A landing offer whose run holds a stale rebased-base receipt is a no-op refusal the lane
-// retries from the current trunk, not a settle-failed hold: intake must not return the
-// stale-base refusal as a settlement error.
+// An obstacle is authoritative without a candidate, so a stale rebased-base receipt
+// must be recorded as base evidence rather than converting the obstacle to a no-op.
+func TestLandingObstacleStaleRebasedBaseKeepsTypedOffer(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+	rec := run.Record{RunID: d.RunRequest.RunID}
+	base := l.laneBase(d.LaneID)
+	if err := writeLandingArtifact(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID), landingOfferFile, landingOffer{
+		CallID: "call-stale-obstacle", Tool: "obstacle", Base: base,
+		Obstacle: &landingOfferObstacle{Kind: "access", Fields: map[string]string{
+			"missing": "credential", "evidence": "access denied",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "checkout", "-q", "-b", "tillr471-obstacle-staged", base)
+	writeForkFile(t, filepath.Join(f.root, "obstacle-staged.txt"), "staged\n")
+	runGit(t, f.root, "add", "obstacle-staged.txt")
+	runGit(t, f.root, "commit", "-qm", "staged receipt base")
+	staged := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	writeTILLR290Receipt(t, l, rec.RunID, trunkgreen.RebasedBase{
+		StagedBaseSHA: staged, PreviousBaseSHA: base, EffectiveBaseSHA: base,
+		RebasedFromHead: base, RebasedToHead: base,
+	})
+	got, err := l.intakeLandingOffer(ctx, d, rec, base)
+	if err != nil || got != landingOfferSubmitted {
+		t.Fatalf("obstacle intake with stale rebased base = (%v, %v), want (%v, nil)", got, err, landingOfferSubmitted)
+	}
+}
+
+// A normal landing offer whose run holds a stale rebased-base receipt is a no-op refusal
+// the lane retries from the current trunk, not a settle-failed hold.
 func TestLandingOfferStaleRebasedBaseIsRetryableNoOp(t *testing.T) {
 	ctx := context.Background()
 	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)

@@ -318,6 +318,56 @@ func TestASeatObstacleRoutesDirectlyToDesignSeat(t *testing.T) {
 	}
 }
 
+func TestMovedBaseAccessObstacleSettlesAsObstacleWithoutIdenticalRepeat(t *testing.T) {
+	steps := &obstacleSteps{known: true}
+	f, l, work := obstacleFixture(t, steps, "item-a")
+	d := work.Decision
+	lane := l.laneDirPath(d.LaneID)
+	if err := os.MkdirAll(RunDir(f.root, d.RunRequest.RunID), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, d.RunRequest.RunID), endingCapabilityFile), []byte(run.EndingCallSuspends+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, SessionIDFile), []byte("11111111-1111-4111-8111-111111111111\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLandingArtifact(run.DurableDir(lane, d.RunRequest.RunID), landingOfferFile, landingOffer{
+		CallID: "call-moved-access",
+		Tool:   "obstacle",
+		Base:   "0000000000000000000000000000000000000000",
+		Obstacle: &landingOfferObstacle{Kind: ObstacleAccess, Fields: map[string]string{
+			"missing":  "AWS_PROFILE host credential",
+			"evidence": "aws sts exited 253: access denied",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	settleReport(t, f, l, work, "")
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var refusal, conflict int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, RefusalKind, d.RunRequest.RunID).Scan(&refusal); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, item.ConflictKind, d.ItemID).Scan(&conflict); err != nil {
+			return err
+		}
+		if refusal != 0 || conflict != 0 {
+			t.Fatalf("typed obstacle recorded refusal/conflict = %d/%d", refusal, conflict)
+		}
+		active, _, err := obstacles.Read(r)
+		if err != nil {
+			return err
+		}
+		hold, ok := active[d.ItemID]
+		if !ok || hold.Kind != ObstacleAccess || hold.ReasonCode() != ReasonObstacleAccess {
+			t.Fatalf("active obstacle hold = %+v (ok=%v)", hold, ok)
+		}
+		return nil
+	})
+}
+
 // A seat obstacle from a run that changed nothing is a missing output: its evidence is the
 // attempt, so the run goes back to its worker and the item stays on its backend.
 func TestASeatObstacleWithNoAttemptGoesBackToItsWorker(t *testing.T) {

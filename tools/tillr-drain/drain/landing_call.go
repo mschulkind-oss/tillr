@@ -89,19 +89,26 @@ func (o landingOffer) equalOffer(other landingOffer) bool {
 		reflect.DeepEqual(o.FlakeClaims, other.FlakeClaims)
 }
 
+type landingOfferBaseIssue struct {
+	Reason      string `json:"reason"`
+	OfferedBase string `json:"offered_base"`
+	StagedBase  string `json:"staged_base"`
+}
+
 type landingCall struct {
 	landingOffer
-	ItemID      string `json:"item_id"`
-	RunID       string `json:"run_id"`
-	TerminalSeq int64  `json:"terminal_seq"`
-	NodeID      string `json:"node_id,omitempty"`
-	SessionID   string `json:"session_id"`
-	RunLog      string `json:"run_log"`
-	Worktree    string `json:"worktree"`
-	Scratch     string `json:"scratch"`
-	Adapter     string `json:"adapter"`
-	Capability  string `json:"ending_capability"`
-	Tool        string `json:"tool"`
+	BaseIssue   *landingOfferBaseIssue `json:"base_issue,omitempty"`
+	ItemID      string                 `json:"item_id"`
+	RunID       string                 `json:"run_id"`
+	TerminalSeq int64                  `json:"terminal_seq"`
+	NodeID      string                 `json:"node_id,omitempty"`
+	SessionID   string                 `json:"session_id"`
+	RunLog      string                 `json:"run_log"`
+	Worktree    string                 `json:"worktree"`
+	Scratch     string                 `json:"scratch"`
+	Adapter     string                 `json:"adapter"`
+	Capability  string                 `json:"ending_capability"`
+	Tool        string                 `json:"tool"`
 }
 
 // recordedOffer restores Tool from landingCall.Tool, which shadows the embedded
@@ -420,9 +427,11 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	if d.RunRequest != nil {
 		landingWorkingDir = d.RunRequest.WorkingDir
 	}
-	if _, err := l.settleRebasedBaseReceipt(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC(), false, landingWorkingDir); err != nil {
-		return landingCall{}, err
-	}
+	var baseIssue *landingOfferBaseIssue
+	settleErr := func() error {
+		_, err := l.settleRebasedBaseReceipt(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC(), false, landingWorkingDir)
+		return err
+	}()
 	settledBase := l.settleBase(d.LaneID, mainSHA)
 	base := l.laneFile(d.LaneID, BaseSHAFile)
 	if base == "" {
@@ -430,6 +439,12 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		if d.Workflow != nil && d.NodeBaseSHA != "" {
 			base = d.NodeBaseSHA
 		}
+	}
+	if settleErr != nil {
+		if offer.toolName() != "obstacle" || !staleBaseRefusal(settleErr) {
+			return landingCall{}, settleErr
+		}
+		baseIssue = &landingOfferBaseIssue{Reason: settleErr.Error(), OfferedBase: offer.Base, StagedBase: base}
 	}
 	// A writer staged against the whole item can offer a kept candidate even
 	// when it has not moved HEAD past its node's own start.
@@ -442,14 +457,16 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	itemBaseFallback := writerNode && head == base && settledBase != "" && head != settledBase && offer.Base == settledBase
 	switch offer.toolName() {
 	case "obstacle":
-		if offer.Base != base {
-			// A base that moved under the worker is a no-op refusal the lane retries,
-			// not a settle fault (as for a commit offer on a moved base).
-			return landingCall{}, &landingOfferMismatchError{RunID: rec.RunID}
-		}
 		obs := obstacleFromOffer(offer.Obstacle)
 		if obs.Problem != "" {
 			return landingCall{}, Externalf("obstacle call for %s is incomplete: %s", rec.RunID, obs.Problem)
+		}
+		if offer.Base != base && baseIssue == nil {
+			baseIssue = &landingOfferBaseIssue{
+				Reason:      "obstacle offer base does not match its staged base",
+				OfferedBase: offer.Base,
+				StagedBase:  base,
+			}
 		}
 	case "no_change":
 		// Keep a disallowed no_change offer intact until settlement, where it is a
@@ -519,7 +536,7 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	if err != nil {
 		return landingCall{}, err
 	}
-	call := landingCall{landingOffer: offer, ItemID: d.RunRequest.ItemID, RunID: rec.RunID, TerminalSeq: rec.EventSeq, SessionID: session, RunLog: filepath.Join(artifactDir, rec.RunID+".log"), Worktree: target, Scratch: run.DurableDir(laneDir, rec.RunID), Adapter: adapter, Capability: capability, Tool: offer.toolName()}
+	call := landingCall{landingOffer: offer, BaseIssue: baseIssue, ItemID: d.RunRequest.ItemID, RunID: rec.RunID, TerminalSeq: rec.EventSeq, SessionID: session, RunLog: filepath.Join(artifactDir, rec.RunID+".log"), Worktree: target, Scratch: run.DurableDir(laneDir, rec.RunID), Adapter: adapter, Capability: capability, Tool: offer.toolName()}
 	if d.Workflow != nil {
 		call.NodeID = d.Workflow.Stages[d.NodeIndex].ID
 	}

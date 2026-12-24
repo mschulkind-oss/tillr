@@ -4451,6 +4451,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	// nothing, and a commit is a candidate like any other.
 	footer := "done"
 	recoveredOwnerQuestion := false
+	obstacleOffered := false
 	var offeredFinding *landingOfferFinding
 	if offered {
 		if swCall, isSW, swErr := l.offeredSurfaceWork(ctx, request.RunID); swErr != nil {
@@ -4462,6 +4463,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{err: obsErr}
 		} else if isObstacle {
 			offered = false
+			obstacleOffered = true
 			footer = "blocked"
 			log = formatObstacleReport(obs)
 		} else if nc, isNoChange, ncErr := l.offeredNoChange(ctx, request.RunID); ncErr != nil {
@@ -4502,10 +4504,15 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	if decision.BlockConflict == nil {
 		if info, objected := statedending.ObjectionFromRecord(record); objected && workerContract(decision, request) {
-			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
-				return laneOutcome{err: err}
-			} else if stale {
-				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported objection on a stale base")}
+			// A structured obstacle is authoritative even when its offered base moved.
+			// Keep its typed routing; stale commit candidates, but not obstacle calls,
+			// are discarded as stale-base retries.
+			if !obstacleOffered {
+				if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
+					return laneOutcome{err: err}
+				} else if stale {
+					return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported objection on a stale base")}
+				}
 			}
 			obs := statedObstacle(log, info)
 			if obs.Problem == "" {
@@ -4565,10 +4572,12 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		} else if parseObstacle(log).Kind == ObstacleSeat && !l.laneAttempted(ctx, lane, mainSHA) {
 			endingNote = missingOutputDetail(SeatNeedsAttempt)
 		} else if footer == "blocked" || footer == "trunk-broken" {
-			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
-				return laneOutcome{err: err}
-			} else if stale {
-				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+			if !obstacleOffered {
+				if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
+					return laneOutcome{err: err}
+				} else if stale {
+					return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+				}
 			}
 			if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, parseObstacle(log), result); handled {
 				return outcome
@@ -4651,10 +4660,13 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead || (decision.BlockConflict.ObjectorHeadSHA != "" && !conflictAnswerSkipsObjectorHead(decision) && l.headOf(ctx, lane) == decision.BlockConflict.ObjectorHeadSHA))) {
 		// A report from a run staged on a base that lacked what made the item ready is
 		// about the staging, which neither the design seat nor the owner can change.
-		if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
-			return laneOutcome{err: err}
-		} else if stale {
-			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+		// A structured tool obstacle remains authoritative even with a moved offer base.
+		if !obstacleOffered {
+			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
+				return laneOutcome{err: err}
+			} else if stale {
+				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+			}
 		}
 		written := recoveredOwnerQuestion
 		if !written && !skipOwnerQuestionFallback {
