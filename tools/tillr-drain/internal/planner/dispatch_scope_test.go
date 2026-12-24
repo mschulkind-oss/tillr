@@ -896,20 +896,23 @@ func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
 	splitChildID := item.SplitPartID("req-ordinary", "p1")
 	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 		rows := []struct {
-			id      string
-			source  string
-			express int
+			id          string
+			source      string
+			express     int
+			trunkRepair bool
 		}{
-			{"req-express", definition.IntakeSourceRequest, 1},
-			{"req-ordinary", definition.IntakeSourceRequest, 0},
-			{"req-other", definition.IntakeSourceRequest, 1},
-			{"fixer-main-1", definition.IntakeSourceGenerated, 0},
-			{"dep-1", definition.IntakeSourceSyncPlan, 0},
-			{splitChildID, definition.IntakeSourceSplit, 0},
-			{"followup-1", definition.IntakeSourceSyncDesign, 0},
+			{"req-express", definition.IntakeSourceRequest, 1, false},
+			{"req-ordinary", definition.IntakeSourceRequest, 0, false},
+			{"req-other", definition.IntakeSourceRequest, 1, false},
+			{"fixer-main-1", definition.IntakeSourceGenerated, 1, false},
+			{"heavy-repair-flagged", definition.IntakeSourceGenerated, 1, true},
+			{"defect-1", definition.IntakeSourceGenerated, 1, false},
+			{"dep-1", definition.IntakeSourceSyncPlan, 0, false},
+			{splitChildID, definition.IntakeSourceSplit, 0, false},
+			{"followup-1", definition.IntakeSourceSyncDesign, 0, false},
 		}
 		for i, r := range rows {
-			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, ?, ?, 1)`, r.id, r.id, fmt.Sprintf("r-%05d", i+1), r.express, r.source); err != nil {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, trunk_repair, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, ?, ?, ?, 1)`, r.id, r.id, fmt.Sprintf("r-%05d", i+1), r.express, r.source, r.trunkRepair); err != nil {
 				return err
 			}
 			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", r.id, map[string]any{"item_id": r.id, "state": "in-queue"}, now); err != nil {
@@ -957,7 +960,7 @@ func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
 				}
 				decisions[d.ItemID] = d
 			}
-			for _, id := range []string{"req-express", "req-ordinary", "req-other", "fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+			for _, id := range []string{"req-express", "req-ordinary", "req-other", "fixer-main-1", "heavy-repair-flagged", "defect-1", "dep-1", splitChildID, "followup-1"} {
 				reason, err := HeldByDispatchScope(r, id)
 				if err != nil {
 					return err
@@ -987,12 +990,20 @@ func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
 	if d := decisions["req-ordinary"]; d.Reason == drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceRequest {
 		t.Fatalf("req-ordinary = %+v, must be admitted to the pool", d)
 	}
-	for _, paused := range []string{"req-other", "fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+	for _, paused := range []string{"req-other", "defect-1", "dep-1", splitChildID, "followup-1"} {
 		if d := decisions[paused]; d.Action != drainmodel.ActionHold || !strings.HasPrefix(d.Reason, drainmodel.ReasonIntakeSourcePaused) {
 			t.Fatalf("%s = %+v, want intake-source-paused", paused, d)
 		}
 		if held[paused] == "" {
 			t.Fatalf("HeldByDispatchScope(%s) = empty, want intake-source-paused", paused)
+		}
+	}
+	for _, repair := range []string{"fixer-main-1", "heavy-repair-flagged"} {
+		if d := decisions[repair]; d.Reason == drainmodel.ReasonIntakeSourcePaused+": "+definition.IntakeSourceGenerated {
+			t.Fatalf("%s = %+v, mandatory trunk repair must bypass explicit-pool scope", repair, d)
+		}
+		if held[repair] != "" {
+			t.Fatalf("HeldByDispatchScope(%s) = %q, want empty for mandatory trunk repair", repair, held[repair])
 		}
 	}
 	if held["req-express"] != "" || held["req-ordinary"] != "" {
@@ -1010,7 +1021,7 @@ func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, held = planAndHeld()
-	for _, admitted := range []string{"fixer-main-1", "dep-1", splitChildID, "followup-1"} {
+	for _, admitted := range []string{"fixer-main-1", "defect-1", "heavy-repair-flagged", "dep-1", splitChildID, "followup-1"} {
 		if held[admitted] != "" {
 			t.Fatalf("HeldByDispatchScope(%s) with all rules enabled = %q, want empty", admitted, held[admitted])
 		}

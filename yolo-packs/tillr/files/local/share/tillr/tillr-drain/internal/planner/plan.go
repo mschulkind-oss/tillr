@@ -3180,6 +3180,10 @@ func effectiveItemIntakeSource(item ItemRow) string {
 	}
 }
 
+func isMandatoryDispatchScopeRepair(it ItemRow) bool {
+	return it.TrunkRepair || drainmodel.IsTrunkFixer(it.ItemID)
+}
+
 func isSafetyRepairItem(it ItemRow) bool {
 	if it.TrunkRepair {
 		return true
@@ -3265,6 +3269,12 @@ func computeDispatchScopeAdmitted(
 			continue
 		}
 		if roadmapSet[it.RoadmapFile] {
+			admit(it.ItemID)
+			continue
+		}
+		// A scoped pool must not park the repair work that can unblock itself or
+		// restore trunk. These are emergency admissions, not optional pool rules.
+		if isMandatoryDispatchScopeRepair(it) {
 			admit(it.ItemID)
 			continue
 		}
