@@ -221,6 +221,13 @@ func closedSettleItemError(a episodeAction, id, itemID, state string) error {
 	return fmt.Errorf("%w: item %s is %s; cannot settle fix-rule or fix-fault with a closed item — file a new item, or if closing %s ended the condition run: tillr watch settle %s --by <actor> --outcome external-fix --ref %s --reason <text>", a.refuse(id), itemID, state, itemID, id, itemID)
 }
 
+// staleSettleItemError refuses a finished item that ended before the alert opened.
+// It names the external-fix alternative, because the item may be finished
+// elsewhere (for example resolved-elsewhere) while the condition still needs a settlement.
+func staleSettleItemError(a episodeAction, id, itemID, state string, itemSeq int64) error {
+	return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item, or if the fix landed outside this store run: tillr watch settle %s --by <actor> --outcome external-fix --ref %s --reason <text>", a.refuse(id), itemID, state, itemSeq, a.openedSeq, id, itemID)
+}
+
 func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, itemID string, d definition.Definition) error {
 	ir := currentItemTableReader()
 	if ir == nil {
@@ -261,7 +268,7 @@ func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, item
 		// Telemetry-backed alerts store opened_seq with telemetrySeqOffset (1<<60), which is
 		// disjoint from state.db item event_seq values and must not be compared numerically.
 		if a.openedSeq < telemetrySeqOffset && itemSeq <= a.openedSeq && !linkedResolvedElsewhere {
-			return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item", a.refuse(id), itemID, st.String, itemSeq, a.openedSeq)
+			return staleSettleItemError(a, id, itemID, st.String, itemSeq)
 		}
 	}
 	return nil

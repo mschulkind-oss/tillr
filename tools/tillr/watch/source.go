@@ -863,7 +863,7 @@ func validateSourceSettleItem(ctx context.Context, src ObservationSource, a epis
 		// Telemetry-backed alerts store opened_seq with telemetrySeqOffset (1<<60), which is
 		// disjoint from state.db item event_seq values and must not be compared numerically.
 		if a.openedSeq < telemetrySeqOffset && itemSeq <= a.openedSeq && !linkedResolvedElsewhere {
-			return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item", a.refuse(id), itemID, state, itemSeq, a.openedSeq)
+			return staleSettleItemError(a, id, itemID, state, itemSeq)
 		}
 	}
 	return nil

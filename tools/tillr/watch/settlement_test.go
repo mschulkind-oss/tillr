@@ -139,7 +139,8 @@ func TestSettleValidationItemVerificationAndIdempotency(t *testing.T) {
 		('item-open', 'in-queue', 0),
 		('item-closed', 'closed', 999999),
 		('item-stale-landed', 'landed', ?),
-		('item-fresh-landed', 'landed', ?)`, obsSeq, obsSeq+10)
+		('item-stale-resolved', 'resolved-elsewhere', ?),
+		('item-fresh-landed', 'landed', ?)`, obsSeq, obsSeq, obsSeq+10)
 
 	// Uninvestigated settle returns ErrInvestigationRequired and mutates nothing.
 	err := e.Settle(ctx, alertID, SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-open"})
@@ -166,7 +167,8 @@ func TestSettleValidationItemVerificationAndIdempotency(t *testing.T) {
 		{"bad link kind", SettleOptions{By: "op", Outcome: "fix-rule", ItemID: "item-open", LinkKind: "other"}, "filed or linked"},
 		{"missing item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-missing"}, "not found"},
 		{"closed item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-closed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-closed --reason <text>"},
-		{"stale finished item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-stale-landed"}, "file a new item"},
+		{"stale finished item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-stale-landed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-stale-landed --reason <text>"},
+		{"stale resolved-elsewhere item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-stale-resolved"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-stale-resolved --reason <text>"},
 	} {
 		err := e.Settle(ctx, alertID, bad.opts)
 		if err == nil || !strings.Contains(err.Error(), bad.want) {
