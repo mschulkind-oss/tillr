@@ -97,7 +97,7 @@ sequenceDiagram
 The loop starts one sampler goroutine, bound by six rules:
 
 1. **Outside the scheduling pass.** The sampler never runs inside a pass, never holds the loop lock or the restart lock, and never keeps a store transaction open while a subprocess runs ([`D-SN1`](../design/tillr-scheduling-and-notifications.md#3-the-scheduling-pass-what-holds-the-lock-and-what-writes)).
-2. **Sibling binary, never `PATH`.** The executable for a face is resolved from the directory of the loop's own executable: itself for `drain.why`, the sibling `tillr-view` for a `view.*` face. There is no fallback to `PATH`; an unresolvable binary is a failed sample.
+2. **Sibling binary, never `PATH`.** The executable for a face is resolved from the directory of the loop's own executable: itself for `drain.why`, the sibling `tillr-view` for a `view.*` face. There is no fallback to `PATH`; an unresolvable binary is a failed sample. Under [`D-RT13`](./tillr-restart.md#D-RT13) *(planned — not yet built on `HEAD`)*, default `drain.*` self-sampling on Linux executes `/proc/self/exe` (the running loop's own executable image, falling back to `os.Executable()` elsewhere) when no `Executable` hook is injected, so a still-running older loop during a staged schema upgrade does not invoke the newly replaced `live/tillr-drain` against an unmigrated store; sibling utilities continue resolving beside `os.Executable()`, since `StageSchemaRoll` leaves old companions in `live/` until `ActivateSchemaRoll`.
 3. **The same invocation a caller makes.** The default face list holds one entry, `drain.why`, run as:
 
    ```text

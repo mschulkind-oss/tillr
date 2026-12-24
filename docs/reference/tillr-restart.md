@@ -524,6 +524,36 @@ The keeper and the workers are not stopped. A running worker keeps its lease
 and store connection, so a migration must preserve the writes a running worker
 uses to record its result.
 
+During the handoff window between step 2 (`StageSchemaRoll` replacing
+`live/tillr-drain`) and step 4 (the replacement loop committing the migration),
+two boundary rules govern schema compatibility ([`D-RT13`](#D-RT13), *planned —
+not yet built on `HEAD`*):
+
+- **Read faces stay read-only and strict.** `tillr-drain why`, `plan`, and
+  `workers` never migrate and continue refusing both older and newer schemas
+  via `checkStoreSchemaVersion` with exit code `3` (`record.ExitIncompatible`).
+- **Handoff coordination and self-sampling never strand or mismatch the
+  window.** Because `live/tillr-drain` is already the replacement binary before
+  step 4, the `events`-only coordination helpers that never migrate
+  (`FileWithOptions`, `ReadAnswers`, and `readAnswer` polled by `AwaitAnswer`
+  in [`tools/tillr-drain/restart/restart.go`](../../tools/tillr-drain/restart/restart.go),
+  and `recordOperatorStartRequest` in
+  [`tools/tillr-drain/keep/keep.go`](../../tools/tillr-drain/keep/keep.go))
+  must accept `1 <= version <= store.SchemaVersion` while still refusing
+  `version < 1` and `version > store.SchemaVersion`, so `tillr-roll`,
+  `tillr-drain restart`, `tillr-drain keep`, and `just tillr-restart` can hand
+  off to the replacement loop instead of stranding the store at the older
+  schema (`c247c7bd` added strict older-schema refusal on those paths). In
+  parallel, the still-running old loop's read-face timing sampler
+  (`resolveFaceCommand` in
+  [`tools/tillr-drain/internal/readfacetiming/sampler.go`](../../tools/tillr-drain/internal/readfacetiming/sampler.go))
+  must execute its own running executable image (`/proc/self/exe` on Linux when
+  no `Executable` override is injected, falling back to `os.Executable()`
+  elsewhere) for `drain.*` faces instead of re-opening the overwritten
+  `live/tillr-drain` pathname; sibling utilities still resolve beside
+  `os.Executable()` because `StageSchemaRoll` keeps new companions staged until
+  `ActivateSchemaRoll`.
+
 A program the target commit no longer builds is retired only after the staging
 directory is gone and the roll stamp matches; until then a marker beside the
 stamp keeps both ([D-TW25](../design/tillr-watch.md#D-TW25)).
@@ -634,3 +664,4 @@ read from `<store>.roll-alarm.json` instead.
 | <a id="D-RT12"></a>D-RT12 | When `tillr-drain loop` exits on `StopFault`, an in-flight detached candidate gate (`--tillr-gate-supervisor`) is released via `gate.detached.json` instead of stopped, keeps its candidate's lane leased, remains bounded without a wall-clock limit by `tillr-gate`'s finite check plan, 60-second silent-progress watchdog ([`D-GR15`](./gate.md#D-GR15)) and subreaper cleanup ([`D-GR17`](./gate.md#D-GR17)), and has its `gate.done.json` (or live `gate.face.json`) consumed by the next loop without running the gate again; `tillr-drain stop`, `SIGINT`/`SIGTERM` and unhanded `SIGKILL` still terminate and reap the gate tree *(designer decision from an operator request, 2026-11-30; not an owner ruling, and the owner may overturn it)* | A loop fault in unrelated machinery (such as nine busy-store loop exits observed in a consumer repository on 2026-11-26 that cancelled three gates in flight, one 62 minutes in, at ~100 gate-minutes lost) says nothing about the candidate being gated ([`D-GR2`](./gate.md#D-GR2), [Landing Principle §3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)), whereas an operator stop or `SIGKILL` must still bound every test process cleanly ([`D-RT4`](#why-its-this-way), [`D-GR17`](./gate.md#D-GR17)). |
 | <a id="OQ-TPS1"></a>[`OQ-TPS1`](#OQ-TPS1) | Build Option A - run the trunk proof in a detached `--tillr-heavy-proof` supervisor bound to `(OwnerPID, OwnerStartTicks)` and re-attached across `syscall.Exec` like `--tillr-gate-supervisor`, removing `restartProofActive()` from `gateRestartWith` *(owner ruling, 2026-11-27: `"A. let's see how it works in practice"`)* | Waiting for an in-process trunk proof held pending restarts, gate starts, and worker dispatches for 11–35 minutes per proof (`682.69 min` total pending-restart wall time on 2026-11-25) and provoked hand restarts that killed active proofs. Option A preserves [`D-RT3`](#why-its-this-way), [`D-RT4`](#why-its-this-way), [`D-RT6`](#why-its-this-way), [`D-GR2`](./gate.md#D-GR2), [`D-GR5`](./gate.md#D-GR5), [`D-GR15`](./gate.md#D-GR15), [`D-GR17`](./gate.md#D-GR17), and [`D-GR47`](./gate.md#D-GR47), rejecting headless survival across `tillr-drain stop` (Option B, which pulled against [`D-GR17`](./gate.md#D-GR17)), in-process per-check yields (Option C), and full-proof deferral (Option D / `D-RTP1`). |
 | <a id="D-TPS2"></a>D-TPS2 | Run the detached proof in `tillr-drain --tillr-heavy-proof <spec>` (`heavyrun.SuperviseHeavyProof`), exchange `heavy-attempt.{spec,face,done}.json` and legacy `heavy-early.{request,answer}.json` under `<git-common-dir>/tillr-gate/`, inject drain hooks via `HeavyProofCallbacks` ([`D-GR47`](./gate.md#D-GR47)), poll owner liveness every `50ms` with `OwnerGoneGrace` (`1s`) to reap descendants on owner exit ([`D-GR17`](./gate.md#D-GR17)) without emitting `drain.heavy-fault` on cancellation (`9e1ceb92`), keep `refs/tillr/green`, `PublishHeavy`, `landDisabledTests`, and fixer filing authoritative in `Loop` (`settleDetachedHeavyProof`), and delete `restartProofActive()` and `allowDuringProof` (`745c6cba`, `dcbe14c0`) *(designer decision, 2026-11-27; not an owner ruling, and the owner may overturn it)* | Reuses the `--tillr-gate-supervisor` process-supervision contract without importing `drain` into `heavyrun` or allowing a detached helper to mutate `refs/tillr/green` or store fixer rows outside `Loop`. |
+| <a id="D-RT13"></a>D-RT13 | Keep the four-step schema-upgrade ordering (`StageSchemaRoll` -> in-place `syscall.Exec` -> replacement-loop migration -> `ActivateSchemaRoll`) without migrating during `tillr-roll` or inside read faces: accept `1 <= version <= store.SchemaVersion` without migrating (still refusing `version < 1` and `version > store.SchemaVersion`) in the `events`-only handoff helpers (`FileWithOptions`, `ReadAnswers`, and `readAnswer` in [`tools/tillr-drain/restart/restart.go`](../../tools/tillr-drain/restart/restart.go), and `recordOperatorStartRequest` in [`tools/tillr-drain/keep/keep.go`](../../tools/tillr-drain/keep/keep.go)), and pin default `drain.*` self-sampling in `resolveFaceCommand` ([`tools/tillr-drain/internal/readfacetiming/sampler.go`](../../tools/tillr-drain/internal/readfacetiming/sampler.go)) to the running loop's own executable image (`/proc/self/exe` on Linux when no `Executable` hook is injected, falling back to `os.Executable()` elsewhere) *(designer decision, 2026-12-24; planned — not yet built on `HEAD`; not an owner ruling, and the owner may overturn it)* | Migrating during `tillr-roll` would publish a schema the still-running older loop cannot write (`D-RT3`, `D-RT4`, `store.CheckMigration`), and migrating inside a read face breaks the read-only contract ([`tillr-read-face-timing.md`](./tillr-read-face-timing.md#1-terms-rulings-and-non-goals)). Rejecting `version < store.SchemaVersion` in `restart` and `keep` (`c247c7bd`) causes standalone `tillr-roll` (`RequestSchemaRollRestarts` / `defaultRestart`), `tillr-drain restart`, `tillr-drain keep`, and `just tillr-restart` to return an error after `StageSchemaRoll` replaces `live/tillr-drain`, failing the handoff and leaving the store unmigrated; in parallel, resolving `drain.why` through `os.Executable()` on Linux invokes the newly staged higher-schema `live/tillr-drain` from the still-running older loop against the unmigrated store during the pre-restart window. |
