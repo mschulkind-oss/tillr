@@ -2,6 +2,7 @@ package runhistory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -256,6 +257,96 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	}
 	if got["item-tokens"].Tripped || got["item-tokens"].CumulativeTokens != 0 {
 		t.Fatalf("item-tokens after explicit retry = %+v, want reset", got["item-tokens"])
+	}
+}
+
+func TestReadCircuitBreakerStatesResetsOnSyncDefinitionChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	appendItemEvent := func(tx *store.Tx, kind, itemID string, at time.Time, criterionText, rank string) error {
+		body, err := json.Marshal(map[string]any{
+			"item_id":  itemID,
+			"title":    "Sync item",
+			"body_ref": "docs/roadmap.md#sync-item",
+			"state":    "in-queue",
+			"rank":     rank,
+			"criteria": []map[string]string{{
+				"criterion_id": "c1",
+				"text":         criterionText,
+				"claim_class":  "general",
+			}},
+			"blocked_by": []string{},
+			"workflow":   "single-worker@v1",
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at})
+		return err
+	}
+	appendRun := func(tx *store.Tx, itemID, runID string, attempt int, at time.Time) error {
+		start := at.UnixMilli()
+		eventSeq := attempt
+		if attempt == 5 {
+			eventSeq = 100
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+			 VALUES (?, ?, 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+			runID, itemID, run.StateExited, start, start+1000, eventSeq,
+		); err != nil {
+			return err
+		}
+		payload := []byte(fmt.Sprintf(`{"item_id":%q,"step":"no-op"}`, itemID))
+		_, err := tx.Append(event.Event{Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &runID, Payload: payload, At: at})
+		return err
+	}
+
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, itemID := range []string{"item-sync-narrowed", "item-sync-reranked"} {
+			if err := appendItemEvent(tx, item.AddKind, itemID, baseAt, "Cover the broad original scope", "a"); err != nil {
+				return err
+			}
+			for attempt := 1; attempt <= 4; attempt++ {
+				if err := appendRun(tx, itemID, fmt.Sprintf("%s-before-%d", itemID, attempt), attempt, baseAt.Add(time.Duration(attempt)*time.Minute)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := appendItemEvent(tx, item.UpdateKind, "item-sync-narrowed", baseAt.Add(5*time.Minute), "Cover only the narrowed part", "a"); err != nil {
+			return err
+		}
+		if err := appendItemEvent(tx, item.UpdateKind, "item-sync-reranked", baseAt.Add(5*time.Minute), "Cover the broad original scope", "b"); err != nil {
+			return err
+		}
+		return appendRun(tx, "item-sync-narrowed", "item-sync-narrowed-after", 5, baseAt.Add(6*time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		states, err := ReadCircuitBreakerStatesForItems(r, []string{"item-sync-narrowed", "item-sync-reranked"})
+		if err != nil {
+			return err
+		}
+		narrowed := states["item-sync-narrowed"]
+		if narrowed.Tripped || narrowed.FailedAttempts != 1 || narrowed.TotalAttempts != 1 || narrowed.CumulativeTokens != 100_000 {
+			t.Fatalf("narrowed sync definition = %+v, want one post-change attempt in a fresh generation", narrowed)
+		}
+		reranked := states["item-sync-reranked"]
+		if !reranked.Tripped || reranked.TrippedBy != "attempts" || reranked.FailedAttempts != 4 {
+			t.Fatalf("rank-only sync update = %+v, want the pre-update breaker generation preserved", reranked)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

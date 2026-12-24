@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -332,6 +333,51 @@ func hasGateNoVerdictCause(causes []storelog.RefusalCause) bool {
 		}
 	}
 	return false
+}
+
+type circuitBreakerBool bool
+
+func (b *circuitBreakerBool) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true", "1":
+		*b = true
+	case "false", "0", "null", "":
+		*b = false
+	default:
+		return fmt.Errorf("invalid boolean %q", raw)
+	}
+	return nil
+}
+
+type circuitBreakerCriterion struct {
+	ID         string `json:"criterion_id"`
+	Text       string `json:"text"`
+	ClaimClass string `json:"claim_class"`
+	LiveCheck  string `json:"live_check"`
+}
+
+type circuitBreakerItemDefinition struct {
+	Title       string                    `json:"title"`
+	BodyRef     string                    `json:"body_ref"`
+	Task        string                    `json:"task"`
+	DesignDoc   string                    `json:"design_doc"`
+	Seat        string                    `json:"seat"`
+	Express     circuitBreakerBool        `json:"express"`
+	Exclusive   circuitBreakerBool        `json:"exclusive"`
+	TrunkRepair circuitBreakerBool        `json:"trunk_repair"`
+	JudgeMode   string                    `json:"judge_mode"`
+	Workflow    string                    `json:"workflow"`
+	Prose       string                    `json:"prose"`
+	BlockedBy   []string                  `json:"blocked_by"`
+	Criteria    []circuitBreakerCriterion `json:"criteria"`
+}
+
+func circuitBreakerDefinitionEqual(a, b circuitBreakerItemDefinition) bool {
+	return a.Title == b.Title && a.BodyRef == b.BodyRef && a.Task == b.Task &&
+		a.DesignDoc == b.DesignDoc && a.Seat == b.Seat && a.Express == b.Express &&
+		a.Exclusive == b.Exclusive && a.TrunkRepair == b.TrunkRepair &&
+		a.JudgeMode == b.JudgeMode && a.Workflow == b.Workflow && a.Prose == b.Prose &&
+		slices.Equal(a.BlockedBy, b.BlockedBy) && slices.Equal(a.Criteria, b.Criteria)
 }
 
 // ReadCircuitBreakerStatesForItems evaluates the per-item retry circuit breaker for each
@@ -701,6 +747,53 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			return nil, storelog.ReadFailure(err)
 		}
 		eRows.Close()
+
+		// A sync-plan split can narrow or otherwise replace the definition of an existing
+		// sync item without writing an explicit amendment event. Compare item snapshots so
+		// those definition changes reset the breaker, while rank/state-only sync updates do
+		// not erase the existing generation.
+		definitionRows, err := r.Query(
+			`SELECT seq, kind, object_id, ts, payload FROM events
+			  WHERE object_id IN (SELECT value FROM json_each(?))
+			    AND kind IN (?, ?)
+			  ORDER BY seq`,
+			string(idsJSON), item.AddKind, item.UpdateKind,
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		previous := map[string]circuitBreakerItemDefinition{}
+		for definitionRows.Next() {
+			var seq int64
+			var kind, itemID string
+			var atRaw any
+			var raw []byte
+			if err := definitionRows.Scan(&seq, &kind, &itemID, &atRaw, &raw); err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			var current circuitBreakerItemDefinition
+			if err := json.Unmarshal(raw, &current); err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			prior, havePrior := previous[itemID]
+			previous[itemID] = current
+			if kind != item.UpdateKind || !havePrior || circuitBreakerDefinitionEqual(prior, current) {
+				continue
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
+		}
+		if err := definitionRows.Err(); err != nil {
+			definitionRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		definitionRows.Close()
 
 		// Design and stage retries carry item_id in their JSON payload.
 		dRows, err := r.Query(
