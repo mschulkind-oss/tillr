@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -29,6 +31,11 @@ type landedHistory struct {
 	landed   map[string]bool
 	rewrites map[string]string
 }
+
+// trunkFirstParentWalkLimit bounds the Git work done while checking ordinary
+// trunk movement. A cap-sized miss falls back to a bounded set of exact checks
+// so correctness is never inferred from a truncated walk.
+const trunkFirstParentWalkLimit = 1000
 
 func readLandedHistory(r *store.Reader) (landedHistory, error) {
 	lh := landedHistory{
@@ -249,14 +256,23 @@ func (t *Trunk) hasLostLandingInSpan(base, old, tip string, lh landedHistory) (b
 	if len(lh.landed) == 0 {
 		return false, nil
 	}
-	listed, err := t.git("rev-list", "--reverse", base+".."+old)
+	listed, complete, err := t.firstParentSpan(base, old)
 	if err != nil {
 		return true, err
 	}
 	var landedInSpan []string
-	for _, sha := range strings.Fields(listed) {
+	for _, sha := range listed {
 		if lh.landed[sha] {
 			landedInSpan = append(landedInSpan, sha)
+		}
+	}
+	// The normal walk is bounded. If it is truncated, compare the finite landing
+	// receipts with the span instead of extending the history walk. Sorting makes
+	// the fallback independent of map iteration and therefore deterministic.
+	if !complete {
+		landedInSpan, err = t.landedReceiptsInSpan(base, old, lh.landed)
+		if err != nil {
+			return true, err
 		}
 	}
 	if len(landedInSpan) == 0 {
@@ -278,11 +294,15 @@ func (t *Trunk) hasLostLandingInSpan(base, old, tip string, lh landedHistory) (b
 	if len(unmatched) == 0 {
 		return false, nil
 	}
-	_, oldIDs, err := t.spanPatchIDs(base + ".." + old)
+	_, oldIDs, err := t.patchIDsForCommits(unmatched)
 	if err != nil {
 		return true, err
 	}
-	newCommits, newIDs, err := t.spanPatchIDs(base + ".." + tip)
+	newCommits, _, err := t.firstParentSpan(base, tip)
+	if err != nil {
+		return true, err
+	}
+	_, newIDs, err := t.patchIDsForCommits(newCommits)
 	if err != nil {
 		return true, err
 	}
@@ -307,6 +327,51 @@ func (t *Trunk) hasLostLandingInSpan(base, old, tip string, lh landedHistory) (b
 	return false, nil
 }
 
+// firstParentSpan returns the bounded, oldest-first first-parent commits in
+// base..tip. complete is false when one more commit exists beyond the cap.
+func (t *Trunk) firstParentSpan(base, tip string) ([]string, bool, error) {
+	out, err := t.git("rev-list", "--first-parent", "--reverse",
+		"--max-count="+strconv.Itoa(trunkFirstParentWalkLimit+1), base+".."+tip)
+	if err != nil {
+		return nil, false, Externalf("reading bounded trunk history: %v", err)
+	}
+	commits := strings.Fields(out)
+	if len(commits) > trunkFirstParentWalkLimit {
+		start := len(commits) - trunkFirstParentWalkLimit
+		return commits[start:], false, nil
+	}
+	return commits, true, nil
+}
+
+func (t *Trunk) landedReceiptsInSpan(base, tip string, landed map[string]bool) ([]string, error) {
+	commits := make([]string, 0, len(landed))
+	for sha := range landed {
+		commits = append(commits, sha)
+	}
+	slices.Sort(commits)
+	var inSpan []string
+	for _, sha := range commits {
+		if sha == base {
+			continue
+		}
+		afterBase, err := t.historyAncestor(base, sha)
+		if err != nil || !afterBase {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		inTip, err := t.historyAncestor(sha, tip)
+		if err != nil {
+			return nil, err
+		}
+		if inTip {
+			inSpan = append(inSpan, sha)
+		}
+	}
+	return inSpan, nil
+}
+
 func (t *Trunk) historyMergeBase(a, b string) (string, bool, error) {
 	out, stderr, err := t.runGit(nil, "merge-base", a, b)
 	if t.ctx != nil && t.ctx.Err() != nil {
@@ -322,28 +387,25 @@ func (t *Trunk) historyMergeBase(a, b string) (string, bool, error) {
 	return "", false, Externalf("finding trunk merge-base: %s", failureText(stderr, err))
 }
 
-func (t *Trunk) spanPatchIDs(span string) ([]string, map[string]string, error) {
-	listed, err := t.git("rev-list", "--reverse", span)
-	if err != nil {
-		return nil, nil, err
-	}
-	commits := strings.Fields(listed)
+func (t *Trunk) patchIDsForCommits(commits []string) ([]string, map[string]string, error) {
 	if len(commits) == 0 {
 		return nil, map[string]string{}, nil
 	}
-	patches, stderr, err := t.runGit(nil, "log", "-p", "--reverse", "--format=%H", span)
+	args := []string{"log", "--no-walk", "-p", "--format=%H"}
+	args = append(args, commits...)
+	patches, stderr, err := t.runGit(nil, args...)
 	if t.ctx != nil && t.ctx.Err() != nil {
 		return nil, nil, t.ctx.Err()
 	}
 	if err != nil {
-		return nil, nil, Externalf("reading patches for %s: %s", span, failureText(stderr, err))
+		return nil, nil, Externalf("reading patches for bounded trunk commits: %s", failureText(stderr, err))
 	}
 	out, stderr, err := t.runGitStdin(t.repo, []byte(patches), nil, "patch-id", "--stable")
 	if t.ctx != nil && t.ctx.Err() != nil {
 		return nil, nil, t.ctx.Err()
 	}
 	if err != nil {
-		return nil, nil, Externalf("computing patch-ids for %s: %s", span, failureText(stderr, err))
+		return nil, nil, Externalf("computing patch-ids for bounded trunk commits: %s", failureText(stderr, err))
 	}
 	byCommit := make(map[string]string, len(commits))
 	scanner := bufio.NewScanner(strings.NewReader(out))
@@ -389,6 +451,22 @@ func (t *Trunk) storedTipExists(sha, which string) error {
 // Exit 1 is a negative ancestry answer; cancellation and Git failures are errors,
 // never evidence that history was rewritten.
 func (t *Trunk) historyAncestor(old, tip string) (bool, error) {
+	if old == tip {
+		return true, nil
+	}
+	// Recent fast-forwards are the normal path. This bounded first-parent walk
+	// avoids asking merge-base to inspect the whole reachable graph; a miss is
+	// inconclusive because the ancestor may be older than the cap, so preserve
+	// the exact result with the merge-base fallback.
+	out, err := t.git("rev-list", "--first-parent", "--max-count="+strconv.Itoa(trunkFirstParentWalkLimit), tip)
+	if err != nil {
+		return false, err
+	}
+	for _, sha := range strings.Fields(out) {
+		if sha == old {
+			return true, nil
+		}
+	}
 	_, stderr, err := t.runGit(nil, "merge-base", "--is-ancestor", old, tip)
 	if t.ctx != nil && t.ctx.Err() != nil {
 		return false, t.ctx.Err()

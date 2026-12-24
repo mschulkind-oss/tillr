@@ -869,8 +869,8 @@ func gitSubcommand(args []string) string {
 // is the question a patch branch's rewind refusal asks: a head that does not descend from
 // the branch's tip would drop the commits between them.
 func (t *Trunk) IsAncestor(ancestor, descendant string) bool {
-	_, err := t.git("merge-base", "--is-ancestor", ancestor, descendant)
-	return err == nil
+	ok, err := t.historyAncestor(ancestor, descendant)
+	return err == nil && ok
 }
 
 // MergeBase answers the commit two commits diverge from: the base a candidate's change is
