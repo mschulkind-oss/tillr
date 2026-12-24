@@ -251,17 +251,34 @@ func TestCodeAuditRunFailuresAreErrors(t *testing.T) {
 	}
 }
 
-func TestCodeAuditCountRefusesRewrittenAnchor(t *testing.T) {
+func TestCodeAuditCountReportsRewrittenAnchor(t *testing.T) {
 	t.Parallel()
 	f, l := codeAuditLoop(t, &triageSteps{})
+	ctx := context.Background()
 	base := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
-	head := landCodeAuditCommits(t, f.root, 0, 3)
+	old := landCodeAuditCommits(t, f.root, 0, 3)
 	host := l.codeAuditHost()
-	if n, err := host.Count(context.Background(), base, head); err != nil || n != 3 {
+	if n, err := host.Count(ctx, base, old); err != nil || n != 3 {
 		t.Fatalf("Count = %d, %v, want 3", n, err)
 	}
-	if _, err := host.Count(context.Background(), head, base); err == nil {
-		t.Fatal("an anchor off the trunk was counted")
+	unrelated := strings.TrimSpace(runGit(t, f.root, "commit-tree", "-m", "unrelated", "HEAD^{tree}"))
+	runGit(t, f.root, "reset", "-q", "--hard", base)
+	head := landCodeAuditCommits(t, f.root, 10, 2)
+	for name, tc := range map[string]struct{ anchor, mergeBase string }{
+		"shared history": {old, base},
+		"unrelated":      {unrelated, ""},
+		"pruned":         {strings.Repeat("1", 40), ""},
+	} {
+		_, err := host.Count(ctx, tc.anchor, head)
+		var rewritten *auditsched.CodeAuditRewrittenError
+		if !errors.As(err, &rewritten) || rewritten.MergeBase != tc.mergeBase {
+			t.Errorf("%s: Count = %v, want a rewrite with merge base %q", name, err, tc.mergeBase)
+		}
+	}
+	// A git failure that says nothing about the anchor must not move it.
+	var rewritten *auditsched.CodeAuditRewrittenError
+	if _, err := host.Count(ctx, base, strings.Repeat("2", 40)); err == nil || errors.As(err, &rewritten) {
+		t.Errorf("Count at a missing head = %v, want an ordinary error", err)
 	}
 }
 

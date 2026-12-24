@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/loops"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -27,6 +28,10 @@ const (
 	// codeAuditAnchorKey is the store meta row holding the trunk commit a new
 	// store starts auditing from. Once a cycle closes, its target takes over.
 	codeAuditAnchorKey = "code-audit.initial-anchor"
+
+	// CodeAuditReanchoredKind records that a trunk rewrite dropped the last audited
+	// commit, and where the audit resumed.
+	CodeAuditReanchoredKind = "drain.code-audit-reanchored"
 
 	codeAuditFailureKind = "session_failure"
 	codeAuditFiledKind   = "filed_item"
@@ -43,6 +48,37 @@ const (
 var DefaultCodeAuditConfigRelPath = filepath.Join("config", "tillr", "loops", loops.CodeAuditLoopID+".json")
 
 var codeAuditKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
+
+func init() {
+	if err := event.Register(CodeAuditReanchoredKind, "tillr-drain"); err != nil {
+		panic(err)
+	}
+}
+
+// CodeAuditRewrittenError is Count's answer when base is no longer on the trunk because its
+// history was rewritten. MergeBase is empty when the two histories share no commit.
+type CodeAuditRewrittenError struct {
+	Base, Head, MergeBase string
+}
+
+func (e *CodeAuditRewrittenError) Error() string {
+	return fmt.Sprintf("last audited commit %s is not on the trunk at %s", e.Base, e.Head)
+}
+
+// CodeAuditReanchor is the payload of a CodeAuditReanchoredKind event. The gap runs from
+// LostAnchor to TrunkHead: with a MergeBase, the next audits cover the trunk's side of it
+// from there; without one, nothing on the trunk through TrunkHead is audited.
+type CodeAuditReanchor struct {
+	LostAnchor string `json:"lost_anchor"`
+	Anchor     string `json:"anchor"`
+	MergeBase  string `json:"merge_base,omitempty"`
+	TrunkHead  string `json:"trunk_head"`
+	// AfterCycle is the latest closed cycle at the time, empty if none had closed. The
+	// new anchor holds until another cycle closes.
+	AfterCycle string `json:"after_cycle"`
+	// RetiredCycle is the failed cycle whose range the rewrite dropped, if one was open.
+	RetiredCycle string `json:"retired_cycle,omitempty"`
+}
 
 // CodeAuditReservation is one durably reserved cycle and the range it froze.
 type CodeAuditReservation struct {
@@ -90,8 +126,8 @@ type CodeAuditFiling struct {
 type CodeAuditHost struct {
 	// Head answers the current trunk commit.
 	Head func(context.Context) (string, error)
-	// Count answers how many first-parent commits head has past base. It returns an
-	// error when base is not an ancestor of head.
+	// Count answers how many first-parent commits head has past base. It returns a
+	// *CodeAuditRewrittenError when base is not an ancestor of head.
 	Count func(ctx context.Context, base, head string) (int, error)
 	// Admit takes backend capacity for one session. A non-empty hold says why none is free.
 	Admit func(context.Context) (release func(), hold string, err error)
@@ -124,6 +160,7 @@ func NewCodeAudit(root, storePath string, now func() time.Time, host CodeAuditHo
 
 type codeAuditState struct {
 	anchor   string
+	closed   string // the latest closed cycle, empty if none has closed
 	open     *CodeAuditReservation
 	failedAt int64 // when the open cycle's session failed; 0 while it may still finish
 	failures int   // sessions failed since the last verified close
@@ -132,7 +169,8 @@ type codeAuditState struct {
 // Step performs at most one audit: it reserves a due range before launching the paid
 // session, waits for that session, and settles its report. A failed session leaves its
 // cycle open, which keeps the alert raised, until a fresh session replaces it. The
-// anchor is the target of the latest closed cycle, so only a verified close moves it.
+// anchor is the target of the latest closed cycle, so only a verified close moves it, or a
+// recorded re-anchor after a trunk rewrite drops that commit.
 func (c *CodeAudit) Step(ctx context.Context) (StepResult, error) {
 	retry := StepResult{NextDelay: DefaultRetryDelay}
 	cfg, err := loops.LoadConfig(filepath.Join(c.root, DefaultCodeAuditConfigRelPath))
@@ -193,6 +231,13 @@ func (c *CodeAudit) Step(ctx context.Context) (StepResult, error) {
 	}
 
 	commits, err := c.host.Count(ctx, state.anchor, head)
+	var rewritten *CodeAuditRewrittenError
+	if errors.As(err, &rewritten) {
+		if err := c.reanchor(ctx, s, &state, head, rewritten.MergeBase); err != nil {
+			return retry, err
+		}
+		commits, err = c.host.Count(ctx, state.anchor, head)
+	}
 	if err != nil {
 		return retry, fmt.Errorf("auditsched: counting commits since %s: %w", state.anchor, err)
 	}
@@ -232,6 +277,35 @@ func (c *CodeAudit) Step(ctx context.Context) (StepResult, error) {
 	fill(&res)
 	report, runErr := c.host.Run(ctx, res)
 	return c.finish(ctx, s, res, report, runErr)
+}
+
+// reanchor records the gap a trunk rewrite left and moves state to the merge base, or to
+// head when the histories share nothing. A failed cycle on the dropped range is retired
+// first: a crash in between leaves the old anchor, so the next Step does this again.
+func (c *CodeAudit) reanchor(ctx context.Context, s *store.Store, state *codeAuditState, head, mergeBase string) error {
+	move := CodeAuditReanchor{LostAnchor: state.anchor, Anchor: mergeBase, MergeBase: mergeBase, TrunkHead: head, AfterCycle: state.closed}
+	if mergeBase == "" {
+		move.Anchor = head
+	}
+	if state.open != nil {
+		move.RetiredCycle = state.open.CycleID
+		if err := loops.EscalateCycle(ctx, s, move.RetiredCycle, CodeAuditActor, "session failed; a trunk rewrite dropped its anchor", c.now()); err != nil {
+			return fmt.Errorf("auditsched: retiring failed cycle %s: %w", move.RetiredCycle, err)
+		}
+		state.open = nil
+	}
+	payload, err := json.Marshal(move)
+	if err != nil {
+		return err
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: CodeAuditReanchoredKind, ObjectType: "loop", ObjectID: new(loops.CodeAuditLoopID), At: c.now(), Payload: payload})
+		return err
+	}); err != nil {
+		return fmt.Errorf("auditsched: re-anchoring code-audit from %s to %s: %w", move.LostAnchor, move.Anchor, err)
+	}
+	state.anchor = move.Anchor
+	return nil
 }
 
 // finish settles a report or records the session's failure. A canceled context leaves
@@ -395,8 +469,8 @@ func loadCodeAuditState(ctx context.Context, s *store.Store, head string) (codeA
 		state = codeAuditState{}
 		var closedRow int64
 		var payload string
-		err := r.QueryRow(`SELECT rowid, trigger_payload FROM audit_cycles WHERE loop_id = ? AND state = ? ORDER BY rowid DESC LIMIT 1`,
-			loops.CodeAuditLoopID, loops.CycleStateClosed).Scan(&closedRow, &payload)
+		err := r.QueryRow(`SELECT rowid, cycle_id, trigger_payload FROM audit_cycles WHERE loop_id = ? AND state = ? ORDER BY rowid DESC LIMIT 1`,
+			loops.CodeAuditLoopID, loops.CycleStateClosed).Scan(&closedRow, &state.closed, &payload)
 		switch {
 		case err == nil:
 			var closed CodeAuditReservation
@@ -411,6 +485,19 @@ func loadCodeAuditState(ctx context.Context, s *store.Store, head string) (codeA
 			}
 		default:
 			return fmt.Errorf("auditsched: reading latest closed code-audit: %w", err)
+		}
+		err = r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, CodeAuditReanchoredKind).Scan(&payload)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("auditsched: reading code-audit re-anchor: %w", err)
+		}
+		if err == nil {
+			var move CodeAuditReanchor
+			if err := json.Unmarshal([]byte(payload), &move); err != nil || move.Anchor == "" {
+				return fmt.Errorf("auditsched: latest code-audit re-anchor names no anchor")
+			}
+			if move.AfterCycle == state.closed {
+				state.anchor = move.Anchor
+			}
 		}
 
 		if err := r.QueryRow(`SELECT count(DISTINCT e.cycle_id) FROM audit_evidence e JOIN audit_cycles c ON c.cycle_id = e.cycle_id

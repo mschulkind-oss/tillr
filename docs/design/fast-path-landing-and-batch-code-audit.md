@@ -149,6 +149,8 @@ The audit state has one durable last-audited trunk SHA and, while running, one f
 
 Only one code-audit may be active. While it runs, later landings continue normally and do not queue another agent. The durable anchor advances only after verified completion of the frozen range. If the trunk advances past the frozen target, the next cycle audits from the anchor to the next target when the remaining count reaches `10` again. Overlap does not cause a re-run of the first range.
 
+If a history rewrite takes the last-audited commit off the trunk, the audit re-anchors at its merge base with the trunk, or at the current trunk tip when the two share no commit or the old commit has been pruned. It records the lost anchor, the new anchor, and the trunk tip in one `drain.code-audit-reanchored` event, and retires a failed cycle left open on the lost range. In the second case the commits through that tip stay unaudited, and the event is the record of that gap. Any other Git failure leaves the anchor where it is.
+
 ### 5.2 Detached, fresh, read-only auditor
 
 The code-audit is scheduled outside the ordinary and express lane capacities. It is one fresh model session with no resume continuation and no synchronous judge. It receives:

@@ -1490,12 +1490,12 @@ func (l *Loop) codeAuditHost() auditsched.CodeAuditHost {
 			return l.revParse(ctx, l.cfg.Root, l.trunkRef())
 		},
 		Count: func(ctx context.Context, base, head string) (int, error) {
-			ok, err := l.gitIsAncestor(ctx, base, head)
+			mergeBase, err := l.codeAuditMergeBase(ctx, base, head)
 			if err != nil {
 				return 0, err
 			}
-			if !ok {
-				return 0, fmt.Errorf("last audited commit %s is not on the trunk at %s", base, head)
+			if mergeBase != base {
+				return 0, &auditsched.CodeAuditRewrittenError{Base: base, Head: head, MergeBase: mergeBase}
 			}
 			out, err := l.git(ctx, l.cfg.Root, "rev-list", "--count", "--first-parent", base+".."+head)
 			if err != nil {
@@ -1527,6 +1527,28 @@ func (l *Loop) codeAuditHost() auditsched.CodeAuditHost {
 			return filer.FileCodeAuditFinding(ctx, res, f)
 		},
 	}
+}
+
+// codeAuditMergeBase answers the merge base of base and head, or "" when they share no
+// commit or base is gone from the repository, as after a rewrite and a prune. Any other git
+// failure is an error, because reading one as a rewrite would skip commits.
+func (l *Loop) codeAuditMergeBase(ctx context.Context, base, head string) (string, error) {
+	out, err := l.git(ctx, l.cfg.Root, "merge-base", base, head)
+	if err == nil {
+		return strings.TrimSpace(out), nil
+	}
+	// git's own failures exit 128, which also contains "exit status 1".
+	exitedOne := func(err error) bool { return strings.Contains(err.Error(), "exit status 1:") }
+	if exitedOne(err) {
+		return "", nil
+	}
+	if _, headErr := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", head+"^{commit}"); headErr != nil {
+		return "", err
+	}
+	if _, baseErr := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", base+"^{commit}"); baseErr != nil && exitedOne(baseErr) {
+		return "", nil
+	}
+	return "", err
 }
 
 // codeAuditBackend picks the review seat's backend, whose job is judging diffs, and falls

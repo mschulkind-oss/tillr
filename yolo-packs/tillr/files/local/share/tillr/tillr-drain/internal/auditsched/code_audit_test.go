@@ -25,6 +25,7 @@ type codeAuditFixture struct {
 	head   int
 	live   bool
 	hold   string
+	lost   map[string]string // rewritten-away commits and their merge base with the trunk
 	report func(CodeAuditReservation) (CodeAuditReport, error)
 	file   func(CodeAuditFinding) (CodeAuditFiling, error)
 
@@ -60,6 +61,9 @@ func (f *codeAuditFixture) restart() {
 	f.audit = NewCodeAudit(f.root, f.path, func() time.Time { return f.now }, CodeAuditHost{
 		Head: func(context.Context) (string, error) { return fmt.Sprintf("c%d", f.head), nil },
 		Count: func(_ context.Context, base, head string) (int, error) {
+			if mergeBase, ok := f.lost[base]; ok {
+				return 0, &CodeAuditRewrittenError{Base: base, Head: head, MergeBase: mergeBase}
+			}
 			var from, to int
 			if _, err := fmt.Sscanf(base+" "+head, "c%d c%d", &from, &to); err != nil {
 				return 0, err
@@ -434,5 +438,86 @@ func TestCodeAuditWithoutConfigIsIdle(t *testing.T) {
 	}
 	if res := f.step(); res.Ran || res.SkipReason != "config-missing" || res.NextDelay != 0 {
 		t.Fatalf("Step without a config = %+v", res)
+	}
+}
+
+func (f *codeAuditFixture) reanchors() []CodeAuditReanchor {
+	f.t.Helper()
+	var out []CodeAuditReanchor
+	if err := f.s.ReadTx(context.Background(), func(r *store.Reader) error {
+		events, err := r.EventsOfKind(0, CodeAuditReanchoredKind)
+		for _, e := range events {
+			var move CodeAuditReanchor
+			if err := json.Unmarshal(e.Payload, &move); err != nil {
+				return err
+			}
+			out = append(out, move)
+		}
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+// A rewrite that drops the audited commit is recorded once, and the audit resumes from the
+// merge base, or from the trunk head when the histories share nothing.
+func TestCodeAuditRewrittenTrunkReanchorsOnce(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ mergeBase, want string }{
+		"merge base": {"c6", "c6"},
+		"unrelated":  {"", "c12"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCodeAuditFixture(t, 0)
+			f.step()
+			f.head = 10
+			closed := f.step()
+			f.lost = map[string]string{"c10": tc.mergeBase}
+			f.head = 12
+			for range 2 {
+				if res := f.step(); res.Ran || res.SkipReason != "threshold-not-elapsed" {
+					t.Fatalf("Step after the rewrite = %+v", res)
+				}
+				f.restart()
+			}
+			want := CodeAuditReanchor{LostAnchor: "c10", Anchor: tc.want, MergeBase: tc.mergeBase, TrunkHead: "c12", AfterCycle: closed.CycleID}
+			if got := f.reanchors(); len(got) != 1 || got[0] != want {
+				t.Fatalf("re-anchors = %+v, want one %+v", got, want)
+			}
+			f.head = 22
+			f.step()
+			if len(f.runs) != 2 || f.runs[1].LastAuditedSHA != tc.want || f.anchor() != "c22" {
+				t.Fatalf("runs = %+v anchor=%s, want the second from %s and the close to move the anchor", f.runs, f.anchor(), tc.want)
+			}
+			// The closed cycle's own target can be rewritten away in turn.
+			f.lost["c22"] = "c20"
+			f.step()
+			if got := f.reanchors(); len(got) != 2 || f.anchor() != "c20" {
+				t.Fatalf("second rewrite: re-anchors = %+v anchor=%s", got, f.anchor())
+			}
+		})
+	}
+}
+
+func TestCodeAuditRewriteRetiresFailedCycle(t *testing.T) {
+	t.Parallel()
+	f := newCodeAuditFixture(t, 0)
+	f.step()
+	f.head = 10
+	f.report = func(CodeAuditReservation) (CodeAuditReport, error) { return CodeAuditReport{}, errors.New("timed out") }
+	failed, err := f.audit.Step(context.Background())
+	if err == nil {
+		t.Fatal("a failed audit reported no error")
+	}
+	f.lost, f.head, f.report = map[string]string{"c0": ""}, 11, noChangeReport
+	f.now = f.now.Add(codeAuditRetryBase)
+	f.step()
+	if got := f.reanchors(); len(got) != 1 || got[0].RetiredCycle != failed.CycleID || f.state(failed.CycleID) != loops.CycleStateEscalated {
+		t.Fatalf("re-anchors = %+v state=%s, want the failed cycle retired", got, f.state(failed.CycleID))
+	}
+	if f.anchor() != "c11" {
+		t.Fatalf("anchor = %s, want c11", f.anchor())
 	}
 }
