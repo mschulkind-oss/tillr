@@ -114,9 +114,13 @@ func TestRestoreSourcePinVerdicts(t *testing.T) {
 	head := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
 	runGit(t, root, "update-ref", itemPinRef(id), head)
 
-	// absent: the pin exists, but a proved absence must not be re-probed into a restore.
+	// absent: a proved absence is not re-probed into a restore. It starts clean at the base, so
+	// nothing is restored from the pin, and it errors only with no commit to start from.
+	if sha, err := s.restoreSourcePin(ctx, StageSpec{ItemID: id, BaseSHA: head, PinVerdict: PinVerdict{Kind: PinVerdictAbsent}}); err != nil || sha != "" {
+		t.Errorf("absent verdict with a base: sha=%q err=%v, want empty and no error", sha, err)
+	}
 	if _, err := s.restoreSourcePin(ctx, StageSpec{ItemID: id, PinVerdict: PinVerdict{Kind: PinVerdictAbsent}}); err == nil {
-		t.Error("absent verdict must return the missing-pin error")
+		t.Error("absent verdict with no start commit must return the missing-pin error")
 	}
 	// dropped: nothing is restored, even with a pin present.
 	if sha, err := s.restoreSourcePin(ctx, StageSpec{ItemID: id, PinVerdict: PinVerdict{Kind: PinVerdictDropped}}); err != nil || sha != "" {

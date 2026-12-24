@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -103,6 +104,11 @@ func TestWorktreeRestoreFailureProducesNoTerminalEnding(t *testing.T) {
 		LaneRoot: f.laneRoot,
 		Template: tpl,
 	}
+	// A pin that names a blob is an unresolvable pin, not an absent one, so staging fails on it.
+	blobFile := filepath.Join(t.TempDir(), "pin-blob.txt")
+	writeCollectFile(t, blobFile, "not a commit\n")
+	blob := strings.TrimSpace(runGit(t, f.root, "hash-object", "-w", blobFile))
+	runGit(t, f.root, "update-ref", itemPinRef(itemID), blob)
 	base := runGit(t, f.root, "rev-parse", "HEAD")
 	err := stager.Stage(ctx, StageSpec{
 		ItemID:      itemID,

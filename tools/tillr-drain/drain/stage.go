@@ -128,6 +128,9 @@ type StageSpec struct {
 	// PinVerdict is the stale-donor proof's verdict on refs/tillr/items/<item_id> (D-ISD3).
 	// The zero value is no verdict: the stager reads the pin itself after the scope gate.
 	PinVerdict PinVerdict
+	// ForkLane is set when the lane delivers to a fork checkout (Loop.laneForkTarget). A fork
+	// lane's absent pin is never a clean start: restoreSourcePin keeps its missing-pin error.
+	ForkLane bool
 	// CarriedPreserved is the preserved donor an operator retry carries forward (D-ORPD2).
 	// Its replay is applied before staging; the brief names it after the ref listing.
 	CarriedPreserved *PreservedWork
@@ -369,6 +372,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	itemBaseSHA := baseSHA
 	worktreeSpec := spec
 	restoredFromPin := ""
+	// restartedAtBase is set when an absent pin started the collected lane at spec.BaseSHA, which
+	// is then the item base (restoreCollectedWorktree; D-ISD3, Test 13).
+	restartedAtBase := false
 	if !isPoolLaneName(spec.LaneID) {
 		if _, statErr := os.Stat(primaryWorktree); os.IsNotExist(statErr) {
 			if spec.Continue {
@@ -376,6 +382,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 					endRead()
 					return Externalf("restoring collected worktree for %s: %v", spec.ItemID, rErr)
 				}
+				restartedAtBase = spec.PinVerdict.Kind == PinVerdictAbsent && spec.KeptHeadSHA == "" && spec.ItemID != ""
 			} else if spec.KeptHeadSHA == "" &&
 				((spec.Returned != nil && spec.Returned.Cause != RefusalConflict && spec.Returned.Cause != RefusalReverted && spec.Returned.Cause != RefusalLiveRun) ||
 					spec.DesignContinuationHead != "") {
@@ -422,7 +429,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	itemAllowed := append([]string(nil), recorded.AllowedPaths...)
 	if spec.Node != nil {
 		if spec.Continue && spec.KeptItemBaseSHA == "" {
-			if spec.ItemBaseSHA != "" {
+			if restartedAtBase {
+				itemBaseSHA = spec.BaseSHA
+			} else if spec.ItemBaseSHA != "" {
 				itemBaseSHA = spec.ItemBaseSHA
 			} else {
 				baseDir := laneDir
@@ -2746,7 +2755,14 @@ func (s *LaneStager) restoreSourcePin(ctx context.Context, spec StageSpec) (stri
 	ref := itemPinRef(spec.ItemID)
 	switch spec.PinVerdict.Kind {
 	case PinVerdictAbsent:
-		return "", fmt.Errorf("missing item branch pin %s: %w", ref, errItemPinAbsent)
+		// An absent pin is a normal state (the drain deletes an unfinished item's pin once trunk
+		// holds its commit), so a continued main-repository lane starts clean like dropped, at
+		// the kept head or else at the base. The missing-pin error stays when there is no commit
+		// to start from and when the lane delivers to a fork (D-ISD3, Test 13).
+		if spec.ForkLane || (spec.KeptHeadSHA == "" && spec.BaseSHA == "") {
+			return "", fmt.Errorf("missing item branch pin %s: %w", ref, errItemPinAbsent)
+		}
+		return "", nil
 	case PinVerdictDropped:
 		return "", nil
 	case PinVerdictKeep:
