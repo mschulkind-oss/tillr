@@ -8387,13 +8387,18 @@ func (l *Loop) cachedTrunkRefs() *startRefs {
 	if !c.Valid {
 		return nil
 	}
+	landRevision := ""
+	if c.LandRevisionTip == c.Tip {
+		landRevision = c.LandRevision
+	}
 	return &startRefs{
-		Tip:         c.Tip,
-		Green:       c.Green,
-		ReadGreen:   true,
-		PurePass:    true,
-		UnprovedSet: c.UnprovedSet,
-		BlockBases:  c.BlockBases,
+		Tip:          c.Tip,
+		LandRevision: landRevision,
+		Green:        c.Green,
+		ReadGreen:    true,
+		PurePass:     true,
+		UnprovedSet:  c.UnprovedSet,
+		BlockBases:   c.BlockBases,
 	}
 }
 

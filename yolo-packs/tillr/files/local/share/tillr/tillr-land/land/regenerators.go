@@ -51,9 +51,10 @@ type RegeneratorFailure struct {
 	Paths         []string `json:"paths,omitempty"`
 }
 
-// trunkRegenerators reads the regenerators committed at trunk. The commit is the authority:
-// a candidate's own .tillr.toml, or an uncommitted edit in a checkout, chooses no command.
-func (t *Trunk) trunkRegenerators(trunk string) (settings.Land, error) {
+// LandSettings reads the [land] settings committed at trunk, a commit. The commit is the
+// authority: a candidate's own .tillr.toml, or an uncommitted edit in a checkout, chooses no
+// command. The drain's planner compares their Revision with that of its own settings.
+func (t *Trunk) LandSettings(trunk string) (settings.Land, error) {
 	listing, err := t.git("ls-tree", "--full-tree", "-z", trunk, "--", ".tillr.toml")
 	if err != nil {
 		return settings.Land{}, Externalf("reading .tillr.toml at %s: %v", trunk, err)
@@ -98,7 +99,7 @@ func (t *Trunk) trunkRegenerators(trunk string) (settings.Land, error) {
 // write outside the checkout through an absolute path is not seen either: the commands are
 // the trunk's own, and this is not a sandbox.
 func (t *Trunk) regenerate(trunk, tree string) (*Regeneration, error) {
-	cfg, err := t.trunkRegenerators(trunk)
+	cfg, err := t.LandSettings(trunk)
 	if err != nil || len(cfg.Regenerators) == 0 {
 		return nil, err
 	}
@@ -444,7 +445,7 @@ func (t *Trunk) regenerateSquash(p *preparedLanding, req LandingRequest, trunk s
 // parent make of the plain squash, which is how a crashed landing of a regenerated tree is
 // told from another head's. It reruns them only when every difference is a derived path.
 func (t *Trunk) regeneratedMarker(parent, squashed, markerTree string) (bool, error) {
-	cfg, err := t.trunkRegenerators(parent)
+	cfg, err := t.LandSettings(parent)
 	if err != nil || len(cfg.Regenerators) == 0 {
 		return false, err
 	}

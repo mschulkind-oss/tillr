@@ -37,7 +37,11 @@ type TrunkCache struct {
 	Green       string
 	UnprovedSet map[string]bool
 	BlockBases  map[string]string
-	Valid       bool
+	// LandRevision identifies the [land] settings committed at LandRevisionTip. The two are
+	// one fact: NoteTrunkLanding moves Tip without reading the new commit's settings.
+	LandRevision    string
+	LandRevisionTip string
+	Valid           bool
 }
 
 // DocPrereqsCache holds the sync actor's latest cached document-sharing
@@ -382,13 +386,16 @@ func (s *State) SetCachedTrunk(next TrunkCache) bool {
 	prev := s.trunkCache
 	changed := !prev.Valid || prev.Tip != next.Tip || prev.Green != next.Green ||
 		!maps.Equal(prev.UnprovedSet, next.UnprovedSet) ||
-		!maps.Equal(prev.BlockBases, next.BlockBases)
+		!maps.Equal(prev.BlockBases, next.BlockBases) ||
+		prev.LandRevision != next.LandRevision || prev.LandRevisionTip != next.LandRevisionTip
 	s.trunkCache = TrunkCache{
-		Tip:         next.Tip,
-		Green:       next.Green,
-		UnprovedSet: maps.Clone(next.UnprovedSet),
-		BlockBases:  maps.Clone(next.BlockBases),
-		Valid:       next.Valid,
+		Tip:             next.Tip,
+		Green:           next.Green,
+		UnprovedSet:     maps.Clone(next.UnprovedSet),
+		BlockBases:      maps.Clone(next.BlockBases),
+		LandRevision:    next.LandRevision,
+		LandRevisionTip: next.LandRevisionTip,
+		Valid:           next.Valid,
 	}
 	s.cacheMu.Unlock()
 	if changed {

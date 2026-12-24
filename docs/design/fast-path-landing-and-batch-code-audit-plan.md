@@ -25,13 +25,32 @@ vantage:
 
 # Implementation plan: fast-path landing and batch code-audit
 
-**Status:** 2026-12-24. Decided and ready to build. Written against `360b88870e46f4caebefe7ffd7d4639769c66262`.
+**Status:** 2026-12-24. All five tasks have landed, but fp-5 is not connected to the drain, so the stage stays `DECIDED`. See [Build state](#build-state). Written against `360b88870e46f4caebefe7ffd7d4639769c66262`.
 
 **Design:** [`fast-path-landing-and-batch-code-audit.md`](./fast-path-landing-and-batch-code-audit.md).
 
 Precedence: the design wins on behavior; the current tree wins on facts; this plan is the first thing to correct if the tree has moved. Never twist production code to match a stale plan. Stop and report when a named symbol or path is gone, a predicted red test is not red, a fix escapes the task fence, or an unrelated gate fails.
 
 > **In short.** Five independent commits establish the trusted config contract, consume it for soft anti-collision dispatch, make routine build work single-worker, add one detached audit every 10 landed commits, and regenerate declared derived files before the exact final tree is gated and published.
+
+## Build state
+
+Checked on 2026-12-24 against `3ec47104c17ce148742dab3c4fcf482b759f0990`.
+
+| Task | Landed in | State |
+| :--- | :--- | :--- |
+| fp-1, regenerator settings | `d6c261c8` | Built. |
+| fp-2, soft disjoint dispatch | `c3281bb4` | Built. `Loop.derivedPathInputs` now gives the planner the running settings' derived paths, and `Loop.trunkLandRevision` reads the revision the lander will use from the trunk commit. The paths are excluded only when the two revisions match. `TestPassIgnoresDerivedPathsTheTrunkDeclares` and `TestLandedRegeneratorReachesTheRunningPlanner` cover it. |
+| fp-3, single-worker default | `263d8aac` | Built. |
+| fp-4, ten-commit code-audit | `5469d26f` | Built. `Loop.Run` starts the actor and each landing wakes it. |
+| fp-5, regeneration before the gate | `9e79645f` | Built in `tillr-land`; not connected to the drain. |
+
+Two pieces of fp-5 remain, in this order:
+
+1. **Handle `regenerated-tree-ungated` in the drain.** The lander answers with this reason when its regenerators change the tree. The caller must gate `regeneration.commit` against `regeneration.base_sha`, then run `pass` again with `--regenerated-verdict`. The drain treats the answer as an ordinary refusal: on 2026-12-24, `rg 'regenerated-verdict|RegeneratedVerdict|regenerated-tree-ungated|RegeneratedTreeUngated' tools config --glob '!tools/tillr-land/**'` returned nothing.
+2. **Declare `pack-sync` in `.tillr.toml`.** Declaring it first would make the drain refuse every landing whose pack mirror the regenerator changes. Until it is declared, no path is excluded in this repository.
+
+Both documents become `BUILT` when these two pieces land.
 
 ## Current map and tree correction
 

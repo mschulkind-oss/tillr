@@ -5,7 +5,7 @@ stage: DECIDED
 stage-since: 2026-12-24
 updated: 2026-12-24
 verified: 2026-12-24
-verified_commit: 360b88870e46f4caebefe7ffd7d4639769c66262
+verified_commit: 3ec47104c17ce148742dab3c4fcf482b759f0990
 tags:
   - tillr
   - drain
@@ -28,7 +28,12 @@ vantage:
 
 # Fast landing: avoid predictable collisions, keep routine work light, audit landed batches
 
-**Status:** 2026-12-24. Decided; nothing in this package is built. Current claims were checked against `360b88870e46f4caebefe7ffd7d4639769c66262`.
+**Status:** 2026-12-24. Decided and mostly built; one connection is still owed, so the stage stays `DECIDED`. Checked against `3ec47104c17ce148742dab3c4fcf482b759f0990`.
+
+- **Built:** strict regenerator settings, soft disjoint dispatch, the single-worker default, the ten-commit code-audit, regeneration inside `tillr-land`, and derived-path exclusion in the drain's planner.
+- **Owed:** the drain does not handle the lander's `regenerated-tree-ungated` answer. It never gates the regenerated commit or lands again with `--regenerated-verdict`, so [Section 6.2](#62-regenerate-before-the-final-gate) works through `tillr-land one` but not through the drain. This repository declares no regenerator until that is built.
+
+The [build plan](./fast-path-landing-and-batch-code-audit-plan.md#build-state) has the evidence for each task. [Section 2](#2-terms-and-current-seams) describes the tree before the build, at `360b88870e46f4caebefe7ffd7d4639769c66262`.
 
 > **In short.** `tillr-drain` should spend its concurrency on items that are likely to land independently: it predicts a touch-set before dispatch, softly prefers a ready item disjoint from running work, gives routine build items one worker instead of a synchronous judge round-trip, and catches cross-commit defects later in a non-blocking read-only code-audit. `tillr-land` regenerates declared derived files on the rebased tree, then gates that exact tree before publication.
 

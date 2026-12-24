@@ -513,6 +513,9 @@ type StartRefs struct {
 	UnprovedSet map[string]bool
 	BlockBases  map[string]string
 	GitEnv      []string
+	// LandRevision identifies the [land] settings committed at Tip, which are the ones the
+	// lander obeys. Empty means they were not read.
+	LandRevision string
 }
 
 func (s *StartRefs) Proved(ctx context.Context, root, mode string) (string, error) {

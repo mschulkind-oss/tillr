@@ -1768,11 +1768,16 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 			l.reportf("loop: dependency notices for %s..%s: %v\n", prev.Tip, tip, err)
 		}
 	}
+	landRevision := l.trunkLandRevision(ctx, tip)
+	landRevisionTip := ""
+	if landRevision != "" {
+		landRevisionTip = tip
+	}
 	green, err := provedLaneBaseAt(ctx, l.cfg.Root, l.gatePolicy.LaneBase, tip)
 	if err != nil {
 		// Record tip even if green is temporarily rewritten; observeTrunk /
 		// trunk reconciliation handles the rewrite without failing the actor.
-		return l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: tip, Valid: true}), nil
+		return l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: tip, LandRevision: landRevision, LandRevisionTip: landRevisionTip, Valid: true}), nil
 	}
 	var unprovedSet map[string]bool
 	var blockBases map[string]string
@@ -1815,11 +1820,13 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 		}
 	}
 	return l.actors.SetCachedTrunk(bgactors.TrunkCache{
-		Tip:         tip,
-		Green:       green,
-		UnprovedSet: unprovedSet,
-		BlockBases:  blockBases,
-		Valid:       true,
+		Tip:             tip,
+		Green:           green,
+		UnprovedSet:     unprovedSet,
+		BlockBases:      blockBases,
+		LandRevision:    landRevision,
+		LandRevisionTip: landRevisionTip,
+		Valid:           true,
 	}), nil
 }
 

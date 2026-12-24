@@ -10,7 +10,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -79,6 +81,50 @@ func (l *Loop) workflowDefaultsSettings() map[string]string {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()
 	return l.cfg.WorkflowDefaults
+}
+
+func (l *Loop) landSettings() settings.Land {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	return l.cfg.PostLanding.Land
+}
+
+// trunkLandRevision identifies the [land] settings the lander reads at tip, or answers "" when
+// they do not matter or cannot be read. It runs git only for a tip the cache has not read, and
+// never when the running settings declare no regenerator.
+func (l *Loop) trunkLandRevision(ctx context.Context, tip string) string {
+	if l.cfg.Root == "" || tip == "" || len(l.landSettings().Regenerators) == 0 {
+		return ""
+	}
+	if c := l.actors.CachedTrunk(); c.LandRevisionTip == tip {
+		return c.LandRevision
+	}
+	trunk, err := land.OpenTrunk(l.cfg.Root)
+	if err != nil {
+		return ""
+	}
+	trunk.SetContext(ctx)
+	trunk.Env = l.cfg.ChildEnv
+	committed, err := trunk.LandSettings(tip)
+	if err != nil {
+		return "" // the lander refuses the same settings and says why
+	}
+	return committed.Revision()
+}
+
+// derivedPathInputs answers the derived paths this loop's settings declare, with the revision
+// of those settings and of the ones the lander reads at the pass's trunk tip. The planner
+// ignores the paths only when the two are the same (D-FP11).
+func (l *Loop) derivedPathInputs(refs *startRefs) internalplanner.DerivedPathInputs {
+	running := l.landSettings()
+	if refs == nil || refs.LandRevision == "" || len(running.Regenerators) == 0 {
+		return internalplanner.DerivedPathInputs{}
+	}
+	return internalplanner.DerivedPathInputs{
+		PlannerRevision: running.Revision(),
+		LanderRevision:  refs.LandRevision,
+		Patterns:        running.DerivedPaths(),
+	}
 }
 
 func (l *Loop) candidateSizeLimitsSettings() *settings.CandidateSizeLimits {
@@ -192,7 +238,7 @@ func (l *Loop) reloadReviewRules(ctx context.Context, tip string) {
 }
 
 // reloadSettingsOnLanding re-reads .tillr.toml when a trunk landing changed it.
-// Settings consulted per pass, run or landing (roll, push, comments, workflows.default,
+// Settings consulted per pass, run or landing (roll, push, land.regenerators, comments, workflows.default,
 // sync.roadmaps, candidate_size, prose, intake) take effect immediately. Startup-only
 // settings (trunk.branch, lanes.express) stay at their running values and raise a
 // settings-drift alarm until the loop restarts or a later landing matches them.
@@ -278,6 +324,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Gate = next.Gate
 	l.cfg.PostLanding.Roll = next.Roll
 	l.cfg.PostLanding.Push = next.Push
+	l.cfg.PostLanding.Land = next.Land
 	l.cfg.PostLanding.Comments = next.Comments
 	l.cfg.PostLanding.WorkflowDefaults = next.WorkflowDefaults
 	l.cfg.PostLanding.Sync = next.Sync
