@@ -58,7 +58,9 @@ the `red-cap` reason remain in the code and can be removed.
   names no queue item: there is no `Tillr-Item:` trailer (ruling `D-RS3` in
   [queue persistence](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md#landing-receipts-without-commit-trailers)), and
   `Trunk.Move` fast-forwards the trunk onto it. The landed tree is the tree the verdict
-  judged unless the trunk moved, and the row records both so a reader can tell.
+  judged unless the trunk moved, and the row records both so a reader can tell. A tree the
+  trunk's regenerators changed is stricter: it lands only under a verdict for that exact tree
+  ([derived files](#derived-files-are-regenerated-before-the-trunk-moves)).
   The drain routes gated remote-sync repairs around the ordinary squash. It
   records a completed linear replay with the same landing row and event:
   `trunk_after` identifies the gated repair, and `replay_tip` identifies the landing branch
@@ -93,7 +95,8 @@ the `red-cap` reason remain in the code and can be removed.
     commit. The retry answers that row with exit 0 and writes nothing: no row, no event, no
     ref.
   - No row names the marker's commit, the commit is in the trunk's history, and it is
-    exactly this head's squash onto its own parent. The retry records that commit as the
+    exactly this head's squash onto its own parent, or what that parent's regenerators make
+    of the squash. The retry records that commit as the
     landing and does not move the trunk. Neither an unrelated commit with the same tree nor
     a different head for the same run passes that check.
   - Otherwise the retry squashes as a first landing would. A squash that would only
@@ -116,6 +119,32 @@ the `red-cap` reason remain in the code and can be removed.
   trunk landings with the identity from Git config in a scope a lane cannot write, not the
   worker's identity. It enforces no identity policy on anyone else's commits. Repositories
   that want additional identity checks should implement them in their own gate.
+
+## Derived files are regenerated before the trunk moves
+
+A repository may declare `[[land.regenerators]]` in `.tillr.toml`: commands that rewrite files
+derived from source ([design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/fast-path-landing-and-batch-code-audit.md#6-land-time-derived-file-regeneration)).
+After a clean squash, the lander runs them in a disposable checkout of the squashed tree. The code
+is [`land/regenerators.go`](land/regenerators.go).
+
+- **The trunk's commit chooses the commands.** The lander reads `.tillr.toml` from the trunk tip,
+  never from the candidate or from an uncommitted edit. With no regenerator declared, nothing runs.
+- **Commands get no shell.** Each is an argv array, run in declared order with no input, its own
+  timeout and a git repository separate from the real one. A `*` in an argument stays a `*`.
+- **Only declared paths may change.** A change outside the command's own `derived_paths`, a derived
+  path through a symlink that leaves the repository, a non-zero exit, a timeout, or a second run
+  that changes the first run's output is refused as `regenerator-failed`. The record's
+  `regeneration.failure` names the regenerator, the cause and the paths. A program that cannot be
+  started is an external failure (exit 4), not a refusal of the candidate.
+- **The regenerated tree needs its own verdict.** When the commands change the tree, the landing is
+  refused as `regenerated-tree-ungated`, and `regeneration.commit` and `regeneration.base_sha` name
+  what to gate. The gate cannot run inside the landing, because `land.lock` is held. The caller
+  gates that commit and runs the same `pass` again with `--regenerated-verdict`. If the trunk moved
+  meanwhile, the answer is a new commit to gate. `one` does all of this itself, for up to five
+  gates. When the commands change nothing, the original verdict still decides.
+
+This is not a sandbox. A command that writes outside its checkout through an absolute path is not
+detected, and a change to an ignored, untracked file is not reported because it cannot land.
 
 ## Known cases the marker does not settle
 

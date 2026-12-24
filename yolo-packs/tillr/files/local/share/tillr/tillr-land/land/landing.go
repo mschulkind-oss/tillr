@@ -74,6 +74,15 @@ const (
 	// ReasonReconciliationFault means ReconcileSnapshot detected a contradictory tuple
 	// whose blast radius covers this item (or a shared-state global halt).
 	ReasonReconciliationFault = "reconciliation-fault"
+	// ReasonRegeneratorFailed means a [[land.regenerators]] command failed, timed out,
+	// changed a path it did not declare, or changed its own output on a second run.
+	// Landing.Regeneration.Failure says which.
+	ReasonRegeneratorFailed = "regenerator-failed"
+	// ReasonRegeneratedTreeUngated means the regenerators changed the squashed tree and no
+	// verdict binds the result. It is not a finding about the candidate: the caller gates
+	// Landing.Regeneration.Commit against Regeneration.BaseSHA and lands again with
+	// LandingRequest.RegeneratedVerdict.
+	ReasonRegeneratedTreeUngated = "regenerated-tree-ungated"
 )
 
 // Reasons answers every refusal reason this utility can emit.
@@ -90,6 +99,8 @@ func Reasons() []string {
 		ReasonTrunkRewritten,
 		ReasonAlreadyOnTrunk,
 		ReasonUnchangedTree,
+		ReasonRegeneratorFailed,
+		ReasonRegeneratedTreeUngated,
 	}
 }
 
@@ -156,6 +167,8 @@ type Landing struct {
 	// landing left, or bytes the owner saved after the trunk moved, with the ref that
 	// holds them. A landing with no fault leaves no recovery ref.
 	Faults []string `json:"faults,omitempty"`
+	// Regeneration is what the trunk's regenerators did to the squash; nil when none ran.
+	Regeneration *Regeneration `json:"regeneration,omitempty"`
 }
 
 // Landed reports whether this landing moved the trunk ref.
@@ -230,6 +243,12 @@ type LandingRequest struct {
 	// RunDir is the commit-list directory; empty uses <git-common-dir>/tillr/runs/<run-id>.
 	RunDir  string
 	Verdict Verdict
+	// RegeneratedVerdict judged the commit an earlier ReasonRegeneratedTreeUngated refusal
+	// named. It is used only when the regenerated tree and the trunk tip are the ones it
+	// binds; Verdict must still bind the head.
+	RegeneratedVerdict *Verdict
+	// regenerations keeps each prepared tree across this landing's own retries.
+	regenerations map[string]*Regeneration
 	// ScopeOwns is the drain's effective [scope] owns. Empty is an unscoped landing, which
 	// is checked by nothing here; non-empty refuses any changed path outside ScopeOwns and
 	// SharedPaths.
@@ -294,6 +313,7 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 	if err := checkLandingRequest(req); err != nil {
 		return Landing{}, err
 	}
+	req.regenerations = map[string]*Regeneration{}
 	if err := t.HasCommit(req.BaseSHA); err != nil {
 		return Landing{}, err
 	}
@@ -743,6 +763,12 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 			p.landing.Faults = append(p.landing.Faults, faults...)
 			p.landing.Result, p.landing.Reason = ResultLanded, ""
 			p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = parent, marker, landedTree
+			// A regenerated landing was published under its second verdict. A retry that does
+			// not carry it keeps the head's verdict and tree, which is all it can prove.
+			if v := req.RegeneratedVerdict; v != nil && v.TreeSHA == landedTree && v.BaseSHA == parent &&
+				(v.Result == VerdictPass || v.Result == VerdictPassInherited) {
+				p.landing.VerdictID, p.landing.GatedTree = v.VerdictID, landedTree
+			}
 		}
 	}
 	if notLandable {
@@ -810,13 +836,21 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 				p.landing.Result, p.landing.Reason = ResultRefused, ReasonAlreadyOnTrunk
 			} else if p.squash.Conflicted() {
 				p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, p.squash.Conflicts
+			} else if ready, rerr := t.regenerateSquash(&p, req, trunkBefore); rerr != nil {
+				return p, rerr
+			} else if !ready {
+				// The refusal is set on p.landing.
 			} else if failures, berr := t.buildFailures(req, p.landing.GatedTree, p.squash.Tree); berr != nil {
 				return p, berr
 			} else if len(failures) > 0 {
 				p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
 			} else {
-				passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
-				for _, chk := range req.Verdict.Checks {
+				verdict := req.Verdict
+				if v := req.RegeneratedVerdict; v != nil && v.VerdictID == p.landing.VerdictID && v.TreeSHA == p.landing.GatedTree {
+					verdict = *v
+				}
+				passedOnCandidate := make(map[string]bool, len(verdict.Checks))
+				for _, chk := range verdict.Checks {
 					if chk.Result == VerdictPass {
 						passedOnCandidate[chk.CheckID] = true
 					}
@@ -1338,6 +1372,11 @@ func checkLandingRequest(req LandingRequest) error {
 	}
 	if _, err := NormalizeKind(req.Kind); err != nil {
 		return err
+	}
+	if req.RegeneratedVerdict != nil {
+		if err := checkVerdict(*req.RegeneratedVerdict); err != nil {
+			return err
+		}
 	}
 	if req.BaseRef == "" {
 		return Usagef("a landing needs a base ref: a landing onto no branch is a landing in the wrong place")

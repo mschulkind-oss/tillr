@@ -12,6 +12,7 @@
     "--observed-trunk",
     "--base-ref",
     "--verdict",
+    "--regenerated-verdict",
     "--kind",
     "--now",
     "--lock",

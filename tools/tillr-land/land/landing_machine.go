@@ -226,10 +226,17 @@ func RecoverPublishingClaims(ctx context.Context, s *store.Store, t *Trunk, at t
 		if err != nil {
 			return report, err
 		}
-		published := false
+		published, landedTree := false, ""
 		if t.HasCommit(c.commitSHA) == nil {
 			published, err = t.historyAncestor(c.commitSHA, tip)
 			if err != nil {
+				return report, err
+			}
+		}
+		if published {
+			// The commit's own tree: a moved trunk or a regenerator makes it differ from the
+			// candidate's.
+			if landedTree, err = t.TreeOf(c.commitSHA); err != nil {
 				return report, err
 			}
 		}
@@ -261,7 +268,7 @@ func RecoverPublishingClaims(ctx context.Context, s *store.Store, t *Trunk, at t
 						TrunkBefore: c.trunkBefore,
 						TrunkAfter:  c.commitSHA,
 						GatedTree:   treeSHA,
-						LandedTree:  treeSHA,
+						LandedTree:  landedTree,
 					}, at); err != nil {
 						return err
 					}

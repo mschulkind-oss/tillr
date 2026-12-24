@@ -155,8 +155,7 @@ func (t *Trunk) MessageSource(base, head, source string) (string, error) {
 // other commits' subjects in the body, with the first commit's author date.
 // A merge that answers trunk's own tree is an Empty squash and writes no commit.
 func (t *Trunk) SquashWithMessage(base, trunk, head, source string, at time.Time) (Squash, error) {
-	identity, err := t.LandingIdentity()
-	if err != nil {
+	if _, err := t.LandingIdentity(); err != nil {
 		return Squash{}, err
 	}
 	mergeBase := t.squashMergeBase(base, trunk, head)
@@ -180,15 +179,29 @@ func (t *Trunk) SquashWithMessage(base, trunk, head, source string, at time.Time
 	if tree == trunkTree {
 		return Squash{Tree: tree, Empty: true}, nil
 	}
-	message, authorDate, err := t.squashMessageAndDate(base, trunk, source)
+	commit, err := t.commitSquash(base, trunk, source, tree, at)
 	if err != nil {
 		return Squash{}, err
 	}
+	return Squash{Commit: commit, Tree: tree}, nil
+}
+
+// commitSquash writes the one commit that carries tree onto trunk, with the landing
+// identity and the message and author date of the commits in base..source.
+func (t *Trunk) commitSquash(base, trunk, source, tree string, at time.Time) (string, error) {
+	identity, err := t.LandingIdentity()
+	if err != nil {
+		return "", err
+	}
+	message, authorDate, err := t.squashMessageAndDate(base, trunk, source)
+	if err != nil {
+		return "", err
+	}
 	commit, stderr, err := t.runGit(stampedCommitEnv(identity, authorDate, at), "commit-tree", tree, "-p", trunk, "-m", message)
 	if err != nil {
-		return Squash{}, Externalf("writing the squash of %s onto %s in %s: %s", head, trunk, t.repo, failureText(stderr, err))
+		return "", Externalf("writing the squash of %s onto %s in %s: %s", source, trunk, t.repo, failureText(stderr, err))
 	}
-	return Squash{Commit: strings.TrimSpace(commit), Tree: tree}, nil
+	return strings.TrimSpace(commit), nil
 }
 
 // squashMergeBase answers the merge-base commit for three-way merging head onto trunk.
@@ -433,7 +446,8 @@ func (t *Trunk) MarkLanded(runID, commit string) error {
 // already carries, and the trunk commit it was squashed onto. Both must hold, so no tree
 // comparison alone can satisfy it: the marker commit is in tip's history (an interleaved
 // later landing does not hide it), and it is exactly the squash of base..head onto its own
-// parent (a later, different head for the same run is not it). An unrelated commit with the
+// parent, or what the parent's regenerators make of that squash (a later, different head for
+// the same run is not it). An unrelated commit with the
 // same tree is never the marker's commit, because only the lander writes the marker, and it
 // writes one only for a non-empty squash, so a marker commit always changed something.
 func (t *Trunk) RecoveredLanding(base, head, marker, tip string) (string, bool, error) {
@@ -460,7 +474,11 @@ func (t *Trunk) RecoveredLanding(base, head, marker, tip string) (string, bool, 
 	if err != nil {
 		return "", false, err
 	}
-	return parent, merged == markerTree, nil
+	if merged == markerTree {
+		return parent, true, nil
+	}
+	regenerated, err := t.regeneratedMarker(parent, merged, markerTree)
+	return parent, regenerated, err
 }
 
 // Identity is the author and committer a landing publishes: the identity the repository's

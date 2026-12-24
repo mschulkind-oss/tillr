@@ -83,6 +83,7 @@ func passFace(args []string) int {
 	observed := fs.String("observed-trunk", "", "the loop's last observed trunk tip; a rewrite refuses the landing under the lock")
 	baseRef := fs.String("base-ref", "", "the branch to land onto (default: the checkout's branch)")
 	verdictPath := fs.String("verdict", "", "the gate.verdict record that judged the head")
+	regeneratedPath := fs.String("regenerated-verdict", "", "the gate.verdict record for the commit a regenerated-tree-ungated refusal named")
 	kind := fs.String("kind", land.KindFinal, "the landing kind: final or early")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	lockPath := fs.String("lock", "", "the land lock file; defaults to <git-common-dir>/land.lock")
@@ -100,13 +101,17 @@ func passFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	raw, err := os.ReadFile(*verdictPath)
-	if err != nil {
-		return fail(land.Usagef("reading %s: %v", *verdictPath, err))
-	}
-	verdict, err := land.DecodeVerdict(raw)
+	verdict, err := readVerdict(*verdictPath)
 	if err != nil {
 		return fail(err)
+	}
+	var regenerated *land.Verdict
+	if *regeneratedPath != "" {
+		v, err := readVerdict(*regeneratedPath)
+		if err != nil {
+			return fail(err)
+		}
+		regenerated = &v
 	}
 	trunk, err := land.OpenTrunk(*repo)
 	if err != nil {
@@ -133,7 +138,7 @@ func passFace(args []string) int {
 
 	req := land.LandingRequest{
 		Kind: *kind, ItemID: *item, RunID: *run, BaseRef: ref, BaseSHA: *base, HeadSHA: *head,
-		Verdict: verdict, At: at, LockPath: *lockPath, LockWait: *lockWait,
+		Verdict: verdict, RegeneratedVerdict: regenerated, At: at, LockPath: *lockPath, LockWait: *lockWait,
 		MessageFrom: *messageFrom, RunDir: *runDir, ObservedTrunk: *observed,
 		ObserveLock: os.Getenv("TILLR_LAND_OBSERVE") == "1",
 		ScopeOwns:   scopeOwns, SharedPaths: sharedPaths,
@@ -143,6 +148,14 @@ func passFace(args []string) int {
 		return fail(err)
 	}
 	return reportLanding(landed, at)
+}
+
+func readVerdict(path string) (land.Verdict, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return land.Verdict{}, land.Usagef("reading %s: %v", path, err)
+	}
+	return land.DecodeVerdict(raw)
 }
 
 // oneFace gates and lands one branch in one command: the manual landing a coordinator runs

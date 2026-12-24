@@ -63,6 +63,8 @@ ReasonAlreadyOnTrunk
 ReasonItemNotLandable
 ReasonReconciliationFault
 ReasonRedCap
+ReasonRegeneratedTreeUngated
+ReasonRegeneratorFailed
 ReasonScopeViolation
 ReasonTrunkRewritten
 ReasonTrunkUncommitted
@@ -76,6 +78,13 @@ RecordReplayLanding
 RecoverPublishingClaims
 RecoveryPrefix
 RecoveryReport
+Regeneration
+RegeneratorExit
+RegeneratorExternalSymlink
+RegeneratorFailure
+RegeneratorNotIdempotent
+RegeneratorTimeout
+RegeneratorUndeclaredPath
 ResetOwnerHooks
 ResultLanded
 ResultRefused

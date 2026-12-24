@@ -88,7 +88,7 @@ func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing
 	if err != nil {
 		return Landing{}, err
 	}
-	return Land(ctx, s, t, LandingRequest{
+	landing := LandingRequest{
 		Kind:        req.Kind,
 		ItemID:      item,
 		RunID:       run,
@@ -102,7 +102,26 @@ func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing
 		CapNow:      req.CapNow,
 		LockPath:    req.LockPath,
 		LockWait:    req.LockWait,
-	})
+	}
+	// A regenerated tree is gated outside the land lock, like the head was. The trunk can
+	// move meanwhile, which makes another tree to gate; the bound keeps a busy trunk from
+	// holding this command forever.
+	const maxRegeneratedGates = 5
+	for gates := 0; ; gates++ {
+		landed, err := Land(ctx, s, t, landing)
+		if err != nil || landed.Reason != ReasonRegeneratedTreeUngated || gates == maxRegeneratedGates {
+			return landed, err
+		}
+		regen := landed.Regeneration
+		verdict, err := judge(t, req, regen.BaseSHA, regen.Commit)
+		if err != nil {
+			return Landing{}, err
+		}
+		if verdict.BaseSHA != regen.BaseSHA || verdict.TreeSHA != regen.Tree {
+			return Landing{}, Usagef("the gate %q was given the regenerated commit %s and answered a verdict for another tree or base", req.Gate[0], regen.Commit)
+		}
+		landing.RegeneratedVerdict = &verdict
+	}
 }
 
 // judge runs the gate program over the change and answers the verdict it emitted.
