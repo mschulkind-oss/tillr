@@ -2,11 +2,11 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-24
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
-summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built, s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is already satisfied by the global refusal of non-empty per-seat escalation lists."
+summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built (s1 is retired from dispatch as of 2026-12-24), s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is already satisfied by the global refusal of non-empty per-seat escalation lists."
 
 vantage:
   status-chip: true
@@ -21,7 +21,7 @@ vantage:
 
 [`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for fixed-threshold repair escalation that neither stops unrelated progress nor creates an owner hold by count. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) and [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) remain pruned Option A design decisions. The 2026-12-22 ruling removes automatic threshold dispatch of revert, so `s5` exposes only an explicitly invoked, gated `mechanic-revert`; targeted fix-forward repair remains the automatic post-gate path. Former [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) is settled by the global refusal of non-empty per-seat `escalate` lists. Every remaining engineering detail is a designer decision the owner may overturn.
 
-Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is satisfied by existing `Policy.CheckEscalate` behavior and owns no dispatch.
+Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1` also carries a `Cancelled by ruling:` marker so sync does not queue it again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is satisfied by existing `Policy.CheckEscalate` behavior and owns no dispatch.
 
 Key live-tree invariants that every task must preserve:
 
@@ -42,17 +42,20 @@ Key live-tree invariants that every task must preserve:
 
 ### Task s1: Add `[mechanic]` settings and record convergence-epoch `mechanic_readings`
 
-Implement [`D-MC5`](./tillr-mechanic-escalation.md#D-MC5) ([Section 3](./tillr-mechanic-escalation.md#3-fixed-thresholds-in-tillrtoml-and-live-readings)) as an observation-first slice with no routing change yet. Add `[mechanic]` (`non_converging_refusals = 5`, `distinct_failing_causes = 4`, `unproved_trunk_landings = 10`, `mechanic_refusal_limit = 3`, `max_concurrent = 1`) to [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) and [`tools/tillr-drain/drain/settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), compute convergence-epoch `mechanic_readings` (`standing: "fixed-by-ruling"`, `ruling_ref: "R-MC1"`) in new package `tools/tillr-drain/internal/mechanic/`, embed `mechanic_readings` on `drain.refusal` payloads in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go), and re-expose the latest current-epoch `mechanic_readings` from store events in `ShowWithQuestions` ([`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go)) on `tillr item show`'s JSON `item.record` envelope (leaving `showFace` in [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go) JSON-only with no new flags and leaving [`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod) untouched).
+**Already built in `b69225ac`; nothing is left to build.** The marker below retires the task: sync creates no item for it, leaves a finished item alone, and closes an unfinished one. The close is refused while another open item still depends on this one, so `s2` and `s6` no longer name `s1` under `After:`. The [`D-MC11`](./tillr-mechanic-escalation.md#D-MC11) change to the epoch rule is separate work, built with [the spent conflict head change](./spent-conflict-head.md#5-build-scope-and-tests-d-sch4). The rest of this entry records what `b69225ac` was asked to do.
+
+Implement [`D-MC5`](./tillr-mechanic-escalation.md#D-MC5) ([Section 3](./tillr-mechanic-escalation.md#3-fixed-thresholds-in-tillrtoml-and-live-readings)) as an observation-first slice with no routing change yet. Add `[mechanic]` (`non_converging_refusals = 5`, `distinct_failing_causes = 4`, `unproved_trunk_landings = 10`, `mechanic_refusal_limit = 3`, `max_concurrent = 1`) to [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) and [`tools/tillr-drain/drain/settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), compute convergence-epoch `mechanic_readings` (`standing: "fixed-by-ruling"`, `ruling_ref: "R-MC1"`) in new package `tools/tillr-drain/internal/mechanic/`, embed `mechanic_readings` on `drain.refusal` payloads in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go), and re-expose the latest current-epoch `mechanic_readings` from store events in `ShowWithQuestions` ([`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go)) on `tillr item show`'s JSON `item.record` envelope (adding no flags to `showFace` and leaving [`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod) untouched).
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
 - **Waits on questions:** none
+- **Cancelled by ruling:** `docs/design/tillr-mechanic-escalation.md#D-MC5` - designer's reconciliation on 2026-12-24 (not an owner ruling; the owner may overturn it): all three criteria (`c1`–`c3`) already landed on trunk in `b69225ac`, leaving no repository change for this task.
 - **Verify:** `go test -C tools/tillr ./settings ./packsync && go test -C tools/tillr-drain . ./internal/mechanic ./drain -run 'TestArchitecture|Test.*Mechanic|Test.*Settings' && go test -C tools/tillr-item . ./item -run 'Test.*Show|Test.*Mechanic'`
 - **Criteria:**
   - **c1:** [`tools/tillr/settings/settings.go`](../../tools/tillr/settings/settings.go) parses `[mechanic]` from the trusted root/trunk `.tillr.toml` (leaving `settings.ReadChecksDir` restricted to `[gate] checks_dir` on candidate worktrees), supplies `DefaultMechanicSettings()` (`5`, `4`, `10`, `3`, `1`) when `[mechanic]` is absent, refuses `<= 0` values (and `distinct_failing_causes < 2`) so `tillr-drain loop --check` exits `2`, prints `mechanic={refusals:...,causes:...,unproved_landings:...,mechanic_limit:...,max_concurrent:...}` in `StartupLine()`, and updates `l.cfg.PostLanding.Mechanic` on trunk `.tillr.toml` landings in `reloadSettingsOnLanding` ([`tools/tillr-drain/drain/settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go)).
   - **c2:** New package `tools/tillr-drain/internal/mechanic/` computes `mechanic_readings` over the item's current convergence epoch - resetting after the newest `item.add` (`object_id == <id>`), split filing (`item.update` on `object_id == <id>` with `waiting_on.source == "split"`, or `item.split-answer` on `object_id == <id>` with `status == "split"`), `item.conflict` (`object_id == <id>` with `status == "answered"`), `drain.stale-base` (`payload.item_id == <id>`), or `item.wait-released` (`object_id == <id>`) - and excludes `AttemptInfrastructure`, quota pauses, `gate-no-verdict`, `verify-no-verdict`, `gate-stall-rerun`, and non-candidate lander errors per [Landing Principle 5](./landing-principles.md#5-only-verdicts-charge). This is the rule as built; [`D-MC11`](./tillr-mechanic-escalation.md#D-MC11) (2026-12-24, not built) narrows the `item.conflict` reset to the first event for each answer, and is built with [the spent conflict head change](./spent-conflict-head.md).
-  - **c3:** Candidate-verdict `drain.refusal` payloads (`refusalPayload` in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go)) embed `mechanic_readings` from the first candidate refusal onward without changing post-refusal routing yet; `ShowWithQuestions` in [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go) reads `.tillr/state.db`'s `events` table via `r *store.Reader` (without importing `tools/tillr-drain` or modifying [`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod), `ReadStored`, or `itemPayload`) to attach `fields["mechanic_readings"]` verbatim from the item's newest `drain.refusal` in its current convergence epoch onto `tillr item show --store <path> --item <id>`'s JSON `item.record` envelope (keeping `showFace` in [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go) JSON-only with no `--json` or text mode and omitting `mechanic_readings` when no refusal in the current epoch carries it); `TestArchitecture` passes; and `just pack-sync` keeps `yolo-packs/tillr/` synced.
+  - **c3:** Candidate-verdict `drain.refusal` payloads (filled by `attachMechanicReadings` in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go)) embed `mechanic_readings` from the first candidate refusal onward without changing post-refusal routing yet; `ShowWithQuestions` in [`tools/tillr-item/item/show.go`](../../tools/tillr-item/item/show.go) reads `.tillr/state.db`'s `events` table via `r *store.Reader` (without importing `tools/tillr-drain` or modifying [`tools/tillr-item/go.mod`](../../tools/tillr-item/go.mod), `ReadStored`, or `itemPayload`) to attach `fields["mechanic_readings"]` verbatim from the item's newest `drain.refusal` in its current convergence epoch onto `tillr item show --store <path> --item <id>`'s JSON `item.record` envelope (omitting `mechanic_readings` when no refusal in the current epoch carries it; this task adds no text mode, and the optional `--text` flag on `showFace` came later in `23e4a8c5`); `TestArchitecture` passes; and `just pack-sync` keeps `yolo-packs/tillr/` synced.
 
 ### Task s2: Add `SeatMechanic`, dedicated pool, brief template, lane shims, and `MechanicBoundaryViolation`
 
@@ -60,7 +63,7 @@ Implement [`D-MC4`](./tillr-mechanic-escalation.md#D-MC4), [`D-MC7`](./tillr-mec
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** s1
+- **After:** none
 - **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr-item ./item -run 'Test.*Seat' && go run -C tools/tillr-gate . shards tools/tillr-run -k 4 && go test -C tools/tillr-drain . ./internal/boundary ./internal/mechanic ./internal/policy ./drain -run 'TestArchitecture|Test.*Mechanic|Test.*Policy' && go test -C tools/tillr ./packsync`
 - **Criteria:**
@@ -119,7 +122,7 @@ Implement [`D-MC2`](./tillr-mechanic-escalation.md#D-MC2), [`D-MC3`](./tillr-mec
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** s1, s4
+- **After:** s4
 - **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr ./eventcontract ./packsync && go test -C tools/tillr-drain . ./holdrules ./internal/mechanic ./drain -run 'TestArchitecture|TestContract|TestEveryReasonConstantHasAHoldRule|Test.*Escalat|Test.*Mechanic|Test.*Split' && go test -C tools/tillr-view . -run 'TestWaitingEveryDrainReasonHasARule'`
 - **Criteria:**
