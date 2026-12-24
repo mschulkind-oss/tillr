@@ -3,7 +3,7 @@ title: "Stop repeated rebase conflicts on identical (node_base_sha, trunk_sha) p
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 tags:
   - tillr
   - drain
@@ -22,7 +22,7 @@ vantage:
 
 # Stop repeated rebase conflicts on identical `(node_base_sha, trunk_sha)` pairs structurally
 
-**Status:** 2026-12-23. Decided; implementation has not started. Verified against `caa4989e5dfe`. [`D-RCPB1`](#D-RCPB1) through [`D-RCPB4`](#D-RCPB4) in the [Decision Ledger](#5-decision-ledger) are designer's decisions (synthesized from the filed operator request, standing owner rulings, and the existing [green-trunk rebase](../reference/tillr-green-trunk-worker-rebase.md) and [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md) contracts), not owner rulings; the owner may overturn any of them.
+**Status:** 2026-12-24. The repeat stop ([`D-RCPB1`](#D-RCPB1) through [`D-RCPB4`](#D-RCPB4)) is in the tree (`bc7a90b8`). [`D-RCPB5`](#D-RCPB5), which removes a false conflict that trips that stop, is decided and not built. The diagnosis in [Section 1](#1-diagnosis-and-ground-truth-on-caa4989e5dfe) describes the tree at `caa4989e5dfe`, before the stop was built. All five are designer's decisions (synthesized from filed requests, standing owner rulings, and the existing [green-trunk rebase](../reference/tillr-green-trunk-worker-rebase.md) and [judge and lifecycle](../reference/tillr-judge-and-lifecycle.md) contracts), not owner rulings; the owner may overturn any of them.
 
 > **In short.** Commits `3417a0e7` and `c8acc567` eliminated the known between-node continuation replay loop by advancing durable lane base files and retiring conflicted unlaunched successors, yet `tools/tillr-drain` still carries no defense-in-depth guard keyed on the exact `(node_base_sha, trunk_sha)` pair that failed `git rebase --onto`. Because `conflictRepeatsIn` in [`tools/tillr-drain/drain/conflict.go`](../../tools/tillr-drain/drain/conflict.go) compares only `ConflictEndingKey` across *distinct* run IDs and `writeConflictRefusal` deduplicates repeated conflict refusals on the same predecessor run ID, any unretired continuation, stale-base restage, or pre-gate replay that re-attempts rebasing the exact same commit `H` onto the exact same target `T` can still loop without tripping `D-JL12`. This design adds a cycle-scoped durable **structural stop on identical repeat**: every `*candidateRebaseConflict` caller passes `RebaseTargetSHA: conflict.Tip` into `routeConflict`; the first conflict on `(item_id, node_base_sha, trunk_sha)` in a retry cycle follows `D-JL12` and `D-WR8` unchanged while stamping `rebase_node_base_sha` and `rebase_trunk_sha` on `RefusalPayload`; a repeated conflict on that exact pair in the same retry cycle halts immediately via `holdRepeatedRebaseConflict`, retiring any unlaunched successor and holding on `ReasonStageFailed` (between-node staging) or `ReasonSettleFailed` (pre-gate/examination) without emitting `conflict-owner` or introducing an arbitrary numeric retry counter.
 
@@ -40,7 +40,7 @@ vantage:
 - [Operating rulings Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next) and [Section 3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds) (owner ruling, 2026-12-19) retire `conflict-owner` and `operator_next`, requiring routine machinery repeat faults to settle through `drain` defect-escalatable holds or `conflict-whale`; and
 - [`D-JL12`](../reference/tillr-judge-and-lifecycle.md#D-JL12) (owner ruling, 2026-11-20) remains completely intact for ordinary worker landing conflicts on changed commits or moved trunk tips.
 
-Designer's decisions [`D-RCPB1`](#D-RCPB1)–[`D-RCPB4`](#D-RCPB4) remain open to owner review and overturn.
+Designer's decisions [`D-RCPB1`](#D-RCPB1)–[`D-RCPB5`](#D-RCPB5) remain open to owner review and overturn.
 
 **Reads with:** [Green-trunk worker notifications and bounded rebase](../reference/tillr-green-trunk-worker-rebase.md), [Judge and lifecycle](../reference/tillr-judge-and-lifecycle.md), [Landing principles](./landing-principles.md), [Operating rulings](../reference/operating-rulings.md), and [Bound consecutive orphaned workflow restarts on `conflict-answer` nodes structurally](./conflict-answer-orphan-restart-bound.md).
 
@@ -132,9 +132,41 @@ In `(*Loop).routeConflict` ([`tools/tillr-drain/drain/conflict.go`](../../tools/
    - Clearing via `tillr-drain retry` or `tillr-drain clear-fault` (or landing of the auto-filed drain defect in drain-source repositories) advances `cycleStartSeq` (via `retries[itemID]` or `itemFaultClearedKind`), allowing the next authorized attempt to proceed cleanly.
    - Neither path ever writes `ReasonConflictOwner`, `item.HoldCauseConflictOwner`, or an `operator_next` wait, honoring [Operating rulings Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next), [Section 1.9](../reference/operating-rulings.md#19-spend-circuit-breakers-route-to-the-whale-not-the-owner), and [Section 3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds).
 
+### 3.3 A between-node rebase replays only commits the target lacks (`D-RCPB5`)
+
+The stop in [Section 3.1](#31-structural-stop-on-identical-repeat-d-rcpb2) assumes that the conflict is real. A between-node rebase can also report a conflict that the lane's own work does not have. `rebaseWorkflowLaneOntoTarget` runs `git rebase --onto <target> <item base>`, using the lane's recorded item base as the *exclusion base* (the commit whose history git leaves out of the replay). When the lane's commit was cut from a newer trunk commit than the recorded item base, git also replays the trunk commits between the two. The target already contains those commits, and replaying one of them can conflict with a later trunk edit of the same lines.
+
+**Evidence (2026-12-24).** One lane was held as `stage-failed` by the repeat stop, with `docs/design/tillr-review-rules-plan.md` as the conflicting path. Each commit was replayed by itself with `git merge-tree --write-tree --merge-base=<commit>^ <target> <commit>`:
+
+- The lane's commit `e1f8253f0f2a` replayed onto the target `ed2955e7e448` without a conflict, and it does not change the reported path. [unlanded]
+- Trunk commit `bcb111c5`, an ancestor of both the lane's commit and the target, conflicted on exactly the reported path. Trunk commit `4c84ae9e` edits the same file later.
+
+The lane's commit could not have caused the reported conflict, so the rebase must have replayed trunk commits. The recorded item base itself was not read; this follows from the replay results.
+
+**Contract:**
+
+1. **Choose the exclusion base from the commit being replayed.** After restoring the lane to the commit it will replay, and before starting the rebase, `rebaseWorkflowLaneOntoTarget` ([`tools/tillr-drain/drain/trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go)) passes the recorded item base, that commit and the target to `effectivebase.EffectiveBase` ([`tools/tillr-drain/internal/effectivebase/effectivebase.go`](../../tools/tillr-drain/internal/effectivebase/effectivebase.go)). It uses the answer as the exclusion base. `preRebaseRepairedTrunk` in the same file already does this for its own rebase.
+2. **Keep the helper's existing fallback.** It returns the merge base of the commit and the target only when the commit has one parent and the recorded item base is an ancestor of that merge base. In every other case it returns the recorded item base, and the rebase behaves as it does today.
+3. **An error from the helper is a staging error, not a conflict.** Return it before the rebase starts, and record no conflict refusal.
+4. **Change nothing else in the function.** The candidate's `BaseSHA`, the base files written after success or conflict, the base-advanced note, and the pair key all stay as they are.
+5. **Real conflicts are still stopped.** If the lane's own commits conflict with the target, the first conflict returns to the producer and an identical repeat is held, as [Section 3.1](#31-structural-stop-on-identical-repeat-d-rcpb2) says.
+
+**How an existing hold clears.** No new clearing code is needed. In a repository that holds the drain's source, the `stage-failed` hold waits on the defect item filed for it. `clearLandedItemFaults` ([`tools/tillr-drain/drain/item_fault.go`](../../tools/tillr-drain/drain/item_fault.go)) clears the hold after that item lands and the running drain contains the landing. The clear starts a new retry cycle, so the held pair is tried again, this time with the right exclusion base.
+
+**Not covered.** `rebaseCandidateOntoTip` also passes a candidate's recorded base to git unchanged. It runs after a gate failure, and a repeated conflict there is held as `settle-failed`, so it is not the cause of this `stage-failed` hold. Changing it is separate work.
+
 ---
 
 ## 4. Build scope, reference update, pack sync, and verification (`D-RCPB4`)
+
+The files and tests below belong to the repeat stop, which is built. The remaining work is [`D-RCPB5`](#D-RCPB5):
+
+- **Code:** `rebaseWorkflowLaneOntoTarget` in [`tools/tillr-drain/drain/trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go), which already imports `effectivebase`. Then run `just pack-sync` to update the mirror under `yolo-packs/tillr/files/local/share/tillr/tillr-drain/`.
+- **Regression test, written first, in [`tools/tillr-drain/drain/trunk_green_test.go`](../../tools/tillr-drain/drain/trunk_green_test.go):** leave the lane's recorded item base at the fixture base. Add two trunk commits that edit the same line of `base.txt`, cut the lane's commit from the second one so that it changes only another file, then advance the trunk once more and stage the next node against that tip. Before the fix, this records a conflict refusal. After it, the node is staged, no conflict refusal or item fault exists, and the lane's head is one commit on top of the target that holds only the lane's change.
+- **Existing tests that must still pass:** `TestStageDispatchesBetweenNodeRebaseTrunkGreen`, `TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted` and `TestRepeatedBetweenNodeRebaseConflictPairHoldsAndRetiresSuccessor`.
+- **Reference:** add the exclusion-base rule to [Section 4 of the green-trunk reference](../reference/tillr-green-trunk-worker-rebase.md#4-multi-node-nodebasesha-pre-gate-take-in-and-conflict-handling-d-wr6-d-wr7-d-wr8) in the build commit.
+
+**The repeat stop:**
 
 - **Files in scope (zero new non-test `.go` files in `tools/tillr-drain/drain/`):**
   - [`tools/tillr-drain/internal/steps/land_outcome.go`](../../tools/tillr-drain/internal/steps/land_outcome.go): add `RebaseTargetSHA string` to `LandOutcome`.
@@ -159,7 +191,7 @@ In `(*Loop).routeConflict` ([`tools/tillr-drain/drain/conflict.go`](../../tools/
 
 ## 5. Decision Ledger
 
-All entries below are **designer's decisions** (synthesized from the filed operator request, standing owner rulings, and the existing rebase and conflict-routing contracts on 2026-12-23), not owner rulings. The owner may overturn any entry.
+All entries below are **designer's decisions** (synthesized from filed requests, standing owner rulings, and the existing rebase and conflict-routing contracts on the dates shown), not owner rulings. The owner may overturn any entry.
 
 | ID | Decision | Rejected alternative | Provenance | Basis |
 | :--- | :--- | :--- | :--- | :--- |
@@ -167,3 +199,4 @@ All entries below are **designer's decisions** (synthesized from the filed opera
 | <a id="D-RCPB2"></a>`D-RCPB2` | **Apply a structural stop on identical repeat: the first rebase conflict on `(item_id, node_base_sha, trunk_sha)` in a retry cycle follows `D-JL12` and `D-WR8` unchanged; a second conflict on that exact pair in the same retry cycle halts immediately without an arbitrary numeric retry budget.** | Adding a configurable or hardcoded numeric retry counter (`max_rebase_retries = N`), replacing `D-JL12`'s `ConflictEndingKey` rule for ordinary worker landing conflicts, or looping endlessly on deterministic git rebase failures. | Designer (from operator request), 2026-12-23 | Obeys [`D-JL10`](../reference/tillr-judge-and-lifecycle.md#D-JL10), [`OQ-PT6`](./tillr-planning-node-model-tiering.md#OQ-PT6), [Landing principles Section 4](./landing-principles.md#4-every-outcome-is-state-changing) and [Section 6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop), and matches [`D-CAOR1`](./conflict-answer-orphan-restart-bound.md#D-CAOR1) and [`D-CACB2`](./conflict-answer-check-no-verdict.md#D-CACB2). |
 | <a id="D-RCPB3"></a>`D-RCPB3` | **On a repeated `(item_id, node_base_sha, trunk_sha)` rebase conflict, call `(*Loop).holdRepeatedRebaseConflict`: atomically retire any unlaunched successor (`retireConflictedSuccessor`) and record `ReasonStageFailed` (`drain.item-fault`) for between-node staging conflicts (`successor != nil`, preserving `D-JL37` retryable `run_id`), or record `ReasonSettleFailed` for pre-gate/examination conflicts (`successor == nil`), preserving the `refs/tillr/runs/<run_id>` evidence pin and never emitting `conflict-owner` or `item.HoldCauseConflictOwner`.** | Emitting `conflict-owner` / `HoldCauseConflictOwner`, adding a new hold reason outside `holdrules.go` / `isRoutineDefectEscalatable`, or cancelling staging without retiring the unlaunched continuation (which lets `restorePendingBeforeClaim` replay the loop). | Designer (from operator request), 2026-12-23 | Satisfies [Operating rulings Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next), [Section 1.9](../reference/operating-rulings.md#19-spend-circuit-breakers-route-to-the-whale-not-the-owner), and [Section 3.6](../reference/operating-rulings.md#36-conflict-and-obstacle-routing-without-owner-holds), frees the lane immediately (`D-JL13`), and auto-files deduplicated drain defects in drain-source repos while alerting the whale in consumer repos. |
 | <a id="D-RCPB4"></a>`D-RCPB4` | **Deliver in existing Go files (`land_outcome.go`, `hooks.go`, `trunk_repair.go`, `loop.go`, `gate_conflict.go`, `conflict.go`, `conflict_restart.go`, `trunk_green_test.go`), update `docs/reference/tillr-green-trunk-worker-rebase.md` Section 4, and run `just pack-sync` with zero new non-test `.go` files in `tools/tillr-drain/drain/`.** | Creating a new domain `.go` file in `tools/tillr-drain/drain/` or omitting the reference doc / pack mirror update. | Designer (from operator request), 2026-12-23 | Keeps `TestArchitecture` green and keeps `stage: CURRENT` reference docs and pack mirrors synchronized on landing. |
+| <a id="D-RCPB5"></a>`D-RCPB5` | **`rebaseWorkflowLaneOntoTarget` takes its exclusion base from `effectivebase.EffectiveBase`, so a between-node rebase does not replay trunk commits that the target already contains.** Not built. | Clearing or retrying the `stage-failed` hold on a timer (the same rebase conflicts again), loosening the repeat stop (real conflicts would loop), or rewriting the recorded item base files (other code reads them, and the rebase alone needs the newer base). | Designer (from a request the drain filed for a `stage-failed` hold), 2026-12-24 | [Section 3.3](#33-a-between-node-rebase-replays-only-commits-the-target-lacks-d-rcpb5): the lane's own commit replays cleanly, and an older trunk commit reproduces the reported conflict. `preRebaseRepairedTrunk` already chooses its base this way. |
