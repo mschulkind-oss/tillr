@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -190,7 +191,7 @@ func whyFace(args []string) int {
 	if *root != "" {
 		whyRoot := whyLaneRoot(*root, *laneRootArg, repositorySettings.Drain.LaneRoot, repositorySettings.Drain.LaneRootSet)
 		tick.LaneRoot = whyRoot
-		wtSnap := measureWhyWorktreesFromInputs(*root, whyRoot, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
+		wtSnap := measureWhyWorktreesFromInputs(ctx, *path, *root, whyRoot, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
 		tick.WorktreeSnapshot = &wtSnap
 		if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {
 			return fail(err)
@@ -650,8 +651,15 @@ func whyLaneRoot(root, explicit, configured string, configuredSet bool) string {
 	return laneRoot
 }
 
-func measureWhyWorktreesFromInputs(root, laneRoot string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
-	snap, _ := worktreebudget.MeasureLaneRoot(laneRoot, inUse)
+func measureWhyWorktreesFromInputs(ctx context.Context, storePath, root, laneRoot string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
+	dirs, err := lanepool.ListLaneDirs(ctx, storePath, laneRoot)
+	laneIDs := make([]string, 0, len(dirs))
+	if err == nil {
+		for _, dir := range dirs {
+			laneIDs = append(laneIDs, dir.LaneID)
+		}
+	}
+	snap, _ := worktreebudget.MeasureIndexedLaneRoot(laneRoot, laneIDs, inUse)
 	snap.CountLimit = 0 // no count bound: only the disk check limits worktrees
 	snap.DiskBudgetBytes = bounds.EffectiveDiskBudgetBytes(agentLimit)
 	snap.RunLogBytes = worktreebudget.MeasureRunLogs(root)

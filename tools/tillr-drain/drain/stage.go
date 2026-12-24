@@ -1365,6 +1365,26 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		}
 		recordStageWorkingMethodDeliveries(ctx, s.Store, spec.RunID, spec.ItemID, methodSel, nowFn())
 	}
+	if err := s.indexLaneDir(ctx, spec.LaneID, spec.ItemID, laneDir, now()); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *LaneStager) indexLaneDir(ctx context.Context, laneID, itemID, path string, at time.Time) error {
+	if s.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, s.Store, true)
+	if err != nil {
+		return fmt.Errorf("indexing staged lane %s: %w", laneID, err)
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		return lanepool.UpsertLaneDir(tx, lanepool.LaneDir{LaneID: laneID, ItemID: itemID, Path: path, State: "active", UpdatedAt: at})
+	}); err != nil {
+		return fmt.Errorf("indexing staged lane %s: %w", laneID, err)
+	}
 	return nil
 }
 

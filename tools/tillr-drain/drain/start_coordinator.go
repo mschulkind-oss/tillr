@@ -7,10 +7,10 @@ import (
 	"maps"
 	"os"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -401,13 +401,10 @@ func (l *Loop) idleLaneEpochs() map[string]int {
 	for _, lane := range lanes {
 		add(lane, l.cfg.LaneRoot != "" && (l.cfg.ItemWorktrees || !isPoolLaneName(lane)))
 	}
-	if l.cfg.LaneRoot != "" {
-		if entries, err := os.ReadDir(l.cfg.LaneRoot); err == nil {
+	if l.cfg.LaneRoot != "" && l.cfg.Store != "" {
+		if entries, err := lanepool.ListLaneDirs(context.Background(), l.cfg.Store, l.cfg.LaneRoot); err == nil {
 			for _, entry := range entries {
-				if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-					continue
-				}
-				add(entry.Name(), true)
+				add(entry.LaneID, true)
 			}
 		}
 	}

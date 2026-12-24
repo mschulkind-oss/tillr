@@ -268,5 +268,5 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if s.Store != "" {
 		recordStageWorkingMethodDeliveries(ctx, s.Store, spec.RunID, spec.ItemID, methodSel, now())
 	}
-	return nil
+	return s.indexLaneDir(ctx, spec.LaneID, spec.ItemID, laneDir, now())
 }

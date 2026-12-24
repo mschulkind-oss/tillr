@@ -381,7 +381,8 @@ func TestTakePlainBoundaryExcludesLoopManagedLaneRootDirs(t *testing.T) {
 	if violations, err := ComparePlain(before, after); err != nil || len(violations) != 0 {
 		t.Fatalf("ComparePlain(.caches/.pool-lanes) = (%v, %v), want no violations", violations, err)
 	}
-	// An unexpected top-level directory under laneRoot is still caught.
+	// Unindexed historical or unowned top-level directories are outside the
+	// boundary's active-set contract and do not trigger a root-wide listing.
 	if err := os.MkdirAll(filepath.Join(laneRoot, "rogue-dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestTakePlainBoundaryExcludesLoopManagedLaneRootDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TakePlainBoundary(afterRogue): %v", err)
 	}
-	if violations, err := ComparePlain(before, afterRogue); err != nil || len(violations) != 1 {
-		t.Fatalf("ComparePlain(rogue-dir) = (%v, %v), want 1 violation", violations, err)
+	if violations, err := ComparePlain(before, afterRogue); err != nil || len(violations) != 0 {
+		t.Fatalf("ComparePlain(rogue-dir) = (%v, %v), want no active-set violations", violations, err)
 	}
 }

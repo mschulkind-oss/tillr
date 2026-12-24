@@ -290,7 +290,7 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 	wtDone := make(chan struct{})
 	go func() {
 		defer close(wtDone)
-		worktreeBytes = measureWorktreeBytes(wtCtx, laneRoot)
+		worktreeBytes = measureWorktreeBytes(wtCtx, storePath, laneRoot)
 	}()
 
 	storeCtx, storeCancel := context.WithTimeout(context.Background(), briefStoreTimeout)
@@ -531,23 +531,42 @@ func populateWorkersFromOS(storePath string, brief *operatorBrief) {
 	}
 }
 
-func measureWorktreeBytes(ctx context.Context, laneRoot string) int64 {
-	if laneRoot == "" || ctx.Err() != nil {
+func measureWorktreeBytes(ctx context.Context, storePath, laneRoot string) int64 {
+	if storePath == "" || laneRoot == "" || ctx.Err() != nil {
 		return 0
 	}
-	entries, err := os.ReadDir(laneRoot)
+	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return 0
 	}
+	defer s.Close()
+	var paths []string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT path FROM lane_dirs ORDER BY lane_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var path string
+			if err := rows.Scan(&path); err != nil {
+				return err
+			}
+			paths = append(paths, path)
+		}
+		return rows.Err()
+	}); err != nil {
+		return 0
+	}
 	var total int64
-	for _, entry := range entries {
+	for _, dir := range paths {
 		if ctx.Err() != nil {
 			break
 		}
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if filepath.Dir(dir) != filepath.Clean(laneRoot) {
 			continue
 		}
-		wt := filepath.Join(laneRoot, entry.Name(), "worktree")
+		wt := filepath.Join(dir, "worktree")
 		_ = filepath.WalkDir(wt, func(_ string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return filepath.SkipAll

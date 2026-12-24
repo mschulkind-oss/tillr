@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -207,25 +208,32 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 			return nil, err
 		}
 
-		// Record top-level entries under <lane-root> (excluding active sibling dirs and
-		// loop-managed Tier-2 internal directories such as .caches and .pool-lanes).
-		topEntries, err := os.ReadDir(absLaneRoot)
-		if err != nil {
-			return nil, fmt.Errorf("reading lane root %s: %w", absLaneRoot, err)
+		// The caller already supplies the bounded active lane set from the lane
+		// directory index. Snapshot those paths directly instead of listing every
+		// historical top-level entry under the lane root.
+		activeAtRoot := map[string]bool{}
+		for laneDir := range laneSet {
+			if filepath.Dir(laneDir) == absLaneRoot {
+				activeAtRoot[laneDir] = true
+			}
+		}
+		for target := range targetSet {
+			if filepath.Dir(target) == absLaneRoot {
+				activeAtRoot[target] = true
+			}
 		}
 		var laneRootEntries []PlainEntry
-		for _, de := range topEntries {
+		for full := range activeAtRoot {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if de.IsDir() && defaultPlainLaneRootExcludeDirs[de.Name()] {
-				continue
-			}
-			full := filepath.Join(absLaneRoot, de.Name())
 			if siblingSet[full] {
 				continue
 			}
-			entry, err := statPlainEntry(de.Name(), full, budget)
+			entry, err := statPlainEntry(filepath.Base(full), full, budget)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

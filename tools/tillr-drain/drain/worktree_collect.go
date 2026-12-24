@@ -258,15 +258,13 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	}
 	l.mu.Unlock()
 
-	if entries, err := os.ReadDir(l.cfg.LaneRoot); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-				if l.hasLaneCondition(entry.Name(), ReasonLaneChildren) {
-					inUse[entry.Name()] = true
-				}
-			}
+	l.laneMu.Lock()
+	for laneID, condition := range l.laneConditions {
+		if condition.reason == ReasonLaneChildren {
+			inUse[laneID] = true
 		}
 	}
+	l.laneMu.Unlock()
 
 	var idleMeta map[string]idleWorktreeCandidate
 	var poolScratchMeta []idleWorktreeCandidate
@@ -278,18 +276,17 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	if hook := collectIdleWorktreesScanHook.Load(); hook != nil {
 		(*hook)()
 	}
-	entries, err := os.ReadDir(l.cfg.LaneRoot)
-	if err != nil && !os.IsNotExist(err) {
+	entries, err := lanepool.ListLaneDirs(ctx, l.cfg.Store, l.cfg.LaneRoot)
+	if err != nil {
 		return worktreebudget.Snapshot{}, err
 	}
 	var poolScratchToCheck []poolScratchEntry
 	var itemLanes []string
+	indexedLaneIDs := make([]string, 0, len(entries))
 	itemScratchByLane := map[string][]poolScratchEntry{}
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		laneID := entry.Name()
+		laneID := entry.LaneID
+		indexedLaneIDs = append(indexedLaneIDs, laneID)
 		if drainmodel.IsPoolLaneName(laneID) {
 			for _, ps := range l.scanPoolScratchEntries(laneID) {
 				runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
@@ -759,13 +756,20 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	}
 
 	preservePaths := l.postLandingSettings().Pool.PreservePaths
-	snap, err := worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
+	snap, err := worktreebudget.MeasureIndexedLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, indexedLaneIDs, inUse, preservePaths...)
 	if err != nil {
 		return worktreebudget.Snapshot{}, err
 	}
 	snap.CountLimit = countLimit
 	snap.DiskBudgetBytes = diskBudgetBytes
 	snap.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
+	cachedBytes := make(map[string]int64, len(snap.Items))
+	for laneID, usage := range snap.Items {
+		cachedBytes[laneID] = usage.TotalBytes
+	}
+	if err := lanepool.UpdateLaneDirCachedBytes(ctx, l.cfg.Store, cachedBytes, l.collectNow()); err != nil {
+		return worktreebudget.Snapshot{}, err
+	}
 
 	if !l.cfg.ItemWorktrees || l.cfg.Store == "" {
 		return snap, nil
@@ -846,7 +850,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 		remeasure := func() error {
 			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
-			measured, measureErr := worktreebudget.MeasureLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, inUse, preservePaths...)
+			measured, measureErr := worktreebudget.MeasureIndexedLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, indexedLaneIDs, inUse, preservePaths...)
 			if measureErr != nil {
 				return measureErr
 			}
@@ -2506,7 +2510,29 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 		worktree string
 	}
 	var candidates []candidate
-	for _, laneRoot := range lanepool.CollectLaneRoots(l.cfg.Root, l.cfg.LaneRoot) {
+	addCandidate := func(itemID, laneDir string) {
+		wt := filepath.Join(laneDir, WorktreeDir)
+		if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
+			candidates = append(candidates, candidate{itemID: itemID, laneDir: laneDir, worktree: wt})
+		} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+			candidates = append(candidates, candidate{itemID: itemID, laneDir: laneDir, worktree: wt})
+		}
+	}
+	indexed, err := lanepool.ListLaneDirs(ctx, l.cfg.Store, l.cfg.LaneRoot)
+	if err != nil {
+		return stats, err
+	}
+	for _, entry := range indexed {
+		if !drainmodel.IsPoolLaneName(entry.LaneID) {
+			addCandidate(entry.ItemID, entry.Path)
+		}
+	}
+	// Extra roots retain their separate retention semantics; the configured
+	// historical lane root is never enumerated here.
+	for _, laneRoot := range lanepool.CollectLaneRoots(l.cfg.Root, "") {
+		if filepath.Clean(laneRoot) == filepath.Clean(l.cfg.LaneRoot) {
+			continue
+		}
 		entries, err := os.ReadDir(laneRoot)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -2518,14 +2544,7 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || drainmodel.IsPoolLaneName(entry.Name()) {
 				continue
 			}
-			laneDir := filepath.Join(laneRoot, entry.Name())
-			wt := filepath.Join(laneDir, WorktreeDir)
-			if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
-				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
-			} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
-				// A dangling symlink still needs cleanup.
-				candidates = append(candidates, candidate{itemID: entry.Name(), laneDir: laneDir, worktree: wt})
-			}
+			addCandidate(entry.Name(), filepath.Join(laneRoot, entry.Name()))
 		}
 	}
 	if len(candidates) == 0 {

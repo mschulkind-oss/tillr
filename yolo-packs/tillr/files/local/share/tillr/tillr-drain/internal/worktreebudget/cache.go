@@ -2,9 +2,11 @@ package worktreebudget
 
 import (
 	"encoding/binary"
+	"errors"
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,6 +58,36 @@ func MeasureLaneRootCached(laneRoot string, inUse map[string]bool, preservePaths
 // with an explicit current timestamp.
 func MeasureLaneRootCachedAt(now time.Time, laneRoot string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
 	return defaultCache.MeasureAt(now, laneRoot, inUse, preservePaths...)
+}
+
+// MeasureIndexedLaneRootCachedAt measures an active indexed lane set without
+// enumerating laneRoot. The index changes the work bound; the count remains
+// observable through DefaultCacheWalks for existing telemetry and tests.
+func MeasureIndexedLaneRootCachedAt(now time.Time, laneRoot string, laneIDs []string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
+	key := filepath.Clean(laneRoot)
+	fp, fpOK := indexedLaneFingerprint(key, laneIDs, preservePaths)
+	if fpOK {
+		defaultCache.mu.Lock()
+		entry, ok := defaultCache.items[key]
+		defaultCache.mu.Unlock()
+		if ok && entry.fingerprint == fp && !now.Before(entry.measuredAt) && now.Sub(entry.measuredAt) < defaultCache.ttl {
+			return projectInUse(entry.snap, entry.worktreeCounts, inUse), nil
+		}
+	}
+	defaultCache.walks.Add(1)
+	snap, counts, err := measureLaneRootWithCounts(laneRoot, laneIDs, inUse, preservePaths)
+	if err != nil {
+		return snap, err
+	}
+	if fpOK {
+		defaultCache.mu.Lock()
+		if defaultCache.items == nil {
+			defaultCache.items = map[string]cachedMeasurement{}
+		}
+		defaultCache.items[key] = cachedMeasurement{fingerprint: fp, measuredAt: now, snap: projectInUse(snap, counts, nil), worktreeCounts: counts}
+		defaultCache.mu.Unlock()
+	}
+	return snap, nil
 }
 
 // InvalidateLaneRoot drops any cached measurement for laneRoot (or all roots
@@ -129,7 +161,7 @@ func (c *Cache) MeasureAt(now time.Time, laneRoot string, inUse map[string]bool,
 	}
 
 	c.walks.Add(1)
-	snap, counts, err := measureLaneRootWithCounts(laneRoot, inUse, preservePaths)
+	snap, counts, err := measureLaneRootWithCounts(laneRoot, nil, inUse, preservePaths)
 	if err != nil {
 		return snap, err
 	}
@@ -202,6 +234,74 @@ func projectInUse(base Snapshot, worktreeCounts map[string]int, inUse map[string
 		}
 	}
 	return out
+}
+
+func indexedLaneFingerprint(laneRoot string, laneIDs, preservePaths []string) (uint64, bool) {
+	h := fnv.New64a()
+	var buf [8]byte
+	writeInt64 := func(v int64) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(v))
+		_, _ = h.Write(buf[:])
+	}
+	writeStr := func(s string) {
+		writeInt64(int64(len(s)))
+		_, _ = h.Write([]byte(s))
+	}
+	writeDir := func(path string) bool {
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				writeInt64(-1)
+				return true
+			}
+			return false
+		}
+		writeInt64(int64(len(entries)))
+		for _, entry := range entries {
+			writeStr(entry.Name())
+			if info, err := entry.Info(); err == nil {
+				writeInt64(info.ModTime().UnixNano())
+				writeInt64(info.Size())
+			}
+		}
+		return true
+	}
+	writeStr(laneRoot)
+	ids := append([]string(nil), laneIDs...)
+	sort.Strings(ids)
+	writeInt64(int64(len(ids)))
+	for _, laneID := range ids {
+		laneDir := filepath.Join(laneRoot, laneID)
+		writeStr(laneID)
+		info, err := os.Stat(laneDir)
+		if errors.Is(err, os.ErrNotExist) {
+			writeInt64(-1)
+			continue
+		}
+		if err != nil {
+			return 0, false
+		}
+		writeInt64(info.ModTime().UnixNano())
+		if st, err := os.Stat(filepath.Join(laneDir, "worktree")); err == nil {
+			writeStr("worktree")
+			writeInt64(st.ModTime().UnixNano())
+		} else if !os.IsNotExist(err) {
+			return 0, false
+		} else {
+			writeStr("worktree-missing")
+		}
+		for _, sub := range []string{"scratch", "durable", "nodes"} {
+			writeStr(sub)
+			if !writeDir(filepath.Join(laneDir, sub)) {
+				return 0, false
+			}
+		}
+	}
+	writeInt64(int64(len(preservePaths)))
+	for _, path := range preservePaths {
+		writeStr(path)
+	}
+	return h.Sum64(), true
 }
 
 // laneRootFingerprint computes a shallow directory fingerprint of laneRoot

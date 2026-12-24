@@ -118,11 +118,18 @@ func (m skipMatcher) shouldSkip(root, path string, name string) bool {
 // preservePaths via filepath.SkipDir.
 // Missing directories or files that vanish mid-walk do not fail the measurement.
 func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
-	snap, _, err := measureLaneRootWithCounts(laneRoot, inUse, preservePaths)
+	snap, _, err := measureLaneRootWithCounts(laneRoot, nil, inUse, preservePaths)
 	return snap, err
 }
 
-func measureLaneRootWithCounts(laneRoot string, inUse map[string]bool, preservePaths []string) (Snapshot, map[string]int, error) {
+// MeasureIndexedLaneRoot measures only lane IDs supplied by the active
+// directory index. It intentionally does not enumerate laneRoot.
+func MeasureIndexedLaneRoot(laneRoot string, laneIDs []string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
+	snap, _, err := measureLaneRootWithCounts(laneRoot, laneIDs, inUse, preservePaths)
+	return snap, err
+}
+
+func measureLaneRootWithCounts(laneRoot string, indexedLaneIDs []string, inUse map[string]bool, preservePaths []string) (Snapshot, map[string]int, error) {
 	skip := newSkipMatcher(preservePaths)
 	snap := Snapshot{
 		Items: map[string]ItemUsage{},
@@ -131,30 +138,40 @@ func measureLaneRootWithCounts(laneRoot string, inUse map[string]bool, preserveP
 	if laneRoot == "" {
 		return snap, worktreeCounts, nil
 	}
-	entries, err := os.ReadDir(laneRoot)
-	if os.IsNotExist(err) {
-		return snap, worktreeCounts, nil
-	}
-	if err != nil {
-		return snap, nil, err
+	var laneIDs []string
+	if indexedLaneIDs != nil {
+		laneIDs = append(laneIDs, indexedLaneIDs...)
+	} else {
+		entries, err := os.ReadDir(laneRoot)
+		if os.IsNotExist(err) {
+			return snap, worktreeCounts, nil
+		}
+		if err != nil {
+			return snap, nil, err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Name() == ".pool-lanes" {
+				continue
+			}
+			if strings.HasPrefix(entry.Name(), ".") {
+				snap.TotalBytes += dirBytesWithSkip(filepath.Join(laneRoot, entry.Name()), skip)
+				continue
+			}
+			laneIDs = append(laneIDs, entry.Name())
+		}
 	}
 
 	var allWorktrees []DirBytes
 	var allScratch []DirBytes
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if entry.Name() == ".pool-lanes" {
-			continue
-		}
-		if strings.HasPrefix(entry.Name(), ".") {
-			snap.TotalBytes += dirBytesWithSkip(filepath.Join(laneRoot, entry.Name()), skip)
-			continue
-		}
-		laneID := entry.Name()
+	for _, laneID := range laneIDs {
 		laneDir := filepath.Join(laneRoot, laneID)
-		info, err := entry.Info()
+		info, err := os.Stat(laneDir)
+		if os.IsNotExist(err) || err == nil && !info.IsDir() {
+			continue
+		}
+		if err != nil {
+			return snap, nil, err
+		}
 		var modTime time.Time
 		if err == nil {
 			modTime = info.ModTime()

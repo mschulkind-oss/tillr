@@ -602,20 +602,14 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 	if l.nonLanding || l.cfg.Store == "" || l.cfg.LaneRoot == "" {
 		return nil
 	}
-	entries, err := os.ReadDir(l.cfg.LaneRoot)
-	if os.IsNotExist(err) {
-		return nil
-	}
+	entries, err := lanepool.ListLaneDirs(ctx, l.cfg.Store, l.cfg.LaneRoot)
 	if err != nil {
 		return err
 	}
 	var onDisk []string
 	var poolScratchOnDisk []poolScratchEntry
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		lane := entry.Name()
+		lane := entry.LaneID
 		if l.hasLaneCondition(lane, ReasonLaneChildren) {
 			continue
 		}
@@ -1305,6 +1299,10 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, rmErr)
 			return
 		}
+		if err := lanepool.DeleteIndexedLaneDir(ctx, l.cfg.Store, c.lane); err != nil {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, itemDir, fmt.Errorf("deleting lane directory index: %w", err))
+			return
+		}
 		deleted = append(deleted, "lane-dir")
 	}
 	if len(deleted) > 0 {
@@ -1372,17 +1370,15 @@ func (l *Loop) sweepPoolLaneDirs(ctx context.Context) poolLaneSweep {
 	if !l.cfg.ItemWorktrees || l.nonLanding || l.cfg.LaneRoot == "" {
 		return out
 	}
-	entries, err := os.ReadDir(l.cfg.LaneRoot)
+	entries, err := lanepool.ListLaneDirs(ctx, l.cfg.Store, l.cfg.LaneRoot)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			l.reportf("loop: pool lane directories: unreadable lane root: %v\n", err)
-		}
+		l.reportf("loop: pool lane directories: unreadable lane index: %v\n", err)
 		return out
 	}
 	var lanes []string
 	for _, e := range entries {
-		if e.IsDir() && poolLaneDirName(e.Name()) {
-			lanes = append(lanes, e.Name())
+		if poolLaneDirName(e.LaneID) {
+			lanes = append(lanes, e.LaneID)
 		}
 	}
 	if len(lanes) == 0 {
@@ -1395,6 +1391,9 @@ func (l *Loop) sweepPoolLaneDirs(ctx context.Context) poolLaneSweep {
 			out.Kept = append(out.Kept, keptPoolLane{Lane: lane, Reason: reason})
 		} else {
 			out.Removed = append(out.Removed, lane)
+			if err := lanepool.DeleteIndexedLaneDir(ctx, l.cfg.Store, lane); err != nil {
+				l.reportf("loop: pool lane %s removed but index deletion failed: %v\n", lane, err)
+			}
 		}
 	}
 	l.reportf("%s\n", out.Line())

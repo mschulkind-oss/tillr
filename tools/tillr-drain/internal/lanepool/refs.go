@@ -404,21 +404,31 @@ func checkedOutBranches(root, porcelain string) (map[string]bool, error) {
 		return out, nil
 	}
 	// Rebase detaches HEAD but still owns the branch recorded in head-name.
-	// Read the registry, not checkout paths (which may be quoted or missing).
+	// `worktree list` already gives the bounded live checkout set; derive each
+	// registry from its checkout's .git file instead of enumerating the entire
+	// registry (which can retain historical prunable registrations).
 	common, ok := boundary.GitCommonDirFast(root)
 	if !ok {
 		return nil, drainmodel.Externalf("locating worktree rebase state in %s", root)
 	}
-	worktrees := filepath.Join(common, "worktrees")
-	entries, err := os.ReadDir(worktrees)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
 	dirs := []string{common}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			dirs = append(dirs, filepath.Join(worktrees, entry.Name()))
+	for _, line := range strings.Split(porcelain, "\n") {
+		checkout, found := strings.CutPrefix(strings.TrimSpace(line), "worktree ")
+		if !found || checkout == "" {
+			continue
 		}
+		gitFile, err := os.ReadFile(filepath.Join(checkout, ".git"))
+		if err != nil {
+			continue // A listed checkout may disappear between list and read.
+		}
+		gitDir, found := strings.CutPrefix(strings.TrimSpace(string(gitFile)), "gitdir: ")
+		if !found || gitDir == "" {
+			continue
+		}
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(checkout, gitDir)
+		}
+		dirs = append(dirs, filepath.Clean(gitDir))
 	}
 	for _, dir := range dirs {
 		// An abort can restore HEAD and remove head-name after worktree list.
