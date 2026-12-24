@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -548,7 +549,7 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	if err := retractRefusedRunClaim(tx, f, at); err != nil {
 		return ItemFault{}, err
 	}
-	if err := releaseRetainedRunProcessesLease(tx, f, at); err != nil {
+	if err := releaseRetainedExaminationLease(tx, f, at); err != nil {
 		return ItemFault{}, err
 	}
 	if f.Reason == ReasonPreservedWorkMissing {
@@ -645,12 +646,12 @@ func retractRefusedRunClaim(tx *store.Tx, f ItemFault, at time.Time) error {
 	return retractClaim(tx, w.Decision, at, true)
 }
 
-// releaseRetainedRunProcessesLease releases the examination lease and claim kept when
-// run-processes-live retained an ended run's lane. Pending work still reserves the lane
-// for this item, so clearing the fault lets the running loop examine the run on a
-// following pass without opening the lane to another item.
-func releaseRetainedRunProcessesLease(tx *store.Tx, f ItemFault, at time.Time) error {
-	if f.Reason != ReasonRunProcessesLive {
+// releaseRetainedExaminationLease releases an examination claim kept while an ended run's
+// lane is retained by a process or preservation fault. The lane stays protected while the
+// fault is active; after that fault is explicitly cleared, leaving the unbounded examination
+// claim behind would strand the item without any active examiner.
+func releaseRetainedExaminationLease(tx *store.Tx, f ItemFault, at time.Time) error {
+	if f.Reason != ReasonRunProcessesLive && !lanepool.IsPreserveHoldReason(f.Reason) {
 		return nil
 	}
 	r := tx.Reader()

@@ -294,6 +294,9 @@ func decisionCollisionDetail(collision *decisionCollisionError, action string) s
 }
 func execSetupRefused(f ItemFault) bool { return runhistory.ExecSetupRefused(f) }
 func clearItemFault(tx *store.Tx, f ItemFault, at time.Time) error {
+	if err := releaseRetainedExaminationLease(tx, f, at); err != nil {
+		return err
+	}
 	return runhistory.ClearItemFaultTx(tx, f, at)
 }
 func syncClearVersion(r *store.Reader) (int64, error) { return runhistory.SyncClearVersion(r) }

@@ -85,6 +85,58 @@ func TestHealMissingRefHoldsRepinsDirtyCandidateAndPrunesStalePreserveFault(t *t
 	})
 }
 
+func TestClearPreservationFaultReleasesDeadExaminationLease(t *testing.T) {
+	for _, reason := range []string{ReasonPreserveFailed, ReasonPreserveIncomplete} {
+		t.Run(reason, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, d, rec := savedFixture(t)
+			owner := deadOwner(t)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE lanes SET state = ?, retention_state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, run.LaneRetentionLeased, rec.RunID, d.LaneID); err != nil {
+					return err
+				}
+				if err := appendEffect(tx, examinationClaimedKind, rec.RunID, owner, l.cfg.Now()); err != nil {
+					return err
+				}
+				return appendEffect(tx, examinationOwnerKind, rec.RunID, owner, l.cfg.Now())
+			})
+			if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, reason, "snapshot exceeded preservation bound"); err != nil {
+				t.Fatalf("holdItemFault: %v", err)
+			}
+			fault, ok := faultOf(t, f, d.ItemID)
+			if !ok || fault.Reason != reason {
+				t.Fatalf("fault = %+v/%v, want %s", fault, ok, reason)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if reason == ReasonPreserveIncomplete {
+					return clearItemFault(tx, fault, l.cfg.Now().UTC())
+				}
+				_, err := ClearItemFaultHoldBy(tx, d.ItemID, fault.Seq, l.cfg.Now().UTC(), "operator")
+				return err
+			})
+
+			if holder := laneHolder(t, f, d.LaneID); holder != "" {
+				t.Fatalf("lane %s still leased to %q after clearing %s", d.LaneID, holder, reason)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				works, err := readPending(r)
+				if err != nil {
+					return err
+				}
+				w := works[d.ItemID]
+				if w == nil || w.Examining || w.Examiner != nil {
+					t.Fatalf("pending work kept examination claim after clearing %s: %+v", reason, w)
+				}
+				return nil
+			})
+			body, err := os.ReadFile(filepath.Join(l.laneTarget(d.LaneID), "base.txt"))
+			if err != nil || string(body) != "earlier work\n" {
+				t.Fatalf("clear-fault discarded retained work: %q / %v", body, err)
+			}
+		})
+	}
+}
+
 func TestClearFaultReconcilesMissingPreservedRefWithoutLiveWork(t *testing.T) {
 	ctx := context.Background()
 	f, l, d, rec := savedFixture(t)
