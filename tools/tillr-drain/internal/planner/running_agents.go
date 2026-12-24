@@ -210,7 +210,7 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 			continue
 		}
 		leasedLanes[row.LaneID] = true
-		if drainmodel.IsExpressLane(row.LaneID) || strings.HasPrefix(row.LaneID, "desk-") || expressByID[row.LaneID] {
+		if row.LaneID == drainmodel.CodeAuditLane || drainmodel.IsExpressLane(row.LaneID) || strings.HasPrefix(row.LaneID, "desk-") || expressByID[row.LaneID] {
 			continue
 		}
 		runID := row.RunID.String
@@ -1443,6 +1443,9 @@ func CollectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 			continue
 		}
 		if row.LeasedUntil.Valid && row.LeasedUntil.Int64 <= nowMS {
+			continue
+		}
+		if row.LaneID == drainmodel.CodeAuditLane {
 			continue
 		}
 		leasedLanes[row.LaneID] = true

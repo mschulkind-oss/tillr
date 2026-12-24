@@ -64,6 +64,8 @@ type State struct {
 	LiveRun           Slot
 	ClosedProbe       Slot
 	BugClassAudit     Slot // compatibility slot; the unified whale-duty actor owns it.
+	CodeAudit         Slot
+	codeAuditRun      atomic.Value // string: run ID of the detached auditor, "" when idle
 	ReadFaceTiming    ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
@@ -120,6 +122,7 @@ func (s *State) Ensure() {
 	s.LiveRun.Ensure()
 	s.ClosedProbe.Ensure()
 	s.BugClassAudit.Ensure()
+	s.CodeAudit.Ensure()
 	s.ReadFaceTiming.Slot.Ensure()
 }
 
@@ -221,6 +224,33 @@ func (s *State) WhaleDutyWakeChan() <-chan struct{} {
 
 // BugClassAuditWakeChan preserves existing actor-test and landing wiring.
 func (s *State) BugClassAuditWakeChan() <-chan struct{} { return s.WhaleDutyWakeChan() }
+
+// SignalCodeAudit wakes the detached code-audit actor after a trunk landing.
+func (s *State) SignalCodeAudit() {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.CodeAudit.Wake
+	s.cacheMu.RUnlock()
+	gateland.SignalWake(ch)
+}
+
+// CodeAuditWakeChan returns the detached code-audit actor's wake channel.
+func (s *State) CodeAuditWakeChan() <-chan struct{} {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.CodeAudit.Wake
+	s.cacheMu.RUnlock()
+	return ch
+}
+
+// SetCodeAuditRun records the auditor run this loop is waiting on, or "" for none.
+func (s *State) SetCodeAuditRun(runID string) { s.codeAuditRun.Store(runID) }
+
+// IsCodeAuditRun reports whether runID is the auditor run this loop is waiting on.
+func (s *State) IsCodeAuditRun(runID string) bool {
+	active, _ := s.codeAuditRun.Load().(string)
+	return runID != "" && runID == active
+}
 
 // SetCIWatchCancel registers the cancel function for the active CI watch actor.
 func (s *State) SetCIWatchCancel(cancel context.CancelFunc) {

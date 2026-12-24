@@ -74,6 +74,9 @@ func (l *Loop) activeTriageCount() int {
 }
 
 func (l *Loop) isTriageRunActive(runID string) bool {
+	if l.actors.IsCodeAuditRun(runID) {
+		return true
+	}
 	l.triageMu.Lock()
 	defer l.triageMu.Unlock()
 	_, ok := l.triageActive[runID]

@@ -680,6 +680,15 @@ func verifyCycleTx(r *store.Reader, cycleID string, now time.Time) (VerifyResult
 		res.Failures = append(res.Failures, failures...)
 	}
 
+	// 1c. Code-audit packet rules (frozen range, findings, routing receipts, and filing cap).
+	if cycle.Config.CodeAudit != nil {
+		failures := evalCodeAuditChecks(r, cycle, triggerObj, latestByKind)
+		if len(failures) == 0 {
+			res.Passed = append(res.Passed, "code-audit.packet")
+		}
+		res.Failures = append(res.Failures, failures...)
+	}
+
 	// 2. Verify postconditions.
 	for _, post := range cycle.Config.Mechanical.Postconditions {
 		var ok bool

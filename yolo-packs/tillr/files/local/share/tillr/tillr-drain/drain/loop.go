@@ -1417,6 +1417,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopLiveRun := func() {}
 	stopClosedProbe := func() {}
 	stopBugClassAudit := func() {}
+	stopCodeAudit := func() {}
 	stopReadFaceTiming := func() {}
 	actorsCtx, cancelActors := context.WithCancel(ctx)
 	defer cancelActors()
@@ -1439,6 +1440,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		stopCIWatch = l.startCIWatchActor(actorsCtx, &result)
 		if !l.nonLanding {
 			stopLiveRun = l.startLiveRunActor(actorsCtx, &result)
+			stopCodeAudit = l.startCodeAuditActor(actorsCtx)
 		}
 		stopClosedProbe = l.startClosedProbeActor(actorsCtx)
 		stopBugClassAudit = l.startWhaleDutyActor(actorsCtx, &result)
@@ -1472,6 +1474,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopLiveRun()
 	stopClosedProbe()
 	stopBugClassAudit()
+	stopCodeAudit()
 	stopReadFaceTiming()
 	if err != nil {
 		return faultResult(result, err)
@@ -6900,6 +6903,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	if landed.TrunkAfter != "" && !strings.HasPrefix(candidate.BaseRef, "refs/heads/patch/") {
 		l.actors.NoteTrunkLanding(landed.TrunkAfter)
 		l.actors.SignalBugClassAudit()
+		l.actors.SignalCodeAudit()
 	}
 	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, landed.TrunkAfter, true); err != nil {
 		return "", false, err

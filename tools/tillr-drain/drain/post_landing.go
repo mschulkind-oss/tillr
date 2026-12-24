@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/auditsched"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
@@ -28,8 +30,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/loops"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -1405,6 +1409,296 @@ func (l *Loop) startWhaleDutyActor(ctx context.Context, _ *LoopResult) func() {
 		cancel()
 		<-done
 	}
+}
+
+// codeAuditLane is the auditor's own directory under the lane root. The planner exempts it
+// from every agent pool. The triage- prefix makes readBusyTriageLanes see a run that
+// outlived an earlier loop; the name is not one of the numbered alert-triage slots.
+const (
+	codeAuditLane       = drainmodel.CodeAuditLane
+	codeAuditReportFile = "code-audit.json"
+)
+
+// codeAuditFiler is the optional Steps face that files a finding through tillr-item.
+type codeAuditFiler interface {
+	FileCodeAuditFinding(context.Context, auditsched.CodeAuditReservation, auditsched.CodeAuditFinding) (auditsched.CodeAuditFiling, error)
+}
+
+func codeAuditRunID(cycleID string) string {
+	return "code-audit-" + strings.TrimPrefix(cycleID, "cycle-code-audit-")
+}
+
+// startCodeAuditActor runs the detached audit of each batch of landed commits. The actor
+// waits on the session itself, so a landing only signals it and never waits for it.
+func (l *Loop) startCodeAuditActor(ctx context.Context) func() {
+	actorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	l.actors.Ensure()
+	l.mu.Lock()
+	l.actors.CodeAudit.Active = true
+	timerFn := l.actors.CodeAudit.Timer
+	l.mu.Unlock()
+	if timerFn == nil {
+		timerFn = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+
+	go func() {
+		defer close(done)
+		defer func() {
+			l.mu.Lock()
+			l.actors.CodeAudit.Active = false
+			l.mu.Unlock()
+		}()
+		if l.cfg.Root == "" || l.cfg.Store == "" || l.cfg.LaneRoot == "" {
+			<-actorCtx.Done()
+			return
+		}
+		audit := auditsched.NewCodeAudit(l.cfg.Root, l.cfg.Store, l.cfg.Now, l.codeAuditHost())
+		for actorCtx.Err() == nil && !l.isRestartReplaced() {
+			l.actors.CodeAudit.Runs.Add(1)
+			res, err := audit.Step(actorCtx)
+			if err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "code-audit", err)
+			}
+			var timer <-chan time.Time
+			stopTimer := func() {}
+			if res.NextDelay > 0 {
+				timer, stopTimer = timerFn(res.NextDelay)
+			}
+			select {
+			case <-actorCtx.Done():
+			case <-l.actors.CodeAuditWakeChan():
+			case <-timer:
+			}
+			stopTimer()
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (l *Loop) codeAuditHost() auditsched.CodeAuditHost {
+	return auditsched.CodeAuditHost{
+		Head: func(ctx context.Context) (string, error) {
+			return l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		},
+		Count: func(ctx context.Context, base, head string) (int, error) {
+			ok, err := l.gitIsAncestor(ctx, base, head)
+			if err != nil {
+				return 0, err
+			}
+			if !ok {
+				return 0, fmt.Errorf("last audited commit %s is not on the trunk at %s", base, head)
+			}
+			out, err := l.git(ctx, l.cfg.Root, "rev-list", "--count", "--first-parent", base+".."+head)
+			if err != nil {
+				return 0, err
+			}
+			return strconv.Atoi(strings.TrimSpace(out))
+		},
+		Admit: l.admitCodeAudit,
+		Live: func(ctx context.Context) (bool, error) {
+			rd, err := store.OpenRead(ctx, l.cfg.Store)
+			if err != nil {
+				return false, err
+			}
+			defer rd.Close()
+			var busy map[string]bool
+			err = rd.ReadTx(ctx, func(r *store.Reader) error {
+				busy, err = readBusyTriageLanes(r)
+				return err
+			})
+			return busy[codeAuditLane], err
+		},
+		Run:     l.runCodeAudit,
+		Recover: l.readCodeAuditReport,
+		File: func(ctx context.Context, res auditsched.CodeAuditReservation, f auditsched.CodeAuditFinding) (auditsched.CodeAuditFiling, error) {
+			filer, ok := l.cfg.Steps.(codeAuditFiler)
+			if !ok {
+				return auditsched.CodeAuditFiling{}, Usagef("the loop's steps cannot file code-audit findings")
+			}
+			return filer.FileCodeAuditFinding(ctx, res, f)
+		},
+	}
+}
+
+// codeAuditBackend picks the review seat's backend, whose job is judging diffs, and falls
+// back to the triage seat's when review is unmapped or shut.
+func (l *Loop) codeAuditBackend(ctx context.Context) (*Policy, string, error) {
+	policy := l.currentPolicy()
+	if policy == nil {
+		return nil, "", nil
+	}
+	rd, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rd.Close()
+	var shut map[string]bool
+	if err := rd.ReadTx(ctx, func(r *store.Reader) error {
+		shut, err = readQuotaShutBackends(r, l.cfg.Now().UTC(), policy)
+		return err
+	}); err != nil {
+		return nil, "", err
+	}
+	for _, seat := range []string{item.SeatReview, item.SeatTriage} {
+		name := strings.TrimSpace(policy.Seats[seat])
+		if _, ok := policy.Backends[name]; ok && !shut[name] {
+			return policy, name, nil
+		}
+	}
+	return policy, "", nil
+}
+
+// admitCodeAudit counts the session against its backend's cap only. It names no seat, so
+// it cannot take a slot from alert triage or candidate review.
+func (l *Loop) admitCodeAudit(ctx context.Context) (func(), string, error) {
+	_, backend, err := l.codeAuditBackend(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if backend == "" {
+		return nil, "no-open-backend", nil
+	}
+	ok, hold, err := l.tryAcquireAdHocCapSlot(ctx, codeAuditLane, codeAuditLane, "", backend, "", "code-audit", "")
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, hold, nil
+	}
+	return func() { l.releaseAdHocCapSlot(codeAuditLane) }, "", nil
+}
+
+func (l *Loop) runCodeAudit(ctx context.Context, res auditsched.CodeAuditReservation) (auditsched.CodeAuditReport, error) {
+	policy, backend, err := l.codeAuditBackend(ctx)
+	if err != nil {
+		return auditsched.CodeAuditReport{}, err
+	}
+	if backend == "" {
+		return auditsched.CodeAuditReport{}, errors.New("no backend is open for the code audit")
+	}
+	runID := codeAuditRunID(res.CycleID)
+	if err := l.stageCodeAudit(ctx, res, runID); err != nil {
+		return auditsched.CodeAuditReport{}, fmt.Errorf("staging the code audit: %w", err)
+	}
+	req := *policy.Request(res.CycleID, codeAuditLane, runID, backend)
+	req.Seat = item.SeatTriage // the seat whose confinement is a read-only repository view
+	req.Access = run.AccessReadOnly
+	req.WorkingDir = "work"
+	if wall := int(res.WallBudget.Milliseconds()); req.TimeoutMS <= 0 || req.TimeoutMS > wall {
+		req.TimeoutMS = wall
+	}
+	l.actors.SetCodeAuditRun(runID)
+	defer l.actors.SetCodeAuditRun("")
+	rec, _, err := l.cfg.Steps.Run(ctx, req)
+	switch {
+	case err != nil:
+		return auditsched.CodeAuditReport{}, fmt.Errorf("run %s: %w", runID, err)
+	case rec.EndCause == run.EndTimeLimit || rec.State == run.StateTimedOut:
+		return auditsched.CodeAuditReport{}, fmt.Errorf("run %s timed out", runID)
+	case rec.ExitCode == nil || *rec.ExitCode != 0:
+		return auditsched.CodeAuditReport{}, fmt.Errorf("run %s failed%s", runID, triageFailureDetail(rec))
+	}
+	return l.readCodeAuditReport(ctx, res)
+}
+
+func (l *Loop) codeAuditDurableDir(runID string) string {
+	return run.DurableDir(filepath.Join(l.cfg.LaneRoot, codeAuditLane), runID)
+}
+
+func (l *Loop) readCodeAuditReport(_ context.Context, res auditsched.CodeAuditReservation) (auditsched.CodeAuditReport, error) {
+	raw, err := os.ReadFile(filepath.Join(l.codeAuditDurableDir(codeAuditRunID(res.CycleID)), codeAuditReportFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return auditsched.CodeAuditReport{}, errors.New("the session ended without a report")
+	}
+	if err != nil {
+		return auditsched.CodeAuditReport{}, err
+	}
+	return auditsched.ParseCodeAuditReport(raw)
+}
+
+// stageCodeAudit writes the frozen range and the brief before the session starts.
+func (l *Loop) stageCodeAudit(ctx context.Context, res auditsched.CodeAuditReservation, runID string) error {
+	span := res.LastAuditedSHA + ".." + res.TargetSHA
+	diff, err := l.git(ctx, l.cfg.Root, "diff", "--binary", "--no-ext-diff", "--no-textconv", span)
+	if err != nil {
+		return err
+	}
+	commits, err := l.git(ctx, l.cfg.Root, "log", "--first-parent", "--reverse", "--format=commit %H%n%n%B", span)
+	if err != nil {
+		return err
+	}
+	subjects, err := l.git(ctx, l.cfg.Root, "log", "--first-parent", "--reverse", "--format=- %h %s", span)
+	if err != nil {
+		return err
+	}
+	laneDir := filepath.Join(l.cfg.LaneRoot, codeAuditLane)
+	durableDir := l.codeAuditDurableDir(runID)
+	archiveDir := RunDir(l.cfg.Root, runID)
+	for _, dir := range []string{filepath.Join(laneDir, "work"), durableDir, archiveDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	storePath, err := filepath.Abs(l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	diffPath, commitsPath := filepath.Join(durableDir, "range.diff"), filepath.Join(durableDir, "commits.txt")
+	brief := auditsched.CodeAuditBrief(res, strings.TrimSpace(subjects), diffPath, commitsPath,
+		filepath.Join(durableDir, codeAuditReportFile), storePath)
+	files := map[string]string{diffPath: diff, commitsPath: commits}
+	for _, dir := range []string{laneDir, archiveDir} {
+		files[filepath.Join(dir, "brief.md")] = brief
+		files[filepath.Join(dir, braceLiteralsFile)] = strconv.Itoa(braceLiteralCount(brief)) + "\n"
+		files[filepath.Join(dir, endingCapabilityFile)] = run.EndingFooter + "\n"
+	}
+	for name, body := range files {
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// FileCodeAuditFinding files one finding with `tillr-item request`, whose dedup key joins
+// an open item for the same cause instead of creating a second one.
+func (s *ProcessSteps) FileCodeAuditFinding(ctx context.Context, res auditsched.CodeAuditReservation, f auditsched.CodeAuditFinding) (auditsched.CodeAuditFiling, error) {
+	if s.ItemBin == "" {
+		return auditsched.CodeAuditFiling{}, Usagef("the loop was given no item binary: it cannot file code-audit findings")
+	}
+	oneLine := func(v string) string {
+		return strings.ReplaceAll(strings.Join(strings.Fields(v), " "), "{{", "{ {")
+	}
+	cmd := exec.CommandContext(ctx, s.ItemBin, "request", "--store", s.Store, "--root", s.Root,
+		"--title", oneLine(f.Title), "--body-file", "-", "--criterion", oneLine(f.Acceptance),
+		"--filed-by", auditsched.CodeAuditActor, "--dedup-key", loops.CodeAuditLoopID+":"+f.DedupeKey,
+		"--independent", "--now", s.Now().UTC().Format(time.RFC3339))
+	cmd.Stdin = strings.NewReader(auditsched.CodeAuditItemBody(res, f))
+	var stderr stderrTail
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return auditsched.CodeAuditFiling{}, Externalf("%s request: %v: %s %s", s.ItemBin, err, stderr.String(), strings.TrimSpace(string(out)))
+	}
+	var answer struct {
+		Payload struct {
+			ItemID       string `json:"item_id"`
+			Deduplicated bool   `json:"deduplicated"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil || answer.Payload.ItemID == "" {
+		return auditsched.CodeAuditFiling{}, Externalf("%s request named no item (%v): %s", s.ItemBin, err, strings.TrimSpace(string(out)))
+	}
+	return auditsched.CodeAuditFiling{ItemID: answer.Payload.ItemID, Deduplicated: answer.Payload.Deduplicated}, nil
 }
 
 // Only a resolution of the duty's tracked alert advances watch completion.

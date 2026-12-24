@@ -54,6 +54,7 @@ type Config struct {
 	SlowCheckAudit *SlowCheckAuditConfig `json:"slow_check_audit,omitempty"`
 	DocDriftAudit  *DocDriftAuditConfig  `json:"doc_drift_audit,omitempty"`
 	RunEfficiency  *RunEfficiencyConfig  `json:"run_efficiency_audit,omitempty"`
+	CodeAudit      *CodeAuditConfig      `json:"code_audit,omitempty"`
 	Responsibility string                `json:"responsibility,omitempty"`
 	Responder      string                `json:"responder,omitempty"`
 	Cadence        string                `json:"cadence,omitempty"`
@@ -415,6 +416,17 @@ func (c Config) Validate() error {
 	if c.RunEfficiency != nil {
 		if err := c.RunEfficiency.Validate(); err != nil {
 			return fmt.Errorf("run_efficiency_audit: %w", err)
+		}
+	}
+	if c.ID == CodeAuditLoopID && c.CodeAudit == nil {
+		return fmt.Errorf("%s requires a code_audit block", CodeAuditLoopID)
+	}
+	if c.CodeAudit != nil {
+		if err := c.CodeAudit.Validate(); err != nil {
+			return fmt.Errorf("code_audit: %w", err)
+		}
+		if c.Trigger.Type != "threshold" || c.Trigger.EveryLandings <= 0 {
+			return fmt.Errorf("code_audit: trigger must be type threshold with a positive every_landings, got type %q and every_landings %d", c.Trigger.Type, c.Trigger.EveryLandings)
 		}
 	}
 	return nil

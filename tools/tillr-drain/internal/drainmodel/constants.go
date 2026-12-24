@@ -216,6 +216,10 @@ func IsExpressLane(id string) bool {
 	return strings.HasPrefix(id, "express-")
 }
 
+// CodeAuditLane is the detached code-audit session's own lane. It is not work: it takes no
+// ordinary, express or mechanic slot, and an exclusive item does not wait for it.
+const CodeAuditLane = "triage-code-audit"
+
 // IsPoolLaneName reports whether id has the shape of a pool or desk lane name
 // (lane-*, express-*, or desk-*).
 func IsPoolLaneName(id string) bool {

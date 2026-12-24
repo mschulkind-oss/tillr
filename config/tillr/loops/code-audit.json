@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "code-audit",
+  "kind": "meta-loop",
+  "charters": ["*"],
+  "trigger": {
+    "type": "threshold",
+    "every_landings": 10
+  },
+  "prose": {
+    "playbook_file": "config/tillr/playbooks/code-audit.md",
+    "summary": "Audit each batch of ten landed trunk commits as one change, in one detached read-only session, and file only real bugs.",
+    "context_inputs": [
+      "git_diff",
+      "commit_messages",
+      "open_items"
+    ]
+  },
+  "code_audit": {
+    "self_file_cap": 5,
+    "wall_budget": "1h"
+  },
+  "mechanical": {
+    "preconditions": [
+      {"id": "store-readable", "check": "store.accessible"},
+      {"id": "charter-match", "check": "charter.matches"},
+      {"id": "anchor-frozen", "check": "trigger.last_audited_sha.non_empty"},
+      {"id": "target-frozen", "check": "trigger.target_sha.non_empty"}
+    ],
+    "evidence_required": [
+      {"kind": "audit_range", "fields": ["last_audited_sha", "target_sha", "commits_audited", "trigger_reason"]},
+      {"kind": "findings_packet", "fields": ["outcome", "findings"]},
+      {"kind": "routing_receipts", "fields": ["receipts", "prior_filed"]}
+    ],
+    "postconditions": [],
+    "on_violation": "refuse-close"
+  }
+}
