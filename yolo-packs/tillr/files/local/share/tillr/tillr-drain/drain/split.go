@@ -819,6 +819,15 @@ func (l *Loop) settleSplitCallRun(ctx context.Context, decision Decision, reques
 		if err != nil {
 			return laneOutcome{err: err}
 		}
+		amendmentHead := ""
+		if !l.nonLanding && decision.SplitCall != nil && lane != "" {
+			head := l.headOf(ctx, lane)
+			if head != "" && head != decision.SplitCall.DonorSHA {
+				if decision.SplitCall.DonorSHA == "" || l.isCommitAncestor(ctx, l.laneTarget(lane), decision.SplitCall.DonorSHA, head) {
+					amendmentHead = head
+				}
+			}
+		}
 		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
 			am, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
 				ItemID:      request.ItemID,
@@ -829,7 +838,11 @@ func (l *Loop) settleSplitCallRun(ctx context.Context, decision Decision, reques
 			if err != nil {
 				return err
 			}
-			_, err = item.MarkSplitCallAmended(ctx, tx, request.ItemID, request.RunID, am.AmendmentID, at)
+			settled, err := item.MarkSplitCallAmended(ctx, tx, request.ItemID, request.RunID, am.AmendmentID, at)
+			if err != nil || amendmentHead == "" {
+				return err
+			}
+			_, err = tx.Exec(`UPDATE split_calls SET donor_ref=?, donor_sha=? WHERE call_id=? AND design_run_id=?`, pinRef(request.RunID), amendmentHead, settled.CallID, request.RunID)
 			return err
 		})
 		s.Close()
@@ -838,6 +851,11 @@ func (l *Loop) settleSplitCallRun(ctx context.Context, decision Decision, reques
 				return laneOutcome{err: recErr}
 			}
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed amendment statement")}
+		}
+		if amendmentHead != "" {
+			if err := l.pinLane(ctx, lane, request.ItemID, request.RunID, amendmentHead); err != nil {
+				return laneOutcome{err: err}
+			}
 		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "split call answered with amendment")}
 	}

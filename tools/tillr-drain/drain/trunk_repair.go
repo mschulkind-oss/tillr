@@ -899,9 +899,12 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 	if lane == "" || runID == "" {
 		return "", nil
 	}
-	trunkTip := strings.TrimSpace(mainSHA)
+	trunkTip := ""
+	if liveTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()); err == nil {
+		trunkTip = strings.TrimSpace(liveTip)
+	}
 	if trunkTip == "" {
-		trunkTip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		trunkTip = strings.TrimSpace(mainSHA)
 	}
 	clean, cleanErr := l.cleanStaleItemBase(ctx, lane, workingDir, trunkTip)
 	if cleanErr != nil {
@@ -966,8 +969,8 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 			rebasedFrom := strings.TrimSpace(rb.RebasedFromHead)
 			stagedFromMismatch := staged != "" && rebasedFrom != "" &&
 				!l.isCommitAncestor(ctx, worktree, staged, rebasedFrom)
-			offTrunk := eff != "" && strings.TrimSpace(mainSHA) != "" &&
-				!l.isCommitAncestor(ctx, worktree, eff, mainSHA)
+			offTrunk := eff != "" && trunkTip != "" &&
+				!l.isCommitAncestor(ctx, worktree, eff, trunkTip)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
@@ -996,9 +999,9 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 	var res trunkgreen.RebasedBaseSettlement
 	var err error
 	if staleResult {
-		res, err = trunkgreen.SettleRebasedBaseIgnoringStaleResult(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+		res, err = trunkgreen.SettleRebasedBaseIgnoringStaleResult(ctx, worktree, laneDir, durableDir, runDir, trunkTip)
 	} else {
-		res, err = trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+		res, err = trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, trunkTip)
 	}
 	if err != nil {
 		return "", err

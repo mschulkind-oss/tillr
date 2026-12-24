@@ -135,6 +135,42 @@ func TestLandingObstacleStaleRebasedBaseKeepsTypedOffer(t *testing.T) {
 
 // A normal landing offer whose run holds a stale rebased-base receipt is a no-op refusal
 // the lane retries from the current trunk, not a settle-failed hold.
+func TestLandingOfferAcceptsBaseThatAdvancedAfterSettlementSnapshot(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)
+	rec := run.Record{RunID: d.RunRequest.RunID}
+	oldBase := l.laneBase(d.LaneID)
+	oldHead := runGit(t, l.laneTarget(d.LaneID), "rev-parse", "HEAD")
+
+	writeForkFile(t, filepath.Join(f.root, "new-trunk.txt"), "landed while worker ran\n")
+	runGit(t, f.root, "add", "new-trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "advance trunk during worker run")
+	newBase := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, l.laneTarget(d.LaneID), "rebase", "--onto", newBase, oldBase)
+	newHead := runGit(t, l.laneTarget(d.LaneID), "rev-parse", "HEAD")
+
+	writeTILLR290Receipt(t, l, rec.RunID, trunkgreen.RebasedBase{
+		StagedBaseSHA: oldBase, PreviousBaseSHA: oldBase, EffectiveBaseSHA: newBase,
+		RebasedFromHead: oldHead, RebasedToHead: newHead,
+	})
+	if err := writeLandingArtifact(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID), landingOfferFile, landingOffer{
+		CallID: "call-rebased-after-snapshot", Base: newBase, Commit: newHead,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := l.intakeLandingOffer(ctx, d, rec, oldBase)
+	if err != nil || got != landingOfferSubmitted {
+		t.Fatalf("intakeLandingOffer with live base %s and stale settlement snapshot %s = (%v, %v), want (%v, nil)", newBase, oldBase, got, err, landingOfferSubmitted)
+	}
+	if got := l.laneFile(d.LaneID, BaseSHAFile); got != newBase {
+		t.Fatalf("lane base = %s, want effective base %s", got, newBase)
+	}
+	if got := l.laneFile(d.LaneID, ItemBaseSHAFile); got != newBase {
+		t.Fatalf("item base = %s, want effective base %s", got, newBase)
+	}
+}
+
 func TestLandingOfferStaleRebasedBaseIsRetryableNoOp(t *testing.T) {
 	ctx := context.Background()
 	f, l, _, d := continuationDispatchFixture(t, "set -- first\n"+standInLandingOffer, false)

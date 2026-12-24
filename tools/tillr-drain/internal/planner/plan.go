@@ -2340,7 +2340,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 			}
 			if !useSplitDonor {
-				if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && !ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && p.Latest[item.ItemID] == ac.Call.DesignRunID && e == nil && !retainedGraph {
+				if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && ac.Call.DesignRunID != "" && ((!ac.RequiresCandidateChange && p.Latest[item.ItemID] == ac.Call.DesignRunID && e == nil) || (ac.RequiresCandidateChange && ac.Call.RunID != "" && p.Latest[item.ItemID] == ac.Call.RunID && e != nil)) && !retainedGraph {
 					var workBase string
 					_ = p.withReader(func(r *store.Reader) error {
 						if rw, _, wb := reconstructSplitCallWorkflow(r, ac.Call); rw != nil {
@@ -2350,7 +2350,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					})
 					if w != nil && loadErr == nil {
 						if d, idx, ok := amendedSplitDonor(ac.Call, workBase, w); ok {
-							resumeNode = idx
+							if !ac.RequiresCandidateChange {
+								resumeNode = idx
+							}
 							donor = d
 							useSplitDonor = true
 						}
@@ -2496,7 +2498,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.SplitDonor = donor
 						decision.NodeBaseSHA = donor.SHA
 					}
-					if c := decision.RetryCandidate; c != nil && c.Available {
+					if c := decision.RetryCandidate; c != nil && c.Available && !useSplitDonor {
 						if w.Stages[resumeNode].ID == flowgraph.EvaluatorSlot(w) {
 							if c.HeadSHA != "" {
 								decision.NodeBaseSHA = c.HeadSHA
@@ -2508,8 +2510,22 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							}
 						}
 					}
+					if useSplitDonor && donor != nil && decision.Returned != nil && decision.Returned.WorkerSession != nil {
+						decision.Returned.WorkerSession.HeadSHA = donor.SHA
+						decision.Returned.WorkerSession.NodeBaseSHA = donor.SHA
+					}
 					if decision.RunRequest.SessionTurn && decision.Returned != nil && decision.Returned.WorkerSession != nil && decision.Returned.WorkerSession.Workflow != nil {
-						decision.NodeBaseSHA = decision.Returned.WorkerSession.NodeBaseSHA
+						if !useSplitDonor {
+							decision.NodeBaseSHA = decision.Returned.WorkerSession.NodeBaseSHA
+						}
+					}
+					if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && ac.Call.DonorSHA != "" && ac.Call.DonorRef == "refs/tillr/runs/"+ac.Call.DesignRunID {
+						decision.SplitDonor = amendedDesignDonor(ac.Call)
+						decision.NodeBaseSHA = ac.Call.DonorSHA
+						if decision.Returned != nil && decision.Returned.WorkerSession != nil {
+							decision.Returned.WorkerSession.HeadSHA = ac.Call.DonorSHA
+							decision.Returned.WorkerSession.NodeBaseSHA = ac.Call.DonorSHA
+						}
 					}
 					if conflictWorkflow && decision.BlockConflict != nil && (objectorHeadStale(decision.BlockConflict) || (e != nil && e.Cause == runhistory.RefusalConflict) || p.History.Refusals[p.Latest[item.ItemID]] == runhistory.RefusalConflict) {
 						decision.ConflictAnswerOnTrunk = true
@@ -2952,6 +2968,10 @@ func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 	}
 	identifyDecision(&d)
 	return d
+}
+
+func amendedDesignDonor(call item.SplitCall) *item.SplitDonor {
+	return &item.SplitDonor{RunID: call.RunID, Ref: call.DonorRef, SHA: call.DonorSHA, BaseSHA: call.BaseSHA}
 }
 
 func amendedSplitDonor(call item.SplitCall, workBase string, w *flowgraph.Workflow) (*item.SplitDonor, int, bool) {

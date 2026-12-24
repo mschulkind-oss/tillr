@@ -667,9 +667,11 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
 		requiresCandidateChange bool
+		singleWorker            bool
 	}{
 		{name: "direct-to-verify", requiresCandidateChange: false},
 		{name: "return-to-worker-session", requiresCandidateChange: true},
+		{name: "single-worker-return-keeps-amendment", requiresCandidateChange: true, singleWorker: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, parent := splitFixture(t)
@@ -678,6 +680,9 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 
 			refusedRunID := "run-amend-split-verify"
 			wfJSON := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"plan","to_node":"work"},{"from_node":"work","to_node":"verify"}],"exit":{"requires_nodes":["plan","work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
+			if tc.singleWorker {
+				wfJSON = `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`
+			}
 			var wf Workflow
 			if err := json.Unmarshal([]byte(wfJSON), &wf); err != nil {
 				t.Fatal(err)
@@ -685,7 +690,7 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), wfJSON)
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows", wf.Name+"@v1.json"), wfJSON)
 			s, err := store.Open(ctx, l.cfg.Store, true)
 			if err != nil {
 				t.Fatal(err)
@@ -774,6 +779,13 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 			}
 			designRunID := d2.RunRequest.RunID
 			designDir := run.DurableDir(filepath.Join(f.laneRoot, d2.LaneID), designRunID)
+			if err := os.MkdirAll(filepath.Join(l.laneTarget(d2.LaneID), "docs", "design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(l.laneTarget(d2.LaneID), "docs", "design", "amended.md"), "# Amended decision\n")
+			runGit(t, l.laneTarget(d2.LaneID), "add", "docs/design/amended.md")
+			runGit(t, l.laneTarget(d2.LaneID), "commit", "-qm", "docs: preserve amended design")
+			amendmentHead := runGit(t, l.laneTarget(d2.LaneID), "rev-parse", "HEAD")
 			if err := os.MkdirAll(designDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -832,6 +844,9 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 				if calls[0].Status != item.SplitCallStatusAmended || calls[0].AmendmentID == "" || calls[0].LastRejectionReason != "" {
 					t.Fatalf("unexpected amended split call: %+v", calls[0])
 				}
+				if calls[0].DonorSHA != amendmentHead || calls[0].DonorRef != pinRef(designRunID) {
+					t.Fatalf("amended split donor = %s (%s), want design head %s (%s)", calls[0].DonorSHA, calls[0].DonorRef, amendmentHead, pinRef(designRunID))
+				}
 				ams, err := item.Amendments(r, parent)
 				if err != nil || len(ams) != 1 || ams[0].AmendmentID != calls[0].AmendmentID {
 					t.Fatalf("expected matching amendment, got %+v, %v", ams, err)
@@ -848,14 +863,18 @@ func TestSettleSplitCallRunWithAmendment(t *testing.T) {
 			if next.Action != ActionDispatch || next.SplitCall != nil {
 				t.Fatalf("expected non-split-call dispatch after amendment, got %+v", next)
 			}
+			if next.NodeBaseSHA != amendmentHead || next.SplitDonor == nil || next.SplitDonor.SHA != amendmentHead || next.SplitDonor.BaseSHA != base {
+				t.Fatalf("expected amendment donor (%s..%s), got node=%s donor=%+v", base, amendmentHead, next.NodeBaseSHA, next.SplitDonor)
+			}
 			if tc.requiresCandidateChange {
-				if next.Seat != "build" || next.Returned == nil || next.Returned.WorkerSession == nil || next.Returned.WorkerSession.HeadSHA != head {
-					t.Fatalf("expected Seat=build with kept candidate %s, got seat=%q returned=%+v", head, next.Seat, next.Returned)
+				if next.Seat != "build" || next.Returned == nil {
+					t.Fatalf("expected Seat=build with kept amendment head %s, got seat=%q returned=%+v", amendmentHead, next.Seat, next.Returned)
 				}
-			} else {
-				if next.Seat != "verify" || next.SplitDonor == nil || next.SplitDonor.SHA != head || next.SplitDonor.BaseSHA != base {
-					t.Fatalf("expected Seat=verify with SplitDonor (%s..%s), got seat=%q donor=%+v", base, head, next.Seat, next.SplitDonor)
+				if !tc.singleWorker && (next.Returned.WorkerSession == nil || next.Returned.WorkerSession.HeadSHA != amendmentHead) {
+					t.Fatalf("expected resumed worker at amendment head %s, got %+v", amendmentHead, next.Returned.WorkerSession)
 				}
+			} else if next.Seat != "verify" {
+				t.Fatalf("expected Seat=verify, got %q", next.Seat)
 			}
 		})
 	}

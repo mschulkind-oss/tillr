@@ -3230,7 +3230,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			continue
 		}
 		spec.PinVerdict = pinVerdict
-		if decision.SplitDonor != nil && evaluatorNode(decision) {
+		if decision.SplitDonor != nil {
 			spec.KeptHeadSHA = decision.SplitDonor.SHA
 			spec.KeptItemBaseSHA = decision.SplitDonor.BaseSHA
 			spec.Continue = false
