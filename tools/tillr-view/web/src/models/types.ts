@@ -142,6 +142,10 @@ export interface BackendProbeStatus {
   actor?: string;
   at: string;
   summary?: string;
+  /** "auth" when the failed probe had authentication evidence. */
+  failure_class?: string;
+  /** Manual reauthentication action for an authentication failure. */
+  guidance?: string;
 }
 
 export interface BackendAlarm {

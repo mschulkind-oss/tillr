@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -163,6 +164,13 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 		text = probeErr.Error()
 	}
 	p.Summary = ProbeSummary(text)
+	if probeErr != nil {
+		// Classify only the redacted summary, so guidance never carries a secret.
+		if c := alarms.ClassifyProbeAuth(p.Trigger, p.Summary); c.FailureClass == alarms.ProbeFailureAuth {
+			p.FailureClass = c.FailureClass
+			p.Guidance = c.GuidanceForBackend(backend)
+		}
+	}
 	at := time.Now().UTC()
 	if probeErr != nil {
 		if p.EvidencePath, err = WriteProbeEvidence(root, backend, at, out.buf.Bytes()); err != nil {

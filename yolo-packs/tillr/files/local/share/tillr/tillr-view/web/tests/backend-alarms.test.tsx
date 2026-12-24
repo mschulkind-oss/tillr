@@ -53,3 +53,15 @@ test("each backend-closed mover phase names its mover, action and latest probe s
     unmount();
   }
 });
+
+test("an authentication probe failure names auth and its reauthentication guidance, other failures do not", () => {
+  const base: BackendAlarm = { kind: "backend-closed", backend: "claude-build", phase: "escalated", mover: "owner", since: "", cause: "", items: [], lanes: [], clears: "a successful probe", command: "decide" };
+  const guidance = "Authentication failed: reauthenticate backend claude-build manually (run `claude auth login` in the backend's environment); keep claude-build closed without automatic login or model fallback until verified.";
+  const auth = { success: false, trigger: "closing-outcome", at: "2026-12-24 08:01:00 EST", summary: "Run claude auth login.", failure_class: "auth", guidance };
+  const { container, unmount } = render(<BackendAlarms alarms={[{ ...base, probe: auth }]} />);
+  expect(container.textContent).toContain(`last probe failed 2026-12-24 08:01:00 EST (closing-outcome, auth): Run claude auth login.; guidance: ${guidance}`);
+  unmount();
+  const { container: plain } = render(<BackendAlarms alarms={[{ ...base, probe: { success: false, trigger: "closing-outcome", at: "t", summary: "quota exceeded" } }]} />);
+  expect(plain.textContent).toContain("last probe failed t (closing-outcome): quota exceeded");
+  expect(plain.textContent).not.toContain("guidance:");
+});

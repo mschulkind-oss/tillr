@@ -1307,6 +1307,11 @@ func validGuidancePlaceholder(tok string, when When, thresholds map[string]int64
 		if !allowEvent {
 			return false
 		}
+		// {{event.<path> ?? <default>}} renders the default when the path has no value.
+		name, fallback, hasFallback := strings.Cut(name, " ?? ")
+		if hasFallback && strings.TrimSpace(fallback) == "" {
+			return false
+		}
 		if name == "" || strings.HasPrefix(name, "event.") || strings.IndexFunc(name, unicode.IsSpace) >= 0 {
 			return false
 		}

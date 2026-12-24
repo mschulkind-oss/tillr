@@ -24,13 +24,14 @@ match = 'event.kind == "drain.backend-probe" and event.success == false'
 clear_when = '(event.kind == "drain.backend-probe" and event.success == true) or (event.kind == "drain.backend-outcome" and event.closes == false and event.class != "interrupted")'
 
 [rule.guidance]
-summary = "Backend {{subject}} failed its probe after closing run {{event.closing_run_id}}: {{event.summary}}."
+summary = "Backend {{subject}} {{event.failure_class ?? probe}} failure after closing run {{event.closing_run_id}}: {{event.summary}}."
 check = [
   "Read the failed probe (closing run {{event.closing_run_id}}, evidence {{event.evidence_path}}), and run tillr view alarms --store <path> or tillr drain why --store <path> to see which seats, items and lanes are held on {{subject}}.",
   "Inspect the closing run's log and stderr and the probe's evidence file to establish whether the harness, environment, credentials or upstream provider failed."
 ]
 do = [
-  "Fix any underlying fault on {{subject}} without falling back to another model or backend, then exercise {{subject}}'s real harness and route and record reopening with tillr drain probe-backend --store <path> --backend {{subject}} -- <smoke-check>."
+  "{{event.guidance ?? Fix any underlying fault on the closed backend without falling back to another model or backend.}}",
+  "Exercise {{subject}}'s real harness and route and record reopening with tillr drain probe-backend --store <path> --backend {{subject}} -- <smoke-check>."
 ]
 
 [rule.delivery]

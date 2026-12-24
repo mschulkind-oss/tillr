@@ -58,7 +58,10 @@ type BackendProbePayload struct {
 	ExitCode          int    `json:"exit_code"`
 	DurationMS        int64  `json:"duration_ms"`
 	Summary           string `json:"summary,omitempty"`
-	EvidencePath      string `json:"evidence_path,omitempty"`
+	// FailureClass and Guidance are set only on failed authentication probes.
+	FailureClass string `json:"failure_class,omitempty"`
+	Guidance     string `json:"guidance,omitempty"`
+	EvidencePath string `json:"evidence_path,omitempty"`
 	// PreviousRunID and PreviousOutcomeSeq name the earlier closure a
 	// falsified-by-repeat record compared against.
 	PreviousRunID      string `json:"previous_run_id,omitempty"`

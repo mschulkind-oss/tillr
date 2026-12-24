@@ -64,6 +64,8 @@ type FailedProbePacket struct {
 	ProbeExitCode      int      `json:"probe_exit_code"`
 	ProbeDurationMS    int64    `json:"probe_duration_ms"`
 	ProbeSummary       string   `json:"probe_summary,omitempty"`
+	ProbeFailureClass  string   `json:"probe_failure_class,omitempty"`
+	ProbeGuidance      string   `json:"probe_guidance,omitempty"`
 	ProbeEvidencePath  string   `json:"probe_evidence_path,omitempty"`
 	TriageRunID        string   `json:"triage_run_id,omitempty"`
 	LinkedItemID       string   `json:"linked_item_id,omitempty"`
@@ -103,6 +105,12 @@ func (pkt FailedProbePacket) Format() string {
 		fmt.Sprintf("linked_item_id=%s", valOrNone(pkt.LinkedItemID)),
 		fmt.Sprintf("blocked_repair_seats=[%s]", joinOrNone(pkt.BlockedRepairSeats)),
 	}
+	if pkt.ProbeFailureClass != "" {
+		lines = append(lines, fmt.Sprintf("probe_failure_class=%s", pkt.ProbeFailureClass))
+	}
+	if pkt.ProbeGuidance != "" {
+		lines = append(lines, fmt.Sprintf("probe_guidance=%s", pkt.ProbeGuidance))
+	}
 	if strings.TrimSpace(pkt.ActionNeeded) != "" {
 		lines = append(lines, fmt.Sprintf("action_needed=%s", pkt.ActionNeeded))
 	}
@@ -125,6 +133,11 @@ func (pkt FailedProbePacket) FormatForTriage(alertID, storePath, triageRunID str
 	b.WriteString(" --dedup-key drain-backend-closed:<cause_key>`, express by default) and record `filed` or `linked`. Landing the repair changes `inputs_digest` and triggers re-probing.\n")
 	b.WriteString("- Host/process fault or `falsified-by-repeat` probe: record `escalated` (`--escalate-to operator-session`) with the complete failed-probe packet above in `--finding` and a concrete `--action-needed`.\n")
 	b.WriteString("- Credential, billing, subscription, or policy-switch failure: record `escalated` (`--escalate-to owner`) with the complete failed-probe packet above in `--finding`, a concrete `--question`, and explicit `--option` choices; never fall back to another model (`R-BP2`).\n")
+	if pkt.ProbeFailureClass == alarms.ProbeFailureAuth {
+		b.WriteString("- Authentication failure (`probe_failure_class=auth`): escalate to `owner` under D-BP7 (`--escalate-to owner`) with the complete failed-probe packet above in `--finding` and the reauthentication guidance in `--question`; do not file an in-repository repair item. Guidance: ")
+		b.WriteString(pkt.ProbeGuidance)
+		b.WriteString("\n")
+	}
 	if storePath != "" {
 		b.WriteString("- After any manual repair, reopen via `tillr drain probe-backend --store ")
 		b.WriteString(storePath)
@@ -253,6 +266,17 @@ func PrepareClosedBackendAlert(
 			pkt.ProbeDurationMS = last.DurationMS
 			pkt.ProbeSummary = last.Summary
 			pkt.ProbeEvidencePath = last.EvidencePath
+			if !last.Success {
+				if last.FailureClass == alarms.ProbeFailureAuth {
+					pkt.ProbeFailureClass = alarms.ProbeFailureAuth
+					pkt.ProbeGuidance = last.Guidance
+				} else if last.FailureClass == "" && alarms.ClassifyProbeAuth(last.Trigger, last.Summary).FailureClass == alarms.ProbeFailureAuth {
+					pkt.ProbeFailureClass = alarms.ProbeFailureAuth
+				}
+				if pkt.ProbeFailureClass == alarms.ProbeFailureAuth && pkt.ProbeGuidance == "" {
+					pkt.ProbeGuidance = alarms.ClassifyProbeAuth(last.Trigger, last.Summary).GuidanceForBackend(closedBackend)
+				}
+			}
 		}
 
 		if activeAlarms, err := alarms.Read(r, now, nil); err == nil {
@@ -328,6 +352,9 @@ func PrepareClosedBackendAlert(
 			"self-repair on closed backend %s is blocked (seats: %s); inspect %s and reopen with tillr drain probe-backend --backend %s",
 			closedBackend, strings.Join(blocked, ", "), detail, closedBackend,
 		)
+		if pkt.ProbeFailureClass == alarms.ProbeFailureAuth && pkt.ProbeGuidance != "" {
+			pkt.ActionNeeded = pkt.ProbeGuidance + " " + pkt.ActionNeeded
+		}
 	}
 	plan.Packet = pkt
 	return plan, nil

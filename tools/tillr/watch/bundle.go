@@ -240,10 +240,17 @@ func renderGuidanceLine(line string, base map[string]string, newestLookup func(s
 			continue
 		}
 		if newestLookup != nil && strings.HasPrefix(token, "event.") {
-			name := strings.TrimPrefix(token, "event.")
+			name, fallback, hasFallback := strings.Cut(strings.TrimPrefix(token, "event."), " ?? ")
 			if validEventPath(name) && !strings.HasPrefix(name, "event.") {
+				rendered, ok := formatEventValueOr(newestLookup(name))
+				if !ok {
+					rendered = "unknown"
+					if hasFallback {
+						rendered = fallback
+					}
+				}
 				b.WriteString(line[pos:start])
-				b.WriteString(formatEventValue(newestLookup(name)))
+				b.WriteString(rendered)
 				pos = end + 2
 				continue
 			}
@@ -272,36 +279,47 @@ func formatEventScalar(v any) (string, bool) {
 	return "", false
 }
 
+// formatEventValue renders a payload value, or "unknown" when it has no usable value.
 func formatEventValue(v any) string {
-	if s, ok := formatEventScalar(v); ok {
+	if s, ok := formatEventValueOr(v); ok {
 		return s
+	}
+	return "unknown"
+}
+
+// formatEventValueOr renders a present payload value. It reports false for missing,
+// empty, or unsupported values, so callers can substitute a default. A literal
+// "unknown" string and false or 0 are present values and render verbatim.
+func formatEventValueOr(v any) (string, bool) {
+	if s, ok := formatEventScalar(v); ok {
+		return s, true
 	}
 	switch xs := v.(type) {
 	case []any:
 		if len(xs) == 0 {
-			return "unknown"
+			return "", false
 		}
 		parts := make([]string, len(xs))
 		for i, elem := range xs {
 			s, ok := formatEventScalar(elem)
 			if !ok {
-				return "unknown"
+				return "", false
 			}
 			parts[i] = s
 		}
-		return strings.Join(parts, ", ")
+		return strings.Join(parts, ", "), true
 	case []string:
 		if len(xs) == 0 {
-			return "unknown"
+			return "", false
 		}
 		for _, elem := range xs {
 			if elem == "" {
-				return "unknown"
+				return "", false
 			}
 		}
-		return strings.Join(xs, ", ")
+		return strings.Join(xs, ", "), true
 	}
-	return "unknown"
+	return "", false
 }
 
 func (b Bundle) encode() ([]byte, error) {
