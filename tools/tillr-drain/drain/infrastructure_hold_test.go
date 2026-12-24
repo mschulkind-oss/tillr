@@ -57,6 +57,88 @@ func TestRecoveredBackendReusesOnlyItsOwnResumableSession(t *testing.T) {
 	}
 }
 
+func TestPostConflictSessionCollisionStartsFresh(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	const oldSession = "503f6d2a-32b9-48b6-a09a-fa476150913e"
+	prior := run.Record{
+		RunID: "failed-post-conflict", ItemID: "item-a", LaneID: "lane-1", Backend: "claude", Route: "model",
+		State: run.StateExited, ExitCode: code(1), StartedAt: "2026-12-24T10:16:40Z", FinishedAt: "2026-12-24T10:16:41Z",
+		StderrTail: "Error: Session ID " + oldSession + " is already in use.\n",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, prior) })
+	req := run.Request{RunID: "retry", ItemID: "item-a", LaneID: "lane-1", Backend: "claude", Command: []string{"run-claude", "--model", "model"}, SessionTurn: true}
+	d := Decision{InfrastructureFrom: prior.RunID, RunRequest: &req, WorkerSessionReason: "resumed-worker"}
+	spec := StageSpec{SessionID: oldSession}
+	if err := l.stageInfrastructureSession(context.Background(), &d, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if !req.FreshSession || req.SessionTurn || req.ResumePrompt != "" {
+		t.Fatalf("collision retry request = %+v, want a fresh full-brief session", req)
+	}
+	if spec.SessionID != "" {
+		t.Fatalf("collision retry kept old session %q", spec.SessionID)
+	}
+
+	normalizeDispatchSession(&req, &spec)
+	if spec.SessionID != "" {
+		t.Fatalf("fresh normalization reintroduced session %q", spec.SessionID)
+	}
+}
+
+func TestDispatchSessionIDRequiresResumeMode(t *testing.T) {
+	const oldSession = "503f6d2a-32b9-48b6-a09a-fa476150913e"
+	for _, tc := range []struct {
+		name string
+		req  run.Request
+		keep bool
+	}{
+		{"new launch", run.Request{}, false},
+		{"fresh recovery", run.Request{FreshSession: true, SessionTurn: true}, false},
+		{"session turn", run.Request{SessionTurn: true}, true},
+		{"same-run resume", run.Request{Resume: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := StageSpec{SessionID: oldSession}
+			normalizeDispatchSession(&tc.req, &spec)
+			if got := spec.SessionID != ""; got != tc.keep {
+				t.Fatalf("session retained = %v, want %v", got, tc.keep)
+			}
+		})
+	}
+}
+
+func TestSessionCollisionIsRecoverableOnceThenHolds(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{}}
+	collision := func(id, session string) run.Record {
+		return run.Record{RunID: id, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "claude", Route: "model",
+			State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+			StderrTail: "Error: Session ID " + session + " is already in use.\n"}
+	}
+	first := collision("run-collision-1", "503f6d2a-32b9-48b6-a09a-fa476150913e")
+	held, err := l.recordInfrastructureFailure(context.Background(), d, first, "")
+	if err != nil || held {
+		t.Fatalf("first collision = (%v, %v), want recoverable", held, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault := faults[d.ItemID]; fault.Reason != "" {
+			t.Fatalf("first collision fault = %+v", fault)
+		}
+		return nil
+	})
+
+	d.RunRequest.FreshSession = true
+	second := collision("run-collision-2", "11111111-1111-4111-8111-111111111111")
+	held, err = l.recordInfrastructureFailure(context.Background(), d, second, "")
+	if err != nil || !held {
+		t.Fatalf("second fresh-session collision = (%v, %v), want hold", held, err)
+	}
+}
+
 func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 	t.Parallel()
 	f, _ := passFixture(t, "item-a")

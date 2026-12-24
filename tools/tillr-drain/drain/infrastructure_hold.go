@@ -118,6 +118,20 @@ func stderrSummary(tail string) string {
 	return strings.Join(chosen, sep)
 }
 
+func isSessionIDCollision(text string) bool {
+	text = strings.ToLower(text)
+	return strings.Contains(text, "error: session id ") && strings.Contains(text, " is already in use")
+}
+
+func isSessionIDCollisionRecord(rec *run.Record) bool {
+	if rec == nil {
+		return false
+	}
+	return isSessionIDCollision(rec.AdapterFault) ||
+		isSessionIDCollision(rec.ProviderError) ||
+		isSessionIDCollision(rec.StderrTail)
+}
+
 // Resume only a recorded session on the same lane and route when its adapter
 // supports a continuation. An exit before starting has no session to resume.
 func canResumeInfrastructure(rec *run.Record, req *run.Request) bool {
@@ -137,13 +151,20 @@ func canResumeInfrastructure(rec *run.Record, req *run.Request) bool {
 	}
 }
 
-func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec *StageSpec) error {
-	if d.InfrastructureFrom == "" || d.RunRequest.SessionTurn {
-		return nil
+// normalizeDispatchSession keeps the staged handle and launch mode as one claim. A UUID
+// may reach a continuation only when the request actually resumes it; a fresh request
+// must let staging mint its own UUID rather than reusing the lane's last session-id.
+func normalizeDispatchSession(req *run.Request, spec *StageSpec) {
+	if req == nil || spec == nil {
+		return
 	}
-	// A restart for an unreadable report or a fresh session starts a new session for
-	// either access: the recovered backend's session is not reused.
-	if d.UnreadReportRestart || d.RunRequest.FreshSession {
+	if req.FreshSession || (!req.Resume && !req.SessionTurn) {
+		spec.SessionID = ""
+	}
+}
+
+func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec *StageSpec) error {
+	if d.InfrastructureFrom == "" {
 		return nil
 	}
 	var rec *run.Record
@@ -153,6 +174,26 @@ func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec
 		return err
 	}); err != nil {
 		return err
+	}
+	if isSessionIDCollisionRecord(rec) {
+		// Claude rejects --session-id when that session already exists. A fresh dispatch
+		// must not inherit the colliding handle from a conflict/objector continuation;
+		// an empty spec makes staging mint the replacement UUID and the next request run
+		// as a fresh attempt with the full brief.
+		d.RunRequest.FreshSession = true
+		d.RunRequest.SessionTurn = false
+		d.RunRequest.ResumePrompt = ""
+		spec.SessionID = ""
+		d.WorkerSessionReason = "session-collision"
+		return nil
+	}
+	if d.RunRequest.SessionTurn {
+		return nil
+	}
+	// A restart for an unreadable report or a fresh session starts a new session for
+	// either access: the recovered backend's session is not reused.
+	if d.UnreadReportRestart || d.RunRequest.FreshSession {
+		return nil
 	}
 	if !canResumeInfrastructure(rec, d.RunRequest) {
 		return nil
@@ -178,12 +219,14 @@ func (l *Loop) countInfrastructureFailure(result *LoopResult, itemID string) {
 }
 
 type infrastructureFailure struct {
-	RunID   string `json:"run_id"`
-	Backend string `json:"backend"`
-	Node    string `json:"node"`
-	Cause   string `json:"cause"`
-	Words   string `json:"words"`
-	Detail  string `json:"detail"`
+	RunID        string `json:"run_id"`
+	Backend      string `json:"backend"`
+	Node         string `json:"node"`
+	Cause        string `json:"cause"`
+	Words        string `json:"words"`
+	Detail       string `json:"detail"`
+	Collision    bool   `json:"session_collision,omitempty"`
+	FreshSession bool   `json:"fresh_session,omitempty"`
 }
 
 func readRecordedInfrastructureFailure(r *store.Reader, itemID, field, value string) (infrastructureFailure, error) {
@@ -228,10 +271,11 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 	failure := infrastructureFailure{
 		RunID: rec.RunID, Backend: rec.Backend, Node: d.Seat,
 		Cause: rec.State + ":" + rec.EndCause, Words: normalizeEvidence(infrastructureWords(rec, log), rec.RunID),
-		Detail: infrastructureDetail(rec, log),
+		Detail: infrastructureDetail(rec, log), Collision: isSessionIDCollisionRecord(&rec) || isSessionIDCollision(log),
 	}
 	if d.RunRequest != nil {
 		failure.Node += ":" + d.RunRequest.Node
+		failure.FreshSession = d.RunRequest.FreshSession
 	}
 	if rec.ExitCode != nil {
 		failure.Cause += fmt.Sprintf(":%d", *rec.ExitCode)
@@ -265,6 +309,14 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 		}
 		if err := appendEffectOn(tx, infrastructureFailureKind, "item", d.ItemID, failure, l.cfg.Now()); err != nil {
 			return err
+		}
+		if failure.Collision && (!failure.FreshSession || !prior.Collision) {
+			return nil
+		}
+		if failure.Collision {
+			held = true
+			return l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID}, ReasonInfrastructureRepeat,
+				"session-id collision persisted after a fresh UUID: "+prior.Detail+"; "+failure.Detail)
 		}
 		if rec.EndCause == run.EndAdapterFault {
 			// The adapter failed on a well-formed call; trying again would repeat it. The

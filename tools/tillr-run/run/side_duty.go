@@ -30,9 +30,20 @@ func preflightRefused(sideDutyDir, state, endCause string, exitCode *int) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// recordRunSideDuties records the run's side-duty outcomes. A refused run (see
-// preflightRefused) had no provider session, so no spend, stream, usage, harness or
-// evidence extraction ran for it and none is recorded as failed; only the adapter's own
+// sessionIDCollisionLaunch recognizes Claude's pre-model collision. No stream or usage
+// exists in this ending, so extractors have nothing to measure and must not raise alarms
+// for an expected launch recovery.
+func sessionIDCollisionLaunch(state, endCause string, exitCode *int, stderrTail string) bool {
+	if state != StateExited || endCause != EndNormalExit || exitCode == nil || *exitCode == 0 {
+		return false
+	}
+	text := strings.ToLower(stderrTail)
+	return strings.Contains(text, "error: session id ") && strings.Contains(text, " is already in use")
+}
+
+// recordRunSideDuties records the run's side-duty outcomes. A refused or pre-model
+// collision had no provider session, so no spend, stream, usage, harness or evidence
+// extraction ran for it and none is recorded as failed; only the adapter's own
 // failures.tsv entries are kept.
 func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error, refused bool, command ...string) {
 	if s == nil {

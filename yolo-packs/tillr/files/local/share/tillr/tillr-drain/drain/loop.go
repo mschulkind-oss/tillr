@@ -3641,6 +3641,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
+		normalizeDispatchSession(request, &spec)
 		endPrepare()
 		endStageLane := timeHandoffPhase(ctx, "stage_lane")
 		observation, observeErr := pipelineStart(l.cfg.Root, spec.RunID, "stage")

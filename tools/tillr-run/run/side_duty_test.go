@@ -10,6 +10,33 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestSessionIDCollisionIsPreModelAndSkipsExtractorAlarms(t *testing.T) {
+	code := 1
+	stderr := "Error: Session ID 503f6d2a-32b9-48b6-a09a-fa476150913e is already in use.\n"
+	if !sessionIDCollisionLaunch(StateExited, EndNormalExit, &code, stderr) {
+		t.Fatal("Claude session-id collision was not classified as a pre-model launch failure")
+	}
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := store.Open(ctx, filepath.Join(dir, "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	refused := sessionIDCollisionLaunch(StateExited, EndNormalExit, &code, stderr)
+	recordRunSideDuties(ctx, s, time.Now(), "claude", StateExited, filepath.Join(dir, "side-duties"), nil, "backend reported no spend measurement", nil, os.ErrNotExist, os.ErrNotExist, refused)
+	fixtureCount := 0
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind IN (?, ?)`, SideDutyFailedKind, SideDutyClearedKind).Scan(&fixtureCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureCount != 0 {
+		t.Fatalf("session collision emitted %d extractor side-duty events", fixtureCount)
+	}
+}
+
 func TestRecordRunSideDuties(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

@@ -98,7 +98,8 @@ type Request struct {
 	// restart notice or the default interrupted-session prompt. Only read on resume.
 	ResumePrompt string `json:"resume_prompt,omitempty"`
 	// FreshSession continues the attempt with a new harness session, for example
-	// when quota forces it onto another backend. Only meaningful with Resume.
+	// when quota forces it onto another backend or a failed launch collides with an
+	// existing UUID. It also keeps that recovery visible on a newly dispatched run.
 	FreshSession bool `json:"fresh_session,omitempty"`
 }
 
@@ -1313,7 +1314,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		return stored, terminalErr
 	}
 	if s != nil {
-		refused := preflightRefused(sideDutyDir, payload.State, payload.EndCause, payload.ExitCode)
+		refused := preflightRefused(sideDutyDir, payload.State, payload.EndCause, payload.ExitCode) ||
+			sessionIDCollisionLaunch(payload.State, payload.EndCause, payload.ExitCode, payload.StderrTail)
 		if len(req.Command) > 0 {
 			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, refused, req.Command[0])
 		} else {
