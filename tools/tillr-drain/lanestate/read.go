@@ -20,6 +20,25 @@ type State struct {
 	Reason string `json:"lane_reason,omitempty"`
 }
 
+// DirectoryPaths returns the lane-directory index owned by tillr-drain in
+// deterministic order without exposing the table to read faces.
+func DirectoryPaths(r *store.Reader) ([]string, error) {
+	rows, err := r.Query(`SELECT path FROM lane_dirs ORDER BY lane_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
 // HeldLane describes a lane still held by unfinished, unreleased work in the
 // same pending reservation history readPassPlans consumes.
 type HeldLane struct {

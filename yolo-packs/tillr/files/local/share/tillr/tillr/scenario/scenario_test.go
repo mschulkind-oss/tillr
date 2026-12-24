@@ -21,7 +21,7 @@ var (
 
 // worldSlots bounds how many scenario worlds run at once: each world starts
 // several processes, so an unbounded fan-out only adds load.
-var worldSlots = make(chan struct{}, 6)
+var worldSlots = make(chan struct{}, 12)
 
 // acquireWorld holds one slot until the calling (parallel) test finishes.
 func acquireWorld(t *testing.T) {

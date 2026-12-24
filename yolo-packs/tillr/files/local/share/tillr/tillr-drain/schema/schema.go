@@ -17,7 +17,7 @@ import (
 // init registers drain's DDL and columns at package load because the store composes its
 // migration list from what was registered.
 func init() {
-	if err := store.RegisterDDL("drain", ddl.DispatchDDL+ddl.GraphRevisionDDL+ddl.PassDDL+ddl.PassSpendDDL+ddl.LegacyPassMigrationDDL+ddl.SessionDDL+ddl.RetryDDL+ddl.GateSpanDDL+ddl.RollingDDL+ddl.TrunkHistoryDDL+ddl.RewritesDDL+ddl.GenerationDDL+ddl.BackendWindowDDL+ddl.QuotaDDL+ddl.BackendOutcomesDDL+ddl.ReadyStepHoldsDDL+ddl.DiagnosisDDL+ddl.BaseReplayMemoDDL); err != nil {
+	if err := store.RegisterDDL("drain", ddl.DispatchDDL+ddl.GraphRevisionDDL+ddl.PassDDL+ddl.PassSpendDDL+ddl.LegacyPassMigrationDDL+ddl.SessionDDL+ddl.RetryDDL+ddl.GateSpanDDL+ddl.RollingDDL+ddl.TrunkHistoryDDL+ddl.RewritesDDL+ddl.GenerationDDL+ddl.BackendWindowDDL+ddl.QuotaDDL+ddl.BackendOutcomesDDL+ddl.ReadyStepHoldsDDL+ddl.DiagnosisDDL+ddl.BaseReplayMemoDDL+ddl.LaneDirsDDL); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterDDL("whale-duties", ddl.DutyDDL); err != nil {

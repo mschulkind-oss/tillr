@@ -15,6 +15,7 @@ ClearItemFaultHoldBy
 CommandOnlyWorkflows
 Compare
 ComparePlain
+CompileDomainPolicy
 ConditionHoldGroup
 DefaultBackoffBase
 DefaultFallbackPollInterval
@@ -72,6 +73,7 @@ ReadBuildStamp
 ReadCutoff
 ReadGatePolicy
 ReadItemFaults
+ReadPassDerivedPathInputs
 ReadPolicyState
 ReadSeatProfile
 ReadWhyDocPrereqInputs
@@ -79,6 +81,7 @@ ReasonQuestionsUnknown
 ReasonRunReleaseFailed
 ReclaimGhostWorker
 RecordStartupFault
+RecoverAbandonedDetachedSlots
 RefSweepRequest
 Regate
 RegateEnvelope

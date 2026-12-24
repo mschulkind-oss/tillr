@@ -13,7 +13,7 @@
       "kind": "agent",
       "seat": "review",
       "access": "read_only",
-      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. State the verdict on its own line as `Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`, and list all concrete findings and blockers if rejecting. Finish with exactly one `RESULT:` line, matching the verdict: `RESULT: done` only for `Verdict: APPROVE` with no blockers; `RESULT: failed` for `Verdict: CHANGES REQUESTED` or any blocker (never `RESULT: done` with a `CHANGES REQUESTED` verdict); `RESULT: blocked` with an `OBSTACLE:` line only when an external obstacle stops the review."
+      "prompt": "Review the work candidate against the item's request and every criterion. Do not edit or commit files. On a retry, verify the latest prior findings and regressions introduced by the repair against the request and criteria. Do not reject for newly invented speculative edge cases outside that scope; report those as proposed follow-ups instead. Approve when the prior findings are fixed, the explicit criteria are met, and the repair introduced no regression. State the verdict on its own line as `Verdict: APPROVE` or `Verdict: CHANGES REQUESTED`, and list all concrete findings and blockers if rejecting. Finish with exactly one `RESULT:` line, matching the verdict: `RESULT: done` only for `Verdict: APPROVE` with no blockers; `RESULT: failed` for `Verdict: CHANGES REQUESTED` or any blocker (never `RESULT: done` with a `CHANGES REQUESTED` verdict); `RESULT: blocked` with an `OBSTACLE:` line only when an external obstacle stops the review."
     }
   ],
   "edges": [

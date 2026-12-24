@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -335,7 +336,7 @@ func (c *regenCheckout) run(r settings.Regenerator) (*RegeneratorFailure, error)
 	cmd.Dir = c.work
 	cmd.Env = regeneratorEnv(c.work)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		if parent.Err() != nil {
@@ -344,7 +345,7 @@ func (c *regenCheckout) run(r settings.Regenerator) (*RegeneratorFailure, error)
 		return nil, Externalf("regenerator %q could not start %q: %v", r.ID, r.Command[0], err)
 	}
 	err := cmd.Wait()
-	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = procgroup.Kill(cmd.Process.Pid)
 	switch {
 	case parent.Err() != nil:
 		return nil, parent.Err()

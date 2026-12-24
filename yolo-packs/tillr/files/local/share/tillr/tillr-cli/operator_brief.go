@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/record"
@@ -542,19 +543,9 @@ func measureWorktreeBytes(ctx context.Context, storePath, laneRoot string) int64
 	defer s.Close()
 	var paths []string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT path FROM lane_dirs ORDER BY lane_id`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var path string
-			if err := rows.Scan(&path); err != nil {
-				return err
-			}
-			paths = append(paths, path)
-		}
-		return rows.Err()
+		var err error
+		paths, err = lanestate.DirectoryPaths(r)
+		return err
 	}); err != nil {
 		return 0
 	}

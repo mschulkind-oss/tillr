@@ -6,6 +6,20 @@ package ddl
 
 import "strings"
 
+const LaneDirsDDL = `
+CREATE TABLE IF NOT EXISTS lane_dirs (
+  lane_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  state TEXT NOT NULL,
+  preserved INTEGER NOT NULL DEFAULT 0 CHECK (preserved IN (0,1)),
+  cached_bytes INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lane_dirs_state ON lane_dirs(state, lane_id);
+CREATE INDEX IF NOT EXISTS lane_dirs_preserved ON lane_dirs(preserved, lane_id);
+`
+
 const DutyDDL = `
 CREATE TABLE IF NOT EXISTS whale_duties (
   responsibility TEXT PRIMARY KEY,

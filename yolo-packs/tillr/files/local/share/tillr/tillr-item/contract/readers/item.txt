@@ -5,6 +5,7 @@ AllClaimClasses
 AllUnacknowledgedNotices
 AmendActionKeep
 AmendActionMove
+AmendedKind
 Amendment
 AmendmentGapsForFollowup
 AmendmentInput
@@ -39,6 +40,7 @@ Close
 CommentBatch
 CommentDocumentName
 CompanionParentPath
+ConditionSourceWorkerObstacle
 ConditionViaProbe
 ConditionWait
 Conflict
@@ -50,6 +52,7 @@ CriterionSupersession
 CriterionSupersessionsOf
 CurrentEditRevision
 CurrentLanding
+CurrentSplitScope
 CurrentSplitScopeDigest
 DecidedByOwner
 DefectivePartFindings
@@ -96,8 +99,10 @@ IntakeSourceSyncDesign
 Internalf
 IsCommentItem
 IsDefectiveClose
+IsResolvedElsewhereClose
 IsSubstantiveGitBlobDiff
 IsValidClaimClass
+IsValidLeftUndoneReason
 ItemTopics
 JudgeEntry
 JudgeOptions
@@ -113,6 +118,9 @@ LeftUndoneEntryAnswer
 LeftUndoneEntryInput
 LeftUndoneInput
 LeftUndoneReasonOtherSeat
+LeftUndoneReasonRulingForbids
+LeftUndoneReasonTreeContradicts
+LeftUndoneReasonTreeDoesNotEstablish
 LeftUndoneStatusOwner
 LeftUndoneStatusPending
 LeftUndoneStatusRejected
@@ -236,6 +244,7 @@ S1AnsweredNoSplit
 SeatBuild
 SeatDesign
 SeatMechanic
+SeatReview
 SeatScout
 SeatTriage
 SectionSHA256
@@ -268,6 +277,7 @@ SplitPartInfo
 SplitPartLanding
 SplitPartMembership
 SplitRequiredParts
+SplitScope
 SplitSignal
 SplitSignalS1
 SplitSignalS12
@@ -275,6 +285,7 @@ SplitStatement
 SplitTakesNamed
 SplitTakesWhole
 SplitWaitSource
+StoredSplitPartID
 Sync
 SyncDesignLanding
 SyncDesignLandingInput
@@ -308,6 +319,8 @@ VerdictNotDone
 VerdictPayload
 VerdictRecordKind
 VerdictsWithdrawnKind
+WaitCondition
+WaitConditionRequest
 WaitReleasedKind
 WaitingOn
 WithdrawVerdicts
