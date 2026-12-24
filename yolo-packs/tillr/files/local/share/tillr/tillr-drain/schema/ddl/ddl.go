@@ -506,3 +506,13 @@ CREATE TABLE IF NOT EXISTS scale_acks (
   value INTEGER NOT NULL,
   acked_at INTEGER NOT NULL
 )`
+
+// OriginReconcileCursorDDL holds the singleton cursor of origin reconciliation: cursor_sha is
+// the trunk commit through which external origin commits have been reconciled. It is its own
+// table, not a column of trunk_history, so that observing trunk cannot advance it and a crash
+// between the two never skips external commits.
+const OriginReconcileCursorDDL = `CREATE TABLE IF NOT EXISTS origin_reconcile_cursor (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  cursor_sha TEXT    NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`
