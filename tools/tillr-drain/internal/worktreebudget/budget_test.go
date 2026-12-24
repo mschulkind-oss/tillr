@@ -256,6 +256,25 @@ func TestMeasureLaneRootSkipsHeavyDepDirsAndPreservePaths(t *testing.T) {
 	}
 }
 
+func TestMeasureLaneRootSkipsRemovingDir(t *testing.T) {
+	t.Parallel()
+	laneRoot := t.TempDir()
+	removing := filepath.Join(laneRoot, ".removing", "rm-old", "tree")
+	if err := os.MkdirAll(removing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(removing, "big.bin"), make([]byte, 8192), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := MeasureLaneRoot(laneRoot, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.TotalBytes != 0 {
+		t.Fatalf("TotalBytes = %d, want .removing excluded", snap.TotalBytes)
+	}
+}
+
 func TestMeasureLaneRootSkipsPoolLanesDir(t *testing.T) {
 	t.Parallel()
 	laneRoot := t.TempDir()

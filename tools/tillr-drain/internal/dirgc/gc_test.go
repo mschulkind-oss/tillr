@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -102,6 +104,90 @@ func setDirTimes(t *testing.T, dir string, mt time.Time) {
 func dirExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+func TestRunStagesWorktreeRemovalBeforeAsyncDeleteCompletes(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-10 * 24 * time.Hour)
+	itemDir := filepath.Join(root, ".tillr", "lanes", "item-terminal")
+	wt := addWorktree(t, root, itemDir, env)
+	setDirTimes(t, itemDir, oldTime)
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, kind, updated_at) VALUES ('item-terminal', 'terminal', 'in-queue', '', 1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-terminal'`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	r := scratchclean.NewReaper(scratchclean.ReaperOptions{
+		RemoveAll: func(ctx context.Context, path string) error {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-unblock:
+			}
+			return scratchclean.RemoveAllForceContext(ctx, path)
+		},
+	})
+	defer func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		r.Close()
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(ctx, noPendingCheckouts, Options{
+			Root:      root,
+			Store:     storePath,
+			RetainAge: 7 * 24 * time.Hour,
+			Now:       now,
+			GitEnv:    env,
+			AsyncRemove: func(trashRoot, _ string) {
+				r.Notify(trashRoot)
+			},
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run waited for recursive worktree deletion")
+	}
+	if _, err := os.Lstat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree still visible: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background removal did not start")
+	}
+	if listings, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").CombinedOutput(); err != nil {
+		t.Fatal(err)
+	} else if strings.Contains(string(listings), "worktree "+wt) {
+		t.Fatal("git worktree registration remains after staged removal")
+	}
+	close(unblock)
 }
 
 func TestRunPrunesExpiredTerminalLanesAndPreservesActiveAndDirty(t *testing.T) {

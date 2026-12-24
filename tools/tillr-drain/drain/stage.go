@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/sharedlanedeps"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -226,6 +228,8 @@ type LaneStager struct {
 	GitEnv []string
 	// CharterDir is the resolved charter bundle directory (if any), used to resolve relative brief_template paths.
 	CharterDir string
+	// RemovalReaper drains worktrees staged for asynchronous removal by a running loop.
+	RemovalReaper *scratchclean.Reaper
 }
 
 // openQuestionsSection is the worker brief's open-question guard (design
@@ -2009,27 +2013,43 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 		}
 		return nil
 	}
-	// Each registry mutation takes its own short coordination turn. Removal,
-	// directory deletion and pruning are not one critical section: a slow Git
-	// checkout never makes unrelated stages wait behind this lane.
+	var batch string
 	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
-		return releaseAbandonedRegistration(ctx, s.Root, worktree)
+		if err := releaseAbandonedRegistration(ctx, s.Root, worktree); err != nil {
+			return err
+		}
+		var err error
+		batch, err = scratchclean.StageRemoval(s.LaneRoot, worktree)
+		if errors.Is(err, syscall.EXDEV) {
+			_, _ = s.git(ctx, s.Root, "worktree", "remove", "--force", worktree)
+			if err := scratchclean.RemoveAllForce(worktree); err != nil {
+				return Externalf("clearing the lane's worktree %s: %v", worktree, err)
+			}
+			batch, err = "", nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = s.git(ctx, s.Root, "worktree", "prune")
+		return err
 	}); err != nil {
+		if batch != "" {
+			if s.RemovalReaper != nil {
+				s.RemovalReaper.Notify(s.LaneRoot)
+				return err
+			}
+			return errors.Join(err, scratchclean.RemoveAllForce(batch))
+		}
 		return err
 	}
-	if err := withWorktreeRegistryLock(ctx, s.Root, func() error {
-		_, _ = s.git(ctx, s.Root, "worktree", "remove", "--force", worktree)
+	if batch == "" {
 		return nil
-	}); err != nil {
-		return err
 	}
-	if err := os.RemoveAll(worktree); err != nil {
-		return Externalf("clearing the lane's worktree %s: %v", worktree, err)
+	if s.RemovalReaper != nil {
+		s.RemovalReaper.Notify(s.LaneRoot)
+		return nil
 	}
-	return withWorktreeRegistryLock(ctx, s.Root, func() error {
-		_, err := s.git(ctx, s.Root, "worktree", "prune")
-		return err
-	})
+	return scratchclean.RemoveAllForce(batch)
 }
 
 // git runs one git command in a directory and answers its stdout. A failure is reported with

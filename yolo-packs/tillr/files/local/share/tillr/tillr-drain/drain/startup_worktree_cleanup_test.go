@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -75,6 +76,62 @@ func stageStartupCleanupWorktree(t *testing.T, f refusalLoopFixture, itemID, bra
 		return nil
 	})
 	return worktree, head
+}
+
+func TestStartupWorktreeSelfCleanupStagesBeforeDeleteCompletes(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	wt, _ := stageStartupCleanupWorktree(t, f, "item-landed", "", StateLanded, "run-landed", run.StateExited, false)
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	r := scratchclean.NewReaper(scratchclean.ReaperOptions{
+		RemoveAll: func(ctx context.Context, path string) error {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-unblock:
+			}
+			return scratchclean.RemoveAllForceContext(ctx, path)
+		},
+	})
+	l.endedLanes.reaper = r
+	defer func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		r.Close()
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.startupWorktreeSelfCleanup(ctx)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("startupWorktreeSelfCleanup: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("startup cleanup waited for recursive deletion")
+	}
+	if _, err := os.Lstat(wt); !os.IsNotExist(err) {
+		t.Fatalf("startup cleanup left visible worktree: %v", err)
+	}
+	if listing := runGit(t, f.root, "worktree", "list", "--porcelain"); strings.Contains(listing, wt) {
+		t.Fatalf("startup cleanup left git registration: %s", listing)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background deletion did not start")
+	}
+	close(unblock)
 }
 
 func TestStartupWorktreeSelfCleanupRemovesTerminalItems(t *testing.T) {

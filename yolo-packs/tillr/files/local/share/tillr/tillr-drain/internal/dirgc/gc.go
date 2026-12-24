@@ -14,10 +14,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -91,6 +93,7 @@ type Options struct {
 	ActiveRuns                         map[string]bool
 	HasLiveProcess                     func(path string) bool
 	GitEnv                             []string
+	AsyncRemove                        func(trashRoot, batchDir string)
 	// The drain owns worktree collection for known items in its configured LaneRoot.
 	SkipKnownItemWorktrees bool
 }
@@ -251,6 +254,15 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	// 1. Prune stale terminal lane directories and reclaim clean idle/terminal
 	// per-item worktrees under .tillr/lanes, .tillr/items, and any explicit LaneRoot.
 	laneRoots := CollectLaneRoots(root, opts.LaneRoot)
+	if !opts.DryRun {
+		for _, laneRoot := range laneRoots {
+			if opts.AsyncRemove != nil {
+				opts.AsyncRemove(laneRoot, "")
+			} else if err := scratchclean.SweepRemovingDir(ctx, laneRoot, nil); err != nil {
+				rep.Errors = append(rep.Errors, err.Error())
+			}
+		}
+	}
 	measureLaneRoots := func() (map[string]map[string]worktreebudget.ItemUsage, int64, error) {
 		usageByRoot := make(map[string]map[string]worktreebudget.ItemUsage, len(laneRoots))
 		var total int64
@@ -538,6 +550,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 			Now:            now,
 			HasLiveProcess: opts.HasLiveProcess,
 			GitEnv:         opts.GitEnv,
+			AsyncRemove:    opts.AsyncRemove,
 		}
 		wtBudgetExhausted := opts.MaxItemsPerPass > 0 && prunedTotal >= opts.MaxItemsPerPass
 		if opts.MaxItemsPerPass > 0 && !wtBudgetExhausted {
@@ -1245,6 +1258,7 @@ func pruneGCEntry(
 	if entry.Bytes == 0 {
 		entry.Bytes = dirBytes(entry.Path)
 	}
+	var batch string
 	if !opts.DryRun {
 		unlock, acquired, err := lanelock.TryCollect(laneRoot, entry.Name)
 		if err != nil {
@@ -1255,24 +1269,57 @@ func pruneGCEntry(
 			rep.Skipped = append(rep.Skipped, entry)
 			return false, nil
 		}
-		defer unlock()
 		dir := filepath.Join(laneRoot, entry.Name)
+		fail := func(err error) (bool, error) {
+			unlock()
+			return false, err
+		}
 		reason, err := recheckLane(ctx, pending, opts, dir, entry, hasWT)
 		if err != nil {
-			return false, fmt.Errorf("rechecking %s: %w", entry.Path, err)
+			return fail(fmt.Errorf("rechecking %s: %w", entry.Path, err))
+		}
+		worktree := filepath.Join(dir, "worktree")
+		if reason == "" && hasWT {
+			locked, lockErr := worktreeAdminLocked(worktree)
+			if lockErr != nil {
+				return fail(fmt.Errorf("checking worktree lock %s: %w", worktree, lockErr))
+			}
+			if locked {
+				reason = "locked-worktree"
+			}
 		}
 		if reason != "" {
 			entry.Reason = reason
 			rep.Skipped = append(rep.Skipped, entry)
+			unlock()
 			return false, nil
 		}
-		var removeErr error
+		branch := ""
 		if hasWT {
-			removeErr = removeWorktreeAndBranch(ctx, root, filepath.Join(dir, "worktree"), opts.GitEnv)
+			branch = worktreeBranch(ctx, worktree, opts.GitEnv)
 		}
-		if entry.Kind == "lane" || removeErr != nil {
-			if err := os.RemoveAll(entry.Path); err != nil {
-				return false, fmt.Errorf("removing %s %s: %w", entry.Kind, entry.Path, err)
+		target := entry.Path
+		batch, err = scratchclean.StageRemoval(laneRoot, target)
+		if errors.Is(err, syscall.EXDEV) {
+			if hasWT {
+				err = removeWorktreeAndBranch(ctx, root, worktree, opts.GitEnv)
+			}
+			if err == nil && entry.Kind == "lane" {
+				err = scratchclean.RemoveAllForce(target)
+			}
+			batch = ""
+		} else if err == nil && batch != "" && strings.HasPrefix(branch, "refs/heads/tillr/") {
+			_ = runGit(ctx, root, opts.GitEnv, "update-ref", "-d", branch)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("removing %s %s: %w", entry.Kind, entry.Path, err))
+		}
+		unlock()
+		if batch != "" {
+			if opts.AsyncRemove != nil {
+				opts.AsyncRemove(laneRoot, batch)
+			} else if err := scratchclean.RemoveAllForce(batch); err != nil {
+				return false, err
 			}
 		}
 	}
@@ -1663,6 +1710,29 @@ func gitIsAncestor(ctx context.Context, dir, older, newer string, gitEnv []strin
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+func worktreeAdminLocked(worktree string) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(worktree, ".git"))
+	if err != nil {
+		return false, err
+	}
+	line := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(line, "gitdir:") {
+		return false, fmt.Errorf("invalid worktree gitdir file")
+	}
+	gitdir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(worktree, gitdir)
+	}
+	_, err = os.Lstat(filepath.Join(gitdir, "locked"))
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
 		return false, nil
 	}
 	return false, err

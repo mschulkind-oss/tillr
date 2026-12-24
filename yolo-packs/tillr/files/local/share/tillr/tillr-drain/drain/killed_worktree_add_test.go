@@ -10,8 +10,78 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr/procgroup"
 )
+
+func TestEndedWorktreeRemovalDoesNotWaitForRecursiveDelete(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	wt := filepath.Join(f.laneRoot, "item-a", WorktreeDir)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "worktree", "add", "--detach", wt, "main")
+	if err := os.WriteFile(filepath.Join(wt, "large-untracked"), []byte("x"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	r := scratchclean.NewReaper(scratchclean.ReaperOptions{
+		RemoveAll: func(ctx context.Context, path string) error {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-unblock:
+			}
+			return scratchclean.RemoveAllForceContext(ctx, path)
+		},
+	})
+	l.endedLanes.reaper = r
+	defer func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		r.Close()
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- l.deleteEndedItemWorktree(context.Background(), endedLaneCandidate{lane: "item-a", itemID: "item-a"})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("deleteEndedItemWorktree: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("worktree removal waited for recursive deletion")
+	}
+	if _, err := os.Lstat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree remains visible after detachment: %v", err)
+	}
+	if strings.Contains(runGit(t, f.root, "worktree", "list", "--porcelain"), wt) {
+		t.Fatal("git worktree registration remains after detachment")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background removal did not start")
+	}
+	close(unblock)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		entries, _ := filepath.Glob(filepath.Join(f.laneRoot, scratchclean.RemovingDirName, scratchclean.RemovingPrefix+"*"))
+		if len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("staged removal batch remains: %v", entries)
+		}
+	}
+}
 
 // A loop that dies while `git worktree add` is checking an item's worktree out leaves the
 // registration locked "initializing". Git neither removes nor prunes a locked registration,

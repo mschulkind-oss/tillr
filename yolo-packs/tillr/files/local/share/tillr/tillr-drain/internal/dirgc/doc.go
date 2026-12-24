@@ -1,4 +1,4 @@
-// tillr-arch: layer=1 imports=drainmodel,lanelock,worktreebudget
+// tillr-arch: layer=1 imports=drainmodel,lanelock,scratchclean,worktreebudget
 
 // Package dirgc implements safe, bounded retention and garbage collection for
 // stale terminal lane directories, clean idle/terminal per-item worktrees, and

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 )
 
 const (
@@ -268,6 +270,7 @@ type DurableWorktreeSweepOptions struct {
 	Now             time.Time
 	HasLiveProcess  func(path string) bool
 	GitEnv          []string
+	AsyncRemove     func(trashRoot, batchDir string)
 }
 
 // DurableWorktreeSweepReport summarizes one durable-worktree sweep.
@@ -393,6 +396,7 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 
 	type wtCandidate struct {
 		path    string
+		root    string
 		gitdir  string
 		modTime time.Time
 		bytes   int64
@@ -403,8 +407,8 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 		rep.Skipped = append(rep.Skipped, Entry{Kind: "durable-worktree", Name: filepath.Base(path), Path: path, Reason: reason})
 	}
 
-	var collect func(dir string, depth int)
-	collect = func(dir string, depth int) {
+	var collect func(scanRoot, dir string, depth int)
+	collect = func(scanRoot, dir string, depth int) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -429,7 +433,7 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 				}
 				// Grouping directories without their own .git may hold worktrees one level down.
 				if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil && os.IsNotExist(err) {
-					collect(full, depth+1)
+					collect(scanRoot, full, depth+1)
 				}
 				continue
 			}
@@ -437,7 +441,16 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 			if fi, err := os.Lstat(full); err == nil {
 				modTime = fi.ModTime().UTC()
 			}
-			found = append(found, wtCandidate{path: full, gitdir: gitdir, modTime: modTime, bytes: dirBytes(full)})
+			found = append(found, wtCandidate{path: full, root: scanRoot, gitdir: gitdir, modTime: modTime, bytes: dirBytes(full)})
+		}
+	}
+	if !opts.DryRun {
+		for _, root := range roots {
+			if opts.AsyncRemove != nil {
+				opts.AsyncRemove(root, "")
+			} else if err := scratchclean.SweepRemovingDir(ctx, root, nil); err != nil {
+				rep.Errors = append(rep.Errors, err.Error())
+			}
 		}
 	}
 	for _, root := range roots {
@@ -445,7 +458,7 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			continue
 		}
-		collect(root, 1)
+		collect(root, root, 1)
 	}
 
 	var toPrune []wtCandidate
@@ -520,9 +533,15 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 			continue
 		}
 		if !opts.DryRun {
-			// Fail closed: a refused removal is reported, never forced with RemoveAll.
-			if err := runGit(ctx, repoRoot, opts.GitEnv, "worktree", "remove", "--force", c.path); err != nil {
+			batch, err := scratchclean.StageRemoval(c.root, c.path)
+			if err != nil {
 				rep.Errors = append(rep.Errors, fmt.Sprintf("removing durable worktree %s: %v", c.path, err))
+				continue
+			}
+			if opts.AsyncRemove != nil {
+				opts.AsyncRemove(c.root, batch)
+			} else if err := scratchclean.RemoveAllForce(batch); err != nil {
+				rep.Errors = append(rep.Errors, fmt.Sprintf("removing staged durable worktree %s: %v", c.path, err))
 				continue
 			}
 		}
@@ -531,6 +550,11 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 		rep.Pruned = append(rep.Pruned, Entry{
 			Kind: "durable-worktree", Name: filepath.Base(c.path), Path: c.path, Reason: c.reason, Bytes: c.bytes, ModTime: c.modTime,
 		})
+	}
+	if !opts.DryRun && pruned > 0 {
+		if err := runGit(ctx, repoRoot, opts.GitEnv, "worktree", "prune"); err != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("pruning durable worktree registrations: %v", err))
+		}
 	}
 	return rep, nil
 }
@@ -570,6 +594,9 @@ func durableActivePaths(laneRoots []string, activeLanes map[string]bool) map[str
 		}
 		for _, ent := range entries {
 			name := ent.Name()
+			if name == scratchclean.RemovingDirName {
+				continue
+			}
 			if strings.HasPrefix(name, ".") {
 				// Warm-pool directories (.pool-lanes, .pool-detached) hold slots one level down.
 				slots, err := os.ReadDir(filepath.Join(laneRoot, name))

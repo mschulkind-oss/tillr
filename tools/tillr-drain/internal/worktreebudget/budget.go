@@ -146,7 +146,7 @@ func measureLaneRootWithCounts(laneRoot string, indexedLaneIDs []string, inUse m
 			return snap, nil, err
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() || entry.Name() == ".pool-lanes" {
+			if !entry.IsDir() || entry.Name() == ".pool-lanes" || entry.Name() == ".removing" {
 				continue
 			}
 			if strings.HasPrefix(entry.Name(), ".") {

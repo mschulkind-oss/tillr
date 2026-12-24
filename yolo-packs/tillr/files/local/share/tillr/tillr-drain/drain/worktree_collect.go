@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -23,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/reclaimedusage"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
@@ -2042,6 +2044,10 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		activeLanes[lane] = true
 	}
 
+	var asyncRemove func(string, string)
+	if l.endedLanes.reaper != nil {
+		asyncRemove = func(root, _ string) { l.endedLanes.reaper.Notify(root) }
+	}
 	rep, err := dirgc.Run(ctx, PendingCheckoutLanes, dirgc.Options{
 		Root:                               l.cfg.Root,
 		Store:                              l.cfg.Store,
@@ -2056,6 +2062,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		HasLiveProcess:                     l.liveChildProcessChecker(),
 		IncludeDefaultRollRoots:            true,
 		IncludeDefaultDurableWorktreeRoots: true,
+		AsyncRemove:                        asyncRemove,
 	})
 	if err != nil {
 		l.reportf("loop: periodic .tillr gc failed: %v\n", err)
@@ -2948,17 +2955,30 @@ func (l *Loop) removeStartupWorktree(ctx context.Context, worktree string) error
 		}
 		return nil
 	}
-	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+	var batch string
+	err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
 		if err := releaseAbandonedRegistration(ctx, l.cfg.Root, worktree); err != nil {
 			return err
 		}
-		if _, err := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); err != nil {
-			if rmErr := os.RemoveAll(worktree); rmErr != nil {
-				return fmt.Errorf("git worktree remove: %v; remove dir: %w", err, rmErr)
+		var err error
+		batch, err = scratchclean.StageRemoval(l.cfg.LaneRoot, worktree)
+		if errors.Is(err, syscall.EXDEV) {
+			if _, gitErr := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); gitErr != nil {
+				if rmErr := scratchclean.RemoveAllForce(worktree); rmErr != nil {
+					return fmt.Errorf("git worktree remove: %v; remove dir: %w", gitErr, rmErr)
+				}
 			}
+			batch, err = "", nil
 		}
-		return nil
+		return err
 	})
+	if err != nil {
+		if batch != "" {
+			return errors.Join(err, l.finishStagedRemoval(l.cfg.LaneRoot, batch))
+		}
+		return err
+	}
+	return l.finishStagedRemoval(l.cfg.LaneRoot, batch)
 }
 
 // protectAttemptScratchRuns adds scratch-producing predecessors of unfinished attempts and

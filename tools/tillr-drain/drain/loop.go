@@ -1132,6 +1132,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	// The running loop is the legitimate internal writer of refs/tillr/* (its settle pins);
 	// the writer-lock check accepts it for as long as Run is active (D-LS8).
 	defer boundaryPkg.EnterLoop()()
+	l.startRemovalReaper()
+	defer l.stopRemovalReaper()
 	// One shared store handle for the run's lifetime: every open of the store inside it
 	// leases the same writable pool instead of opening another.
 	if release, leaseErr := store.Lease(ctx, l.cfg.Store); leaseErr == nil {

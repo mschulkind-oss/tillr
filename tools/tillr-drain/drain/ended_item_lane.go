@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -12,10 +13,12 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -306,6 +309,7 @@ type reclaimedCleanLane struct {
 type endedLaneHistory struct {
 	// Interlock nonterminal checkout deletion with planning and lane reservation.
 	planCollectionMu sync.Mutex
+	reaper           *scratchclean.Reaper
 
 	storePath     string
 	lastSeq       int64
@@ -328,6 +332,35 @@ type endedLaneCandidate struct {
 	itemID     string
 	itemState  string
 	trunkAfter string
+}
+
+func (l *Loop) startRemovalReaper() {
+	if l == nil || l.endedLanes.reaper != nil {
+		return
+	}
+	r := scratchclean.NewReaper(scratchclean.ReaperOptions{
+		OnError: func(path string, err error) {
+			l.reportf("loop: asynchronous worktree removal %s failed: %v\n", path, err)
+		},
+	})
+	l.endedLanes.reaper = r
+	if stager, ok := l.cfg.Stage.(*LaneStager); ok {
+		stager.RemovalReaper = r
+	}
+	for _, root := range lanepool.CollectLaneRoots(l.cfg.Root, l.cfg.LaneRoot) {
+		r.Notify(root)
+	}
+}
+
+func (l *Loop) stopRemovalReaper() {
+	if l == nil || l.endedLanes.reaper == nil {
+		return
+	}
+	l.endedLanes.reaper.Close()
+	l.endedLanes.reaper = nil
+	if stager, ok := l.cfg.Stage.(*LaneStager); ok {
+		stager.RemovalReaper = nil
+	}
 }
 
 type poolScratchEntry struct {
@@ -487,24 +520,47 @@ func (l *Loop) deleteWorktreeAtPath(ctx context.Context, worktree string) error 
 		}
 		return nil
 	}
-	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-		// Git neither removes nor prunes a locked registration, so deleting the directory
-		// of one would leave the branch claimed by a path that no longer exists. An
-		// abandoned "initializing" lock is released first; any other lock leaves the
-		// directory and its registration alone.
+	var batch string
+	err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
 		if err := releaseAbandonedRegistration(ctx, l.cfg.Root, worktree); err != nil {
 			return err
 		}
-		if _, err := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); err != nil {
-			if rmErr := os.RemoveAll(worktree); rmErr != nil {
-				return fmt.Errorf("git worktree remove: %v; remove dir: %w", err, rmErr)
+		var err error
+		batch, err = scratchclean.StageRemoval(l.cfg.LaneRoot, worktree)
+		if errors.Is(err, syscall.EXDEV) {
+			if _, gitErr := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); gitErr != nil {
+				if rmErr := scratchclean.RemoveAllForce(worktree); rmErr != nil {
+					return fmt.Errorf("git worktree remove: %v; remove dir: %w", gitErr, rmErr)
+				}
 			}
+			batch, err = "", nil
+		}
+		if err != nil {
+			return err
 		}
 		if _, err := l.git(ctx, l.cfg.Root, "worktree", "prune"); err != nil {
 			return err
 		}
 		return nil
 	})
+	if err != nil {
+		if batch != "" {
+			return errors.Join(err, l.finishStagedRemoval(l.cfg.LaneRoot, batch))
+		}
+		return err
+	}
+	return l.finishStagedRemoval(l.cfg.LaneRoot, batch)
+}
+
+func (l *Loop) finishStagedRemoval(trashRoot, batch string) error {
+	if batch == "" {
+		return nil
+	}
+	if l != nil && l.endedLanes.reaper != nil {
+		l.endedLanes.reaper.Notify(trashRoot)
+		return nil
+	}
+	return scratchclean.RemoveAllForce(batch)
 }
 
 func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate) error {
