@@ -142,10 +142,27 @@ func TestDefectCriterionTextInWithoutPackageNamesNoReproduction(t *testing.T) {
 	}
 }
 
+func TestDefectCriterionTextAllowsFocusedVerificationWithoutSourceCandidate(t *testing.T) {
+	text := DefectCriterionTextIn(repoRootForTest(t), "scripts/check-fast.sh", "missing docs/design/unlanded.md", "item-source")
+	for _, want := range []string{
+		"focused reproduction or regression test shows the failure below no longer reproduces",
+		"unlanded candidate in another lane",
+		"Do not emit cannot-judge solely because those source-item changes are absent",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("criterion %q missing %q", text, want)
+		}
+	}
+	command, evidence, ok := ExtractDefectCommandAndEvidence(text)
+	if !ok || command != "scripts/check-fast.sh" || evidence != "missing docs/design/unlanded.md" {
+		t.Fatalf("extract = (%q, %q, %v), want command, evidence, true", command, evidence, ok)
+	}
+}
+
 func TestDefectCriterionTextUnchangedForTargetedCommands(t *testing.T) {
 	t.Parallel()
 	text := DefectCriterionText("tillr-gate check", "boom", "item-a")
-	want := "`tillr-gate check` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item item-a:\n\nboom"
+	want := "`tillr-gate check` completes, or a focused regression test verifies the tooling fix and the failure below no longer reproduces. " + defectIsolationGuidance("item-a") + " Evidence from the tooling obstacle on item item-a:\n\nboom"
 	if text != want {
 		t.Fatalf("criterion = %q, want %q", text, want)
 	}

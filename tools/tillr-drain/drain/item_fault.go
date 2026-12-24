@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
@@ -774,7 +775,7 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if errors.Is(stageErr, errItemFaultHeld) {
 		return nil
 	}
-	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || isStoreBusyError(stageErr) {
+	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || isStoreBusyError(stageErr) || boundary.IsRegistryLockWaitError(stageErr) {
 		return stageErr
 	}
 	if l.cfg.Store == "" {

@@ -94,7 +94,7 @@ func TestDefectCriterionTextNamesReproductionForUnclassifiedCommand(t *testing.T
 	want := "`go -C tools/fixmod test ./small -run '^(TestX)$'`"
 	for _, command := range []string{"./scripts/test.py", "python3 scripts/test.py", "just check"} {
 		text := DefectCriterionTextIn(root, command, unreadScriptEvidence, "item-a")
-		prefix := "The obstacle's command `" + command + "` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. The failure below no longer reproduces. Reproduce with " + want + "."
+		prefix := "The obstacle's command `" + command + "` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. A focused reproduction or regression test shows the failure below no longer reproduces. Reproduce with " + want + "."
 		if !strings.HasPrefix(text, prefix) {
 			t.Errorf("DefectCriterionTextIn(%q) lacks the prefix %q: %q", command, prefix, text)
 		}

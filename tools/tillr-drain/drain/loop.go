@@ -3814,6 +3814,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			repeated := l.infraLines[key] == err.Error()
 			l.infraLines[key] = err.Error()
 			l.mu.Unlock()
+			if boundaryPkg.IsRegistryLockWaitError(err) {
+				l.reportf("loop: staging %s on %s is waiting on worktree registry contention; will retry on a later pass: %v\n", request.ItemID, decision.LaneID, err)
+				continue
+			}
 			if !repeated {
 				l.reportf("loop: staging %s on %s failed in the infrastructure class (%d consecutive): %v\n",
 					request.ItemID, decision.LaneID, streak, err)

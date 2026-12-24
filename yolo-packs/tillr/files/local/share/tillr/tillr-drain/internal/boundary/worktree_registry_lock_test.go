@@ -44,4 +44,7 @@ func TestAcquireRegistryLockBoundsContendedGuard(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatalf("AcquireRegistryLock returned from the caller deadline, not the registry timeout: %v", err)
 	}
+	if !IsRegistryLockWaitError(err) {
+		t.Fatalf("AcquireRegistryLock error is not marked retryable: %T %v", err, err)
+	}
 }

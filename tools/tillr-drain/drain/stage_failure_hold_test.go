@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -338,6 +339,57 @@ func TestStagingSQLiteBusyRetriesWithoutStageFailedHold(t *testing.T) {
 		}
 		if f, ok := faults["item-a"]; ok {
 			t.Fatalf("item-a unexpectedly held with fault %+v", f)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A contended worktree-registry.lock wait is transient infrastructure contention: the
+// stage claim is retried without recording stage-failed or holding the source item.
+func TestStagingRegistryLockContentionRetriesWithoutStageFailedHold(t *testing.T) {
+	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	loop := f.loop(t, &recordingSteps{}, noopStager{})
+	path := filepath.Join(t.TempDir(), "worktree-registry.lock")
+	guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	if err := syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Flock(int(guard.Fd()), syscall.LOCK_UN) }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, waitErr := boundary.AcquireRegistryLock(ctx, path)
+	if !boundary.IsRegistryLockWaitError(waitErr) {
+		t.Fatalf("AcquireRegistryLock error = %T %v, want registry wait error", waitErr, waitErr)
+	}
+	d := Decision{
+		ItemID: "item-a", LaneID: "lane-1",
+		RunRequest: &run.Request{ItemID: "item-a", RunID: "run-item-a-a1", LaneID: "lane-1"},
+	}
+	if err := loop.holdStageFailed(context.Background(), d, "stage", waitErr); err != waitErr {
+		t.Fatalf("holdStageFailed(registry contention) = %v, want original retryable error", err)
+	}
+	if !loop.holdSettleFailure(runCompletion{
+		itemID: "item-a", id: "run-item-a-a1", laneID: "lane-1", step: "start",
+		outcome: laneOutcome{err: fmt.Errorf("start item-a: %w", waitErr)},
+	}) {
+		t.Fatal("registry contention completion was not consumed for retry")
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults["item-a"]; ok {
+			t.Fatalf("registry contention recorded stage-failed hold: %+v", fault)
 		}
 		return nil
 	}); err != nil {

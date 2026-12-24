@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
@@ -3949,6 +3950,12 @@ func (l *Loop) takeCompletion(c runCompletion, result *LoopResult) (string, erro
 // holdSettleFailure handles specific run-completion errors outside the per-item
 // examination boundary in examineClaimed. The operator can repair and clear the fault.
 func (l *Loop) holdSettleFailure(c runCompletion) bool {
+	if boundary.IsRegistryLockWaitError(c.outcome.err) {
+		// Registry contention is transient infrastructure contention. The failed
+		// assignment was already retracted; consume the completion without holding
+		// the item so a later pass can stage it again.
+		return true
+	}
 	var collision *decisionCollisionError
 	var seatConflict *seatDispatchConflictError
 	var started *runStartError

@@ -2,6 +2,8 @@ package boundary
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +75,31 @@ func registryLockBound(path string) time.Duration {
 	return 0
 }
 
+// RegistryLockWaitError marks a bounded wait on worktree-registry.lock. Contention on
+// this coordination file is retryable infrastructure contention, not a defect in the
+// item whose worktree happened to be staged while the lock was busy.
+type RegistryLockWaitError struct {
+	err   error
+	cause error
+}
+
+func (e *RegistryLockWaitError) Error() string   { return e.err.Error() }
+func (e *RegistryLockWaitError) Unwrap() []error { return []error{e.err, e.cause} }
+
+// IsRegistryLockWaitError reports a registry coordination wait that the drain may
+// retry without holding the staging item.
+func IsRegistryLockWaitError(err error) bool {
+	var target *RegistryLockWaitError
+	return errors.As(err, &target)
+}
+
+func registryLockWaitError(path string, cause error) error {
+	return &RegistryLockWaitError{
+		err:   drainmodel.Externalf("waiting for worktree registry coordination at %s: %v", path, cause),
+		cause: cause,
+	}
+}
+
 func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 	lock, err := land.OpenLock(path)
 	if err != nil {
@@ -90,7 +117,7 @@ func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 		}
 		waited := time.Since(started)
 		if bound > 0 && waited >= bound {
-			return nil, drainmodel.Externalf("waiting for worktree registry coordination at %s: timed out after %s", path, waited.Round(time.Millisecond))
+			return nil, registryLockWaitError(path, fmt.Errorf("timed out after %s", waited.Round(time.Millisecond)))
 		}
 		pause := 25 * time.Millisecond
 		if bound > 0 && pause > bound-waited {
@@ -100,6 +127,9 @@ func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if bound > 0 {
+				return nil, registryLockWaitError(path, ctx.Err())
+			}
 			return nil, drainmodel.Externalf("waiting for worktree registry coordination at %s: %v", path, ctx.Err())
 		case <-timer.C:
 		}

@@ -107,10 +107,17 @@ func Clip(text string, limit int) string {
 	return text[:limit] + " [clipped]"
 }
 
-// DefectCriterionText is the defect item's one criterion: the command completes, and the
-// failure its evidence shows no longer reproduces.
+// DefectCriterionText is the defect item's one criterion. It accepts a focused
+// reproduction of the tooling repair when the reporting item's candidate lives in a
+// different lane and the original command also depends on that unlanded work.
 func DefectCriterionText(command, evidence, sourceItem string) string {
-	return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s:\n\n%s", command, sourceItem, Clip(evidence, DefectEvidenceLimit))
+	return fmt.Sprintf("`%s` completes, or a focused regression test verifies the tooling fix and the failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, defectIsolationGuidance(sourceItem), sourceItem, Clip(evidence, DefectEvidenceLimit))
+}
+
+// defectIsolationGuidance keeps generated tooling items judgeable in their own
+// worktree: source-item candidates are deliberately not dependencies of the repair.
+func defectIsolationGuidance(sourceItem string) string {
+	return fmt.Sprintf("The source item %s may have an unlanded candidate in another lane, and its files or commit are not required in this defect worktree. Do not emit cannot-judge solely because those source-item changes are absent; verify the tooling repair itself with a focused reproduction or regression test.", sourceItem)
 }
 
 // DefectCriterionTextIn is DefectCriterionText for a repository checked out at root. When
@@ -125,10 +132,10 @@ func DefectCriterionText(command, evidence, sourceItem string) string {
 func DefectCriterionTextIn(root, command, evidence, sourceItem string) string {
 	whole, unclassified := ClassifyShimCommand(root, command)
 	if whole {
-		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
+		return fmt.Sprintf("The obstacle's command `%s` is refused by the lane shim as a whole-suite run, so this criterion does not command it. A focused reproduction or regression test shows the failure below no longer reproduces. %s %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), defectIsolationGuidance(sourceItem), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
 	if unclassified {
-		return fmt.Sprintf("The obstacle's command `%s` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. The failure below no longer reproduces. %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), sourceItem, Clip(evidence, DefectEvidenceLimit))
+		return fmt.Sprintf("The obstacle's command `%s` was not proven shim-safe, so if the lane shim refuses it as a whole-suite run this criterion does not require running it. A focused reproduction or regression test shows the failure below no longer reproduces. %s %s Evidence from the tooling obstacle on item %s:\n\n%s", command, shimReproductionSentence(root, command, evidence), defectIsolationGuidance(sourceItem), sourceItem, Clip(evidence, DefectEvidenceLimit))
 	}
 	return DefectCriterionText(command, evidence, sourceItem)
 }
@@ -473,16 +480,29 @@ func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence st
 	if strings.HasPrefix(criterionText, "The obstacle's command `") {
 		return extractRefusedCommandAndEvidence(criterionText)
 	}
-	const mid = "` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item "
+	const oldMid = "` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item "
+	const newMid = "` completes, or a focused regression test verifies the tooling fix and the failure below no longer reproduces. "
+	const item = " Evidence from the tooling obstacle on item "
 	if !strings.HasPrefix(criterionText, "`") {
 		return "", "", false
 	}
 	rest := criterionText[1:]
-	idx := strings.Index(rest, mid)
-	if idx < 0 {
-		return "", "", false
+	idx := strings.Index(rest, oldMid)
+	var afterMid string
+	if idx >= 0 {
+		afterMid = rest[idx+len(oldMid):]
+	} else {
+		idx = strings.Index(rest, newMid)
+		if idx < 0 {
+			return "", "", false
+		}
+		itemStart := idx + len(newMid)
+		itemIdx := strings.Index(rest[itemStart:], item)
+		if itemIdx < 0 {
+			return "", "", false
+		}
+		afterMid = rest[itemStart+itemIdx+len(item):]
 	}
-	afterMid := rest[idx+len(mid):]
 	sep := strings.Index(afterMid, ":\n\n")
 	if sep < 0 {
 		return "", "", false
