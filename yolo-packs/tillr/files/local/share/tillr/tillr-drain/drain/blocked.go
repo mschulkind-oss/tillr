@@ -624,6 +624,11 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			answerRef = previous.DesignRunID
 		}
 		c.Text += repeatedObstacleMarker + " (run " + previous.RunID + ", answer " + answerRef + "):\n" + workerConflictReport(previous.Text) + "\n\nHeld for the " + c.WaitingOn + ": the next worker reported the same obstacle after the design answer."
+	} else if isRequest && isOutsideWorkBuildRequest(d.Seat, c.FiledBy) && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) {
+		// An outside-work build report is a tactical request filed by a worker, not
+		// authority for the design seat to amend settled documents. Hold it for an
+		// operator to refile, retry, or close instead of entering the amendment loop.
+		return l.recordObstacleHold(ctx, d, obstacle)
 	} else if bypassSettled {
 		// First settled-decision conflict bypasses design per D-SDC1 / D-SDC2.
 	} else if isRequest && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) && hasDesignSeat {
@@ -675,6 +680,14 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		l.escalateRemoteSyncPushState(ctx, c.ItemID, who, reason)
 	}
 	return nil
+}
+
+func isOutsideWorkBuildRequest(seat, filedBy string) bool {
+	if strings.TrimSpace(seat) != item.SeatBuild {
+		return false
+	}
+	filer := strings.TrimSpace(filedBy)
+	return strings.HasPrefix(filer, "worker:") && strings.Contains(strings.TrimPrefix(filer, "worker:"), "/")
 }
 
 func (l *Loop) foregroundWatchAttached(ctx context.Context) (bool, error) {

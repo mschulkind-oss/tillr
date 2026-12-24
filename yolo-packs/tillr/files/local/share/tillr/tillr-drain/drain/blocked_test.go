@@ -139,6 +139,76 @@ func attachForegroundWatch(t *testing.T, f refusalLoopFixture, waiting bool) {
 	})
 }
 
+func TestOutsideWorkBuildRequestObstaclesDoNotEnterDesignAmendment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		report string
+		kind   string
+	}{
+		{
+			name:   "definition",
+			report: "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the request contradicts the current implementation\nRESULT: blocked",
+			kind:   ObstacleDefinition,
+		},
+		{
+			name:   "seat",
+			report: "OBSTACLE: seat\nTRIED: fixed the test timeout\nMISSING: a request that is buildable without changing settled design\nRESULT: blocked",
+			kind:   ObstacleSeat,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, id := provenanceFixture(t, true, "Fix the reported test timeout.")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE request_words SET filed_by = 'worker:item-source/run-1' WHERE item_id = ?`, id)
+				return err
+			})
+
+			d := Decision{ItemID: id, Seat: item.SeatBuild, RunRequest: &run.Request{RunID: "run-outside-work-" + tc.name}}
+			if err := l.reportedBlock(context.Background(), d, tc.report); err != nil {
+				t.Fatal(err)
+			}
+			if c, ok := conflictOf(t, f, id); ok {
+				t.Fatalf("outside-work build obstacle created design conflict: %+v", c)
+			}
+
+			s := openFixture(t, f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				active, _, err := obstacles.Read(r)
+				if err != nil {
+					return err
+				}
+				h, ok := active[id]
+				if !ok {
+					t.Fatalf("outside-work %s obstacle was not held", tc.kind)
+				}
+				if h.Kind != tc.kind || h.Mover != "operator" || h.ReasonCode() != "obstacle-"+tc.kind {
+					t.Fatalf("outside-work hold = %+v", h)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOutsideWorkDesignRequestObstacleStillUsesDesignSeat(t *testing.T) {
+	f, l, id := provenanceFixture(t, true, "Clarify the design for this defect.")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE request_words SET filed_by = 'worker:item-source/run-1' WHERE item_id = ?`, id)
+		return err
+	})
+	d := Decision{ItemID: id, Seat: "design", RunRequest: &run.Request{RunID: "run-outside-work-design"}}
+	report := "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the requested design is missing\nRESULT: blocked"
+	if err := l.reportedBlock(context.Background(), d, report); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := conflictOf(t, f, id); !ok || c.Status != "raised" || c.WaitingOn != "design" {
+		t.Fatalf("outside-work design obstacle = %+v (ok=%v), want raised design conflict", c, ok)
+	}
+}
+
 func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 	cases := []struct {
 		name           string
