@@ -32,7 +32,6 @@ events = [
   "drain.operator-hold",
   "drain.obstacle-hold",
   "drain.item-fault",
-  "drain.refusal",
 ]
 
 [rule.when]
@@ -43,9 +42,9 @@ clear_when = '(event.kind == "land.landing" and event.result == "landed") or eve
 fingerprint = ["consecutive_refusal_attempts"]
 
 [rule.guidance]
-summary = "{{subject}} reached attempt {{event.post_landing_attempt}} with repeated refusal {{event.consecutive_refusal_attempts}} ({{event.object_id}}) without landing; seat {{event.seat}}, dispatch {{event.dispatch_reason}}"
+summary = "{{subject}} has {{event.consecutive_refusal_attempts}} consecutive identical refusals at post-landing attempt {{event.post_landing_attempt}} (latest {{event.object_id}}), not five arbitrary historical attempts; latest seat {{event.seat}}, dispatch {{event.dispatch_reason}}"
 check = [
-  "Run tillr drain why {{subject}} --store <path> and inspect the run records, refusals, obstacles, and gate verdicts for {{subject}} (and .tillr/loop/run-* logs for the previous attempts) to read why each previous attempt ended on the same failed result."
+  "Run tillr drain why {{subject}} --store <path> and distinguish the repeated ending from other attempt kinds in the run records, refusals, obstacles, and gate verdicts. Historical tooling obstacles and changed spec-correction continuations do not belong to the consecutive streak; inspect .tillr/loop/run-* logs for the matching attempts."
 ]
 do = [
   "Establish the recurring cause across the previous attempts of {{subject}} (such as a missing capability, conflicting request words, or an unaddressed failure) and fix, amend, split, or answer it instead of letting further attempts repeat the same ending."

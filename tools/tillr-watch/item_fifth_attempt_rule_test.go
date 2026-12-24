@@ -241,9 +241,10 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		}
 	}
 	if !strings.Contains(checkText, "tillr drain why "+incidentItem) ||
-		!strings.Contains(allGuidanceLower, "previous attempt") ||
-		!strings.Contains(allGuidanceLower, "ended") {
-		t.Fatalf("guidance does not tell reader how to read why each previous attempt ended: %+v", guidance)
+		!strings.Contains(allGuidanceLower, "historical tooling obstacles") ||
+		!strings.Contains(allGuidanceLower, "changed spec-correction continuations") ||
+		!strings.Contains(allGuidanceLower, "consecutive identical") {
+		t.Fatalf("guidance does not distinguish the repeated ending from unrelated attempt history: %+v", guidance)
 	}
 
 	// 3. Later nodes within attempt 5 and further attempts up to attempt 26 (even >24h later)

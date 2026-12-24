@@ -1403,12 +1403,13 @@ func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
 	previous := refusalPayload{
 		ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence",
 		Attempt: 4, PostLandingAttempt: 4, ConsecutiveRefusalAttempts: 4,
+		Seat: "build", DispatchReason: "build",
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, RefusalKind, "run-item-a-a4-n1", previous, l.cfg.Now())
 	})
 	candidate := Candidate{
-		ItemID: "item-a", RunID: "run-item-a-a5-n1",
+		ItemID: "item-a", RunID: "run-item-a-a5-n1", Seat: "build",
 		Request: &run.Request{RunID: "run-item-a-a5-n1", Attempt: 5, PostLandingAttempt: 5},
 	}
 	current := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
@@ -1425,9 +1426,36 @@ func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
 	if changed.ConsecutiveRefusalAttempts != 1 {
 		t.Fatalf("changed ending streak = %d, want 1", changed.ConsecutiveRefusalAttempts)
 	}
+	conflictAnswer := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
+	candidate.BlockConflict = &item.Conflict{}
+	candidate.Seat = "design"
+	candidate.RunID = "run-item-a-a6-n1"
+	candidate.Request = &run.Request{RunID: candidate.RunID, Attempt: 6, PostLandingAttempt: 6}
+	if err := l.annotateRefusalAttempts(context.Background(), candidate, &conflictAnswer); err != nil {
+		t.Fatal(err)
+	}
+	if conflictAnswer.ConsecutiveRefusalAttempts != 1 || conflictAnswer.DispatchReason != "conflict answer" {
+		t.Fatalf("conflict-answer continuation inherited build streak: %+v", conflictAnswer)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, "drain.obstacle-hold", "item-a", map[string]string{
+			"item_id": "item-a", "run_id": "run-item-a-a5-n2", "kind": "tooling",
+		}, l.cfg.Now())
+	})
+	candidate.BlockConflict = nil
+	candidate.Seat = "build"
+	afterObstacle := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
+	if err := l.annotateRefusalAttempts(context.Background(), candidate, &afterObstacle); err != nil {
+		t.Fatal(err)
+	}
+	if afterObstacle.ConsecutiveRefusalAttempts != 1 {
+		t.Fatalf("tooling obstacle did not reset refusal streak: %+v", afterObstacle)
+	}
+
 	split := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
 	candidate.SplitCall = &item.SplitCall{}
-	candidate.Request = &run.Request{RunID: "run-item-a-a6-n1", Attempt: 6}
+	candidate.Request = &run.Request{RunID: candidate.RunID, Attempt: 6}
 	if err := l.annotateRefusalAttempts(context.Background(), candidate, &split); err != nil {
 		t.Fatal(err)
 	}

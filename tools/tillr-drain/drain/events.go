@@ -558,7 +558,7 @@ func (l *Loop) annotateRefusalAttempts(ctx context.Context, candidate Candidate,
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		return r.QueryRow(`SELECT kind, payload FROM events
 			WHERE json_valid(payload) AND json_extract(payload,'$.item_id')=?
-			AND kind IN (?, 'land.landing')
+			AND kind IN (?, 'land.landing', 'drain.operator-hold', 'drain.obstacle-hold', 'drain.item-fault')
 			ORDER BY seq DESC LIMIT 1`, candidate.ItemID, RefusalKind).Scan(&kind, &raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -574,7 +574,11 @@ func (l *Loop) annotateRefusalAttempts(ctx context.Context, candidate Candidate,
 	if err := json.Unmarshal([]byte(raw), &previous); err != nil {
 		return err
 	}
-	same := previous.Step == payload.Step && previous.Evidence == payload.Evidence && previous.Detail == payload.Detail
+	same := previous.Step == payload.Step &&
+		previous.Evidence == payload.Evidence &&
+		previous.Detail == payload.Detail &&
+		previous.Seat == payload.Seat &&
+		previous.DispatchReason == payload.DispatchReason
 	if same && previous.Attempt == payload.Attempt && previous.ConsecutiveRefusalAttempts > 0 {
 		payload.ConsecutiveRefusalAttempts = previous.ConsecutiveRefusalAttempts
 	} else if same {
