@@ -54,7 +54,7 @@ usage: run-pi --backend pi --model PATTERN --effort LEVEL
   --target    the named target; default the cwd, and it must BE the cwd
   --session-id  the stager-minted UUID; default the lane's session-id file
   --timeout   the wall in seconds; omitted or 0 runs unbounded (60s in --probe mode)
-  --probe     run a bounded, tool-free, sessionless single-turn smoke probe
+  --probe     run a bounded, tool-free, isolated single-turn smoke probe
 USAGE
 }
 
@@ -129,8 +129,10 @@ if [ "$probe" -eq 1 ]; then
     pi_prepare_harness_env
     apply_cache_retention
     agent_dir=$PI_CODING_AGENT_DIR
+    # Keep probe turns independent by omitting --session and --session-id, but let Pi
+    # mint a fresh persisted session so paid usage remains discoverable alongside wire data.
     set -- "$PI_HARNESS_BIN" --print --mode json --model "$model" --thinking "$effort" \
-        --no-session --no-tools --no-skills --no-context-files --no-prompt-templates --no-mcp --no-extensions
+        --no-tools --no-skills --no-context-files --no-prompt-templates --no-mcp --no-extensions
     for extension in "$agent_dir"/extensions/*.ts "$agent_dir"/extensions/*.js; do
         case ${extension##*/} in steering-timer.ts) continue ;; esac
         [ -f "$extension" ] && set -- "$@" -e "$extension"

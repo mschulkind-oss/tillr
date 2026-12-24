@@ -30,8 +30,21 @@ func TestAdaptersProbeMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		argvFile := filepath.Join(base, "argv.txt")
+		sessionFile := filepath.Join(base, "agent", "sessions", "--probe-work--", "probe-session.jsonl")
 		writeExecutable(t, filepath.Join(binDir, "pi"), `#!/bin/sh
+if [ "${1:-}" = "--features" ]; then
+  printf '["parked-tool-calls"]\n'
+  exit 0
+fi
 printf '%s\n' "$@" > "$PROBE_ARGV"
+sessionless=0
+for arg in "$@"; do
+  [ "$arg" = "--no-session" ] && sessionless=1
+done
+if [ "$sessionless" -eq 0 ]; then
+  mkdir -p "$(dirname "$PROBE_SESSION_FILE")"
+  printf '{"type":"session","id":"probe-session"}\n{"type":"message","message":{"role":"assistant","usage":{"input":3,"output":1,"totalTokens":4}}}\n' > "$PROBE_SESSION_FILE"
+fi
 if [ "$PROBE_FAIL" = "1" ]; then
   printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"provider down"}]}\n'
   exit 0
@@ -53,6 +66,7 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 				"PI_CODING_AGENT_DIR="+agentDir,
 				"TILLR_NON_LANDING=1",
 				"PROBE_ARGV="+argvFile,
+				"PROBE_SESSION_FILE="+sessionFile,
 				"PROBE_FAIL="+failMode,
 			)
 			out, err := cmd.CombinedOutput()
@@ -67,10 +81,22 @@ printf '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}
 			t.Fatal(err)
 		}
 		argvText := string(argvBytes)
-		for _, want := range []string{"--no-session", "--no-tools", "--no-skills", "--no-context-files", "--no-mcp", "--no-extensions", "provider.ts"} {
+		for _, forbidden := range []string{"--no-session", "--session", "--session-id"} {
+			if strings.Contains(argvText, forbidden) {
+				t.Fatalf("run-pi --probe must persist a fresh session; found %q in argv:\n%s", forbidden, argvText)
+			}
+		}
+		for _, want := range []string{"--no-tools", "--no-skills", "--no-context-files", "--no-mcp", "--no-extensions", "provider.ts"} {
 			if !strings.Contains(argvText, want) {
 				t.Fatalf("run-pi --probe missing %q in argv:\n%s", want, argvText)
 			}
+		}
+		persisted, err := os.ReadFile(sessionFile)
+		if err != nil {
+			t.Fatalf("run-pi --probe did not persist discoverable session evidence: %v", err)
+		}
+		if !strings.Contains(string(persisted), `"usage"`) {
+			t.Fatalf("run-pi --probe session has no usage evidence: %s", persisted)
 		}
 		if strings.Contains(argvText, "steering-timer.ts") {
 			t.Fatalf("run-pi --probe should exclude steering-timer.ts:\n%s", argvText)
