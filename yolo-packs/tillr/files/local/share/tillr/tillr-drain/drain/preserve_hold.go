@@ -102,18 +102,87 @@ func retainedOutcome(o laneOutcome) laneOutcome {
 	return o
 }
 
-// laneWorktreeMissing reports whether lane's Git worktree no longer exists on disk
-// (either the directory or its .git entry is absent).
+// laneWorktreeMissing reports whether lane's Git worktree is unusable on disk. A
+// directory with a .git entry but no resolvable HEAD is the same recovery case as a
+// missing worktree: settlement cannot inspect or preserve a candidate through it.
 func (l *Loop) laneWorktreeMissing(lane string) bool {
-	if l.nonLanding || lane == "" {
+	return !l.nonLanding && l.laneWorktreeUnavailable(lane)
+}
+
+// laneWorktreeUnavailable checks one lane's filesystem state without applying the
+// loop's definition-level Git exemption.
+func (l *Loop) laneWorktreeUnavailable(lane string) bool {
+	if lane == "" {
 		return false
 	}
 	target := l.laneTarget(lane)
 	if target == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(target, ".git"))
-	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	gitEntry := filepath.Join(target, ".git")
+	info, err := os.Stat(gitEntry)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	gitDir := gitEntry
+	if !info.IsDir() {
+		raw, readErr := os.ReadFile(gitEntry)
+		if readErr != nil {
+			return true
+		}
+		entry := strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(entry, "gitdir:") {
+			return true
+		}
+		gitDir = strings.TrimSpace(strings.TrimPrefix(entry, "gitdir:"))
+		if gitDir == "" {
+			return true
+		}
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(target, gitDir)
+		}
+	}
+	rawHead, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return true
+	}
+	head := strings.TrimSpace(string(rawHead))
+	if head == "" {
+		return true
+	}
+	if !strings.HasPrefix(head, "ref:") {
+		return false
+	}
+	ref := strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
+	if ref == "" {
+		return true
+	}
+	commonDir := gitDir
+	if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+		commonDir = strings.TrimSpace(string(raw))
+		if !filepath.IsAbs(commonDir) {
+			commonDir = filepath.Join(gitDir, commonDir)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(gitDir, ref)); err == nil {
+		return false
+	}
+	if commonDir != gitDir {
+		if _, err := os.Stat(filepath.Join(commonDir, ref)); err == nil {
+			return false
+		}
+	}
+	packed, err := os.ReadFile(filepath.Join(commonDir, "packed-refs"))
+	if err != nil {
+		return true
+	}
+	for _, line := range strings.Split(string(packed), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[1] == ref {
+			return false
+		}
+	}
+	return true
 }
 
 func isRetainedPreservationLease(work *pendingWork, d Decision, leases []LaneLease) bool {
@@ -184,14 +253,6 @@ func readPendingWorkViews(r *store.Reader) ([]procguard.PendingWorkView[*pending
 
 func (l *Loop) settleMissingWorktreePreservation(ctx context.Context, lane, runID, reason string) (MissingWorktreeSettled, error) {
 	return l.lanepoolHost().SettleMissingWorktreePreservation(ctx, lane, runID, reason, l.lanePinRepository(lane), pinRef(runID))
-}
-
-// missingWorktreeBoundaryDetail recognizes the settle-failed detail written when the
-// opening boundary snapshot of a run found the lane worktree absent.
-func missingWorktreeBoundaryDetail(detail string) bool {
-	return strings.Contains(detail, "run boundary before:") &&
-		strings.Contains(detail, "no such file or directory") &&
-		strings.Contains(detail, "a boundary snapshot cannot be taken")
 }
 
 // healMissingRefHolds repairs the two missing-ref holds whose evidence is still
@@ -322,14 +383,10 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 		}
 		var out []ItemFault
 		for _, f := range faults {
-			missingGitSettleFault := f.Reason == ReasonSettleFailed && (strings.Contains(f.Detail, "has no .git") || missingWorktreeBoundaryDetail(f.Detail))
-			if !lanepool.IsPreserveHoldReason(f.Reason) && !missingGitSettleFault {
+			settlementFault := f.Reason == ReasonSettleFailed
+			candidateMismatch := f.Reason == ReasonCandidateMismatch
+			if !lanepool.IsPreserveHoldReason(f.Reason) && !settlementFault && !candidateMismatch {
 				continue
-			}
-			if missingGitSettleFault && !missingWorktreeBoundaryDetail(f.Detail) {
-				if w := works[f.ItemID]; w != nil && w.Candidate != nil {
-					continue
-				}
 			}
 			lane := f.LaneID
 			if lane == "" {
@@ -340,6 +397,9 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 			if lane == "" || !l.laneWorktreeMissing(lane) {
 				continue
 			}
+			// A candidate-bearing, HEAD-less lane is retained by its recorded
+			// commit. Clear the derived fault once and settle the ended run through
+			// the missing-worktree path rather than re-raising the same mismatch.
 			out = append(out, f)
 		}
 		return out, works, nil

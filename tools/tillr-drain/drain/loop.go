@@ -5356,6 +5356,9 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 
 func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming, skipLand, rebasedRepaired bool) (string, bool, error) {
 	candidate := *prepared
+	if stop, handled, err := l.settleUnavailableCandidate(ctx, candidate, candidate.BaseSHA); handled {
+		return stop, false, err
+	}
 	defer func() { *prepared = candidate }()
 	defer func() {
 		if pre, ok := l.takePreAcquiredGatePermit(candidate.RunID); ok {
@@ -6656,6 +6659,9 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 // landCandidate retries a retained, already-gated tree without another run or gate.
 // Land still validates the verdict's tree binding and recomputes the squash.
 func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *LoopResult, timing *PassTiming) (string, bool, error) {
+	if stop, handled, err := l.settleUnavailableCandidate(ctx, candidate, candidate.BaseSHA); handled {
+		return stop, false, err
+	}
 	endPreLand := timeHandoffPhase(ctx, "pre_land")
 	preLandEnded := false
 	finishPreLand := func() {

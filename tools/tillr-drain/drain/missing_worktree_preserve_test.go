@@ -594,6 +594,81 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 	}
 }
 
+func TestHeadlessCandidateFaultClearsAndDoesNotRederive(t *testing.T) {
+	for _, reason := range []string{ReasonSettleFailed, ReasonCandidateMismatch} {
+		t.Run(reason, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, d, rec := savedFixture(t)
+			assertNoFault := func() {
+				t.Helper()
+				fixtureRead(t, f, func(r *store.Reader) error {
+					faults, err := ReadItemFaults(r)
+					if err != nil {
+						return err
+					}
+					if fault, held := faults[d.ItemID]; held {
+						t.Fatalf("unexpected active fault: %+v", fault)
+					}
+					return nil
+				})
+			}
+			wt := l.laneTarget(d.LaneID)
+			runGit(t, wt, "add", "base.txt")
+			runGit(t, wt, "commit", "-qm", "candidate before HEAD loss")
+			head := runGit(t, wt, "rev-parse", "HEAD")
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			candidate := Candidate{
+				ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID,
+				Worktree: wt, BaseSHA: base, HeadSHA: head,
+			}
+			runGit(t, f.root, "update-ref", pinRef(rec.RunID), head)
+			if err := appendJudgment(ctx, f.storePath, candidateReadyKind, "run", rec.RunID, candidate, l.cfg.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.holdItemFault(ctx, candidate, reason, "git rev-parse HEAD: unknown revision or path not in the working tree"); err != nil {
+				t.Fatal(err)
+			}
+
+			headPath := runGit(t, wt, "rev-parse", "--git-path", "HEAD")
+			if !filepath.IsAbs(headPath) {
+				headPath = filepath.Join(wt, headPath)
+			}
+			if err := os.Remove(headPath); err != nil {
+				t.Fatal(err)
+			}
+			if !l.laneWorktreeMissing(d.LaneID) {
+				t.Fatal("worktree with no HEAD was not classified as missing")
+			}
+			if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+				t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
+			}
+			assertNoFault()
+
+			if _, err := l.Run(ctx); err != nil {
+				t.Fatalf("settling headless candidate after automatic clear: %v", err)
+			}
+			assertNoFault()
+			settled, ok := readMissingWorktreeSettled(t, f, rec.RunID)
+			if !ok {
+				t.Fatalf("missing %s event after headless candidate settlement", missingWorktreeSettledKind)
+			}
+			if !settled.WorkKept || settled.CandidateHeadSHA != head {
+				t.Fatalf("missing-worktree record = %+v, want candidate %s kept", settled, head)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				works, err := readPending(r)
+				if err != nil {
+					return err
+				}
+				if work := works[d.ItemID]; work != nil && !work.Done {
+					t.Fatalf("headless candidate remains pending after settlement: %+v", work)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 // TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop verifies that a
 // desk-roadmap item whose run ended (e.g. timed out + restart, or failed designer
 // resume) with no recorded candidate and a worktree without .git settles cleanly

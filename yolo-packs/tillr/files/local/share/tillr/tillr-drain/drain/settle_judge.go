@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
@@ -12,8 +15,52 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func (l *Loop) settleUnavailableCandidate(ctx context.Context, c Candidate, base string) (stop string, handled bool, err error) {
+	if !l.laneWorktreeUnavailable(c.LaneID) {
+		return "", false, nil
+	}
+	settled, err := l.settleMissingWorktreePreservation(ctx, c.LaneID, c.RunID, "candidate worktree missing before examination")
+	if err != nil {
+		return "", true, err
+	}
+	if base == "" {
+		base = c.BaseSHA
+	}
+	l.reportf("loop: %s candidate lane worktree %s is unavailable (work kept: %t: %s); settling without candidate mismatch fault\n", c.RunID, l.laneTarget(c.LaneID), settled.WorkKept, settled.Reason)
+	worktree := l.laneTarget(c.LaneID)
+	if _, statErr := os.Stat(worktree); statErr == nil {
+		if _, removeErr := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); removeErr != nil {
+			if err := os.RemoveAll(worktree); err != nil {
+				return "", true, fmt.Errorf("remove unusable candidate worktree %s: %w", worktree, err)
+			}
+			if _, pruneErr := l.git(ctx, l.cfg.Root, "worktree", "prune"); pruneErr != nil {
+				return "", true, fmt.Errorf("prune unusable candidate worktree %s: %w", worktree, pruneErr)
+			}
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) && !errors.Is(statErr, syscall.ENOTDIR) {
+		return "", true, fmt.Errorf("stat unusable candidate worktree %s: %w", worktree, statErr)
+	}
+	if stop = l.abandonFromBase(ctx, c.LaneID, c.RunID, "", base, settled.Reason); stop != "" {
+		return stop, true, nil
+	}
+	req := &run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID}
+	if c.Request != nil {
+		copied := *c.Request
+		req = &copied
+	}
+	if err := l.markExamined(ctx, Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: req}); err != nil {
+		return "", true, err
+	}
+	// The invalid worktree was removed. End this pass after recording the
+	// disposition so the next stage recreates it before dispatch.
+	return "missing-worktree-settled", true, nil
+}
+
 func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
+	if stop, handled, err := l.settleUnavailableCandidate(ctx, c, work.BaseSHA); handled {
+		return laneOutcome{stop: stop, err: err}
+	}
 	if err := l.attachWorkflowCandidateWriters(ctx, work.Decision, &c); err != nil {
 		return laneOutcome{err: err}
 	}
