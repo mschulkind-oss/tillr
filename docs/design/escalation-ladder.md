@@ -2,7 +2,7 @@
 title: "The escalation ladder: typed conflict records and authority-bound routing when a lane's brief contradicts the tree"
 author: "Agent"
 date: 2026-11-03
-updated: 2026-12-23
+updated: 2026-12-24
 status: in-review
 stage: DESIGN
 tags: [tillr, drain, conflict, escalation, authority, policy, whale, state-machine, design]
@@ -641,7 +641,7 @@ Every reason below must bind a live, registered function key in `drain.LoopHandl
 | `seat-unmapped` | `drain:waitPolicyOrEscalateWhale` | **[replaces prose mover]** Re-checks policy on reload and escalates to `whale` (`conflict-whale`) if seat remains unmapped |
 | `predecessor-unstaged`, `preserve-incomplete` (2) | `drain:recoverStaging` | **[replaces prose mover]** Restages predecessor / resets incomplete index automatically; escalates to `whale` on repeat |
 | `repeating-call`, `resume-failed`, `session-lost` (3) | `drain:restartFreshOrFileDefect` | **[replaces prose mover]** Starts a fresh session or files a deduplicated defect item; escalates to `whale` on repeat |
-| `infrastructure-repeat` | `drain:failoverOrFileDefect` | **[replaces prose mover]** Fails over backend or files a deduplicated defect item; escalates to `whale` if exhausted |
+| `infrastructure-repeat` | `drain:recoverInfrastructureRepeat` *(replaces `drain:failoverOrFileDefect` under [`D-OD21`](./operator-decisions-inside-tillr.md#D-OD21))* | Clears automatically when the affected backend reopens on a passing probe or non-infrastructure run (or when an explicitly linked repair item lands), with no failover to another backend (`R-BP2` / `D-JL24`); returning repeats wait for an `input-change` or manual probe |
 | `judge-unreadable` | `drain:rejudgeOrFileDefect` | **[replaces prose mover]** Re-judges once in a fresh session or files a deduplicated defect item |
 | `candidate-record-incomplete`, `charter-sync-failed`, `installed-gate-fault`, `preserved-work-missing`, `run-link-missing`, `run-lost`, `settle-failed`, `stage-failed`, `store-read-failed` (9) | `drain:recoverOrFileDefect` | **[replaces prose mover]** Executes bounded automatic recovery (rebuild/retry/recover) or files a deduplicated defect item; escalates to `whale` if recovery repeats |
 
