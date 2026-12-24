@@ -27,7 +27,7 @@ func openAmendStore(t *testing.T) (*store.Store, string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return s, requestID(amendWords)
+	return s, requestID(amendWords, "Amend me")
 }
 
 func write(t *testing.T, s *store.Store, fn func(ctx context.Context, tx *store.Tx) error) error {

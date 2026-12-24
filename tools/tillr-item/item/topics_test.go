@@ -40,7 +40,7 @@ func TestTopicsRoundTripThroughRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := requestID(string(filing.Words))
+	id := requestID(string(filing.Words), filing.Title)
 	want := []string{"docs:design-pair:x", "explicit-topic"}
 	if got := readItemTopics(t, s, id); !reflect.DeepEqual(got, want) {
 		t.Fatalf("stored topics %v, want %v", got, want)
@@ -59,7 +59,7 @@ func TestTopicsAbsentWhenUntagged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readItemTopics(t, s, requestID(string(filing.Words))); len(got) != 0 {
+	if got := readItemTopics(t, s, requestID(string(filing.Words), filing.Title)); len(got) != 0 {
 		t.Fatalf("untagged request stored topics %v", got)
 	}
 	if strings.Contains(string(env.Payload), `"topics"`) {

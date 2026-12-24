@@ -201,7 +201,7 @@ func TestFilingLeavesItemUnchangedWhenNoDeclaredPathMatchesDenyList(t *testing.T
 		if err := json.Unmarshal(filed.Payload, &ans); err != nil {
 			t.Fatal(err)
 		}
-		if ans.ItemID != requestID(words) || ans.Place != 1 {
+		if ans.ItemID != requestID(words, "Update filing without touching vendor/legacy") || ans.Place != 1 {
 			t.Fatalf("unexpected request answer: %+v", ans)
 		}
 		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {

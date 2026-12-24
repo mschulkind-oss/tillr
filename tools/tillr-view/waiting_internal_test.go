@@ -103,8 +103,8 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 		if _, ok := row["human_phrase"]; ok {
 			columns-- // plain-English skip/hold phrase from holdrules
 		}
-		if columns != 10 || row["document"] != "" {
-			t.Fatalf("want seven columns plus class_source, waited and an empty document on item rows: %v", row)
+		if columns != 11 || row["document"] != "" {
+			t.Fatalf("want title-first item rows plus class_source, waited and an empty document: %v", row)
 		}
 		if row["class_source"] != "rule" {
 			t.Fatalf("unrecorded class: %v", row)
@@ -130,7 +130,7 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 		t.Fatalf("table: %v: %s", err, table)
 	}
 	lines := strings.Split(strings.TrimSpace(string(table)), "\n")
-	if len(lines) != 11 || !strings.HasPrefix(lines[0], "definition: ") || lines[1] != "spend, last 24h: $0.00 over 0 runs" || lines[2] != "1 of 1 running, 0 of 0 express" || !strings.HasPrefix(lines[3], "summary: owner-waiting ") || strings.Join(strings.Fields(lines[4]), " ") != "# item_id class where why mover since" {
+	if len(lines) != 11 || !strings.HasPrefix(lines[0], "definition: ") || lines[1] != "spend, last 24h: $0.00 over 0 runs" || lines[2] != "1 of 1 running, 0 of 0 express" || !strings.HasPrefix(lines[3], "summary: owner-waiting ") || strings.Join(strings.Fields(lines[4]), " ") != "# title item_id class where why mover since" {
 		t.Fatalf("table columns/rows: %s", table)
 	}
 	if storeFingerprint(t, h.store) != before {

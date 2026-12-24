@@ -236,12 +236,17 @@ func TestSplitViewAPIsAndSurfaces(t *testing.T) {
 	// 5. printWaiting labels part rows with parent title and part label.
 	var buf bytes.Buffer
 	if err := printWaiting(&buf, []waitingRow{
-		{ItemID: partBID, Class: "needs you", Where: "queue", Why: "waiting", Mover: "owner", Since: "now", SplitPart: &whySplitPart{ParentID: parentID, ParentTitle: "Parent Ask", PartLabel: "b", Required: true}},
+		{Title: "Part B", ItemID: partBID, Class: "needs you", Where: "queue", Why: "waiting", Mover: "owner", Since: "now", SplitPart: &whySplitPart{ParentID: parentID, ParentTitle: "Parent Ask", PartLabel: "b", Required: true}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), partBID+" (Parent Ask · part b)") {
 		t.Fatalf("printWaiting output missing parent label: %s", buf.String())
+	}
+	if lines := strings.Split(buf.String(), "\n"); len(lines) < 3 {
+		t.Fatalf("printWaiting output is incomplete: %s", buf.String())
+	} else if strings.Index(lines[1], "title") > strings.Index(lines[1], "item_id") || strings.Index(lines[2], "Part B") > strings.Index(lines[2], partBID) {
+		t.Fatalf("printWaiting output is not title-first: %s", buf.String())
 	}
 
 	// 6. decorateWhyPassSplits decorates parent and part rows for whyFromPass.

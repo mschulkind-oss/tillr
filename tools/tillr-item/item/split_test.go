@@ -50,7 +50,7 @@ func TestSplitPartIDAndReadHelpers(t *testing.T) {
 			Parts: []SplitPart{
 				{Label: "a", Title: "Part A", Share: "Deliver A", Leaves: map[string]string{"b": "Deliver B"}, Required: boolPtr(true)},
 				{Label: "b", Title: "Part B", Share: "Deliver B", Leaves: map[string]string{"a": "Deliver A"}, Follows: []string{"a"}, Required: boolPtr(true)},
-				{Label: "opt", Title: "Optional", Share: "Extra", Required: boolPtr(false)},
+				{Label: "opt", Title: "Part A", Share: "Extra", Required: boolPtr(false)},
 			},
 			Coverage: map[string][]SplitCoverage{
 				"c5": {
@@ -66,8 +66,16 @@ func TestSplitPartIDAndReadHelpers(t *testing.T) {
 	}
 
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		if got := SplitPartID(parentID, "a"); got != partIDs["a"] || !strings.HasPrefix(got, "item-part-") {
-			t.Fatalf("SplitPartID = %q, want %q", got, partIDs["a"])
+		legacy := SplitPartID(parentID, "a")
+		legacyWant := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parentID+"\x00a")))
+		if legacy != legacyWant {
+			t.Fatalf("legacy SplitPartID = %q, want %q", legacy, legacyWant)
+		}
+		if partIDs["a"] != "item-part-part-a" {
+			t.Fatalf("new split id = %q, want human-readable item-part-part-a", partIDs["a"])
+		}
+		if partIDs["opt"] == partIDs["a"] || !strings.HasPrefix(partIDs["opt"], "item-part-part-a-") {
+			t.Fatalf("colliding split id = %q, want a readable suffixed id distinct from %q", partIDs["opt"], partIDs["a"])
 		}
 		if _, found, err := ReadSplitStatement(r, "item-missing"); err != nil || found {
 			t.Fatalf("missing ReadSplitStatement = (%v, %v), want (false, nil)", found, err)

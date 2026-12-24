@@ -43,6 +43,7 @@ type waitingRow struct {
 	Quota            *quota.QuotaStatus     `json:"quota,omitempty"`
 	GraphChanges     []string               `json:"graph_changes,omitempty"`
 	Place            int                    `json:"place,omitempty"`
+	Title            string                 `json:"title,omitempty"`
 	ItemID           string                 `json:"item_id"`
 	Kind             string                 `json:"kind,omitempty"`
 	FiledBy          string                 `json:"filed_by,omitempty"`
@@ -205,6 +206,9 @@ func waitingFace(args []string) (record.Envelope, int) {
 			err = e
 		} else {
 			err = s.ReadTx(ctx, func(r *store.Reader) error {
+				if e := decorateWaitingTitles(r, rows); e != nil {
+					return e
+				}
 				quotas, e := waitingBackendQuotasWithRoot(r, now, *root)
 				if e != nil {
 					return e
@@ -496,6 +500,26 @@ func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storeP
 	return enrichWaitingLiveProofs(r, rows, filepath.Dir(filepath.Dir(storePath)), now)
 }
 
+func decorateWaitingTitles(r *store.Reader, rows []waitingRow) error {
+	items, err := readItems(r)
+	if err != nil {
+		if isMissingTable(err) {
+			return nil
+		}
+		return err
+	}
+	titles := make(map[string]string, len(items))
+	for _, it := range items {
+		titles[it.ItemID] = it.Title
+	}
+	for i := range rows {
+		if rows[i].Title == "" {
+			rows[i].Title = titles[rows[i].ItemID]
+		}
+	}
+	return nil
+}
+
 func attachWaitingDependencyNotices(r *store.Reader, rows []waitingRow) error {
 	noticesByDoc, _, err := readUnacknowledgedDependencyNotices(r)
 	if err != nil {
@@ -622,7 +646,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				metaIDs = append(metaIDs, parentID)
 			}
 			for _, p := range st.Parts {
-				partID := splitPartID(parentID, p.Label)
+				partID := splitPartID(parentID, p.Label, p)
 				if !metaSeen[partID] {
 					metaSeen[partID] = true
 					metaIDs = append(metaIDs, partID)
@@ -688,7 +712,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		if waitingTerminalFor(defPtr, item.Kind, item.State) {
 			continue
 		}
-		row := waitingRow{Place: places[item.ItemID], ItemID: item.ItemID, Kind: item.Kind, Class: "waits on the loop", Where: "queue", Why: "not yet planned", Mover: "the next pass", Since: "no pass yet", ClassSource: "rule"}
+		row := waitingRow{Place: places[item.ItemID], Title: item.Title, ItemID: item.ItemID, Kind: item.Kind, Class: "waits on the loop", Where: "queue", Why: "not yet planned", Mover: "the next pass", Since: "no pass yet", ClassSource: "rule"}
 		var latestRun *storeRun
 		var active *storeRun
 		for i := range runs {
@@ -937,7 +961,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 						continue
 					}
 					sp.TotalParts++
-					partID := splitPartID(item.ItemID, p.Label)
+					partID := splitPartID(item.ItemID, p.Label, p)
 					req := p.Required != nil && *p.Required
 					if req {
 						sp.RequiredParts++
@@ -1787,7 +1811,7 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 	}
 	if len(rows) > 0 {
 		table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		if _, err := fmt.Fprintln(table, "#\titem_id\tclass\twhere\twhy\tmover\tsince"); err != nil {
+		if _, err := fmt.Fprintln(table, "#\ttitle\titem_id\tclass\twhere\twhy\tmover\tsince"); err != nil {
 			return err
 		}
 		for _, row := range rows {
@@ -1808,18 +1832,29 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 				why += " (waited " + row.Waited + ")"
 			}
 			identity := row.ItemID
-			if row.SplitPart != nil && row.Document == "" && row.Observation == "" {
+			label := row.Title
+			if row.SplitPart != nil {
 				if row.SplitPart.ParentTitle != "" {
 					identity = fmt.Sprintf("%s (%s · part %s)", row.ItemID, row.SplitPart.ParentTitle, row.SplitPart.PartLabel)
 				} else {
 					identity = fmt.Sprintf("%s (part %s)", row.ItemID, row.SplitPart.PartLabel)
 				}
+				if label == "" {
+					label = "part " + row.SplitPart.PartLabel
+				}
 			}
 			if row.Document != "" {
+				if label == "" {
+					label = row.Document
+				}
 				identity = row.Document
 			}
 			if row.Observation != "" {
+				label = row.Observation
 				identity = row.Observation
+			}
+			if label == "" {
+				label = identity
 			}
 			class := row.Class
 			if class == "moving" && row.Position == "running" {
@@ -1829,10 +1864,10 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			if row.UnblockCommand != "" {
 				mover += "; unblock: " + row.UnblockCommand
 			}
-			cells := []string{place, identity, class, row.Where, why, mover, row.Since}
+			cells := []string{place, label, identity, class, row.Where, why, mover, row.Since}
 			for i, cell := range cells {
 				limit := maxTableCellRunes
-				if i == 5 {
+				if i == 6 {
 					limit = maxTableMoverRunes
 				}
 				cells[i] = boundTableCell(cell, limit)

@@ -31,6 +31,7 @@ type splitStatement struct {
 type splitPart struct {
 	Label             string            `json:"label"`
 	Title             string            `json:"title"`
+	ItemID            string            `json:"item_id,omitempty"`
 	Share             string            `json:"share"`
 	Leaves            map[string]string `json:"leaves,omitempty"`
 	Criteria          []string          `json:"criteria,omitempty"`
@@ -55,7 +56,10 @@ type splitPartMembership struct {
 	Part     splitPart
 }
 
-func splitPartID(parent, label string) string {
+func splitPartID(parent, label string, parts ...splitPart) string {
+	if len(parts) > 0 && parts[0].ItemID != "" {
+		return parts[0].ItemID
+	}
 	return fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00"+label)))
 }
 
@@ -143,7 +147,7 @@ func splitPartIndex(splits map[string]splitStatement) map[string]splitPartMember
 	out := make(map[string]splitPartMembership)
 	for parentID, st := range splits {
 		for _, p := range st.Parts {
-			out[splitPartID(parentID, p.Label)] = splitPartMembership{
+			out[splitPartID(parentID, p.Label, p)] = splitPartMembership{
 				ParentID: parentID,
 				Label:    p.Label,
 				Part:     p,
@@ -698,7 +702,7 @@ func readItemSplitView(r *store.Reader, id string) (*itemSplitView, error) {
 		}
 		partIDByLabel := make(map[string]string, len(parentSt.Parts))
 		for _, p := range parentSt.Parts {
-			pid := splitPartID(id, p.Label)
+			pid := splitPartID(id, p.Label, p)
 			partIDByLabel[p.Label] = pid
 			req := p.Required != nil && *p.Required
 			m := meta[pid]
@@ -756,8 +760,10 @@ func readItemSplitView(r *store.Reader, id string) (*itemSplitView, error) {
 		parentMeta := meta[partMem.ParentID]
 		parentSplit := splits[partMem.ParentID]
 		siblingTitleByLabel := make(map[string]string, len(parentSplit.Parts))
+		siblingPartByLabel := make(map[string]splitPart, len(parentSplit.Parts))
 		for _, p := range parentSplit.Parts {
 			siblingTitleByLabel[p.Label] = p.Title
+			siblingPartByLabel[p.Label] = p
 		}
 		req := partMem.Part.Required != nil && *partMem.Part.Required
 		pv := &splitPartDetailView{
@@ -774,7 +780,7 @@ func readItemSplitView(r *store.Reader, id string) (*itemSplitView, error) {
 			InheritedFindings: slices.Clone(partMem.Part.InheritedFindings),
 		}
 		for _, fLabel := range partMem.Part.Follows {
-			sibID := splitPartID(partMem.ParentID, fLabel)
+			sibID := splitPartID(partMem.ParentID, fLabel, siblingPartByLabel[fLabel])
 			sm := meta[sibID]
 			title := sm.Title
 			if title == "" {
@@ -793,7 +799,7 @@ func readItemSplitView(r *store.Reader, id string) (*itemSplitView, error) {
 		}
 		sort.Strings(leafLabels)
 		for _, label := range leafLabels {
-			sibID := splitPartID(partMem.ParentID, label)
+			sibID := splitPartID(partMem.ParentID, label, siblingPartByLabel[label])
 			sm := meta[sibID]
 			title := sm.Title
 			if title == "" {
@@ -890,7 +896,7 @@ func decorateWhyPassSplits(r *store.Reader, rows []whyPassRow) error {
 				continue
 			}
 			sp.TotalParts++
-			partID := splitPartID(row.ItemID, p.Label)
+			partID := splitPartID(row.ItemID, p.Label, p)
 			req := p.Required != nil && *p.Required
 			if req {
 				sp.RequiredParts++
@@ -1028,7 +1034,7 @@ func splitSnapshotDecorations(r *store.Reader, activeItemIDs ...[]string) (map[s
 			splitIDs = append(splitIDs, parentID)
 		}
 		for _, p := range st.Parts {
-			pid := splitPartID(parentID, p.Label)
+			pid := splitPartID(parentID, p.Label, p)
 			if !idSet[pid] {
 				idSet[pid] = true
 				splitIDs = append(splitIDs, pid)
@@ -1051,7 +1057,7 @@ func splitSnapshotDecorations(r *store.Reader, activeItemIDs ...[]string) (map[s
 			}
 			if p.Required != nil && *p.Required {
 				reqTotal++
-				if meta[splitPartID(parentID, p.Label)].State == "landed" {
+				if meta[splitPartID(parentID, p.Label, p)].State == "landed" {
 					reqLanded++
 				}
 			}

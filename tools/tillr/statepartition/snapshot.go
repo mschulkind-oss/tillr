@@ -1064,6 +1064,7 @@ func requiredSplitPartIDs(parentID string, raw []byte) ([]string, error) {
 	var st struct {
 		Parts []struct {
 			Label      string   `json:"label"`
+			ItemID     string   `json:"item_id,omitempty"`
 			Required   *bool    `json:"required"`
 			ReplacedBy []string `json:"replaced_by,omitempty"`
 		} `json:"parts"`
@@ -1074,6 +1075,10 @@ func requiredSplitPartIDs(parentID string, raw []byte) ([]string, error) {
 	var req []string
 	for _, p := range st.Parts {
 		if p.Required != nil && *p.Required && len(p.ReplacedBy) == 0 {
+			if p.ItemID != "" {
+				req = append(req, p.ItemID)
+				continue
+			}
 			sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
 			req = append(req, fmt.Sprintf("item-part-%x", sum))
 		}

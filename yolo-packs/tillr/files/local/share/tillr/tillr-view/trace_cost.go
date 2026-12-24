@@ -944,7 +944,7 @@ func (s *server) traceItemPayload(r *store.Reader, req *http.Request) (any, *api
 	if st, ok := splits[id]; ok {
 		splitInfo.IsParent = true
 		for _, p := range st.Parts {
-			cid := splitPartID(id, p.Label)
+			cid := splitPartID(id, p.Label, p)
 			rel := traceRelatedItem{ItemID: cid, Title: p.Title, Label: p.Label}
 			if child, exists := itemsByID[cid]; exists {
 				rel.Title = child.Title

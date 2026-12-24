@@ -235,8 +235,11 @@ func TestListItemsTable(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("list --table printed %d lines, want 3:\n%s", len(lines), out)
 	}
-	if !strings.Contains(lines[0], "ITEM") || !strings.Contains(lines[0], "STATE") || !strings.Contains(lines[0], "TITLE") {
-		t.Fatalf("missing header columns: %q", lines[0])
+	if !strings.HasPrefix(lines[0], "TITLE") || !strings.Contains(lines[0], "ITEM") || !strings.Contains(lines[0], "STATE") {
+		t.Fatalf("title-first header columns: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], "title item-a") {
+		t.Fatalf("queue row is not title-first: %q", lines[1])
 	}
 	if !strings.Contains(lines[1], "item-a") || !strings.Contains(lines[1], "not-started") || !strings.Contains(lines[1], "title item-a") {
 		t.Fatalf("unexpected row 1: %q", lines[1])

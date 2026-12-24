@@ -160,14 +160,14 @@ func ListForKinds(r *store.Reader, states, kinds []string) (record.Envelope, err
 func FormatListTable(items []ItemSummary) string {
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ITEM\tSTATE\tBLOCKED BY\tSCHEDULE\tUPDATED\tTITLE")
+	fmt.Fprintln(tw, "TITLE\tITEM\tSTATE\tBLOCKED BY\tSCHEDULE\tUPDATED")
 	for _, it := range items {
 		blocked := "-"
 		if len(it.BlockedBy) > 0 {
 			blocked = strings.Join(it.BlockedBy, ",")
 		}
 		schedule := formatScheduleHint(it.DueAt, it.RecurIntervalMs)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", it.ItemID, it.State, blocked, schedule, it.UpdatedAt, it.Title)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", it.Title, it.ItemID, it.State, blocked, schedule, it.UpdatedAt)
 	}
 	_ = tw.Flush()
 	return buf.String()

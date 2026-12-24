@@ -2,7 +2,6 @@ package item_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/itemid"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -70,8 +70,12 @@ func fileRequest(t *testing.T, s *store.Store, root string, f item.RequestFiling
 	return env, err
 }
 
-func requestID(words string) string {
-	return "item-request-" + fmt.Sprintf("%x", sha256.Sum256([]byte(words)))[:10]
+func requestID(words string, titles ...string) string {
+	title := words
+	if len(titles) > 0 {
+		title = titles[0]
+	}
+	return itemid.Candidate("item-request-", title, "request", "", 0)
 }
 
 // The four requests of 2026-11-18 the owner wanted filed instead of run by hand: a design
@@ -123,7 +127,7 @@ func TestFileRequestFilesEachShape(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			id := requestID(string(tc.filing.Words))
+			id := requestID(string(tc.filing.Words), tc.filing.Title)
 			if env.Kind != "item.request" || !strings.Contains(string(env.Payload), `"item_id":"`+id+`"`) || !strings.Contains(string(env.Payload), `"workflow":"`+tc.workflow+`"`) {
 				t.Fatalf("answer %s %s", env.Kind, env.Payload)
 			}
@@ -308,7 +312,7 @@ func TestAFiledRequestIsNotUnshared(t *testing.T) {
 	if !report.DocumentFed || !reflect.DeepEqual(report.UnsharedOpenIDs, []string{"item-private"}) {
 		t.Fatalf("unshared %v (document-fed %v), want only item-private", report.UnsharedOpenIDs, report.DocumentFed)
 	}
-	if n := count(t, s, `SELECT COUNT(*) FROM items WHERE item_id=?`, requestID(string(fourRequests[0].filing.Words))); n != 1 {
+	if n := count(t, s, `SELECT COUNT(*) FROM items WHERE item_id=?`, requestID(string(fourRequests[0].filing.Words), fourRequests[0].filing.Title)); n != 1 {
 		t.Fatalf("sync removed the request: %d", n)
 	}
 }
@@ -427,5 +431,66 @@ func TestFileRequestRecordsSeatExplicit(t *testing.T) {
 	s = s2
 	if !read() {
 		t.Fatal("an explicit seat was not recorded")
+	}
+}
+
+func TestRequestIDsUseReadableTitleSlugsAndCollisionSuffixes(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	root := requestRoot(t)
+	file := func(title, words string) record.Envelope {
+		t.Helper()
+		env, err := fileRequest(t, s, root, item.RequestFiling{
+			Title:    title,
+			Words:    []byte(words),
+			Seat:     "build",
+			Ordinary: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+
+	first := file("Fix the Cache!!!", "Fix cache behavior in the worker.\n")
+	second := file("Fix the Cache", "Fix cache behavior in the reader.\n")
+	if first.ID != "item-request-fix-the-cache" {
+		t.Fatalf("first request id = %q, want readable title slug", first.ID)
+	}
+	if second.ID == first.ID || !strings.HasPrefix(second.ID, first.ID+"-") {
+		t.Fatalf("colliding request id = %q, want suffixed form of %q", second.ID, first.ID)
+	}
+
+	const legacyID = "item-request-23fdf705ed"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES(?,?,?,?)`, legacyID, "Legacy hex request", "in-queue", triageAt.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		items, err := item.ListSummaries(r, nil)
+		if err != nil {
+			return err
+		}
+		seenLegacy := false
+		for _, got := range items {
+			if got.ItemID == first.ID && got.Title != "Fix the Cache!!!" {
+				t.Fatalf("readable request title = %q", got.Title)
+			}
+			if got.ItemID == legacyID {
+				seenLegacy = true
+			}
+		}
+		if !seenLegacy {
+			t.Fatalf("legacy hex id %q was not readable", legacyID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

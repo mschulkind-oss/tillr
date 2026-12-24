@@ -2,6 +2,8 @@ package statepartition
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -626,5 +628,24 @@ func TestReadSnapshotForItemsMatchesFullQuarantine(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRequiredSplitPartIDsSupportReadableAndLegacyStatements(t *testing.T) {
+	const parent = "item-parent"
+	readable, err := requiredSplitPartIDs(parent, []byte(`{"parts":[{"label":"build","item_id":"item-part-build-cache","required":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readable) != 1 || readable[0] != "item-part-build-cache" {
+		t.Fatalf("readable split parts = %v", readable)
+	}
+	legacy, err := requiredSplitPartIDs(parent, []byte(`{"parts":[{"label":"build","required":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parent+"\x00build")))
+	if len(legacy) != 1 || legacy[0] != want {
+		t.Fatalf("legacy split parts = %v, want %s", legacy, want)
 	}
 }

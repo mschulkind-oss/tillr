@@ -261,15 +261,20 @@ func isSplitPartRow(r *store.Reader, itemID string) (bool, error) {
 		}
 		var st struct {
 			Parts []struct {
-				Label string `json:"label"`
+				Label  string `json:"label"`
+				ItemID string `json:"item_id,omitempty"`
 			} `json:"parts"`
 		}
 		if err := json.Unmarshal([]byte(raw), &st); err != nil {
 			return false, fmt.Errorf("decoding item_splits for %q: %w", parentID, err)
 		}
 		for _, p := range st.Parts {
-			sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
-			if fmt.Sprintf("item-part-%x", sum) == itemID {
+			candidate := p.ItemID
+			if candidate == "" {
+				sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
+				candidate = fmt.Sprintf("item-part-%x", sum)
+			}
+			if candidate == itemID {
 				return true, nil
 			}
 		}

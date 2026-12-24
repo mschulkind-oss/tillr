@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/itemid"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watchlinks"
@@ -449,20 +450,9 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	if closedID != "" {
 		return record.Envelope{}, Rejectionf("request-closed", closedID, "request matched closed item %s; nothing was queued. To resume it, use tillr item reopen --item %s --reason <text> --by <who>", closedID, closedID)
 	}
-	id := ""
-	for n := 10; n <= len(hash); n++ {
-		candidate := "item-request-" + hash[:n]
-		var count int
-		if err := tx.Reader().QueryRow(`SELECT count(*) FROM items WHERE item_id=?`, candidate).Scan(&count); err != nil {
-			return record.Envelope{}, Internalf("checking item %s: %v", candidate, err)
-		}
-		if count == 0 {
-			id = candidate
-			break
-		}
-	}
-	if id == "" {
-		return record.Envelope{}, Internalf("no unique request id for hash %s", hash)
+	id, err := uniqueRequestID(tx.Reader(), f.Title, input)
+	if err != nil {
+		return record.Envelope{}, err
 	}
 	if f.FiledBy == MechanicFiler {
 		if f.MechanicRunID == "" {
@@ -477,6 +467,21 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 		}
 	}
 	return insertRequest(ctx, tx, f, id, hash, input)
+}
+
+func uniqueRequestID(r *store.Reader, title, identity string) (string, error) {
+	widths := append([]int{0}, itemid.SuffixWidths()...)
+	for _, width := range widths {
+		candidate := itemid.Candidate("item-request-", title, "request", identity, width)
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id=?`, candidate).Scan(&count); err != nil {
+			return "", Internalf("checking item %s: %v", candidate, err)
+		}
+		if count == 0 {
+			return candidate, nil
+		}
+	}
+	return "", Internalf("no unique request id for title %q", title)
 }
 
 // MechanicFiler is the --filed-by actor of the mechanic seat.

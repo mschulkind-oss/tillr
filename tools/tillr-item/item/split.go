@@ -18,6 +18,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/itemid"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -47,6 +48,7 @@ type SplitStatement struct {
 type SplitPart struct {
 	Label             string            `json:"label"`
 	Title             string            `json:"title"`
+	ItemID            string            `json:"item_id,omitempty"`
 	Share             string            `json:"share"`
 	Leaves            map[string]string `json:"leaves,omitempty"`
 	Criteria          []string          `json:"criteria,omitempty"`
@@ -227,7 +229,7 @@ func SplitPartContext(r *store.Reader, itemID string) (*SplitPartInfo, error) {
 			return nil, err
 		}
 		for _, p := range statement.Parts {
-			if "item-part-"+splitKey(row.parentID, p.Label) != itemID {
+			if storedSplitPartID(row.parentID, p) != itemID {
 				continue
 			}
 			siblings := make(map[string]SplitSibling, len(statement.Parts)-1)
@@ -235,7 +237,7 @@ func SplitPartContext(r *store.Reader, itemID string) (*SplitPartInfo, error) {
 				if sib.Label == p.Label {
 					continue
 				}
-				sibID := "item-part-" + splitKey(row.parentID, sib.Label)
+				sibID := storedSplitPartID(row.parentID, sib)
 				var state string
 				err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, sibID).Scan(&state)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -439,9 +441,84 @@ func splitKey(parent, label string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(parent+"\x00"+label)))
 }
 
-// SplitPartID returns the deterministic item ID for a part of parent.
+// SplitPartID returns the legacy deterministic item ID for a part of parent.
+// New split statements persist their human-readable item ID; old statements omit it and
+// continue to reconstruct this value.
 func SplitPartID(parent, label string) string {
 	return "item-part-" + splitKey(parent, label)
+}
+
+func storedSplitPartID(parent string, p SplitPart) string {
+	if p.ItemID != "" {
+		return p.ItemID
+	}
+	return SplitPartID(parent, p.Label)
+}
+
+func clearSplitPartIDs(parts []SplitPart) []SplitPart {
+	out := slices.Clone(parts)
+	for i := range out {
+		out[i].ItemID = ""
+	}
+	return out
+}
+
+func bindSplitPartIDs(parts []SplitPart, ids map[string]string) []SplitPart {
+	out := slices.Clone(parts)
+	for i := range out {
+		out[i].ItemID = ids[out[i].Label]
+	}
+	return out
+}
+
+func splitPartsEqual(a, b SplitPart) bool {
+	a.ItemID, b.ItemID = "", ""
+	return reflect.DeepEqual(a, b)
+}
+
+func splitStatementsEqual(a, b SplitStatement) bool {
+	if !reflect.DeepEqual(a.Donor, b.Donor) || !reflect.DeepEqual(a.Coverage, b.Coverage) || !reflect.DeepEqual(a.Failing, b.Failing) || len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	for i := range a.Parts {
+		if !splitPartsEqual(a.Parts[i], b.Parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func allocateSplitPartIDs(r *store.Reader, parent string, parts []SplitPart) (map[string]string, error) {
+	ids := make(map[string]string, len(parts))
+	reserved := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		if p.ItemID != "" {
+			ids[p.Label] = p.ItemID
+			reserved[p.ItemID] = true
+			continue
+		}
+		identity := parent + "\x00" + p.Label
+		widths := append([]int{0}, itemid.SuffixWidths()...)
+		for _, width := range widths {
+			candidate := itemid.Candidate("item-part-", p.Title, "split-part", identity, width)
+			if reserved[candidate] {
+				continue
+			}
+			var count int
+			if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id=?`, candidate).Scan(&count); err != nil {
+				return nil, Internalf("checking item %s: %v", candidate, err)
+			}
+			if count == 0 {
+				ids[p.Label] = candidate
+				reserved[candidate] = true
+				break
+			}
+		}
+		if ids[p.Label] == "" {
+			return nil, Internalf("no unique split id for parent %q part %q", parent, p.Label)
+		}
+	}
+	return ids, nil
 }
 
 func validSplitRepoPath(p string) bool {
@@ -514,7 +591,7 @@ func validateSplitParts(parent string, parts []SplitPart, donor *SplitDonor, min
 		if *p.Required {
 			hasRequired = true
 		}
-		byLabel[p.Label], ids[p.Label] = p, SplitPartID(parent, p.Label)
+		byLabel[p.Label], ids[p.Label] = p, storedSplitPartID(parent, p)
 	}
 	if !hasRequired {
 		return nil, nil, Rejectionf("split-parts", parent, "a split needs at least one required part")
@@ -698,6 +775,7 @@ func isGitLandingCharter(name string) bool {
 // FileSplit writes a statement in the caller's transaction. On any error the caller
 // must roll back. The parent receipt makes exact replays no-ops even after settlement.
 func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement SplitStatement, at time.Time) (map[string]string, error) {
+	statement.Parts = clearSplitPartIDs(statement.Parts)
 	if statement.Donor == nil {
 		var runID, ref, sha, baseSHA string
 		err := tx.QueryRow(
@@ -716,23 +794,37 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 			}
 		}
 	}
-	order, ids, err := splitOrder(parent, statement.Parts, statement.Donor)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(statement)
+	order, _, err := splitOrder(parent, statement.Parts, statement.Donor)
 	if err != nil {
 		return nil, err
 	}
 	var saved []byte
 	err = tx.QueryRow(`SELECT statement FROM item_splits WHERE parent_id=?`, parent).Scan(&saved)
 	if err == nil {
-		if !bytes.Equal(saved, raw) {
+		var filed SplitStatement
+		if err := json.Unmarshal(saved, &filed); err != nil {
+			return nil, err
+		}
+		if !splitStatementsEqual(filed, statement) {
 			return nil, Rejectionf("split-differs", parent, "parent %q already has a different filed split", parent)
+		}
+		ids := make(map[string]string, len(filed.Parts))
+		for _, p := range filed.Parts {
+			ids[p.Label] = storedSplitPartID(parent, p)
 		}
 		return ids, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	ids, err := allocateSplitPartIDs(tx.Reader(), parent, statement.Parts)
+	if err != nil {
+		return nil, err
+	}
+	statement.Parts = bindSplitPartIDs(statement.Parts, ids)
+	order = bindSplitPartIDs(order, ids)
+	raw, err := json.Marshal(statement)
+	if err != nil {
 		return nil, err
 	}
 	p, _, err := readStoredItem(tx.Reader(), parent)
@@ -840,7 +932,7 @@ func ReadSplit(r *store.Reader, parent string) (*SplitStatement, map[string]stri
 	}
 	ids := make(map[string]string, len(statement.Parts))
 	for _, p := range statement.Parts {
-		ids[p.Label] = "item-part-" + splitKey(parent, p.Label)
+		ids[p.Label] = storedSplitPartID(parent, p)
 	}
 	return &statement, ids, nil
 }
@@ -898,6 +990,7 @@ func SplitClosingEvaluatorBinding(r *store.Reader, parent string) (EvaluatorBind
 // ExtendSplit appends new parts to an existing split statement in the caller's transaction.
 // On any error the caller must roll back. Exact replays are idempotent no-ops.
 func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExtension, at time.Time) (map[string]string, error) {
+	ext.Parts = clearSplitPartIDs(ext.Parts)
 	if len(ext.Parts) < 1 {
 		return nil, Rejectionf("split-parts", parent, "a split extension needs at least one part")
 	}
@@ -931,12 +1024,12 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 			return nil, Rejectionf("split-label", parent, "duplicate part label %q", p.Label)
 		}
 		seenNew[p.Label] = true
-		newIDs[p.Label] = "item-part-" + splitKey(parent, p.Label)
 		if ep, ok := existingByLabel[p.Label]; ok {
 			existingMatches++
-			if !reflect.DeepEqual(p, ep) {
+			if !splitPartsEqual(p, ep) {
 				return nil, Rejectionf("split-differs", parent, "part %q already exists in parent %q with different fields", p.Label, parent)
 			}
+			newIDs[p.Label] = storedSplitPartID(parent, ep)
 		}
 	}
 	if existingMatches == len(ext.Parts) {
@@ -963,6 +1056,14 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 				return nil, Rejectionf("split-label", parent, "part %q already exists in parent %q", p.Label, parent)
 			}
 		}
+	}
+	allocated, err := allocateSplitPartIDs(tx.Reader(), parent, ext.Parts)
+	if err != nil {
+		return nil, err
+	}
+	ext.Parts = bindSplitPartIDs(ext.Parts, allocated)
+	for label, id := range allocated {
+		newIDs[label] = id
 	}
 
 	hasRequired := false
@@ -999,7 +1100,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		if len(ep.ReplacedBy) > 0 {
 			return nil, Rejectionf("split-replaces", parent, "replaced part %q has already been replaced", repLabel)
 		}
-		repID := SplitPartID(parent, repLabel)
+		repID := storedSplitPartID(parent, ep)
 		var repState, closeReason string
 		if err := tx.QueryRow(`SELECT state, close_reason FROM items WHERE item_id=?`, repID).Scan(&repState, &closeReason); err != nil {
 			return nil, err
@@ -1028,7 +1129,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		if replacesSet[cp.Label] {
 			cp.ReplacedBy = slices.Clone(newRequiredLabels)
 		} else if len(replacesSet) > 0 && len(cp.ReplacedBy) == 0 {
-			sibID := SplitPartID(parent, cp.Label)
+			sibID := storedSplitPartID(parent, cp)
 			sibPayload, _, err := readStoredItem(tx.Reader(), sibID)
 			if err != nil {
 				return nil, err
@@ -1142,7 +1243,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 			if replacesSet[ep.Label] || len(ep.ReplacedBy) > 0 {
 				continue
 			}
-			sibID := SplitPartID(parent, ep.Label)
+			sibID := storedSplitPartID(parent, ep)
 			sibPayload, _, err := readStoredItem(tx.Reader(), sibID)
 			if err != nil {
 				return nil, err
@@ -1223,7 +1324,7 @@ func SplitRequiredParts(r *store.Reader, parent string) ([]string, error) {
 	var required []string
 	for _, p := range statement.Parts {
 		if p.Required != nil && *p.Required && len(p.ReplacedBy) == 0 {
-			required = append(required, SplitPartID(parent, p.Label))
+			required = append(required, storedSplitPartID(parent, p))
 		}
 	}
 	slices.Sort(required)
@@ -1361,7 +1462,7 @@ func ReadSplitsForItems(r *store.Reader, itemIDs []string) (map[string]SplitStat
 				continue
 			}
 			for _, p := range st.Parts {
-				if want[SplitPartID(parentID, p.Label)] {
+				if want[storedSplitPartID(parentID, p)] {
 					out[parentID] = st
 					break
 				}
@@ -1376,7 +1477,7 @@ func SplitPartIndex(splits map[string]SplitStatement) map[string]SplitPartMember
 	out := make(map[string]SplitPartMembership)
 	for parentID, st := range splits {
 		for _, p := range st.Parts {
-			out[SplitPartID(parentID, p.Label)] = SplitPartMembership{
+			out[storedSplitPartID(parentID, p)] = SplitPartMembership{
 				ParentID: parentID,
 				Label:    p.Label,
 				Part:     p,
