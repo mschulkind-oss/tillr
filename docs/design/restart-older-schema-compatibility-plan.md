@@ -562,12 +562,15 @@ func TestRequestRestartAgainstOlderSchema(t *testing.T) {
 
 **Gates.** Run `git add` on the new files, then `just format` and `just pack-sync`, then the **Verify** command. `TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert` in `keep` cannot run in a lane, because the lane refuses `just tillr-restart`; leave it to the landing gate.
 
+**Documents.** The build commit edits one document, [`docs/reference/tillr-restart.md`](../reference/tillr-restart.md), as [Ships with](#ships-with) describes. It edits nothing under `docs/design/`, and no criterion depends on an edit there.
+
 **Commit message.** `fix(tillr,tillr-drain): keep restart handoffs from projecting into or refusing older-schema stores`
 
 ## Ships with
 
 - [`docs/reference/tillr-restart.md`](../reference/tillr-restart.md): the schema-upgrade section and the [`D-RT13`](../reference/tillr-restart.md#D-RT13) row both say "planned — not yet built on `HEAD`". Change them to say that the handoff helpers are built and that the self-sampling half is not. `resolveFaceCommand` still falls back to `os.Executable`, so do not mark the whole decision built.
-- [`restart-older-schema-compatibility.md`](./restart-older-schema-compatibility.md): its status line says no code is built yet; update it in the same commit.
+
+Nothing under `docs/design/` ships with the build commit. The [design's](./restart-older-schema-compatibility.md) status paragraph names this task as the scope of the append-hook guard and the keeper's range, and makes no claim about whether they are built, so it stays true when the code lands. The build seat may not write there.
 
 ## Don't
 

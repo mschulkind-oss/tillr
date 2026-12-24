@@ -9,7 +9,7 @@ summary: "Settles the schema-version boundary and non-migrating append-hook guar
 
 # Admit supported older-schema stores for restart-control handoffs
 
-**Status:** Decided 2026-12-24 against `3e0d0b1726743853c72504fe6b98282d169815da` to answer `conflict-run-item-request-88ac009793-a2-n1` on `item-request-88ac009793`. No code in this design is built yet; this document settles the contract ahead of the build commit.
+**Status:** Decided 2026-12-24 against `3e0d0b1726743853c72504fe6b98282d169815da` to answer `conflict-run-item-request-88ac009793-a2-n1` on `item-request-88ac009793`. This document settles the contract and does not track build progress. The version range in `restart.checkSchemaVersion` landed in `dbf9d3f7`; the append-hook guard and the keeper's version range are the scope of [task s1 of the companion plan](./restart-older-schema-compatibility-plan.md#task-s1-guard-append-hooks-by-schema-version-and-admit-older-stores-in-the-keeper).
 
 > **In short.** During a store schema bump, the installed replacement binary must be able to file a `drain.restart-request` and await the replacement daemon's `drain.restart-answer` while the older daemon still owns the unmigrated store. `restart.checkSchemaVersion` and `keep.recordOperatorStartRequest` admit versions `1` through `store.SchemaVersion` while still refusing `< 1` and `> store.SchemaVersion`, and `(*store.Tx).Append` skips current-schema projection append hooks when the store's recorded schema version is older than `store.SchemaVersion`.
 
