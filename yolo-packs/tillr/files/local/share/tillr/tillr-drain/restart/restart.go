@@ -299,13 +299,16 @@ func PendingAfterBuild(r *store.Reader, role string) (Request, bool, error) {
 	return Request{}, false, nil
 }
 
+// checkSchemaVersion permits an events-only restart handoff against a store the
+// running older binary has not migrated yet. These paths must never migrate it;
+// the replacement loop does that at startup.
 func checkSchemaVersion(s *store.Store, path string) error {
 	version, err := s.SchemaVersion()
 	if err != nil {
 		return fmt.Errorf("the store %s: %w", path, err)
 	}
-	if version < store.SchemaVersion {
-		return fmt.Errorf("the store %s: schema version %d is older than binary schema version %d", path, version, store.SchemaVersion)
+	if version < 1 {
+		return fmt.Errorf("the store %s: schema version %d is older than supported schema version 1", path, version)
 	}
 	if version > store.SchemaVersion {
 		return fmt.Errorf("the store %s: schema version %d is newer than binary schema version %d", path, version, store.SchemaVersion)

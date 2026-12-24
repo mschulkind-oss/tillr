@@ -50,6 +50,81 @@ func TestNewRestarterRequiresCheckCallback(t *testing.T) {
 	}
 }
 
+func TestRestartHandoffAcceptsOlderSchemaWithoutMigrating(t *testing.T) {
+	if store.SchemaVersion <= 1 {
+		t.Skip("no older supported schema exists")
+	}
+
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "board.sqlite3")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := store.SchemaVersion - 1
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM schema_migrations`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, 0)`, older)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := File(ctx, storePath, RoleDrain, fixedRestartTime())
+	if err != nil {
+		t.Fatalf("File across schema upgrade: %v", err)
+	}
+	assertSchemaVersion := func(want int) {
+		t.Helper()
+		reader, err := store.OpenRead(ctx, storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		version, err := reader.SchemaVersion()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if version != want {
+			t.Fatalf("schema version = %d, want %d", version, want)
+		}
+	}
+	assertSchemaVersion(older)
+
+	rs := &Restarter{Store: storePath, Role: RoleDrain, Now: fixedRestartTime}
+	want := Answer{
+		RequestID: req.ID,
+		Answer:    AnswerRestarted,
+		FromBuild: "old",
+		ToBuild:   "new",
+	}
+	if err := rs.Record(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := AwaitAnswer(ctx, storePath, req.ID, time.Millisecond)
+	if err != nil {
+		t.Fatalf("AwaitAnswer across schema upgrade: %v", err)
+	}
+	if got.RequestID != req.ID || got.Answer != AnswerRestarted {
+		t.Fatalf("answer = %+v, want restarted request %q", got, req.ID)
+	}
+	answers, err := ReadAnswers(ctx, storePath)
+	if err != nil {
+		t.Fatalf("ReadAnswers across schema upgrade: %v", err)
+	}
+	if answers[RoleDrain].RequestID != req.ID {
+		t.Fatalf("latest drain answer = %+v, want request %q", answers[RoleDrain], req.ID)
+	}
+	assertSchemaVersion(older)
+}
+
 func TestOwingRefusesAnswerWithoutDigest(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "board.sqlite3")
