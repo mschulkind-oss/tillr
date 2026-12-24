@@ -2,10 +2,10 @@
 title: "Composable charters and a statemap-backed post-landing bug lifecycle with mandatory post-mortem and cluster retrospectives"
 author: "Agent"
 date: 2026-12-08
-updated: 2026-12-22
+updated: 2026-12-24
 status: accepted
 stage: DECIDED
-next: "Build tasks cb1–cb6 in composable-charters-and-bug-lifecycle-plan.md (zero open questions; all designer decisions D-CB1–D-CB8 are open to owner overturn; the composed root is the sole git-lean charter)."
+next: "Build tasks cb1–cb6 in composable-charters-and-bug-lifecycle-plan.md (zero open questions; all designer decisions D-CB1–D-CB10 are open to owner overturn; the composed root is the sole git-lean charter)."
 depends-on:
   - tillr-core-and-git-landing.md
   - declarative-domain-policy.md
@@ -28,7 +28,7 @@ vantage:
 
 # Composable charters host a `statemap`-backed post-landing bug lifecycle with mandatory post-mortem and cluster retrospectives
 
-**Status:** 2026-12-22. Nothing from this design is built yet; reconciled with `git-lean` as the sole Git landing charter on the live tree and with the 2026-12-22 owner ruling ([`tillr-core-and-git-landing.md` Section 8.7](./tillr-core-and-git-landing.md#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev), `R-CG1`) that renames the canonical root charter to `software-dev` (with `git-lean` kept as a transparent alias; rename not yet built on trunk). The four architectural directions in [Section 1](#1-owner-direction-and-problem-statement) remain the owner's 2026-12-07 ruling; all eight engineering decisions (`D-CB1`–`D-CB8`) in the [Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn. Zero open questions remain under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
+**Status:** 2026-12-22. Nothing from this design is built yet; reconciled with `git-lean` as the sole Git landing charter on the live tree and with the 2026-12-22 owner ruling ([`tillr-core-and-git-landing.md` Section 8.7](./tillr-core-and-git-landing.md#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev), `R-CG1`) that renames the canonical root charter to `software-dev` (with `git-lean` kept as a transparent alias; rename not yet built on trunk). The four architectural directions in [Section 1](#1-owner-direction-and-problem-statement) remain the owner's 2026-12-07 ruling; all ten engineering decisions (`D-CB1`–`D-CB10`, the last two added 2026-12-24 to settle how `.sm` checks run and the `[[patches.charter]]` schema) in the [Decision Ledger](#decision-ledger) are designer's decisions that the owner may overturn. Zero open questions remain under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
 
 > **In short.** Charters become composable by allowing a root charter to import reusable charter fragments (`composes`), so a standalone `statemap`-backed `bug-lifecycle` fragment plugs cleanly into the sole `git-lean` charter (and any other software charter) while keeping `tillr` core 100% free of software-bug assumptions. Every post-landing bug is filed mechanically through a generic charter-driven intake verb, classified by `bug_type`, routed mechanically through a mandatory `statemap` post-mortem whenever `bug_type == "state-machine"`, and evaluated inline by retrospective cluster analysis before closing so recurring failure families automatically produce structural fixes, `statemap` upgrades, and gate/watch rules.
 
@@ -40,7 +40,7 @@ vantage:
 
 **Start at [Section 2](#2-composable-charters)** for the composition model, [Section 4](#4-statemap-backed-bug-lifecycle-and-mandatory-post-mortem) for the `.sm`-backed lifecycle and mandatory `statemap` post-mortem, and [Section 5](#5-integrated-retrospective-bug-cluster-analysis) for inline cluster retrospectives.
 
-**Needs your ruling:** None - all eight engineering decisions ([`D-CB1`](#D-CB1)–[`D-CB8`](#D-CB8)) are designer's decisions that the owner may overturn.
+**Needs your ruling:** None - all ten engineering decisions ([`D-CB1`](#D-CB1)–[`D-CB10`](#D-CB10)) are designer's decisions that the owner may overturn.
 
 **Reads with:** [`composable-charters-and-bug-lifecycle-plan.md`](./composable-charters-and-bug-lifecycle-plan.md) (companion build plan staging tasks `cb1`–`cb6`), [`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md) (founding core-vs.-charter split), [`declarative-domain-policy.md`](./declarative-domain-policy.md) (core-vs.-domain boundary and three-format contract), [`portable-domain-packs.md`](./portable-domain-packs.md) (`pack.toml` and `builtin://` pack resolution), [`tillr-charter-kinds-moves-and-owner-handoff.md`](./tillr-charter-kinds-moves-and-owner-handoff.md) (per-kind lifecycles and decision moves), [`statemap.md`](../reference/statemap.md) (`.sm` DSL, `SM001`–`SM005`, and `statemap verify`), and [`composable-audit-loops.md`](../reference/composable-audit-loops.md) (`bug-class-audit` and Owner Brainstorm Briefs).
 
@@ -80,7 +80,7 @@ A **charter fragment** *(coined here)* is a standalone, reusable `version: 1` ch
 flowchart TB
   subgraph Core["tillr Core (zero software-bug assumptions)"]
     DC["definition.Compose<br/>(pure DAG merger & validator)"]
-    SMV["statemap verifier<br/>(SM001-SM005 & Lifecycle parity)"]
+    SMV["Lifecycle parity<br/>(neutral .sm graph vs. charter)"]
     IF["tillr item file<br/>(generic schema-driven intake)"]
     DPC["domainpolicy.Compile<br/>(EffectivePolicy & pack loader)"]
   end
@@ -131,13 +131,13 @@ On `Definition`:
 
 On `Lifecycle`:
 - **`prerequisites` (`*[]string`, optional):** Pointer to a slice of prerequisite names from the closed vocabulary (`design-document`, `design-questions`, `owner-clean`, `fence`). When omitted (`nil`), the kind inherits the root charter's top-level `prerequisites`. When explicitly set (for example `"prerequisites": []` on `bug`), it overrides the root list for items of that kind - ensuring a post-landing `bug` filed in `git-lean` is never held for prerequisites unrelated to its mechanical filing path.
-- **`state_machine` (`string`, optional):** Pack-relative or repo-relative path to a `statemap` `.sm` spec (e.g., `"statemachines/bug-lifecycle.sm"`). When set, `definition.Compose` and `tillr policy check` verify both `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` spec and the `Lifecycle` JSON (rejecting non-binding `.sm` documentation that can silently drift and rejecting runtime-only generation that hides the effective lifecycle from static charter inspection).
+- **`state_machine` (`string`, optional):** Pack-relative or repo-relative path to a `statemap` `.sm` spec (e.g., `"statemachines/bug-lifecycle.sm"`). When set, `definition.Compose` and `tillr policy check` verify both `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` spec and the `Lifecycle` JSON, through the inspector and parity rule in [Section 2.5](#25-how-composition-checks-a-bound-sm-spec-d-cb9) (rejecting non-binding `.sm` documentation that can silently drift and rejecting runtime-only generation that hides the effective lifecycle from static charter inspection).
 - **`intake_schema` (`*IntakeSchema`, optional):** Declares typed fields, enum sets, required-at-filing vs. required-before-transition constraints, and default deduplication key template for `tillr item file --kind <kind>` ([Section 3](#3-mechanical-post-landing-bug-filing)).
 - **`transition_guards` (`[]TransitionGuard`, optional):** Declares named mechanical predicates bound to `(from, to)` moves (such as requiring a verified `statemap_postmortem` artifact before exiting `statemap_postmortem`, or requiring `bug_type` before exiting `triaging`), evaluated deterministically by the core's transition validator without hardcoding domain names.
 
 ### 2.3 Pure composition rules and failure contract
 
-**Pure planning, separate effects:** `definition.Compose(root, resolver)` executes purely in memory before any SQLite transaction opens, producing an immutable `EffectiveDefinition` (including `ComposedFrom []string` provenance for `tillr policy check --json` and `tillr store definition`, which prints the stored definition when `--set` is omitted).
+**Pure planning, separate effects:** `definition.Compose(root, resolver, inspect)` executes purely in memory before any SQLite transaction opens, producing an immutable `EffectiveDefinition` (including `ComposedFrom []string` provenance for `tillr policy check --json` and `tillr store definition`, which prints the stored definition when `--set` is omitted).
 
 | Case | Rule | Failure diagnostic (exit `2`) |
 | :--- | :--- | :--- |
@@ -146,12 +146,79 @@ On `Lifecycle`:
 | **Cross-kind role conflict** | Two kinds share a state name `S` with disagreeing role (`ready`, `blocked`, `closed`, `finished`), or disagree on `closed`. | `compose-role-conflict: state "<S>" has conflicting roles across kinds "<k1>" and "<k2>"`. |
 | **Root-field conflict** | A composed fragment sets `completes`, `retention`, `document_paths`, or `hooks` that conflict with the root charter. | `compose-root-field-forbidden: fragment "<ref>" cannot override root field "<field>"`. |
 | **Cycle or duplicate ref** | `A` composes `B` which composes `A`, or the same `(ref, as)` appears twice. | `compose-cycle: <path>` or `compose-duplicate-ref: <ref>`. |
-| **`.sm` parity drift** | `Lifecycle.States` or `Lifecycle.Transitions` disagrees with the bound `.sm` spec, or `statemap check` reports any `SM001`–`SM005` violation. | `compose-statemap-mismatch` or `compose-statemap-invalid` with `<spec>:<line>:<rule>`. |
-| **Pack-level override** | A repo's `pack.toml` may also attach a fragment without editing `git-lean/definition.json` via `[[patches.charter]]` (`compose = [{ref = "...", as = "..."}]`), compiled by `tools/tillr/domainpolicy`. | Dangling `ref` fails fast at `tillr policy check` and `tillr-drain loop --check`. |
+| **`.sm` parity drift** | The bound `.sm` spec does not parse, `statemap check` reports any `SM001`–`SM005` violation, or the `Lifecycle` breaks the parity rule in [Section 2.5](#25-how-composition-checks-a-bound-sm-spec-d-cb9). | `compose-statemap-invalid: kind "<k>": <spec>:<line>: <rule>: <message>` (or the parse error), or `compose-statemap-mismatch: kind "<k>": <spec>: <difference>`. |
+| **No inspector** | A kind binds `state_machine` but the caller passed no inspector. | `compose-statemap-uninspected: kind "<k>": <spec>`. Never a skipped check. |
+| **Pack-level override** | A repo's `pack.toml` may also attach a fragment without editing `git-lean/definition.json` via `[[patches.charter]]` ([Section 2.6](#26-attaching-fragments-from-packtoml-d-cb10)), compiled by `tools/tillr/domainpolicy`. | Dangling `ref` fails fast with `compose-ref-not-found: <ref>` at `tillr policy check` and `tillr-drain loop --check`. |
 
 ### 2.4 Core-vs.-domain boundary invariant (`D-CB2`)
 
 Production core packages (`tools/tillr/definition`, `tools/tillr/domainpolicy`, `tools/tillr/pack`, `tools/tillr-item`, `tools/tillr-drain`) must **never** contain bug-domain literals or branches naming `"bug"`, `"bug-lifecycle"`, `"state-machine"`, or `"statemap_postmortem"`. Extending `TestBoundaryCorePackages` in [`tools/tillr/domainpolicy/boundary_test.go`](../../tools/tillr/domainpolicy/boundary_test.go) enforces this statically at CI time. Charter-name literals are not part of this ban: generic resolver support necessarily names built-ins, and the retired `git-landing` compatibility alias remains allowed solely for migration. All bug-domain vocabulary lives inside the `builtin://bug-lifecycle` fragment and its companion `.sm` / loop / watch / generated-router files.
+
+### 2.5 How composition checks a bound `.sm` spec (`D-CB9`)
+
+The check runs in process, and `tools/tillr` never imports `tools/statemap`. The calling program passes `definition.Compose` an **inspector** *(coined here)*: a function that parses and checks one `.sm` file and returns its graph as plain strings. This is the pattern already built for escalation ladders, where `CompileVerified` in [`tools/tillr-drain/internal/domainpolicy/verified.go`](../../tools/tillr-drain/internal/domainpolicy/verified.go) parses `.sm` files with the `statemap` library and hands core a neutral list of states and edges.
+
+`tools/tillr/definition` declares the types:
+
+```go
+type StateMachineGraph interface {
+	StateNames() []string
+	InitialStates() []string
+	TerminalStates() []string
+	Edges() [][2]string    // {from, to}: sorted, unique, no self-loops
+	Diagnostics() []string // "<spec>:<line>: <rule>: <message>"; empty when the check passes
+}
+
+type StateMachineInspector func(file string, raw []byte) (StateMachineGraph, error)
+```
+
+One implementation exists, in a new package `tools/statemap/inspect`. It calls `spec.ParseString` and `check.Check` (the default rules, the same ones `statemap check` runs without `--liveness`), and returns a type whose methods satisfy the interface. It uses only the standard library and does not import tillr, so `tools/statemap` stays a standalone module. Each program that checks charters wraps it in a short closure.
+
+No new module dependency spreads. On 2026-12-24 the `go.mod` files of [`tools/tillr-cli`](../../tools/tillr-cli/go.mod), [`tools/tillr-store`](../../tools/tillr-store/go.mod) and [`tools/tillr-drain`](../../tools/tillr-drain/go.mod) - the three modules that check charters - each already require `tools/statemap` and replace it with `../statemap`. The only `go.mod` change is that `tools/tillr-cli` drops the `// indirect` comment.
+
+**Parity rule.** For each kind with `state_machine` set, compare the lifecycle that `LifecycleFor(kind)` returns with the graph. Every line must hold:
+
+| Charter | `.sm` spec |
+| :--- | :--- |
+| `states`, as a set | All declared state names. |
+| `finished`, as a set | The states marked `terminal`. |
+| `ready` | One of the states marked `initial`. |
+| `transitions`, as a set of `(from, to)` | Every declared transition, plus each `wait` state's edge to its `escalate` state, plus each bounded transition's edge from its source to its `escalate` state. Duplicates collapse, and self-loops are dropped because a charter does not count a same-state write as a move. |
+
+`blocked` and `closed` have no `.sm` counterpart; the existing rule that they name declared states is enough. A charter transition from a state to itself is reported as a mismatch. Report every difference, sorted, naming the side that lacks it.
+
+**Where it runs.** `tillr policy check`, `tillr-drain loop --check` and startup, and `tillr store init` / `definition --set` pass the inspector. The store keeps the composed result, so programs that only read a stored definition need neither the inspector nor the `.sm` file.
+
+**Rejected:**
+
+- **Importing `tools/statemap` from `tools/tillr`.** Go ignores a dependency's `replace` lines, so every module that uses `tools/tillr` would need its own `require` and `replace`, including the many that never check a charter.
+- **Running a `statemap` binary.** `resolveStatemapCommand` in [`tools/tillr/loops/deepdive.go`](../../tools/tillr/loops/deepdive.go) does this for a scheduled audit. For startup validation, the binary on `PATH` can be a different version from the tree, may be missing, and needs embedded specs written to disk first.
+- **Reimplementing `SM001`–`SM005` in core.** Two checkers would drift.
+
+### 2.6 Attaching fragments from `pack.toml` (`D-CB10`)
+
+```toml
+[[patches.charter]]
+compose = [
+  { ref = "builtin://bug-lifecycle", as = "", override_kinds = [] },
+]
+```
+
+`compose` is required and non-empty. Each entry has the same three fields and rules as a charter's `composes` entry, and unknown keys are refused. There is no `target`, because a repository has exactly one root charter. The same schema goes in both structs that decode `pack.toml`: `Patches` in [`tools/tillr/pack/types.go`](../../tools/tillr/pack/types.go) and `PackPatches` in [`tools/tillr/domainpolicy/types.go`](../../tools/tillr/domainpolicy/types.go).
+
+- **Order:** Entries are appended after the root charter's own `composes`, in file order, and then composed under the same rules. Repeating a `(ref, as)` pair the charter already has is `compose-duplicate-ref`.
+- **Only the repository's own `pack.toml` may use it.** An imported pack or the user-local patch layer that declares `[[patches.charter]]` is refused with `patches-charter-not-root: <pack>`. A charter defines the store's vocabulary, so an import or one person's settings must not change it.
+- **A root charter is required.** If the repository's `.tillr.toml` configures no charter, the patch is refused with `compose-root-missing`.
+
+**Finding the root charter.** `domainpolicy.Compile` gains the option `WithCharter(source, inspect)`. The calling program finds the charter with `setupcheck.ResolveCharter`; `Compile` appends the patches, calls `definition.Compose`, and adds one optional `charter` object to the policy snapshot: `name`, `composed_from`, and one `{kind, spec, status}` row per bound spec. With no configured charter and no charter patch, the snapshot is unchanged. `tillr store init` and `definition --set` apply the same patches before storing, so the stored kinds match what `tillr policy check` reports.
+
+**Resolving a `ref`:**
+
+- `builtin://<name>` reads `charter/<name>.json` in the embedded pack `<name>`.
+- A `./` path is relative to the root of the tree holding the composing file: the repository for a root charter, the pack for a fragment.
+- `pack://<binding>/<subpath>` works when the binding imports a `builtin://` pack. For a local or remote import it is refused with `compose-ref-unavailable: <ref>`, because `domainpolicy.Compile` records those imports but does not load their files. Lifting that limit is separate work.
+
+A `state_machine` path is relative to the same tree as the charter that names it. Absolute paths and `..` are refused. Packs may now have a top-level `statemachines/` directory; `reservedDirs` in [`tools/tillr/pack/validate.go`](../../tools/tillr/pack/validate.go) refuses it today.
 
 ---
 
@@ -503,7 +570,7 @@ When `ClusterThresholdCrossed` routes a bug into `cluster_action`, the `design` 
 
 ## 7. Open questions
 
-None - all four product directions are settled by the owner's 2026-12-07 ruling ([Section 1.1](#11-owner-ruling-2026-12-07-verbatim)), and all eight engineering decisions below are resolved under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as designer's decisions that the owner may overturn.
+None - all four product directions are settled by the owner's 2026-12-07 ruling ([Section 1.1](#11-owner-ruling-2026-12-07-verbatim)), and all ten engineering decisions below are resolved under [Operating rulings Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as designer's decisions that the owner may overturn.
 
 ---
 
@@ -520,3 +587,5 @@ None - all four product directions are settled by the owner's 2026-12-07 ruling 
 | <a id="D-CB6"></a>`D-CB6` | **Designer's decision (owner may overturn):** Preserve `statemap` `SM004` terminal monotonicity for `resolved` and `closed` (zero outgoing transitions); represent recurring regressions as newly filed bugs with `recurs_from: <prior_bug_id>` so recurrence accelerates cluster escalation without mutating terminal history. **Rejected:** Reopening terminal `resolved` bugs in place (violates `SM004` terminal monotonicity and obscures recurrence history). | 2026-12-08 | [§4.1](#41-the-bug-lifecyclesm-state-machine-d-cb5-d-cb6) | not built |
 | <a id="D-CB7"></a>`D-CB7` | **Designer's decision (owner may overturn):** Reuse `tools/tillr/loops/bugclass.go` (`ClusterIncidents`) inline at `cluster_review` keyed by `(bug_type, failure_shape)` with default thresholds `>= 3` incidents in `168h`, `>= 15%` spend/attempt share, or `>= 2` post-prevention recurrences (`recurs_from`), sharing `cluster_fingerprint` with scheduled `bug-class-audit`. **Rejected:** Building a separate bug-only clusterer disconnected from `bug-class-audit` (causes split fingerprints and duplicate prevention filings). | 2026-12-08 | [§5.1](#51-one-shared-cluster-engine-two-triggers-d-cb7), [§5.2](#52-cluster-key-and-escalation-thresholds-d-cb7) | not built |
 | <a id="D-CB8"></a>`D-CB8` | **Designer's decision (owner may overturn):** Gate `cluster_action -> resolved` on `ClusterPreventionLinked` requiring at least one deduplicated prevention link (`structural-fix`, `statemap-upgrade`, `gate-or-watch-rule`, or `owner-brainstorm-brief`) in `bug_cluster_actions`, with `statemap-upgrade` mandatory when `bug_type == "state-machine"` or `missed_layer` implicates `statemap`. **Rejected:** Advisory-only cluster warnings that let bugs close as `resolved` without linking a prevention artifact, or auto-filing one prevention item per bug without `cluster_fingerprint` deduplication. | 2026-12-08 | [§5.3](#53-mechanical-feedback-into-structural-fixes-statemap-upgrades-and-gatewatch-rules-d-cb8) | not built |
+| <a id="D-CB9"></a>`D-CB9` | **Designer's decision (owner may overturn):** Check a bound `.sm` spec in process through an inspector function the calling program passes to `definition.Compose`, implemented once in `tools/statemap/inspect`; compare states, terminal states, initial state and edges (including wait and bounded `escalate` edges) by the Section 2.5 parity rule; fail when no inspector is passed. **Rejected:** Importing `tools/statemap` from `tools/tillr` (forces `require` and `replace` lines on every module that uses it), running a `statemap` binary (version skew, may be missing), or reimplementing `SM001`–`SM005` in core (two checkers drift). | 2026-12-24 | [§2.5](#25-how-composition-checks-a-bound-sm-spec-d-cb9) | not built |
+| <a id="D-CB10"></a>`D-CB10` | **Designer's decision (owner may overturn):** `[[patches.charter]]` holds one required `compose` list with the same entry fields as `composes`, has no `target`, and is valid only in the repository's own `pack.toml`; `pack://` refs work only for bindings that import a `builtin://` pack until `domainpolicy.Compile` loads other imports. **Rejected:** Letting imported packs or the user-local layer attach fragments (changes the store's vocabulary from outside the repository). | 2026-12-24 | [§2.6](#26-attaching-fragments-from-packtoml-d-cb10) | not built |

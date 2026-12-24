@@ -2,7 +2,7 @@
 title: "Composable charters and post-landing bug lifecycle - implementation plan"
 author: "Agent"
 date: 2026-12-08
-updated: 2026-12-22
+updated: 2026-12-24
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -31,7 +31,7 @@ vantage:
 **Design:** [`composable-charters-and-bug-lifecycle.md`](./composable-charters-and-bug-lifecycle.md)
 **Tree re-surveyed:** 2026-12-22 (the 2026-12-17 owner ruling makes `git-lean` the sole Git landing charter)
 
-The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all eight designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB8`](./composable-charters-and-bug-lifecycle.md#D-CB8)) are settled with zero open questions. The 2026-12-17 owner ruling later retired `git-landing` in favor of `git-lean`, and the 2026-12-22 owner ruling ([`tillr-core-and-git-landing.md` Section 8.7](./tillr-core-and-git-landing.md#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev), `R-CG1`, not yet built on trunk) renames `git-lean` to `software-dev` with `git-lean` kept as a transparent alias; this plan therefore composes the `statemap`-backed `bug-lifecycle` fragment into that sole canonical root charter (`git-lean` on the current tree, `software-dev` once the rename build lands) without reviving any retired fallback. The six sequential slices (`cb1`–`cb6`) keep `tillr` core free of software-bug assumptions.
+The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecycle.md#R-CB0)) and all ten designer decisions ([`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB10`](./composable-charters-and-bug-lifecycle.md#D-CB10)) are settled with zero open questions. The 2026-12-17 owner ruling later retired `git-landing` in favor of `git-lean`, and the 2026-12-22 owner ruling ([`tillr-core-and-git-landing.md` Section 8.7](./tillr-core-and-git-landing.md#87-owner-ruling-2026-12-22-rename-canonical-charter-to-software-dev), `R-CG1`, not yet built on trunk) renames `git-lean` to `software-dev` with `git-lean` kept as a transparent alias; this plan therefore composes the `statemap`-backed `bug-lifecycle` fragment into that sole canonical root charter (`git-lean` on the current tree, `software-dev` once the rename build lands) without reviving any retired fallback. The six sequential slices (`cb1`–`cb6`) keep `tillr` core free of software-bug assumptions.
 
 ## Ground truth on the 2026-12-22 tree
 
@@ -47,23 +47,38 @@ The owner's 2026-12-07 direction ([`R-CB0`](./composable-charters-and-bug-lifecy
 - **Drain architecture rules (`TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)):** Add no new domain `.go` files to `tools/tillr-drain/drain/`; place new drain-side lifecycle/cluster helpers under `tools/tillr-drain/internal/<pkg>/` with a valid `// tillr-arch: layer=<N> imports=<csv>` header in `doc.go`, and keep `struct Loop` within its field and mutex ceilings. Run `go -C tools/tillr-drain test . -run '^TestArchitecture$'` before committing any drain change.
 - **Repository-wide guard tests:** Whenever Go code changes, run `go -C tools/tillr test ./definition -run '^TestNameOnlyInOneConstantAndOnlyLifecycleConsumers$'`, `go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$'`, and `go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$'`.
 - **Format and pack mirror:** After `git add` on every task touching `tools/tillr*`, run `just format` and `just pack-sync`, committing the derived `yolo-packs/tillr/` mirror updates in the same commit.
+- **`statemap` stays out of `tools/tillr` ([`D-CB9`](./composable-charters-and-bug-lifecycle.md#D-CB9)):** Do not add `tools/statemap` to `tools/tillr/go.mod`. Tests inside `tools/tillr` pass `definition.Compose` a fake graph; tests of real `.sm` files live in `tools/statemap/inspect`, `tools/tillr-cli` and `tools/tillr-drain/internal/domainpolicy`.
+- **No broken `.sm` fixtures on disk:** `discoverStateMachineTopology` in [`tools/tillr-drain/internal/domainpolicy/verified.go`](../../tools/tillr-drain/internal/domainpolicy/verified.go) parses every `.sm` file under the repository root and merges its states into the live escalation check. Keep invalid or drifted specs as inline strings or in `t.TempDir()`.
+- **Kinds that inherit their states:** `LifecycleFor` copies per-kind fields one by one when a kind declares no `states`. Add each new `Lifecycle` field there, or an inheriting kind silently loses it.
+- **Who writes a composed charter to the store:** `cb1` makes `definition.Set` refuse raw content that declares `fragment`, `composes` or `state_machine` (`compose-required`). `cb3` adds the path that applies `[[patches.charter]]`, composes, checks and stores the result in `tools/tillr-store` (`init` and `definition --set`), because it is the first task to compose a fragment into a stored charter.
+- **Embedding a second built-in pack:** [`tools/tillr/domainpolicy/compile.go`](../../tools/tillr/domainpolicy/compile.go) embeds only `builtin/default` today. `cb3` must widen that `go:embed` line, or `builtin://bug-lifecycle` is not found.
 - **SQLite schema migrations:** Bump `store.SchemaVersion` in [`tools/tillr/store/schema.go`](../../tools/tillr/store/schema.go) when adding `item_fields` (`cb2`) and `bug_cluster_actions` (`cb5`) so read-only opens on older stores report clean schema-version mismatches and write-opens migrate in place without backfilling existing non-bug rows.
 
 ## Tasks
 
 ### Task cb1: Build composable charter compiler, `.sm` parity verifier, and `domainpolicy` pack wiring
 
-Extend [`tools/tillr/definition/`](../../tools/tillr/definition/) with additive `version: 1` fields (`fragment`, `composes`, `companion_loops`, `companion_watch_rules` on `Definition`; `prerequisites`, `state_machine`, `intake_schema`, `transition_guards` on `Lifecycle`), implement pure `definition.Compose(root, resolver)` with deterministic collision/cycle/role-conflict diagnostics and `statemap` `.sm` parity verification, wire `[[patches.charter]]` into [`tools/tillr/domainpolicy/`](../../tools/tillr/domainpolicy/) and [`tools/tillr/pack/`](../../tools/tillr/pack/), and extend `TestBoundaryCorePackages` in [`tools/tillr/domainpolicy/boundary_test.go`](../../tools/tillr/domainpolicy/boundary_test.go) ([Section 2](./composable-charters-and-bug-lifecycle.md#2-composable-charters), [`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB3`](./composable-charters-and-bug-lifecycle.md#D-CB3)). Run `just format` and `just pack-sync`.
+Extend [`tools/tillr/definition/`](../../tools/tillr/definition/) with additive `version: 1` fields (`fragment`, `composes`, `companion_loops`, `companion_watch_rules` on `Definition`; `prerequisites`, `state_machine`, `intake_schema`, `transition_guards` on `Lifecycle`), implement pure `definition.Compose(root, resolver, inspect)` with deterministic collision/cycle/role-conflict diagnostics and `statemap` `.sm` parity verification, wire `[[patches.charter]]` into [`tools/tillr/domainpolicy/`](../../tools/tillr/domainpolicy/) and [`tools/tillr/pack/`](../../tools/tillr/pack/), and extend `TestBoundaryCorePackages` in [`tools/tillr/domainpolicy/boundary_test.go`](../../tools/tillr/domainpolicy/boundary_test.go) ([Section 2](./composable-charters-and-bug-lifecycle.md#2-composable-charters), [`D-CB1`](./composable-charters-and-bug-lifecycle.md#D-CB1)–[`D-CB3`](./composable-charters-and-bug-lifecycle.md#D-CB3), [`D-CB9`](./composable-charters-and-bug-lifecycle.md#D-CB9), [`D-CB10`](./composable-charters-and-bug-lifecycle.md#D-CB10)).
+
+The `.sm` check runs in process through an inspector the calling program passes in; [Section 2.5](./composable-charters-and-bug-lifecycle.md#25-how-composition-checks-a-bound-sm-spec-d-cb9) gives the Go types and the parity rule, and [Section 2.6](./composable-charters-and-bug-lifecycle.md#26-attaching-fragments-from-packtoml-d-cb10) gives the `[[patches.charter]]` schema. Build in this order:
+
+1. Add `tools/statemap/inspect`, which parses and checks one spec and returns its graph.
+2. Add the fields, the interface, `Compose` and the `definition.Set` refusal in `tools/tillr/definition`.
+3. Add `statemachines` to `reservedDirs`, the charter patch type to both `pack.toml` structs, and `domainpolicy.WithCharter`.
+4. Pass the charter and the inspector from `runPolicyCheck` in [`tools/tillr-cli/policy.go`](../../tools/tillr-cli/policy.go), which loads no charter today, and from `CompileVerified` in [`tools/tillr-drain/internal/domainpolicy/verified.go`](../../tools/tillr-drain/internal/domainpolicy/verified.go).
+
+Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** none
-- **Touches:** `tools/tillr/definition/`, `tools/tillr/domainpolicy/`, `tools/tillr/pack/`
+- **Creates:** `tools/statemap/inspect/`
+- **Touches:** `tools/statemap/`, `tools/tillr/definition/`, `tools/tillr/domainpolicy/`, `tools/tillr/pack/`, `tools/tillr-cli/`, `tools/tillr-drain/internal/domainpolicy/`
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr test -v ./definition/... ./domainpolicy/... ./pack/...`
+- **Verify:** `go -C tools/statemap test ./inspect/... && go -C tools/tillr test -v ./definition/... ./domainpolicy/... ./pack/... && go -C tools/tillr-cli test . -run '^TestPolicyCheck' && go -C tools/tillr-drain test ./internal/domainpolicy/... && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
 - **Criteria:**
   - **c1:** `definition.Compose` resolves empty `composes` as a zero-cost no-op, merges `kinds` / `intake_sources` / `companion_loops` / `companion_watch_rules` deterministically, honors `as` aliasing and explicit `override_kinds`, and fails fast with exact diagnostics on kind collisions, cross-kind role conflicts, root-field overrides, cycles, and duplicate refs.
-  - **c2:** When `Lifecycle.state_machine` is set, `definition.Compose` and `tillr policy check` verify `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` file and `Lifecycle`, rejecting drift with exit `2`.
+  - **c2:** When `Lifecycle.state_machine` is set, `definition.Compose` and `tillr policy check` verify `statemap check` (`SM001`–`SM005`) and exact state/transition parity between the `.sm` file and `Lifecycle`, rejecting drift with exit `2`. The check uses the Section 2.5 inspector and parity rule, a bound spec with no inspector fails with `compose-statemap-uninspected`, and `TestPolicyCheckCharterStateMachine` in `tools/tillr-cli` covers one matching, one drifted and one `SM001`–`SM005`-invalid spec attached through `[[patches.charter]]`.
   - **c3:** Existing `version: 1` charters ([`git-lean/definition.json`](../../tools/tillr/definition/builtin/git-lean/definition.json) and single-file test fixtures) decode unchanged; `TestBoundaryCorePackages` fails if production core packages reference bug-domain literals `"bug"`, `"bug-lifecycle"`, `"state-machine"`, or `"statemap_postmortem"`.
 
 ### Task cb2: Add generic schema-driven `tillr item file` and `tillr item fields set` with transactional deduplication
@@ -89,7 +104,7 @@ Author the standalone reusable `builtin://bug-lifecycle` charter fragment (`tool
 - **Workflow:** `planned-build@v1`
 - **After:** cb2
 - **Creates:** `tools/tillr/domainpolicy/builtin/bug-lifecycle/`, `tools/tillr/buglifecycle/`
-- **Touches:** `tools/tillr/definition/builtin/git-lean/definition.json`, `config/tillr/charters/git-lean/definition.json` (or their `software-dev` paths once [`R-CG1`](./tillr-core-and-git-landing.md#R-CG1) lands), `tools/tillr/domainpolicy/builtin/default/pack.toml`
+- **Touches:** `tools/tillr/definition/builtin/git-lean/definition.json`, `config/tillr/charters/git-lean/definition.json` (or their `software-dev` paths once [`R-CG1`](./tillr-core-and-git-landing.md#R-CG1) lands), `tools/tillr/domainpolicy/builtin/default/pack.toml`, `tools/tillr/domainpolicy/compile.go`, `tools/tillr/definition/`, `tools/tillr-store/`
 - **Waits on questions:** none
 - **Verify:** `go -C tools/statemap run ./cmd/statemap check ../tillr/domainpolicy/builtin/bug-lifecycle/statemachines/bug-lifecycle.sm && go -C tools/tillr test -v ./buglifecycle/... ./domainpolicy/...`
 - **Criteria:**
