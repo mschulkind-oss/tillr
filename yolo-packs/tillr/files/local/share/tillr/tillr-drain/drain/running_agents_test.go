@@ -1547,6 +1547,31 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		}
 	})
 
+	t.Run("express target precedence honors repository zero and saved override", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		l.cfg.ItemWorktrees = true
+		l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+		perUser := 2
+		l.cfg.ExpressDefault = &perUser
+		if lim, set := l.expressAgentLimit(); !set || lim != 2 {
+			t.Fatalf("per-user expressAgentLimit = (%d, %v), want (2, true)", lim, set)
+		}
+		l.cfg.PostLanding.Lanes.Express = 0
+		l.cfg.PostLanding.Lanes.ExpressSet = true
+		if lim, set := l.expressAgentLimit(); !set || lim != 0 {
+			t.Fatalf("repository zero expressAgentLimit = (%d, %v), want (0, true)", lim, set)
+		}
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.ExpressLanes, 3, "owner", l.cfg.Now(), false); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.refreshExpressTarget(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if lim, set := l.expressAgentLimit(); !set || lim != 3 {
+			t.Fatalf("saved expressAgentLimit = (%d, %v), want (3, true)", lim, set)
+		}
+	})
+
 	t.Run("applyPlanRecorded enforces BackendCaps and SeatCaps atomically including ad-hoc extra runs", func(t *testing.T) {
 		f, l := passFixture(t, "item-a")
 		at := l.cfg.Now().UTC()

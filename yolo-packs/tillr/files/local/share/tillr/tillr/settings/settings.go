@@ -526,6 +526,7 @@ func DefaultPreservation() Preservation {
 // paths that lane workers may not write (D-SIP1).
 type Lanes struct {
 	Express        int64
+	ExpressSet     bool
 	ProtectedPaths []string
 	Env            map[string]string
 	// WholeSuiteTestCeiling is the most tests one unnarrowed go test may run without a
@@ -818,6 +819,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, refuse(full, "a nonnegative integer")
 				}
 				s.Lanes.Express = n
+				s.Lanes.ExpressSet = true
 			case "lanes.protected_paths":
 				paths, err := parseLaneProtectedPaths(path, value)
 				if err != nil {

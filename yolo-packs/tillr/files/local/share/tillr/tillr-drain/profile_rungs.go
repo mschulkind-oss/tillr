@@ -126,29 +126,53 @@ func policyStartLine(ref, source, detail string, skipped []string) string {
 }
 
 type userDefault struct {
-	Profile  string   `json:"profile,omitempty"`
-	Profiles []string `json:"profiles,omitempty"`
+	Profile       string   `json:"profile,omitempty"`
+	Profiles      []string `json:"profiles,omitempty"`
+	Lanes         *int     `json:"lanes,omitempty"`
+	OrdinaryLanes *int     `json:"ordinary_lanes,omitempty"`
+	ExpressLanes  *int     `json:"express_lanes,omitempty"`
 }
 
-// resolveUserDefaultRung reads <config-dir>/drain.json. ok is false when the file is
-// absent (the rung is skipped); any other problem is a refusal.
-func resolveUserDefaultRung(root, configDir string) (names, refs []string, ok bool, err error) {
-	path := filepath.Join(configDir, userDefaultFile)
+func readUserDefault(configDir string) (path string, doc userDefault, present bool, err error) {
+	path = filepath.Join(configDir, userDefaultFile)
 	raw, readErr := os.ReadFile(path)
 	if os.IsNotExist(readErr) {
-		return nil, nil, false, nil
+		return path, userDefault{}, false, nil
 	}
 	if readErr != nil {
-		return nil, nil, false, drain.Usagef("reading %s: %v", path, readErr)
+		return path, userDefault{}, false, drain.Usagef("reading %s: %v", path, readErr)
 	}
-	var doc userDefault
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
-		return nil, nil, false, drain.Usagef("%s is not valid JSON of the form {\"profile\": \"<name>\"} or {\"profiles\": [\"<name>\", ...]}: %v", path, err)
+		return path, userDefault{}, false, drain.Usagef("%s is not valid JSON: %v", path, err)
 	}
-	if dec.More() {
-		return nil, nil, false, drain.Usagef("%s holds more than one JSON document", path)
+	if doc.Lanes != nil && doc.OrdinaryLanes != nil {
+		return path, userDefault{}, false, drain.Usagef("%s sets both \"lanes\" and \"ordinary_lanes\"; set one", path)
+	}
+	for key, value := range map[string]*int{
+		"lanes": doc.Lanes, "ordinary_lanes": doc.OrdinaryLanes, "express_lanes": doc.ExpressLanes,
+	} {
+		if value != nil && *value < 0 {
+			return path, userDefault{}, false, drain.Usagef("%s %s: expected a nonnegative integer", path, key)
+		}
+	}
+	return path, doc, true, nil
+}
+
+func (d userDefault) ordinaryLanes() *int {
+	if d.OrdinaryLanes != nil {
+		return d.OrdinaryLanes
+	}
+	return d.Lanes
+}
+
+// resolveUserDefaultRung reads <config-dir>/drain.json. ok is false when the file is
+// absent or only sets lane defaults (the rung is skipped); any other problem is a refusal.
+func resolveUserDefaultRung(root, configDir string) (names, refs []string, ok bool, err error) {
+	path, doc, present, err := readUserDefault(configDir)
+	if err != nil || !present {
+		return nil, nil, false, err
 	}
 	switch {
 	case doc.Profile != "" && len(doc.Profiles) > 0:
@@ -164,7 +188,10 @@ func resolveUserDefaultRung(root, configDir string) (names, refs []string, ok bo
 			return nil, nil, false, drain.Usagef("%s profiles: %v", path, err)
 		}
 	default:
-		return nil, nil, false, drain.Usagef("%s names no \"profile\" or \"profiles\"", path)
+		if doc.ordinaryLanes() != nil || doc.ExpressLanes != nil {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, drain.Usagef("%s names no \"profile\" or \"profiles\" and sets no lane defaults", path)
 	}
 	refs, err = drain.ResolveProfilePaths(names)
 	if err != nil {

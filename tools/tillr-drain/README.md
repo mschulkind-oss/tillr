@@ -368,8 +368,12 @@ passing them on every start or restart command.
    use `tillr drain scale` to save their targets in `.tillr/state.db` rather than committing
    them in `.tillr.toml`. `[drain] max_agents` and `[lanes] express` remain accepted; the
    retired `[drain] lanes` key is refused as an unknown key.
-4. **Environment variable** (`environment variable`), under `TILLR_DRAIN_<UPPER_SNAKE>`.
-5. **Built-in default** (`built-in default`).
+4. **Environment variable** (`environment variable`), including `TILLR_DRAIN_LANES` and
+   `TILLR_DRAIN_EXPRESS_LANES` for machine-local lane counts.
+5. **Per-user defaults** (`user-default`) in `<config-dir>/drain.json`: `ordinary_lanes`
+   (or its `lanes` alias) and `express_lanes`. These fields may sit beside `profile` or
+   `profiles`, or the file may contain only lane defaults.
+6. **Built-in default** (`built-in default`).
 
 Within any single rung that offers both a policy file path and a profile selection (`--policy` /
 `--profile` / `--profiles`, `[drain] policy` / `[drain] profile` / `[drain] profiles`,
@@ -388,8 +392,9 @@ For the policy, `loop` resolves a seven-rung lookup order:
 3. Repository `.tillr.toml` (`[drain] policy`, `profiles`, `profile`).
 4. `TILLR_DRAIN_*` environment variables (`TILLR_DRAIN_POLICY`, `TILLR_DRAIN_PROFILES`, `TILLR_DRAIN_PROFILE`).
 5. `<config-dir>/drain.json` (`user-default`), holding `{"profile": "<name>"}` or
-   `{"profiles": ["<name>", ...]}`; a malformed file or a missing, held or example target
-   stops the start with exit 2, and an absent file skips the rung.
+   `{"profiles": ["<name>", ...]}` and optionally `ordinary_lanes` (or `lanes`) and
+   `express_lanes`; lane-only files do not select a profile. A malformed file or a missing,
+   held or example profile target stops the start with exit 2, and an absent file skips the rung.
 6. The sole valid, non-held, non-example `backend-policy.<name>.json` in `<config-dir>`
    (`sole-profile`); zero or two or more such files skip the rung.
 7. `<root>/config/tillr/backend-policy.json`.
@@ -427,6 +432,8 @@ with `_` and uppercasing) and `[drain] <snake_case>` (replacing `-` with `_`):
   (`TILLR_DRAIN_REPLAY`), `--heavy-gate` (`TILLR_DRAIN_HEAVY_GATE`), `--rolling`
   (`TILLR_DRAIN_ROLLING`), `--fixer-gate` (`TILLR_DRAIN_FIXER_GATE`), `--questions-cmd`
   (`TILLR_DRAIN_QUESTIONS_CMD`), and `--questions-index` (`TILLR_DRAIN_QUESTIONS_INDEX`).
+  `TILLR_DRAIN_EXPRESS_LANES` has no loop flag and configures the express count directly;
+  `[lanes] express` is the repository setting for the same count.
 - **Excluded (4 options):** `--check` (validation-only exit), `--migrate-owner-questions`
   (one-shot migration exit), `--now` (injected RFC 3339 test clock), and `--root`
   (checkout selector).

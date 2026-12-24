@@ -814,3 +814,87 @@ func TestLoopProfileStartLineAndWaitingStatusLine(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopLaneDefaultsFromUserConfigAndExpressEnv(t *testing.T) {
+	runAndRead := func(t *testing.T, drainJSON string, env map[string]string, toml string) (drain.PolicyState, []byte) {
+		t.Helper()
+		root, storePath, tmpl, runBin, itemBin, passStub, configDir, _ := setupLoopOptionTestRepo(t)
+		if drainJSON != "" {
+			writeFile(t, filepath.Join(configDir, "drain.json"), drainJSON)
+		}
+		if toml != "" {
+			writeFile(t, filepath.Join(root, ".tillr.toml"), toml)
+		}
+		for key, value := range env {
+			t.Setenv(key, value)
+		}
+		code, out := invoke(t,
+			"loop", "--root", root, "--store", storePath,
+			"--run-bin", runBin, "--item-bin", itemBin, "--brief-template", tmpl,
+			"--gate", passStub, "--land", passStub, "--verdict", passStub,
+			"--replay", "", "--rolling", "", "--fixer-gate", passStub,
+			"--no-notify", "--fallback-poll", "50ms", "--exit-when-drained",
+		)
+		if code != 0 {
+			t.Fatalf("loop exited %d:\n%s", code, out)
+		}
+		pCode, raw := invoke(t, "policy", "--root", root, "--json")
+		if pCode != 0 {
+			t.Fatalf("policy --json exited %d:\n%s", pCode, raw)
+		}
+		var state drain.PolicyState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			t.Fatalf("unmarshal policy state: %v\n%s", err, raw)
+		}
+		return state, out
+	}
+	assertOption := func(t *testing.T, state drain.PolicyState, name, value, source, detail string) {
+		t.Helper()
+		opt, ok := findStartOption(state.StartOptions, name)
+		if !ok || opt.Value != value || opt.Source != source || (detail != "" && opt.Detail != detail) {
+			t.Fatalf("%s option = %+v, present=%v; want value=%q source=%q detail=%q", name, opt, ok, value, source, detail)
+		}
+	}
+
+	t.Run("lane-only user defaults are independent of profile selection", func(t *testing.T) {
+		state, _ := runAndRead(t, `{"ordinary_lanes":5,"express_lanes":2}`, nil, "")
+		assertOption(t, state, "lanes", "5", "user-default", "")
+		assertOption(t, state, "express-lanes", "2", "user-default", "")
+	})
+
+	t.Run("lanes is an ordinary alias and zero is a real express default", func(t *testing.T) {
+		state, _ := runAndRead(t, `{"lanes":6,"express_lanes":0}`, nil, "")
+		assertOption(t, state, "lanes", "6", "user-default", "")
+		assertOption(t, state, "express-lanes", "0", "user-default", "")
+	})
+
+	t.Run("environment beats user defaults", func(t *testing.T) {
+		state, _ := runAndRead(t, `{"ordinary_lanes":5,"express_lanes":2}`, map[string]string{
+			"TILLR_DRAIN_LANES": "3", "TILLR_DRAIN_EXPRESS_LANES": "1",
+		}, "")
+		assertOption(t, state, "lanes", "3", "environment variable", "TILLR_DRAIN_LANES")
+		assertOption(t, state, "express-lanes", "1", "environment variable", "TILLR_DRAIN_EXPRESS_LANES")
+	})
+
+	t.Run("repository settings beat environment", func(t *testing.T) {
+		state, _ := runAndRead(t, `{"ordinary_lanes":5,"express_lanes":2}`, map[string]string{
+			"TILLR_DRAIN_LANES": "3", "TILLR_DRAIN_EXPRESS_LANES": "1",
+		}, "[drain]\nmax_agents = 7\n[lanes]\nexpress = 4\n")
+		assertOption(t, state, "lanes", "7", ".tillr.toml", "drain.max_agents")
+		assertOption(t, state, "express-lanes", "4", ".tillr.toml", "[lanes] express")
+	})
+}
+
+func TestLoopRejectsInvalidExpressLaneEnvironment(t *testing.T) {
+	root, storePath, tmpl, runBin, itemBin, passStub, _, _ := setupLoopOptionTestRepo(t)
+	t.Setenv("TILLR_DRAIN_EXPRESS_LANES", "nope")
+	code, out := invoke(t,
+		"loop", "--root", root, "--store", storePath,
+		"--run-bin", runBin, "--item-bin", itemBin, "--brief-template", tmpl,
+		"--gate", passStub, "--land", passStub, "--verdict", passStub,
+		"--check",
+	)
+	if code != 2 || !strings.Contains(string(out), "TILLR_DRAIN_EXPRESS_LANES") || !strings.Contains(string(out), "nonnegative integer") {
+		t.Fatalf("loop exit=%d output=%s; want usage refusal for express lane env", code, out)
+	}
+}

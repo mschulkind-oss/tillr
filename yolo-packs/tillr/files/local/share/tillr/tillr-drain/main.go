@@ -1608,6 +1608,10 @@ func loopFace(args []string) int {
 	if err != nil {
 		return failStartup(err)
 	}
+	expressDefault, expressSet, expressSrc, expressDetail, err := resolveExpressLaneOption(repositorySettings)
+	if err != nil {
+		return failStartup(err)
+	}
 	lanesSourceLabel := ""
 	if lanesSrc == sourceSettings {
 		lanesSourceLabel = ".tillr.toml"
@@ -2056,6 +2060,9 @@ func loopFace(args []string) int {
 	recordOpt("exit-on-stalled", strconv.FormatBool(*exitOnStalled), exitOnStalledSrc, exitOnStalledDetail)
 	recordOpt("store", *path, storeSrc, storeDetail)
 	recordOpt("lanes", strconv.Itoa(agentLimit), lanesSrc, lanesDetail)
+	if expressSet {
+		recordOpt("express-lanes", strconv.Itoa(expressDefault), expressSrc, expressDetail)
+	}
 	recordOpt("worktree-count", strconv.Itoa(*worktreeCount), wtCountSrc, wtCountDetail)
 	recordOpt("worktree-disk-budget", strconv.FormatInt(*worktreeDiskBudget, 10), wtBudgetSrc, wtBudgetDetail)
 	recordOpt("max-concurrent-triage", strconv.Itoa(*maxConcurrentTriage), triageSrc, triageDetail)
@@ -2136,8 +2143,13 @@ func loopFace(args []string) int {
 			defer scopeLock.Close()
 		}
 	}
+	var expressDefaultPtr *int
+	if expressSet && expressSrc != sourceSettings {
+		n := expressDefault
+		expressDefaultPtr = &n
+	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
-		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy,
+		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy, ExpressDefault: expressDefaultPtr,
 		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
 		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr, ToolName: *toolName, ScopeLock: scopeLock,

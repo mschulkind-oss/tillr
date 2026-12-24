@@ -235,6 +235,9 @@ type LoopConfig struct {
 	ConfigDir string
 	// LiveScale lets an operator override the startup ordinary lane pool in the store.
 	LiveScale bool
+	// ExpressDefault is the per-user or environment express cap below repository settings.
+	// Nil preserves the built-in ratio default.
+	ExpressDefault *int
 	// ExplicitLanes is the --max-agents (or alias --lanes) count explicitly passed on the CLI, or nil when omitted.
 	// On a fresh LiveScale start (TILLR_RESTART_REQUEST unset), it replaces any saved
 	// ordinary_lanes target in drain_runtime_config rather than being overridden by it.

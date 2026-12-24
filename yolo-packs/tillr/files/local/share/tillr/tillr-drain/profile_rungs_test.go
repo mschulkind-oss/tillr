@@ -84,17 +84,27 @@ func TestResolveUserDefaultRung(t *testing.T) {
 	if _, names, _, _, _, _, err = resolvePolicyAndProfileOptions(root, map[string]bool{}, "", "", "", settings.Settings{}); err != nil || names[0] != "a" {
 		t.Fatalf("profile form: names=%v err=%v", names, err)
 	}
+	writeCfg(t, cfg, "drain.json", `{"ordinary_lanes":5,"express_lanes":2}`)
+	if err := os.MkdirAll(filepath.Join(root, "config", "tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCfg(t, filepath.Join(root, "config", "tillr"), "backend-policy.json", profileDoc(""))
+	if _, names, _, src, _, _, err := resolvePolicyAndProfileOptions(root, map[string]bool{}, "", "", "", settings.Settings{}); err != nil || src != sourceBuiltinDefault || len(names) != 0 {
+		t.Fatalf("lane-only user defaults must not select a profile: names=%v src=%q err=%v", names, src, err)
+	}
 }
 
 func TestResolveUserDefaultRungRefuses(t *testing.T) {
 	cases := map[string]string{
-		"malformed":   `{`,
-		"unknown key": `{"profil":"a"}`,
-		"both":        `{"profile":"a","profiles":["a"]}`,
-		"missing":     `{"profile":"nope"}`,
-		"held":        `{"profile":"held"}`,
-		"example":     `{"profile":"spec"}`,
-		"empty":       `{}`,
+		"malformed":           `{`,
+		"unknown key":         `{"profil":"a"}`,
+		"both":                `{"profile":"a","profiles":["a"]}`,
+		"missing":             `{"profile":"nope"}`,
+		"held":                `{"profile":"held"}`,
+		"example":             `{"profile":"spec"}`,
+		"empty":               `{}`,
+		"lane alias conflict": `{"lanes":2,"ordinary_lanes":3}`,
+		"negative lane":       `{"express_lanes":-1}`,
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -189,14 +189,18 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	effectiveOrdinary := asInt(last.Value)
 	last.Status = laneStatus(ctx, storePath, live, effectiveOrdinary, false)
 
-	express := configSetting{Key: runtimeconfig.ExpressLanes, Value: int(cfg.Lanes.Express), Source: sourceBuiltinDefault}
-	if cfg.Lanes.Express > 0 {
-		express.Source, express.Detail = sourceSettings, "[lanes] express"
+	expressCount, expressSet, expressSource, expressDetail, err := resolveExpressLaneOption(cfg)
+	if err != nil {
+		return nil, err
+	}
+	express := configSetting{Key: runtimeconfig.ExpressLanes, Value: expressCount, Source: expressSource, Detail: expressDetail}
+	if !expressSet {
+		express.Source = sourceBuiltinDefault
 	}
 	add(express)
 	out[len(out)-1].Status = settledStatus(live)
 	if live {
-		out[len(out)-1].Status = laneStatus(ctx, storePath, live, int(cfg.Lanes.Express), true)
+		out[len(out)-1].Status = laneStatus(ctx, storePath, live, expressCount, true)
 	}
 
 	commentsMax := configSetting{

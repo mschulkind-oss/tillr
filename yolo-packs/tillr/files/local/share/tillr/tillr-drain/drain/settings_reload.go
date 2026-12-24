@@ -52,8 +52,8 @@ func (l *Loop) mechanicSettings() *settings.MechanicSettings {
 
 // expressAgentLimit is the bonus express cap on concurrent express agents in item-worktree
 // mode, where express work has no express-* directory. A saved express target (integer or
-// ExpressBonusSpec) wins; otherwise a positive [lanes] express count wins; otherwise it
-// defaults to runtimeconfig.DefaultExpressRatio (0.5) of ordinary_lanes with floor 1.
+// ExpressBonusSpec) wins, followed by repository settings, the resolved per-user/environment
+// default, and finally the built-in ratio.
 func (l *Loop) expressAgentLimit() (limit int, set bool) {
 	if !l.cfg.ItemWorktrees {
 		return 0, false
@@ -65,10 +65,20 @@ func (l *Loop) expressAgentLimit() (limit int, set bool) {
 	ov := l.scale.expressOverride
 	hasOv := l.scale.hasExpressOverride
 	l.scale.mu.Unlock()
+	if hasOv {
+		return runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), 0, ov, true)
+	}
 	l.settingsMu.RLock()
 	settingsExpress := l.cfg.PostLanding.Lanes.Express
+	settingsExpressSet := l.cfg.PostLanding.Lanes.ExpressSet
 	l.settingsMu.RUnlock()
-	return runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), settingsExpress, ov, hasOv)
+	if settingsExpressSet {
+		return int(settingsExpress), true
+	}
+	if l.cfg.ExpressDefault != nil {
+		return *l.cfg.ExpressDefault, true
+	}
+	return runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), 0, ov, hasOv)
 }
 
 func (l *Loop) vantageSettings() (string, string) {

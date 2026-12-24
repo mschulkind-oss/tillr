@@ -26,6 +26,9 @@ func TestExpressLaneSettings(t *testing.T) {
 			if valid && !strings.Contains(s.StartupLine(), "lanes.express="+value) {
 				t.Fatal(s.StartupLine())
 			}
+			if valid && !s.Lanes.ExpressSet {
+				t.Fatal("Lanes.ExpressSet = false for an explicit express count")
+			}
 		})
 	}
 }

@@ -135,6 +135,18 @@ func resolveStringOption(flagName string, explicit map[string]bool, cliVal strin
 	return defVal, sourceBuiltinDefault, "", nil
 }
 
+func resolveUserLaneDefaults() (ordinary, express *int, path string, err error) {
+	configDir, configErr := drain.ResolveConfigDir()
+	if configErr != nil {
+		return nil, nil, "", nil
+	}
+	path, doc, present, err := readUserDefault(configDir)
+	if err != nil || !present {
+		return nil, nil, path, err
+	}
+	return doc.ordinaryLanes(), doc.ExpressLanes, path, nil
+}
+
 func resolveLaneLimitOptions(explicit map[string]bool, cliMaxAgents, cliLanes int, s settings.Settings) (limit int, explicitCLI bool, source, detail string, err error) {
 	if explicit["max-agents"] || explicit["lanes"] {
 		val, _, err := resolveAgentLimit(explicit, cliMaxAgents, cliLanes, 2)
@@ -182,7 +194,35 @@ func resolveLaneLimitOptions(explicit map[string]bool, cliMaxAgents, cliLanes in
 	if hasLanes {
 		return lanesVal, false, sourceEnv, "TILLR_DRAIN_LANES", nil
 	}
+	ordinary, _, path, err := resolveUserLaneDefaults()
+	if err != nil {
+		return 0, false, "", "", err
+	}
+	if ordinary != nil {
+		return *ordinary, false, sourceUserDefault, path + " ordinary_lanes", nil
+	}
 	return 2, false, sourceBuiltinDefault, "", nil
+}
+
+func resolveExpressLaneOption(s settings.Settings) (limit int, set bool, source, detail string, err error) {
+	if s.Lanes.ExpressSet {
+		return int(s.Lanes.Express), true, sourceSettings, "[lanes] express", nil
+	}
+	if raw, ok := os.LookupEnv("TILLR_DRAIN_EXPRESS_LANES"); ok {
+		v, convErr := strconv.Atoi(raw)
+		if convErr != nil || v < 0 {
+			return 0, false, "", "", drain.Usagef("environment variable TILLR_DRAIN_EXPRESS_LANES=%q: expected a nonnegative integer", raw)
+		}
+		return v, true, sourceEnv, "TILLR_DRAIN_EXPRESS_LANES", nil
+	}
+	_, express, path, err := resolveUserLaneDefaults()
+	if err != nil {
+		return 0, false, "", "", err
+	}
+	if express != nil {
+		return *express, true, sourceUserDefault, path + " express_lanes", nil
+	}
+	return 0, false, sourceBuiltinDefault, "", nil
 }
 
 // resolvePolicyAndProfileOptions walks every policy rung (D-DSP15) and reports the rungs
