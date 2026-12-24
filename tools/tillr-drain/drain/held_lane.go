@@ -581,6 +581,7 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 	var works map[string]*pendingWork
 	var faults map[string]ItemFault
 	busy := map[string]bool{}
+	terminalRuns := map[string]bool{}
 	trunkWaits := map[string]bool{}
 	trunkLost := false
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
@@ -600,6 +601,20 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 		for id, w := range works {
 			if w.Done || w.LaneReleased || w.Candidate == nil {
 				continue
+			}
+			if w.Decision.RunRequest != nil {
+				var runState string
+				runErr := r.QueryRow(`SELECT state FROM runs WHERE run_id=?`, w.Decision.RunRequest.RunID).Scan(&runState)
+				if runErr != nil && !errors.Is(runErr, sql.ErrNoRows) {
+					return runErr
+				}
+				var candidateAt int64
+				candidateErr := r.QueryRow(`SELECT COALESCE(MAX(ts),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, candidateReadyKind, w.Decision.RunRequest.RunID).Scan(&candidateAt)
+				if candidateErr != nil && !errors.Is(candidateErr, sql.ErrNoRows) {
+					return candidateErr
+				}
+				const terminalReservationGrace = 2 * time.Minute
+				terminalRuns[id] = runErr == nil && isTerminalRunState(runState) && candidateErr == nil && candidateAt > 0 && !l.cfg.Now().Before(time.UnixMilli(candidateAt).Add(terminalReservationGrace))
 			}
 			var state string
 			if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
@@ -645,7 +660,7 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 			}
 		}
 		reason := faults[id].Reason
-		if reason == "" && w.GateStall == nil && w.DirtyHold == nil && w.RepairHold == nil && w.RedCapHold == nil && w.ReleasePending == "" && !(w.Gated && trunkLost) && !trunkWaits[id] {
+		if reason == "" && !terminalRuns[id] && w.GateStall == nil && w.DirtyHold == nil && w.RepairHold == nil && w.RedCapHold == nil && w.ReleasePending == "" && !(w.Gated && trunkLost) && !trunkWaits[id] {
 			continue
 		}
 		if w.RepairHold != nil {
