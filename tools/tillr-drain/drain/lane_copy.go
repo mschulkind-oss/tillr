@@ -34,13 +34,11 @@ func (s *LaneStager) retainingRunPins(ctx context.Context, repo, sha string) ([]
 
 // clearableLaneCopy answers whether a lane commit neither the base nor trunk contains may be
 // reset away, and records why when it may. It may when a run pin contains it, or when a
-// recorded landing (a land.landing event whose result is "landed") names it as the landed
-// head: a squash landing puts the change on the trunk under a different sha, so the trunk's
-// ancestry never contains the candidate itself. Anything else is the only copy of work
-// nobody landed, and is refused by the caller.
-//
-// A stager given no store can read no landing, so only a pin clears; it records nothing,
-// because the pin is the retention and the event only the account of it.
+// recorded landing names it as the landed head: a squash landing puts the change on the
+// trunk under a different sha, so the trunk's ancestry never contains the candidate itself.
+// Before allowing a reset, it also writes an independent preservation ref; a fresh staging
+// can repoint the run ref that originally made the copy clearable. With no store, only a pin
+// clears and no lane-copy event can be recorded.
 func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, checkout string) (bool, error) {
 	repo := s.Root
 	if checkout != "" {
@@ -242,13 +240,14 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 			payload.RunID = ownRunID
 		}
 	}
-	if !recorded && !payload.Landed && !payload.Closed && !payload.Superseded {
-		ref := preservedPrefix + "lane-tip-" + sha
-		if _, err := s.git(ctx, repo, "update-ref", ref, sha); err != nil {
-			return false, err
-		}
-		payload.PreservedRef = ref
+	// A run pin can make this copy clearable, but the next staging may repoint that
+	// run ref. Keep an independent preservation ref before any caller resets the
+	// lane, including after a trunk history rewrite made the old item base an orphan.
+	ref := preservedPrefix + "lane-tip-" + sha
+	if _, err := s.git(ctx, repo, "update-ref", ref, sha); err != nil {
+		return false, err
 	}
+	payload.PreservedRef = ref
 	if len(refs) == 0 && !payload.Landed && !payload.Closed && !payload.Superseded {
 		t, err := land.OpenTrunk(s.Root)
 		if err != nil {
