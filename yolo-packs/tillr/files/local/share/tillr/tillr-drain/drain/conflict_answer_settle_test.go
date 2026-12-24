@@ -1356,6 +1356,37 @@ func TestConflictAnswerOrphanedRestartRepeats(t *testing.T) {
 	}
 }
 
+func TestConflictAnswerOrphanedReplaySurvivesSameNodeRestart(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	d, base := seedAnswerNodeDispatch(t, f, l, "body-ref-answer")
+	d.OrphanedRestart = true
+
+	code := 143
+	if err := l.restartInterruptedNode(context.Background(), d, base, run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID,
+		Backend: d.RunRequest.Backend, State: run.StateExited,
+		EndCause: run.EndSignal, ExitCode: &code,
+	}); err != nil {
+		t.Fatalf("restartInterruptedNode: %v", err)
+	}
+
+	work := pendingForTest(t, f, d.ItemID)
+	if !work.Decision.OrphanedRestart {
+		t.Fatal("same-node restart forgot that this conflict-answer already used its orphan replay")
+	}
+	work.Orphaned = true
+	fixtureRead(t, f, func(r *store.Reader) error {
+		got, err := pendingDecisionInternal(r, work, l.cfg.Now().Add(24*time.Hour), &RunInputs{}, nil, l.currentPolicy(), nil, 0, "", "", false, nil, nil)
+		if err != nil {
+			return err
+		}
+		if got.Action != ActionSettle || !got.OrphanedRepeat {
+			t.Fatalf("orphan after same-node restart = %+v, want one bounded fault settlement", got)
+		}
+		return nil
+	})
+}
+
 func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	previous := refusalPayload{

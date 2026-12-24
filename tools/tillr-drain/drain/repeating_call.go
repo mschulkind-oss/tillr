@@ -140,7 +140,8 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 	d.WorkflowRestart = true
 	d.UnreadFooter = ""
 	d.UnreadReportRestart = false
-	d.OrphanedRestart = false
+	// A fresh backend is still a continuation of the same workflow node;
+	// orphan-replay exhaustion must survive same-node restart routes.
 	d.OrphanedRepeat = false
 	d.InfrastructureFrom = ""
 	d.Returned, d.WorkerSessionReason = nil, ""

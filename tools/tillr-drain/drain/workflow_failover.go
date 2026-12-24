@@ -143,7 +143,9 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 	}
 	d.RunRequest = request
 	d.WorkflowRestart = true
-	d.OrphanedRestart = false
+	// This is still the same node. Keep an orphan replay stamped until the
+	// workflow advances, so another orphan cannot evade the one-replay cap
+	// through an interrupt, unread report, or infrastructure restart.
 	d.OrphanedRepeat = false
 	d.SelectSeat = false
 	if d.InfrastructureFrom != rec.RunID {
