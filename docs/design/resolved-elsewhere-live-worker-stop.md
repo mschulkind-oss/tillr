@@ -18,7 +18,7 @@ depends-on:
 
 # Stop the live worker of an item that is resolved elsewhere, and release its berth
 
-**Status:** 2026-12-24. Decided; not built. Verified by reading the source at `d5316c5a538a`. [`D-RLW1`](#D-RLW1) to [`D-RLW3`](#D-RLW3) are the designer's decisions from an operator-filed request. None is an owner ruling, and the owner may overturn any of them.
+**Status:** 2026-12-24. Decided; not built. Verified by reading the source at `d5316c5a538a`; the code named in [Section 4](#4-build-scope-and-tests) was read again at `ef618626f258`. [`D-RLW1`](#D-RLW1) to [`D-RLW4`](#D-RLW4) are the designer's decisions from an operator-filed request. None is an owner ruling, and the owner may overturn any of them.
 
 > **In short.** The drain already stops a live worker when its item is `closed`. It does not do so when the item is `resolved-elsewhere`, because two state tests recognize only `closed`. Make both tests recognize `resolved-elsewhere` as well, and the existing path stops the worker and releases its lease.
 
@@ -29,7 +29,7 @@ depends-on:
 The drain handles a live worker of a finished item in two steps:
 
 1. **The planner marks the item.** `planItems` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go) sets `endLive` when `docintake.ClosedState` is true, or when a `landed` item was finished explicitly by an operator (`operatorFinishedLanding`). It then plans `ActionHold` with `ReasonItemAlreadyTerminal`.
-2. **The pass ends the marked runs.** [`pass.go`](../../tools/tillr-drain/drain/pass.go) collects those items and calls `endRunsWithLocator` in [`stop.go`](../../tools/tillr-drain/drain/stop.go). That function rechecks each item with `itemClosedInStore` or `operatorFinishedLanding`, and skips an item that meets neither.
+2. **The pass ends the marked runs.** [`pass.go`](../../tools/tillr-drain/drain/pass.go) collects those items and calls `endRunsWithLocator` in [`stop.go`](../../tools/tillr-drain/drain/stop.go). That function rechecks each item with `itemClosedInStore`, a helper in [`terminal_item.go`](../../tools/tillr-drain/drain/terminal_item.go) that applies `ClosedState`, or with `operatorFinishedLanding`, and skips an item that meets neither.
 
 `ClosedState` in [`definition.go`](../../tools/tillr-drain/internal/docintake/definition.go) is true only for `closed` or the state a charter names as its `Closed` role. A `resolved-elsewhere` item therefore fails both tests. Its live run is left alone and keeps its lease until the worker ends by itself.
 
@@ -52,7 +52,7 @@ When an item moves to `resolved-elsewhere`, the drain stops its live worker. It 
 
 ### 3.1 One shared state test (`D-RLW2`)
 
-Add one predicate beside `ClosedState`, for example `EndsLiveRun`, that is true for `ClosedState` or for `resolved-elsewhere`. Use it in both places from [Section 1](#1-what-happens-today): the `endLive` test in `planItems`, and the recheck in `endRunsWithLocator`. Changing only one has no effect, because each step filters independently. Leave the `operatorFinishedLanding` condition as it is.
+Add one predicate beside `ClosedState`, for example `EndsLiveRun`, that is true for `ClosedState` or for `resolved-elsewhere`. Use it in both places from [Section 1](#1-what-happens-today): the `endLive` test in `planItems`, and the recheck in `endRunsWithLocator`. The recheck's state test is inside `itemClosedInStore`, which has no other caller, so change that helper and rename it to match. Changing only one has no effect, because each step filters independently. Leave the `operatorFinishedLanding` condition as it is.
 
 **Do not widen `ClosedState` itself.** `BlockerSatisfied` in the same file treats a finished state that is not `ClosedState` as a delivered dependency. Widening `ClosedState` would make items that depend on a `resolved-elsewhere` item stay blocked.
 
@@ -77,18 +77,50 @@ The event must state what happened. Keep the kind `drain.run-ended-item-closed`,
 - A run that already has a terminal record and no live continuation is not signaled.
 - `settleResolvedFixerRuns` keeps its own path.
 - The handling of a `landed` item does not change.
+- **A loop restart can still hide the worker.** `endRunsWithLocator` finds runs through `readPending`. When the loop's in-memory history is empty, that read uses the stored projection in [`projection.go`](../../tools/tillr-drain/internal/pendingprojection/projection.go), whose `terminalStates` list leaves out finished items. If the loop restarts after the item moves and before a pass stops the worker, the worker can be missed. The review of the first build attempt saw this for `resolved-elsewhere` on 2026-12-24, by dropping the cache in a scratch copy. From reading the code it expects the same for `closed`, but did not run that case. The gap predates this change and needs its own request; this build does not fix it.
 
 ## 4. Build scope and tests
 
-Change `docintake/definition.go`, `planner/plan.go` and `drain/stop.go` under `tools/tillr-drain`, and regenerate their mirror under `yolo-packs/tillr` so that `pack-sync-test` passes.
+### 4.1 The files to change (`D-RLW4`)
 
-Add these tests in the same commit, beside the closed-item tests, and see the first two fail before the fix:
+The work is delivered to this repository; no fork is involved. The build changes these six files:
 
-1. **Ordinary run.** With two items running, move one to `resolved-elsewhere` with a `--resolves-via` pointer. After one pass its worker process has exited, its lane is no longer leased to that run, and the event carries the values in [Section 3.2](#32-stop-and-release-in-one-settlement-d-rlw3). The other item's run and lease are unchanged.
-2. **Workflow run.** Do the same with a live workflow node. The planner answers `ActionHold` with `ReasonItemAlreadyTerminal` while the node is live. After the node ends, a later pass settles the work and lands nothing.
-3. **Dependents.** `BlockerSatisfied` still returns true for `resolved-elsewhere`.
+| File | Change |
+| --- | --- |
+| `tools/tillr-drain/internal/docintake/definition.go` | Add the shared predicate. |
+| `tools/tillr-drain/internal/docintake/docintake_test.go` | Test the predicate, and test 3 below. |
+| `tools/tillr-drain/internal/planner/plan.go` | Use the predicate for `endLive` in `planItems`. |
+| `tools/tillr-drain/drain/terminal_item.go` | Use the predicate in the recheck helper, `itemClosedInStore` today. |
+| `tools/tillr-drain/drain/stop.go` | Call the renamed helper, and set the event's `reason` and `detail`. |
+| `tools/tillr-drain/drain/resolved_elsewhere_live_run_test.go` | New file: tests 1 and 2 below. |
 
-The existing closed-item tests must pass without edits.
+Each file has a mirror copy, which `just pack-sync tillr-drain` writes and `just pack-sync-test` checks. The mirror adds these six paths:
+
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/internal/docintake/definition.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/internal/docintake/docintake_test.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/internal/planner/plan.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/terminal_item.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/stop.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/resolved_elsewhere_live_run_test.go`
+
+These twelve paths are the whole write set. Many other files mention `resolved-elsewhere`, but the two state tests in [Section 1](#1-what-happens-today) are the ones that keep this path from stopping the worker, so a search for the word does not widen the list.
+
+### 4.2 Tests
+
+Add these tests in the same commit, and see the first two fail before the fix:
+
+1. **Ordinary run.** With two items running, move one to `resolved-elsewhere` with a resolves-via pointer. After one pass its worker process has exited, its lane is no longer leased to that run, and the event carries the values in [Section 3.2](#32-stop-and-release-in-one-settlement-d-rlw3). The other item's run and lease are unchanged.
+2. **Workflow run.** Do the same with a live workflow node, and assert every step. While the node is live, the planner answers `ActionHold` with `ReasonItemAlreadyTerminal`. One pass then stops the worker, releases the lane and records the event with the same values. After the node ends, a later pass settles the work and lands nothing. Checking only the planner's answer is not enough.
+3. **Dependents.** `BlockerSatisfied` still returns true for `resolved-elsewhere`, and `ClosedState` still returns false for it.
+
+**Set up the workflow test like a loop that is already running.** `plannedFixture` starts a new loop, and two startup effects keep the stop step from being tested. Between claiming the node and moving the item:
+
+- Set `l.staleRunsRepaired = true`. Otherwise `repairStaleRunRecords`, which runs once per store, releases the lane before the stop step runs.
+- Call `mustPlan(t, l)` once, so that the loop has the run in its in-memory history. Otherwise the restart gap in [Section 3.3](#33-what-stays-the-same) hides the run.
+
+The review of the first build attempt ran the full stop, release and settle test with these two lines on 2026-12-24, in a scratch copy with the fix applied. It passed for `resolved-elsewhere` and for `closed`.
+
+**Leave the existing closed-item tests unedited.** The same review found that `TestClosingWorkflowItemMidRunEndsLiveNodeBeforeRelease` already fails without this change, because it lacks that setup. That failure is not evidence against this build, and repairing the test is separate work. The closed-item tests that pass without this change must still pass with it.
 
 ## Decision Ledger
 
@@ -99,3 +131,4 @@ All rows are the designer's decisions from an operator-filed request. The owner 
 | <a id="D-RLW1"></a>`D-RLW1` | **Designer's decision; the owner may overturn it.** Stop the live worker when its item moves to `resolved-elsewhere`, as for `closed`. **Rejected:** holding the worker under a named reason, since no event would release the hold; letting it finish, since its result is never landed. | 2026-12-24 | No |
 | <a id="D-RLW2"></a>`D-RLW2` | **Designer's decision; the owner may overturn it.** Use one shared predicate in `planItems` and `endRunsWithLocator`. **Rejected:** widening `ClosedState`, which would leave dependents of a `resolved-elsewhere` item blocked. | 2026-12-24 | No |
 | <a id="D-RLW3"></a>`D-RLW3` | **Designer's decision; the owner may overturn it.** Release the lease in the same `endRunsWithLocator` call that stops the worker, and reuse `drain.run-ended-item-closed` with values naming `resolved-elsewhere`. **Rejected:** releasing it in the `tillr-item` state write, which the module boundary rules out; a new event kind. | 2026-12-24 | No |
+| <a id="D-RLW4"></a>`D-RLW4` | **Designer's decision; the owner may overturn it.** The write set is the twelve paths in [Section 4.1](#41-the-files-to-change-d-rlw4), and the workflow test asserts the stop and the release, not only the plan. **Rejected:** fixing the restart gap or the failing closed-item test here, since both exist without this change and can land without it. | 2026-12-24 | No |
