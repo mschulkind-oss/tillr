@@ -1,0 +1,30 @@
+---
+title: "Implementation plan: retry budget"
+status: accepted
+stage: DECIDED
+updated: 2026-12-24
+planning-actions: none
+depends-on:
+  - retry-budget.md
+summary: "One companion-plan task that adds the retry limit the design settles."
+---
+
+# Implementation plan: retry budget
+
+**Design:** [`retry-budget.md`](./retry-budget.md)
+
+## Ground truth on HEAD
+
+The loop retries a failed run through `loop.RetryFailed` (see the function `RetryFailed` in the loop package). A test run on the current tree showed two retries, as recorded on 2026-12-24 with `go test -run TestRetryBudget -timeout 60s ./loop`.
+
+## Tasks
+
+### Task rb1: Limit the loop to two retries
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** none
+- **Waits on questions:** none
+- **Verify:** `go test -run TestRetryBudget -timeout 60s ./loop`
+- **Criteria:**
+  - **c1:** The loop stops retrying a failed run after two retries and escalates the run, as the design's decision ledger records.

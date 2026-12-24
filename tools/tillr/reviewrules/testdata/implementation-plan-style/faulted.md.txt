@@ -1,0 +1,30 @@
+---
+title: "Implementation plan: retry budget"
+status: accepted
+stage: DECIDED
+updated: 2026-12-24
+planning-actions: none
+summary: "One companion-plan task that adds the retry limit the design settles."
+---
+
+# Implementation plan: retry budget
+
+**Design:** [`retry-budget.md`](./retry-budget.md)
+
+## Ground truth on HEAD
+
+The loop retries at tools/loop.go line 42, as the scratch notes in $YOLO_DURABLE_DIR/retry-notes.md show. The fix is obviously small — the retry count is the only thing that changes.
+
+<!-- vantage: question id="OQ-9" -->
+
+## Tasks
+
+### Task rb1: Limit the loop to two retries
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** none
+- **Waits on questions:** whether the second retry changes backend
+- **Verify:** go test ./loop
+- **Criteria:**
+  - **c1:** The loop stops after two retries.

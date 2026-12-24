@@ -12,6 +12,10 @@ import (
 // roadmaps, whatever a repository override says (D-RJ1).
 const DesignDocumentStyleID = "design-document-style"
 
+// ImplementationPlanStyleID is the built-in policy for companion implementation plans
+// (OQ-RJ5, Option A). A repository rulebook with this id overrides it.
+const ImplementationPlanStyleID = "implementation-plan-style"
+
 // ConflictAnswerWorkflow is the workflow whose passing check artifact already audited the
 // facts of a design on its head (D-RJ6).
 const ConflictAnswerWorkflow = "conflict-answer@v1"

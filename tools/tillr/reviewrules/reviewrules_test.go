@@ -391,13 +391,14 @@ func TestShippedAndRepoRulebooks(t *testing.T) {
 		}
 	}
 
-	// A companion plan and a roadmap never reach design-document-style.
+	// A companion plan and a roadmap never reach design-document-style. A plan goes to its own
+	// implementation-plan-style policy, and a roadmap matches nothing.
 	plan := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageEarlyCut, Files: []FileChange{
 		{Path: "docs/design/topic-plan.md", After: doc("DECIDED", "## Tasks\n")},
 		{Path: "docs/roadmap.md", After: doc("DESIGN", "x")},
 	}})
-	if len(plan.Rulebooks) != 0 {
-		t.Fatalf("plan and roadmap matched %v", matchedIDs(plan))
+	if got := matchedIDs(plan); !reflect.DeepEqual(got, []string{ImplementationPlanStyleID}) {
+		t.Fatalf("plan and roadmap matched %v", got)
 	}
 
 	// Generated web distribution assets under yolo-packs/ are excluded from repo-pack-and-scope-rules.

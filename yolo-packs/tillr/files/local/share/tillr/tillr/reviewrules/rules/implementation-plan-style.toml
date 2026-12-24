@@ -1,0 +1,45 @@
+# Built-in companion-plan style (OQ-RJ5, Option A). A repository may override it with
+# config/tillr/compliance/implementation-plan-style.toml. No rule here requires a
+# `**Design stamped at:**` header: companion plans are general advice, not a blob restamp
+# (operating ruling 2.4).
+id = "implementation-plan-style"
+summary = "A companion implementation plan follows the implementation-plan, tillr-prose-style and ## Tasks rules."
+include = ["docs/design/*-plan.md"]
+sources = ["implementation-plan", "tillr-prose-style"]
+repair_actor = "designer"
+
+[[rules]]
+id = "plan-frontmatter"
+text = "A companion plan opens with frontmatter that carries its title, status, stage and summary, sets planning-actions to none, and names the design it depends on under depends-on."
+
+[[rules]]
+id = "plan-design-link"
+text = "The plan names its design in a Design line that links to the design document by a relative Markdown link."
+
+[[rules]]
+id = "plan-tasks-grammar"
+text = "Tasks appear only under the Tasks heading, and each task opens with a Task heading that carries a task id unique within the plan."
+
+[[rules]]
+id = "plan-task-metadata"
+text = "Each task carries a Criteria list, unless a ruling cancels the task, and each criterion opens with a bold criterion id such as c1. Any other task metadata bullet, such as Seat, Workflow, After, Waits on questions or Verify, is bold-named and well formed when present."
+
+[[rules]]
+id = "plan-waits-format"
+text = "A Waits on questions bullet reads none, or lists each waited question as a backticked reference of the form document#question-id, or as a backticked document#heading-anchor followed by the quoted question in parentheses and an optional reason."
+
+[[rules]]
+id = "plan-no-question-directives"
+text = "A companion plan carries no Vantage question or oq directive. Open questions stay in the design document, and the plan waits on them by reference."
+
+[[rules]]
+id = "plan-evidence"
+text = "A claim about the tree states the command, the result and the date, or cites a heading anchor, a function name or a quoted line, and never a bare line number or a scratch path."
+
+[[rules]]
+id = "prose-style-no-em-dash"
+text = "Human-facing prose uses no em-dashes: commas, parentheses, colons, semicolons or a second sentence do the work instead."
+
+[[rules]]
+id = "prose-plain"
+text = "Task titles and criteria are plain, specific sentences that a reader can follow without opening the code."
