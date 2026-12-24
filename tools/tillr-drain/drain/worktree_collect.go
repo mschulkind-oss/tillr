@@ -559,7 +559,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							waitReason = "ended-item"
 						}
 					} else {
-						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef, faults)
 					}
 					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 						laneID:       ps.lane,
@@ -700,7 +700,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							waitReason = "ended-item"
 						}
 					} else {
-						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+						waitReason = l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef, faults)
 					}
 					ready := !terminal && state == StateInQueue && waitReason == ""
 					if ready {
@@ -946,7 +946,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	return snap, nil
 }
 
-func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition) string {
+func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition, faults map[string]ItemFault) string {
 	if waitingOn != "" {
 		var w struct {
 			Waiter string `json:"waiter"`
@@ -989,6 +989,26 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 		}
 	}
 
+	classifyHold := func(reason string) string {
+		if lanepool.IsPreserveHoldReason(reason) {
+			return ""
+		}
+		switch reason {
+		case ReasonToolingDefect, ReasonForkHeld, ReasonPathHeld, ReasonAwaitsRewrite:
+			return "wait-item"
+		}
+		rule := holdrules.For(reason)
+		if rule.Class == "needs you" || rule.Class == "parked" {
+			return "wait-owner"
+		}
+		return ""
+	}
+	if f, ok := faults[itemID]; ok {
+		if wait := classifyHold(f.Reason); wait != "" {
+			return wait
+		}
+	}
+
 	// Check latest recorded drain.decision for this item.
 	var payload []byte
 	evErr := l.queryEndedLaneRow(r,
@@ -998,17 +1018,7 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 	if evErr == nil && len(payload) > 0 {
 		var dec Decision
 		if err := json.Unmarshal(payload, &dec); err == nil && dec.Action == ActionHold {
-			if lanepool.IsPreserveHoldReason(dec.Reason) {
-				return ""
-			}
-			switch dec.Reason {
-			case ReasonToolingDefect, ReasonForkHeld, ReasonPathHeld, ReasonAwaitsRewrite:
-				return "wait-item"
-			}
-			rule := holdrules.For(dec.Reason)
-			if rule.Class == "needs you" || rule.Class == "parked" {
-				return "wait-owner"
-			}
+			return classifyHold(dec.Reason)
 		}
 	}
 	return ""
@@ -1122,15 +1132,15 @@ func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID
 			inUse = true
 			return nil
 		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
 		if !itemTerminal {
 			if collecting != nil && (collecting.terminal || (state == StateInQueue &&
-				(collecting.waitReason == "lru-bound" || l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed) == ""))) {
+				(collecting.waitReason == "lru-bound" || l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed, faults) == ""))) {
 				inUse = true
 				return nil
-			}
-			faults, err := ReadItemFaults(r)
-			if err != nil {
-				return err
 			}
 			for fItemID, f := range faults {
 				if lanepool.IsPreserveHoldReason(f.Reason) && (fItemID == itemID || f.LaneID == laneID || fItemID == laneID) {

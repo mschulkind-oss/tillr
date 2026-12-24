@@ -191,6 +191,54 @@ func TestWorktreeCollectImmediateOnOwnerAndItemWait(t *testing.T) {
 	}
 }
 
+func TestWorktreeCollectDefinitionSyncHoldReportsIdleAndReclaims(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-held")
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	_, wt, _, _, head := stageFixtureItemDir(t, f, "item-held", "run-held")
+	if err := l.holdItemFault(ctx, Candidate{
+		ItemID: "item-held", LaneID: "item-held", RunID: "run-held",
+	}, ReasonDefinitionSyncFailed, "bad definition"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+
+	inUse, err := l.isItemLaneInUseNow(ctx, "item-held", "item-held")
+	if err != nil {
+		t.Fatalf("isItemLaneInUseNow: %v", err)
+	}
+	if inUse {
+		t.Fatal("held definition-sync item reported in use")
+	}
+
+	// Keep another lane over budget so the overshoot payload remains observable
+	// after the held worktree is reclaimed immediately as an owner wait.
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("held idle worktree was not collected, stat err=%v", err)
+	}
+	if usage, ok := snap.Items["item-held"]; ok && (usage.HasWorktree || usage.TotalBytes > 0) {
+		t.Fatalf("held item remains in worktree snapshot: %+v", usage)
+	}
+	for _, entry := range snap.LargestWorktrees {
+		if entry.ItemID == "item-held" {
+			t.Fatalf("held item remains in largest_worktrees: %+v", entry)
+		}
+	}
+	if got := runGit(t, f.root, "rev-parse", itemPinPrefix+"item-held"); got != head {
+		t.Fatalf("item pin = %s, want retained %s", got, head)
+	}
+	if !strings.Contains(reports.String(), "worktree disk budget overshoot") {
+		t.Fatalf("expected an overshoot report from the remaining lane: %s", reports.String())
+	}
+	if strings.Contains(reports.String(), "item-held/worktree") {
+		t.Fatalf("overshoot reported the reclaimed held worktree: %s", reports.String())
+	}
+}
+
 func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
