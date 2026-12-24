@@ -48,13 +48,18 @@ func (s *LaneStager) conflictCheckInputs(ctx context.Context, spec StageSpec, re
 		statement = recorded.Title + "\n\n" + string(requestWords)
 	}
 	inputs := [][2]string{{"statement.md", statement + "\n"}}
-	if spec.AnswerRunID != "" {
+	answerRunID := spec.AnswerRunID
+	if answerRunID == "" && spec.BlockConflict != nil {
+		answerRunID = spec.BlockConflict.DesignAnswerRunID
+	}
+	if answerRunID != "" {
 		// The answer's amendment (or split statement) is the criterion the docs/ diff is judged against;
-		// without it the check rejects a valid answer as a ledger-or-conflict mismatch.
-		durable := run.DurableDir(filepath.Join(s.LaneRoot, spec.LaneID), spec.AnswerRunID)
+		// without it the check rejects a valid answer as a ledger-or-conflict mismatch. The conflict
+		// fallback keeps checks persisted before AnswerRunID was carried independently stageable.
+		durable := run.DurableDir(filepath.Join(s.LaneRoot, spec.LaneID), answerRunID)
 		dirs := []string{durable}
 		if s.Root != "" {
-			dirs = append(dirs, nodeOutputsDir(s.Root, spec.AnswerRunID))
+			dirs = append(dirs, nodeOutputsDir(s.Root, answerRunID))
 		}
 		for _, name := range []string{amendmentStatementFile, splitStatementFile} {
 			for _, dir := range dirs {

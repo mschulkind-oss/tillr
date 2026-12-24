@@ -1055,7 +1055,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	endWrite := timeHandoffPhase(ctx, "stage_write")
 	defer endWrite()
-	if spec.DesignContinuationHead != "" {
+	// A conflict-answer continuation head pins the answer writer, not the check that
+	// audits its commit. A stale copy on a pending check must not reset the candidate
+	// back before the check reads HEAD (older pending work may predate the handoff clear).
+	if spec.DesignContinuationHead != "" && !conflictCheckNode(spec) {
 		if _, err := s.git(ctx, worktree, "reset", "--hard", spec.DesignContinuationHead); err != nil {
 			return err
 		}
