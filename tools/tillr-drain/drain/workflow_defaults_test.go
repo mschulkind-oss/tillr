@@ -527,6 +527,104 @@ func TestSelectWorkflowRefreshesDefaultAndPreservesExplicit(t *testing.T) {
 	})
 }
 
+func TestSelectWorkflowRefreshesLegacyRequestBlockSelection(t *testing.T) {
+	f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	const newDefault = "work-then-judge@v1"
+	legacyGraph := `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write","timeout_ms":900000}],"edges":[]}`
+
+	for _, tc := range []struct {
+		name   string
+		row    itemRow
+		stored storedWorkflowSelection
+	}{
+		{
+			name: "request intake source",
+			row: itemRow{ItemID: "item-a", Seat: "build", State: StateInQueue,
+				Workflow: singleWorkerWorkflow, IntakeSource: item.IntakeSourceRequest},
+			stored: storedWorkflowSelection{selected: singleWorkerWorkflow, source: "block", graph: legacyGraph},
+		},
+		{
+			name: "legacy request without intake source",
+			row: itemRow{ItemID: "item-request-legacy", Seat: "build", State: StateInQueue,
+				Workflow: singleWorkerWorkflow},
+			stored: storedWorkflowSelection{selected: singleWorkerWorkflow, source: "block", graph: legacyGraph},
+		},
+		{
+			name: "legacy request never planned",
+			row: itemRow{ItemID: "item-request-unplanned", Seat: "build", State: StateInQueue,
+				Workflow: singleWorkerWorkflow},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, selected, source, err := selectWorkflowFromStored(tc.stored, f.root, tc.row, map[string]string{"build": newDefault}, l.cfg.Policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w == nil || selected != newDefault || source != "default" || len(w.Stages) != 2 {
+				t.Fatalf("selection = (%+v, %q, %q), want two-stage %s default", w, selected, source, newDefault)
+			}
+		})
+	}
+
+	t.Run("in flight remains pinned", func(t *testing.T) {
+		row := itemRow{ItemID: "item-request-running", Seat: "build", State: StateInProgress,
+			Workflow: singleWorkerWorkflow, IntakeSource: item.IntakeSourceRequest}
+		w, selected, source, err := selectWorkflowFromStored(storedWorkflowSelection{
+			selected: singleWorkerWorkflow, source: "block", graph: legacyGraph,
+		}, f.root, row, map[string]string{"build": newDefault}, l.cfg.Policy)
+		if err != nil || w == nil || selected != singleWorkerWorkflow || source != "block" || len(w.Stages) != 1 {
+			t.Fatalf("in-flight request drifted: (%+v, %q, %q, %v)", w, selected, source, err)
+		}
+	})
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow=?,intake_source=? WHERE item_id='item-a'`,
+			singleWorkerWorkflow, item.IntakeSourceRequest); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-a',?,?,?)`,
+			singleWorkerWorkflow, "block", legacyGraph)
+		return err
+	})
+	l.cfg.WorkflowDefaults = map[string]string{"build": newDefault}
+	l.cfg.DefaultNodeTimeoutMS = 2700000
+	planned := mustPlanItem(t, l, "item-a").decision
+	if planned.WorkflowSource == "block" || planned.RunRequest == nil {
+		t.Fatalf("planned legacy request = %+v, want re-resolved charter default dispatch", planned)
+	}
+	if planned.RunRequest.TimeoutMS != 2700000 {
+		t.Fatalf("legacy request timeout = %d, want 2700000 (charter default)", planned.RunRequest.TimeoutMS)
+	}
+}
+
+func TestRecordWorkflowSelectionReclassifiesLegacyRequestBlock(t *testing.T) {
+	f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	const newDefault = "work-then-judge@v1"
+	oldGraph := `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-a',?,?,?)`,
+			singleWorkerWorkflow, "block", oldGraph); err != nil {
+			return err
+		}
+		w, err := loadDefaultWorkflow(f.root, "build", newDefault, l.cfg.Policy)
+		if err != nil {
+			return err
+		}
+		if err := recordWorkflowSelection(tx, Decision{ItemID: "item-a", SelectedWorkflow: newDefault,
+			WorkflowSource: "default", Workflow: w}); err != nil {
+			return err
+		}
+		var selected, source, graph string
+		if err := tx.Reader().QueryRow(`SELECT workflow,source,graph FROM workflow_selections WHERE item_id='item-a'`).Scan(&selected, &source, &graph); err != nil {
+			return err
+		}
+		if selected != newDefault || source != "default" || graph == oldGraph {
+			t.Fatalf("recorded selection = (%q, %q, %q), want refreshed %s graph", selected, source, graph, newDefault)
+		}
+		return nil
+	})
+}
+
 func judgedDefaultFixture(t *testing.T, allowed string) (refusalLoopFixture, *Loop, *workThenJudgeNormalFailSteps) {
 	t.Helper()
 	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")

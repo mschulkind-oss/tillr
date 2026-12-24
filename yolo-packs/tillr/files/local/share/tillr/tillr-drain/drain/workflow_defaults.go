@@ -111,6 +111,13 @@ func selectWorkflowDeferred(r *store.Reader, root string, row itemRow, defaults 
 	}
 }
 
+// isRequestDefaultSelection recognizes requests that materialized the configured
+// default into items.workflow before selection provenance distinguished defaults from blocks.
+func isRequestDefaultSelection(row itemRow, selected string) bool {
+	return selected != "" && selected == row.Workflow &&
+		(row.IntakeSource == item.IntakeSourceRequest || strings.HasPrefix(row.ItemID, "item-request-"))
+}
+
 func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
 	if IsGeneratedRepair(row.ItemID) {
 		seat := row.Seat
@@ -131,12 +138,13 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 	selected, source, graph := stored.selected, stored.source, stored.graph
 	var err error
 	if source != "" {
-		if (source == "default" || source == "implicit") && row.State != StateInProgress {
+		requestDefault := source == "block" && isRequestDefaultSelection(row, selected)
+		if (source == "default" || source == "implicit" || requestDefault) && row.State != StateInProgress {
 			currentDefault := row.KindDefaultWorkflow
 			if currentDefault == "" {
 				currentDefault = defaults[row.Seat]
 			}
-			if currentDefault != "" && currentDefault != selected {
+			if currentDefault != "" && (currentDefault != selected || requestDefault) {
 				if currentDefault == singleWorkerWorkflow {
 					w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
 					return w, currentDefault, "default", err
@@ -191,6 +199,23 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		return w, singleWorkerWorkflow, "split-part", err
 	}
 	selected, source = row.Workflow, "block"
+	if isRequestDefaultSelection(row, selected) && row.State != StateInProgress {
+		currentDefault := row.KindDefaultWorkflow
+		if currentDefault == "" {
+			currentDefault = defaults[row.Seat]
+		}
+		if currentDefault != "" {
+			if currentDefault == singleWorkerWorkflow {
+				w, err := loadSingleWorkerWorkflow(root, row.Seat, policy)
+				return w, currentDefault, "default", err
+			}
+			w, err := loadDefaultWorkflow(root, row.Seat, currentDefault, policy)
+			if err == nil {
+				err = applyWorkThenJudgeItemSeat(w, row.Seat, policy)
+			}
+			return w, currentDefault, "default", err
+		}
+	}
 	if selected == "" && row.KindDefaultWorkflow != "" {
 		selected, source = row.KindDefaultWorkflow, "default"
 	}
@@ -263,12 +288,16 @@ func recordWorkflowSelection(tx *store.Tx, d Decision) error {
 	}
 	_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph,judge_graph,judge_attempt) VALUES(?,?,?,?,?,?)
 ON CONFLICT(item_id) DO UPDATE SET
-	workflow=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.workflow ELSE workflow_selections.workflow END,
-	source=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.source ELSE workflow_selections.source END,
-	graph=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow THEN excluded.graph ELSE workflow_selections.graph END,
+	workflow=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow
+		OR (workflow_selections.source = 'block' AND excluded.source = 'default') THEN excluded.workflow ELSE workflow_selections.workflow END,
+	source=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow
+		OR (workflow_selections.source = 'block' AND excluded.source = 'default') THEN excluded.source ELSE workflow_selections.source END,
+	graph=CASE WHEN workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow
+		OR (workflow_selections.source = 'block' AND excluded.source = 'default') THEN excluded.graph ELSE workflow_selections.graph END,
 	judge_graph=excluded.judge_graph,
 	judge_attempt=excluded.judge_attempt
 WHERE (workflow_selections.source IN ('default','implicit') AND workflow_selections.workflow <> excluded.workflow)
+   OR (workflow_selections.source = 'block' AND excluded.source = 'default')
    OR (workflow_selections.judge_attempt <> excluded.judge_attempt AND (workflow_selections.judge_graph <> '' OR excluded.judge_graph <> ''))`,
 		d.ItemID, d.SelectedWorkflow, d.WorkflowSource, graph, revised, d.Attempt)
 	return err
