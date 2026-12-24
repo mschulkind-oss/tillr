@@ -6063,10 +6063,11 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	if l.cfg.Store == "" {
 		return nil
 	}
-	limit := ordinaryLaneCount(l.lanes())
-	if limit <= 0 {
+	lanes := l.lanes()
+	if ordinaryLaneCount(lanes) <= 0 {
 		return nil
 	}
+	limit := l.effectiveOrdinaryLaneLimit(lanes)
 	db, err := store.OpenRead(ctx, l.cfg.Store, l.sessionOptions...)
 	if err != nil {
 		return err

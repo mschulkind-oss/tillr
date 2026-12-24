@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -79,5 +80,60 @@ func TestObserveSlotIdleUsesWorkerSlotAccounting(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("state.db slot-idle events = %d, want 0", n)
+	}
+}
+
+func TestObserveSlotIdleRespectsAIMDEffectiveLimit(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-ready")
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4"}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+
+	ctrl := aimd.NewController(aimd.DefaultConfig())
+	ctrl.UpdateWithFloor(at, 1, 1, aimd.Signals{})
+	l.scale.mu.Lock()
+	l.scale.aimd = ctrl
+	l.scale.mu.Unlock()
+
+	waitingPlan := plannedApplication{
+		decision: Decision{
+			ItemID:   "item-ready",
+			Action:   ActionHold,
+			Reason:   ReasonAgentLimit,
+			Position: "queued",
+		},
+	}
+	if err := l.observeSlotIdle(ctx, []plannedApplication{waitingPlan}, at); err != nil {
+		t.Fatal(err)
+	}
+	sample := latestSlotIdleSample(t, ctx, f.storePath)
+	if sample.Kind != SlotIdleKind {
+		t.Fatalf("latest sample kind = %q, want %q", sample.Kind, SlotIdleKind)
+	}
+	var fact SlotIdleFact
+	if err := json.Unmarshal(sample.Payload, &fact); err != nil {
+		t.Fatal(err)
+	}
+	if fact.SlotLimit != 1 || fact.FreeSlots != 1 {
+		t.Fatalf("SlotIdleFact under AIMD target=1 = %+v, want SlotLimit=1 FreeSlots=1 (not ceiling 4)", fact)
+	}
+
+	// When AIMD backs off to 0 (matching 0 active slots), observeSlotIdle must clear instead of alerting.
+	zeroFloor := 0
+	l.scale.minLanes.Store(&zeroFloor)
+	ctrl.UpdateWithFloor(at.Add(time.Minute), 0, 0, aimd.Signals{})
+	if err := l.observeSlotIdle(ctx, []plannedApplication{waitingPlan}, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	cleared := latestSlotIdleSample(t, ctx, f.storePath)
+	if cleared.Kind != SlotIdleClearedKind {
+		t.Fatalf("latest sample kind when AIMD=0 = %q, want %q", cleared.Kind, SlotIdleClearedKind)
+	}
+	var clearedFact SlotIdleFact
+	if err := json.Unmarshal(cleared.Payload, &clearedFact); err != nil {
+		t.Fatal(err)
+	}
+	if clearedFact.SlotLimit != 0 || clearedFact.FreeSlots != 0 {
+		t.Fatalf("cleared SlotIdleFact = %+v, want SlotLimit=0 FreeSlots=0", clearedFact)
 	}
 }
