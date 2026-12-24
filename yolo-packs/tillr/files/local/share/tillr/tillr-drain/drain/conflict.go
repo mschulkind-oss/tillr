@@ -65,6 +65,15 @@ func (l *Loop) routeConflict(ctx context.Context, candidate Candidate, landed La
 			resetCheckout = head == repairReset[0] && head != candidate.WorkerHeadSHA
 		}
 	}
+	if nodeBaseSHA := rebaseConflictNodeBaseSHA(candidate); nodeBaseSHA != "" && landed.RebaseTargetSHA != "" {
+		priorRunID, seen, err := l.rebaseConflictPairSeenInCycle(ctx, candidate.ItemID, nodeBaseSHA, landed.RebaseTargetSHA)
+		if err != nil {
+			return "", false, err
+		}
+		if seen {
+			return "", false, l.holdRepeatedRebaseConflict(ctx, candidate, landed, priorRunID, successor)
+		}
+	}
 	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 	if err != nil {
 		return "", false, err
@@ -269,6 +278,10 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 		Evidence:      key,
 		WorkerSession: candidate.WorkerSession,
 	}
+	if nodeBaseSHA := rebaseConflictNodeBaseSHA(candidate); nodeBaseSHA != "" && landed.RebaseTargetSHA != "" {
+		payload.RebaseNodeBaseSHA = nodeBaseSHA
+		payload.RebaseTrunkSHA = landed.RebaseTargetSHA
+	}
 	if !repeated {
 		payload.BaseSHA = candidate.BaseSHA
 		payload.HeadSHA = candidate.HeadSHA
@@ -317,6 +330,30 @@ func (l *Loop) writeConflictRefusal(ctx context.Context, runID string, payload r
 			return err
 		}
 		if seen > 0 {
+			if payload.RebaseNodeBaseSHA != "" && payload.RebaseTrunkSHA != "" {
+				cycleStartSeq, err := rebaseConflictCycleStart(tx.Reader(), payload.ItemID)
+				if err != nil {
+					return err
+				}
+				var pairSeen int
+				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events e
+ WHERE e.kind=? AND e.object_type='run' AND e.object_id=? AND e.seq>? AND json_valid(e.payload)
+   AND json_extract(e.payload,'$.step')=?
+   AND json_extract(e.payload,'$.item_id')=?
+   AND json_extract(e.payload,'$.rebase_node_base_sha')=?
+   AND json_extract(e.payload,'$.rebase_trunk_sha')=?
+   AND e.seq > COALESCE((SELECT MAX(r.seq) FROM events r
+       WHERE r.object_type='run' AND r.object_id=e.object_id AND r.kind=?),0))`,
+					RefusalKind, runID, cycleStartSeq, RefusalConflict, payload.ItemID, payload.RebaseNodeBaseSHA, payload.RebaseTrunkSHA, CandidateRegateKind).Scan(&pairSeen); err != nil {
+					return err
+				}
+				if pairSeen == 0 {
+					if err := appendEffect(tx, RefusalKind, runID, payload, at); err != nil {
+						return err
+					}
+					return after(tx)
+				}
+			}
 			if successor == nil {
 				return nil
 			}

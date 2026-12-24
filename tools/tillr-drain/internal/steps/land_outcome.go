@@ -27,6 +27,7 @@ func (o *LandObservation) HoldNS() (int64, bool) {
 // paths that can be parsed out of those lines and the lines themselves.
 type LandOutcome struct {
 	TrunkAfter      string
+	RebaseTargetSHA string
 	LockObservation *LandObservation
 	RedCap          *redcap.Hold
 	Result          string

@@ -310,7 +310,7 @@ func (l *Loop) handleStaleBaseGate(ctx context.Context, candidate *Candidate, st
 					candidate.ItemID, shortSHA(conflict.Tip), strings.Join(conflictPaths(conflict.Reports), ", "))
 				endConflict := timeHandoffPhase(ctx, "conflict_fix")
 				defer endConflict()
-				return l.conflictFix(ctx, *candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports}, result, timing)
+				return l.conflictFix(ctx, *candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports, RebaseTargetSHA: conflict.Tip}, result, timing)
 			}
 			return "", false, err
 		}

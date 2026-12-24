@@ -462,6 +462,203 @@ func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
 	})
 }
 
+func TestRepeatedPreGateRebaseConflictPairHoldsSettleFailed(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, candidate, _, _ := ordinaryCandidateFixture(t)
+	landed := LandOutcome{
+		Result:          LandSquashConflict,
+		ConflictPaths:   []string{"CONFLICT (content): Merge conflict in shared.txt"},
+		RebaseTargetSHA: runGit(t, f.root, "rev-parse", TrunkRef),
+	}
+
+	if err := l.recordConflict(ctx, candidate, landed, "", "rebase conflict", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := faultOf(t, f, candidate.ItemID); held {
+		t.Fatal("first pre-gate rebase conflict raised a fault")
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var payload refusalPayload
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, candidate.RunID).Scan(&raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return err
+		}
+		if payload.RebaseNodeBaseSHA != candidate.HeadSHA || payload.RebaseTrunkSHA != landed.RebaseTargetSHA {
+			t.Fatalf("recorded pair = (%s, %s), want (%s, %s)", payload.RebaseNodeBaseSHA, payload.RebaseTrunkSHA, candidate.HeadSHA, landed.RebaseTargetSHA)
+		}
+		return nil
+	})
+
+	if _, _, err := l.routeConflict(ctx, candidate, landed, &LoopResult{}, &PassTiming{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	fault, held := faultOf(t, f, candidate.ItemID)
+	if !held || fault.Reason != ReasonSettleFailed {
+		t.Fatalf("repeated pair fault = %+v, held=%v, want %s", fault, held, ReasonSettleFailed)
+	}
+	for _, want := range []string{candidate.HeadSHA, landed.RebaseTargetSHA, candidate.RunID} {
+		if !strings.Contains(fault.Detail, want) {
+			t.Fatalf("fault detail %q does not name %q", fault.Detail, want)
+		}
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef(candidate.RunID)); got != candidate.HeadSHA {
+		t.Fatalf("conflict pin = %s, want %s", got, candidate.HeadSHA)
+	}
+	if d := decisionFor(t, l, candidate.ItemID).decision; d.Action != ActionHold || d.Reason != ReasonSettleFailed {
+		t.Fatalf("plan after repeated pre-gate pair = %+v, want hold/%s", d, ReasonSettleFailed)
+	}
+}
+
+func TestRepeatedBetweenNodeRebaseConflictPairHoldsAndRetiresSuccessor(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, candidate, _, _ := ordinaryCandidateFixture(t)
+	landed := LandOutcome{
+		Result:          LandSquashConflict,
+		ConflictPaths:   []string{"CONFLICT (content): Merge conflict in shared.txt"},
+		RebaseTargetSHA: runGit(t, f.root, "rev-parse", TrunkRef),
+	}
+	if err := l.recordConflict(ctx, candidate, landed, "", "rebase conflict", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := faultOf(t, f, candidate.ItemID); held {
+		t.Fatal("first between-node rebase conflict raised a fault")
+	}
+
+	successorRun := "run-ordinary-successor"
+	successor := Decision{
+		Action: ActionDispatch, Reason: "workflow-next-node", ItemID: candidate.ItemID, LaneID: candidate.LaneID,
+		NodeIndex: 1, NodeStartRunID: candidate.RunID,
+		RunRequest: &run.Request{RunID: successorRun, ItemID: candidate.ItemID, LaneID: candidate.LaneID, Backend: "fixture"},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now()
+		if err := appendEffect(tx, dispatchStartedKind, successorRun, pendingWork{Decision: successor}, at); err != nil {
+			return err
+		}
+		_, err := run.LeaseLane(tx, candidate.LaneID, successorRun, nil, at)
+		return err
+	})
+
+	if _, _, err := l.routeConflict(ctx, candidate, landed, &LoopResult{}, &PassTiming{}, &successor); err != nil {
+		t.Fatal(err)
+	}
+	fault, held := faultOf(t, f, candidate.ItemID)
+	if !held || fault.Reason != ReasonStageFailed || fault.RunID != successorRun {
+		t.Fatalf("repeated pair fault = %+v, held=%v, want stage-failed for %s", fault, held, successorRun)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, retired, err := unlaunchedClaimDisposition(r, successorRun)
+		if err == nil && !retired {
+			t.Fatal("repeated pair did not retire the replayed successor")
+		}
+		return err
+	})
+	if state, runID, _ := laneRow(t, f, candidate.LaneID); state != run.LaneStateIdle || runID != "" {
+		t.Fatalf("lane after repeated pair = %s/%s, want idle", state, runID)
+	}
+	if d := decisionFor(t, l, candidate.ItemID).decision; d.Action != ActionHold || d.Reason != ReasonStageFailed {
+		t.Fatalf("plan after repeated between-node pair = %+v, want hold/%s", d, ReasonStageFailed)
+	}
+}
+
+func TestConflictRefusalRecordsNewRebaseTargetForSameRun(t *testing.T) {
+	f, l := passFixture(t, "pair-target-item")
+	ctx := context.Background()
+	runID := "run-pair-target-item"
+	basePayload := refusalPayload{Step: RefusalConflict, ItemID: "pair-target-item", RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}
+	if err := l.writeConflictRefusal(ctx, runID, basePayload, nil, l.cfg.Now(), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	movedPayload := basePayload
+	movedPayload.RebaseTrunkSHA = "tip-2"
+	if err := l.writeConflictRefusal(ctx, runID, movedPayload, nil, l.cfg.Now().Add(time.Second), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, itemFaultClearedKind, "item", "pair-target-item", ItemFault{ItemID: "pair-target-item", Reason: ReasonSettleFailed}, l.cfg.Now().Add(2*time.Second))
+	})
+	if err := l.writeConflictRefusal(ctx, runID, movedPayload, nil, l.cfg.Now().Add(3*time.Second), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='run' AND object_id=?`, RefusalKind, runID).Scan(&count); err != nil {
+			return err
+		}
+		if count != 3 {
+			t.Fatalf("refusal count = %d, want one event per rebase pair and retry cycle", count)
+		}
+		var trunkSHA string
+		if err := r.QueryRow(`SELECT json_extract(payload,'$.rebase_trunk_sha') FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&trunkSHA); err != nil {
+			return err
+		}
+		if trunkSHA != "tip-2" {
+			t.Fatalf("latest rebase target = %q, want tip-2", trunkSHA)
+		}
+		return nil
+	})
+}
+
+func TestRebaseConflictPairSeenInCycleControls(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		payload     refusalPayload
+		nodeBaseSHA string
+		trunkSHA    string
+		clear       bool
+		retry       bool
+		regate      bool
+		wantSeen    bool
+	}{
+		{"identical pair", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-1", "tip-1", false, false, false, true},
+		{"moved head", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-2", "tip-1", false, false, false, false},
+		{"moved trunk", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-1", "tip-2", false, false, false, false},
+		{"legacy refusal", refusalPayload{HeadSHA: "head-1", TrunkBefore: "tip-1"}, "head-1", "tip-1", false, false, false, false},
+		{"after fault clearance", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-1", "tip-1", true, false, false, false},
+		{"after explicit retry", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-1", "tip-1", false, true, false, false},
+		{"after candidate regate", refusalPayload{RebaseNodeBaseSHA: "head-1", RebaseTrunkSHA: "tip-1"}, "head-1", "tip-1", false, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "pair-item")
+			runID := "run-pair-item"
+			payload := tc.payload
+			payload.ItemID, payload.Step = "pair-item", RefusalConflict
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := appendEffect(tx, RefusalKind, runID, payload, l.cfg.Now()); err != nil {
+					return err
+				}
+				if tc.clear {
+					if err := appendEffectOn(tx, itemFaultClearedKind, "item", "pair-item", ItemFault{ItemID: "pair-item", Reason: ReasonSettleFailed}, l.cfg.Now().Add(time.Second)); err != nil {
+						return err
+					}
+				}
+				if tc.retry {
+					if _, err := tx.Exec(`INSERT INTO retries(retry_id,item_id,supersedes_run_id,requested_by,reason,requested_at) VALUES(?,?,?,?,?,?)`,
+						"retry-pair-item", "pair-item", runID, "operator", "fresh attempt", l.cfg.Now().UnixMilli()); err != nil {
+						return err
+					}
+				}
+				if tc.regate {
+					if err := appendEffect(tx, CandidateRegateKind, runID, map[string]string{"reason": "test"}, l.cfg.Now().Add(time.Second)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			_, seen, err := l.rebaseConflictPairSeenInCycle(context.Background(), "pair-item", tc.nodeBaseSHA, tc.trunkSHA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seen != tc.wantSeen {
+				t.Fatalf("seen = %v, want %v", seen, tc.wantSeen)
+			}
+		})
+	}
+}
+
 func TestBetweenNodeConflictRetiresSuccessorBeforeCollectionAndRedispatch(t *testing.T) {
 	ctx := context.Background()
 	const itemID = "item-custom-flows-live-e2e-bench-cfb0"

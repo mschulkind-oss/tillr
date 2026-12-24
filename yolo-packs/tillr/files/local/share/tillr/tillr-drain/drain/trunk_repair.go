@@ -1809,7 +1809,7 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 			}
 		}
 		l.resolveBetweenNodeConflictCandidate(ctx, *decision, &cand)
-		if _, _, cfErr := l.routeConflict(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports}, result, &PassTiming{}, decision); cfErr != nil {
+		if _, _, cfErr := l.routeConflict(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports, RebaseTargetSHA: c.Tip}, result, &PassTiming{}, decision); cfErr != nil {
 			return false, cfErr
 		}
 		// The candidate is pinned for evidence by conflictFix, but it is no longer the

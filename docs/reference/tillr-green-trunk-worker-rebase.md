@@ -120,7 +120,7 @@ Running raw `git rebase main` inside `<lane>/worktree` without advancing `.tillr
 - **Conflict handling (`D-WR8`).**
   - *In-run without `--reconcile`:* `LaneRebase` captures conflicting paths and commits, runs `git rebase --abort`, restores `orig_head` and autostash byte-for-byte without touching `rebased-base.json`, and returns structured conflict details so the worker can keep working on `effective_base` or opt into `--reconcile`.
   - *In-run with `--reconcile`:* advances `rebased-base.json` to `target_sha`, saves `orig_head` in run scratch notes, and leaves conflict markers in the worktree for the worker to resolve.
-  - *Loop between-node or pre-gate:* aborts cleanly, pins the pre-rebase head at `refs/tillr/runs/<run_id>`, and returns `ANSWER: conflict` uncounted to the authoring worker session on `target_sha` (`preserveWork` + `conflictFix`), restarting cleanly on identical `conflictEndingKey` repeat or settling empty post-rebase diffs via `settleAlreadyOnTrunk`.
+  - *Loop between-node or pre-gate:* aborts cleanly, pins the pre-rebase head at `refs/tillr/runs/<run_id>`, and returns `ANSWER: conflict` uncounted to the authoring worker session on `target_sha` (`preserveWork` + `conflictFix`), restarting cleanly on identical `conflictEndingKey` repeat or settling empty post-rebase diffs via `settleAlreadyOnTrunk`. The loop also records the exact `(rebase_node_base_sha, rebase_trunk_sha)` on the refusal. A second conflict on that identical pair in the same retry cycle retires an unlaunched continuation and holds with `stage-failed`, or holds pre-gate examination with `settle-failed`, instead of replaying the deterministic rebase.
 
 ---
 

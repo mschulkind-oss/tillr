@@ -67,6 +67,8 @@ type RefusalPayload struct {
 	ConflictPaths      []string                    `json:"conflict_paths,omitempty"`
 	FixRunID           string                      `json:"fix_run_id,omitempty"`
 	TrunkBefore        string                      `json:"trunk_before,omitempty"`
+	RebaseNodeBaseSHA  string                      `json:"rebase_node_base_sha,omitempty"`
+	RebaseTrunkSHA     string                      `json:"rebase_trunk_sha,omitempty"`
 	Reason             string                      `json:"reason,omitempty"`
 	Detail             string                      `json:"detail,omitempty"`
 	DesignBaseSHA      string                      `json:"design_base_sha,omitempty"`

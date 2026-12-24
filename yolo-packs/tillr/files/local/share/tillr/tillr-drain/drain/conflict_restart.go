@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -140,6 +141,10 @@ func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, l
 		Evidence:      key,
 		Restart:       true,
 	}
+	if nodeBaseSHA := rebaseConflictNodeBaseSHA(candidate); nodeBaseSHA != "" && landed.RebaseTargetSHA != "" {
+		payload.RebaseNodeBaseSHA = nodeBaseSHA
+		payload.RebaseTrunkSHA = landed.RebaseTargetSHA
+	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
 	l.attachRepairedChecks(ctx, &payload)
 	l.attachMechanicReadings(ctx, &payload)
@@ -179,6 +184,122 @@ func closeLandingCall(tx *store.Tx, runID, reason string, at time.Time) error {
 		}
 	}
 	return appendLandingCallEvent(tx, callClosed, id, landingCallClose{Reason: reason}, at)
+}
+
+func rebaseConflictNodeBaseSHA(candidate Candidate) string {
+	if candidate.WorkerHeadSHA != "" {
+		return candidate.WorkerHeadSHA
+	}
+	return candidate.HeadSHA
+}
+
+// rebaseConflictPairSeenInCycle reports a durable mechanical rebase conflict on the exact
+// item and pair after the latest retry or fault-clear boundary. Candidate regating makes a
+// same-run refusal obsolete, so it cannot trip a repeat after fresh authorization.
+func (l *Loop) rebaseConflictPairSeenInCycle(ctx context.Context, itemID, nodeBaseSHA, trunkSHA string) (priorRunID string, seen bool, err error) {
+	if l.cfg.Store == "" || itemID == "" || nodeBaseSHA == "" || trunkSHA == "" {
+		return "", false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", false, readFailure(err)
+	}
+	defer s.Close()
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		cycleStartSeq, err := rebaseConflictCycleStart(r, itemID)
+		if err != nil {
+			return err
+		}
+		err = r.QueryRow(`SELECT e.object_id FROM events e
+ WHERE e.kind=? AND e.object_type='run' AND e.seq>? AND json_valid(e.payload)
+   AND json_extract(e.payload,'$.item_id')=?
+   AND json_extract(e.payload,'$.step')=?
+   AND json_extract(e.payload,'$.rebase_node_base_sha')=?
+   AND json_extract(e.payload,'$.rebase_trunk_sha')=?
+   AND e.seq > COALESCE((SELECT MAX(r.seq) FROM events r
+       WHERE r.object_type='run' AND r.object_id=e.object_id AND r.kind=?),0)
+ ORDER BY e.seq DESC LIMIT 1`,
+			RefusalKind, cycleStartSeq, itemID, RefusalConflict, nodeBaseSHA, trunkSHA, storelog.CandidateRegateKind).Scan(&priorRunID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		seen = true
+		return nil
+	})
+	return priorRunID, seen, err
+}
+
+func rebaseConflictCycleStart(r *store.Reader, itemID string) (int64, error) {
+	var cycleStartSeq int64
+	retries, err := readRetriesForItems(r, []string{itemID})
+	if err != nil {
+		return 0, err
+	}
+	if retry, ok := retries[itemID]; ok && retry.SupersedesRunID != "" {
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events
+ WHERE object_type='run' AND object_id=?`, retry.SupersedesRunID).Scan(&cycleStartSeq); err != nil {
+			return 0, err
+		}
+	}
+	var faultClearSeq int64
+	if err := r.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events
+ WHERE kind=? AND object_type='item' AND object_id=?`, itemFaultClearedKind, itemID).Scan(&faultClearSeq); err != nil {
+		return 0, err
+	}
+	if faultClearSeq > cycleStartSeq {
+		cycleStartSeq = faultClearSeq
+	}
+	return cycleStartSeq, nil
+}
+
+// holdRepeatedRebaseConflict stops the deterministic repeat rather than sending the same
+// immutable commit through the same immutable rebase again.
+func (l *Loop) holdRepeatedRebaseConflict(ctx context.Context, candidate Candidate, landed LandOutcome, priorRunID string, successor *Decision) error {
+	if err := l.pinCandidateHead(ctx, candidate); err != nil {
+		return err
+	}
+	nodeBaseSHA := rebaseConflictNodeBaseSHA(candidate)
+	detail := fmt.Sprintf("repeated rebase conflict on identical pair (node_base_sha=%s, trunk_sha=%s); prior conflict run %s", nodeBaseSHA, landed.RebaseTargetSHA, priorRunID)
+	if paths := conflictPaths(landed.ConflictPaths); len(paths) > 0 {
+		detail += "; paths: " + strings.Join(paths, ", ")
+	}
+	if successor == nil {
+		return l.holdItemFault(ctx, candidate, ReasonSettleFailed, detail)
+	}
+	faultRunID := candidate.RunID
+	if successor.RunRequest != nil && successor.RunRequest.RunID != "" {
+		faultRunID = successor.RunRequest.RunID
+	}
+	f := ItemFault{
+		ItemID:        candidate.ItemID,
+		RunID:         faultRunID,
+		LaneID:        candidate.LaneID,
+		HeadSHA:       candidate.HeadSHA,
+		WorkerHeadSHA: candidate.WorkerHeadSHA,
+		Reason:        ReasonStageFailed,
+		Detail:        detail,
+	}
+	f.DeclareClearingFact()
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := retireConflictedSuccessor(tx, successor, at); err != nil {
+			return err
+		}
+		_, err := l.appendItemFaultTx(tx, f)
+		return err
+	})
+	if err == nil {
+		l.reportf("loop: holding %s (%s, run %s, lane %s): %s\n", candidate.ItemID, f.Reason, f.RunID, f.LaneID, detail)
+	}
+	return err
 }
 
 // restartBrief is the brief section of a fresh attempt that follows a conflict restart. It
