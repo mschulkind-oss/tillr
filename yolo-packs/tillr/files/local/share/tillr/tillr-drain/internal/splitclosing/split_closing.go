@@ -163,6 +163,7 @@ type Env struct {
 	LaneDir            func(laneID string) string
 	BeginLaneStaging   func(laneID string) func()
 	RevParse           func(ctx context.Context, dir, rev string) (string, error)
+	ContainsCommit     func(ctx context.Context, dir, ancestor, descendant string) (bool, error)
 	SelectSeats        func(seat string) (SeatSelection, bool)
 	CanStart           func(ctx context.Context) bool
 	StartRun           func(ctx context.Context, req run.Request) error
@@ -1146,32 +1147,11 @@ func appendSettlement(ctx context.Context, s *store.Store, started StartedPayloa
 	return appended && err == nil, err
 }
 
-func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, stmtHash string) (bool, error) {
+func startCheck(ctx context.Context, env Env, s *store.Store, parent, _ string, stmtHash string) (bool, error) {
 	sel, ok := env.SelectSeats("review")
 	if !ok || len(sel.Backends) == 0 {
 		return false, nil
 	}
-	if mainSHA == "" {
-		var err error
-		mainSHA, err = env.RevParse(ctx, env.Root, env.TrunkRef)
-		if err != nil {
-			return false, err
-		}
-	}
-	trunkTree, err := env.RevParse(ctx, env.Root, mainSHA+"^{tree}")
-	if err != nil {
-		return false, err
-	}
-	runID, err := nextRunID(ctx, s, env.Root, "closing", parent)
-	if err != nil {
-		return false, err
-	}
-	laneID, laneDir, durableDir := Dirs(env.Root, env.LaneRoot, env.LaneDir, runID)
-	if env.BeginLaneStaging != nil {
-		end := env.BeginLaneStaging(laneID)
-		defer end()
-	}
-	evalOut := filepath.Join(durableDir, "eval.output")
 
 	var words []byte
 	var criteria []Criterion
@@ -1195,6 +1175,43 @@ func startCheck(ctx context.Context, env Env, s *store.Store, parent, mainSHA, s
 	}); err != nil {
 		return false, err
 	}
+
+	// The caller's mainSHA may have been captured before the final split part
+	// landed. Resolve and pin the live trunk only after the landed-part snapshot
+	// is known, then prove that snapshot is contained by the selected head.
+	mainSHA, err := env.RevParse(ctx, env.Root, env.TrunkRef)
+	if err != nil {
+		return false, err
+	}
+	if env.ContainsCommit == nil {
+		return false, errors.New("split closing check requires commit containment check")
+	}
+	for _, landing := range landings {
+		if landing.Commit == "" {
+			continue
+		}
+		contained, err := env.ContainsCommit(ctx, env.Root, landing.Commit, mainSHA)
+		if err != nil {
+			return false, fmt.Errorf("split closing trunk proof for part %s commit %s: %w", landing.ItemID, landing.Commit, err)
+		}
+		if !contained {
+			return false, fmt.Errorf("live trunk %s does not contain landed split part %s commit %s", mainSHA, landing.ItemID, landing.Commit)
+		}
+	}
+	trunkTree, err := env.RevParse(ctx, env.Root, mainSHA+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	runID, err := nextRunID(ctx, s, env.Root, "closing", parent)
+	if err != nil {
+		return false, err
+	}
+	laneID, laneDir, durableDir := Dirs(env.Root, env.LaneRoot, env.LaneDir, runID)
+	if env.BeginLaneStaging != nil {
+		end := env.BeginLaneStaging(laneID)
+		defer end()
+	}
+	evalOut := filepath.Join(durableDir, "eval.output")
 
 	brief := FormatClosingBrief(parent, runID, env.Root, mainSHA, trunkTree, evalOut, sel.SeatLines, words, env.RequestWordsSuffix, criteria, statement, landings)
 	if err := StageBriefFiles(env.Root, runID, laneDir, durableDir, brief, env.BraceLiteralCount(brief)); err != nil {

@@ -1037,6 +1037,7 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 		LaneDir:          l.laneDirPath,
 		BeginLaneStaging: l.beginLaneStaging,
 		RevParse:         l.revParse,
+		ContainsCommit:   containsCommit,
 		SelectSeats: func(seat string) (splitclosing.SeatSelection, bool) {
 			p := l.currentPolicy()
 			if p == nil {

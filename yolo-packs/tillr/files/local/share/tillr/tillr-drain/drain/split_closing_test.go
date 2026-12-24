@@ -303,6 +303,49 @@ func parentWhyRow(t *testing.T, ctx context.Context, l *Loop, storePath, itemID 
 	return got
 }
 
+func TestSplitClosingCheckResolvesLiveTrunkAfterFinalPartLands(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+
+	staleHead := landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	postLandHead := landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+	postLandTree := runGit(t, f.root, "rev-parse", postLandHead+"^{tree}")
+
+	steps.onReview = func(req run.Request, brief, evalOut string) error {
+		if !strings.Contains(brief, fmt.Sprintf("evaluated_head=%q, evaluated_tree=%q", postLandHead, postLandTree)) {
+			t.Fatalf("closing brief did not pin post-land trunk %s:\n%s", postLandHead, brief)
+		}
+		if got := runGit(t, f.root, "show", postLandHead+":first.txt"); got != "A works" {
+			t.Fatalf("first landed child at evaluated head: %q", got)
+		}
+		if got := runGit(t, f.root, "show", postLandHead+":second.txt"); got != "B works" {
+			t.Fatalf("final landed child at evaluated head: %q", got)
+		}
+		writeClosingEvalOutput(t, f, parent, evalOut, postLandHead, postLandTree, "pass", nil)
+		return nil
+	}
+
+	worked, err := advanceSplitClosingAndSettle(t, ctx, l, staleHead, &LoopResult{})
+	if err != nil || !worked {
+		t.Fatalf("advanceSplitClosingChecks from stale parent head %s: worked=%v err=%v", staleHead, worked, err)
+	}
+	if len(steps.runs) != 1 {
+		t.Fatalf("expected 1 review run, got %d", len(steps.runs))
+	}
+
+	rawRecord, err := os.ReadFile(filepath.Join(RunDir(f.root, steps.runs[0].RunID), "closing-check.json"))
+	if err != nil {
+		t.Fatalf("reading closing-check.json: %v", err)
+	}
+	var rec splitclosing.Record
+	if err := json.Unmarshal(rawRecord, &rec); err != nil {
+		t.Fatalf("unmarshaling closing-check.json: %v", err)
+	}
+	if rec.TrunkSHA != postLandHead {
+		t.Fatalf("closing check trunk_sha=%s, want post-land %s", rec.TrunkSHA, postLandHead)
+	}
+}
+
 func TestSplitClosingCheckPassesWhenLastRequiredPartLands(t *testing.T) {
 	f, l, steps, parent, parts := splitClosingFixture(t)
 	ctx := context.Background()
