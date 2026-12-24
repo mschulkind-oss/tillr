@@ -428,10 +428,17 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		landingWorkingDir = d.RunRequest.WorkingDir
 	}
 	var baseIssue *landingOfferBaseIssue
-	settleErr := func() error {
-		_, err := l.settleRebasedBaseReceipt(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC(), false, landingWorkingDir)
-		return err
-	}()
+	offeredHead := head
+	stagedBases := []string{l.laneFile(d.LaneID, BaseSHAFile), l.laneFile(d.LaneID, ItemBaseSHAFile)}
+	from, settleErr := l.settleRebasedBaseReceipt(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC(), false, landingWorkingDir)
+	if settleErr == nil && from == offeredHead {
+		// The settlement replayed the lane past a landed sibling commit, so the offer names
+		// the head and base the lane had before it.
+		if head, err = l.revParse(ctx, target, "HEAD"); err != nil {
+			return landingCall{}, err
+		}
+	}
+	replayed := head != offeredHead
 	settledBase := l.settleBase(d.LaneID, mainSHA)
 	base := l.laneFile(d.LaneID, BaseSHAFile)
 	if base == "" {
@@ -515,7 +522,12 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		if itemBaseFallback {
 			validBase = true
 		}
-		if offer.Commit != head || !validBase || head == settledBase ||
+		offerHead := head
+		if replayed {
+			offerHead = offeredHead
+			validBase = slices.Contains(stagedBases, offer.Base) && head != base
+		}
+		if offer.Commit != offerHead || !validBase || head == settledBase ||
 			(d.Workflow != nil && d.NodeBaseSHA != "" && head == d.NodeBaseSHA && !wholeItemWriter && !itemBaseFallback) {
 			return landingCall{}, &landingOfferMismatchError{RunID: rec.RunID}
 		}

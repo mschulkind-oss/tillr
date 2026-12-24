@@ -4120,6 +4120,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{err: err}
 	}
 	if intake == landingOfferSettled {
+		if _, parked, err := l.offeredObstacle(ctx, record.RunID); err != nil {
+			return laneOutcome{err: err}
+		} else if parked {
+			return l.closeObstacleNode(ctx, record.RunID, laneOutcome{})
+		}
 		return laneOutcome{}
 	}
 	if intake == landingOfferDuplicate {
@@ -4549,13 +4554,13 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
 					return laneOutcome{err: err}
 				} else if stale {
-					return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported objection on a stale base")}
+					return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported objection on a stale base")})
 				}
 			}
 			obs := statedObstacle(log, info)
 			if obs.Problem == "" {
 				if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, obs, result); handled {
-					return outcome
+					return l.closeObstacleNode(ctx, request.RunID, outcome)
 				}
 			}
 			if decision.NodeBaseSHA == "" {
@@ -4564,7 +4569,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if err := l.reportedBlock(ctx, decision, formatObstacleReport(obs)); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported stated objection")}
+			return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported stated objection")})
 		}
 	}
 	if footer == "no_change" && l.allowsNoChangeDecision(decision) {
@@ -4614,11 +4619,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
 					return laneOutcome{err: err}
 				} else if stale {
-					return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+					return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")})
 				}
 			}
 			if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, parseObstacle(log), result); handled {
-				return outcome
+				return l.closeObstacleNode(ctx, request.RunID, outcome)
 			}
 		}
 	}
@@ -4703,7 +4708,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
 				return laneOutcome{err: err}
 			} else if stale {
-				return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")}
+				return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked on a stale base")})
 			}
 		}
 		written := recoveredOwnerQuestion
@@ -4724,7 +4729,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if err := l.reportedBlock(ctx, decision, log); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked")}
+			return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, l.headOf(ctx, lane), l.settleBase(lane, mainSHA), "reported RESULT: blocked")})
 		}
 		// The report remains pinned evidence, but the loop-authored document is now
 		// a design candidate, not the no-commit objection the report described.
@@ -4820,12 +4825,12 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			crit, ev := leftUndoneAsObstacle(leftUndone)
 			obs := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"CRITERIA": crit, "EVIDENCE": ev}}
 			if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, obs, result); handled {
-				return outcome
+				return l.closeObstacleNode(ctx, request.RunID, outcome)
 			}
 			if err := l.reportedBlock(ctx, decision, formatObstacleReport(obs)); err != nil {
 				return laneOutcome{err: err}
 			}
-			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "left-undone list without commit")}
+			return l.closeObstacleNode(ctx, request.RunID, laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "left-undone list without commit")})
 		}
 		paths, err := l.uncommittedPaths(ctx, target)
 		if err != nil {

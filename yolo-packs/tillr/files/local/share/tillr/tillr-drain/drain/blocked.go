@@ -2304,6 +2304,372 @@ func (l *Loop) writeOrphanedConflictCheck(ctx context.Context, fn func(*store.Tx
 	return s.WriteTx(ctx, fn)
 }
 
+// closeRunningNode closes runID's node when nothing has closed it yet. It leaves a closed
+// node, and the ending already recorded for it, as they are.
+func closeRunningNode(tx *store.Tx, runID, outcome string) error {
+	_, err := tx.Exec(`UPDATE node_runs SET outcome = ? WHERE run_id = ? AND outcome = 'running'`, outcome, runID)
+	return err
+}
+
+// closeObstacleNode closes the workflow node of a run whose obstacle the settlement just
+// routed. An implicit or single-worker workflow hands its blocked ending to the loop, so
+// without this its node stays running and the item can later hold on run-link-missing.
+func (l *Loop) closeObstacleNode(ctx context.Context, runID string, outcome laneOutcome) laneOutcome {
+	if outcome.err != nil || l.cfg.Store == "" {
+		return outcome
+	}
+	node := "blocked"
+	if outcome.refused {
+		node = "refused"
+	}
+	if err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error { return closeRunningNode(tx, runID, node) }); err != nil {
+		return laneOutcome{err: err}
+	}
+	return outcome
+}
+
+// parkedObstacle is an item's latest run that exited normally and was examined while its
+// node still says running: its settlement was lost, or did not close the node.
+type parkedObstacle struct {
+	decision Decision
+	record   run.Record
+	call     *landingCall
+	// settled says a conflict or hold already names the run, or its call is closed.
+	settled bool
+	// release is why the item goes back to build with no conflict to answer.
+	release string
+}
+
+// reconcileParkedObstacles routes the obstacle of every run whose settlement was lost after
+// it parked (D-POL1..D-POL4). A run that left no obstacle is not touched: an ordinary normal
+// exit stays held on run-link-missing. Each item is handled on its own, so one item's error
+// is reported and does not stop the pass.
+func (l *Loop) reconcileParkedObstacles(ctx context.Context, at time.Time) error {
+	if l.cfg.Store == "" || l.nonLanding {
+		return nil
+	}
+	var found []parkedObstacle
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		found, err = l.readParkedObstacles(r)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, o := range found {
+		if err := l.reconcileParkedObstacle(ctx, o, at); err != nil {
+			l.reportf("loop: %s: parked obstacle of run %s not reconciled: %v\n", o.decision.ItemID, o.record.RunID, err)
+		}
+	}
+	return nil
+}
+
+func (l *Loop) readParkedObstacles(r *store.Reader) ([]parkedObstacle, error) {
+	rows, err := r.Query(`SELECT n.item_id, n.run_id FROM node_runs n JOIN runs r ON r.run_id = n.run_id
+		WHERE n.outcome = 'running' AND r.state = ? AND r.end_cause = ? AND r.exit_code = 0 AND r.backend <> 'command'
+		AND NOT EXISTS (SELECT 1 FROM runs later WHERE later.item_id = r.item_id AND later.rowid > r.rowid)
+		ORDER BY n.item_id`, run.StateExited, run.EndNormalExit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var itemIDs, runIDs []string
+	for rows.Next() {
+		var itemID, runID string
+		if err := rows.Scan(&itemID, &runID); err != nil {
+			return nil, err
+		}
+		if !l.isActive(runID) {
+			itemIDs, runIDs = append(itemIDs, itemID), append(runIDs, runID)
+		}
+	}
+	if err := rows.Err(); err != nil || len(runIDs) == 0 {
+		return nil, err
+	}
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	conflicts, err := item.ReadConflicts(r)
+	if err != nil {
+		return nil, err
+	}
+	works, byRun, err := readPendingHistoryForItems(r, itemIDs, runIDs)
+	if err != nil {
+		return nil, err
+	}
+	var found []parkedObstacle
+	for i, runID := range runIDs {
+		itemID, w := itemIDs[i], byRun[runID]
+		// An unexamined run still belongs to its own settlement, and newer work supersedes it.
+		if w == nil || !w.Done || w.Decision.RunRequest == nil || (works[itemID] != nil && works[itemID] != w) {
+			continue
+		}
+		if _, held := faults[itemID]; held {
+			continue
+		}
+		if err := refuseTerminalItem(r, itemID, "parked-obstacle"); err != nil {
+			var terminal *itemTerminalError
+			if errors.As(err, &terminal) {
+				continue
+			}
+			return nil, err
+		}
+		rec, err := terminalRecord(r, runID)
+		if err != nil {
+			return nil, err
+		}
+		if rec == nil {
+			continue
+		}
+		o := parkedObstacle{decision: w.Decision, record: *rec}
+		keep, err := o.read(r, conflicts[itemID])
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			found = append(found, o)
+		}
+	}
+	return found, nil
+}
+
+// read fills what the store says about the run's obstacle. It answers false when another
+// record already explains the run's ending, so the run is not an unsettled one.
+func (o *parkedObstacle) read(r *store.Reader, conflict item.Conflict) (bool, error) {
+	itemID, runID := o.decision.ItemID, o.record.RunID
+	var judged bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?))
+		OR EXISTS(SELECT 1 FROM landings WHERE run_id = ?)`, runID, RefusalKind, staleBaseKind, workflowReleasedKind, runID).Scan(&judged); err != nil || judged {
+		return false, err
+	}
+	var raw []byte
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'call' AND json_extract(payload, '$.run_id') = ? ORDER BY seq DESC LIMIT 1`, callOffered, runID).Scan(&raw)
+	switch {
+	case err == nil:
+		o.call = &landingCall{}
+		if err := json.Unmarshal(raw, o.call); err != nil {
+			return false, err
+		}
+		if o.call.recordedOffer().toolName() != "obstacle" {
+			return false, nil
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return false, err
+	}
+	var held, amended bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND json_extract(payload, '$.run_id') = ?),
+		EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND seq > ?)`,
+		obstacles.HeldKind, itemID, runID, item.AmendedKind, itemID, o.record.EventSeq).Scan(&held, &amended); err != nil {
+		return false, err
+	}
+	o.settled = held || conflict.RunID == runID
+	if o.settled {
+		return true, nil
+	}
+	if o.call != nil {
+		var answered sql.NullString
+		var closed bool
+		if err := r.QueryRow(`SELECT (SELECT json_extract(payload, '$.kind') FROM events WHERE kind = ? AND object_type = 'call' AND object_id = ? LIMIT 1),
+			EXISTS(SELECT 1 FROM events WHERE kind IN (?, ?) AND object_type = 'call' AND object_id = ?)`,
+			callAnswered, o.call.CallID, callAnswered, callClosed, o.call.CallID).Scan(&answered, &closed); err != nil {
+			return false, err
+		}
+		o.settled = closed
+		if answered.String == "design-answer" {
+			o.release = "parked-obstacle-answered"
+		}
+	}
+	if !o.settled && amended {
+		o.release = "parked-obstacle-superseded-by-design-answer"
+	}
+	return true, nil
+}
+
+func (l *Loop) reconcileParkedObstacle(ctx context.Context, o parkedObstacle, at time.Time) error {
+	itemID, runID, laneID := o.decision.ItemID, o.record.RunID, o.record.LaneID
+	path, raw, err := l.parkedOfferFile(laneID, runID)
+	if err != nil {
+		return err
+	}
+	if o.call == nil && raw == nil && !o.settled {
+		return nil
+	}
+	procs, err := survivingRunProcesses(l.cfg.Store, runID)
+	if err != nil {
+		return err
+	}
+	if len(procs) > 0 {
+		return &survivingProcessesError{RunID: runID, Step: "read landing offer", Processes: procs}
+	}
+	var call landingCall
+	if !o.settled {
+		var invalid string
+		var parked bool
+		call, invalid, parked, err = l.parkedCall(o, path, raw)
+		if err != nil || !parked {
+			return err
+		}
+		if invalid != "" {
+			return l.holdParkedOffer(ctx, o, invalid, at)
+		}
+	}
+	if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: itemID, RunID: runID, LaneID: laneID}); err != nil {
+		if isRunReleaseFailed(err) {
+			return nil
+		}
+		return err
+	}
+	if !o.settled && o.call == nil {
+		duplicate := false
+		if err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+			seen, err := judgmentSeen(tx, callOffered, "call", call.CallID)
+			if err != nil {
+				return err
+			}
+			if duplicate = seen != 0; duplicate {
+				return nil
+			}
+			return appendLandingCallEvent(tx, callOffered, call.CallID, call, at)
+		}); err != nil {
+			return err
+		}
+		if duplicate {
+			return l.holdParkedOffer(ctx, o, fmt.Sprintf("(duplicate-call-id): %s names call %s, which another run already recorded", path, call.CallID), at)
+		}
+	}
+	if !o.settled && o.release == "" {
+		d := o.decision
+		if d.NodeBaseSHA == "" {
+			d.NodeBaseSHA = call.Base
+		}
+		// The design or the trunk may have moved since the run parked: a run whose base lacked
+		// what made its item ready is staged again rather than asked about (D-POL3).
+		stale, err := l.staleBlockedReport(ctx, d)
+		if err != nil {
+			return err
+		}
+		if !stale {
+			if err := l.reportedBlock(ctx, d, formatObstacleReport(obstacleFromOffer(call.Obstacle))); err != nil {
+				return err
+			}
+			l.reportf("loop: %s: routed the obstacle run %s parked with after its settlement was lost\n", itemID, runID)
+		}
+	}
+	return l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if o.release != "" {
+			if err := refuseTerminalItem(tx.Reader(), itemID, "parked-obstacle"); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, workflowReleasedKind, runID, struct {
+				Reason string `json:"reason"`
+			}{o.release}, at); err != nil {
+				return err
+			}
+		}
+		if err := closeRunningNode(tx, runID, "blocked"); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, laneID, runID, at)
+	})
+}
+
+// parkedOfferFile reads the run's durable landing offer, or answers nil when it left none.
+func (l *Loop) parkedOfferFile(laneID, runID string) (string, []byte, error) {
+	for _, dir := range []string{run.DurableDir(l.laneDirPath(laneID), runID), RunDir(l.cfg.Root, runID)} {
+		path := filepath.Join(dir, landingOfferFile)
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			return path, raw, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+	}
+	return "", nil, nil
+}
+
+// parkedCall answers the obstacle call a parked run made, the recorded one first and its
+// durable offer otherwise. parked is false when the offer is not an obstacle. invalid says,
+// as "(<subcause>): <facts>", why the offer cannot be used.
+func (l *Loop) parkedCall(o parkedObstacle, path string, raw []byte) (call landingCall, invalid string, parked bool, err error) {
+	runID := o.record.RunID
+	var offer landingOffer
+	if raw != nil {
+		if err := json.Unmarshal(raw, &offer); err != nil {
+			return call, fmt.Sprintf("(unreadable-json): %s: %v", path, err), true, nil
+		}
+		if o.call == nil && offer.toolName() != "obstacle" {
+			return call, "", false, nil
+		}
+	}
+	if o.call != nil {
+		if raw != nil && !o.call.recordedOffer().equalOffer(offer) {
+			return call, fmt.Sprintf("(immutable-offer-changed): %s differs from the recorded call %s", path, o.call.CallID), true, nil
+		}
+		call = *o.call
+	} else {
+		laneDir := l.laneDirPath(o.record.LaneID)
+		call = landingCall{landingOffer: offer, ItemID: o.decision.ItemID, RunID: runID, TerminalSeq: o.record.EventSeq,
+			RunLog: filepath.Join(laneDir, runID+".log"), Worktree: l.laneTarget(o.record.LaneID), Scratch: run.DurableDir(laneDir, runID), Tool: "obstacle"}
+		if d := o.decision; d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+			call.NodeID = d.Workflow.Stages[d.NodeIndex].ID
+		}
+		if len(o.decision.RunRequest.Command) > 0 {
+			call.Adapter = o.decision.RunRequest.Command[0]
+		}
+	}
+	problem := obstacleFromOffer(call.Obstacle).Problem
+	switch {
+	case strings.TrimSpace(call.CallID) == "":
+		problem = "it names no call_id"
+	case call.Base == "":
+		problem = "it names no base"
+	}
+	if problem != "" {
+		return call, fmt.Sprintf("(incomplete-offer): run %s: %s", runID, problem), true, nil
+	}
+	if o.call != nil {
+		return call, "", true, nil
+	}
+	// The run's own staged copies answer here. The lane may have been staged again since.
+	if call.SessionID, err = ReadSessionID(RunDir(l.cfg.Root, runID)); err != nil {
+		return call, "", true, err
+	}
+	if call.SessionID == "" {
+		return call, fmt.Sprintf("(missing-session): run %s has no staged session", runID), true, nil
+	}
+	if call.Capability, err = stagedEndingCapability(RunDir(l.cfg.Root, runID)); err != nil {
+		return call, "", true, err
+	}
+	staged, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, runID), BaseSHAFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return call, "", true, err
+	}
+	if base := strings.TrimSpace(string(staged)); base != "" && base != call.Base {
+		// As in a live settlement, a moved base is recorded and the obstacle still stands.
+		call.BaseIssue = &landingOfferBaseIssue{Reason: "obstacle offer base does not match its staged base", OfferedBase: call.Base, StagedBase: base}
+	}
+	return call, "", true, nil
+}
+
+func (l *Loop) holdParkedOffer(ctx context.Context, o parkedObstacle, invalid string, at time.Time) error {
+	itemID, runID, laneID := o.decision.ItemID, o.record.RunID, o.record.LaneID
+	err := l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+		if err := l.holdItemFaultTx(tx, Candidate{ItemID: itemID, RunID: runID, LaneID: laneID}, ReasonCandidateMismatch, "parked-obstacle-offer-invalid "+invalid); err != nil {
+			return err
+		}
+		if err := closeRunningNode(tx, runID, "fault"); err != nil {
+			return err
+		}
+		return closeStaleExaminationTx(tx, laneID, runID, at)
+	})
+	if err == nil {
+		l.reportf("loop: %s held: parked-obstacle-offer-invalid %s\n", itemID, invalid)
+	}
+	return err
+}
+
 // closeStaleExaminationTx records the examination of runID done (unless it already is) and
 // releases the examination's no-expiry lease on laneID, inside the caller's transaction. It never
 // calls markExamined, which owns its own transaction and routes repeated endings.

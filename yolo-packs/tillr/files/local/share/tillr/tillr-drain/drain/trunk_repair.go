@@ -895,6 +895,119 @@ func (l *Loop) latestEarlierUnlandedRun(ctx context.Context, itemID, runID, repo
 	return "", nil
 }
 
+// replayPastLandedSibling replays a clean lane onto its recorded item base when the lane left
+// that base only because it carries a commit the trunk already has under another SHA, such as
+// a design commit landed separately from the build that sits on it (TILLR-472). Git drops the
+// landed duplicate and keeps the rest. The original head stays at
+// refs/tillr/preserved/lane-tip-<sha>, and a rebased-base receipt records the move so later
+// diffs start at the item base. It answers false, with the lane as it was, when the lane has
+// no landed duplicate, holds an earlier node's unlanded work or a merge, already has a
+// receipt, or does not replay cleanly. undo puts the lane back after a refused receipt.
+func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID, trunkTip string) (replayed bool, undo func() error, err error) {
+	undo = func() error { return nil }
+	worktree := l.laneTarget(lane)
+	itemBase, nodeBase := l.laneFile(lane, ItemBaseSHAFile), l.laneFile(lane, BaseSHAFile)
+	receipt := filepath.Join(run.DurableDir(l.laneDirPath(lane), runID), trunkgreen.RebasedBaseFile)
+	if _, statErr := os.Stat(receipt); !errors.Is(statErr, os.ErrNotExist) {
+		return false, undo, statErr
+	}
+	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil || strings.TrimSpace(status) != "" {
+		return false, undo, err
+	}
+	if op, err := l.inProgressGitOperation(ctx, worktree); err != nil || op != "" {
+		return false, undo, err
+	}
+	if !l.isCommitAncestor(ctx, worktree, itemBase, trunkTip) {
+		return false, undo, ctx.Err()
+	}
+	head, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return false, undo, err
+	}
+	fork, err := l.git(ctx, worktree, "merge-base", itemBase, head)
+	if err != nil {
+		return false, undo, ctx.Err()
+	}
+	merges, err := l.git(ctx, worktree, "rev-list", "--merges", itemBase+".."+head)
+	if err != nil || strings.TrimSpace(merges) != "" {
+		return false, undo, err
+	}
+	// `git cherry` marks a commit whose patch is already upstream with "-", any other with "+".
+	commits, err := l.git(ctx, worktree, "cherry", itemBase, head)
+	if err != nil {
+		return false, undo, err
+	}
+	landed := false
+	for line := range strings.Lines(commits) {
+		sha, onTrunk := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if !onTrunk {
+			continue
+		}
+		// Every empty commit has the same patch, so a match says nothing about this one.
+		trees, err := l.git(ctx, worktree, "rev-parse", sha+"^{tree}", sha+"^^{tree}")
+		if err != nil {
+			return false, undo, err
+		}
+		if tree := strings.Fields(trees); len(tree) != 2 || tree[0] == tree[1] {
+			return false, undo, nil
+		}
+		landed = true
+	}
+	if !landed {
+		return false, undo, nil
+	}
+	if nodeBase != "" {
+		prior, err := l.git(ctx, worktree, "cherry", itemBase, nodeBase)
+		if err != nil || strings.Contains(prior, "+ ") {
+			return false, undo, err
+		}
+	}
+	if _, err := l.git(ctx, worktree, "update-ref", preservedPrefix+"lane-tip-"+head, head); err != nil {
+		return false, undo, err
+	}
+	undo = func() error {
+		restoreCtx := context.WithoutCancel(ctx)
+		_, _ = l.git(restoreCtx, worktree, "rebase", "--abort")
+		if _, err := l.git(restoreCtx, worktree, "reset", "-q", "--hard", head); err != nil {
+			return Externalf("restoring lane %s to %s after its replay failed: %v", lane, shortSHA(head), err)
+		}
+		if err := os.Remove(receipt); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	candidate := Candidate{ItemID: itemID, LaneID: lane, RunID: runID, Worktree: worktree, BaseSHA: itemBase, HeadSHA: head}
+	if err := l.withLaneIndexLock(ctx, candidate, func() error {
+		_, err := l.git(ctx, worktree, "rebase", "-q", itemBase)
+		if err != nil && boundary.IsIndexLockError(err) {
+			_, _ = l.git(ctx, worktree, "rebase", "--abort")
+		}
+		return err
+	}); err != nil {
+		l.reportf("loop: lane %s could not be replayed onto its item base %s: %v\n", lane, shortSHA(itemBase), err)
+		if undoErr := undo(); undoErr != nil {
+			return false, undo, undoErr
+		}
+		return false, undo, ctx.Err()
+	}
+	moved, err := l.revParse(ctx, worktree, "HEAD")
+	if err == nil {
+		err = writeLandingArtifact(filepath.Dir(receipt), trunkgreen.RebasedBaseFile, trunkgreen.RebasedBase{
+			StagedBaseSHA: strings.TrimSpace(fork), EffectiveBaseSHA: itemBase, RebasedFromHead: head, RebasedToHead: moved, Reconciled: true,
+		})
+	}
+	if err != nil {
+		if undoErr := undo(); undoErr != nil {
+			return false, undo, undoErr
+		}
+		return false, undo, err
+	}
+	l.reportf("loop: replayed lane %s (run %s) onto its item base %s, dropping commits the trunk already has (head %s is now %s)\n",
+		lane, runID, shortSHA(itemBase), shortSHA(head), shortSHA(moved))
+	return true, undo, nil
+}
+
 func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool, workingDir string) (string, error) {
 	if lane == "" || runID == "" {
 		return "", nil
@@ -940,8 +1053,16 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 	if blockErr != nil {
 		return "", blockErr
 	}
+	undoReplay := func() error { return nil }
+	replayed := false
 	if blocker != "" {
-		return "", l.holdStaleItemBase(ctx, lane, itemID, runID, trunkTip, blocker)
+		var err error
+		if replayed, undoReplay, err = l.replayPastLandedSibling(ctx, lane, itemID, runID, trunkTip); err != nil {
+			return "", err
+		}
+		if !replayed {
+			return "", l.holdStaleItemBase(ctx, lane, itemID, runID, trunkTip, blocker)
+		}
 	}
 	laneDir := l.laneDirPath(lane)
 	worktree := l.laneTarget(lane)
@@ -1004,6 +1125,12 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 		res, err = trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, trunkTip)
 	}
 	if err != nil {
+		if replayed {
+			if undoErr := undoReplay(); undoErr != nil {
+				return "", undoErr
+			}
+			return "", l.holdStaleItemBase(ctx, lane, itemID, runID, trunkTip, blocker+"; its replay was refused: "+err.Error())
+		}
 		return "", err
 	}
 	if !res.Present {
