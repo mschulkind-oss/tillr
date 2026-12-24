@@ -116,6 +116,53 @@ func TestArchiveStaleGateRecords(t *testing.T) {
 	}
 }
 
+// Rewrite planning selects one operative run per item, so an old attempt cannot replay a
+// candidate or snapshot a worktree after a newer attempt has superseded it.
+func TestLatestPendingRunsByItemSkipsSupersededAttempts(t *testing.T) {
+	t.Parallel()
+	events := []event.Event{
+		pendingEv("drain.node-advanced", "run-old", `{"base_sha":"B1","decision":{"item_id":"item-1","lane_id":"lane-1","run_request":{"run_id":"run-old","worktree":"item-1/worktree"}},"candidate":{"head_sha":"OLD-HEAD"}}`),
+		pendingEv("drain.node-advanced", "run-new", `{"base_sha":"B2","decision":{"item_id":"item-1","lane_id":"lane-1","run_request":{"run_id":"run-new","worktree":"item-1/worktree"}}}`),
+		pendingEv("drain.node-advanced", "run-other", `{"base_sha":"B3","decision":{"item_id":"item-2","lane_id":"lane-2","run_request":{"run_id":"run-other","worktree":"item-2/worktree"}}}`),
+	}
+	events[0].Seq = 10
+	events[1].Seq = 20
+	events[2].Seq = 15
+
+	got := latestPendingRunsByItem(foldPendingCandidates(events))
+	if len(got) != 2 {
+		t.Fatalf("latest pending runs = %d, want 2: %+v", len(got), got)
+	}
+	byItem := map[string]*pendingCandidateInfo{}
+	for _, info := range got {
+		byItem[info.ItemID] = info
+	}
+	if byItem["item-1"] == nil || byItem["item-1"].RunID != "run-new" || byItem["item-1"].HasCandidate {
+		t.Fatalf("item-1 did not select clean newer run: %+v", byItem["item-1"])
+	}
+	if byItem["item-2"] == nil || byItem["item-2"].RunID != "run-other" {
+		t.Fatalf("independent item was dropped: %+v", byItem["item-2"])
+	}
+}
+
+// A completed latest attempt suppresses an older dirty attempt at the same item worktree.
+func TestLatestPendingRunsByItemHonorsLatestCompletion(t *testing.T) {
+	t.Parallel()
+	events := []event.Event{
+		pendingEv("drain.node-advanced", "run-old", pendingDispatch),
+		pendingEv("drain.node-advanced", "run-new", `{"base_sha":"B2","decision":{"item_id":"item-1","lane_id":"lane-1","run_request":{"run_id":"run-new","worktree":"wt"}}}`),
+		pendingEv("drain.examined", "run-new", `{}`),
+	}
+	events[0].Seq = 1
+	events[1].Seq = 2
+	events[2].Seq = 3
+
+	got := latestPendingRunsByItem(foldPendingCandidates(events))
+	if len(got) != 1 || got[0].RunID != "run-new" || !got[0].Done {
+		t.Fatalf("latest completed run was not retained: %+v", got)
+	}
+}
+
 // A non-ErrNotExist failure is surfaced, not swallowed: a regular file cannot hold run records.
 func TestArchiveStaleGateRecordsSurfacesErrors(t *testing.T) {
 	t.Parallel()

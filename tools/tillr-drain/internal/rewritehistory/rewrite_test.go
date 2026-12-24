@@ -3,6 +3,7 @@ package rewritehistory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -204,6 +206,59 @@ func TestRewriteHistoryOptionARefHygieneAndAllowOldRefs(t *testing.T) {
 	}
 	_ = drainmodel.PinRef
 	_ = preserved.Prefix
+}
+
+func TestRewriteHistoryDropMissingSkipsSupersededAttempt(t *testing.T) {
+	root, storePath, c0, _, c2, c2New, _ := setupRewriteTestRepo(t)
+	ctx := context.Background()
+	oldRunID := "run-old"
+	newRunID := "run-new"
+	missingHead := strings.Repeat("f", 40)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		payloads := []struct {
+			runID   string
+			payload string
+		}{
+			{oldRunID, fmt.Sprintf(`{"base_sha":%q,"decision":{"item_id":"item-1","lane_id":"lane-1","run_request":{"run_id":%q,"worktree":".tillr/items/item-1/worktree"}},"candidate":{"base_sha":%q,"head_sha":%q}}`, c2, oldRunID, c2, missingHead)},
+			{newRunID, fmt.Sprintf(`{"base_sha":%q,"decision":{"item_id":"item-1","lane_id":"lane-1","run_request":{"run_id":%q,"worktree":".tillr/items/item-1/worktree"}}}`, c2, newRunID)},
+		}
+		for _, p := range payloads {
+			id := p.runID
+			if _, err := tx.Append(event.Event{
+				Kind: "drain.started", ObjectType: "run", ObjectID: &id,
+				Payload: json.RawMessage(p.payload), At: time.Now().UTC(),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mapPath := filepath.Join(t.TempDir(), "map")
+	if err := os.WriteFile(mapPath, []byte(c0+" "+strings.Repeat("0", 40)+"\n"+c2+" "+c2New+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := RewriteHistory(ctx, Request{
+		Root: root, Store: storePath, CommitMapPath: mapPath,
+		DropMissingCandidates: true, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("RewriteHistory: %v", err)
+	}
+	if len(res.DroppedCandidates) != 0 || len(res.CarriedCandidates) != 0 {
+		t.Fatalf("superseded candidate affected rewrite: dropped=%v carried=%+v", res.DroppedCandidates, res.CarriedCandidates)
+	}
 }
 
 func TestRewriteHistoryChainedRewritesAndPrunedEmptyCommits(t *testing.T) {

@@ -125,6 +125,7 @@ type pendingCandidateInfo struct {
 	HasCandidate  bool
 	Done          bool
 	CandidateRaw  map[string]any
+	LastSeq       int64
 }
 
 // isScratchWorktree reports whether path is a scratch sub-worktree under
@@ -218,6 +219,10 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	newTree, err := repo.TreeOf(ctx, newTip)
 	if err != nil {
 		return res, fmt.Errorf("resolving tree of %s: %w", newTip, err)
+	}
+	trunkCommits, err := reachableCommits(ctx, repo, newTip)
+	if err != nil {
+		return res, fmt.Errorf("listing commits reachable from %s: %w", newTip, err)
 	}
 
 	// 3. Read store state read-only.
@@ -315,7 +320,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		if m, _, err := commitMap.Resolve(ctx, repo.FirstParent, sha); err == nil && m != "" {
 			return m, nil
 		}
-		if repo.IsAncestor(ctx, sha, newTip) {
+		if trunkCommits[sha] {
 			return sha, nil
 		}
 		return "", fmt.Errorf("commit %s is neither in commit-map nor an ancestor of %s", sha, newTip)
@@ -349,23 +354,14 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	}
 	var carries []plannedCarry
 	var conflicts []plannedConflict
-	activeRunIDs := map[string]bool{}
-	activeItemIDs := map[string]bool{}
 
-	// Sort run IDs for deterministic processing.
-	runIDs := make([]string, 0, len(pendingByRun))
-	for id := range pendingByRun {
-		runIDs = append(runIDs, id)
-	}
-	sort.Strings(runIDs)
-
-	for _, runID := range runIDs {
-		info := pendingByRun[runID]
+	// A rewritten candidate or dirty worktree belongs to the item's latest run. Historical
+	// attempts share the same item-owned worktree and must not replay or snapshot it repeatedly.
+	pendingRuns := latestPendingRunsByItem(pendingByRun)
+	for _, info := range pendingRuns {
 		if info.Done {
 			continue
 		}
-		activeRunIDs[info.RunID] = true
-		activeItemIDs[info.ItemID] = true
 		if !info.HasCandidate {
 			continue
 		}
@@ -501,8 +497,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	}
 	var preserves []plannedPreserve
 	activePreservedRefs := map[string]bool{}
-	for _, runID := range runIDs {
-		info := pendingByRun[runID]
+	for _, info := range pendingRuns {
 		if info.Done || info.HasCandidate {
 			continue
 		}
@@ -551,7 +546,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	var custodyMoves []refMove
 	var unmappedOldRefs []string
 	for _, cr := range custodyRefs {
-		if repo.IsAncestor(ctx, cr.OID, newTip) {
+		if trunkCommits[cr.OID] {
 			continue
 		}
 		if mapped, err := resolveSHA(cr.OID); err == nil && mapped != "" {
@@ -587,7 +582,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	var greenTarget string
 	var greenCarryProof *heavy.GreenProof
 	greenChange := false
-	if greenOID != "" && !repo.IsAncestor(ctx, greenOID, newTip) {
+	if greenOID != "" && !trunkCommits[greenOID] {
 		greenChange = true
 		if carried, ok := tryCarryGreenProof(ctx, repo, commonDir, greenOID, oldTip, newTip, resolveSHA, rewrittenTargets); ok {
 			greenTarget = carried.Commit
@@ -651,7 +646,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		return res, err
 	}
 	for _, mr := range markerRefs {
-		if repo.IsAncestor(ctx, mr.OID, newTip) {
+		if trunkCommits[mr.OID] {
 			continue
 		}
 		if mapped, err := resolveSHA(mr.OID); err == nil && mapped != "" {
@@ -735,7 +730,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		if activePinRefs[pr.Name] || activePreservedRefs[pr.Name] {
 			continue
 		}
-		if repo.IsAncestor(ctx, pr.OID, newTip) {
+		if trunkCommits[pr.OID] {
 			continue
 		}
 		if err := repo.DeleteRef(ctx, pr.Name); err != nil {
@@ -822,7 +817,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 			res.MovedRefs = append(res.MovedRefs, tb.Name)
 			continue
 		}
-		if !repo.IsAncestor(ctx, tb.OID, newTip) {
+		if !trunkCommits[tb.OID] {
 			if err := repo.UpdateRef(ctx, tb.Name, newTip); err != nil {
 				return res, err
 			}
@@ -1267,8 +1262,45 @@ func foldPendingCandidates(events []event.Event) map[string]*pendingCandidateInf
 				info.Done = true
 			}
 		}
+		if info := byRun[*e.ObjectID]; info != nil && e.Seq >= info.LastSeq {
+			info.LastSeq = e.Seq
+		}
 	}
 	return byRun
+}
+
+// latestPendingRunsByItem returns one deterministic operative run per item. The event fold
+// retains history for evidence, but rewrite planning must not carry or snapshot superseded runs
+// against the same item-owned worktree.
+func latestPendingRunsByItem(byRun map[string]*pendingCandidateInfo) []*pendingCandidateInfo {
+	runIDs := make([]string, 0, len(byRun))
+	for runID := range byRun {
+		runIDs = append(runIDs, runID)
+	}
+	sort.Strings(runIDs)
+
+	latest := make(map[string]*pendingCandidateInfo)
+	for _, runID := range runIDs {
+		info := byRun[runID]
+		key := info.ItemID
+		if key == "" {
+			key = "run:" + runID
+		}
+		if prev := latest[key]; prev == nil || info.LastSeq >= prev.LastSeq {
+			latest[key] = info
+		}
+	}
+
+	keys := make([]string, 0, len(latest))
+	for key := range latest {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]*pendingCandidateInfo, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, latest[key])
+	}
+	return out
 }
 
 // applyEmbeddedCandidate binds the candidate a payload wraps under "candidate", the shape
@@ -1401,6 +1433,18 @@ func writeBaseFiles(wtPath, baseSHA string) {
 			}
 		}
 	}
+}
+
+func reachableCommits(ctx context.Context, repo Repo, tip string) (map[string]bool, error) {
+	out, err := repo.must(ctx, "rev-list", tip)
+	if err != nil {
+		return nil, err
+	}
+	commits := make(map[string]bool)
+	for _, sha := range strings.Fields(out) {
+		commits[sha] = true
+	}
+	return commits, nil
 }
 
 func findNewestValidGreenAncestor(ctx context.Context, repo Repo, commonDir, newTip string) string {
