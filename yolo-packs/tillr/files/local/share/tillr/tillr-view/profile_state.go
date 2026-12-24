@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/quota"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 type skippedProfileQuota struct {
@@ -90,7 +91,7 @@ func readProfileState(root string) (*profileSummary, map[string]bool, error) {
 	if root == "" {
 		return nil, nil, nil
 	}
-	return readProfileStateFile(filepath.Join(root, ".tillr", "loop", "backend-policy.json"))
+	return readProfileStateFile(filepath.Join(settings.EffectiveLoopDir(root), "backend-policy.json"))
 }
 
 func readProfileStateFromLoopDir(loopDir string) (*profileSummary, map[string]bool, error) {

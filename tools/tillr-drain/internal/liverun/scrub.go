@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // MaxLiveLogBytes caps retained live-run logs at 2 MiB.
@@ -83,7 +85,7 @@ func WriteScrubbedLog(root, env, sha, checkID, raw string) (string, error) {
 	if safeSHA == "" {
 		safeSHA = "unknown"
 	}
-	dir := filepath.Join(absRoot, ".tillr", "loop", "live-logs", safeEnv)
+	dir := filepath.Join(settings.EffectiveLoopDir(absRoot), "live-logs", safeEnv)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating live-logs dir %q: %w", dir, err)
 	}

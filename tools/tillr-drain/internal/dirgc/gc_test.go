@@ -717,6 +717,35 @@ func TestRunPrunesExpiredLoopRunsAndPreservesActiveAndNonRunFiles(t *testing.T) 
 	}
 }
 
+func TestRunUsesExplicitTier2LoopDir(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	loopDir := filepath.Join(t.TempDir(), "repo-scope", "loop")
+	oldRun := filepath.Join(loopDir, "run-old")
+	if err := os.MkdirAll(oldRun, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	old := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(oldRun, old, old); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(context.Background(), noPendingCheckouts, Options{
+		Root:         root,
+		Store:        storePath,
+		LoopDir:      loopDir,
+		RetainAge:    24 * time.Hour,
+		Now:          now,
+		GitEnv:       env,
+		RetainAgeSet: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.PrunedLoopRuns) != 1 || dirExists(oldRun) {
+		t.Fatalf("explicit LoopDir GC = %+v, oldRunExists=%v", rep, dirExists(oldRun))
+	}
+}
+
 func TestRunDryRunAndBoundedMaxItemsPerPass(t *testing.T) {
 	root, storePath, env := initTestRepo(t)
 	ctx := context.Background()

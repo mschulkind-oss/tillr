@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // The snapshot is written atomically by drain at a pass boundary. Reading it
 // never validates or activates a different policy on behalf of the loop.
 func policyWaitingRows(root string, rows []waitingRow) ([]waitingRow, error) {
-	path := filepath.Join(root, ".tillr", "loop", "backend-policy.json")
+	path := filepath.Join(settings.EffectiveLoopDir(root), "backend-policy.json")
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return rows, nil

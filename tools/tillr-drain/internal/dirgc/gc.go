@@ -50,6 +50,7 @@ type Options struct {
 	Root                               string
 	Store                              string
 	LaneRoot                           string
+	LoopDir                            string
 	RetainAge                          time.Duration
 	RetainAgeSet                       bool
 	MaxLoopRuns                        int
@@ -1481,7 +1482,10 @@ func gcLoopRuns(
 	prunedTotal *int,
 	withinBudget func() bool,
 ) error {
-	loopDir := filepath.Join(root, ".tillr", "loop")
+	loopDir := strings.TrimSpace(opts.LoopDir)
+	if loopDir == "" {
+		loopDir = drainmodel.LoopDir(root)
+	}
 	info, err := os.Lstat(loopDir)
 	if os.IsNotExist(err) {
 		return nil

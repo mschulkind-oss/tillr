@@ -771,7 +771,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Seat == triageSeatName {
 		if req.RunID != "" && lookupEnvValue(env, "TILLR_TRACE_DIR") == "" {
 			if traceRepo := triageRepoRoot(root, env); traceRepo != "" {
-				traceDir := filepath.Join(traceRepo, ".tillr", "loop", req.RunID)
+				traceDir := filepath.Join(settings.EffectiveLoopDir(traceRepo), req.RunID)
 				env = append(withoutEnv(env, "TILLR_TRACE_DIR"), "TILLR_TRACE_DIR="+traceDir)
 			}
 		}
@@ -991,7 +991,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	heartbeatPath := ""
 	traceDir := lookupEnvValue(cmd.Env, "TILLR_TRACE_DIR")
 	if bufferedEnvelope && traceDir == "" && req.RunID != "" && repoRoot != "" {
-		traceDir = filepath.Join(repoRoot, ".tillr", "loop", req.RunID)
+		traceDir = filepath.Join(settings.EffectiveLoopDir(repoRoot), req.RunID)
 	}
 	if traceDir != "" {
 		heartbeatPath = filepath.Join(traceDir, "proc-exec.jsonl")

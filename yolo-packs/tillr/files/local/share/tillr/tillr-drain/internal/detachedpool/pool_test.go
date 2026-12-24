@@ -177,6 +177,47 @@ func TestPoolWarmReuseZeroSecondWorktreeAddAndCleanReset(t *testing.T) {
 	}
 }
 
+func TestResolveDetachedRootUsesStorageDefaultsAndEnvOverride(t *testing.T) {
+	repo := t.TempDir()
+	laneRoot := filepath.Join(repo, "lanes")
+	if err := os.MkdirAll(laneRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte("[storage]\nephemeral_dir = \"ram\"\nscratch_dir = \"scratch\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(key string) string {
+		if key == Tier1MinFreeBytesEnv || key == Tier1MinFreePctEnv {
+			return "0"
+		}
+		return ""
+	}
+	healthy := func(string) (uint64, uint64, error) { return 100, 100, nil }
+	root, spilled := ResolveDetachedRoot(repo, laneRoot, getenv, healthy)
+	if spilled || root != filepath.Join(repo, "ram", repoScope(repo), "detached") {
+		t.Fatalf("configured Tier 1 = (%q, %v)", root, spilled)
+	}
+	full := func(string) (uint64, uint64, error) { return 100, 0, nil }
+	spillGetenv := func(string) string { return "" }
+	root, spilled = ResolveDetachedRoot(repo, laneRoot, spillGetenv, full)
+	want := filepath.Join(repo, "scratch", repoScope(repo), "detached")
+	if !spilled || root != want {
+		t.Fatalf("configured Tier 2 = (%q, %v), want %q", root, spilled, want)
+	}
+	envScratch := t.TempDir()
+	envGetenv := func(key string) string {
+		if key == ScratchDirEnv {
+			return envScratch
+		}
+		return ""
+	}
+	root, spilled = ResolveDetachedRoot(repo, laneRoot, envGetenv, full)
+	want = filepath.Join(envScratch, repoScope(repo), "detached")
+	if !spilled || root != want {
+		t.Fatalf("env Tier 2 = (%q, %v), want %q", root, spilled, want)
+	}
+}
+
 func TestPoolConservativeTier1ToTier2Spillover(t *testing.T) {
 	t.Parallel()
 	repo, rev1, rev2 := initTestRepo(t)

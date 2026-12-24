@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // Record layout constants for .tillr/loop.
@@ -20,8 +22,10 @@ const (
 	StepsFile = "steps.jsonl"
 )
 
-// LoopDir is where the loop's records live: <root>/.tillr/loop.
-func LoopDir(root string) string { return filepath.Join(root, TillrDir, LoopDirName) }
+// LoopDir is where the loop's records live. A configured Tier-2 scratch root
+// isolates them under <scratch>/<repo-scope>/loop; otherwise the historical
+// <root>/.tillr/loop path is preserved.
+func LoopDir(root string) string { return settings.EffectiveLoopDir(root) }
 
 // RunDir is one run's own record directory: <root>/.tillr/loop/<run-id>.
 func RunDir(root, runID string) string { return filepath.Join(LoopDir(root), runID) }

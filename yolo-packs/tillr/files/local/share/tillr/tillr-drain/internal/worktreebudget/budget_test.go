@@ -4,7 +4,30 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
+
+func TestMeasureRunLogsTier2Storage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"scratch\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	loop, err := settings.Tier2Path(root, "loop", os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(loop, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(loop, "run.log"), make([]byte, 321), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := MeasureRunLogs(root); got != 321 {
+		t.Fatalf("MeasureRunLogs = %d, want 321", got)
+	}
+}
 
 func TestMeasureLaneRootAndRunLogs(t *testing.T) {
 	t.Parallel()

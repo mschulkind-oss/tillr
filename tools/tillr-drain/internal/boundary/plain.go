@@ -168,7 +168,7 @@ func TakePlainBoundary(ctx context.Context, spec PlainBoundarySpec) (*PlainBound
 		if err != nil {
 			return nil, err
 		}
-		excludes := []string{filepath.Join(absRoot, ".tillr", "loop")}
+		excludes := []string{drainmodel.LoopDir(absRoot)}
 		if spec.Store != "" {
 			absStore, err := absCleanPath(spec.Store)
 			if err != nil {

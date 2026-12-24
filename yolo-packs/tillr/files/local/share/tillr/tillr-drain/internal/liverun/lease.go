@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // ErrLeaseBusy is returned when another live runner already holds the exclusive
@@ -24,7 +26,7 @@ type EnvLease struct {
 
 // LeasePath returns <root>/.tillr/loop/live/<env>/lease.lock.
 func LeasePath(root, env string) string {
-	return filepath.Join(root, ".tillr", "loop", "live", sanitizeFilenamePart(env), "lease.lock")
+	return filepath.Join(settings.EffectiveLoopDir(root), "live", sanitizeFilenamePart(env), "lease.lock")
 }
 
 // WorktreePath returns <lane-root>/.live/<env>/worktree.

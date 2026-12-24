@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
@@ -93,8 +94,16 @@ func CandidateDetachedRoots(repoRoot, laneRoot, legacyTmpDir string, getenv func
 		seen[c] = true
 		out = append(out, c)
 	}
-	add(EphemeralDetachedRoot(repoRoot, getenv(EphemeralDirEnv)))
-	add(ScratchDetachedRoot(repoRoot, laneRoot, getenv(ScratchDirEnv)))
+	ephemeral := getenv(EphemeralDirEnv)
+	if ephemeral == "" {
+		ephemeral, _ = settings.ResolveEphemeralDir(repoRoot, getenv)
+	}
+	scratch := getenv(ScratchDirEnv)
+	if scratch == "" {
+		scratch, _ = settings.ResolveScratchDir(repoRoot, getenv)
+	}
+	add(EphemeralDetachedRoot(repoRoot, ephemeral))
+	add(ScratchDetachedRoot(repoRoot, laneRoot, scratch))
 	if lane := strings.TrimSpace(laneRoot); lane != "" {
 		add(filepath.Join(canonicalBasePath(lane), FallbackScratchSubdir))
 	}

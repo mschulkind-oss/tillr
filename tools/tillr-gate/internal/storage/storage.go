@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 const (
@@ -49,10 +51,9 @@ const (
 // When TILLR_SCRATCH_DIR is unset, it falls back cleanly to <gitCommonDir>/tillr-gate.
 func ResolveGateCacheRoot(gitCommonDir string) string {
 	clean := filepath.Clean(strings.TrimSpace(gitCommonDir))
-	if scratch := strings.TrimSpace(os.Getenv(ScratchDirEnv)); scratch != "" {
-		if abs, err := filepath.Abs(scratch); err == nil {
-			scratch = abs
-		}
+	repoRoot := storageRepoRoot(clean)
+	scratch, _ := settings.ResolveScratchDir(repoRoot, os.Getenv)
+	if scratch != "" {
 		canonical := clean
 		if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != "" {
 			canonical = resolved
@@ -76,14 +77,15 @@ func ResolveEphemeralDir(fallbackDir string) string {
 // ResolveEphemeralDirWithStatus is ResolveEphemeralDir plus a boolean reporting whether
 // Tier 1 headroom was insufficient and allocation spilled to Tier 2 / fallback.
 func ResolveEphemeralDirWithStatus(fallbackDir string) (string, bool) {
-	tier1 := strings.TrimSpace(os.Getenv(EphemeralDirEnv))
+	repoRoot := storageRepoRoot("")
+	tier1, _ := settings.ResolveEphemeralDir(repoRoot, os.Getenv)
 	if tier1 == "" {
 		tier1 = defaultEphemeralDir()
 	}
 	if HasTier1Headroom(tier1) {
 		return tier1, false
 	}
-	if tier2 := strings.TrimSpace(os.Getenv(ScratchDirEnv)); tier2 != "" {
+	if tier2, _ := settings.ResolveScratchDir(repoRoot, os.Getenv); tier2 != "" {
 		return tier2, true
 	}
 	if fb := strings.TrimSpace(fallbackDir); fb != "" {
@@ -194,6 +196,27 @@ func parseEnvUint64(key string, fallback uint64) uint64 {
 		return fallback
 	}
 	return v
+}
+
+func storageRepoRoot(gitCommonDir string) string {
+	if clean := filepath.Clean(strings.TrimSpace(gitCommonDir)); clean != "." && clean != "" {
+		if filepath.Base(clean) == ".git" {
+			return filepath.Dir(clean)
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".tillr.toml")); err == nil {
+			return dir
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			break
+		}
+	}
+	return cwd
 }
 
 func nearestExistingDir(dir string) string {

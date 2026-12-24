@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 var (
@@ -76,7 +78,7 @@ func WriteScrubbedLog(root, target, commitSHA, runID, raw string, maxBytes int64
 	if safeRunID == "" {
 		safeRunID = "unknown"
 	}
-	dir := filepath.Join(absRoot, ".tillr", "loop", "ci-logs", safeTarget)
+	dir := filepath.Join(settings.EffectiveLoopDir(absRoot), "ci-logs", safeTarget)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating ci-logs dir %q: %w", dir, err)
 	}

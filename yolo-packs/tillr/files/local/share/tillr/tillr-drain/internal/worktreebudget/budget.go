@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // DirBytes records the measured disk usage of one worktree or scratch subdirectory.
@@ -322,12 +324,12 @@ func measureLaneRootWithCounts(laneRoot string, indexedLaneIDs []string, inUse m
 	return snap, worktreeCounts, nil
 }
 
-// MeasureRunLogs sums bytes under <root>/.tillr/loop.
+// MeasureRunLogs sums bytes under the configured loop directory.
 func MeasureRunLogs(root string) int64 {
 	if root == "" {
 		return 0
 	}
-	return dirBytes(filepath.Join(root, ".tillr", "loop"))
+	return dirBytes(settings.EffectiveLoopDir(root))
 }
 
 // FormatDirList formats worktree or scratch directory entries with their size

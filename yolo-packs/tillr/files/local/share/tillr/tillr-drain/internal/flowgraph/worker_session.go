@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -42,7 +43,7 @@ func AppendConflictContinuationPayload(prompt, root, runID string, c *item.Confl
 	}
 	delta := "New conflict payload for " + c.ConflictID + ":\n" + string(payload)
 	if root != "" && runID != "" {
-		delta += "\nCurrent conflict.json: " + filepath.Join(root, ".tillr", "loop", runID, "conflict.json")
+		delta += "\nCurrent conflict.json: " + filepath.Join(drainmodel.LoopDir(root), runID, "conflict.json")
 	}
 	delta += "\nRead this conflict record before acting; it is the new input for this design turn."
 	if strings.Contains(prompt, delta) {

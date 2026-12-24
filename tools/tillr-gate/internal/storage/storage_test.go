@@ -122,6 +122,37 @@ func TestResolveEphemeralDirHonorsExplicitTmpDirBeforeAutoSelection(t *testing.T
 	}
 }
 
+func TestResolveGateStorageConfigPrecedence(t *testing.T) {
+	repo := t.TempDir()
+	common := filepath.Join(repo, ".git")
+	if err := os.MkdirAll(common, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"scratch\"\nephemeral_dir = \"ram\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	t.Setenv(ScratchDirEnv, "")
+	t.Setenv(EphemeralDirEnv, "")
+	if got := ResolveGateCacheRoot(common); !strings.HasPrefix(got, filepath.Join(repo, "scratch", "tillr-gate-cache")+string(filepath.Separator)) {
+		t.Fatalf("configured cache root = %q", got)
+	}
+	t.Setenv(Tier1MinFreeBytesEnv, "0")
+	t.Setenv(Tier1MinFreePctEnv, "0")
+	t.Setenv(Tier1MinFreeInodesEnv, "0")
+	t.Setenv(Tier1MinFreeInodePctEnv, "0")
+	if got, spilled := ResolveEphemeralDirWithStatus(""); got != filepath.Join(repo, "ram") || spilled {
+		t.Fatalf("configured ephemeral = (%q, %v)", got, spilled)
+	}
+}
+
 func TestResolveEphemeralDirAndSpillover(t *testing.T) {
 	tier1 := t.TempDir()
 	tier2 := t.TempDir()

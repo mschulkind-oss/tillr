@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // telemetrySeqOffset partitions telemetry.db sequence numbers above state.db's
@@ -22,7 +24,14 @@ func telemetryDBPath(stateDBPath string) string {
 	if stateDBPath == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(stateDBPath), "telemetry.db")
+	stateDir := filepath.Dir(stateDBPath)
+	if filepath.Base(stateDir) == ".tillr" {
+		repoRoot := filepath.Dir(stateDir)
+		if path, err := settings.Tier2Path(repoRoot, "telemetry.db", os.Getenv); err == nil && path != "" {
+			return path
+		}
+	}
+	return filepath.Join(stateDir, "telemetry.db")
 }
 
 func telemetryDBExists(stateDBPath string) bool {

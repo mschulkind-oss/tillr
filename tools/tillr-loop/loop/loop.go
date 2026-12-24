@@ -930,7 +930,7 @@ func buildContext(kind string, args parsedArgs) (Ctx, error) {
 	}
 	workDir := args.workDir
 	if workDir == "" {
-		workDir = filepath.Join(root, ".tillr", "loop")
+		workDir = settings.EffectiveLoopDir(root)
 	}
 	now := args.now
 	if now == "" {

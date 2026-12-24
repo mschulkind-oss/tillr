@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // EndedWorkPrefix is the ref namespace for ended-item lane work.
@@ -292,6 +293,14 @@ func TakeBoundary(ctx context.Context, spec BoundarySpec) (*Boundary, error) {
 	}
 
 	lanePoolRoot := detachedpool.Tier2LanePoolRoot(repo, laneRoot, spec.LanePoolRoot, os.Getenv(detachedpool.ScratchDirEnv))
+	ephemeral := os.Getenv(detachedpool.EphemeralDirEnv)
+	if ephemeral == "" {
+		ephemeral, _ = settings.ResolveEphemeralDir(repo, os.Getenv)
+	}
+	scratch := os.Getenv(detachedpool.ScratchDirEnv)
+	if scratch == "" {
+		scratch, _ = settings.ResolveScratchDir(repo, os.Getenv)
+	}
 	snapshot := &Boundary{
 		Repo:                repo,
 		Targets:             targets,
@@ -300,8 +309,8 @@ func TakeBoundary(ctx context.Context, spec BoundarySpec) (*Boundary, error) {
 		SiblingDirs:         siblingDirs,
 		LaneRoot:            laneRoot,
 		LaneScope:           laneScope,
-		ReplayRoot:          EphemeralReplayRoot(repo, os.Getenv(EphemeralDirEnv)),
-		ScratchDetachedRoot: detachedpool.ScratchDetachedRoot(repo, laneRoot, os.Getenv(detachedpool.ScratchDirEnv)),
+		ReplayRoot:          EphemeralReplayRoot(repo, ephemeral),
+		ScratchDetachedRoot: detachedpool.ScratchDetachedRoot(repo, laneRoot, scratch),
 		LanePoolRoot:        lanePoolRoot,
 		Refs:                refs,
 		Worktrees:           worktrees,

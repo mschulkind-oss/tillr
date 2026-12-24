@@ -466,8 +466,9 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 		getenv = ps.childEnvValue
 	}
 	if repoRoot != "" {
-		addParent(detachedpool.EphemeralDetachedRoot(repoRoot, getenv(detachedpool.EphemeralDirEnv)))
-		addParent(detachedpool.ScratchDetachedRoot(repoRoot, laneRoot, getenv(detachedpool.ScratchDirEnv)))
+		for _, root := range detachedpool.CandidateDetachedRoots(repoRoot, laneRoot, "", getenv) {
+			addParent(root)
+		}
 	}
 	if laneRoot != "" {
 		addParent(filepath.Join(laneRoot, ".replay"))

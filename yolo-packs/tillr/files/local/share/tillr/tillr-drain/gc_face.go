@@ -11,9 +11,12 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // optionalRoots returns a one-element slice for a non-empty flag value, or nil.
@@ -66,15 +69,24 @@ func gcFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	diskBudget := repositorySettings.Worktrees.DiskBudgetBytes
-	if !repositorySettings.Worktrees.DiskBudgetSet && repositorySettings.Drain.WorktreeDiskBudgetSet {
+	diskBudget := repositorySettings.Worktrees.EffectiveDiskBudgetBytes(0)
+	if repositorySettings.Worktrees.DiskBudgetSet {
+		diskBudget = repositorySettings.Worktrees.DiskBudgetBytes
+	} else if repositorySettings.Drain.WorktreeDiskBudgetSet {
 		diskBudget = repositorySettings.Drain.WorktreeDiskBudget
+	} else {
+		limit, limitErr := standaloneRunningAgentLimit(context.Background(), *storePath)
+		if limitErr != nil {
+			return fail(limitErr)
+		}
+		diskBudget = repositorySettings.Worktrees.EffectiveDiskBudgetBytes(limit)
 	}
 	var probeErr error
 	rep, err := dirgc.Run(context.Background(), drain.PendingCheckoutLanes, dirgc.Options{
 		Root:                               *root,
 		Store:                              *storePath,
 		LaneRoot:                           *laneRoot,
+		LoopDir:                            drainmodel.LoopDir(*root),
 		RetainAge:                          retainAge,
 		RetainAgeSet:                       true,
 		MaxLoopRuns:                        *maxLoopRuns,
@@ -170,4 +182,35 @@ func gcFace(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-drain gc: %s\n", errMsg)
 	}
 	return record.ExitOK
+}
+
+func standaloneRunningAgentLimit(ctx context.Context, storePath string) (int, error) {
+	stored, err := runtimeconfig.Read(ctx, storePath)
+	if err != nil {
+		return 0, fmt.Errorf("gc: reading runtime config: %w", err)
+	}
+	if row, ok := stored[runtimeconfig.OrdinaryLanes]; ok {
+		return asInt(row.Value), nil
+	}
+
+	db, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return 0, fmt.Errorf("gc: opening store for running agent limit: %w", err)
+	}
+	defer db.Close()
+	count := 0
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		var hasLanes string
+		if err := r.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'lanes'`).Scan(&hasLanes); err != nil {
+			return nil
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE lane_id NOT LIKE 'express-%' AND lane_id NOT LIKE 'desk-%'`).Scan(&count)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("gc: counting ordinary lanes: %w", err)
+	}
+	if count > 0 {
+		return count, nil
+	}
+	return 2, nil
 }

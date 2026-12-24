@@ -312,7 +312,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 		}
 		var laneRows []laneRow
 		if err == nil {
-			laneRows, err = readWaitingLaneCapacityRows(ctx, *path, filepath.Join(filepath.Dir(*path), "loop"))
+			laneRows, err = readWaitingLaneCapacityRows(ctx, *path, defaultLoopDir(*path, ""))
 		}
 		if err == nil {
 			_, err = fmt.Fprintln(os.Stdout, laneCapacityLine(laneRows))
@@ -443,12 +443,16 @@ func (s *server) waitingPost(raw any, req *http.Request) (any, *apiFailure) {
 }
 
 func waitingLoopDir(storePath, root string) string {
-	beside := filepath.Join(filepath.Dir(storePath), "loop")
+	resolved := defaultLoopDir(storePath, "")
+	if resolved != filepath.Join(filepath.Dir(storePath), "loop") {
+		return resolved
+	}
+	beside := resolved
 	if matches, err := filepath.Glob(filepath.Join(beside, "drain-*.json")); err == nil && len(matches) > 0 {
 		return beside
 	}
 	if root != "" && root != "." {
-		underRoot := filepath.Join(root, ".tillr", "loop")
+		underRoot := settings.EffectiveLoopDir(root)
 		if matches, err := filepath.Glob(filepath.Join(underRoot, "drain-*.json")); err == nil && len(matches) > 0 {
 			return underRoot
 		}

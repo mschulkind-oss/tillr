@@ -384,7 +384,7 @@ func newServer(ctx context.Context, storePath, loopDir, laneRoot, traceBin, root
 			srv.problem.note, statusFor(srv.problem.code), srv.problem.code)
 	}
 	if loopDir == "" {
-		loopDir = filepath.Join(filepath.Dir(storePath), "loop")
+		loopDir = defaultLoopDir(storePath, "")
 	}
 	// The lane root defaults beside the store, exactly as the lanes and running faces
 	// default it. Until 2026-11-17 serve alone defaulted it to "", so every lane's stream

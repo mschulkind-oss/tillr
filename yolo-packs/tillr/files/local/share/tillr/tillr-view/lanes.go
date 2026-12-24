@@ -108,7 +108,7 @@ func lanesFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, usagef("lanes needs --store <path>")
 	}
 	if *loop == "" {
-		*loop = filepath.Join(filepath.Dir(*path), "loop")
+		*loop = defaultLoopDir(*path, "")
 	}
 	if *lanes == "" {
 		*lanes = defaultLaneRoot(filepath.Dir(*path))

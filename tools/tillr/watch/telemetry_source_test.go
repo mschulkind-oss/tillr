@@ -3,13 +3,31 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestTelemetryDBPathTier2Storage(t *testing.T) {
+	root := t.TempDir()
+	statePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"scratch\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	want := filepath.Join(root, "scratch", settings.RepoStorageScope(root), "telemetry.db")
+	if got := telemetryDBPath(statePath); got != want {
+		t.Fatalf("telemetryDBPath = %q, want %q", got, want)
+	}
+}
 
 func TestTillrStoreSourceMergesSiblingTelemetryDB(t *testing.T) {
 	t.Parallel()

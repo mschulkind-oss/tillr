@@ -2,8 +2,6 @@ package detachedpool
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 const (
@@ -192,17 +191,28 @@ func HasTier1Headroom(dir string, getenv func(string) string, statfsFn func(stri
 }
 
 // ResolveDetachedRoot chooses Tier 1 when conservative free-space headroom is met,
-// and otherwise spills safely to Tier 2 (TILLR_SCRATCH_DIR, falling back to
-// <laneRoot>/.pool-detached).
+// and otherwise spills safely to Tier 2. Environment values override [storage].
 func ResolveDetachedRoot(repoRoot, laneRoot string, getenv func(string) string, statfsFn func(string) (uint64, uint64, error)) (string, bool) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	tier1 := EphemeralDetachedRoot(repoRoot, getenv(EphemeralDirEnv))
+	ephemeral := getenv(EphemeralDirEnv)
+	if ephemeral == "" {
+		if configured, err := settings.ResolveEphemeralDir(repoRoot, getenv); err == nil {
+			ephemeral = configured
+		}
+	}
+	scratch := getenv(ScratchDirEnv)
+	if scratch == "" {
+		if configured, err := settings.ResolveScratchDir(repoRoot, getenv); err == nil {
+			scratch = configured
+		}
+	}
+	tier1 := EphemeralDetachedRoot(repoRoot, ephemeral)
 	if HasTier1Headroom(tier1, getenv, statfsFn) {
 		return tier1, false
 	}
-	if tier2 := ScratchDetachedRoot(repoRoot, laneRoot, getenv(ScratchDirEnv)); tier2 != "" {
+	if tier2 := ScratchDetachedRoot(repoRoot, laneRoot, scratch); tier2 != "" {
 		return tier2, true
 	}
 	return tier1, true
@@ -224,12 +234,20 @@ func (p *Pool) repoKey() string {
 
 // Tier1Root returns this pool's Tier-1 detached worktree directory.
 func (p *Pool) Tier1Root() string {
-	return EphemeralDetachedRoot(p.repoKey(), p.getenv(EphemeralDirEnv))
+	dir := p.getenv(EphemeralDirEnv)
+	if dir == "" {
+		dir, _ = settings.ResolveEphemeralDir(p.repoKey(), p.getenv)
+	}
+	return EphemeralDetachedRoot(p.repoKey(), dir)
 }
 
 // ScratchRoot returns this pool's Tier-2 spillover detached worktree directory.
 func (p *Pool) ScratchRoot() string {
-	return ScratchDetachedRoot(p.repoKey(), p.cfg.LaneRoot, p.getenv(ScratchDirEnv))
+	dir := p.getenv(ScratchDirEnv)
+	if dir == "" {
+		dir, _ = settings.ResolveScratchDir(p.repoKey(), p.getenv)
+	}
+	return ScratchDetachedRoot(p.repoKey(), p.cfg.LaneRoot, dir)
 }
 
 // ResolveRoot returns the directory new slots will be allocated in and whether
@@ -598,14 +616,7 @@ func worktreeInProgress(gitDir string) bool {
 	return false
 }
 
-func repoScope(repoRoot string) string {
-	key := repoRoot
-	if key != "" {
-		key = canonicalBasePath(key)
-	}
-	sum := sha256.Sum256([]byte(key))
-	return sanitizeComponent(filepath.Base(key)) + "-" + hex.EncodeToString(sum[:8])
-}
+func repoScope(repoRoot string) string { return settings.RepoStorageScope(repoRoot) }
 
 func canonicalBasePath(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
@@ -618,23 +629,6 @@ func canonicalBasePath(path string) string {
 		return filepath.Join(parent, filepath.Base(path))
 	}
 	return filepath.Clean(path)
-}
-
-func sanitizeComponent(name string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '-':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	trimmed := strings.Trim(b.String(), "-")
-	if trimmed == "" {
-		return "repo"
-	}
-	return trimmed
 }
 
 func parseEnvUint64(getenv func(string) string, key string, fallback uint64) uint64 {

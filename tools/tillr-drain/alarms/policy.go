@@ -8,13 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // ReadPolicy reads the loop's accepted policy, not an unaccepted edit on disk.
 // A caller can name an explicit policy, as on drain why, when there is no matching
 // snapshot. Absence of both leaves only recorded facts to report.
 func ReadPolicy(root, ref string) (*Policy, error) {
-	snapshot := filepath.Join(root, ".tillr", "loop", "backend-policy.json")
+	snapshot := filepath.Join(settings.EffectiveLoopDir(root), "backend-policy.json")
 	raw, err := os.ReadFile(snapshot)
 	var state struct {
 		Ref     string    `json:"ref"`

@@ -81,7 +81,7 @@ func passesFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, usagef("passes needs --store <path> and a positive --last")
 	}
 	if *loopDir == "" {
-		*loopDir = filepath.Join(filepath.Dir(*path), "loop")
+		*loopDir = defaultLoopDir(*path, "")
 	}
 	ctx := context.Background()
 	db, err := store.OpenRead(ctx, *path)

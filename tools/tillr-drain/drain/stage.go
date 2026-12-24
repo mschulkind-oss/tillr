@@ -1906,7 +1906,8 @@ func (s *LaneStager) cleanWorktreeForReuse(ctx context.Context, worktree string)
 	}
 	if len(poolCfg.DepsSyncCmd) > 0 {
 		stateFile := filepath.Join(filepath.Dir(worktree), ".slot-sync-state.json")
-		syncEnv := lanepool.SharedCacheEnv(subprocenv.Tool(nil).Build(), "", s.LaneRoot, "")
+		scratchDir, _ := settings.ResolveScratchDir(s.Root, os.Getenv)
+		syncEnv := lanepool.SharedCacheEnv(subprocenv.Tool(nil).Build(), scratchDir, s.LaneRoot, "")
 		if _, _, err := lanepool.SyncDeps(ctx, worktree, stateFile, poolCfg.PreservePaths, poolCfg.Lockfiles, poolCfg.DepsSyncCmd, syncEnv); err != nil {
 			return err
 		}

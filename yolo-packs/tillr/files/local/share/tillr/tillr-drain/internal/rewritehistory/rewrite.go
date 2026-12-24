@@ -709,7 +709,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		carriedByBranch["refs/heads/tillr/"+laneScope+"/"+pc.info.ItemID] = pc
 		for _, runDir := range []string{
 			filepath.Join(req.Root, ".tillr", "runs", pc.info.RunID),
-			filepath.Join(req.Root, ".tillr", "loop", pc.info.RunID),
+			filepath.Join(drainmodel.LoopDir(req.Root), pc.info.RunID),
 		} {
 			if _, serr := os.Stat(runDir); serr == nil {
 				for _, name := range []string{"base_sha", "item_base_sha"} {
@@ -1018,7 +1018,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		return res, err
 	}
 
-	if matches, _ := filepath.Glob(filepath.Join(req.Root, ".tillr", "loop", "*", "diff.patch")); len(matches) > 0 {
+	if matches, _ := filepath.Glob(filepath.Join(drainmodel.LoopDir(req.Root), "*", "diff.patch")); len(matches) > 0 {
 		res.LoopDiffNotice = true
 	}
 	return res, nil

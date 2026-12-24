@@ -218,7 +218,7 @@ func runningFace(args []string) (record.Envelope, int) {
 		now = parsed.UTC()
 	}
 	if *loopDir == "" {
-		*loopDir = filepath.Join(filepath.Dir(*storePath), "loop")
+		*loopDir = defaultLoopDir(*storePath, "")
 	}
 	if *laneRoot == "" {
 		*laneRoot = defaultLaneRoot(filepath.Dir(*storePath))

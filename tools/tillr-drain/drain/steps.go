@@ -445,7 +445,8 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 			runEnv = append(runEnv, "TILLR_TRACE_DIR="+traceDir)
 		}
 	}
-	runEnv = lanepool.SharedCacheEnv(runEnv, s.childEnvValue(detachedpool.ScratchDirEnv), s.LaneRoot, "")
+	scratchDir, _ := settings.ResolveScratchDir(s.Root, s.childEnvValue)
+	runEnv = lanepool.SharedCacheEnv(runEnv, scratchDir, s.LaneRoot, "")
 	childSpec(runEnv, s.LaneRoot).Apply(cmd)
 	// Both streams are regular files: even stdout must survive replacement of
 	// the loop. Close the parent's handles immediately after inheritance so the
@@ -2147,7 +2148,8 @@ func (s *ProcessSteps) checkProcessEnv(base []string, extra ...string) []string 
 	strip = append(strip, gateHintEnv...)
 	out := withoutProcessEnv(base, strip...)
 	out = append(out, "PYTHONDONTWRITEBYTECODE=1")
-	out = lanepool.SharedCacheEnv(out, s.childEnvValue(detachedpool.ScratchDirEnv), s.LaneRoot, "")
+	scratchDir, _ := settings.ResolveScratchDir(s.Root, s.childEnvValue)
+	out = lanepool.SharedCacheEnv(out, scratchDir, s.LaneRoot, "")
 	out = append(out, s.forkRootEnv()...)
 	out = append(out, s.gitCeilingEnv()...)
 	return append(out, extra...)

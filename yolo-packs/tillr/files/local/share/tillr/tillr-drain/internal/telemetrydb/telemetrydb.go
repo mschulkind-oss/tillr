@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
@@ -38,13 +39,20 @@ const (
 	DefaultPruneEvery = 100
 )
 
-// SiblingPath returns the telemetry.db path sibling to stateDBPath, or "" when
-// stateDBPath is empty.
+// SiblingPath returns telemetry.db in the configured Tier-2 repository scope,
+// or beside stateDBPath when Tier 2 is unset.
 func SiblingPath(stateDBPath string) string {
 	if stateDBPath == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(stateDBPath), FileName)
+	stateDir := filepath.Dir(stateDBPath)
+	if filepath.Base(stateDir) == ".tillr" {
+		repoRoot := filepath.Dir(stateDir)
+		if path, err := settings.Tier2Path(repoRoot, FileName, os.Getenv); err == nil && path != "" {
+			return path
+		}
+	}
+	return filepath.Join(stateDir, FileName)
 }
 
 // Sample is one raw high-frequency telemetry record in telemetry.db.

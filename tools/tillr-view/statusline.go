@@ -158,7 +158,7 @@ func statuslineFace(args []string, out io.Writer) int {
 		now = parsed.UTC()
 	}
 	if *loopDir == "" {
-		*loopDir = filepath.Join(filepath.Dir(resolvedStore), "loop")
+		*loopDir = defaultLoopDir(resolvedStore, "")
 	}
 	if *laneRoot == "" {
 		*laneRoot = defaultLaneRoot(filepath.Dir(resolvedStore))

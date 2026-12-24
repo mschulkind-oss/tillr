@@ -6,7 +6,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
+
+func TestDefaultLoopDirUsesTier2Storage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"scratch\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	want := filepath.Join(root, "scratch", settings.RepoStorageScope(root), "loop")
+	if got := defaultLoopDir(storePath, ""); got != want {
+		t.Fatalf("defaultLoopDir = %q, want %q", got, want)
+	}
+}
 
 func TestWaitingPolicyRefusalIsOneLineAndClears(t *testing.T) {
 	// TMPDIR is set to lane-owned durable scratch by the verification command.

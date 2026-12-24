@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -40,6 +41,26 @@ func captureDispatch(t *testing.T, args ...string) (int, string, string) {
 	outR.Close()
 	errR.Close()
 	return code, string(outBytes), string(errBytes)
+}
+
+func TestStandaloneRunningAgentLimitUsesStoredZeroThenLaneCount(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.OrdinaryLanes, 0, "test", time.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := standaloneRunningAgentLimit(ctx, storePath); err != nil || got != 0 {
+		t.Fatalf("stored zero limit = (%d, %v), want (0, nil)", got, err)
+	}
 }
 
 func TestGCFaceUsageAndExecution(t *testing.T) {

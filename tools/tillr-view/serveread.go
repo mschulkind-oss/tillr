@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/intakemeta"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -1634,7 +1635,11 @@ func defaultLoopDir(storePath, loopDir string) string {
 	if storePath == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(storePath), "loop")
+	stateDir := filepath.Dir(storePath)
+	if filepath.Base(stateDir) == ".tillr" {
+		return settings.EffectiveLoopDir(filepath.Dir(stateDir))
+	}
+	return filepath.Join(stateDir, "loop")
 }
 
 // readLanes answers every lane, ordered by id.

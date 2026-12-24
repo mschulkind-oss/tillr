@@ -2052,6 +2052,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		Root:                               l.cfg.Root,
 		Store:                              l.cfg.Store,
 		LaneRoot:                           l.cfg.LaneRoot,
+		LoopDir:                            drainmodel.LoopDir(l.cfg.Root),
 		MaxItemsPerPass:                    dirgc.DefaultPeriodicMaxItems,
 		WorktreeDiskBudgetBytes:            diskBudgetBytes,
 		SkipKnownItemWorktrees:             l.cfg.ItemWorktrees,

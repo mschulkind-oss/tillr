@@ -779,7 +779,7 @@ func measureRunLogs(root string) int64 {
 	if root == "" {
 		return 0
 	}
-	loopDir := filepath.Join(root, ".tillr", "loop")
+	loopDir := settings.EffectiveLoopDir(root)
 	return runLogsCache.get(loopDir, func() int64 {
 		return dirBytesCount(loopDir)
 	})

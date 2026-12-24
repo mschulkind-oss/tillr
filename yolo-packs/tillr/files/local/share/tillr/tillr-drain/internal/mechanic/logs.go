@@ -214,7 +214,7 @@ func discoverAllowedLogRoots(rootDir, laneRoot string) []logRoot {
 		}
 	}
 
-	loopDir := filepath.Join(rootDir, ".tillr", "loop")
+	loopDir := drainmodel.LoopDir(rootDir)
 	if loopEntries, err := os.ReadDir(loopDir); err == nil {
 		for _, ent := range loopEntries {
 			if ent.IsDir() && strings.HasPrefix(ent.Name(), "run-") {

@@ -68,7 +68,7 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 		*laneRoot = defaultLaneRoot(storeDir)
 	}
 	if *loopDir == "" {
-		*loopDir = filepath.Join(storeDir, "loop")
+		*loopDir = defaultLoopDir(*storePath, "")
 	}
 
 	ctx := context.Background()

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 func TestOpenPragmasAndMissingReadOnly(t *testing.T) {
@@ -396,6 +398,29 @@ func TestConcurrentQueryOnlyReadersDoNotBlockWriter(t *testing.T) {
 	got, err := r.Count(ctx, "drain.loop-pass")
 	if err != nil || got != numWrites+1 {
 		t.Fatalf("final Count = (%d, %v), want %d", got, err, numWrites+1)
+	}
+}
+
+func TestSiblingPathTier2StoragePrecedence(t *testing.T) {
+	root := t.TempDir()
+	statePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"scratch\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	path := SiblingPath(statePath)
+	want := filepath.Join(root, "scratch", settings.RepoStorageScope(root), FileName)
+	if path != want {
+		t.Fatalf("SiblingPath = %q, want %q", path, want)
+	}
+	envScratch := t.TempDir()
+	t.Setenv("TILLR_SCRATCH_DIR", envScratch)
+	want = filepath.Join(envScratch, settings.RepoStorageScope(root), FileName)
+	if got := SiblingPath(statePath); got != want {
+		t.Fatalf("env SiblingPath = %q, want %q", got, want)
 	}
 }
 
