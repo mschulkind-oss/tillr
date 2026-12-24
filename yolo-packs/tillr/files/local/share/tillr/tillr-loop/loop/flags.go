@@ -19,32 +19,33 @@ type flagDef struct {
 }
 
 type parsedArgs struct {
-	checkArgv     bool
-	item          string
-	lane          string
-	run           string
-	worktree      string
-	base          string
-	head          string
-	root          string
-	store         string
-	workDir       string
-	now           string
-	tillrGate     string
-	tillrLand     string
-	tillrItem     string
-	registry      string
-	gateProgram   string
-	baseRef       string
-	messageFrom   string
-	observedTrunk string
-	kind          string
-	verdict       string
-	only          string
-	all           bool
-	since         string
-	scopeOwns     []string
-	sharedPaths   []string
+	checkArgv          bool
+	item               string
+	lane               string
+	run                string
+	worktree           string
+	base               string
+	head               string
+	root               string
+	store              string
+	workDir            string
+	now                string
+	tillrGate          string
+	tillrLand          string
+	tillrItem          string
+	registry           string
+	gateProgram        string
+	baseRef            string
+	messageFrom        string
+	observedTrunk      string
+	regeneratedVerdict string
+	kind               string
+	verdict            string
+	only               string
+	all                bool
+	since              string
+	scopeOwns          []string
+	sharedPaths        []string
 }
 
 func flagsFor(kind string) []flagDef {
@@ -107,6 +108,7 @@ func flagsFor(kind string) []flagDef {
 			flagDef{name: "--base-ref", help: "the branch the base sha is on"},
 			flagDef{name: "--message-from", help: "the commit in base..head whose message and author date to land"},
 			flagDef{name: "--observed-trunk", help: "the loop's last observed trunk tip, handed to `tillr-land pass`, which refuses with trunk-rewritten if the trunk no longer contains it"},
+			flagDef{name: "--regenerated-verdict", help: "the gate.verdict for the exact regenerated commit named by a regenerated-tree-ungated refusal"},
 			flagDef{name: "--kind", choices: []string{"final", "early"}, help: "the landing kind: final or early"},
 			flagDef{name: "--scope-owns", repeats: true, help: "a [scope] owns glob the landed change must stay inside, forwarded to `tillr-land pass`; repeatable"},
 			flagDef{name: "--shared-path", repeats: true, help: "a glob the item may change outside [scope] owns (its shared_paths), forwarded to `tillr-land pass`; repeatable"},
@@ -280,6 +282,7 @@ func parseArgs(kind string, args []string, stdout, stderr io.Writer) (parsedArgs
 	out.baseRef = values["--base-ref"]
 	out.messageFrom = values["--message-from"]
 	out.observedTrunk = values["--observed-trunk"]
+	out.regeneratedVerdict = values["--regenerated-verdict"]
 	out.kind = values["--kind"]
 	out.verdict = values["--verdict"]
 	out.only = values["--only"]

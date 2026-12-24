@@ -1,6 +1,11 @@
 package steps
 
-import "github.com/mschulkind-oss/tillr-drain/redcap"
+import (
+	"github.com/mschulkind-oss/tillr-drain/redcap"
+	"github.com/mschulkind-oss/tillr-land/land"
+)
+
+type Regeneration = land.Regeneration
 
 type LandObservation struct {
 	RunID  string          `json:"run_id"`
@@ -33,6 +38,9 @@ type LandOutcome struct {
 	Result          string
 	Reason          string
 	ConflictPaths   []string
+	// Regeneration is present when the lander needs an exact regenerated commit gated
+	// before the landing can be retried.
+	Regeneration *Regeneration
 	// TrunkBefore is the trunk commit a squash conflict was read against.
 	TrunkBefore string
 }

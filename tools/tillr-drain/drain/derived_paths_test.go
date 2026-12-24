@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -50,6 +51,24 @@ func assertDispatched(t *testing.T, l *Loop, want ...string) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("dispatched %v, want %v", got, want)
+	}
+}
+
+func TestRepositorySettingsLoadPackSyncRegenerator(t *testing.T) {
+	cfg, err := settings.Read(filepath.Clean("../../.."))
+	if err != nil {
+		t.Fatalf("settings.Read: %v", err)
+	}
+	if len(cfg.Land.Regenerators) != 1 {
+		t.Fatalf("regenerators = %+v", cfg.Land.Regenerators)
+	}
+	got := cfg.Land.Regenerators[0]
+	if got.ID != "pack-sync" || !slices.Equal(got.Command, []string{"just", "pack-sync"}) ||
+		!slices.Equal(got.DerivedPaths, []string{"yolo-packs/tillr/**"}) {
+		t.Fatalf("pack-sync regenerator = %+v", got)
+	}
+	if got.Timeout.String() != "10m0s" {
+		t.Fatalf("timeout = %s", got.Timeout)
 	}
 }
 

@@ -121,29 +121,30 @@ type Step struct {
 }
 
 type Ctx struct {
-	Item             string
-	Lane             string
-	Run              string
-	Worktree         string
-	Base             string
-	Head             string
-	Root             string
-	Store            string
-	WorkDir          string
-	Now              string
-	Registry         string
-	GateProgram      string
-	BaseRef          string
-	MessageFrom      string
-	ObservedTrunk    string
-	ScopeOwns        []string
-	SharedPaths      []string
-	Kind             string
-	Verdict          string
-	GateBin          string
-	LandBin          string
-	ItemBin          string
-	PriorVerdictsRun string
+	Item               string
+	Lane               string
+	Run                string
+	Worktree           string
+	Base               string
+	Head               string
+	Root               string
+	Store              string
+	WorkDir            string
+	Now                string
+	Registry           string
+	GateProgram        string
+	BaseRef            string
+	MessageFrom        string
+	ObservedTrunk      string
+	RegeneratedVerdict string
+	ScopeOwns          []string
+	SharedPaths        []string
+	Kind               string
+	Verdict            string
+	GateBin            string
+	LandBin            string
+	ItemBin            string
+	PriorVerdictsRun   string
 }
 
 func (c Ctx) runDir() string       { return filepath.Join(c.WorkDir, c.Run) }
@@ -622,6 +623,9 @@ func composeLand(ctx Ctx, dry bool) ([]Step, error) {
 	if ctx.ObservedTrunk != "" {
 		argv = append(argv, "--observed-trunk", ctx.ObservedTrunk)
 	}
+	if ctx.RegeneratedVerdict != "" {
+		argv = append(argv, "--regenerated-verdict", ctx.RegeneratedVerdict)
+	}
 	if ctx.Kind != "" {
 		argv = append(argv, "--kind", ctx.Kind)
 	}
@@ -941,28 +945,29 @@ func buildContext(kind string, args parsedArgs) (Ctx, error) {
 		registry = os.Getenv(registryEnv)
 	}
 	return Ctx{
-		Item:          args.item,
-		Lane:          args.lane,
-		Run:           args.run,
-		Worktree:      resolvePath(args.worktree),
-		Base:          args.base,
-		Head:          args.head,
-		Root:          root,
-		Store:         store,
-		WorkDir:       workDir,
-		Now:           now,
-		Registry:      registry,
-		GateProgram:   args.gateProgram,
-		BaseRef:       args.baseRef,
-		MessageFrom:   args.messageFrom,
-		ObservedTrunk: args.observedTrunk,
-		ScopeOwns:     args.scopeOwns,
-		SharedPaths:   args.sharedPaths,
-		Kind:          args.kind,
-		Verdict:       args.verdict,
-		GateBin:       args.tillrGate,
-		LandBin:       args.tillrLand,
-		ItemBin:       args.tillrItem,
+		Item:               args.item,
+		Lane:               args.lane,
+		Run:                args.run,
+		Worktree:           resolvePath(args.worktree),
+		Base:               args.base,
+		Head:               args.head,
+		Root:               root,
+		Store:              store,
+		WorkDir:            workDir,
+		Now:                now,
+		Registry:           registry,
+		GateProgram:        args.gateProgram,
+		BaseRef:            args.baseRef,
+		MessageFrom:        args.messageFrom,
+		ObservedTrunk:      args.observedTrunk,
+		RegeneratedVerdict: args.regeneratedVerdict,
+		ScopeOwns:          args.scopeOwns,
+		SharedPaths:        args.sharedPaths,
+		Kind:               args.kind,
+		Verdict:            args.verdict,
+		GateBin:            args.tillrGate,
+		LandBin:            args.tillrLand,
+		ItemBin:            args.tillrItem,
 	}, nil
 }
 

@@ -498,6 +498,7 @@ func planFace(args []string) int {
 	}
 	tick.Comments = repositorySettings.Comments
 	tick.ItemWorktrees = true
+	tick.DerivedPaths = drain.ReadPassDerivedPathInputs(context.Background(), *root, repositorySettings.Land)
 	// The policy is loaded before the store is read, so a tick naming an unreadable
 	// policy is refused as malformed input rather than silently holding every item with
 	// `no-policy`.
@@ -604,6 +605,7 @@ func onceFace(args []string) int {
 	}
 	tick.Comments = repositorySettings.Comments
 	tick.ItemWorktrees = true
+	tick.DerivedPaths = drain.ReadPassDerivedPathInputs(context.Background(), *root, repositorySettings.Land)
 	policy, err := readPolicy(*root, tick.PolicyRef)
 	if err != nil {
 		return fail(err)

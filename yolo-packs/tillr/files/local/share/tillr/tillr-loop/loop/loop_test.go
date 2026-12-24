@@ -844,12 +844,13 @@ func TestLandExitMappingAndFlags(t *testing.T) {
 	}
 
 	f.clearLog()
-	code, _, stderr = f.runAdapter("land", "--message-from", "worker-sha", "--observed-trunk", f.base, "--kind", "early")
+	regenerated := filepath.Join(f.runDir, "gate.regenerated.verdict.json")
+	code, _, stderr = f.runAdapter("land", "--message-from", "worker-sha", "--observed-trunk", f.base, "--regenerated-verdict", regenerated, "--kind", "early")
 	if code != ExitPass {
 		t.Fatalf("got %d: %s", code, stderr)
 	}
 	calls = f.calls()
-	want := wantPlain + " --message-from worker-sha --observed-trunk " + f.base + " --kind early"
+	want := wantPlain + " --message-from worker-sha --observed-trunk " + f.base + " --regenerated-verdict " + regenerated + " --kind early"
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("pass got %v, want %q", calls, want)
 	}
@@ -893,7 +894,7 @@ func TestDescribeContract(t *testing.T) {
 	}
 	expected := map[string][]string{
 		"gate":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root"},
-		"land":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--observed-trunk", "--base-ref", "--message-from", "--kind"},
+		"land":       {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--observed-trunk", "--base-ref", "--message-from", "--regenerated-verdict", "--kind"},
 		"verdict":    {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--store", "--verdict"},
 		"fixer-gate": {"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root", "--only"},
 		"replay":     {"--only"},

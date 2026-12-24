@@ -47,6 +47,12 @@ paths = ["docs/design/", "docs/roadmap.md"]
 # Keeps the tracked list of disabled tests beside the other gate data files.
 disabled_tests = "tools/gate/disabled-tests.json"
 
+[[land.regenerators]]
+id = "pack-sync"
+command = ["just", "pack-sync"]
+derived_paths = ["yolo-packs/tillr/**"]
+timeout = "10m"
+
 [[tickets.route]]
 kind = "bug"
 trust = "*"

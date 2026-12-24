@@ -122,19 +122,54 @@ func (l *Loop) trunkLandRevision(ctx context.Context, tip string) string {
 	return committed.Revision()
 }
 
-// derivedPathInputs answers the derived paths this loop's settings declare, with the revision
-// of those settings and of the ones the lander reads at the pass's trunk tip. The planner
-// ignores the paths only when the two are the same (D-FP11).
-func (l *Loop) derivedPathInputs(refs *startRefs) internalplanner.DerivedPathInputs {
-	running := l.landSettings()
-	if refs == nil || refs.LandRevision == "" || len(running.Regenerators) == 0 {
+// PassDerivedPathInputs answers the trusted planner input for one running [land]
+// declaration and the revision the lander read from the same trunk tip. No revision means
+// the planner conservatively keeps every generated path in the worker's claim.
+func PassDerivedPathInputs(running settings.Land, landerRevision string) internalplanner.DerivedPathInputs {
+	if landerRevision == "" || len(running.Regenerators) == 0 {
 		return internalplanner.DerivedPathInputs{}
 	}
 	return internalplanner.DerivedPathInputs{
 		PlannerRevision: running.Revision(),
-		LanderRevision:  refs.LandRevision,
+		LanderRevision:  landerRevision,
 		Patterns:        running.DerivedPaths(),
 	}
+}
+
+// ReadPassDerivedPathInputs builds the same input for standalone plan, once and why
+// faces. They read the repository's live settings as the planner and the committed trunk
+// snapshot as the lander; an unreadable land contract excludes nothing.
+func ReadPassDerivedPathInputs(ctx context.Context, root string, running settings.Land) internalplanner.DerivedPathInputs {
+	if root == "" || len(running.Regenerators) == 0 {
+		return internalplanner.DerivedPathInputs{}
+	}
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return internalplanner.DerivedPathInputs{}
+	}
+	tip, err := actionCommand(ctx, root, "git", "rev-parse", cfg.TrunkBranch())
+	if err != nil {
+		return internalplanner.DerivedPathInputs{}
+	}
+	trunk, err := land.OpenTrunk(root)
+	if err != nil {
+		return internalplanner.DerivedPathInputs{}
+	}
+	trunk.SetContext(ctx)
+	committed, err := trunk.LandSettings(strings.TrimSpace(tip))
+	if err != nil {
+		return internalplanner.DerivedPathInputs{}
+	}
+	return PassDerivedPathInputs(running, committed.Revision())
+}
+
+// derivedPathInputs uses the loop's already-pinned trunk observation so scheduling
+// cannot read a newer contract than the rest of the pass.
+func (l *Loop) derivedPathInputs(refs *startRefs) internalplanner.DerivedPathInputs {
+	if refs == nil {
+		return internalplanner.DerivedPathInputs{}
+	}
+	return PassDerivedPathInputs(l.landSettings(), refs.LandRevision)
 }
 
 func (l *Loop) candidateSizeLimitsSettings() *settings.CandidateSizeLimits {

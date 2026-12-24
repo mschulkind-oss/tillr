@@ -1621,13 +1621,36 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	if err := CheckTrunkWorktree(ctx, s.Root); err != nil {
 		return LandOutcome{}, err
 	}
-	extra, err := s.landArgs(ctx, candidate)
+	baseArgs, err := s.landArgs(ctx, candidate)
 	if err != nil {
 		return LandOutcome{}, err
 	}
-	code, out, span, err := s.programWithEnv(ctx, "land", ".", s.LandProgram, candidate, []string{"TILLR_LAND_OBSERVE=1"}, extra...)
+	const maxRegeneratedGates = 5
+	regeneratedVerdict := ""
+	for gates := 0; ; gates++ {
+		args := append([]string(nil), baseArgs...)
+		if regeneratedVerdict != "" {
+			args = append(args, "--regenerated-verdict", regeneratedVerdict)
+		}
+		outcome, regeneration, err := s.landAttempt(ctx, candidate, args)
+		if err != nil || outcome.Reason != land.ReasonRegeneratedTreeUngated || gates == maxRegeneratedGates {
+			return outcome, err
+		}
+		if regeneration == nil || regeneration.BaseSHA == "" || regeneration.Commit == "" || regeneration.Tree == "" {
+			return LandOutcome{}, Internalf("the lander refused %s without a regenerated base, commit and tree", land.ReasonRegeneratedTreeUngated)
+		}
+		verdictPath, err := s.gateRegenerated(ctx, candidate, regeneration)
+		if err != nil {
+			return LandOutcome{}, err
+		}
+		regeneratedVerdict = verdictPath
+	}
+}
+
+func (s *ProcessSteps) landAttempt(ctx context.Context, candidate Candidate, args []string) (LandOutcome, *land.Regeneration, error) {
+	code, out, span, err := s.programWithEnv(ctx, "land", ".", s.LandProgram, candidate, []string{"TILLR_LAND_OBSERVE=1"}, args...)
 	if err != nil {
-		return LandOutcome{}, err
+		return LandOutcome{}, nil, err
 	}
 	outcome := LandOutcome{}
 	switch code {
@@ -1636,18 +1659,18 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	case record.ExitNegative:
 		outcome.Result = LandRefused
 	default:
-		return LandOutcome{}, Externalf("the land program answered exit %d for %s%s", code, candidate.ItemID, stderrReason(span))
+		return LandOutcome{}, nil, Externalf("the land program answered exit %d for %s%s", code, candidate.ItemID, stderrReason(span))
 	}
 	if strings.TrimSpace(out) == "" {
-		return LandOutcome{}, fmt.Errorf("%w: the land program wrote no record for %s", errLandRecordMissing, candidate.ItemID)
+		return LandOutcome{}, nil, fmt.Errorf("%w: the land program wrote no record for %s", errLandRecordMissing, candidate.ItemID)
 	}
 	env, err := record.Decode([]byte(out))
 	if err != nil {
-		return LandOutcome{}, Internalf("reading the land record for %s: %v", candidate.ItemID, err)
+		return LandOutcome{}, nil, Internalf("reading the land record for %s: %v", candidate.ItemID, err)
 	}
 	var landing land.Landing
 	if err := json.Unmarshal(env.Payload, &landing); err != nil {
-		return LandOutcome{}, Internalf("reading the land payload for %s: %v", candidate.ItemID, err)
+		return LandOutcome{}, nil, Internalf("reading the land payload for %s: %v", candidate.ItemID, err)
 	}
 	if landing.Result != "" {
 		outcome.Result = landing.Result
@@ -1656,20 +1679,61 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	outcome.RedCap = landing.RedCap
 	outcome.Reason = landing.Reason
 	outcome.ConflictPaths = landing.ConflictPaths
+	outcome.Regeneration = landing.Regeneration
 	if landing.LockObservation != nil {
 		events := make([]LandLockEvent, len(landing.LockObservation.Events))
 		for i, ev := range landing.LockObservation.Events {
 			events[i] = LandLockEvent{Kind: ev.Kind, AtNS: ev.AtNS}
 		}
-		outcome.LockObservation = &LandObservation{
-			RunID:  landing.LockObservation.RunID,
-			Events: events,
-		}
+		outcome.LockObservation = &LandObservation{RunID: landing.LockObservation.RunID, Events: events}
 	}
 	if err := s.saveLandObservation(candidate.RunID, landing.LockObservation); err != nil {
-		return LandOutcome{}, landingMeasurementError(err)
+		return LandOutcome{}, nil, landingMeasurementError(err)
 	}
-	return outcome, nil
+	return outcome, landing.Regeneration, nil
+}
+
+// gateRegenerated judges the exact commit the lander prepared against the exact trunk
+// parent it names. The verdict is written beside the run's other evidence and handed to
+// the next land attempt; it is never substituted for the candidate's original verdict.
+func (s *ProcessSteps) gateRegenerated(ctx context.Context, candidate Candidate, regeneration *land.Regeneration) (string, error) {
+	worktree, release, err := s.AcquireDetachedWorktree(ctx, regeneration.Commit)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	regenCandidate := candidate
+	regenCandidate.RunID = candidate.RunID + "-regenerated-" + regeneration.Commit
+	regenCandidate.Worktree = worktree
+	regenCandidate.BaseSHA = regeneration.BaseSHA
+	regenCandidate.HeadSHA = regeneration.Commit
+	program := s.GateProgram
+	fork := strings.TrimPrefix(candidate.BaseRef, "refs/heads/patch/")
+	if s.hooks == nil && fork != candidate.BaseRef {
+		program = "tillr-drain fork-gate --fork " + fork
+	}
+	code, out, span, err := s.programWithEnv(ctx, "regenerated-gate", worktree, program, regenCandidate, nil)
+	if err != nil {
+		return "", err
+	}
+	if code != record.ExitOK && code != record.ExitNegative {
+		return "", Externalf("the gate program answered exit %d for regenerated commit %s%s", code, shortSHA(regeneration.Commit), stderrReason(span))
+	}
+	verdict, err := land.DecodeVerdict([]byte(out))
+	if err != nil {
+		return "", Usagef("the gate %q answered no gate.verdict record for regenerated commit %s: %v", program, shortSHA(regeneration.Commit), err)
+	}
+	if verdict.BaseSHA != regeneration.BaseSHA || verdict.TreeSHA != regeneration.Tree {
+		return "", Usagef("the gate %q judged regenerated commit %s for another tree or base", program, shortSHA(regeneration.Commit))
+	}
+	path := filepath.Join(RunDir(s.Root, candidate.RunID), "gate.regenerated-"+regeneration.Commit+".verdict.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", Externalf("creating the regenerated gate directory: %v", err)
+	}
+	if err := writeFileAtomic(path, []byte(out), 0o600); err != nil {
+		return "", Externalf("writing the regenerated gate verdict: %v", err)
+	}
+	return path, nil
 }
 
 // landRefusalDetail preserves the lander's durable refusal words and the paths that
@@ -1875,7 +1939,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 	}
 	argv := s.programArgv(program, candidate, extra...)
 	var cmd *exec.Cmd
-	gateCheck := step == "gate" || step == "fixer-gate"
+	gateCheck := step == "gate" || step == "regenerated-gate" || step == "fixer-gate"
 	if s.isHookCommand(program) {
 		// The definition selects this exact executable, even at the legacy
 		// adapter path. Only CLI programs opt into the embedded adapter.

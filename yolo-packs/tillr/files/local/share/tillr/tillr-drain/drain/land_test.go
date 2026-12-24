@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -86,6 +87,97 @@ func TestLandForwardsOnlyAnExplicitWorkerHead(t *testing.T) {
 				t.Fatalf("worker head not forwarded: %s", raw)
 			}
 		})
+	}
+}
+
+func TestLandRegatesExactCommitBeforeRetry(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("source\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "source.txt")
+	runGit(t, root, "commit", "-m", "base")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "generated.txt"), []byte("generated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "generated.txt")
+	runGit(t, root, "commit", "-m", "regenerated")
+	commit := runGit(t, root, "rev-parse", "HEAD")
+	tree := runGit(t, root, "rev-parse", "HEAD^{tree}")
+	makeRecord := func(kind string, payload any) string {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := record.Encode(record.Envelope{
+			RecordVersion: record.SupportedVersion, Kind: kind, ID: kind + "-test",
+			Producer:  record.Producer{System: record.System, Utility: "test", Version: "0.1.0"},
+			CreatedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), Payload: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	lockObservation := map[string]any{"run_id": "run", "events": []map[string]any{{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}}}
+	refusal := makeRecord("land.landing", map[string]any{
+		"landing_id": "landing-regen", "item_id": "item", "run_id": "run", "result": "refused",
+		"reason": land.ReasonRegeneratedTreeUngated, "lock_observation": lockObservation,
+		"regeneration": map[string]any{"settings_revision": "rev", "regenerators": []string{"pack-sync"},
+			"base_sha": base, "input_tree": tree, "tree": tree, "commit": commit},
+	})
+	landed := makeRecord("land.landing", map[string]any{
+		"landing_id": "landing-done", "item_id": "item", "run_id": "run", "result": "landed", "trunk_after": commit,
+		"lock_observation": lockObservation,
+	})
+	verdict := makeRecord("gate.verdict", map[string]any{
+		"verdict_id": "verdict-regen", "plan_id": "plan", "registry_digest": "digest",
+		"base_sha": base, "tree_sha": tree, "result": "pass", "checks": []any{},
+	})
+	bin := t.TempDir()
+	landLog := filepath.Join(bin, "land.args")
+	gateLog := filepath.Join(bin, "gate.args")
+	landProgram := filepath.Join(bin, "land")
+	landScript := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$@\" >> '" + landLog + "'\n" +
+		"prev=''\nverdict=''\nfor arg in \"$@\"; do if [ \"$prev\" = --regenerated-verdict ]; then verdict=$arg; fi; prev=$arg; done\n" +
+		"if [ -n \"$verdict\" ]; then test -s \"$verdict\" || exit 9; printf '%s\\n' '" + landed + "'; exit 0; fi\n" +
+		"printf '%s\\n' '" + refusal + "'\nexit 1\n"
+	if err := os.WriteFile(landProgram, []byte(landScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gateProgram := filepath.Join(bin, "gate")
+	if err := os.WriteFile(gateProgram, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+gateLog+"'\nprintf '%s\\n' '"+verdict+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := &ProcessSteps{Root: root, GateProgram: gateProgram, LandProgram: landProgram}
+	outcome, err := steps.Land(context.Background(), Candidate{
+		ItemID: "item", LaneID: "lane", RunID: "run", Worktree: root, BaseSHA: base, HeadSHA: commit,
+	})
+	if err != nil {
+		t.Fatalf("Land: %v", err)
+	}
+	if outcome.Result != LandLanded || outcome.TrunkAfter != commit {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	gateArgs, err := os.ReadFile(gateLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--base\n" + base, "--head\n" + commit} {
+		if !strings.Contains(string(gateArgs), want) {
+			t.Fatalf("regenerated gate args %q do not contain %q", gateArgs, want)
+		}
+	}
+	landArgs, err := os.ReadFile(landLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(landArgs), "--regenerated-verdict\n") {
+		t.Fatalf("land retry args do not contain --regenerated-verdict: %s", landArgs)
 	}
 }
 

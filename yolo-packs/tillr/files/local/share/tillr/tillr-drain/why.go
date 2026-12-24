@@ -88,6 +88,7 @@ func whyFace(args []string) int {
 		return fail(drain.Usagef("%v", err))
 	}
 	tick := drain.Pass{Now: *now, Root: *root, StorePath: *path, Comments: repositorySettings.Comments, ItemWorktrees: true, ClassifyUnanchored: true}
+	tick.DerivedPaths = drain.ReadPassDerivedPathInputs(ctx, *root, repositorySettings.Land)
 	if tick.Now == "" {
 		tick.Now = time.Now().UTC().Format(time.RFC3339)
 	}
