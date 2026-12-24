@@ -455,6 +455,7 @@ func (l *Loop) extraActiveRunsLocked() []internalplanner.ActiveRun {
 // review readers) observe the slot immediately. A non-empty replacesRunID names
 // an exited parent run whose backend and seat occupancy the slot takes over.
 func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID, backend, seat, pool, replacesRunID string) (bool, string, error) {
+	baselines := internalplanner.CapBaselines(l.currentPolicy())
 	l.scale.mu.Lock()
 	defer l.scale.mu.Unlock()
 
@@ -465,10 +466,11 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 		}
 		var capHold string
 		readErr := rd.ReadTx(ctx, func(r *store.Reader) error {
-			backendCaps, seatCaps, err := runtimeconfig.ReadCapsFromReader(r)
+			resolved, err := runtimeconfig.ResolveCapsFromReader(r, baselines)
 			if err != nil {
 				return err
 			}
+			backendCaps, seatCaps := resolved.PositiveBackendSeatCaps()
 			needBackend := backend != "" && backendCaps[backend] > 0
 			needSeat := seat != "" && seatCaps[seat] > 0
 			if !needBackend && !needSeat {
@@ -572,10 +574,11 @@ func (l *Loop) waitAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemI
 // atomic claim transaction for all non-command dispatches and retries (ordinary,
 // express, conflict resolution, rewrite calls, comment desks, and mechanic runs).
 func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, designHistory map[string]*pendingWork, expressByID map[string]bool, d Decision) (capHold, waitingOn string, err error) {
-	backendCaps, seatCaps, err := runtimeconfig.ReadCapsFromReader(r)
+	resolved, err := runtimeconfig.ResolveCapsFromReader(r, internalplanner.CapBaselines(l.currentPolicy()))
 	if err != nil {
 		return "", "", err
 	}
+	backendCaps, seatCaps := resolved.PositiveBackendSeatCaps()
 	if len(backendCaps) == 0 && len(seatCaps) == 0 {
 		return "", "", nil
 	}

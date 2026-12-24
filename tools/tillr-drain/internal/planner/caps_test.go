@@ -400,3 +400,95 @@ func TestCommentDeskSlotCountsAgainstOrdinaryPool(t *testing.T) {
 		t.Fatalf("lastCapHold = %q, want ordinary pool cap (2/2)", p.lastCapHold)
 	}
 }
+
+// TestPolicyBaselineBackendCapHoldsPlannerPreview is the live-lease scenario above with the
+// backend cap set only in the policy file's backend_caps and nothing stored, and no Pass
+// override: the preview must hold the queued build at the baseline cap.
+func TestPolicyBaselineBackendCapHoldsPlannerPreview(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	dir := t.TempDir()
+	adapterPath := filepath.Join(dir, "bin", "pi")
+	if err := os.MkdirAll(filepath.Dir(adapterPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(adapterPath, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+	leaseUntil := now.Add(5 * time.Minute).UnixMilli()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES('item-exp-blocked', 'Express blocked', 'in-queue', 'build', 1, ?)`, nowMS); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-exp-blocked'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES('item-exp-blocked', ?, 'run-exp-1', ?)`, drainmodel.LaneStateLeased, leaseUntil); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, backend, seat, lane_id, state, started_at, finished_at) VALUES('run-exp-1', 'item-exp-blocked', 'agy-build', 'build', 'item-exp-blocked', 'running', ?, 0)`, nowMS); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, seat, express, updated_at) VALUES('item-queued', 'Queued build', 'in-queue', 'build', 0, ?)`, nowMS); err != nil {
+			return err
+		}
+		if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", "item-queued", map[string]any{"item_id": "item-queued", "state": "in-queue"}, now); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES('lane-1', 'free')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	pol := &policyPkg.Policy{
+		Root: dir,
+		Backends: map[string]policyPkg.Backend{
+			"agy-build": {Adapter: "bin/pi"},
+		},
+		Seats:       map[string]string{"build": "agy-build"},
+		BackendCaps: map[string]int{"agy-build": 1},
+	}
+	lanes := []string{"lane-1"}
+	pass := Pass{
+		Now:            now.Format(time.RFC3339Nano),
+		ItemWorktrees:  true,
+		AvailableLanes: &lanes,
+	}
+
+	var byItem = map[string]Decision{}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		envs, rErr := Plan(r, pass, pol, nil)
+		if rErr != nil {
+			return rErr
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			byItem[d.ItemID] = d
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := byItem["item-queued"]
+	if got.Action != drainmodel.ActionHold {
+		t.Fatalf("item-queued = %+v, want hold when the policy baseline caps agy-build at 1 and a lease fills it", got)
+	}
+	if got.CapHold != "backend cap agy-build (1/1)" {
+		t.Fatalf("item-queued CapHold = %q, want backend cap agy-build (1/1) from the policy baseline", got.CapHold)
+	}
+}

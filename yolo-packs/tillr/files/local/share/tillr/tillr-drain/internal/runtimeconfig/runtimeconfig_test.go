@@ -212,7 +212,7 @@ func TestExpressBonusValidationAndResolution(t *testing.T) {
 	}
 }
 
-func TestReadCapsFromReaderZeroAndNullOmitted(t *testing.T) {
+func TestResolveCapsZeroAndNullOmitted(t *testing.T) {
 	_ = event.Register(ChangedKind, "tillr-drain")
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
@@ -236,17 +236,17 @@ func TestReadCapsFromReaderZeroAndNullOmitted(t *testing.T) {
 	defer s.Close()
 	var bCaps, sCaps map[string]int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var rErr error
-		bCaps, sCaps, rErr = ReadCapsFromReader(r)
+		resolved, rErr := ResolveCapsFromReader(r, CapBaselines{})
+		bCaps, sCaps = resolved.Backend.Caps, resolved.Seat.Caps
 		return rErr
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(bCaps) != 1 || bCaps["agy-build"] != 2 {
-		t.Fatalf("backendCaps = %v, want only agy-build=2", bCaps)
+	if len(bCaps) != 2 || bCaps["agy-build"] != 2 || bCaps["agy-designer"] != 0 {
+		t.Fatalf("backendCaps = %v, want agy-build=2 and agy-designer=0 (zero is a cap; null is omitted)", bCaps)
 	}
-	if len(sCaps) != 1 || sCaps["design"] != 1 {
-		t.Fatalf("seatCaps = %v, want only design=1", sCaps)
+	if len(sCaps) != 2 || sCaps["design"] != 1 || sCaps["build"] != 0 {
+		t.Fatalf("seatCaps = %v, want design=1 and build=0", sCaps)
 	}
 }
 

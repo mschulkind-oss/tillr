@@ -182,6 +182,15 @@ func planWithDetails(r *store.Reader, tick Pass, policy *policyPkg.Policy, quest
 	return planWithDetailsWith(func(fn func(*store.Reader) error) error { return fn(r) }, r, tick, policy, questions, def, details)
 }
 
+// CapBaselines is the policy file's three cap maps as the store resolver takes them. A nil
+// policy has no baselines.
+func CapBaselines(p *policyPkg.Policy) runtimeconfig.CapBaselines {
+	if p == nil {
+		return runtimeconfig.CapBaselines{}
+	}
+	return runtimeconfig.CapBaselines{Backend: p.BackendCaps, Seat: p.SeatCaps, Work: p.WorkCaps}
+}
+
 func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
 	tick.Profile.begin()
 	defer tick.Profile.finish()
@@ -1029,11 +1038,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		return nil, err
 	}
 	if err := readTx(func(r *store.Reader) error {
-		var err error
-		backendCaps, seatCaps, err = runtimeconfig.ReadCapsFromReader(r)
+		resolved, err := runtimeconfig.ResolveCapsFromReader(r, CapBaselines(policy))
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
+		backendCaps, seatCaps = resolved.PositiveBackendSeatCaps()
 		if tick.BackendCaps != nil {
 			backendCaps = tick.BackendCaps
 		}

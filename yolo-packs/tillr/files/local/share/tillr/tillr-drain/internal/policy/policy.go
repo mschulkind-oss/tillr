@@ -86,6 +86,12 @@ type Policy struct {
 	// non-empty escalate entry. Tested seat obstacles route directly to the design seat.
 	Escalate map[string][]string `json:"escalate,omitempty"`
 	Backends map[string]Backend  `json:"backends"`
+	// BackendCaps, SeatCaps and WorkCaps are the baseline concurrency caps (design §4.2). A
+	// key set here caps new claims on it; zero pauses them; an absent key is uncapped.
+	// Checkout-local overrides in the store win over these for their key (runtimeconfig).
+	BackendCaps map[string]int `json:"backend_caps,omitempty"`
+	SeatCaps    map[string]int `json:"seat_caps,omitempty"`
+	WorkCaps    map[string]int `json:"work_caps,omitempty"`
 }
 
 // ProfileHold is the `hold` block of a profile: why the profile is held and what it
@@ -323,6 +329,9 @@ func (p Policy) Check() error {
 		}
 	}
 	if err := CheckQuotaGroups(&p); err != nil {
+		return err
+	}
+	if err := p.CheckCaps(""); err != nil {
 		return err
 	}
 	for itemID, name := range p.Overrides {
@@ -587,6 +596,9 @@ func DecodePolicyAt(root, ref string, raw []byte) (*Policy, error) {
 		p.applySeatCatalog(catalog)
 	}
 	if err := p.Check(); err != nil {
+		return nil, err
+	}
+	if err := p.CheckCaps(root); err != nil {
 		return nil, err
 	}
 	for name, backend := range p.Backends {

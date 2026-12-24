@@ -863,44 +863,6 @@ func ReadExpressOverrideFromReader(r *store.Reader) (any, bool, error) {
 	return decode(raw), true, nil
 }
 
-// ReadCapsFromReader reads positive backend_caps and seat_caps from drain_runtime_config.
-// Caps of 0 or null impose no ceiling and are omitted from the returned maps.
-func ReadCapsFromReader(r *store.Reader) (backendCaps map[string]int, seatCaps map[string]int, err error) {
-	var exists bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil || !exists {
-		return nil, nil, err
-	}
-	backendCaps, err = readPositiveCapMap(r, BackendCaps)
-	if err != nil {
-		return nil, nil, err
-	}
-	seatCaps, err = readPositiveCapMap(r, SeatCaps)
-	if err != nil {
-		return nil, nil, err
-	}
-	return backendCaps, seatCaps, nil
-}
-
-func readPositiveCapMap(r *store.Reader, key string) (map[string]int, error) {
-	var raw string
-	if err := r.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	var m map[string]*int
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return nil, fmt.Errorf("decoding %s: %w", key, err)
-	}
-	out := make(map[string]int, len(m))
-	for k, v := range m {
-		if v != nil && *v > 0 {
-			out[k] = *v
-		}
-	}
-	return out, nil
-}
-
 var sortedKeys = func() []string {
 	k := append([]string(nil), Keys...)
 	sort.Strings(k)
