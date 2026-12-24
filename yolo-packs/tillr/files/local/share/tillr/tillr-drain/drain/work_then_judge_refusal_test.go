@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -475,6 +477,157 @@ func TestWorkThenJudgeChangesRequestedWithResultDoneRoutesBackToWork(t *testing.
 	}
 	if len(steps.workBriefs) < 2 || !strings.Contains(steps.workBriefs[1], "Blocker 1: missing edge-case test.") {
 		t.Fatalf("attempt 2 work brief missing judge findings: %q", steps.workBriefs)
+	}
+}
+
+// TestWorkThenJudgeOperatorRetryInjectsCurrentFindings verifies that an operator-authorized
+// retry (ActionRetry via AuthorizeRetry) after a work-then-judge@v1 judge RefusalVerifyNotDone
+// refusal stages the current judge findings into the build brief even though --why omits the
+// judge report, and that superseded findings are excluded. The inspected build must come from
+// the authorized retry, so the decision is checked to be ActionRetry before the build runs.
+func TestWorkThenJudgeOperatorRetryInjectsCurrentFindings(t *testing.T) {
+	const superseded = "Finding old: superseded requirement."
+	current := []string{
+		"Finding 1: missing retry edge case.",
+		"Finding 2: wrong path is left untested.",
+	}
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		return appendEffect(tx, RefusalKind, "superseded-judge-run", refusalPayload{
+			ItemID: "item-a",
+			Step:   RefusalVerifyNotDone,
+			Detail: superseded,
+		}, l.cfg.Now())
+	})
+	steps := &workThenJudgeNormalFailSteps{
+		gitLeanSteps:   base,
+		rejectAttempts: 1,
+		rejectionReport: "# run report\n\nexit code: 0\ncomplete: yes\nresult: failed\n\n---\n# Judge Review\n\nVerdict: CHANGES REQUESTED\n\n" +
+			strings.Join(current, "\n") + "\n\nRESULT: failed\n",
+	}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	for i := 0; i < 6 && len(steps.runs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("after attempt 1 runs = %+v, want [work judge]", steps.runs)
+	}
+	judgeRunID := steps.runs[1].RunID
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
+			ItemID: "item-a",
+			RunID:  judgeRunID,
+			By:     "whale",
+			Why:    "retry after judge changes requested",
+			At:     l.cfg.Now().Add(time.Second),
+		})
+		return err
+	})
+	var retryDecision *Decision
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "item-a" {
+			d := p.decision
+			retryDecision = &d
+			break
+		}
+	}
+	if retryDecision == nil {
+		t.Fatalf("planner produced no decision for item-a")
+	}
+	if retryDecision.Action != ActionRetry || retryDecision.Attempt != 2 || retryDecision.NodeIndex != 0 {
+		t.Fatalf("decision = %+v, want operator ActionRetry of attempt 2 work", retryDecision)
+	}
+
+	for i := 0; i < 12 && len(steps.workBriefs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.workBriefs) != 2 {
+		t.Fatalf("work briefs = %d, want first build and operator-retried build", len(steps.workBriefs))
+	}
+	brief := steps.workBriefs[1]
+	if !strings.Contains(brief, "## Latest judge findings") {
+		t.Fatalf("operator-retried build brief missing latest judge findings section:\n%s", brief)
+	}
+	for _, finding := range current {
+		if !strings.Contains(brief, finding) {
+			t.Errorf("operator-retried build brief missing %q", finding)
+		}
+	}
+	if strings.Contains(brief, superseded) {
+		t.Errorf("operator-retried build brief retained superseded finding %q", superseded)
+	}
+}
+
+// TestWorkThenJudgeFindingsSurviveWorkNodeSessionBinding verifies that a prior node_sessions
+// binding for the work node does not suppress judge findings: after a work-then-judge@v1 judge
+// RefusalVerifyNotDone refusal, the next work attempt is not a delta-only session turn and its
+// staged brief still carries the judge findings.
+func TestWorkThenJudgeFindingsSurviveWorkNodeSessionBinding(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	// The default fixture adapter declares no resumable pause kind, which makes every
+	// session binding unusable and hides the regression this test pins. Declare one.
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "fixture")}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+	steps := &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	for i := 0; i < 6 && len(steps.runs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("after attempt 1 runs = %+v, want [work judge]", steps.runs)
+	}
+	workRun := steps.runs[0]
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{
+			ItemID:            "item-a",
+			NodeID:            "work",
+			Seat:              workRun.Seat,
+			Backend:           workRun.Backend,
+			Route:             workRun.Route(),
+			SessionID:         "session-work",
+			LastRunID:         workRun.RunID,
+			TranscriptLocator: "work-round-one.log",
+			UpdatedAt:         1,
+		})
+	})
+
+	for i := 0; i < 12 && len(steps.workBriefs) < 2; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.workBriefs) < 2 || len(steps.runs) < 3 {
+		t.Fatalf("attempt 2 did not dispatch: briefs=%d runs=%+v", len(steps.workBriefs), steps.runs)
+	}
+	if steps.runs[2].SessionTurn {
+		t.Fatalf("attempt 2 was a delta-only session turn after a judge refusal: %+v", steps.runs[2])
+	}
+	if !strings.Contains(steps.workBriefs[1], "Finding 1: tools/item-a/result.txt is missing required validation.") {
+		t.Fatalf("attempt 2 work brief suppressed judge findings behind a session binding:\n%s", steps.workBriefs[1])
 	}
 }
 
