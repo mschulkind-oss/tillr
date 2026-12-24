@@ -111,6 +111,30 @@ func TestCheckTimeoutMSEscalatesSIGTERMToSIGKILL(t *testing.T) {
 	}
 }
 
+func TestFastCheckTimeoutIsDerivedFromCPUBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ms   int
+		want time.Duration
+	}{
+		{name: "small budget gets hang-only floor", ms: 10, want: 15 * time.Minute},
+		{name: "large budget gets three wall clocks", ms: 600000, want: 30 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkTimeout(PlanCheck{Tier: "fast", BudgetMS: tc.ms})
+			if got != tc.want {
+				t.Fatalf("checkTimeout = %s, want %s", got, tc.want)
+			}
+		})
+	}
+	if got := checkTimeout(PlanCheck{Tier: "fast", BudgetMS: 100, TimeoutMS: 250}); got != 250*time.Millisecond {
+		t.Fatalf("explicit timeout = %s, want 250ms", got)
+	}
+	if got := checkTimeout(PlanCheck{Tier: "heavy"}); got != 0 {
+		t.Fatalf("heavy check without timeout got %s, want no inferred cap", got)
+	}
+}
+
 func TestCheckTimeoutMSZeroDoesNotKill(t *testing.T) {
 	dir := t.TempDir()
 	outcome := runCheck(PlanCheck{

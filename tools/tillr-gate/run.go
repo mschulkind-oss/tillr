@@ -690,8 +690,8 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		outcome.Execution = executionRan
 		appendCheckTiming(logDir, check.CheckID, started.UnixMilli(), nil)
 	}
-	if check.TimeoutMS > 0 && sources.Timeout <= 0 {
-		sources.Timeout = time.Duration(check.TimeoutMS) * time.Millisecond
+	if timeout := checkTimeout(check); timeout > 0 && sources.Timeout <= 0 {
+		sources.Timeout = timeout
 	}
 	waitErr, state := watchCommand(cmd, logFile, sources)
 	if cleanupErr := endCheckGroup(cmd.Process.Pid); cleanupErr != nil {
@@ -752,7 +752,7 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		obs.ExitCode = nil
 		obs.ProcessError = true
 		processErr = true
-		outcome.Cause = fmt.Sprintf("timed out after %d ms (timeout_ms=%d)", outcome.DurationMS, check.TimeoutMS)
+		outcome.Cause = fmt.Sprintf("timed out after %d ms (timeout_ms=%d)", outcome.DurationMS, sources.Timeout.Milliseconds())
 	} else if check.Tier == "live" && !processErr && exitCodePtr != nil {
 		unavailableCode := check.UnavailableExitCode
 		if unavailableCode == 0 {
@@ -810,6 +810,33 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 			check.CheckID, outcome.DurationMS, outcome.BudgetMS, outcome.OverBudgetMS, outcome.Result)
 	}
 	return outcome
+}
+
+const (
+	fastWallTimeoutFloor       = 15 * time.Minute
+	fastWallTimeoutCPUMultiple = 3
+)
+
+// checkTimeout returns the hard wall-clock cap for this execution. Fast checks do
+// not declare timeout_ms: their CPU budget remains the reporting target, while a
+// generous derived cap bounds a check whose CPU accounting keeps it apparently
+// making progress without the command ever completing.
+func checkTimeout(check PlanCheck) time.Duration {
+	if check.TimeoutMS > 0 {
+		return time.Duration(check.TimeoutMS) * time.Millisecond
+	}
+	if check.Tier != "fast" || check.BudgetMS <= 0 {
+		return 0
+	}
+	budget := time.Duration(check.BudgetMS) * time.Millisecond
+	if budget > time.Duration(1<<63-1)/fastWallTimeoutCPUMultiple {
+		return time.Duration(1<<63 - 1)
+	}
+	wall := budget * fastWallTimeoutCPUMultiple
+	if wall < fastWallTimeoutFloor {
+		return fastWallTimeoutFloor
+	}
+	return wall
 }
 
 // checkTargetMS returns the reported budget target for a check.

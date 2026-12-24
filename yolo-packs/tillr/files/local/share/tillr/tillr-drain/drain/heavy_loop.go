@@ -102,15 +102,22 @@ func (l *Loop) closeDetachedPool() {
 	}
 }
 
-// faultRetryOwed reports whether tip owes one cadence-free re-proof: an open heavy-fault
-// gave it no verdict, and this loop has not already re-proved it. Each tip gets one such
-// retry, so a faulting proof does not restart on every pass while the alarm stays open.
+// faultRetryOwed reports whether the current tip owes one cadence-free re-proof after
+// an open heavy-fault. The fault may belong to an older tip: the newer trunk tip still
+// needs proof, and cadence must not postpone it while the alarm remains open. Each tip
+// gets one bypass so a proof that faults again does not restart on every pass.
 func (l *Loop) faultRetryOwed(ctx context.Context, tip string) bool {
+	if tip == "" || !l.heavyFaultOpen(ctx) {
+		return false
+	}
 	l.heavyState.Mu.Lock()
 	retried := l.heavyState.FaultRetried == tip
 	l.heavyState.Mu.Unlock()
+	if retried {
+		return false
+	}
 	count, err := l.heavyFaultCount(ctx, tip)
-	return err == nil && !retried && count == 1 && l.heavyFaultOpen(ctx)
+	return err == nil && count <= 1
 }
 
 // heavyFaultCount is process-independent so a loop restart cannot reset a proof's
