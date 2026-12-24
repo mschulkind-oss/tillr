@@ -460,11 +460,13 @@ func itemForAppend(tx querier, e event.Event) (string, error) {
 			return "", err
 		}
 		if hasRuns {
-			err := tx.QueryRow(`SELECT item_id FROM runs WHERE run_id=?`, runID).Scan(&itemID)
-			if err == nil {
-				return itemID, nil
+			// A run may have no item; that run falls through to the pending-event lookup too.
+			var runItem sql.NullString
+			err := tx.QueryRow(`SELECT item_id FROM runs WHERE run_id=?`, runID).Scan(&runItem)
+			if err == nil && runItem.Valid {
+				return runItem.String, nil
 			}
-			if err != sql.ErrNoRows {
+			if err != nil && err != sql.ErrNoRows {
 				return "", err
 			}
 		}

@@ -383,13 +383,15 @@ func (l *Loop) holdUnsettledExamination(ctx context.Context, d Decision, work *p
 }
 
 func (l *Loop) settlementHeldByBackendOrWait(r *store.Reader, d Decision, rec *run.Record, byRun map[string]*pendingWork, at time.Time) (bool, error) {
-	if rec == nil {
-		return false, nil
-	}
+	// A condition wait holds the whole item, so it applies to a parallel group too, which
+	// has no single terminal record.
 	if reason, _, err := conditionWaitHold(r, d.ItemID); err != nil {
 		return false, err
 	} else if reason != "" {
 		return true, nil
+	}
+	if rec == nil {
+		return false, nil
 	}
 	policy := l.currentPolicy()
 	var shut map[string]bool

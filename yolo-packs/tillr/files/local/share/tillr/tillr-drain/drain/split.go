@@ -338,6 +338,7 @@ func (l *Loop) substantiveVerifierRefusals(ctx context.Context, itemID, currentV
 			AND seq > COALESCE((
 				SELECT MAX(seq) FROM events
 				WHERE kind = 'land.landing' AND json_valid(payload)
+				AND json_extract(payload, '$.result') = 'landed'
 				AND json_extract(payload, '$.item_id') = ?
 			), 0)`, RefusalKind, itemID, RefusalVerifyNotDone, currentVerifierRunID, currentVerifierRunID, itemID).Scan(&attempts)
 	})

@@ -76,6 +76,76 @@ func TestConditionWaitDefersUnsettledExaminationWithoutSettleFault(t *testing.T)
 	}
 }
 
+// TestConditionWaitDefersParallelGroupWithoutSettleFault covers a parallel group, which has
+// no single terminal record: an active condition wait must hold its settlement just as it
+// holds a single run's.
+func TestConditionWaitDefersParallelGroupWithoutSettleFault(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	now := l.cfg.Now().UTC()
+	runID, siblingID := "run-item-a-a1-n1", "run-item-a-a1-n2"
+	d := Decision{ItemID: "item-a", Attempt: 1, Action: ActionDispatch, Reason: ReasonReady, LaneID: "lane-1",
+		RunRequest: &run.Request{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", Attempt: 1, Seat: "build"}}
+	sibling := d
+	sibling.NodeIndex = 1
+	sibling.RunRequest = &run.Request{RunID: siblingID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", Attempt: 1, Seat: "build"}
+	d.Parallel = []Decision{sibling}
+	identifyDecision(&d)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{Decision: d}, now.Add(-time.Minute)); err != nil {
+			return err
+		}
+		for _, id := range []string{runID, siblingID} {
+			if err := applyTerminal(tx, run.Record{
+				RunID: id, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", Seat: "build",
+				State: run.StateExited, ExitCode: code(0),
+				StartedAt: now.Add(-time.Minute).Format(time.RFC3339), FinishedAt: now.Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
+		}
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{
+			ItemID: "item-a", Condition: "dependency ready", Reason: "must wait", Source: item.ConditionSourceHand,
+			HeldRunID: runID, By: "owner",
+		})
+		return err
+	})
+
+	found, err := l.findExaminableRuns(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 0 {
+		t.Errorf("condition-held parallel group was reclaimed: %+v", found)
+	}
+	if err := l.holdUnsettledExamination(context.Background(), d, &pendingWork{Decision: d}, now, "examination released without settling"); err != nil {
+		t.Fatalf("holdUnsettledExamination: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults["item-a"]; ok {
+			t.Errorf("condition wait derived settle fault for a parallel group: %+v", fault)
+		}
+		return nil
+	})
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{
+			Condition: "dependency ready", By: "owner", Why: "dependency landed",
+		})
+		return err
+	})
+	found, err = l.findExaminableRuns(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].runID != runID {
+		t.Fatalf("parallel group after condition answer = %+v, want %s", found, runID)
+	}
+}
+
 func TestUnsettledExaminationHoldsItemAndDoesNotReclaimOrStarveDispatch(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
