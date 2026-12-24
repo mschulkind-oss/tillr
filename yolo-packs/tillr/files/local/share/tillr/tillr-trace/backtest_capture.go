@@ -137,12 +137,13 @@ func stageBacktestReplayInputs(repo, prompt, scratchRoot string) (string, error)
 	}
 	seen := map[string]bool{}
 	rewritten := prompt
+	tillrDir := filepath.Join(repo, ".tillr")
 	for _, rawPath := range matches {
 		if seen[rawPath] {
 			continue
 		}
 		seen[rawPath] = true
-		source := rawPath
+		source := resolveRecordedArtifactPath(rawPath, tillrDir)
 		if !filepath.IsAbs(source) {
 			source = filepath.Join(repo, source)
 		}

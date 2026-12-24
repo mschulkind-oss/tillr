@@ -418,10 +418,11 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		}
 		shas, err := backtestCheckoutSHAs(o.Repo, c.BaseSHA, c.Prompt)
 		if err != nil {
+			reason := "referenced base commit unavailable"
 			if backtestJudgesCandidate(c) && !strings.HasPrefix(err.Error(), "base ") {
-				return nil, skipped, fmt.Errorf("%s (%s): judged candidate commit unavailable: %w", r.RunID, r.ItemID, err)
+				reason = "judged candidate commit unavailable: " + err.Error()
 			}
-			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "referenced base commit unavailable"})
+			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: reason})
 			continue
 		}
 		if backtestJudgesCandidate(c) {
@@ -460,11 +461,12 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 // backtestMissingConflictInput reports whether a brief's staged conflict input
 // is absent. Loop-run and older lane-scratch paths are both historical forms.
 func backtestMissingConflictInput(repo, brief string) bool {
+	tillrDir := filepath.Join(repo, ".tillr")
 	for _, m := range backtestReplayInput.FindAllString(brief, -1) {
 		if filepath.Base(m) != "conflict.json" {
 			continue
 		}
-		path := m
+		path := resolveRecordedArtifactPath(m, tillrDir)
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(repo, path)
 		}

@@ -117,17 +117,49 @@ func TestBacktestCohortBindsVerifyToJudgedCandidate(t *testing.T) {
 	}
 }
 
-func TestBacktestCohortFailsWhenJudgedCandidateIsUnavailable(t *testing.T) {
+func TestBacktestCohortSkipsWhenJudgedCandidateIsUnavailable(t *testing.T) {
 	dir := backtestFixtureDir(t)
 	store, loop, base := backtestFixture(t, dir)
 	missing := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 	if err := os.WriteFile(filepath.Join(loop, "run-c", "brief.md"), []byte("review "+base+" candidate "+missing+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "review", Repo: filepath.Join(dir, "repo"), DryRun: true})
-	if err == nil || !strings.Contains(err.Error(), "judged candidate commit unavailable") || !strings.Contains(err.Error(), missing) {
-		t.Fatalf("unavailable candidate error = %v", err)
+	cases, skipped, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "review", Repo: filepath.Join(dir, "repo"), DryRun: true})
+	if err != nil {
+		t.Fatalf("selectBacktestCohort returned fatal error: %v", err)
 	}
+	if len(cases) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "judged candidate commit unavailable") || !strings.Contains(skipped[0].Reason, missing) {
+		t.Fatalf("cases=%+v skipped=%+v, want 1 skipped with judged candidate commit unavailable (%s)", cases, skipped, missing)
+	}
+}
+
+func TestBacktestCrossRepoBriefConflictJSONRebased(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	conflictRel := filepath.Join(".tillr", "lanes", "item-1", "scratch", "run-a", "conflict.json")
+	conflictAbs := filepath.Join(repo, conflictRel)
+	if err := os.MkdirAll(filepath.Dir(conflictAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conflictAbs, []byte(`{"ok":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	brief := "Read /workspace/.tillr/lanes/item-1/scratch/run-a/conflict.json first against " + base + ".\n"
+	if err := os.WriteFile(filepath.Join(loop, "run-a", "brief.md"), []byte(brief), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if backtestMissingConflictInput(repo, brief) {
+		t.Fatal("backtestMissingConflictInput = true, want false after rebasing /workspace/.tillr onto repo/.tillr")
+	}
+	rewritten, err := stageBacktestReplayInputs(repo, brief, t.TempDir())
+	if err != nil {
+		t.Fatalf("stageBacktestReplayInputs: %v", err)
+	}
+	if strings.Contains(rewritten, "/workspace/.tillr/") {
+		t.Fatalf("rewritten brief still contains /workspace/.tillr/: %q", rewritten)
+	}
+	_ = store
 }
 
 // A build brief that names a lane scratch conflict.json absent from the repo is
