@@ -1,8 +1,8 @@
 ---
 title: "Finish state-machine migrations without duplicating state"
 status: accepted
-stage: DECIDED
-next: "Build sm-rem-1, then migrate the hold and settlement writers in order."
+stage: BUILT
+next: "Maintain the generated route owners and the production-selection contract."
 updated: 2026-12-24
 planning-actions: none
 depends-on:
@@ -14,7 +14,7 @@ summary: "Moves the six remaining planner, settlement, and fault-hold sinks behi
 
 # Finish state-machine migrations without duplicating state
 
-**Status:** 2026-12-24. Design settled and tree-audited at `bfd141674d29`; nothing in this design is built yet.
+**Status:** 2026-12-24. Built and tree-audited. The planner migration landed in `fdd3f543bfb27c7cdab692e0f101f4bd01e01966`, fault and stale-base settlement landed in `11f971296d0029cc1a0463f799c30d28583629dc`, and the six policy bindings landed in `a8e0959917b765eda374435fa7d08d6e872edd82`.
 
 > **In short.** The remaining migrations make generated routers own transition choice, not a second copy of persisted run, lane, retry, or fault state. Existing rows and events remain the facts; each handoff is derived from them once and passed through one generated `Step` router.
 
@@ -30,11 +30,13 @@ summary: "Moves the six remaining planner, settlement, and fault-hold sinks behi
 
 **Reads with:** [the liveness design](./statemap-liveness.md) (the proof rules this design uses), [the state-machine baseline](./tillr-state-machines.md) (generated storage and router conventions), [the declarative escalation plan](./declarative-escalation-ladders-plan.md) (handler and hold-policy binding), and [the companion build plan](./statemap-remaining-migrations-plan.md).
 
+The completed ownership guarantee is observable: `TestArchitecture` scans production Go under `internal/planner` and `drain` and rejects a direct migrated `Reason` selection outside the generated adapters. Only categorized compatibility uses remain: constants, tests, diagnostics, persisted-event decoding, and generated output adapters. The statemap repository check is the corresponding graph guarantee: `go -C tools/statemap run ./cmd/statemap-repo-check --liveness` proves the reachable graphs and every held-state recovery path on 2026-12-24.
+
 ## 1. Audit of the remaining hand-coded paths
 
-On 2026-12-24, `fd -e sm . tools/ | sort` found 16 tracked `.sm` specifications. Across those files, a literal audit for the six named reasons found only `adapter-refused`, in `hold-lifecycle.sm`. That result does not mean the adapter path is complete: `adapter-refused` is classified into `triage_fault_held`, but `holdItemFault` still appends the fault directly instead of entering through generated `raise_fault` routing.
+Before the migration, on 2026-12-24, `fd -e sm . tools/ | sort` found 16 tracked `.sm` specifications. Across those files, a literal audit for the six named reasons found only `adapter-refused`, in `hold-lifecycle.sm`. At that point, `adapter-refused` was classified into `triage_fault_held`, but `holdItemFault` still appended the fault directly instead of entering through generated `raise_fault` routing.
 
-The current source of each path is:
+The source of each path at the start of the migration was:
 
 | Hold or sink | Live path before migration | Existing `.sm` coverage | Required owner after migration |
 | :--- | :--- | :--- | :--- |
@@ -146,7 +148,7 @@ Owner routing stays unchanged. None of these machinery holds targets `owner`. A 
 
 ## 6. Verification and completion criteria
 
-The migration is complete only when all of the following are true:
+The migration completed with all of the following true:
 
 1. The only production sites that choose among the six reasons are generated `Step` calls or generated output adapters. A negative `rg` audit finds no direct planner branch, repeated-route branch, or fault-writer branch selecting those sink states outside the router effects.
 2. `go run -C tools/statemap ./cmd/statemap-repo-check --liveness` passes for every tracked spec, including `run-recovery.sm` and the extended `hold-lifecycle.sm`.

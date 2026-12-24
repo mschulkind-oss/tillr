@@ -123,7 +123,7 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 			if c := current[f.conflict.ItemID]; c.ConflictID != f.conflict.ConflictID || c.Status != "owner" {
 				continue
 			}
-			if err := refuseTerminalItem(tx.Reader(), f.conflict.ItemID, "stale-base"); err != nil {
+			if err := refuseTerminalItem(tx.Reader(), f.conflict.ItemID, ReasonStaleBase); err != nil {
 				continue
 			}
 			c := f.conflict
@@ -195,7 +195,7 @@ func (l *Loop) staleGraduationConflict(ctx context.Context, c Candidate, trunkSH
 	}
 	written := false
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "stale-base"); err != nil {
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, ReasonStaleBase); err != nil {
 			return err
 		}
 		if err := recordStaleBase(tx, finding, l.cfg.Now().UTC()); err != nil {
@@ -254,7 +254,7 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	var landingAnswer *landingAnswerPublication
 	var reports reportBuffer
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "stale-base"); err != nil {
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, ReasonStaleBase); err != nil {
 			return nil
 		}
 		stale = true

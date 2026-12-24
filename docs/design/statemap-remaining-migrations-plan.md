@@ -1,8 +1,8 @@
 ---
 title: "Finish state-machine migrations without duplicating state - implementation plan"
 status: accepted
-stage: DECIDED
-next: "Build sm-rem-1; it has no dependency on del-r3."
+stage: BUILT
+next: "Keep the route-owner contract green; no migration work remains."
 updated: 2026-12-24
 planning-actions: none
 depends-on:
@@ -15,13 +15,13 @@ summary: "Concrete, ordered plan for routing the four planner sinks and two sett
 
 # Plan: finish state-machine migrations without duplicating state
 
-**Status:** 2026-12-24. Complete build plan, written against `bfd141674d29`; nothing in the plan is built yet.
+**Status:** 2026-12-24. Complete and built. `sm-rem-1` landed as `fdd3f543bfb27c7cdab692e0f101f4bd01e01966`, `sm-rem-2` as `11f971296d0029cc1a0463f799c30d28583629dc`, and `sm-rem-3` as `a8e0959917b765eda374435fa7d08d6e872edd82`; `sm-rem-4` retires the final auxiliary breaker selection and graduates this plan.
 
 **Design:** [`statemap-remaining-migrations.md`](./statemap-remaining-migrations.md).
 
 **Precedence:** the design wins on behavior; the tree at the build commit wins on names and placement; this plan is the first thing to update when the tree has moved. Stop and report rather than committing if a named symbol is gone, a predicted test does not fail for the stated reason, `del-r3` is already editing a named escalation file, or a required file is outside the migration fence.
 
-**Current gap:** 16 `.sm` files exist under `tools/`. The audit at `bfd141674d29` found only `adapter-refused` mentioned in one spec, with its fault writer still bypassing the generated `raise_fault` transition. The other five named paths are handwritten. `holdlifecycle.Step` is used for existing fault planning, but undeclared-transition errors are discarded in `internal/planner/plan.go`.
+**Completed gap:** The original 16-spec audit at `bfd141674d29` found only `adapter-refused` in a spec and five handwritten paths. The migration now routes planner, repeating-call, adapter-fault, and stale-base selection through generated routers; planner router errors are fatal.
 
 ## Map
 
@@ -125,7 +125,7 @@ summary: "Concrete, ordered plan for routing the four planner sinks and two sett
 - **Commit:** `refactor(policy): bind migrated statemap holds`
 - **Report:** compiled state/handler bindings, removed Go literals, policy and contract results, and any historical presentation exceptions.
 
-### Task sm-rem-4: retire duplicate switches and graduate the docs
+### Task sm-rem-4: retire duplicate switches and graduate the docs — built
 
 - **After:** sm-rem-3.
 - **Tests first:** add an architecture/contract test that scans production Go for literal selection of the six migrated reasons and fails on a new direct decision outside the generated handler adapters. Add a positive allowance list for string use in constants, tests, diagnostics, persisted-event decoding, and the declarative policy source.
@@ -138,7 +138,9 @@ summary: "Concrete, ordered plan for routing the four planner sinks and two sett
 - **Document gate:** `uvx vantage-check docs/design/statemap-remaining-migrations.md docs/design/statemap-remaining-migrations-plan.md`.
 - **Fences:** no policy redesign, reason rename, data migration, or unrelated hold extraction.
 - **Commit:** `docs(statemap): graduate remaining migration design`
-- **Report:** negative-audit output, every command and result, exact deleted branches, and any remaining intentional literal uses with category.
+- **Built:** The final direct selection was the auxiliary workflow retry ceiling in `auxiliaryCapHold`; it now calls the planner's generated `BreakerHoldDecision` adapter. `checkMigratedReasonSelectionOwnership` in `TestArchitecture` rejects a future direct `Reason` assignment/composite/return or migrated switch case in production planner or drain code unless the exact function is categorized as compatibility decoding, diagnostics, or a generated output adapter.
+- **Intentional literal uses:** Reason constants preserve wire compatibility; tests assert compatibility; diagnostics and `why` readback render historical values; `workflow_order` decodes persisted node outcomes; hold/fault callers pass semantic facts into generated writers; and declarative policy remains the state/handler source. The literal audit on 2026-12-24 found only tests and one comment in the planner/drain production scope after replacing stale-base literals with constants.
+- **Verification evidence (2026-12-24):** `go -C tools/statemap run ./cmd/statemap-repo-check --liveness` exited 0; the focused architecture, planner, repeating/adapter/stale tests exited 0; and `go -C tools/tillr-drain build ./...` exited 0.
 
 ## Ships with
 

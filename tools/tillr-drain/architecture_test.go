@@ -265,6 +265,7 @@ func TestArchitecture(t *testing.T) {
 
 	// 4. struct Loop field and mutex ceiling in tools/tillr-drain/drain/loop.go.
 	checkLoopCeiling(t)
+	checkMigratedReasonSelectionOwnership(t)
 
 	// 5. Leaf packages cannot build or test parent drain/tillr-drain binaries without a declared go-test-edges.json edge.
 	edges := loadDrainEdges(t)
@@ -583,6 +584,115 @@ func checkBridgeAST(t *testing.T, fset *token.FileSet, path string) {
 			}
 		}
 	}
+}
+
+var migratedHeldReasonNames = map[string]bool{
+	"retry-circuit-breaker":     true,
+	"run-link-missing":          true,
+	"run-unjudged":              true,
+	"repeating-call":            true,
+	"stale-base":                true,
+	"adapter-refused":           true,
+	"ReasonRetryCircuitBreaker": true,
+	"ReasonRunLinkMissing":      true,
+	"ReasonRunUnjudged":         true,
+	"ReasonRepeatingCall":       true,
+	"ReasonStaleBase":           true,
+	"ReasonAdapterRefused":      true,
+}
+
+// Positive use categories keep wire and historical compatibility explicit without
+// allowing another planner switch to become a route owner.
+var migratedReasonUseAllowances = map[string]string{
+	"constants":                  "wire compatibility",
+	"*_test.go":                  "behavior and compatibility assertions",
+	"diagnostics and readback":   "operator text and historical rendering",
+	"persisted-event decoding":   "durable event vocabulary",
+	"declarative policy sources": "state and handler metadata",
+}
+
+var migratedReasonSelectionAllowances = map[string]string{
+	"drain/item_fault.go:isRoutineDefectEscalatable": "diagnostics and readback",
+	"drain/loop.go:stageDispatches":                  "generated hold-lifecycle output adapter",
+	"drain/workflow_order.go:commandNodeHold":        "persisted-event decoding",
+	"drain/workflow_order.go:commandNodeHolds":       "persisted-event decoding",
+}
+
+func checkMigratedReasonSelectionOwnership(t *testing.T) {
+	t.Helper()
+	for _, root := range []string{"internal/planner", "drain"} {
+		if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				ast.Inspect(fn.Body, func(node ast.Node) bool {
+					selection := false
+					switch n := node.(type) {
+					case *ast.AssignStmt:
+						for i, lhs := range n.Lhs {
+							if x, ok := lhs.(*ast.SelectorExpr); ok && x.Sel.Name == "Reason" && i < len(n.Rhs) && containsMigratedReason(n.Rhs[i]) {
+								selection = true
+							}
+						}
+					case *ast.KeyValueExpr:
+						if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Reason" && containsMigratedReason(n.Value) {
+							selection = true
+						}
+					case *ast.ReturnStmt:
+						for _, result := range n.Results {
+							if containsMigratedReason(result) {
+								selection = true
+							}
+						}
+					case *ast.CaseClause:
+						for _, item := range n.List {
+							if containsMigratedReason(item) {
+								selection = true
+							}
+						}
+					}
+					if selection && migratedReasonSelectionAllowances[path+":"+fn.Name.Name] == "" {
+						pos := fset.Position(node.Pos())
+						t.Errorf("%s:%d: function %s directly selects a migrated hold reason; route through runrecovery/holdlifecycle Step", path, pos.Line, fn.Name.Name)
+					}
+					return true
+				})
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("scanning %s for migrated reason selection: %v", root, err)
+		}
+	}
+}
+
+func containsMigratedReason(expr ast.Expr) bool {
+	switch n := expr.(type) {
+	case *ast.BasicLit:
+		if n.Kind == token.STRING {
+			value, err := strconv.Unquote(n.Value)
+			return err == nil && migratedHeldReasonNames[value]
+		}
+	case *ast.SelectorExpr:
+		return migratedHeldReasonNames[n.Sel.Name]
+	case *ast.Ident:
+		return migratedHeldReasonNames[n.Name]
+	case *ast.BinaryExpr:
+		return n.Op == token.ADD && (containsMigratedReason(n.X) || containsMigratedReason(n.Y))
+	}
+	return false
 }
 
 func checkLoopCeiling(t *testing.T) {

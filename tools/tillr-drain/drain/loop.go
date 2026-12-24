@@ -6011,7 +6011,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 						if active.itemTerminal() != nil && ctx.Err() == nil {
 							reason = "item-terminal"
 						} else if active.staleBase() != "" && ctx.Err() == nil {
-							reason = "stale-base"
+							reason = ReasonStaleBase
 						} else if conflicts, _ := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
 							reason = "conflict"
 						}

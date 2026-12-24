@@ -84,6 +84,19 @@ func (p *planner) runRecoveryReason(itemID string, input runrecovery.EvaluateRun
 	return ""
 }
 
+// BreakerHoldDecision routes every breaker hold, including auxiliary workflow
+// ceilings, through the generated run-recovery owner.
+func (p *Planner) BreakerHoldDecision(itemID, reason string) Decision {
+	decision, ok := p.holdFromRunRecovery(itemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
+		BreakerTripped: true,
+		BreakerReason:  reason,
+	})
+	if !ok {
+		return Decision{ItemID: itemID}
+	}
+	return decision
+}
+
 func (p *planner) holdFromRunRecovery(itemID string, event runrecovery.Event, input any) (Decision, bool) {
 	decision, err := runRecoveryDecision(itemID, event, input)
 	if err != nil {
