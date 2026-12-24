@@ -451,12 +451,15 @@ func TestSplitClosingCheckPassesWhenLastRequiredPartLands(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var state string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&state); err != nil {
+		var state, waitingOn string
+		if err := r.QueryRow(`SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id=?`, parent).Scan(&state, &waitingOn); err != nil {
 			return err
 		}
 		if state != StateLanded {
 			t.Fatalf("parent state=%q, want %q", state, StateLanded)
+		}
+		if waitingOn != "" {
+			t.Fatalf("landed parent retained waiting_on=%s", waitingOn)
 		}
 
 		rows, err := r.Query(`SELECT payload FROM events WHERE kind='item.verdict' AND object_id=? ORDER BY seq`, parent)

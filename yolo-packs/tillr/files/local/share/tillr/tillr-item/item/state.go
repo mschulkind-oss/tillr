@@ -61,7 +61,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	}
 	// A retry of either terminal claim answers the stored item even when the
 	// caller supplies verdict checks or replacement evidence. It writes nothing.
-	if d.Name == definition.GitLeanName && state == payload.State && (state == "landed" || state == "resolved-elsewhere") {
+	if d.Name == definition.GitLeanName && state == payload.State && (state == "landed" || state == "resolved-elsewhere") && payload.WaitingOn == nil && payload.UnderlyingState == "" {
 		return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
 	}
 	if d.Name == definition.GitLeanName && lc.IsFinished(payload.State) && payload.State != lc.Closed && state != payload.State {
@@ -163,7 +163,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 			payload.UnderlyingState = payload.State
 		}
 		payload.WaitingOn = &next
-	} else if state != lc.Closed && !lc.IsFinished(state) {
+	} else if state != lc.Closed {
 		payload.WaitingOn, payload.UnderlyingState = nil, ""
 	}
 	unchangedWaiting := previousWaiting == nil && payload.WaitingOn == nil ||

@@ -250,7 +250,7 @@ func TestRunPrunesExpiredTerminalLanesAndPreservesActiveAndDirty(t *testing.T) {
 func TestRunReclaimsCleanIdlePausedBlockedAndDeskWorktreesOnlyOverBudget(t *testing.T) {
 	root, storePath, env := initTestRepo(t)
 	ctx := context.Background()
-	ids := []string{"item-blocked-clean", "item-paused-clean", "item-blocked-dirty", "item-paused-unlanded", "item-blocked-active"}
+	ids := []string{"item-blocked-clean", "item-paused-clean", "item-blocked-dirty", "item-paused-unlanded", "item-blocked-active", "item-blocked-ended-run"}
 
 	s, err := store.Open(ctx, storePath, true)
 	if err != nil {
@@ -280,7 +280,13 @@ func TestRunReclaimsCleanIdlePausedBlockedAndDeskWorktreesOnlyOverBudget(t *test
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id) VALUES('item-blocked-active','leased','leased','run-active')`)
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id) VALUES
+			('item-blocked-active','leased','leased','run-active'),
+			('item-blocked-ended-run','leased','leased','run-ended')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq)
+			VALUES('run-ended','item-blocked-ended-run','item-blocked-ended-run','fixture','exited',1,2,1)`)
 		return err
 	})
 	s.Close()
@@ -343,7 +349,7 @@ func TestRunReclaimsCleanIdlePausedBlockedAndDeskWorktreesOnlyOverBudget(t *test
 	for _, entry := range rep.PrunedWorktrees {
 		pruned[entry.Name] = true
 	}
-	for _, id := range []string{"item-blocked-clean", "item-paused-clean", "desk-idle"} {
+	for _, id := range []string{"item-blocked-clean", "item-blocked-ended-run", "item-paused-clean", "desk-idle"} {
 		if !pruned[id] {
 			t.Errorf("expected %s reclaimed: pruned=%v skipped=%+v", id, pruned, rep.Skipped)
 		}

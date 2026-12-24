@@ -703,7 +703,9 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 			}
 		}
 
-		// Lanes
+		// Lanes. A retained lease is not live when its recorded run has already ended.
+		laneLeases := map[string]string{}
+		lanesWithoutRuns := map[string]bool{}
 		if hasTable(r, "lanes") {
 			hasRetention := hasColumn(r, "lanes", "retention_state")
 			query := `SELECT lane_id, state, 'free', COALESCE(run_id, '') FROM lanes`
@@ -721,9 +723,10 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					return err
 				}
 				if state != "idle" || (retention != "" && retention != "free") || runID != "" {
-					snap.activeLanes[laneID] = true
-					if runID != "" {
-						snap.activeRuns[runID] = true
+					if runID == "" {
+						lanesWithoutRuns[laneID] = true
+					} else {
+						laneLeases[laneID] = runID
 					}
 				}
 			}
@@ -735,6 +738,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		}
 
 		endedRunsOfTerminalItems := map[string]bool{}
+		seenRuns := map[string]bool{}
 		// Runs
 		if hasTable(r, "runs") {
 			rows, err := rowsForLane(`SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, '') FROM runs`, ` WHERE lane_id = ?1 OR item_id = ?1`)
@@ -747,6 +751,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 					rows.Close()
 					return err
 				}
+				seenRuns[runID] = true
 				if itemID != "" {
 					snap.runItem[runID] = itemID
 				}
@@ -768,6 +773,15 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 				return err
 			}
 			rows.Close()
+		}
+		for laneID := range lanesWithoutRuns {
+			snap.activeLanes[laneID] = true
+		}
+		for laneID, runID := range laneLeases {
+			if !seenRuns[runID] || snap.activeRuns[runID] {
+				snap.activeLanes[laneID] = true
+				snap.activeRuns[runID] = true
+			}
 		}
 
 		// Preserve holds protect unlanded worktrees. Ordinary holds are idle and
