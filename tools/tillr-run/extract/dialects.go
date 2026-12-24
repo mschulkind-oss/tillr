@@ -869,25 +869,66 @@ func claudeDialectAt(streamText string, streamAt time.Time) DialectResult {
 	}
 }
 
-func agyEnvelopes(streamText string) []map[string]any {
-	if strings.TrimSpace(streamText) == "" {
-		return nil
+type agyParsedStream struct {
+	envelopes    []map[string]any
+	streamEvents int
+	session      string
+	invalid      bool
+}
+
+func agyDecodeSegment(segment string) agyParsedStream {
+	if strings.TrimSpace(segment) == "" {
+		return agyParsedStream{}
 	}
-	// agy --resume appends complete envelopes to the prior stream. Decode values
-	// rather than lines: envelopes may be pretty-printed across multiple lines.
-	decoder := json.NewDecoder(strings.NewReader(streamText))
-	var envelopes []map[string]any
+	// Decode values rather than lines: legacy envelopes may be pretty-printed across
+	// multiple lines, while stream-json emits one JSON event object per line.
+	decoder := json.NewDecoder(strings.NewReader(segment))
+	var out agyParsedStream
 	for {
 		var value map[string]any
 		err := decoder.Decode(&value)
 		if err == io.EOF {
-			return envelopes
+			return out
 		}
 		if err != nil || value == nil {
-			return nil
+			out.invalid = true
+			return out
 		}
-		envelopes = append(envelopes, value)
+		out.streamEvents++
+		if id, ok := asString(value["conversation_id"]); ok && id != "" {
+			out.session = id
+		}
+		if ev, hasEv := asString(value["event"]); hasEv && ev != "" {
+			switch ev {
+			case "result":
+				if res := asMap(value["result"]); res != nil {
+					if id, ok := asString(res["conversation_id"]); ok && id != "" {
+						out.session = id
+					}
+					out.envelopes = append(out.envelopes, res)
+				} else {
+					out.invalid = true
+					return out
+				}
+			case "step_update":
+				if su := asMap(value["step_update"]); su != nil {
+					if id, ok := asString(su["conversation_id"]); ok && id != "" {
+						out.session = id
+					}
+				}
+			}
+			continue
+		}
+		out.envelopes = append(out.envelopes, value)
 	}
+}
+
+func agyEnvelopes(streamText string) []map[string]any {
+	parsed := agyDecodeSegment(streamText)
+	if parsed.invalid {
+		return nil
+	}
+	return parsed.envelopes
 }
 
 func agyEnvelope(streamText string) map[string]any {
@@ -939,24 +980,37 @@ func agyQuotaWindow(envelope map[string]any, now time.Time) *WindowInfo {
 
 // A resumed run log can contain the runner's restart notice between envelope sequences.
 // Decode each segment separately so the notice cannot make a malformed envelope valid.
-func agyRunEnvelopes(streamText string) []map[string]any {
-	var envelopes []map[string]any
+func agyParseStream(streamText string) agyParsedStream {
+	var out agyParsedStream
 	for {
 		segment, rest, interrupted := strings.Cut(streamText, "\n"+run.InterruptedRestartNotice)
 		if interrupted && strings.TrimSpace(segment) == "" {
 			streamText = rest
 			continue
 		}
-		parsed := agyEnvelopes(segment)
-		if len(parsed) == 0 {
-			return nil
+		parsed := agyDecodeSegment(segment)
+		if parsed.invalid || parsed.streamEvents == 0 {
+			out.invalid = true
+			return out
 		}
-		envelopes = append(envelopes, parsed...)
+		out.envelopes = append(out.envelopes, parsed.envelopes...)
+		out.streamEvents += parsed.streamEvents
+		if parsed.session != "" {
+			out.session = parsed.session
+		}
 		if !interrupted {
-			return envelopes
+			return out
 		}
 		streamText = rest
 	}
+}
+
+func agyRunEnvelopes(streamText string) []map[string]any {
+	parsed := agyParseStream(streamText)
+	if parsed.invalid {
+		return nil
+	}
+	return parsed.envelopes
 }
 
 // agyEnvelopeHealthy reports whether the final agy envelope is a clean finish. A harness
@@ -980,8 +1034,8 @@ func agyEnvelopeHealthy(streamText string, found DialectResult) bool {
 }
 
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
-	envelopes := agyRunEnvelopes(streamText)
-	if len(envelopes) == 0 {
+	parsed := agyParseStream(streamText)
+	if parsed.invalid || parsed.streamEvents == 0 {
 		return DialectResult{
 			Text:             "",
 			Unparseable:      1,
@@ -989,10 +1043,20 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 			IncompleteReason: "the stream is not a sequence of JSON envelopes",
 		}
 	}
+	if len(parsed.envelopes) == 0 {
+		return DialectResult{
+			Text:             "",
+			Session:          parsed.session,
+			Events:           parsed.streamEvents,
+			Unparseable:      0,
+			IncompleteReason: "stream ended before result event",
+		}
+	}
+	envelopes := parsed.envelopes
 	envelope := envelopes[len(envelopes)-1]
 	var tokens int64
 	presentCounters := make(map[string]bool)
-	var session string
+	session := parsed.session
 	for _, item := range envelopes {
 		if id, ok := asString(item["conversation_id"]); ok && id != "" {
 			session = id
@@ -1032,7 +1096,7 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 	return DialectResult{
 		Text:             text,
 		Session:          session,
-		Events:           len(envelopes),
+		Events:           parsed.streamEvents,
 		Unparseable:      0,
 		Tokens:           tokensPtr,
 		PartialTokens:    len(presentCounters) > 0 && len(presentCounters) < len(agyUsageCounters),

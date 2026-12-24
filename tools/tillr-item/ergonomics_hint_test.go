@@ -7,28 +7,22 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/mschulkind-oss/tillr-item/docshare"
 )
 
-// The sync help's item block is the grammar's own example: the directive regex the sync
-// face reads a document with must match the line the help shows.
-func TestSyncHelpShowsAnItemBlockExample(t *testing.T) {
+// sync --help must describe roadmap/design-doc mirroring in plain Markdown and never
+// advertise the retired <!-- tillr: item ... --> HTML-comment directive.
+func TestSyncHelpOmitsRetiredItemCommentDirective(t *testing.T) {
 	code, out := run(t, "sync", "--help")
 	if code != 0 {
 		t.Fatalf("sync --help exited %d: %s", code, out)
 	}
-	var block string
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "<!--") {
-			block = strings.TrimSpace(line)
+	if regexp.MustCompile(`<!--\s*tillr:\s*item`).Match(out) || bytes.Contains(out, []byte("<!--")) {
+		t.Fatalf("sync --help must not show HTML item comments:\n%s", out)
+	}
+	for _, want := range []string{"[sync]", "roadmaps", "--roadmap"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("sync --help missing %q:\n%s", want, out)
 		}
-	}
-	if block == "" {
-		t.Fatalf("sync --help shows no <!-- tillr: item --> block:\n%s", out)
-	}
-	if !docshare.Start.MatchString(block) || !strings.HasSuffix(block, "-->") || !strings.Contains(block, `id="item-`) {
-		t.Fatalf("sync --help block %q is not a directive the sync face reads", block)
 	}
 }
 

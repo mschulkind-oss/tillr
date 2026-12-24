@@ -70,24 +70,32 @@ func runAgyCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var responseText string
 
 	emitEnvelope := func(status, resp string) {
-		doc := map[string]any{
-			"status":           status,
-			"conversation_id":  convID,
-			"duration_seconds": 1.0,
-			"num_turns":        turns,
-			"usage": map[string]any{
-				"input_tokens":      totalIn,
-				"output_tokens":     totalOut,
-				"thinking_tokens":   totalThink,
-				"cache_read_tokens": totalCache,
-			},
-			"denied_actions": []any{},
-			"response":       resp,
+		initEv := map[string]any{
+			"event":           "init",
+			"conversation_id": convID,
 		}
-		b, _ := json.MarshalIndent(doc, "", "  ")
-		b = append(b, '\n')
-		_, _ = stdout.Write(b)
-		captureCLIStream(env.stateDir, "agy", b)
+		resEv := map[string]any{
+			"event": "result",
+			"result": map[string]any{
+				"status":           status,
+				"conversation_id":  convID,
+				"duration_seconds": 1.0,
+				"num_turns":        turns,
+				"usage": map[string]any{
+					"input_tokens":      totalIn,
+					"output_tokens":     totalOut,
+					"thinking_tokens":   totalThink,
+					"cache_read_tokens": totalCache,
+				},
+				"denied_actions": []any{},
+				"response":       resp,
+			},
+		}
+		bInit, _ := json.Marshal(initEv)
+		bRes, _ := json.Marshal(resEv)
+		stream := append(append(bInit, '\n'), append(bRes, '\n')...)
+		_, _ = stdout.Write(stream)
+		captureCLIStream(env.stateDir, "agy", stream)
 	}
 
 	for {
