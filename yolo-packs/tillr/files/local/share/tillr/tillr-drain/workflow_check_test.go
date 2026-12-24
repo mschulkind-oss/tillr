@@ -68,6 +68,27 @@ func TestWorkflowCheckDirectory(t *testing.T) {
 	}
 }
 
+func TestWorkThenJudgePromptBoundsRetryScope(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Clean(filepath.Join(wd, "..", "..")), "config", "tillr", "charters", "git-lean", "workflows", "work-then-judge@v1.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"On a retry, verify the latest prior findings and regressions introduced by the repair",
+		"Do not reject for newly invented speculative edge cases outside that scope",
+		"Approve when the prior findings are fixed, the explicit criteria are met, and the repair introduced no regression",
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("work-then-judge prompt lacks %q", want)
+		}
+	}
+}
+
 func TestWorkflowCheckDirectoryTOML(t *testing.T) {
 	dir := scratch(t, "workflow-check-toml")
 	path := filepath.Join(dir, "review@v1.toml")

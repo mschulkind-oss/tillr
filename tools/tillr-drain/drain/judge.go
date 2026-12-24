@@ -1224,20 +1224,19 @@ func writeJudgeReceipt(path string, receipt *JudgeReceipt) error {
 	return os.Rename(path+".new", path)
 }
 
-// judgeRefusalHistory is item-wide. Only refusals backed by a not-done verdict
-// are included; gate and verifier infrastructure failures are not findings.
+// judgeRefusalHistory is item-wide, but only the latest refusal is current. A
+// later judge's verdict supersedes earlier findings after it has examined the
+// whole candidate, so carrying every historical rejection forward ratchets the
+// scope of retries. Gate and verifier infrastructure failures are not findings.
 func judgeRefusalHistory(r *store.Reader, itemID string) (string, error) {
-	rows, err := r.Query(`WITH refusals AS (
- SELECT MIN(seq) AS first_seq FROM events
- WHERE kind=? AND object_type='run' AND json_valid(payload)
-   AND json_extract(payload,'$.item_id')=? AND json_extract(payload,'$.step') IN (?,?)
-   AND COALESCE(json_extract(payload,'$.detail'),'')<>''
- GROUP BY object_id
-)
-SELECT e.object_id, COALESCE((SELECT group_concat(json_extract(value,'$.criterion') || ': ' || json_extract(value,'$.reason'), char(10))
+	rows, err := r.Query(`SELECT e.object_id, COALESCE((SELECT group_concat(json_extract(value,'$.criterion') || ': ' || json_extract(value,'$.reason'), char(10))
  FROM json_each(e.payload,'$.verify_feedback.findings') WHERE json_extract(e.payload,'$.step')=?), json_extract(e.payload,'$.detail'))
- FROM refusals f JOIN events e ON e.seq=f.first_seq ORDER BY f.first_seq`,
-		RefusalKind, itemID, RefusalVerifyNotDone, ReasonEvalFailed, RefusalVerifyNotDone)
+ FROM events e
+ WHERE e.kind=? AND e.object_type='run' AND json_valid(e.payload)
+   AND json_extract(e.payload,'$.item_id')=? AND json_extract(e.payload,'$.step') IN (?,?)
+   AND COALESCE(json_extract(e.payload,'$.detail'),'')<>''
+ ORDER BY e.seq DESC LIMIT 1`,
+		RefusalVerifyNotDone, RefusalKind, itemID, RefusalVerifyNotDone, ReasonEvalFailed)
 	if err != nil {
 		return "", err
 	}
@@ -1265,14 +1264,18 @@ SELECT e.object_id, COALESCE((SELECT group_concat(json_extract(value,'$.criterio
 		return "", nil
 	}
 	return `
-## Earlier verifier refusals
+## Prior judge findings for this retry
 
-These are historical findings, not additional criteria. Recheck them against this
-candidate and the scope above; do not carry forward fixed or out-of-scope findings.
-Complete the review before refusing. State all remaining in-scope findings at once
-in this verdict, including multiple findings under the same criterion.
+This is the latest prior verdict, and it supersedes older refusal details. Verify every
+finding below, including its applicable prior fates, and check regressions introduced by
+the repair. A finding may remain blocking only while it is unaddressed, an explicit item
+criterion remains unmet, or the repair regressed existing behavior. Do not reject a retry
+for a newly invented speculative edge case outside the request, criteria, design, and
+changed behavior. Report such out-of-scope concerns as proposed follow-ups, not refusals.
+If all prior findings are fixed and no explicit criterion or regression is broken, pass.
+State every remaining blocking finding at once, including multiple findings under one criterion.
 
-Findings by run (JSON-quoted text):
+Findings from the latest prior run (JSON-quoted text):
 ` + history.String(), nil
 }
 

@@ -70,7 +70,7 @@ func TestJudgeBriefScopeAndRefusalHistory(t *testing.T) {
 			return appendEffect(tx, RefusalKind, id, payload, l.cfg.Now())
 		})
 	}
-	const heading = "## Earlier verifier refusals"
+	const heading = "## Prior judge findings for this retry"
 	brief := stage()
 	if strings.Contains(brief, heading) {
 		t.Fatal("history should not appear before any candidate refusal")
@@ -83,7 +83,9 @@ func TestJudgeBriefScopeAndRefusalHistory(t *testing.T) {
 	brief = stage()
 	for _, want := range []string{
 		heading, first,
-		"State all remaining in-scope findings at once in this verdict, including multiple findings under the same criterion.",
+		"State every remaining blocking finding at once, including multiple findings under one criterion.",
+		"If all prior findings are fixed and no explicit criterion or regression is broken, pass.",
+		"Do not reject a retry for a newly invented speculative edge case outside the request, criteria, design, and changed behavior.",
 		`examined: {"whole": true}`,
 		"earlier_finding_fates: when earlier verifier refusals are shown below",
 	} {
@@ -122,30 +124,34 @@ func TestJudgeBriefScopeAndRefusalHistory(t *testing.T) {
 		t.Fatalf("cloned candidate HEAD = %q, want %q", strings.TrimSpace(string(gotHead)), c.HeadSHA)
 	}
 
-	// History is item-wide, even when an operator retry begins a new triage cycle.
+	// History remains item-wide across operator retries, but only the latest refusal
+	// defines the re-review obligations; older findings are superseded.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffectOn(tx, verifyTriageResetKind, "item", c.ItemID, struct{}{}, l.cfg.Now())
 	})
 	record("second", c.ItemID, ReasonEvalFailed, "c1: compatibility judge finding\nc2: another compatibility finding")
 	brief = stage()
 	for _, want := range []string{
-		heading, first, `c1: compatibility judge finding\nc2: another compatibility finding`,
-		"State all remaining in-scope findings at once in this verdict, including multiple findings under the same criterion.",
+		heading, `c1: compatibility judge finding\nc2: another compatibility finding`,
+		"State every remaining blocking finding at once, including multiple findings under one criterion.",
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(brief), " "), want) {
 			t.Errorf("next verifier lacks %q:\n%s", want, brief)
 		}
 	}
+	if strings.Contains(brief, first) {
+		t.Errorf("latest refusal did not supersede older finding %q:\n%s", first, brief)
+	}
 	record("third", c.ItemID, RefusalVerifyNotDone, "c1: third finding")
 	record("fourth", c.ItemID, RefusalVerifyNotDone, "c1: fourth finding")
 	brief = stage()
-	offset := 0
-	for _, want := range []string{first, "c1: compatibility judge finding", "c1: third finding", "c1: fourth finding"} {
-		i := strings.Index(brief[offset:], want)
-		if i < 0 {
-			t.Fatalf("missing or out-of-order finding %q:\n%s", want, brief)
+	if !strings.Contains(brief, "c1: fourth finding") {
+		t.Fatalf("latest finding missing:\n%s", brief)
+	}
+	for _, superseded := range []string{first, "c1: compatibility judge finding", "c1: third finding"} {
+		if strings.Contains(brief, superseded) {
+			t.Errorf("judge brief retained superseded finding %q:\n%s", superseded, brief)
 		}
-		offset += i + len(want)
 	}
 	for _, unwanted := range []string{"not this item", "not a verifier finding", "not a valid verdict"} {
 		if strings.Contains(brief, unwanted) {
