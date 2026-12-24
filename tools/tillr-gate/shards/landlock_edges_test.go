@@ -301,11 +301,12 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
-			name:        "tillr-loop hook flag parity test reads tillr-drain internal/scratchclean",
+			name:        "tillr-loop hook flag parity test reads tillr-drain internal/scratchclean and statemap",
 			importPath:  "github.com/mschulkind-oss/tillr-loop/loop",
 			activeTests: []string{"TestHookDispatchMatchesDrainFlagCases"},
 			wantRO: []string{
 				filepath.Join(repoRoot, "tools/tillr-drain/internal/scratchclean"),
+				filepath.Join(repoRoot, "tools/statemap"),
 			},
 		},
 		{

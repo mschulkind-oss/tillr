@@ -1162,6 +1162,7 @@
     },
     "reads": [
       "config/tillr/charters/",
+      "tools/statemap/",
       "tools/tillr-gate/contract/",
       "tools/tillr-item/contract/",
       "tools/tillr-land/contract/",

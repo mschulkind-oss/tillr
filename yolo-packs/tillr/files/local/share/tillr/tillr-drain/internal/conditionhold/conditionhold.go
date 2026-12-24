@@ -323,3 +323,26 @@ func shellPathArg(p string) string {
 	}
 	return "'" + strings.ReplaceAll(p, "'", "'\"'\"'") + "'"
 }
+
+// HoldFor returns the hold reason and condition keys for one item's condition waits.
+func HoldFor(r *store.Reader, itemID string) (string, []string, error) {
+	waits, err := Load(r)
+	if err != nil {
+		return "", nil, err
+	}
+	itemWaits := waits[itemID]
+	if len(itemWaits) == 0 {
+		return "", nil, nil
+	}
+	meta, err := LoadMeta(r)
+	if err != nil {
+		return "", nil, err
+	}
+	configs := make(map[string]settings.Condition, len(meta))
+	for key, entry := range meta {
+		if entry.ProbeDeclared {
+			configs[key] = settings.Condition{Probe: []string{"declared"}}
+		}
+	}
+	return HoldReason(itemWaits, configs, meta), Keys(itemWaits), nil
+}
