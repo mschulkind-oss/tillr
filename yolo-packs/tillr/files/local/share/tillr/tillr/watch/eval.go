@@ -1110,7 +1110,21 @@ type episode struct {
 	quietWakeCause       sql.NullString
 }
 
-func (ep episode) reopenCause(r Rule, now time.Time, newest observation, lagPair string, silences silenceEvalState) string {
+func (ep episode) reopenCause(r Rule, now time.Time, newest observation, events []observation, lagPair string, silences silenceEvalState) string {
+	// A no-change settlement adjudicates the existing count window. Treat a later
+	// refusal as a new instance only after the rule accumulates a fresh threshold.
+	if ep.settlementState == "settled" && ep.outcome.Valid && ep.outcome.String == OutcomeNoChange && r.When.Pattern == CountInWindow && ep.settledSeq.Valid {
+		fresh := int64(0)
+		for _, event := range events {
+			if event.Seq > ep.settledSeq.Int64 {
+				fresh++
+			}
+		}
+		if fresh < r.When.Threshold {
+			return ""
+		}
+	}
+
 	switch ep.state {
 	case "silenced":
 		if cause := silences.liftCauseFor(ep.silenceID.String); cause != "" {
@@ -1962,7 +1976,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				})
 			}
 		}
-		if cause := ep.reopenCause(r, now, newest, currentLagPair, silences); cause != "" {
+		if cause := ep.reopenCause(r, now, newest, c.events, currentLagPair, silences); cause != "" {
 			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 				trackedID := ep.trackingItem.String
 				itemState, itemExists, err := lookup.stateOf(trackedID)

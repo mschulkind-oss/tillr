@@ -1548,7 +1548,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				memEp.variablesJSON = encodeVariablesJSON(extractVariables(r, key, c))
 			}
 		}
-		if cause := ep.reopenCause(r, now, newest, currentLagPair, silences); cause != "" {
+		if cause := ep.reopenCause(r, now, newest, c.events, currentLagPair, silences); cause != "" {
 			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 				trackedID := ep.trackingItem.String
 				itemState, itemExists, err := lookup.stateOf(trackedID)

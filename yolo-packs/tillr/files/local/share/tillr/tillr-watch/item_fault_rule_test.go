@@ -175,6 +175,27 @@ func TestDrainRepeatedVerifierRefusalsRule(t *testing.T) {
 	if again := pending(); len(again) != 1 || again[0].AlertID != notices[0].AlertID {
 		t.Fatalf("sixth refusal should keep the same alert open, got %+v", again)
 	}
+
+	if err := e.Settle(ctx, notices[0].AlertID, watch.SettleOptions{
+		By:       "operator",
+		Outcome:  watch.OutcomeNoChange,
+		Cause:    "the retry is making progress on distinct findings",
+		Evidence: "every new refusal resolves the prior finding",
+	}); err != nil {
+		t.Fatalf("settle repeated-refusal alert: %v", err)
+	}
+	for i := 1; i <= 4; i++ {
+		now = now.Add(time.Second)
+		refuse("item-a", wire.RefusalVerifyNotDone, now)
+		if fresh := pending(); len(fresh) != 0 {
+			t.Fatalf("post-settlement refusal %d reopened alert before a fresh threshold: %+v", i, fresh)
+		}
+	}
+	now = now.Add(time.Second)
+	refuse("item-a", wire.RefusalVerifyNotDone, now)
+	if reopened := pending(); len(reopened) != 1 {
+		t.Fatalf("five post-settlement refusals should open a fresh episode, got %+v", reopened)
+	}
 }
 
 func TestTrunkProofLagRule(t *testing.T) {
