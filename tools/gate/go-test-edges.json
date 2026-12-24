@@ -1052,6 +1052,9 @@
   },
   "github.com/mschulkind-oss/tillr-loop/loop": {
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-cli": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "github.com/mschulkind-oss/tillr-drain/drain": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
@@ -1084,16 +1087,34 @@
         "TestVerdictSkipsLiveRunCriteria",
         "TestWorktreeRootAgreementAndNoRootRefusal"
       ],
+      "github.com/mschulkind-oss/tillr-item": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
+      "github.com/mschulkind-oss/tillr-land": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "github.com/mschulkind-oss/tillr-loop": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
       "github.com/mschulkind-oss/tillr-roll/roll": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
       "github.com/mschulkind-oss/tillr-run/claude": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
       "github.com/mschulkind-oss/tillr-run/native": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
+      "github.com/mschulkind-oss/tillr-store": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
+      "github.com/mschulkind-oss/tillr-view": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ],
+      "github.com/mschulkind-oss/tillr-watch": [
         "TestHookDispatchMatchesDrainFlagCases"
       ],
       "github.com/mschulkind-oss/tillr/packdocs": [
@@ -1107,16 +1128,23 @@
       ]
     },
     "builds": [
+      "github.com/mschulkind-oss/tillr-cli",
       "github.com/mschulkind-oss/tillr-drain/drain",
       "github.com/mschulkind-oss/tillr-drain/internal/dst",
       "github.com/mschulkind-oss/tillr-drain/internal/rewritehistory",
       "github.com/mschulkind-oss/tillr-drain/internal/scratchclean",
       "github.com/mschulkind-oss/tillr-drain/internal/testinputs",
       "github.com/mschulkind-oss/tillr-gate",
+      "github.com/mschulkind-oss/tillr-item",
+      "github.com/mschulkind-oss/tillr-land",
       "github.com/mschulkind-oss/tillr-loop",
       "github.com/mschulkind-oss/tillr-roll/roll",
+      "github.com/mschulkind-oss/tillr-run",
       "github.com/mschulkind-oss/tillr-run/claude",
       "github.com/mschulkind-oss/tillr-run/native",
+      "github.com/mschulkind-oss/tillr-store",
+      "github.com/mschulkind-oss/tillr-view",
+      "github.com/mschulkind-oss/tillr-watch",
       "github.com/mschulkind-oss/tillr/packdocs",
       "github.com/mschulkind-oss/tillr/packsync",
       "github.com/mschulkind-oss/tillr/proctest"
