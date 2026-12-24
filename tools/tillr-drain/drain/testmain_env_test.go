@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
@@ -33,6 +34,7 @@ func ambientWorkerEnv(environ []string) []string {
 	s := subprocenv.WorkerIsolated(environ)
 	s.StripPrefixes = append(s.StripPrefixes, "TILLR_", "BOARD_DRAIN_")
 	s.StripKeys = append(s.StripKeys, "BASH_ENV")
+	s.KeepKeys = append(s.KeepKeys, testinputs.LandlockPolicyEnv)
 	env := s.Build()
 	for i, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
@@ -122,6 +124,7 @@ func TestAmbientWorkerEnvScrubsWorkerIdentity(t *testing.T) {
 		"BOARD_DRAIN_RUN=run-1",
 		"BOARD_DRAIN_SESSION=s-1",
 		"BASH_ENV=/worker/env.sh",
+		"TILLR_LANDLOCK_POLICY=/scratch/landlock-policy.json",
 		"PATH=" + strings.Join([]string{scratch + "/bin", shim, guard, plain, "/usr/bin"}, string(os.PathListSeparator)),
 	}
 	got := ambientWorkerEnv(environ)
@@ -137,6 +140,9 @@ func TestAmbientWorkerEnvScrubsWorkerIdentity(t *testing.T) {
 	}
 	if vals["HOME"] != "/home/worker" || vals["KEEP_ME"] != "yes" {
 		t.Errorf("host variables changed: HOME=%q KEEP_ME=%q", vals["HOME"], vals["KEEP_ME"])
+	}
+	if vals[testinputs.LandlockPolicyEnv] != "/scratch/landlock-policy.json" {
+		t.Errorf("Landlock marker was scrubbed: %q", vals[testinputs.LandlockPolicyEnv])
 	}
 	want := []string{plain, "/usr/bin"}
 	if gotPath := filepath.SplitList(vals["PATH"]); !reflect.DeepEqual(gotPath, want) {

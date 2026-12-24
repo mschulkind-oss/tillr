@@ -174,10 +174,27 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			denyRO:      []string{filepath.Join(repoRoot, "tools/statemap")},
 		},
 		{
-			name:        "installprefix reads every installed program module",
+			name:        "installprefix reads every installed program module and statemap source",
 			importPath:  "github.com/mschulkind-oss/tillr/installprefix",
 			activeTests: []string{"TestInstalledPrefixRunsOutsideTheCheckout"},
-			wantRO:      installWantRO,
+			wantRO: append(installWantRO,
+				filepath.Join(repoRoot, "tools/statemap")),
+		},
+		{
+			name:        "detached-proof child builds read statemap source",
+			importPath:  "github.com/mschulkind-oss/tillr/tillrdocs",
+			activeTests: []string{"TestConsumerContractHelpPositiveAndNegative"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
+			},
+		},
+		{
+			name:        "drain detached-proof workflow read is scoped to the shipped workflow",
+			importPath:  "github.com/mschulkind-oss/tillr-drain",
+			activeTests: []string{"TestWorkThenJudgePromptBoundsRetryScope"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/charters/git-lean/workflows/work-then-judge@v1.json"),
+			},
 		},
 		{
 			name:        "tillr-view shard without TestArchitecture still reads tillr-drain contract",
@@ -269,11 +286,12 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
-			name:        "tillr-watch lint test reads repo .tillr.toml",
+			name:        "tillr-watch lint test reads repo policy inputs",
 			importPath:  "github.com/mschulkind-oss/tillr-watch",
 			activeTests: []string{"TestConditionUnprobedOpenRule"},
 			wantRO: []string{
 				filepath.Join(repoRoot, ".tillr.toml"),
+				filepath.Join(repoRoot, "config/tillr/gate-policy.json"),
 			},
 		},
 		{

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/retiretaking"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -253,4 +254,69 @@ func (l *Loop) retiredOriginal(ctx context.Context, runID string) (bool, error) 
 		return false, err
 	}
 	return c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "", nil
+}
+
+type retireTakeAdapter struct{ loop *Loop }
+
+func (a retireTakeAdapter) staleBaseOps() retiretaking.StaleBaseOps {
+	return retiretaking.StaleBaseOps{
+		BlockRef:        a.loop.retirementBlockRef,
+		BlockAtCommit:   a.loop.blockAtCommit,
+		RevParseTrunk:   a.revParseTrunk,
+		IsTrunkAncestor: a.isTrunkAncestor,
+		IsLaneAncestor:  a.isLaneAncestor,
+		UsesTrunkSquash: candidateUsesTrunkSquash,
+	}
+}
+
+func (a retireTakeAdapter) revParseTrunk(ctx context.Context) (string, error) {
+	return a.loop.revParse(ctx, a.loop.cfg.Root, a.loop.trunkRef())
+}
+
+func (a retireTakeAdapter) isTrunkAncestor(ctx context.Context, from, to string) bool {
+	return a.loop.isCommitAncestor(ctx, a.loop.cfg.Root, from, to)
+}
+
+func (a retireTakeAdapter) isLaneAncestor(ctx context.Context, candidate Candidate, from, to string) bool {
+	return a.loop.isCommitAncestor(ctx, candidate.Worktree, from, to)
+}
+
+func (a retireTakeAdapter) takeInOps() retiretaking.TakeInOps {
+	return retiretaking.TakeInOps{
+		Restore:        a.restore,
+		RecordBinding:  a.recordBinding,
+		WithLaneLock:   a.withLaneLock,
+		Recover:        a.loop.recoverTakeIn,
+		RecordMirrored: a.loop.recordMirrorRebasedCandidate,
+		Report:         a.loop.reportf,
+	}
+}
+
+func (a retireTakeAdapter) withLaneLock(ctx context.Context, c Candidate, fn func() error) error {
+	return a.loop.withLaneIndexLock(ctx, c, fn)
+}
+
+func (a retireTakeAdapter) restore(ctx context.Context, candidate Candidate, head string) error {
+	return a.loop.restoreCandidateLane(ctx, candidate, head)
+}
+
+func (a retireTakeAdapter) recordBinding(ctx context.Context, candidate Candidate) error {
+	return a.loop.recordCandidateBinding(ctx, candidatePreparedKind, candidate)
+}
+
+func (l *Loop) takeInParents(ctx context.Context, worktree, head string) ([]string, error) {
+	line, err := l.git(ctx, worktree, "rev-list", "--parents", "-n", "1", head)
+	return strings.Fields(line), err
+}
+
+func (l *Loop) recoverTakeInLoop(ctx context.Context, candidate Candidate) (Candidate, error) {
+	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
+	if err != nil {
+		return candidate, err
+	}
+	parents, err := l.takeInParents(ctx, candidate.Worktree, head)
+	if err != nil {
+		return candidate, err
+	}
+	return retiretaking.Recover(candidate, head, parents)
 }
