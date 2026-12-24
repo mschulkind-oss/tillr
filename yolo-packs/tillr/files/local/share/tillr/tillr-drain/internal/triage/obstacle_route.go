@@ -81,36 +81,8 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "returned to its worker: "+o.Kind+" obstacle"), Handled: true, Refused: true}
 	}
 	isRequest := !IsGeneratedItem(in.ItemID) && deps.HasRequestWords(ctx, in.ItemID)
-	if isRequest {
-		if o.Kind != ObstacleTrunk || !in.DecoupleHeavyFailures || deps.AreHeavyPostMergeChecks == nil {
-			return RouteOutcome{}
-		}
-		checks := o.TrunkChecks()
-		if len(checks) == 0 && deps.ClassifyTrunkObstacle != nil {
-			classified, err := deps.ClassifyTrunkObstacle(ctx, o)
-			if err != nil {
-				return RouteOutcome{Err: err, Handled: true}
-			}
-			if classified.Kind != TrunkObstacleProofChecks {
-				return RouteOutcome{}
-			}
-			checks = classified.ProofChecks
-			o = o.WithEvidence(classified.Evidence)
-		}
-		allHeavy, err := deps.AreHeavyPostMergeChecks(ctx, checks)
-		if err != nil {
-			return RouteOutcome{Err: err, Handled: true}
-		}
-		if !allHeavy {
-			return RouteOutcome{}
-		}
-		if deps.FileBestEffortHeavyRepair != nil {
-			if repErr := deps.FileBestEffortHeavyRepair(ctx, in.BaseSHA, checks, o.Field("EVIDENCE")); repErr != nil {
-				return RouteOutcome{Err: repErr, Handled: true}
-			}
-		}
-		deps.Reportf("loop: %s named decoupled heavy check(s) (%s) in normal mode: filed best-effort heavy repair and returned to its worker\n", in.ItemID, strings.Join(checks, ", "))
-		return returnToWorker(fmt.Sprintf("The named check(s) (%s) are decoupled post-merge heavy checks and do not block ordinary landing in normal mode; continue and commit your change. %s", strings.Join(checks, ", "), ObstacleContract), "")
+	if isRequest && o.Kind != ObstacleTrunk {
+		return RouteOutcome{}
 	}
 	if drainmodel.IsTrunkFixer(in.ItemID) {
 		if resolved, err := deps.ResolveKeptFixer(ctx, in.ItemID); err != nil {

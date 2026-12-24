@@ -107,16 +107,22 @@ func TestRouteObstacleDecoupledHeavyChecks(t *testing.T) {
 			replayed, repaired, refused, abandoned, handled)
 	}
 
-	// Mixed or non-heavy checks -> normal replay path.
+	// Mixed or non-heavy checks -> normal replay path, including for filed requests.
 	replayed, repaired, _, _, handled = runCase(t, true, false, false)
 	if !handled || !replayed || repaired {
 		t.Fatalf("non-heavy in normal mode = (replayed=%v repaired=%v handled=%v), want (true, false, true)", replayed, repaired, handled)
 	}
-
-	// Release mode (decouple=false) -> normal replay path even for heavy checks.
-	replayed, repaired, _, _, handled = runCase(t, false, false, true)
+	replayed, repaired, _, _, handled = runCase(t, true, true, false)
 	if !handled || !replayed || repaired {
-		t.Fatalf("release mode = (replayed=%v repaired=%v handled=%v), want (true, false, true)", replayed, repaired, handled)
+		t.Fatalf("filed request with non-heavy check = (replayed=%v repaired=%v handled=%v), want (true, false, true)", replayed, repaired, handled)
+	}
+
+	// Release mode (decouple=false) -> normal replay path even for heavy checks and filed requests.
+	for _, isRequest := range []bool{false, true} {
+		replayed, repaired, _, _, handled = runCase(t, false, isRequest, true)
+		if !handled || !replayed || repaired {
+			t.Fatalf("release mode isRequest=%v = (replayed=%v repaired=%v handled=%v), want (true, false, true)", isRequest, replayed, repaired, handled)
+		}
 	}
 }
 

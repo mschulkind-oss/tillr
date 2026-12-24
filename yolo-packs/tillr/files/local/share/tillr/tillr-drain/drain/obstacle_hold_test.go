@@ -311,6 +311,41 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 	}
 }
 
+// A filed request's landing-scope trunk obstacle must use the obstacle route. It must not
+// fall through to the default conflict waiting_on=design just because the request has a body_ref.
+func TestFiledRequestTrunkObstacleDoesNotDispatchDesign(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	putTrunkObstacleChecks(t, f.root)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	id := fileFixtureRequestWith(t, f, "Implement the filed request cleanly.\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	steps := &obstacleRequestSteps{t: t, f: f, report: func(req run.Request) (string, *landingOffer) {
+		return wrapExtractedReport(req.RunID, "OBSTACLE: trunk\nCHECKS: tillr-docs\nBASE: "+base+"\nRESULT: blocked\n"), nil
+	}}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 6 && len(steps.runs) == 0; i++ {
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if len(steps.runs) != 1 {
+		t.Fatalf("runs = %v, want one blocked build run", steps.runs)
+	}
+	if c, ok := conflictOf(t, f, id); ok {
+		t.Fatalf("trunk obstacle routed to conflict waiting_on=%s: %+v", c.WaitingOn, c)
+	}
+	p := refusalOf(t, f, steps.runs[0])
+	if p.Step != RefusalNoOp || !strings.Contains(p.Detail, "no replay step") {
+		t.Fatalf("refusal %+v, want trunk obstacle returned with no-replay guidance", p)
+	}
+}
+
 // TestRequestToolingDefect: a filed request ending with a valid tooling obstacle files one
 // defect item keyed by (PATHS, COMMAND), holds behind it with a blocked_by edge and no
 // operator hold; a second item reporting the same pair attaches without a duplicate.
