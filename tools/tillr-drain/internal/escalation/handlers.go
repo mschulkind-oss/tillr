@@ -41,6 +41,20 @@ func NilEntries(refs map[string]HandlerRef) []string {
 	return bad
 }
 
+// NoSplitConflictPrefix starts the conflict_id of every boundary-no-split conflict. Such a
+// conflict never names a document: its remedy is the item's fence. tillr-view reads the
+// same prefix from the stored record.
+const NoSplitConflictPrefix = "boundary-no-split-"
+
+// NoSplitFenceFix is the fence edit a boundary-no-split hold needs before any retry; see
+// NoSplitFenceRemedy for why it depends on the intake source.
+func NoSplitFenceFix(intakeSource string) string {
+	if intakeSource == intakemeta.SyncDesign || intakeSource == intakemeta.SyncPlan {
+		return "update the governing document's tillr:item directive so the item's fence (allowed_paths) covers the whole change"
+	}
+	return "widen the item's allowed_paths to cover the whole change (tillr item apply)"
+}
+
 // NoSplitFenceRemedy is the command line a boundary-no-split hold names for its item. A
 // sync-design or sync-plan item's intake_source is reserved by its roadmap sync: tillr item
 // apply rejects any intake_source but apply (intake-source-reserved), so the remedy never

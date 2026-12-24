@@ -2359,7 +2359,7 @@ func (l *Loop) escalateNoSplitFence(ctx context.Context, c Candidate) error {
 		return err
 	}
 	conflict := item.Conflict{
-		ConflictID:      "boundary-no-split-" + c.RunID,
+		ConflictID:      escalation.NoSplitConflictPrefix + c.RunID,
 		ItemID:          c.ItemID,
 		RunID:           c.RunID,
 		Text:            fmt.Sprintf("Run %s was refused by the fence (%s) after the design seat answered SPLIT-ANSWER: no-split, so the cohesive change cannot be split to fit. %s", c.RunID, ReasonBoundaryScopeEscape, escalation.NoSplitFenceRemedy(c.ItemID, intakeSource)),

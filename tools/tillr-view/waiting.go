@@ -891,10 +891,9 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					if c.Mover != "" {
 						actor = c.Mover
 					}
-					row.Class, row.Mover = "needs you", actor+"; route the conflict into a document question"
-					if c.BodyRef == "" {
-						row.Why += "; no document exists; name or triage one for " + item.ItemID
-					}
+					action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc)
+					row.Class, row.Mover = "needs you", actor+"; "+action
+					row.Why += missing
 				}
 			}
 		}
@@ -915,10 +914,9 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					}
 					row.Class, row.Mover = "needs you", actor+"; resolve the recorded hold"
 					if c.ConflictID != "" {
-						row.Mover = actor + "; route the conflict into a document question"
-						if c.BodyRef == "" {
-							row.Why += "; no document exists; name or triage one for " + item.ItemID
-						}
+						action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc)
+						row.Mover = actor + "; " + action
+						row.Why += missing
 					}
 				} else if depID, ok := strings.CutPrefix(item.Waiter, "item:"); ok && states[depID] == "closed" {
 					row.Class = "needs you"

@@ -47,5 +47,6 @@ var (
 	findLiveLoopSession        = whyview.FindLiveLoopSession
 	laneWaitHolders            = whyview.LaneWaitHolders
 	routeBoundaryNoSplit       = whyview.RouteBoundaryNoSplit
+	itemIntakeSource           = whyview.ItemIntakeSource
 	explainHoldRetryStatus     = whyview.ExplainHoldRetryStatus
 )

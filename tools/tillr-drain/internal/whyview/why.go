@@ -842,7 +842,7 @@ func RouteBoundaryNoSplit(r *store.Reader, d planner.Decision, noSplit map[strin
 	if err != nil {
 		return "", "", "", false, err
 	}
-	intakeSource, err := itemIntakeSource(r, d.ItemID)
+	intakeSource, err := ItemIntakeSource(r, d.ItemID)
 	if err != nil {
 		return "", "", "", false, err
 	}
@@ -876,8 +876,8 @@ func ExplainHoldRetryStatus(state holdlifecycle.State, d planner.Decision, work 
 	return out
 }
 
-// itemIntakeSource reads an item's intake_source ("" when the item or column is absent).
-func itemIntakeSource(r *store.Reader, itemID string) (string, error) {
+// ItemIntakeSource reads an item's intake_source ("" when the item or column is absent).
+func ItemIntakeSource(r *store.Reader, itemID string) (string, error) {
 	var src string
 	err := r.QueryRow(`SELECT COALESCE(intake_source, '') FROM items WHERE item_id = ?`, itemID).Scan(&src)
 	if err == sql.ErrNoRows {

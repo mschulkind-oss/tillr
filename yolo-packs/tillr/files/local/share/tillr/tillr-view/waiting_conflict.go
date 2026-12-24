@@ -45,6 +45,23 @@ type waitingConflict struct {
 	History       []conflictTransition `json:"-"`
 }
 
+// noSplitConflictPrefix starts the conflict_id the drain records when the fence refuses a
+// change its design seat would not split. The remedy is the item's fence, not a document.
+const noSplitConflictPrefix = "boundary-no-split-"
+
+// ownerConflictAction names the owner's next move on a conflict, and the note to add to
+// the reason when neither the conflict nor the item names a document. A conflict without
+// a body reference is not enough to say that no document exists.
+func ownerConflictAction(c waitingConflict, itemID, designDoc string) (action, missing string) {
+	if strings.HasPrefix(c.ConflictID, noSplitConflictPrefix) {
+		return "widen the item's allowed_paths (or its document's tillr:item directive) to cover the whole change, then retry; tillr drain why --item " + itemID + " names the command", ""
+	}
+	if c.BodyRef == "" && designDoc == "" {
+		missing = "; no document exists; name or triage one for " + itemID
+	}
+	return "route the conflict into a document question", missing
+}
+
 type conflictTransition struct {
 	Seq   int64     `json:"seq"`
 	At    time.Time `json:"at"`

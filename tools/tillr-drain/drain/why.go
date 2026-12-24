@@ -1706,7 +1706,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		}
 		if c := d.BlockConflict; c != nil && d.Reason == ReasonConflictWhale && c.TriageVersion == "" && strings.TrimSpace(c.Text) != "" {
 			row.Why += ": " + c.Text
-			if c.BodyRef == "" && c.DesignRunID != "" {
+			if c.BodyRef == "" && it.DesignDoc == "" && c.DesignRunID != "" && !strings.HasPrefix(c.ConflictID, escalation.NoSplitConflictPrefix) {
 				row.Why += ": no document exists; record the missing home in the owning design or filed request"
 			}
 		}
@@ -1937,6 +1937,24 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 							} else {
 								row.Mover = "deliver a revised instruction with " + cmd + ", or close the item (tillr item close --item " + it.ItemID + ")"
 							}
+						}
+					case strings.HasPrefix(c.ConflictID, escalation.NoSplitConflictPrefix), c.BodyRef == "" && it.DesignDoc != "":
+						// A conflict without a body reference does not mean the item has no document.
+						// The reason already carries the conflict's text; name the move that clears it.
+						actor = "drain"
+						row.Mover = "resolve the conflict in " + it.DesignDoc
+						if strings.HasPrefix(c.ConflictID, escalation.NoSplitConflictPrefix) {
+							intakeSource, err := itemIntakeSource(r, it.ItemID)
+							if err != nil {
+								return answer, readFailure(err)
+							}
+							row.Mover = escalation.NoSplitFenceFix(intakeSource)
+						}
+						cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
+						if cmdErr != nil {
+							row.Mover += "; lookup error: " + cmdErr.Error()
+						} else if cmd != "" {
+							row.Mover += ", then " + cmd
 						}
 					case c.BodyRef == "":
 						actor, row.Why = "drain", row.Why+": no document exists; name or triage one for "+it.ItemID
