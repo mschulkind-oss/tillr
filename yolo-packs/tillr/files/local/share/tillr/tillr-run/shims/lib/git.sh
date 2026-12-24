@@ -48,6 +48,15 @@ shim__git_common_of() {
     (cd -P -- "$__gc" 2>/dev/null && pwd -P)
 }
 
+shim__git_targets_primary_checkout() {
+    [ -n "${TILLR_REPO_ROOT:-}" ] || return 1
+    [ -n "${TILLR_TARGET_DIR:-}" ] || return 1
+    [ "$TILLR_TARGET_DIR" != "$TILLR_REPO_ROOT" ] || return 1
+    __gt=$(shim__git_run rev-parse --show-toplevel 2>/dev/null) || return 1
+    __gt=$(cd -P -- "$__gt" 2>/dev/null && pwd -P) || return 1
+    [ "$__gt" = "$TILLR_REPO_ROOT" ]
+}
+
 # shim__git_branch_protected <name>: a branch the lane must not move (name without refs/heads/).
 shim__git_branch_protected() {
     case $1 in
@@ -878,12 +887,13 @@ shim_main_git() {
         eval "shim__git_judge_read_only $__grest" && shim_forward git "$@"
         shim_refuse git "$SHIM_RULE" "$SHIM_WHY" "$SHIM_REMEDY" "$SHIM_HIT" "$@"
     fi
-    if [ "${TILLR_GIT_LANDING:-}" != 1 ] || [ -z "${TILLR_REPO_COMMON_DIR:-}" ]; then
-        shim_forward git "$@"
-    fi
+    [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || shim_forward git "$@"
     shim__git_scan "$@"
     case $__gsub in
-        update-ref | branch | checkout | switch | reset | worktree | rebase | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push) ;;
+        commit | update-ref | checkout | switch | reset) ;;
+        branch | worktree | rebase | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push)
+            [ "${TILLR_GIT_LANDING:-}" = 1 ] || shim_forward git "$@"
+            ;;
         *) shim_forward git "$@" ;;
     esac
     __greal=$(shim_resolve git) || shim_forward git "$@"
@@ -895,6 +905,17 @@ shim_main_git() {
         eval "shim__git_dest_live $__grest" && __glive=1
     fi
     [ "$__glive" = 1 ] || shim_forward git "$@"
+    case $__gsub in
+        commit | update-ref | checkout | switch | reset)
+            if shim__git_targets_primary_checkout; then
+                shim_guard git primary-checkout \
+                    "git $__gsub targets the primary repository checkout outside the worker's lane worktree" \
+                    "run git $__gsub from the worker's lane worktree \$TILLR_TARGET_DIR, never from \$TILLR_REPO_ROOT" \
+                    "$TILLR_REPO_ROOT" "$@"
+            fi
+            ;;
+    esac
+    [ "${TILLR_GIT_LANDING:-}" = 1 ] || shim_forward git "$@"
     eval "shim__git_judge $__grest" && shim_forward git "$@"
     shim_guard git "$SHIM_RULE" "$SHIM_WHY" "$SHIM_REMEDY" "$SHIM_HIT" "$@"
 }

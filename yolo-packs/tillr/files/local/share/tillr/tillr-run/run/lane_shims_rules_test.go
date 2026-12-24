@@ -514,6 +514,8 @@ func TestGitShimLiveRepository(t *testing.T) {
 		{"branch -D sibling", func(r *laneRig) string { return "git branch -D tillr/lane-02" }, true},
 		{"checkout -B main", func(r *laneRig) string { return "git checkout -B main" }, true},
 		{"switch -C patch", func(r *laneRig) string { return "git switch -C patch/pi" }, true},
+		{"commit in the trunk checkout", func(r *laneRig) string { return "git -C " + r.root + " commit -q --allow-empty -m accidental" }, true},
+		{"checkout in the trunk checkout", func(r *laneRig) string { return "git -C " + r.root + " checkout --detach HEAD" }, true},
 		{"reset in the trunk checkout", func(r *laneRig) string { return "git -C " + r.root + " reset --hard HEAD" }, true},
 		{"worktree remove sibling", func(r *laneRig) string { return "git worktree remove --force " + r.lane2 }, true},
 		{"worktree prune", func(r *laneRig) string { return "git worktree prune" }, true},
@@ -574,6 +576,51 @@ func TestGitShimLiveRepository(t *testing.T) {
 	}
 }
 
+func TestGitShimRefusesPrimaryCheckoutWritesOnANonstandardTrunkBranch(t *testing.T) {
+	for _, implementation := range []string{"go", "shell"} {
+		t.Run(implementation, func(t *testing.T) {
+			r := newLaneRig(t)
+			if implementation == "shell" {
+				env, err := InstallLaneShims(LaneShimSpec{
+					DurableDir: r.scratch, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+					OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
+					WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.scratch), "loop"), GitLanding: true,
+				}, r.env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.env = env
+			}
+			gitIn(t, r.root, "branch", "-m", "main", "MS/dev")
+			gitIn(t, r.root, "commit", "-q", "--allow-empty", "-m", "setup trunk")
+			before := gitIn(t, r.root, "rev-parse", "refs/heads/MS/dev")
+
+			for _, tc := range []struct {
+				name string
+				cmd  string
+			}{
+				{"commit", "cd " + r.root + " && git commit -q --allow-empty -m accidental"},
+				{"reset", "git -C " + r.root + " reset --hard HEAD^"},
+				{"checkout", "git -C " + r.root + " checkout --detach HEAD"},
+				{"update-ref", "git -C " + r.root + " update-ref refs/heads/MS/dev HEAD^"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					_, errOut, code := r.sh(t, tc.cmd)
+					if code != 1 || !strings.Contains(errOut, "tillr-shim (git/primary-checkout)") {
+						t.Fatalf("exit %d stderr %q", code, errOut)
+					}
+					if got := gitIn(t, r.root, "rev-parse", "refs/heads/MS/dev"); got != before {
+						t.Fatalf("trunk ref moved from %s to %s", before, got)
+					}
+					if got := gitIn(t, r.root, "symbolic-ref", "--short", "HEAD"); got != "MS/dev" {
+						t.Fatalf("primary checkout moved from MS/dev to %s", got)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestGitShimIsOffForARunThatDoesNotLand(t *testing.T) {
 	landing := newLaneRig(t)
 	data, _ := os.ReadFile(filepath.Join(landing.scratch, "shims", "config.env"))
@@ -587,7 +634,14 @@ func TestGitShimIsOffForARunThatDoesNotLand(t *testing.T) {
 	}
 	// No pin, no refusal: a run that does not land on a git trunk keeps git unrestricted.
 	if _, errOut, code := r.sh(t, "cd "+r.lane1+" && git update-ref refs/tillr/nonlanding HEAD && git update-ref -d refs/tillr/nonlanding"); code != 0 {
-		t.Errorf("non-landing run was refused: %d %s", code, errOut)
+		t.Errorf("non-landing run was refused in its lane: %d %s", code, errOut)
+	}
+	before := gitIn(t, r.root, "rev-parse", "refs/heads/main")
+	if _, errOut, code := r.sh(t, "git -C "+r.root+" commit -q --allow-empty -m accidental"); code != 1 || !strings.Contains(errOut, "git/primary-checkout") {
+		t.Errorf("non-landing run reached the primary checkout: exit %d %s", code, errOut)
+	}
+	if got := gitIn(t, r.root, "rev-parse", "refs/heads/main"); got != before {
+		t.Errorf("non-landing primary commit moved main from %s to %s", before, got)
 	}
 }
 

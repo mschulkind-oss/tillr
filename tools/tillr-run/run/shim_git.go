@@ -62,12 +62,13 @@ func ShimGitMain(args []string) int {
 		return cfg.forwardWith(realGit, args)
 	}
 
-	if !cfg.gitLanding || cfg.repoCommonDir == "" {
+	if cfg.repoCommonDir == "" {
 		return cfg.forward(args)
 	}
 
 	scan := scanGitArgs(args)
-	if !isLandingGuardedGitSub(scan.sub) {
+	primaryMutation := cfg.isPrimaryCheckoutMutation(scan)
+	if !primaryMutation && (!cfg.gitLanding || !isLandingGuardedGitSub(scan.sub)) {
 		return cfg.forward(args)
 	}
 
@@ -82,6 +83,15 @@ func ShimGitMain(args []string) int {
 		}
 	}
 	if !live {
+		return cfg.forwardWith(realGit, args)
+	}
+	if primaryMutation && cfg.targetsPrimaryCheckout(scan, realGit) {
+		return cfg.guard("primary-checkout",
+			"git "+scan.sub+" targets the primary repository checkout outside the worker's lane worktree",
+			"run git "+scan.sub+" from the worker's lane worktree $TILLR_TARGET_DIR, never from $TILLR_REPO_ROOT",
+			cfg.repoRoot, args, realGit)
+	}
+	if !cfg.gitLanding {
 		return cfg.forwardWith(realGit, args)
 	}
 	if rule, why, remedy, hit, refused := cfg.judgeLanding(scan, realGit); refused {
@@ -481,7 +491,7 @@ func isAlwaysAllowedReadOnlyGitSub(sub string) bool {
 
 func isLandingGuardedGitSub(sub string) bool {
 	switch sub {
-	case "update-ref", "branch", "checkout", "switch", "reset", "worktree",
+	case "commit", "update-ref", "branch", "checkout", "switch", "reset", "worktree",
 		"rebase", "pull", "receive-pack", "gc", "repack", "prune", "pack-refs",
 		"fetch", "push":
 		return true
@@ -650,6 +660,25 @@ func (c shimGitConfig) isInvocationLive(scan gitScanResult, _ string) bool {
 	cwd, gitDir := effectiveCwdAndGitDir(scan.global)
 	common := resolveGitCommonDir(cwd, gitDir, os.Environ())
 	return common != "" && common == c.repoCommonDir
+}
+
+func (c shimGitConfig) isPrimaryCheckoutMutation(scan gitScanResult) bool {
+	if canonicalPath(c.targetDir) == canonicalPath(c.repoRoot) {
+		return false
+	}
+	switch scan.sub {
+	case "commit", "update-ref", "checkout", "switch", "reset":
+		return true
+	}
+	return false
+}
+
+func (c shimGitConfig) targetsPrimaryCheckout(scan gitScanResult, realGit string) bool {
+	if c.repoRoot == "" {
+		return false
+	}
+	top, ok := c.runRealGit(realGit, scan.global, "rev-parse", "--show-toplevel")
+	return ok && canonicalPath(top) == canonicalPath(c.repoRoot)
 }
 
 func (c shimGitConfig) commonDirOf(dir string, scan gitScanResult, realGit string) string {
