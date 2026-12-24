@@ -2,7 +2,7 @@
 title: "Invalidate stale pre-amendment failed build donors on trunk updates - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-22
+updated: 2026-12-24
 planning-actions: none
 depends-on:
   - invalidate-stale-donor-on-trunk-update.md
@@ -87,6 +87,16 @@ Add drain tests for the full required behavior in the design: conflict-answer an
   - **c6:** Scope-gate dispatches and available operator-origin candidate decisions perform no new proof or mutation; operator-retries without such a candidate use the bound preserved-donor path, automatic and empty-origin decisions differ as designed, and the focused behavior, architecture and pack parity checks pass.
 
 - **Verify:** `go -C tools/tillr-drain test -timeout 120s ./drain -run '^Test(StaleDonor|.*Stale.*Donor|.*Donor.*Staging|.*PreservedWork.*Donor|.*Pin.*Verdict|.*RetryOrigin.*)$'`; `go -C tools/tillr-drain test -timeout 60s ./internal/lanepool -run '^Test(DonorPredatesTrunkUpdate|TreeEntryAt|Donor.*)$'`; `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'`; `just pack-sync`; `go run -C tools/tillr ./cmd/pack-sync-check`; `git diff --check`.
+
+## Correction: a continued lane with an absent pin (2026-12-24)
+
+This correction comes from a filed request, and it is not built yet. Task `isd2` says `dropped` and `absent` both start without the pin. The code follows the design's earlier `absent` rule instead: `LaneStager.restoreSourcePin` returns "no item pin ref recorded", and the item is held as `stage-failed`. The design now settles the clean start; read "Why an absent pin starts clean" and the `absent` bullet in [Section 5](./invalidate-stale-donor-on-trunk-update.md#5-invalidating-stale-carry-over-across-planner-and-staging-d-isd3).
+
+- **Change:** in [`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go), send `absent` through the clean start that `restoreCollectedWorktree` already has for `dropped`, and set the item base to the start commit when that start is `spec.BaseSHA`. Keep the missing-pin error when there is no commit to start from, and on a lane that delivers to a fork. In [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go), carry the fork fact from `Loop.laneForkTarget` on the `StageSpec`.
+- **Leave alone:** the `exempt` path, the `keep` path, the ref sweep and worktree collection.
+- **Tests:** Test 13 in the design's [Section 6](./invalidate-stale-donor-on-trunk-update.md#6-invariants-pack-mirror-and-verification-d-isd4), including the two existing tests it names that hold the old rule.
+- **The recorded hold:** needs no code. `Loop.appendItemFaultTx` files the defect request and makes it the hold's clearing item, and `Loop.clearLandedItemFaults` clears the hold once that item lands.
+- **Verify:** `go -C tools/tillr-drain test -timeout 120s ./drain -run '^Test(RestoreSourcePin|WorktreeRestore|StaleDonor|.*Pin.*Verdict|.*Absent.*Pin).*$'`; `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$'`; `just pack-sync`; `go run -C tools/tillr ./cmd/pack-sync-check`; `git diff --check`.
 
 ## Plan verification
 
