@@ -91,6 +91,12 @@ positive.
 runs; stream bytes or `proc-exec.jsonl` heartbeat updates reset it. The default `0` disables
 this watchdog. This is separate from the run wall and from the ordinary stream-silence bound.
 
+The ordinary stream-silence bound ends a streaming run after 15 minutes with no activity: no
+stream bytes, no CPU use in the worker's process group and no new `proc-exec.jsonl` record. It
+does not count time while a `bash` tool call is in flight (a `tool_execution_start` with no
+matching `tool_execution_end`) in a run with a wall, so a long `sleep` or SSH wait is bounded by
+`timeout_ms`. A run with `timeout_ms: 0` has no wall, so there the bound still applies.
+
 `exec --resume` continues a run instead of starting one. The run id is unchanged, so the
 `runs` row is one row and the resume is a `run.resume` event on it; the harness session
 staging pinned in the lane (`session-id`, which every adapter passes to its harness) is

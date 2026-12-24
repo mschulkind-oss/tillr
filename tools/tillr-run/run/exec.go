@@ -175,8 +175,9 @@ type ExecOptions struct {
 	// SilenceTimeout is the maximum duration the parent output stream (run.log) may
 	// remain silent (0 new bytes observed) before the runner terminates the process
 	// group and marked descendants. Zero uses DefaultSilenceTimeout; a negative value
-	// disables the silence watchdog. This is an inactivity watchdog, not a total-run
-	// wall-clock timeout (D-RW1 remains unbounded when Request.TimeoutMS == 0).
+	// disables the silence watchdog. New proc-exec.jsonl records count as activity, and
+	// a walled run is not timed while a bash tool call is in flight. This is an
+	// inactivity watchdog, not a total-run wall-clock timeout (D-RW1 remains unbounded when Request.TimeoutMS == 0).
 	SilenceTimeout time.Duration
 	// SilenceAfter supplies the timer channel for the silence watchdog. Nil uses
 	// time.NewTimer. A test supplies one to trigger or observe silence bounds without
@@ -988,13 +989,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	startedAt := time.Now().UTC()
 	heartbeatPath := ""
 	traceDir := lookupEnvValue(cmd.Env, "TILLR_TRACE_DIR")
-	if bufferedEnvelope {
-		if traceDir == "" && req.RunID != "" && repoRoot != "" {
-			traceDir = filepath.Join(repoRoot, ".tillr", "loop", req.RunID)
-		}
-		if traceDir != "" {
-			heartbeatPath = filepath.Join(traceDir, "proc-exec.jsonl")
-		}
+	if bufferedEnvelope && traceDir == "" && req.RunID != "" && repoRoot != "" {
+		traceDir = filepath.Join(repoRoot, ".tillr", "loop", req.RunID)
+	}
+	if traceDir != "" {
+		heartbeatPath = filepath.Join(traceDir, "proc-exec.jsonl")
 	}
 	monitor := &settledMonitor{
 		log:                 logPath,
@@ -1011,6 +1010,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		workDir:             workDir,
 		pid:                 cmd.Process.Pid,
 		bufferedEnvelope:    bufferedEnvelope,
+		walled:              req.TimeoutMS > 0,
 		lastHead:            initialHead,
 		after:               opts.SettledAfter,
 	}

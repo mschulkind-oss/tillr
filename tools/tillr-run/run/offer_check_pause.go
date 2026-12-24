@@ -109,7 +109,7 @@ func (m *settledMonitor) syncSilencePause() {
 	if m.silence == nil {
 		return
 	}
-	if m.blockingPaused || m.offerCheckPaused {
+	if m.blockingPaused || m.offerCheckPaused || m.waitingOnBash() {
 		m.silence.pause()
 		return
 	}

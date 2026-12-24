@@ -72,6 +72,10 @@ type settledMonitor struct {
 	stall           *toolCallStall
 	// recorder records when the run shows work, for the drain's committed-run clock.
 	recorder *activityRecorder
+	// walled says the run has a finite wall, which then bounds a quiet bash call.
+	walled bool
+	// openBash holds the ids of bash tool calls that started and have not ended.
+	openBash map[string]struct{}
 }
 
 // updateBlockingPause synchronizes idle timers with a live call-blocks offer.
@@ -151,6 +155,7 @@ func (m *settledMonitor) observe() error {
 			Actions      []string        `json:"actions"`
 			Exit         *int            `json:"harness_exit"`
 			Tool         string          `json:"toolName"`
+			ToolCallID   string          `json:"toolCallId"`
 			Args         json.RawMessage `json:"args"`
 			Streak       int             `json:"streak"`
 			Action       string          `json:"action"`
@@ -179,6 +184,7 @@ func (m *settledMonitor) observe() error {
 				m.unsettle()
 			}
 		}
+		m.noteBashCall(e.Type, e.Tool, e.ToolCallID)
 		switch e.Type {
 		case "message", "message_end", "turn_end":
 			if e.Message != nil {
