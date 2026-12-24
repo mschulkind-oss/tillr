@@ -15,6 +15,76 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestReviewedAmendmentSupersedesEarlierRetryReason(t *testing.T) {
+	f, l := generatedFixture(t)
+	id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"tools/loader/loader.go"})
+	first := planFor(t, l, id)
+	if first.Action != ActionDispatch || first.RunRequest == nil {
+		t.Fatalf("first dispatch: %+v", first)
+	}
+	runID := first.RunRequest.RunID
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID:      runID,
+			ItemID:     id,
+			LaneID:     first.LaneID,
+			Backend:    first.RunRequest.Backend,
+			State:      run.StateFailedToStart,
+			StartedAt:  "2026-11-19T12:00:00Z",
+			FinishedAt: "2026-11-19T12:00:05Z",
+		})
+	})
+
+	retryAt := time.Date(2026, 11, 19, 12, 1, 0, 0, time.UTC)
+	staleReason := "Documentation changes only; do not touch the loader or tests."
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
+			ItemID: id,
+			RunID:  runID,
+			By:     "operator",
+			Why:    staleReason,
+			At:     retryAt,
+		})
+		return err
+	})
+
+	amendmentAt := retryAt.Add(time.Second)
+	amendedScope := "Permit the loader fix and its focused regression test."
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		statement := `{"reasons":[{"flaw":"F1","evidence":"the old retry forbids the reviewed fix"}],"scope":["` + amendedScope + `"],"criteria":{}}`
+		if _, err := tx.Exec(`INSERT INTO request_amendments (amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+			VALUES (?, ?, 1, ?, '[]', ?, 'reviewed-amendment-hash', ?)`,
+			"amend-reviewed", id, "run-design-reviewed", statement, amendmentAt.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:  "conflict-reviewed",
+			ItemID:      id,
+			RunID:       runID,
+			Text:        "OBSTACLE: definition\nCRITERIA: c1\nRESULT: blocked",
+			Status:      "answered",
+			WaitingOn:   "build",
+			DesignRunID: "run-design-reviewed",
+			AnswerHead:  "reviewed-answer-head",
+			AnswerDetail: "Recorded amendment amend-reviewed\n" +
+				amendedScope,
+		}, amendmentAt)
+	})
+
+	guidance, err := itemGuidanceBrief(context.Background(), f.storePath, id, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(guidance, staleReason) || strings.Contains(guidance, "## Retry reasons") {
+		t.Fatalf("reviewed amendment retained stale retry guidance:\n%s", guidance)
+	}
+	for _, want := range []string{"## Design answers", amendedScope} {
+		if !strings.Contains(guidance, want) {
+			t.Fatalf("guidance missing reviewed amendment %q:\n%s", want, guidance)
+		}
+	}
+}
+
 func TestRetryReasonAppearsInNextRunsBriefWithWhoAndWhen(t *testing.T) {
 	f, l := generatedFixture(t)
 	id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"})

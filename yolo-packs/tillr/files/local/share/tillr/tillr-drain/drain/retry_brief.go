@@ -133,6 +133,7 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			RunID  string
 			Detail string
 		}
+		latestAmendmentAt time.Time
 	)
 
 	recordQuestion := func(runID, q string) {
@@ -301,6 +302,16 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			}
 		}
 
+		amendments, err := item.Amendments(r, itemID)
+		if err != nil {
+			return readFailure(err)
+		}
+		for _, amendment := range amendments {
+			if amendment.CreatedAt.After(latestAmendmentAt) {
+				latestAmendmentAt = amendment.CreatedAt
+			}
+		}
+
 		dRows, err := r.Query(
 			`SELECT payload, ts FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? ORDER BY seq ASC`,
 			DesignRetryKind, itemID,
@@ -392,11 +403,28 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 		return "", storeReadErr(err)
 	}
 
+	latestScopeAnswerAt := latestAmendmentAt
+	for conflictID, at := range designAnsweredAt {
+		c := conflictByID[conflictID]
+		if (c.Status != "answered" && c.Status != "closed") || c.WaitingOn != "build" {
+			continue
+		}
+		if at.After(latestScopeAnswerAt) {
+			latestScopeAnswerAt = at
+		}
+	}
 	var (
 		answered     []answeredOwnerQuestion
 		retries      []recordedRetryReason
 		answeredRuns = map[string]bool{}
 	)
+	// A recorded amendment or reviewed conflict answer is a new authoritative scope
+	// generation. Historical retry reasons still useful as owner-question answers, but
+	// must not be merged back in as active guidance after that answer (including equal
+	// injected timestamps).
+	retryReasonSuperseded := func(at time.Time) bool {
+		return !latestScopeAnswerAt.IsZero() && !at.After(latestScopeAnswerAt)
+	}
 
 	for _, br := range buildRetries {
 		at := br.RequestedAt.UTC().Format(time.RFC3339)
@@ -410,6 +438,9 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				Via:      "tillr drain retry on " + br.SupersedesRunID,
 			})
 			answeredRuns[br.SupersedesRunID] = true
+			continue
+		}
+		if retryReasonSuperseded(br.RequestedAt) {
 			continue
 		}
 		retries = append(retries, recordedRetryReason{
@@ -433,6 +464,9 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				Via:      "tillr drain retry on " + dr.SupersedesRunID,
 			})
 			answeredRuns[c.RunID] = true
+			continue
+		}
+		if retryReasonSuperseded(dr.RequestedAt) {
 			continue
 		}
 		retries = append(retries, recordedRetryReason{
