@@ -530,7 +530,15 @@ func recomputeAnchoredRanks(ctx context.Context, tx *store.Tx, at time.Time, rep
 		return nil
 	}
 
-	lastForTarget := map[string]string{}
+	// Group the in-order anchored items by their rank_before target. Each group keeps
+	// the query order (rank, then id) and is allocated as one interval, so siblings
+	// share the widest window that holds them rather than each consuming the gap.
+	type anchoredGroup struct {
+		target, targetRank string
+		items              []anchoredItem
+	}
+	var groups []*anchoredGroup
+	byTarget := map[string]*anchoredGroup{}
 	for _, a := range anchored {
 		if !InOrder(a.state) {
 			continue
@@ -541,66 +549,129 @@ func recomputeAnchoredRanks(ctx context.Context, tx *store.Tx, at time.Time, rep
 			// Target is missing, parked, or finished: keep last key.
 			continue
 		}
-		lo, ok := lastForTarget[a.target]
+		g, ok := byTarget[a.target]
 		if !ok {
-			prevRows, err := tx.Reader().Query(
-				`SELECT rank, state FROM items
-				  WHERE item_id != ? AND rank_before != ? AND rank != '' AND rank < ?`,
-				a.id, a.target, targetRank)
-			if err != nil {
-				return Internalf("reading preceding ranks for %q: %v", a.target, err)
-			}
-			for prevRows.Next() {
-				var r, st string
-				if err := prevRows.Scan(&r, &st); err != nil {
-					prevRows.Close()
-					return err
-				}
-				if InOrder(st) && r > lo {
-					lo = r
-				}
-			}
-			if err := prevRows.Err(); err != nil {
-				prevRows.Close()
-				return err
-			}
-			prevRows.Close()
-			if strings.HasPrefix(targetRank, "r-") && lo < "r-" {
-				lo = "r-"
-			}
+			g = &anchoredGroup{target: a.target, targetRank: targetRank}
+			byTarget[a.target] = g
+			groups = append(groups, g)
 		}
-		if a.rank != "" && a.rank > lo && a.rank < targetRank {
-			lastForTarget[a.target] = a.rank
-			continue
-		}
-		newRank, ok := betweenKeys(lo, targetRank)
-		if !ok {
-			return Internalf("no sparse rank key available between %q and %q for anchored item %q", lo, targetRank, a.id)
-		}
-		payload, _, err := readStoredItem(tx.Reader(), a.id)
+		g.items = append(g.items, a)
+	}
+
+	for _, g := range groups {
+		lo, err := anchoredLowerBound(tx, g.target, g.targetRank)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE items SET rank = ?, updated_at = ? WHERE item_id = ?`, newRank, at.UnixMilli(), a.id); err != nil {
-			return Internalf("updating anchored rank for %q: %v", a.id, err)
+		// Existing keys already strictly ascending inside (lo, targetRank) are kept.
+		valid := true
+		prev := lo
+		for _, a := range g.items {
+			if a.rank == "" || a.rank <= prev || a.rank >= g.targetRank {
+				valid = false
+				break
+			}
+			prev = a.rank
 		}
-		payload.Rank = newRank
-		payload.UpdatedAt = at.UTC().Format(time.RFC3339)
-		body, err := marshalItemUpdatePayload(payload)
+		if valid {
+			continue
+		}
+		desired, err := anchoredGroupRanks(lo, g.targetRank, len(g.items))
 		if err != nil {
-			return Internalf("encoding anchored rank update: %v", err)
+			return Internalf("no sparse rank key available between %q and %q for anchored items under %q: %v", lo, g.targetRank, g.target, err)
 		}
-		seq, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: body, At: at})
-		if err != nil {
-			return Internalf("appending anchored rank update: %v", err)
+		for i, a := range g.items {
+			if a.rank == desired[i] {
+				continue
+			}
+			if err := writeAnchoredRank(tx, a.id, desired[i], at); err != nil {
+				return err
+			}
+			if !containsID(report.Updated, a.id) {
+				report.Updated = append(report.Updated, a.id)
+			}
 		}
-		if _, err := tx.Exec(`UPDATE items SET event_seq = ? WHERE item_id = ?`, seq, a.id); err != nil {
-			return Internalf("recording event sequence for %q: %v", a.id, err)
+	}
+	return nil
+}
+
+// anchoredLowerBound is the largest in-order rank below targetRank held by an item
+// not anchored to target, clamped up to "r-" for an "r-" roadmap target.
+func anchoredLowerBound(tx *store.Tx, target, targetRank string) (string, error) {
+	lo := ""
+	prevRows, err := tx.Reader().Query(
+		`SELECT rank, state FROM items
+		  WHERE item_id != ? AND rank_before != ? AND rank != '' AND rank < ?`,
+		target, target, targetRank)
+	if err != nil {
+		return "", Internalf("reading preceding ranks for %q: %v", target, err)
+	}
+	defer prevRows.Close()
+	for prevRows.Next() {
+		var r, st string
+		if err := prevRows.Scan(&r, &st); err != nil {
+			return "", err
 		}
-		lastForTarget[a.target] = newRank
-		if !containsID(report.Updated, a.id) {
-			report.Updated = append(report.Updated, a.id)
+		if InOrder(st) && r > lo {
+			lo = r
 		}
+	}
+	if err := prevRows.Err(); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(targetRank, "r-") && lo < "r-" {
+		lo = "r-"
+	}
+	return lo, nil
+}
+
+// anchoredGroupRanks allocates n ranks for a group of anchored siblings in the
+// interval (lo, hi). A strict allocation is used whenever one exists. In an
+// exhausted finite gap (hi == lo + a0^k, or lo >= hi), the first totalAvail items
+// take lo + a0^1..a0^totalAvail and the rest take hi, leaving roadmap ranks untouched
+// until a full sync separates the anchors.
+func anchoredGroupRanks(lo, hi string, n int) ([]string, error) {
+	if keys, ok := intervalKeys(lo, hi, n, true); ok {
+		return keys, nil
+	}
+	totalAvail := 0
+	a0 := ""
+	if lo < hi {
+		totalAvail = len(hi) - len(lo) - 1
+		a0 = hi[len(lo) : len(lo)+1]
+	}
+	out := make([]string, n)
+	for i := range out {
+		if i < totalAvail {
+			out[i] = lo + strings.Repeat(a0, i+1)
+		} else {
+			out[i] = hi
+		}
+	}
+	return out, nil
+}
+
+// writeAnchoredRank sets one anchored item's rank and records the update event.
+func writeAnchoredRank(tx *store.Tx, id, newRank string, at time.Time) error {
+	payload, _, err := readStoredItem(tx.Reader(), id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE items SET rank = ?, updated_at = ? WHERE item_id = ?`, newRank, at.UnixMilli(), id); err != nil {
+		return Internalf("updating anchored rank for %q: %v", id, err)
+	}
+	payload.Rank = newRank
+	payload.UpdatedAt = at.UTC().Format(time.RFC3339)
+	body, err := marshalItemUpdatePayload(payload)
+	if err != nil {
+		return Internalf("encoding anchored rank update: %v", err)
+	}
+	seq, err := tx.Append(event.Event{Kind: UpdateKind, ObjectType: "item", ObjectID: &payload.ItemID, Payload: body, At: at})
+	if err != nil {
+		return Internalf("appending anchored rank update: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE items SET event_seq = ? WHERE item_id = ?`, seq, id); err != nil {
+		return Internalf("recording event sequence for %q: %v", id, err)
 	}
 	return nil
 }
