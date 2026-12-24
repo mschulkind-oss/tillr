@@ -693,15 +693,29 @@ type companionPlanSummary struct {
 	exists                  bool
 	currentDecided          bool
 	hasUnheldUnfinishedTask bool
+	allTasksFiled           bool
 	allTasksFinished        bool
 	allTasksQueued          bool
 }
 
-// companionPlanSettledDecided reports whether a DECIDED design's current companion plan has
-// every task filed and none waiting on an open design question. Such a design has no design or
-// planning work left, so sync must not reopen it on the design's ready stage alone.
-func companionPlanSettledDecided(role string, cp companionPlanSummary) bool {
-	return role == vantage.StageRoleReady && cp.currentDecided && cp.allTasksQueued
+func acceptedDecidedDesign(content []byte, role string) bool {
+	statuses, ok := frontmatterValues(content, "status")
+	return ok && len(statuses) == 1 && strings.EqualFold(statuses[0], "accepted") &&
+		role == vantage.StageRoleReady && strings.EqualFold(designStage(content), "DECIDED")
+}
+
+func acceptedDecidedCompanionSynced(content []byte, role string, cp companionPlanSummary) bool {
+	return acceptedDecidedDesign(content, role) && cp.currentDecided && cp.allTasksFiled
+}
+
+// companionPlanSettledDecided keeps a finished DECIDED design item settled after its plan is
+// queued. Accepted designs settle as soon as every task is filed, even if a task waits on an
+// open question; other DECIDED documents retain the older rule that every task is runnable.
+func companionPlanSettledDecided(content []byte, role string, cp companionPlanSummary) bool {
+	if role != vantage.StageRoleReady || !cp.currentDecided {
+		return false
+	}
+	return cp.allTasksQueued || acceptedDecidedCompanionSynced(content, role, cp)
 }
 
 type designMirrorDesired struct {
@@ -747,11 +761,15 @@ func summarizeCompanionPlan(
 	}
 	summary.currentDecided = true
 	if len(plan.tasks) > 0 {
+		summary.allTasksFiled = true
 		summary.allTasksFinished = true
 		summary.allTasksQueued = true
 	}
 	for _, t := range plan.tasks {
 		st, exists := held[t.payload.ItemID]
+		if !exists {
+			summary.allTasksFiled = false
+		}
 		if exists && finished(st.state) {
 			continue
 		}
@@ -867,6 +885,67 @@ func waitingOnEqual(a, b *WaitingOn) bool {
 		return a == b
 	}
 	return a.Waiter == b.Waiter && a.Reason == b.Reason && a.Source == b.Source
+}
+
+func settleAcceptedDecidedCompanionDesigns(out *designMirrorPlan, byPath map[string]SyncDocument, held map[string]storedState, finished func(string) bool, companion companionResult) {
+	for parent, taskIDs := range companion.tasksByParent {
+		if len(taskIDs) == 0 {
+			continue
+		}
+		doc, ok := byPath[parent]
+		if !ok || !acceptedDecidedDesign(doc.Content, vantage.StageRoleReady) {
+			continue
+		}
+		id := designItemID(parent)
+		out.creates = removeDesignMirrorTransitions(out.creates, id)
+		out.updates = removeDesignMirrorTransitions(out.updates, id)
+		out.resolves = removeDesignMirrorTransitions(out.resolves, id)
+		out.docStates = removeDesignDocHashStates(out.docStates, id)
+		out.unchanged = removeIDs(out.unchanged, id)
+		out.parkedIDs = removeIDs(out.parkedIDs, id)
+		out.unparkedIDs = removeIDs(out.unparkedIDs, id)
+		if st, exists := held[id]; exists && !finished(st.state) {
+			out.resolves = append(out.resolves, designMirrorTransition{
+				id:      id,
+				toState: "resolved-elsewhere",
+				receipt: MoveReceipt{
+					ResolvesVia: "doc:" + companionPlanPath(parent),
+					By:          "tillr-item/sync",
+					Reason:      "companion plan tasks imported for accepted DECIDED design " + parent,
+				},
+			})
+		}
+	}
+}
+
+func removeDesignMirrorTransitions(in []designMirrorTransition, id string) []designMirrorTransition {
+	out := in[:0]
+	for _, tr := range in {
+		if tr.id != id {
+			out = append(out, tr)
+		}
+	}
+	return out
+}
+
+func removeIDs(in []string, id string) []string {
+	out := in[:0]
+	for _, candidate := range in {
+		if candidate != id {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+func removeDesignDocHashStates(in []designDocHashState, id string) []designDocHashState {
+	out := in[:0]
+	for _, state := range in {
+		if state.itemID != id {
+			out = append(out, state)
+		}
+	}
+	return out
 }
 
 func planExistingDesignMirrorTransition(
@@ -1121,7 +1200,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			continue
 		}
 		if d.IsFinished(stored.State) {
-			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(role, cp) {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(byPath[target].Content, role, cp) {
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
@@ -1308,7 +1387,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			continue
 		}
 		if reopenFinished {
-			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(role, cp) {
+			if noChangeSettled(r, in.Root, stored, byPath[target].Content) || companionPlanSettledDecided(byPath[target].Content, role, cp) {
 				out.unchanged = append(out.unchanged, id)
 				continue
 			}
@@ -1740,6 +1819,23 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 	if err != nil {
 		return SyncReport{}, err
 	}
+	if acceptedDecidedCompanionSynced(content, role, cp) {
+		if !found || finished(stored.State) {
+			if found {
+				report.Unchanged = append(report.Unchanged, id)
+			}
+			return finishReport(report), nil
+		}
+		if _, err := SetStateWithReceipt(ctx, tx, id, "resolved-elsewhere", in.At, MoveReceipt{
+			ResolvesVia: "doc:" + planPath,
+			By:          "tillr-item/sync",
+			Reason:      "companion plan tasks imported for accepted DECIDED design " + target,
+		}); err != nil {
+			return SyncReport{}, err
+		}
+		report.Updated = append(report.Updated, id)
+		return finishReport(report), nil
+	}
 	if !found {
 		topics, topicErr := designTopics(content, target, "")
 		if topicErr != nil {
@@ -1816,7 +1912,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		return finishReport(report), nil
 	}
 	if d.IsFinished(stored.State) {
-		if noChangeSettled(tx.Reader(), in.Root, stored, content) || companionPlanSettledDecided(role, cp) {
+		if noChangeSettled(tx.Reader(), in.Root, stored, content) || companionPlanSettledDecided(content, role, cp) {
 			report.Unchanged = append(report.Unchanged, id)
 			return finishReport(report), nil
 		}

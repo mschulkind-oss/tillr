@@ -1008,6 +1008,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			designMirror.unchanged = append(designMirror.unchanged, companion.unchanged...)
 			designMirror.parkedIDs = append(designMirror.parkedIDs, companion.parked...)
 			designMirror.unparkedIDs = append(designMirror.unparkedIDs, companion.unparked...)
+			settleAcceptedDecidedCompanionDesigns(&designMirror, rd.byPath, held, finished, companion)
 			report.Warnings = append(report.Warnings, companion.warnings...)
 			report.Findings = append(report.Findings, companion.findings...)
 			report.Frozen = append(report.Frozen, companion.frozen...)

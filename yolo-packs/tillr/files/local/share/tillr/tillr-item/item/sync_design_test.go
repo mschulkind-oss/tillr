@@ -6,6 +6,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1375,12 +1376,11 @@ func TestSyncDesignExistingCompanionPlanDoesNotRequestAuthoring(t *testing.T) {
 			doc("docs/design/topic.md", designDoc),
 			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
 		)
-		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
-		if strings.Contains(got, "Author the companion") {
-			t.Fatalf("c1 = %q, must not request authoring an existing companion plan", got)
+		if got := count(t, s, `SELECT count(*) FROM items WHERE item_id='item-design-design-topic'`); got != 0 {
+			t.Fatalf("sync-design rows = %d, want none once companion task is imported", got)
 		}
-		if got != "Advance or settle docs/design/topic.md per its design stage" {
-			t.Fatalf("c1 = %q, want Advance or settle wording", got)
+		if got := column(t, s, `SELECT state FROM items WHERE item_id='item-topic-t1'`); got != "in-queue" {
+			t.Fatalf("companion task state = %q, want in-queue", got)
 		}
 	})
 
@@ -1406,12 +1406,11 @@ func TestSyncDesignExistingCompanionPlanDoesNotRequestAuthoring(t *testing.T) {
 			doc("docs/design/topic.md", designDoc),
 			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
 		)
-		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
-		if strings.Contains(got, "Author the companion") {
-			t.Fatalf("c1 = %q, must not request authoring an existing companion plan", got)
+		if got := count(t, s, `SELECT count(*) FROM items WHERE item_id='item-design-design-topic'`); got != 0 {
+			t.Fatalf("sync-design rows = %d, want none once companion tasks are imported", got)
 		}
-		if got != "Verify docs/design/topic.md against HEAD and advance its stage to BUILT" {
-			t.Fatalf("c1 = %q, want completion verification wording", got)
+		if got := column(t, s, `SELECT state FROM items WHERE item_id='item-topic-t1'`); got != "landed" {
+			t.Fatalf("companion task state = %q, want landed", got)
 		}
 	})
 
@@ -1455,9 +1454,11 @@ func TestSyncDesignExistingCompanionPlanDoesNotRequestAuthoring(t *testing.T) {
 			doc("docs/design/topic.md", designDoc),
 			doc("docs/design/topic-plan.md", planWithTask("DECIDED")),
 		)
-		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
-		if strings.Contains(got, "Author the companion") {
-			t.Fatalf("healed c1 = %q, must not still request authoring once companion plan exists", got)
+		if got := column(t, s, `SELECT state FROM items WHERE item_id='item-design-design-topic'`); got != "resolved-elsewhere" {
+			t.Fatalf("settled design state = %q, want resolved-elsewhere", got)
+		}
+		if got := column(t, s, `SELECT state FROM items WHERE item_id='item-topic-t1'`); got != "in-queue" {
+			t.Fatalf("companion task state = %q, want in-queue", got)
 		}
 	})
 
@@ -1492,6 +1493,78 @@ func TestSyncDesignExistingCompanionPlanDoesNotRequestAuthoring(t *testing.T) {
 		got := column(t, s, `SELECT text FROM item_criteria WHERE item_id='item-design-design-topic' AND criterion_id='c1'`)
 		if strings.Contains(got, "Author the companion") {
 			t.Fatalf("SyncDesignLanding c1 = %q, must not request authoring an existing companion plan", got)
+		}
+	})
+}
+
+func TestAcceptedDecidedDesignSettlesWhenCompanionTasksSync(t *testing.T) {
+	stages := map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"}
+	design := "---\ntitle: Topic\nstatus: accepted\nstage: DECIDED\n---\n# Topic\n"
+	roadmap := doc("docs/roadmap.md", "# Roadmap\n- [Topic](design/topic.md)\n")
+	plan := doc("docs/design/topic-plan.md", `---
+title: Topic Plan
+status: accepted
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - topic.md
+---
+# Topic Plan
+
+## Tasks
+
+### Task s1: First slice
+- **After:** none
+- **Seat:** build
+- **Criteria:**
+  - **c1:** Slice builds.
+`)
+	idx := indexForStages(stages, map[string]string{
+		"docs/design/topic.md":      "DECIDED",
+		"docs/design/topic-plan.md": "DECIDED",
+	})
+
+	t.Run("does not create redundant design item", func(t *testing.T) {
+		s := syncStore(t)
+		report := syncWithIndex(t, s, idx, syncAt,
+			roadmap,
+			doc("docs/design/topic.md", design),
+			plan,
+		)
+		if slices.Contains(report.Created, "item-design-design-topic") {
+			t.Fatalf("created = %v, must not create an open plan-seat design item after companion task sync", report.Created)
+		}
+		if got := count(t, s, `SELECT count(*) FROM items WHERE item_id='item-design-design-topic'`); got != 0 {
+			t.Fatalf("sync-design rows = %d, want 0", got)
+		}
+		if got := column(t, s, `SELECT state FROM items WHERE item_id='item-topic-s1'`); got != "in-queue" {
+			t.Fatalf("companion task state = %q, want in-queue", got)
+		}
+	})
+
+	t.Run("resolves existing open design item and does not reopen it", func(t *testing.T) {
+		s := syncStore(t)
+		withoutPlan := indexForStages(stages, map[string]string{"docs/design/topic.md": "DECIDED"})
+		syncWithIndex(t, s, withoutPlan, syncAt, roadmap, doc("docs/design/topic.md", design))
+		designID := "item-design-design-topic"
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "in-queue" {
+			t.Fatalf("initial design state = %q, want in-queue", got)
+		}
+
+		report := syncWithIndex(t, s, idx, syncAt.Add(time.Minute), roadmap, doc("docs/design/topic.md", design), plan)
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "resolved-elsewhere" {
+			t.Fatalf("after companion sync design state = %q, want resolved-elsewhere", got)
+		}
+		if !slices.Contains(report.Updated, designID) {
+			t.Fatalf("updated = %v, want settled design %s", report.Updated, designID)
+		}
+
+		report = syncWithIndex(t, s, idx, syncAt.Add(2*time.Minute), roadmap, doc("docs/design/topic.md", design), plan)
+		if slices.Contains(report.Updated, designID) {
+			t.Fatalf("repeated sync updated settled design: %v", report.Updated)
+		}
+		if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); got != "resolved-elsewhere" {
+			t.Fatalf("repeated sync design state = %q, want resolved-elsewhere", got)
 		}
 	})
 }
