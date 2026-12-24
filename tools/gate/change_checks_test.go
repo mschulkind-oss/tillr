@@ -1529,11 +1529,11 @@ func TestChangeAdapterRecordsCompleteFastInventoryIncludingSkips(t *testing.T) {
 		"change-checks-test": true, "format": true, "gate-adapters-test": true,
 		"gate-budget": true, "go-affected": true, "go-build": true,
 		"go-edges": true, "disabled-tests": true, "sh-syntax": true, "go-module-inventory": true, "testmain-cleanup": true, "go-vet": true, "workflows": true, "provenance": true,
-		"pack-sync": true,
+		"pack-sync": true, "constant-time-query-plans": true,
 	}
 	expected := []string{"commit-identity", "citations", "documents", "file-size", "provenance", "test-env-lint", "workflows", "elapsed-time",
 		"gate-budget", "no-python", "scratch", "tracked-tillr", "design-citations", "pack-sync", "statemap", "go-build", "format", "go-affected",
-		"go-edges", "disabled-tests", "sh-syntax", "go-module-inventory", "testmain-cleanup", "go-vet", "gate-adapters-test", "change-checks-test"}
+		"go-edges", "disabled-tests", "sh-syntax", "go-module-inventory", "testmain-cleanup", "go-vet", "gate-adapters-test", "change-checks-test", "constant-time-query-plans"}
 	if len(got) != len(expected) {
 		t.Fatalf("got %d checks (%v), want %d", len(got), got, len(expected))
 	}

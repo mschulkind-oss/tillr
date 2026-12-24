@@ -1,0 +1,35 @@
+{
+  "id": "constant-time-scale",
+  "label": "Principle Zero 100k history stays scale-invariant",
+  "command": [
+    "sh",
+    "-c",
+    "cd tools/tillr && TMPDIR=/var/tmp go test -timeout 120s ./store -run '^TestPrincipleZeroScaleInvariance$' -count=1"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 120000,
+  "reads": [
+    "tools/tillr/",
+    "tools/statemap/",
+    "tools/tillr-gate/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-drain/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/gate/checks/constant-time-scale.json"
+  ],
+  "lane_gate_selects": [
+    "tools/tillr/",
+    "tools/tillr-drain/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/",
+    "tools/tillr-item/",
+    "tools/tillr-land/"
+  ],
+  "tools": ["sh", "go"]
+}

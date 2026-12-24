@@ -1,12 +1,12 @@
 ---
 title: "Constant-time critical paths across tillr: implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-24
 planning-actions: none
 depends-on:
   - ./constant-time-critical-paths.md
-summary: "Implementation plan re-surveyed against ce3e85189473323ec1e0b05d5e91c3fd1a70ec57 for the remaining history-scaled planner, state, filesystem, Git, Observatory, and regression-guard work, beginning with profile-first attribution of the 2026-12-22 slow-plan incident."
+summary: "Completed implementation plan for bounded planner, state, filesystem, Git, Observatory, and Principle Zero regression-guard work; no build tasks remain."
 tags: [plan, performance, complexity, sqlite, drain, view, watch, land, gate]
 vantage:
   status-chip: true
@@ -17,20 +17,18 @@ vantage:
 **Design:** [`constant-time-critical-paths.md`](./constant-time-critical-paths.md)
 **Tree re-surveyed at:** `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57` (2026-12-23); `ct1` projection ownership reconciled at `b56b8f21b53d` (2026-12-24)
 
-The re-survey found partial `ct1` progress (`active_item_work` / `active_item_pending_events` in `b56b8f21b53d` and `control_room_rollups` in `a876ff84993d`), while `active_item_faults`, `heavy_proof_summary`, unified `projections.Rebuild` / `tillr-store rebuild-projections`, readiness and fault reader cutovers, `statepartition.ReadSnapshot` active-set selection, active lane directory indexing, bounded Git walks, and full Observatory pagination remain open.
+Tasks `ct0` through `ct6` are built. `active_item_work`, `active_item_pending_events`, `active_item_faults`, `heavy_proof_summary`, and `control_room_rollups` are maintained incrementally; state, filesystem, Git, watch, Observatory, and landing reads now use the designed bounded shapes. The final Principle Zero suite registers the migrated critical queries in the fast gate and compares deterministic work for `100` versus `100,000` historical rows in the heavy gate.
 
-All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled. This plan introduces no behavioral ruling; it orders the remaining work and records which historical audit findings have already moved.
+All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled and built. No planning actions remain.
 
 ## Ground truth on HEAD
 
-- `b56b8f21b53d` landed schema-v10 `active_item_work` and `active_item_pending_events` in [`tools/tillr-drain/internal/pendingprojection/projection.go`](../../tools/tillr-drain/internal/pendingprojection/projection.go) (maintained via `store.RegisterAppendHook` and registered through [`tools/tillr-drain/schema/schema.go`](../../tools/tillr-drain/schema/schema.go)) and cut over cold `ReadPendingHistory` in [`tools/tillr-drain/internal/planner/pass.go`](../../tools/tillr-drain/internal/planner/pass.go) to `pendingprojection.ReadEvents`. Per [`D-CT1`](./constant-time-critical-paths.md#D-CT1), `active_item_faults`, `heavy_proof_summary`, and unified `projections.Rebuild` belong in the public leaf package `tools/tillr-drain/projections` alongside `pendingprojection`, without replacing `active_item_work`.
-- `a876ff84993d` landed telemetry-owned `control_room_rollups` in `telemetry.db` (`tools/tillr/telemetry/control_room.go`, `tools/tillr-drain/internal/telemetrydb/telemetrydb.go`, and `tools/tillr-view/control_room_metrics.go`). `active_item_faults`, `heavy_proof_summary` (and `tools/tillr-view/control_room.go` heavy-proof reads), readiness/fault reader cutovers, `tillr-store rebuild-projections`, and the `100` vs `100,000` cold-planner fixture remain unlanded.
-- The general event cache is no longer the whole-log implementation: `store.CacheSelectedEvents` in [`narrowcache.go`](../../tools/tillr/store/narrowcache.go) bounds retained bytes per store and key and reads committed deltas. Cold selected histories and consumers that still request all rows of a historical kind therefore remain in scope only where profiling demonstrates them on a critical path.
-- `items_active` and `runs_live` indexes already exist in the item and run schemas. `statepartition.ReadSnapshot` still selects all `items`, all `runs` before filtering live states in Go, all `read_only_runs`, and all `landings` in its reconciler snapshot; the existing indexes are not yet sufficient for the snapshot's read shape.
-- Tier-2 `telemetry.db` is implemented and watch reads merge it with `state.db`. The current migration covers `drain.loop-pass`, `drain.process-cpu`, `drain.read-face-timing`, `drain.lane-cpu`, and other listed telemetry kinds; preserve the tiered-storage design's distinction between high-frequency telemetry and domain-durable `drain.heavy-progress`. The 2026-12-22 finding does not prove which store operation is slow.
-- Active-lane directory indexing does not exist. Critical drain and boundary code still calls `os.ReadDir(l.cfg.LaneRoot)` or `os.ReadDir(absLaneRoot)` in worktree collection, ended-item reclamation, start coordination, worktree budgeting cache misses, and boundary snapshots.
-- `DeriveGlobalGreen` still requests `git rev-list --first-parent <trunkRef>` and `RebasedLanding` still walks the full first-parent line and scans landed rows. `operator_brief.go` still needs a bounded fallback for unproved commit counts.
-- Observatory and watch have partial-index coverage and some bounded telemetry reads, but live and archive endpoints still contain unbounded historical reads and raw-event folds. The fast event-index plan tests do not yet constitute the repository-wide critical-query registry or the `100` versus `100,000` scale-invariance suite required by [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5).
+- Planner pending, fault, and readiness reads use the materialized projections, and the store rebuild command has deterministic database-local watermarks.
+- State reconciliation, item/watch readers, and landing proof use active partial indexes or indexed point lookups. Terminal histories are no longer part of their active-set reads.
+- Lane lifecycle operations use `lane_dirs` and a reused process snapshot rather than root-wide historical directory enumeration.
+- Git green and rebased-landing walks use bounded revisions and capped fallback behavior.
+- Live Observatory reads use active projections and fixed rollups; historical item, run, and landing pages use keyset cursors.
+- The fast `constant-time-query-plans` gate owns the cross-module critical-query registry. The heavy `constant-time-scale` gate compares deterministic planner, reconciliation, filesystem, watch, Observatory, and landing-proof work at `100` versus `100,000` historical rows.
 
 ## 2026-12-22 incident and attribution boundary
 

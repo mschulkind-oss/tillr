@@ -1,0 +1,35 @@
+{
+  "id": "constant-time-query-plans",
+  "label": "Principle Zero critical query plans stay indexed",
+  "command": [
+    "sh",
+    "-c",
+    "cd tools/tillr && TMPDIR=/var/tmp go test -timeout 120s ./store -run '^TestPrincipleZeroCriticalQueryPlans$' -count=1"
+  ],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 1000,
+  "reads": [
+    "tools/tillr/",
+    "tools/statemap/",
+    "tools/tillr-gate/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-drain/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/gate/checks/constant-time-query-plans.json"
+  ],
+  "lane_gate_selects": [
+    "tools/tillr/",
+    "tools/tillr-drain/",
+    "tools/tillr-view/",
+    "tools/tillr-watch/",
+    "tools/tillr-item/",
+    "tools/tillr-land/"
+  ],
+  "tools": ["sh", "go"]
+}
