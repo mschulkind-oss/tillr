@@ -899,14 +899,11 @@ func WriteAtomicJSON(path string, v any) error {
 	return nil
 }
 
-// RequiredPartSatisfied reports whether a required split part has met its requirement: it
-// landed, or it closed with a verified no_change finding, which proves the requirement
-// already holds on the trunk. A defective close never satisfies the requirement.
-func RequiredPartSatisfied(state, closeReason string, hasFinding bool) bool {
-	if state == drainmodel.StateLanded {
-		return true
-	}
-	return hasFinding && state == "closed" && !item.IsDefectiveClose(state, closeReason)
+// RequiredPartSatisfied reports whether a required split part is terminal without a
+// defective close. Defective closes require a replacement part; ordinary closes and
+// verified no_change closes are settled outcomes and must not strand the split parent.
+func RequiredPartSatisfied(state, closeReason string, _ bool) bool {
+	return state == drainmodel.StateLanded || (state == "closed" && !item.IsDefectiveClose(state, closeReason))
 }
 
 func Advance(ctx context.Context, env Env, mainSHA string) (AdvanceResult, error) {

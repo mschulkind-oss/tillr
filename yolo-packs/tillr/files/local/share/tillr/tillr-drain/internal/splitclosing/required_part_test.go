@@ -2,7 +2,7 @@ package splitclosing
 
 import "testing"
 
-func TestRequiredPartSatisfiedNoChangeChildSatisfiesParent(t *testing.T) {
+func TestRequiredPartSatisfiedTerminalChildSatisfiesParent(t *testing.T) {
 	cases := []struct {
 		name       string
 		state      string
@@ -12,7 +12,7 @@ func TestRequiredPartSatisfiedNoChangeChildSatisfiesParent(t *testing.T) {
 	}{
 		{"landed", "landed", "", false, true},
 		{"closed no_change finding satisfies", "closed", "no_change: already on trunk", true, true},
-		{"closed without finding stays unsatisfied", "closed", "owner closed", false, false},
+		{"closed without finding satisfies", "closed", "resolved elsewhere", false, true},
 		{"closed defective with finding stays unsatisfied", "closed", "defective: criterion failed", true, false},
 		{"failed with finding stays unsatisfied", "failed", "", true, false},
 		{"abandoned with finding stays unsatisfied", "abandoned", "", true, false},

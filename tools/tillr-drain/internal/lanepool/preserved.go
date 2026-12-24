@@ -866,10 +866,20 @@ func (h RepoHost) updateTrackedPaths(ctx context.Context, target, index string, 
 }
 
 func (h RepoHost) runIndexPathspec(ctx context.Context, target, index string, paths []string, args ...string) (string, error) {
-	cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target, "--literal-pathspecs"}, args...)...)
-	subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0").Apply(cmd)
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
-	out, err := cmd.CombinedOutput()
+	const maxAttempts = 3
+	var (
+		out []byte
+		err error
+	)
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		cmd := gitCommandContext(ctx, h.GitEnv, append([]string{"-C", target, "--literal-pathspecs"}, args...)...)
+		subprocenv.Git(nil, "").WithMergeRaw(h.GitEnv...).WithMergeRaw("GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0").Apply(cmd)
+		cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+		out, err = cmd.CombinedOutput()
+		if err == nil || attempt == maxAttempts || !strings.Contains(err.Error(), "signal: killed") || ctx.Err() != nil {
+			break
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}

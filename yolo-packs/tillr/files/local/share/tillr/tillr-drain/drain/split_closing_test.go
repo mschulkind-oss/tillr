@@ -346,6 +346,31 @@ func TestSplitClosingCheckResolvesLiveTrunkAfterFinalPartLands(t *testing.T) {
 	}
 }
 
+func TestSplitClosingCheckRunsWhenLastRequiredPartCloses(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+
+	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed', close_reason='resolved elsewhere' WHERE item_id=?`, parts["second"])
+		return err
+	})
+	trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+	tree := runGit(t, f.root, "rev-parse", trunk+"^{tree}")
+	steps.onReview = func(_ run.Request, _ string, evalOut string) error {
+		writeClosingEvalOutput(t, f, parent, evalOut, trunk, tree, "pass", nil)
+		return nil
+	}
+
+	worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{})
+	if err != nil || !worked {
+		t.Fatalf("advanceSplitClosingChecks: worked=%v err=%v", worked, err)
+	}
+	if len(steps.runs) != 1 || steps.runs[0].Seat != "review" {
+		t.Fatalf("closed required part did not advance parent to closing check: %+v", steps.runs)
+	}
+}
+
 func TestSplitClosingCheckPassesWhenLastRequiredPartLands(t *testing.T) {
 	f, l, steps, parent, parts := splitClosingFixture(t)
 	ctx := context.Background()

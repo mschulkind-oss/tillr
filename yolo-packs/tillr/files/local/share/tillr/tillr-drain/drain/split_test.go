@@ -519,21 +519,22 @@ func TestWhyReportsSplitParentAndParts(t *testing.T) {
 		t.Fatalf("HeldParts = %+v", prow.SplitParent.HeldParts)
 	}
 
-	// Closing a required part surfaces owner hold on the parent.
+	// Closing a required part settles that requirement so the parent advances instead
+	// of becoming an owner hold solely because the part did not land.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, parts["second"])
+		_, err := tx.Exec(`UPDATE items SET state='closed', close_reason='resolved elsewhere' WHERE item_id=?`, parts["second"])
 		return err
 	})
 	byID = readWhy()
 	prow = byID[parent]
-	if prow.Class != "needs you" || !strings.Contains(prow.Mover, "owner; required part did not land: "+parts["second"]) {
+	if prow.Class != "waits on work" || prow.Mover != "review" {
 		t.Fatalf("closed required part parent: class=%q mover=%q why=%q", prow.Class, prow.Mover, prow.Why)
 	}
-	if prow.SplitParent.Closed != 1 {
-		t.Fatalf("expected Closed=1, got %+v", prow.SplitParent)
+	if prow.SplitParent.Closed != 1 || prow.SplitParent.RequiredLanded != 2 {
+		t.Fatalf("expected closed required part to satisfy parent, got %+v", prow.SplitParent)
 	}
 
-	// Landing all required parts surfaces closing check wait with split count prefix.
+	// Replacing the close with a landing preserves the closing-check wait.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS items_sm_update`); err != nil {
 			return err

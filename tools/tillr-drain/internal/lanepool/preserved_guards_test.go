@@ -63,6 +63,68 @@ func guardHost(root, laneRoot, storePath string) RepoHost {
 	}
 }
 
+func TestSnapshotWorkRetriesKilledTrackedUpdate(t *testing.T) {
+	ctx := context.Background()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+	writeTestFile(t, filepath.Join(laneRoot, "lane-1", FenceFile), "")
+	wt := filepath.Join(laneRoot, "lane-1", "worktree")
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := t.TempDir()
+	attempts := filepath.Join(fakeBin, "attempts")
+	fakeGit := filepath.Join(fakeBin, "git")
+	writeTestFile(t, fakeGit, `#!/bin/sh
+case " $* " in
+  *" add -u "*)
+    printf 'x\n' >> "$KILL_COUNT"
+    "$REAL_GIT" "$@"
+    status=$?
+    if [ "$KILL_MODE" = always ] || [ "$(wc -l < "$KILL_COUNT")" -eq 1 ]; then
+      kill -9 $$
+    fi
+    exit "$status"
+    ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+`)
+	if err := os.Chmod(fakeGit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.GitEnv = []string{"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "REAL_GIT=" + realGit, "KILL_COUNT=" + attempts, "KILL_MODE=once"}
+
+	if _, err := h.SnapshotWork(ctx, "lane-1", "run-1"); err != nil {
+		t.Fatalf("SnapshotWork after killed git add -u = %v", err)
+	}
+	body, err := os.ReadFile(attempts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(body), "x\n"); got != 2 {
+		t.Fatalf("tracked git add attempts = %d, want 2", got)
+	}
+
+	if err := os.Remove(attempts); err != nil {
+		t.Fatal(err)
+	}
+	h.GitEnv = append(h.GitEnv[:len(h.GitEnv)-1], "KILL_MODE=always")
+	_, err = h.SnapshotWork(ctx, "lane-1", "run-1")
+	if err == nil || !strings.Contains(err.Error(), "signal: killed") {
+		t.Fatalf("persistently killed SnapshotWork = %v, want final killed error", err)
+	}
+	body, err = os.ReadFile(attempts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(body), "x\n"); got != 3 {
+		t.Fatalf("persistent tracked git add attempts = %d, want bounded 3", got)
+	}
+}
+
 func TestSnapshotAndPreserveFailOnMissingFenceFile(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
