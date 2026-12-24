@@ -3104,15 +3104,18 @@ func effectiveItemIntakeSource(item ItemRow) string {
 	}
 }
 
-func isSafetyRepairItem(itemID string) bool {
-	if drainmodel.IsSlowCheckItem(itemID) || drainmodel.IsHeavyRepairItem(itemID) {
+func isSafetyRepairItem(it ItemRow) bool {
+	if it.TrunkRepair {
+		return true
+	}
+	if drainmodel.IsSlowCheckItem(it.ItemID) || drainmodel.IsHeavyRepairItem(it.ItemID) {
 		return false
 	}
-	return drainmodel.IsTrunkFixer(itemID) ||
-		drainmodel.IsDefectItem(itemID) ||
-		drainmodel.IsFlakyRepairItem(itemID) ||
-		drainmodel.IsRemoteSyncItem(itemID) ||
-		drainmodel.IsReleaseStabilizationItem(itemID)
+	return drainmodel.IsTrunkFixer(it.ItemID) ||
+		drainmodel.IsDefectItem(it.ItemID) ||
+		drainmodel.IsFlakyRepairItem(it.ItemID) ||
+		drainmodel.IsRemoteSyncItem(it.ItemID) ||
+		drainmodel.IsReleaseStabilizationItem(it.ItemID)
 }
 
 func readFollowupTargets(r *store.Reader) (map[string][]string, error) {
@@ -3189,7 +3192,7 @@ func computeDispatchScopeAdmitted(
 			admit(it.ItemID)
 			continue
 		}
-		if rules.SafetyRepairs && isSafetyRepairItem(it.ItemID) {
+		if rules.SafetyRepairs && isSafetyRepairItem(it) {
 			admit(it.ItemID)
 			continue
 		}

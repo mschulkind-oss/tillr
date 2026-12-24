@@ -325,6 +325,7 @@ func TestPlanDispatchScopeSafetyRepairsVsSlowCheck(t *testing.T) {
 		"flaky-1",
 		"sync-remote-1",
 		"repair-disabled-1",
+		"heavy-repair-flagged",
 	}
 	pausedByDefaultIDs := []string{
 		"slow-check-1",
@@ -339,8 +340,9 @@ func TestPlanDispatchScopeSafetyRepairsVsSlowCheck(t *testing.T) {
 			if id == "heavy-repair-legacy" {
 				src = ""
 			}
-			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 1, ?, 1)`,
-				id, id, rank, src); err != nil {
+			trunkRepair := id == "heavy-repair-flagged"
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, express, intake_source, trunk_repair, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, 1, ?, ?, 1)`,
+				id, id, rank, src, trunkRepair); err != nil {
 				return err
 			}
 			if err := runhistory.AppendEffectOn(tx, item.AddKind, "item", id, map[string]any{"item_id": id, "state": "in-queue"}, now); err != nil {

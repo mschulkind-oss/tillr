@@ -183,6 +183,7 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 				"rank":          "",
 				"allowed_paths": fence,
 				"seat":          item.SeatBuild,
+				"trunk_repair":  true,
 				"criteria": []map[string]string{{
 					"criterion_id": "heavy-repair",
 					"text":         criteriaText,

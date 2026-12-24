@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestFileBestEffortRepairsStampsIntakeSourceGenerated(t *testing.T) {
+func TestFileBestEffortRepairsStampsGeneratedTrunkRepair(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
@@ -44,12 +44,16 @@ func TestFileBestEffortRepairsStampsIntakeSourceGenerated(t *testing.T) {
 	}
 	defer rs.Close()
 	var itemID, intakeSource string
+	var trunkRepair bool
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT item_id, intake_source FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&itemID, &intakeSource)
+		return r.QueryRow(`SELECT item_id, intake_source, trunk_repair FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&itemID, &intakeSource, &trunkRepair)
 	}); err != nil {
 		t.Fatalf("read filed heavy repair: %v", err)
 	}
 	if intakeSource != item.IntakeSourceGenerated {
 		t.Fatalf("%s intake_source = %q, want %q", itemID, intakeSource, item.IntakeSourceGenerated)
+	}
+	if !trunkRepair {
+		t.Fatalf("%s trunk_repair = false, want true", itemID)
 	}
 }
