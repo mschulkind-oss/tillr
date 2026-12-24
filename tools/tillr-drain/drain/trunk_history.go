@@ -189,9 +189,13 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 					}
 				}
 				// Last, and only for a proof that came from the patch-ID pass with no repair
-				// map: absorb commits the new tip already applies (design D-RQR1).
+				// map: absorb commits the new tip already applies (design D-RQR1), then
+				// hand-made commits their author amended.
 				if fromProve && known == nil && !absorb.Proved() {
 					if err := l.absorbAlreadyApplied(ctx, s, absorb, tip); err != nil {
+						return h, err
+					}
+					if err := l.absorbAmended(ctx, s, absorb, tip); err != nil {
 						return h, err
 					}
 				}
@@ -208,7 +212,7 @@ func (l *Loop) observeTrunkLocked(ctx context.Context, expected string, known *r
 					}
 					// D-RQR2: a pointer off the new trunk has no proof for the tip. Delete it so
 					// the after-merge run proves the tip, instead of carrying it.
-					if len(absorb.AlreadyApplied) > 0 && absorb.GreenOverride == "" && green != "" {
+					if len(absorb.AlreadyApplied)+len(absorb.Amended) > 0 && absorb.GreenOverride == "" && green != "" {
 						ancestor, err := trunkAncestor(ctx, l.cfg.Root, green, tip)
 						if err != nil {
 							return h, err

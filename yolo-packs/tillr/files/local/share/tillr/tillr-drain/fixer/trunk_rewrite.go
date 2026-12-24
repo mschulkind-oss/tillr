@@ -97,8 +97,11 @@ type RewriteAbsorption struct {
 	// AlreadyApplied lists lost commits whose change the new tip already holds, absorbed
 	// without a pair (design D-RQR1). Record writes no mapping for them.
 	AlreadyApplied []string
-	Evidence       string
-	GreenOverride  string // a repair must hold green strictly behind its gated commit
+	// Amended lists lost commits paired with their own amendment, whose patch differs. No
+	// proof of the old tree carries over them.
+	Amended       []string
+	Evidence      string
+	GreenOverride string // a repair must hold green strictly behind its gated commit
 }
 
 // Proved reports whether all lost commits were matched.

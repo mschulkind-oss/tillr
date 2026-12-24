@@ -1042,6 +1042,11 @@ ancestor of the trunk:
 - **A rebase that kept every commit is absorbed.** The loop matches each replaced commit to
   one on the new trunk by `git patch-id --stable`, records the pairs in `trunk_rewrites`,
   moves `refs/tillr/green`, and appends `drain.trunk-rewrite-absorbed`.
+- **An amended hand-made commit is absorbed.** When `git commit --amend` changed a trunk commit
+  that is not a recorded landing, the loop pairs it with the commit that has the same parent,
+  author, author date and message and still changes every path it changed. Commits rebased on top
+  of it are matched by patch as above. `refs/tillr/green` is deleted if it is off the new trunk, so
+  the tip is proved again.
 - **Any other rewrite holds landings** as `trunk-rewritten: <lost-tip> -> <current-tip>`.
   Runs continue and candidates are gated. Restoring the lost tip as an ancestor clears the
   hold.

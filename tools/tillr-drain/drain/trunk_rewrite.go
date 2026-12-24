@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -254,6 +255,112 @@ func (l *Loop) absorbAlreadyApplied(ctx context.Context, s *store.Store, a *rewr
 	a.Unmatched = nil
 	a.Evidence += "; absorbed " + strconv.Itoa(applied) + " already-applied commit(s) whose change the trunk tip holds"
 	return nil
+}
+
+// absorbAmended pairs the unmatched commits of an open proof with their amendments when
+// every one of them has one. `git commit --amend` keeps the parent, the author, the author
+// date and the message, so a trunk commit that shares all of them and still changes every
+// path the lost commit changed is that commit, edited by its author. A recorded trunk
+// landing never qualifies: its content is work the drain accepted. It changes a only when
+// every commit passes.
+func (l *Loop) absorbAmended(ctx context.Context, s *store.Store, a *rewriteAbsorption, tip string) error {
+	if a == nil || a.Proved() {
+		return nil
+	}
+	base, ok, err := tryMergeBase(ctx, l.cfg.Root, a.Lost, tip)
+	if err != nil || !ok {
+		return err
+	}
+	landed, err := recordedTrunkLandings(ctx, s)
+	if err != nil {
+		return err
+	}
+	lost, err := l.commitIdentities(ctx, base+".."+a.Lost)
+	if err != nil {
+		return err
+	}
+	current, err := l.commitIdentities(ctx, base+".."+tip)
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	for _, now := range a.Pairs {
+		used[now] = true
+	}
+	amended := map[string]string{}
+	for _, old := range a.Unmatched { // oldest first, so an amended parent is paired before its child
+		want, ok := lost[old]
+		if !ok || landed[old] || len(strings.Fields(want.parents)) != 1 {
+			return nil
+		}
+		if now := a.Pairs[want.parents]; now != "" {
+			want.parents = now
+		} else if now := amended[want.parents]; now != "" {
+			want.parents = now
+		}
+		match := ""
+		for sha, id := range current {
+			if !used[sha] && id == want {
+				match = sha
+				break
+			}
+		}
+		if match == "" {
+			return nil
+		}
+		kept, err := l.changesEveryPathOf(ctx, old, match)
+		if err != nil || !kept {
+			return err
+		}
+		used[match] = true
+		amended[old] = match
+	}
+	for old, now := range amended {
+		a.Pairs[old] = now
+	}
+	a.Amended = a.Unmatched
+	a.Unmatched = nil
+	a.Evidence += "; paired " + strconv.Itoa(len(amended)) + " amended hand-made commit(s) by parent, author, author date and message"
+	return nil
+}
+
+// commitIdentity is what git commit --amend keeps by default.
+type commitIdentity struct{ parents, author, message string }
+
+func (l *Loop) commitIdentities(ctx context.Context, span string) (map[string]commitIdentity, error) {
+	out, err := rawGit(ctx, l.cfg.Root, nil, "log", "-z", "--format=%H%n%P%n%an <%ae> %at%n%B", span)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]commitIdentity{}
+	for _, entry := range strings.Split(out, "\x00") {
+		if f := strings.SplitN(entry, "\n", 4); len(f) == 4 {
+			ids[f[0]] = commitIdentity{parents: f[1], author: f[2], message: strings.TrimSpace(f[3])}
+		}
+	}
+	return ids, nil
+}
+
+// changesEveryPathOf reports whether now changes at least the paths old changed.
+func (l *Loop) changesEveryPathOf(ctx context.Context, old, now string) (bool, error) {
+	paths := func(sha string) ([]string, error) {
+		out, err := rawGit(ctx, l.cfg.Root, nil, "diff-tree", "--root", "--no-commit-id", "--no-renames", "--name-only", "-r", "-z", sha)
+		return strings.Split(strings.Trim(out, "\x00"), "\x00"), err
+	}
+	before, err := paths(old)
+	if err != nil {
+		return false, err
+	}
+	after, err := paths(now)
+	if err != nil {
+		return false, err
+	}
+	for _, path := range before {
+		if !slices.Contains(after, path) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // recordedTrunkLandings is the set reconcileRewrittenLandings maps: landed, non-patch-ref
