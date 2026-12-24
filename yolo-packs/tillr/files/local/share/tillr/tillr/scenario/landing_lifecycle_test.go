@@ -347,7 +347,7 @@ func TestLiveDrainCommandWaitDoesNotDependOnDescendantOutputPipe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("shell wait: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		_ = procgroup.Kill(cmd.Process.Pid)
 		<-done
 		t.Fatal("cmd.Wait remained blocked on a descendant holding an output pipe")
@@ -473,7 +473,7 @@ func TestScenarioTrunkFixer(t *testing.T) {
 	}
 }
 
-// wrapLandWithBarrier clones srcBinDir via symlinks and wraps tillr-land so its
+// wrapLandWithBarrier clones srcBinDir into a bin directory and wraps tillr-land so its
 // first `pass` invocation pauses on barrier until released, preventing an early
 // landing from canceling a peer lane's still-finishing gate before it reaches
 // the lander.
@@ -509,11 +509,30 @@ exec %q "$@"
 			}
 			continue
 		}
-		if err := os.Symlink(srcPath, dstPath); err != nil {
-			t.Fatal(err)
-		}
+		linkOrCopyTestBinary(t, srcPath, dstPath)
 	}
 	return dst
+}
+
+// linkOrCopyTestBinary places a regular file at dstPath holding the bytes of
+// srcPath (resolving any symlink first), via hard link with a copy fallback.
+// It must not be a symlink: siblings.Resolve follows symlinks and would then
+// find the unwrapped sibling beside the real file, bypassing the wrapper.
+func linkOrCopyTestBinary(t *testing.T, srcPath, dstPath string) {
+	t.Helper()
+	if real, err := filepath.EvalSymlinks(srcPath); err == nil {
+		srcPath = real
+	}
+	if err := os.Link(srcPath, dstPath); err == nil {
+		return
+	}
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dstPath, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestScenarioConflictRepair(t *testing.T) {
@@ -545,7 +564,8 @@ func TestScenarioConflictRepair(t *testing.T) {
 			d.reached(t, "gate-two")
 			d.release(t, "gate-one")
 			d.release(t, "gate-two")
-			d.waitStore(t, "both candidates gated", `SELECT COUNT(*) >= 2 FROM events WHERE kind = 'drain.gated'`)
+			d.waitStore(t, "both candidates gated", `SELECT COUNT(DISTINCT json_extract(payload, '$.item_id')) >= 2 FROM events WHERE kind = 'drain.gated'`)
+			d.reached(t, "land-first")
 			d.release(t, "land-first")
 
 			d.finish(t, ctx)

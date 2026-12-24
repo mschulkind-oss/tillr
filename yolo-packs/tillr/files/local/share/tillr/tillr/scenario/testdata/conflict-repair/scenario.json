@@ -10,6 +10,7 @@
       {
         "id": "routes-fast",
         "scope": "change",
+        "offer": false,
         "reads": [
           "shared/"
         ],
