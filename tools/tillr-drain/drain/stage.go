@@ -668,6 +668,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		// answer's check diffs the same item base to its candidate head.
 		briefBaseSHA = itemBaseSHA
 		if rebased := s.rebasedOfferBase(ctx, itemBaseSHA, offerDirsFor(laneDir, spec, durableDir)...); rebased != itemBaseSHA {
+			// The landing offer moves the whole item's boundary after a rebase. Persist
+			// that boundary as well as rendering it, so the judge and later landed
+			// candidates cannot retain the pre-rebase item_base_sha.
+			itemBaseSHA = rebased
 			briefBaseSHA = rebased
 		}
 	}

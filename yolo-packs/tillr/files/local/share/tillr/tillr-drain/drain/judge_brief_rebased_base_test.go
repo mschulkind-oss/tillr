@@ -73,6 +73,18 @@ func TestJudgeBriefRendersTheRebasedOfferBaseAsBaseSHA(t *testing.T) {
 	if stale := "- **Base sha:** " + itemBase; strings.Contains(string(brief), stale) {
 		t.Fatalf("judge brief still names the stale item base %s", itemBase)
 	}
+	for _, path := range []string{
+		filepath.Join(f.laneRoot, itemID, ItemBaseSHAFile),
+		filepath.Join(RunDir(f.root, judgeRun), ItemBaseSHAFile),
+	} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading staged item base %s: %v", path, err)
+		}
+		if got := strings.TrimSpace(string(raw)); got != rebased {
+			t.Errorf("staged item_base_sha in %s = %s, want rebased base %s", path, got, rebased)
+		}
+	}
 }
 
 // An offer that records a newer trunk base but no offered commit does not move the judge

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -20,8 +21,8 @@ func TestParkedLandResumeIsTheReturnedRunAttempt(t *testing.T) {
 	offers := map[string]string{"call-land": returned}
 	parked := parkedLandRunsFor(offers, map[string]bool{"call-land": true}, map[string]bool{})
 	p := &planner{History: runHistory{parkedLandRuns: parked}}
-	if !p.parkedOnAnsweredLand(ReturnedEnding{RunID: returned}) {
-		t.Fatalf("returned run %s parked on an answered land call is not recognised as parked", returned)
+	if attempt, ok := p.parkedLandAttempt(item, ReturnedEnding{RunID: returned}); !ok || attempt != 3 {
+		t.Fatalf("returned run %s parked attempt = (%d, %v), want (3, true)", returned, attempt, ok)
 	}
 	resumed := drainmodel.ResumedRunID(item, returned)
 	if got := drainmodel.AttemptFromRunID(item, resumed); got != 3 {
@@ -55,12 +56,31 @@ func TestNonLandResumeOpensFreshAttempt(t *testing.T) {
 				{RunID: returned},
 			}},
 		}
-		if p.parkedOnAnsweredLand(ReturnedEnding{RunID: returned}) {
-			t.Fatalf("%s: returned run %s must not be parked on an answered land call", name, returned)
+		if attempt, ok := p.parkedLandAttempt(item, ReturnedEnding{RunID: returned}); ok {
+			t.Fatalf("%s: returned run %s parked attempt = %d, want no parked call", name, returned, attempt)
 		}
 		if got := p.nextAttempt(item); got != 4 {
 			t.Fatalf("%s: resumed-worker dispatch attempt = %d, want a fresh attempt 4", name, got)
 		}
+	}
+}
+
+// A verifier return resumes the writer session that owns the open land call. Its attempt
+// must come from that writer session, not from counting the verifier as a fresh attempt.
+func TestParkedLandResumeUsesWriterSessionAttempt(t *testing.T) {
+	t.Parallel()
+	const item = "item-land-verifier-return"
+	writer := drainmodel.AttemptRunID(item, 3) + "-n1"
+	verifier := drainmodel.AttemptRunID(item, 3) + "-n2"
+	p := &planner{History: runHistory{parkedLandRuns: map[string]bool{writer: true}}}
+	returned := ReturnedEnding{
+		RunID: verifier,
+		WorkerSession: &flowgraph.WorkerSession{
+			RunID: writer, Attempt: 3,
+		},
+	}
+	if attempt, ok := p.parkedLandAttempt(item, returned); !ok || attempt != 3 {
+		t.Fatalf("verifier return parked attempt = (%d, %v), want writer attempt (3, true)", attempt, ok)
 	}
 }
 

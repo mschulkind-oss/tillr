@@ -3970,9 +3970,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			} else if decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = returnedBrief(*returned)
-				if decision.ConflictID == "" && p.Latest[item.ItemID] == returned.RunID && p.parkedOnAnsweredLand(*returned) {
-					decision.RunRequest.RunID = drainmodel.ResumedRunID(item.ItemID, returned.RunID)
-					resumedAttempt = drainmodel.AttemptFromRunID(item.ItemID, returned.RunID)
+				if decision.ConflictID == "" {
+					if attempt, ok := p.parkedLandAttempt(item.ItemID, *returned); ok {
+						decision.RunRequest.RunID = drainmodel.ResumedRunID(item.ItemID, returned.RunID)
+						resumedAttempt = attempt
+					}
 				}
 			}
 		}
@@ -8028,14 +8030,28 @@ func parkedLandRunsFor(offers map[string]string, answered, settled map[string]bo
 	return out
 }
 
-// parkedOnAnsweredLand reports whether a returned run parked on an answered, undelivered land
-// call. Only such a resume continues the returned run's attempt.
-func (p *planner) parkedOnAnsweredLand(returned ReturnedEnding) bool {
+// parkedLandAttempt returns the attempt whose answered land call is being resumed.
+// A verifier refusal names the verifier as the returned run but carries the writer's
+// worker session, so the writer session is the authoritative attempt source.
+func (p *planner) parkedLandAttempt(itemID string, returned ReturnedEnding) (int, bool) {
 	callRunID := returned.RunID
-	if returned.WorkerSession != nil && returned.WorkerSession.RunID != "" {
-		callRunID = returned.WorkerSession.RunID
+	attempt := 0
+	if returned.WorkerSession != nil {
+		if returned.WorkerSession.RunID != "" {
+			callRunID = returned.WorkerSession.RunID
+		}
+		attempt = returned.WorkerSession.Attempt
 	}
-	return p.History.parkedLandRuns[callRunID]
+	if !p.History.parkedLandRuns[callRunID] {
+		return 0, false
+	}
+	if attempt <= 0 {
+		attempt = drainmodel.AttemptFromRunID(itemID, callRunID)
+	}
+	if attempt <= 0 {
+		return 0, false
+	}
+	return attempt, true
 }
 
 func populateObstacleCallBackends(r *store.Reader, runIDs []string, calls map[string]*flowgraph.WorkerSession) error {
