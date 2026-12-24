@@ -1437,6 +1437,11 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if _, err := l.selfHealInterruptedRuns(ctx, s, at); err != nil {
 			return nil, nil, err
 		}
+		if consumed, err := l.consumeUnreadNodeAnswers(ctx, s); err != nil {
+			return nil, nil, err
+		} else if consumed > 0 {
+			l.reportf("loop: consumed %d recorded node answer(s) without an operator retry\n", consumed)
+		}
 	}
 	if !l.isRestartReplaced() {
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {

@@ -242,8 +242,9 @@ type InterruptedHealHost struct {
 }
 
 // SelfHealInterruptedRuns automatically authorizes retries for open in-queue items
-// whose latest terminal run was interrupted (run-unjudged or run-link-missing) without
-// a refusal, landing, or gate verdict, subject to the per-item attempt circuit breaker.
+// whose latest terminal run was interrupted, and for run-unjudged runs that need another
+// attempt before they can be judged. It skips runs with a refusal, landing, or gate
+// verdict and respects the per-item attempt circuit breaker.
 func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, host InterruptedHealHost) (int, error) {
 	if s == nil {
 		return 0, nil
@@ -385,10 +386,6 @@ func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, 
 				continue
 			}
 
-			// Only self-heal runs that were interrupted (signal/lease-reclaimed/restart/
-			// interrupted/failed-to-start, or marked drain.orphaned without later resume).
-			// Wall-cut-short runs (time-limit, budget-exhausted) and ordinary exited runs
-			// without drain.orphaned remain held as designed.
 			interrupted := isInterruptedEndCause(rec.EndCause)
 			if !interrupted {
 				var lastKind string
@@ -399,7 +396,18 @@ func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, 
 					interrupted = true
 				}
 			}
-			if !interrupted {
+			var artifactRefs []run.ArtifactRef
+			if refs != "" {
+				_ = json.Unmarshal([]byte(refs), &artifactRefs)
+			}
+			class := policy.ClassifyAttempt(rec, policy.LogTail(artifactRefs))
+			var nodeUnjudged bool
+			if err := r.QueryRow(`SELECT EXISTS(
+ SELECT 1 FROM node_runs WHERE item_id=? AND attempt=(SELECT MAX(attempt) FROM node_runs WHERE item_id=?) AND outcome='unjudged'
+)`, itemID, itemID).Scan(&nodeUnjudged); err != nil {
+				return err
+			}
+			if !interrupted && class != policy.AttemptUnjudged && !nodeUnjudged {
 				continue
 			}
 
@@ -415,18 +423,21 @@ func SelfHealInterruptedRuns(ctx context.Context, s *store.Store, at time.Time, 
 				continue
 			}
 
-			var artifactRefs []run.ArtifactRef
-			if refs != "" {
-				_ = json.Unmarshal([]byte(refs), &artifactRefs)
-			}
-			class := policy.ClassifyAttempt(rec, policy.LogTail(artifactRefs))
-			if class == policy.AttemptUnjudged {
+			if class == policy.AttemptUnjudged || nodeUnjudged {
+				why := "automatic self-heal: retrying interrupted run-unjudged run"
+				if !interrupted {
+					why = "automatic judging: retrying run-unjudged run to produce judgeable work"
+				}
+				ack := ""
+				if class == policy.AttemptUnjudged {
+					ack = runhistory.RetryAckUnjudged
+				}
 				candidates = append(candidates, selfHealCandidate{
 					itemID:      itemID,
 					runID:       rec.RunID,
-					ack:         runhistory.RetryAckUnjudged,
+					ack:         ack,
 					reasonClass: drainmodel.ReasonRunUnjudged,
-					why:         "automatic self-heal: retrying interrupted run-unjudged run",
+					why:         why,
 				})
 			} else {
 				candidates = append(candidates, selfHealCandidate{

@@ -41,7 +41,7 @@ func TestParallelReadersContinueOnlyTheReaderCutShort(t *testing.T) {
 	})
 }
 
-func TestParallelReadersRetainUnjudgedHoldWhenContinuationCannotAnswer(t *testing.T) {
+func TestParallelReadersAutoRetryUnjudgedNodeWhenContinuationCannotAnswer(t *testing.T) {
 	for _, missingSession := range []bool{false, true} {
 		t.Run(map[bool]string{false: "second-wall", true: "missing-own-session"}[missingSession], func(t *testing.T) {
 			f, l, steps := parallelFixture(t)
@@ -72,8 +72,9 @@ func TestParallelReadersRetainUnjudgedHoldWhenContinuationCannotAnswer(t *testin
 				t.Fatalf("resumes=%d builders=%d", steps.resumes, steps.builders)
 			}
 			for _, p := range mustPlan(t, l) {
-				if p.decision.ItemID == "item-a" && p.decision.Reason != ReasonRunUnjudged {
-					t.Fatalf("lost durable unjudged hold: %+v", p.decision)
+				d := p.decision
+				if d.ItemID == "item-a" && (d.Action != ActionRetry || d.NodeIndex != 1 || d.Attempt != 2 || len(d.ReusedNodes) != 3) {
+					t.Fatalf("unjudged node was not automatically retried: %+v", d)
 				}
 			}
 			fixtureRead(t, f, func(r *store.Reader) error {

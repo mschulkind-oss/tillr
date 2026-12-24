@@ -112,105 +112,40 @@ func legacyUnreadReader(t *testing.T) (refusalLoopFixture, *Loop, *parallelSteps
 	return f, l, steps
 }
 
-// The legacy state names its node and its mover instead of run-link-missing, and the
-// mover's retry keeps every reader that passed: only the unread reader and the nodes after
-// it run in the new attempt, and the item lands.
-func TestAnUnreadReaderHoldsNamedAndItsRetryKeepsThePassedReaders(t *testing.T) {
+// A readable legacy blocked answer is consumed on the next planning pass. The
+// workflow advances in the same attempt and does not require an operator retry.
+func TestUnreadReaderAnswerIsConsumedAutomatically(t *testing.T) {
 	f, l, steps := legacyUnreadReader(t)
-	var held Decision
-	for _, p := range mustPlan(t, l) {
+	plans := mustPlan(t, l)
+	var next Decision
+	for _, p := range plans {
 		if p.decision.ItemID == "item-a" {
-			held = p.decision
+			next = p.decision
 		}
 	}
-	if held.Action != ActionHold || held.Reason != ReasonNodeAnswerUnread+": scout2" {
-		t.Fatalf("held as %s %s (builders=%d started=%d)", held.Action, held.Reason, steps.builders, steps.started)
+	if next.Action != ActionRetry || next.NodeIndex != 4 || next.Attempt != 2 || len(next.ReusedNodes) != 4 {
+		t.Fatalf("next decision = %+v, want automatic retry continuing at build with all four read answers retained", next)
 	}
-	if steps.builders != 0 || steps.started != 4 {
-		t.Fatalf("started=%d builders=%d", steps.started, steps.builders)
-	}
-	// The retry names the item's latest finished run, as every build retry does.
-	var latest string
 	fixtureRead(t, f, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT run_id FROM runs WHERE item_id='item-a' ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`).Scan(&latest)
-	})
-	// A retry naming an earlier run would be recorded and then ignored by the plan; it is
-	// refused, naming the run that is accepted.
-	earlier := "run-item-a-a1-n1"
-	if latest == earlier {
-		earlier = "run-item-a-a1-n2"
-	}
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{ItemID: "item-a", RunID: earlier, By: "operator", Why: "reader answer unread", At: l.cfg.Now()})
-		if err == nil || !strings.Contains(err.Error(), "latest finished run is "+latest) {
-			t.Errorf("a retry of an earlier run: %v", err)
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND attempt=1 AND node_id='scout2'`).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "passed" {
+			t.Fatalf("consumed scout2 outcome = %q, want passed", outcome)
+		}
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=?`, nodeAnswerConsumedKind).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("node answer consumption events = %d, want 1", count)
 		}
 		return nil
 	})
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{ItemID: "item-a", RunID: latest, By: "operator", Why: "reader answer unread", At: l.cfg.Now()})
-		return err
-	})
-	for _, p := range mustPlan(t, l) {
-		if d := p.decision; d.ItemID == "item-a" && (d.Action != ActionRetry || d.NodeIndex != 1 || d.Attempt != 2 || len(d.ReusedNodes) != 3) {
-			t.Fatalf("retry plan: %s %s node=%d attempt=%d reused=%v", d.Action, d.Reason, d.NodeIndex, d.Attempt, d.ReusedNodes)
-		}
+	if steps.builders != 0 || steps.started != 4 {
+		t.Fatalf("planning consumed the answer by starting work: started=%d builders=%d", steps.started, steps.builders)
 	}
-	// The trunk moves on before the retry, as it did on 2026-11-19: the retry is a fresh
-	// attempt on the new trunk, so its first node is staged fresh even though it is not
-	// node 0, not refused because the lane still sits at the earlier trunk.
-	writeForkFile(t, filepath.Join(f.root, "unrelated.md"), "trunk moved\n")
-	runGit(t, f.root, "add", ".")
-	runGit(t, f.root, "commit", "-qm", "trunk moves before the retry")
-	steps.firstHead = runGit(t, f.root, "rev-parse", "HEAD")
-	steps.writerAfter = 5
-	result := &LoopResult{}
-	if _, err := l.pass(context.Background(), result); err != nil {
-		t.Fatal(err)
-	}
-	drainOwned(t, l, result)
-	if steps.started != 5 {
-		t.Fatalf("in-process eligible pass started %d nodes, want the one unread reader", steps.started)
-	}
-
-	// Recreate the loop and its process-step adapter while keeping the same SQLite store.
-	// The answer was consumed on the eligible pass above; restart must continue the same
-	// attempt rather than dispatching the retry a second time.
-	restartedSteps := &parallelSteps{
-		workflowSteps: &workflowSteps{t: t, f: f, firstHead: steps.firstHead, marker: steps.marker},
-		started:       steps.started,
-		ended:         steps.ended,
-		writerAfter:   5,
-	}
-	restarted := f.loop(t, restartedSteps, l.cfg.Stage)
-	restarted.cfg.Lanes = l.cfg.Lanes
-	l = restarted
-	steps = restartedSteps
-	for i := 0; i < 6 && result.Landed == 0; i++ {
-		if _, err := l.pass(context.Background(), result); err != nil {
-			t.Fatal(err)
-		}
-		drainOwned(t, l, result)
-	}
-	if result.Landed != 1 || steps.started != 5 || steps.builders != 1 {
-		t.Fatalf("landed=%d started=%d builders=%d", result.Landed, steps.started, steps.builders)
-	}
-	fixtureRead(t, f, func(r *store.Reader) error {
-		outcomes, err := workflowOutcomes(r, "item-a", 2)
-		for _, node := range []string{"scout1", "scout2", "scout3", "scout4", "build"} {
-			if outcomes[node] != "passed" {
-				t.Errorf("attempt 2 %s: %q", node, outcomes[node])
-			}
-		}
-		var reran int
-		if err == nil {
-			err = r.QueryRow(`SELECT COUNT(*) FROM node_runs WHERE item_id='item-a' AND attempt=2 AND node_id IN ('scout1','scout3','scout4')`).Scan(&reran)
-		}
-		if reran != 0 {
-			t.Errorf("%d passed readers ran again", reran)
-		}
-		return err
-	})
 }
 
 func TestNormalExitWorkflowNodeWithoutFooterNotCountedAsInfrastructure(t *testing.T) {

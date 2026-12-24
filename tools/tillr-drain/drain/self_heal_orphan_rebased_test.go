@@ -433,10 +433,9 @@ func TestSettleRebasedBaseScopedToCurrentRun(t *testing.T) {
 	}
 }
 
-// TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker verifies that an
-// interrupted run-unjudged run is automatically retried under the attempt circuit
-// breaker, while a wall-cut-short run stays held and repeated self-heals stop at
-// the circuit breaker ceiling.
+// TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker verifies that interrupted
+// and wall-cut run-unjudged runs are automatically retried under the attempt circuit
+// breaker, and repeated self-heals stop at the circuit breaker ceiling.
 func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-interrupted", "item-walled")
@@ -462,8 +461,8 @@ func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 	seedRun("item-interrupted", "run-int-1", run.EndLeaseReclaimed, now)
 	seedRun("item-walled", "run-wall-1", run.EndTimeLimit, now)
 
-	// Run a housekeeping planning pass: item-interrupted must self-heal into ActionRetry,
-	// while item-walled (cut short by a time wall, not interrupted) remains held run-unjudged.
+	// Run a housekeeping planning pass: both interrupted and wall-cut run-unjudged
+	// records self-heal into ActionRetry so the drain can produce a judgeable result.
 	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true)
 	if err != nil {
 		t.Fatalf("passPlansModeWithHousekeeping: %v", err)
@@ -475,8 +474,8 @@ func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 	if d := byItem["item-interrupted"]; d.Action != ActionRetry {
 		t.Fatalf("item-interrupted decision = %+v, want ActionRetry", d)
 	}
-	if d := byItem["item-walled"]; d.Action != ActionHold || d.Reason != ReasonRunUnjudged {
-		t.Fatalf("item-walled decision = %+v, want hold/%s", d, ReasonRunUnjudged)
+	if d := byItem["item-walled"]; d.Action != ActionRetry {
+		t.Fatalf("item-walled decision = %+v, want ActionRetry", d)
 	}
 
 	// Exhaust the remaining self-heal budget up to DefaultCircuitBreakerMaxFailedAttempts.

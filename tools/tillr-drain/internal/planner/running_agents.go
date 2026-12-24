@@ -2109,6 +2109,7 @@ type ActiveRun struct {
 	Backend string
 	Seat    string
 	Pool    string
+	Judge   bool
 	// ReplacesRunID names an exited parent run whose backend and seat occupancy
 	// this run takes over; the snapshot drops the parent while this run is active.
 	ReplacesRunID string
@@ -2160,6 +2161,10 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 		if err != nil {
 			return err
 		}
+		judge, err := IsJudgeRunForItem(r, runKey, itemID, laneID)
+		if err != nil {
+			return err
+		}
 		snap.Runs[runKey] = ActiveRun{
 			RunID:   runKey,
 			LaneID:  laneID,
@@ -2167,6 +2172,7 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 			Backend: backend,
 			Seat:    seat,
 			Pool:    pool,
+			Judge:   judge,
 		}
 		if backend != "" {
 			snap.ByBackend[backend]++
