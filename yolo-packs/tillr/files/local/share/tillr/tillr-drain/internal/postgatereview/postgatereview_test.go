@@ -579,7 +579,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
 		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
 
-		v2Prose := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
+		v2Prose := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 5")
 		v2Bug := objection("landing", reviewcheck.ReaderReview, reviewcheck.ActorWorker, "landing:bug:pkg/x.go", "pkg/x.go")
 		// The bug alone is a first objection and returns to the worker.
 		rBug := DecideWithOptions(verdicts(v2Bug), r1.Keys, "edited doc", DecideOptions{})
@@ -597,7 +597,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 			Reader: "compliance",
 			Seat:   reviewcheck.ReaderCompliance,
 			Key: reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{
-				{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 3"},
+				{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 5"},
 				{Policy: "repo-pack-and-scope-rules", Heading: "agents-no-scratch-citation", File: doc, Place: "Section 2"},
 			}),
 			Objections: []reviewcheck.Objection{
