@@ -451,6 +451,17 @@ func TestSettleLandedItemRelativeToAlertOpened(t *testing.T) {
 		t.Fatalf("Settle with item landed after alert opened: %v", err)
 	}
 
+	// Telemetry-backed alerts (opened_seq >= telemetrySeqOffset) must not fail the
+	// landed-before-opened check against real state.db event_seq values.
+	watchSQL(t, s, `UPDATE alert_episodes SET state='open', settlement_state='unsettled', outcome=NULL, tracking_item_id=NULL, opened_seq=?, last_observed_seq=? WHERE alert_id=?`,
+		telemetrySeqOffset+4556, telemetrySeqOffset+4556, alertID)
+	if err := e.Investigate(ctx, alertID, "op", "root cause", "observed in telemetry"); err != nil {
+		t.Fatalf("Investigate telemetry alert: %v", err)
+	}
+	if err := e.Settle(ctx, alertID, SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-after-open", LinkKind: "linked"}); err != nil {
+		t.Fatalf("Settle telemetry alert with real item: %v", err)
+	}
+
 	var sst, outcome, trkID string
 	lifecycleRead(t, s, `SELECT settlement_state, outcome, tracking_item_id FROM alert_episodes WHERE alert_id='`+alertID+`'`, &sst, &outcome, &trkID)
 	if sst != "settled" || outcome != "fix-fault" || trkID != "item-after-open" {
