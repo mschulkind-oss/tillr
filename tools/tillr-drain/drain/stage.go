@@ -2871,7 +2871,7 @@ func dropStaleCarriedHead(spec *StageSpec, d *Decision, proof carriedProof) {
 	if proof.isStale(d.NodeBaseSHA) {
 		d.NodeBaseSHA = ""
 	}
-	if proof.isStale(spec.KeptHeadSHA) {
+	if proof.isStale(spec.KeptHeadSHA) && d.Reason != ReasonConflictAnswered {
 		spec.KeptHeadSHA, spec.KeptItemBaseSHA, spec.Continue = "", "", false
 	}
 	if d.SplitDonor != nil && proof.isStale(d.SplitDonor.SHA) {

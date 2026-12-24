@@ -1663,6 +1663,100 @@ func (l *Loop) advanceStaleWorkflowSpecForLandedBlockers(ctx context.Context, de
 	return l.advanceStaleSpec(ctx, decision, spec, mainSHA, result, false)
 }
 
+// restageAnsweredConflict replays retained build commits onto the squash-landed
+// answer before a resumed worker receives the old lane checkout. The answer is
+// the item's new base; the replayed candidate, when any, remains available as a
+// kept head but is staged afresh rather than continued in place.
+func (l *Loop) restageAnsweredConflict(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult) (bool, error) {
+	if decision == nil || spec == nil || decision.Reason != ReasonConflictAnswered || l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" {
+		return false, nil
+	}
+	freshAtTrunk := func() {
+		spec.Continue = false
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+		if mainSHA != "" {
+			spec.BaseSHA, spec.ItemBaseSHA = mainSHA, mainSHA
+		}
+	}
+	conflict := decision.BlockConflict
+	if conflict == nil && decision.ConflictID != "" && l.cfg.Store != "" {
+		stored, ok, err := l.conflictForItem(ctx, decision.ItemID)
+		if err != nil || !ok {
+			return false, err
+		}
+		conflict = &stored
+	}
+	if conflict == nil || conflict.AnswerHead == "" {
+		freshAtTrunk()
+		return false, nil
+	}
+	target := conflict.AnswerHead
+	resolved, err := l.revParse(ctx, l.cfg.Root, target+"^{commit}")
+	if err != nil {
+		return false, fmt.Errorf("resolving landed conflict answer %s: %w", target, err)
+	}
+	if resolved == "" {
+		return false, fmt.Errorf("resolving landed conflict answer %s: empty commit", target)
+	}
+	candidate := spec.KeptHeadSHA
+	if candidate == "" {
+		freshAtTrunk()
+		if spec.BaseSHA == "" {
+			spec.BaseSHA, spec.ItemBaseSHA = target, target
+		} else if atOrAfter, err := lanepool.ContainsCommit(ctx, l.cfg.Root, target, spec.BaseSHA); err != nil {
+			return false, err
+		} else if !atOrAfter {
+			spec.BaseSHA, spec.ItemBaseSHA = target, target
+		}
+		return false, nil
+	}
+	itemBase := spec.KeptItemBaseSHA
+	if itemBase == "" {
+		itemBase = conflict.LastTakeInSHA
+	}
+	if itemBase == "" {
+		return false, fmt.Errorf("replaying conflict candidate %s has no recorded item base", candidate)
+	}
+	if candidate == itemBase {
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+		spec.BaseSHA, spec.ItemBaseSHA, spec.Continue = target, target, false
+		return false, nil
+	}
+	atOrAfterTarget, err := lanepool.ContainsCommit(ctx, l.cfg.Root, target, candidate)
+	if err != nil {
+		return false, err
+	}
+	if !atOrAfterTarget {
+		// The stale lane may no longer be at candidate after phase-2 pin recovery.
+		// Force the replay routine to restore KeptHeadSHA explicitly rather than
+		// treating the current checkout as the continuation head.
+		spec.Continue = false
+		prevRunID := decision.NodeStartRunID
+		if prevRunID == "" {
+			prevRunID = conflict.RunID
+		}
+		handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, l.laneDirPath(decision.LaneID), l.laneTarget(decision.LaneID), itemBase, target, "landed conflict answer", prevRunID, result)
+		if err != nil || handled {
+			return handled, err
+		}
+		candidate = spec.KeptHeadSHA
+	}
+	if candidate == "" || candidate == target {
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+		spec.BaseSHA, spec.ItemBaseSHA, spec.Continue = target, target, false
+		if decision.NodeBaseSHA != "" {
+			decision.NodeBaseSHA = target
+		}
+		return false, nil
+	}
+	spec.KeptHeadSHA, spec.KeptItemBaseSHA = candidate, target
+	spec.BaseSHA, spec.ItemBaseSHA, spec.Continue = candidate, target, false
+	if decision.NodeBaseSHA != "" {
+		decision.NodeBaseSHA = candidate
+	}
+	return false, nil
+}
+
 // restageRefusedStaleBase answers a stale-base lane refusal the ordinary advance did
 // not prevent: the same advance or rebase against the current trunk tip, without the guard that skips continuations
 // the ordinary advance leaves alone. It reports whether the spec moved (stage again) or

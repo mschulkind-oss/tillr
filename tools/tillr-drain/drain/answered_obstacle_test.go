@@ -249,10 +249,18 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(laneDir, FenceFile), []byte(""), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		candidatePath := filepath.Join(l.laneTarget("lane-1"), "candidate.txt")
+		writeForkFile(t, candidatePath, "preserved build work\n")
+		runGit(t, l.laneTarget("lane-1"), "add", "candidate.txt")
+		runGit(t, l.laneTarget("lane-1"), "commit", "-qm", "build: preserve work before design answer")
+		candidate := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
 		settleReport(t, f, l, work1, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
 		c, ok := conflictOf(t, f, itemID)
 		if !ok || c.WaitingOn != "design" {
 			t.Fatalf("first obstacle: %+v", c)
+		}
+		if c.ObjectorHeadSHA != candidate {
+			t.Fatalf("conflict objector head = %s, want preserved candidate %s", c.ObjectorHeadSHA, candidate)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			return appendLandingCallEvent(tx, callOffered, "call-req-def", landingCall{
@@ -292,10 +300,28 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		if !nextPlan.decision.RunRequest.SessionTurn || nextPlan.decision.Reason != ReasonConflictAnswered {
 			t.Fatalf("expected resumed build turn for answered obstacle, got %+v", nextPlan.decision)
 		}
+		if claimed, _, err := l.applyPlan(ctx, nextPlan, head, l.cfg.Now()); err != nil || !claimed {
+			t.Fatalf("apply answered turn: %v %v", claimed, err)
+		}
+		// Exercise a later write node: its ordinary continuation logic would otherwise
+		// turn Continue back on after the resumed-session freshness check.
+		nextPlan.decision.Workflow = &Workflow{Name: "planned-build", Version: 1, Stages: []WorkflowStage{
+			{ID: "plan", Kind: "agent", Seat: "plan", Access: "read_only"},
+			{ID: "test-write", Kind: "agent", Seat: "test-write", Access: "write"},
+		}}
+		nextPlan.decision.NodeIndex = 1
 		l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: template, Now: l.cfg.Now}
-		next := applyReturnedTurn(t, l, nextPlan, head)
-		if got := runGit(t, l.laneTarget(next.LaneID), "rev-parse", "HEAD"); got != head {
-			t.Fatalf("resumed conflict answer staged lane at %s, want post-answer SHA %s", got, head)
+		staged, err := l.stageDispatches(ctx, []Decision{nextPlan.decision}, head, &LoopResult{})
+		if err != nil || len(staged) != 1 {
+			t.Fatalf("stage answered turn: %v %+v", err, staged)
+		}
+		next := staged[0]
+		stagedHead := runGit(t, l.laneTarget(next.LaneID), "rev-parse", "HEAD")
+		if got := runGit(t, l.laneTarget(next.LaneID), "merge-base", "--is-ancestor", head, stagedHead); got != "" {
+			t.Fatalf("resumed conflict answer staged lane at %s without landed answer %s", stagedHead, head)
+		}
+		if got := runGit(t, l.laneTarget(next.LaneID), "show", stagedHead+":candidate.txt"); got != "preserved build work" {
+			t.Fatalf("replayed candidate content = %q", got)
 		}
 		if got := l.laneFile(next.LaneID, BaseSHAFile); got != head {
 			t.Fatalf("resumed conflict answer recorded base %s, want %s", got, head)

@@ -3109,7 +3109,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					}
 				} else if conflict.DesignBranchHeadSHA != "" || !objectorHeadStale(&conflict) {
 					resumeHead := conflict.DesignBranchHeadSHA
-					if resumeHead == "" {
+					// A squash-landed conflict answer is a replay target, not the worker's
+					// preserved build candidate. Keep the objector head so the answered
+					// resume can rebase its build commits onto AnswerHead below.
+					if decision.Reason == ReasonConflictAnswered && conflict.ObjectorHeadSHA != "" && conflict.ObjectorHeadSHA != conflict.LastTakeInSHA {
+						resumeHead = conflict.ObjectorHeadSHA
+					} else if resumeHead == "" {
 						resumeHead = conflict.ObjectorHeadSHA
 					}
 					spec.KeptHeadSHA = resumeHead
@@ -3496,6 +3501,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					continue
 				}
 			}
+		}
+		if handled, restageErr := l.restageAnsweredConflict(ctx, &decision, &spec, mainSHA, result); restageErr != nil {
+			endPrepare()
+			if holdErr := failStage("restage answered conflict", restageErr); holdErr != nil {
+				return nil, holdErr
+			}
+			continue
+		} else if handled {
+			endPrepare()
+			continue
 		}
 		// The blocker advance runs before any preserved-work preparation, so it never
 		// moves spec.BaseSHA after spec.WorktreePrepared is set (D-ORPD2).
