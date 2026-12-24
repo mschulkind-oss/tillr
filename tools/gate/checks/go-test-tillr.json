@@ -27,6 +27,7 @@
     "tools/go-test-durations.json",
     "tools/tillr-bridge/",
     "tools/tillr-cli/",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
     "tools/tillr-item/",

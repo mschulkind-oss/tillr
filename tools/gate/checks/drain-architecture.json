@@ -17,6 +17,7 @@
   "timeout_ms": 30000,
   "reads": [
     "tools/gate/go-test-edges.json",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
     "tools/tillr-item/",

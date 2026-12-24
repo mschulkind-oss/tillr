@@ -20,6 +20,7 @@
     "tests/tillr-testmain_test.go",
     "tools/gate/checks/tillr-docs.json",
     "tools/tillr-cli/",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-loop/",
     "tools/tillr-gate/",

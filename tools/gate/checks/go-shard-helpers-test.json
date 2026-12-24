@@ -11,6 +11,7 @@
   "timeout_ms": 600000,
   "reads": [
     "tools/gate/checks/go-shard-helpers-test.json",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-drain/cmd/cache-test/main.go",
     "tools/tillr-loop/",

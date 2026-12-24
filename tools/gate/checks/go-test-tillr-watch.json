@@ -15,6 +15,7 @@
     "tools/gate/disabled-tests.json",
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
     "tools/tillr-item/",

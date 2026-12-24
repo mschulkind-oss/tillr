@@ -14,6 +14,7 @@
     "tools/tillr-view/",
     "tools/tillr/",
     "tools/tillr-item/",
+    "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-land/",
     "tools/tillr-run/",
