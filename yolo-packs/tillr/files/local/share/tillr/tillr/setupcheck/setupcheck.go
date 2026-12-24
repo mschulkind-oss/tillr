@@ -396,18 +396,21 @@ func resolveWorkflowsDir() (string, error) {
 }
 
 // ResolveWorkflow resolves ref (<name>@v<N>) in order:
-//  1. Configured or built-in charter workflows directory (from .tillr.toml [charter])
+//  1. A configured charter workflows directory (from .tillr.toml [charter])
 //  2. <root>/config/tillr/workflows/<ref>.json
-//  3. Embedded git-lean charter workflows
-//  4. Installed or checkout workflows fallback
+//  3. The active built-in charter workflow
+//  4. Embedded git-lean charter workflows
+//  5. Installed or checkout workflows fallback
 func ResolveWorkflow(root, ref string) (string, WorkflowOrigin, error) {
 	if !workflowRefShape.MatchString(ref) {
 		return "", "", fmt.Errorf("workflow-reference: %q", ref)
 	}
-	if charterPath, origin, found, err := ResolveCharterWorkflowFile(root, ref); err != nil {
+	charterPath, charterOrigin, charterFound, err := ResolveCharterWorkflowFile(root, ref)
+	if err != nil {
 		return "", "", err
-	} else if found {
-		return charterPath, origin, nil
+	}
+	if charterFound && charterOrigin != WorkflowOriginBuiltinCharter {
+		return charterPath, charterOrigin, nil
 	}
 	if root != "" {
 		repoPath := filepath.Join(root, "config", "tillr", "workflows", ref+".json")
@@ -416,6 +419,9 @@ func ResolveWorkflow(root, ref string) (string, WorkflowOrigin, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", "", err
 		}
+	}
+	if charterFound {
+		return charterPath, charterOrigin, nil
 	}
 	if embeddedDir, ok, err := definition.BuiltinAssetsDir(definition.GitLeanName); err != nil {
 		return "", "", err

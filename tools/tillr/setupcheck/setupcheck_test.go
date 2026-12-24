@@ -302,6 +302,28 @@ func TestResolveWorkflowGitLeanEmbeddedFallback(t *testing.T) {
 	}
 }
 
+func TestResolveWorkflowRepoOverrideWinsOverBuiltinGitLean(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[charter]\nname = \"git-lean\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localWF := filepath.Join(root, "config", "tillr", "workflows", "single-worker@v1.json")
+	if err := os.MkdirAll(filepath.Dir(localWF), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(localWF, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, origin, err := ResolveWorkflow(root, "single-worker@v1")
+	if err != nil {
+		t.Fatalf("ResolveWorkflow(single-worker@v1): %v", err)
+	}
+	if got != localWF || origin != WorkflowOriginRepo {
+		t.Fatalf("ResolveWorkflow(single-worker@v1) = (%q, %q), want repository override %q", got, origin, localWF)
+	}
+}
+
 func TestResolveWorkflowsDirCheckoutToolsInstallRoot(t *testing.T) {
 	checkout := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(checkout, "tools", "tillr-item"), 0o755); err != nil {
