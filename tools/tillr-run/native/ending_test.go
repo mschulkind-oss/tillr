@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -189,6 +190,24 @@ func (noopExec) Definitions() []native.ToolDef {
 
 func (noopExec) Execute(_ context.Context, call native.ContentBlock) (string, bool) {
 	return "ok:" + call.Name, false
+}
+
+type resultExec struct {
+	results []string
+	calls   int
+}
+
+func (*resultExec) Definitions() []native.ToolDef {
+	return []native.ToolDef{{Name: "bash", InputSchema: json.RawMessage(`{"type":"object"}`)}, {Name: "bg_wait", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+}
+
+func (e *resultExec) Execute(_ context.Context, _ native.ContentBlock) (string, bool) {
+	i := e.calls
+	e.calls++
+	if i >= len(e.results) {
+		return e.results[len(e.results)-1], false
+	}
+	return e.results[i], false
 }
 
 func TestEndingToolsValidationAndParking(t *testing.T) {
@@ -876,6 +895,71 @@ func TestKeepGoingNudges(t *testing.T) {
 }
 
 func TestRepeatingCallRecoveryAndEndRepeatingCallViaRunExec(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tool    string
+		input   string
+		results []string
+	}{
+		{
+			name:    "changing poll results show progress",
+			tool:    "bash",
+			input:   `{"command":"job status"}`,
+			results: []string{"1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"},
+		},
+		{
+			name:    "background wait is exempt",
+			tool:    "bg_wait",
+			input:   `{"task":"job-1"}`,
+			results: []string{"still running", "still running", "still running", "still running", "still running", "still running", "still running", "still running"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			artifactDir := filepath.Join(root, "lane")
+			if err := os.MkdirAll(artifactDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			briefPath := filepath.Join(artifactDir, "brief.md")
+			if err := os.WriteFile(briefPath, []byte("brief\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			turns := make([]native.TurnResponse, 0, len(tc.results)+1)
+			for i := range tc.results {
+				turns = append(turns, native.TurnResponse{
+					ID:         fmt.Sprintf("poll-%d", i+1),
+					StopReason: native.StopToolUse,
+					Content: []native.ContentBlock{{
+						Type: native.BlockToolUse, ID: fmt.Sprintf("call-%d", i+1),
+						Name: tc.tool, Input: json.RawMessage(tc.input),
+					}},
+				})
+			}
+			turns = append(turns, native.TurnResponse{
+				ID: "done", StopReason: native.StopEndTurn,
+				Content: []native.ContentBlock{{Type: native.BlockText, Text: "Finished.\nRESULT: done\n"}},
+			})
+			prov := &scriptedProvider{turns: turns}
+			var out bytes.Buffer
+			code := native.Run(context.Background(), native.Config{
+				Backend: "native", Model: "mock/test", SessionID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+				ArtifactDir: artifactDir, BriefPath: briefPath, SessionMode: "new",
+			}, prov, &resultExec{results: tc.results}, &out)
+			if code != native.ExitOK {
+				t.Fatalf("Run exit=%d, want 0", code)
+			}
+			if len(prov.requests) != len(turns) {
+				t.Fatalf("provider turns=%d, want %d", len(prov.requests), len(turns))
+			}
+			for _, ev := range parseStreamEvents(t, out.String()) {
+				if ev["type"] == "loop_detected" {
+					t.Fatalf("unexpected loop_detected for legitimate polling: %+v", ev)
+				}
+			}
+		})
+	}
+
 	t.Run("recovers at streak 4 when model changes call", func(t *testing.T) {
 		root := t.TempDir()
 		artifactDir := filepath.Join(root, "lane")

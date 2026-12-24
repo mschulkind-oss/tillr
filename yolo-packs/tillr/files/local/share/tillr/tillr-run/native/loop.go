@@ -458,32 +458,6 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 		var recoveryWarnings []string
 		batched := len(toolCalls) > 1
 		for _, call := range toolCalls {
-			repeatAction, streak, canonArgs := repeats.Observe(call)
-			if repeatAction == "ended" {
-				_ = emit.emit(map[string]any{
-					"type":      "loop_detected",
-					"action":    "ended",
-					"shape":     "same-call",
-					"toolName":  call.Name,
-					"args":      canonArgs,
-					"streak":    streak,
-					"timestamp": nowMillis(),
-				})
-				return ExitOK
-			}
-			if repeatAction == "recovered" {
-				_ = emit.emit(map[string]any{
-					"type":      "loop_detected",
-					"action":    "recovered",
-					"shape":     "same-call",
-					"toolName":  call.Name,
-					"args":      canonArgs,
-					"streak":    streak,
-					"timestamp": nowMillis(),
-				})
-				recoveryWarnings = append(recoveryWarnings, repeatRecoveryWarning(call.Name, streak))
-			}
-
 			_ = emit.emit(map[string]any{
 				"type":       "tool_execution_start",
 				"toolCallId": call.ID,
@@ -526,6 +500,31 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 				}
 			}
 			_ = emit.emit(endPayload)
+			repeatAction, streak, canonArgs := repeats.Observe(call, resText, isErr)
+			if repeatAction == "ended" {
+				_ = emit.emit(map[string]any{
+					"type":      "loop_detected",
+					"action":    "ended",
+					"shape":     "same-call",
+					"toolName":  call.Name,
+					"args":      canonArgs,
+					"streak":    streak,
+					"timestamp": nowMillis(),
+				})
+				return ExitOK
+			}
+			if repeatAction == "recovered" {
+				_ = emit.emit(map[string]any{
+					"type":      "loop_detected",
+					"action":    "recovered",
+					"shape":     "same-call",
+					"toolName":  call.Name,
+					"args":      canonArgs,
+					"streak":    streak,
+					"timestamp": nowMillis(),
+				})
+				recoveryWarnings = append(recoveryWarnings, repeatRecoveryWarning(call.Name, streak))
+			}
 			results = append(results, ContentBlock{
 				Type:      BlockToolResult,
 				ToolUseID: call.ID,

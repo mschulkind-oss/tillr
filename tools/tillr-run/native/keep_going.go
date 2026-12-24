@@ -249,11 +249,19 @@ func newRepeatTracker(warnThreshold, hardCap int) *repeatTracker {
 	}
 }
 
-// Observe records one tool call and reports whether it hit the recovery
-// threshold ("recovered"), the hard cap ("ended"), or neither ("").
-func (r *repeatTracker) Observe(call ContentBlock) (action string, streak int, canonical json.RawMessage) {
+// Observe records one completed tool call and reports whether it hit the
+// recovery threshold ("recovered"), the hard cap ("ended"), or neither ("").
+// A changed result breaks the streak: polling a live job can repeat the call
+// while still showing useful progress.
+func (r *repeatTracker) Observe(call ContentBlock, result string, isErr bool) (action string, streak int, canonical json.RawMessage) {
 	canonStr, canonRaw := canonicalToolArgs(call.Input)
-	h := sha256.Sum256([]byte(call.Name + "\x00" + canonStr))
+	if isRepeatExemptTool(call.Name) {
+		r.hasLast = false
+		r.streak = 0
+		r.warned = false
+		return "", 0, canonRaw
+	}
+	h := sha256.Sum256([]byte(call.Name + "\x00" + canonStr + "\x00" + result + "\x00" + fmt.Sprint(isErr)))
 	if r.hasLast && h == r.lastHash {
 		r.streak++
 	} else {
@@ -270,6 +278,10 @@ func (r *repeatTracker) Observe(call ContentBlock) (action string, streak int, c
 		return "recovered", r.streak, canonRaw
 	}
 	return "", r.streak, canonRaw
+}
+
+func isRepeatExemptTool(toolName string) bool {
+	return toolName == "bg_wait"
 }
 
 func repeatRecoveryWarning(toolName string, streak int) string {
