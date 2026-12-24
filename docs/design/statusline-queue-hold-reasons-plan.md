@@ -1,7 +1,7 @@
 ---
 title: "Add live hold reasons beside statusline queue counts - implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-24
 planning-actions: none
 depends-on:
@@ -10,6 +10,8 @@ summary: "Settled implementation plan on the lane base 20dbf2abccf35498371be2566
 ---
 
 # Implementation plan: add live hold reasons beside statusline queue counts
+
+**Status:** 2026-12-24. Both tasks (`slh1`, `slh2`) are built. The ground truth below describes the tree before the change.
 
 **Design:** [`statusline-queue-hold-reasons.md`](./statusline-queue-hold-reasons.md)
 **Tree surveyed at:** `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, 2026-12-24)

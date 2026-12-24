@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -55,6 +56,7 @@ type statuslineLane struct {
 }
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
+// RunnableQueued and HeldQueued add up to Queued; QueueHolds groups the held items by reason.
 type statuslinePayload struct {
 	Text                string                `json:"text"`
 	Charter             string                `json:"charter,omitempty"`
@@ -64,6 +66,9 @@ type statuslinePayload struct {
 	ExpressTargetLanes  int                   `json:"express_target_lanes"`
 	Queued              int                   `json:"queued"`
 	AdmittedQueued      *int                  `json:"admitted_queued,omitempty"`
+	RunnableQueued      int                   `json:"runnable_queued"`
+	HeldQueued          int                   `json:"held_queued"`
+	QueueHolds          []statuslineQueueHold `json:"queue_holds,omitempty"`
 	Blocked             int                   `json:"blocked"`
 	Starvation          *statuslineStarvation `json:"starvation,omitempty"`
 	Trunk               *statuslineTrunk      `json:"trunk,omitempty"`
@@ -352,13 +357,16 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			return err
 		}
 		cutoff = cutoffState.Cutoff
-		queued, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoff)
+		queue, admittedQueued, blocked, err := countStatuslineQueue(r, domain.items, activeItems, cutoff)
 		if err != nil {
 			return err
 		}
-		out.Queued = queued
+		out.Queued = len(queue)
 		out.AdmittedQueued = admittedQueued
 		out.Blocked = blocked
+		if err := readStatuslineQueueHolds(r, queue, &out); err != nil {
+			return err
+		}
 
 		activeAlarms, err := readAlarms(r, policyRoot, "", now)
 		if err != nil {
@@ -471,9 +479,9 @@ func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary,
 }
 
 // countStatuslineQueue classifies open items already loaded by readRunningDomain into
-// queued and blocked counts, using one indexed primary-key lookup on item_edges for
-// in-queue items not currently running.
-func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoff *heavy.MilestoneCutoff) (queued int, admittedQueued *int, blocked int, err error) {
+// the edge-unblocked queue and a blocked count, using one indexed primary-key lookup on
+// item_edges for in-queue items not currently running.
+func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoff *heavy.MilestoneCutoff) (queue []readiness.QueueItem, admittedQueued *int, blocked int, err error) {
 	var candidateIDs []string
 	var admittedCount int
 	if cutoff != nil {
@@ -490,11 +498,11 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 		}
 	}
 	if len(candidateIDs) == 0 {
-		return queued, admittedQueued, blocked, nil
+		return queue, admittedQueued, blocked, nil
 	}
 	blockedByEdge, err := readBlockedInQueueItems(r, candidateIDs)
 	if err != nil {
-		return 0, nil, 0, err
+		return nil, nil, 0, err
 	}
 	itemByID := make(map[string]storeItem, len(items))
 	if cutoff != nil {
@@ -505,14 +513,15 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 	for _, id := range candidateIDs {
 		if blockedByEdge[id] {
 			blocked++
-		} else {
-			queued++
-			if cutoff != nil && !statuslineMilestoneCutoffHolds(cutoff, itemByID[id]) {
-				admittedCount++
-			}
+			continue
 		}
+		behindCutoff := cutoff != nil && statuslineMilestoneCutoffHolds(cutoff, itemByID[id])
+		if !behindCutoff {
+			admittedCount++
+		}
+		queue = append(queue, readiness.QueueItem{ItemID: id, BehindCutoff: behindCutoff})
 	}
-	return queued, admittedQueued, blocked, nil
+	return queue, admittedQueued, blocked, nil
 }
 
 // statuslineMilestoneCutoffHolds mirrors the planner's milestoneCutoffHold admission
@@ -709,10 +718,15 @@ func statuslineQueuedCount(p statuslinePayload) string {
 		}
 		return ""
 	}
+	base := fmt.Sprintf("%d queued", p.Queued)
 	if p.AdmittedQueued != nil {
-		return fmt.Sprintf("%d/%d queued", *p.AdmittedQueued, p.Queued)
+		base = fmt.Sprintf("%d/%d queued", *p.AdmittedQueued, p.Queued)
 	}
-	return fmt.Sprintf("%d queued", p.Queued)
+	// The admitted/queued pair already explains a queue whose only holds are the cutoff's.
+	if p.HeldQueued == 0 || p.AdmittedQueued != nil && p.RunnableQueued >= *p.AdmittedQueued {
+		return base
+	}
+	return fmt.Sprintf("%s (%d runnable, %d held: %s)", base, p.RunnableQueued, p.HeldQueued, formatStatuslineQueueHolds(p.QueueHolds))
 }
 
 // formatStatuslineExpress is the express-lane segment, empty when no express lane is active or

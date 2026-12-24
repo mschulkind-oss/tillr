@@ -29,6 +29,12 @@ store read-only and reads only the metrics it needs; it does not compute the dis
 schema, so its startup cost is the store read alone.
 
 - `--json` prints the structured payload; its `text` field is always plain.
+- The queue count includes items that cannot start yet. When a planner hold or an unanswered
+  owner-only criterion holds any of them, the line adds the split and up to three reasons,
+  for example `2 queued (0 runnable, 2 held: 2 token-budget)`. In JSON, `runnable_queued` and
+  `held_queued` add up to `queued`, and `queue_holds` groups the held items by reason. Holds
+  that come only from the milestone cutoff appear in JSON; the line keeps its short
+  `admitted/total queued` form.
 - `--ansi` colors the state segments (trunk `red` or `green`, a paused loop, a fallback
   profile, the alarm badge). Without `--ansi` the line has no escape sequences.
 - `--width N` truncates the line to N visible columns and ends a cut line with `…`. Escape

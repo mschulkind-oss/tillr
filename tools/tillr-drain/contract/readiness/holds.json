@@ -69,5 +69,425 @@
       "busy": {"lane-1": true},
       "held": false
     }
+  ],
+  "queue_holds": [
+    {
+      "name": "breaker-token-budget",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "retry-circuit-breaker: 0 failed attempts, 15000000 tokens in generation (ceiling: 4 attempts / 15000000 tokens)",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "retry-circuit-breaker",
+            "Kind": "token-budget",
+            "Label": "token-budget",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "breaker-failed-attempts",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "retry-circuit-breaker: 4 failed attempts, 1200000 tokens in generation (ceiling: 4 attempts / 15000000 tokens)",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "retry-circuit-breaker",
+            "Kind": "failed-attempts",
+            "Label": "failed-attempts",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "breaker-design-churn",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "retry-circuit-breaker: design-churn: 3 build<->design bounces without landing (ceiling: 3); 0 failed attempts, 100 tokens in generation (ceiling: 4 attempts / 15000000 tokens)",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "retry-circuit-breaker",
+            "Kind": "design-churn",
+            "Label": "design-churn",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "intake-source-paused",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "intake-source-paused: generated",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "intake-source-paused",
+            "Kind": "",
+            "Label": "intake-source-paused",
+            "Class": "parked",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "cutoff-precedence",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": true,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "agent-limit",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "held behind milestone cutoff",
+            "Kind": "",
+            "Label": "milestone-cutoff",
+            "Class": "parked",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "capacity-agent-limit-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "agent-limit",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "capacity-no-lane-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "no-lane",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "historical-capacity-held",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "capacity",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "capacity",
+            "Kind": "",
+            "Label": "capacity",
+            "Class": "waits on work",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "owner-only-owed-no-decision",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": true
+        }
+      ],
+      "decisions": {},
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "owner-only-owed",
+            "Kind": "",
+            "Label": "owner-only-owed",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "owner-only-owed-after-agent-limit",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": true
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "agent-limit",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 0,
+        "Held": 1,
+        "Holds": [
+          {
+            "Reason": "owner-only-owed",
+            "Kind": "",
+            "Label": "owner-only-owed",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "owner-only-owed-lifted",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "owner-only-owed",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "ready-class-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "ready",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "mixed-queue",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        },
+        {
+          "ItemID": "b",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        },
+        {
+          "ItemID": "c",
+          "BehindCutoff": false,
+          "OwnerOwed": true
+        },
+        {
+          "ItemID": "d",
+          "BehindCutoff": true,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "ready",
+          "DispatchedMS": 1000
+        },
+        "b": {
+          "DecisionID": "d2",
+          "Action": "hold",
+          "Reason": "retry-circuit-breaker: 0 failed attempts, 15000000 tokens in generation (ceiling: 4 attempts / 15000000 tokens)",
+          "DispatchedMS": 1000
+        },
+        "d": {
+          "DecisionID": "d3",
+          "Action": "hold",
+          "Reason": "not-ready",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 4,
+        "Runnable": 1,
+        "Held": 3,
+        "Holds": [
+          {
+            "Reason": "held behind milestone cutoff",
+            "Kind": "",
+            "Label": "milestone-cutoff",
+            "Class": "parked",
+            "Count": 1
+          },
+          {
+            "Reason": "owner-only-owed",
+            "Kind": "",
+            "Label": "owner-only-owed",
+            "Class": "needs you",
+            "Count": 1
+          },
+          {
+            "Reason": "retry-circuit-breaker",
+            "Kind": "token-budget",
+            "Label": "token-budget",
+            "Class": "needs you",
+            "Count": 1
+          }
+        ]
+      }
+    }
   ]
 }

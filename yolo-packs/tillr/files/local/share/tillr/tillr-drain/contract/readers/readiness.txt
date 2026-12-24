@@ -1,4 +1,6 @@
 CheckNoLaneHold
+ClassifyCircuitBreakerKind
+ClassifyQueue
 Edge
 EdgeKindAfter
 EdgeSatisfied
@@ -10,10 +12,14 @@ Item
 ItemDecision
 KnownHistory
 PassHold
+QueueHoldSummary
+QueueItem
+QueueSummary
 Read
 ReadForItems
 ReadItemDecision
 ReadLatestDecisions
+ReadLatestDecisionsForItems
 ReadStoppedRun
 ResolveHold
 ResolvePassHold

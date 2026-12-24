@@ -305,35 +305,59 @@ var Rules = map[string]Rule{
 	"upstream-live-failed":         {"waits on work", "land", "reopened blocker to land its fix and pass live proof", HandlerDrain, "drain:awaitDependency", "Waiting for a prerequisite to fix its live check failure"},
 }
 
+// resolve is the one prefix and key lookup behind For and BaseReason. It returns the
+// canonical Rules key a recorded reason belongs to, and false for a reason no rule claims.
+// Drain appends detail to a few reasons ("node-failed: <node>"), so a declared prefix
+// resolves to its base row; a staging lane names itself in the detail and keeps the base row.
+func resolve(reason string) (string, bool) {
+	if strings.HasPrefix(reason, "held behind milestone cutoff ") {
+		return "held behind milestone cutoff", true
+	}
+	if strings.HasPrefix(reason, "workflow-invalid: ") {
+		return "workflow-invalid", true
+	}
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "retry-circuit-breaker", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
+		if strings.HasPrefix(reason, named+": ") {
+			return named, true
+		}
+	}
+	if lane, ok := strings.CutPrefix(reason, "staging-failed: "); ok && lane != "" {
+		return "staging-failed", true
+	}
+	if _, ok := Rules[reason]; ok {
+		return reason, true
+	}
+	for _, prefix := range []string{"trunk-rewritten: ", "blocker-landing-not-on-trunk: ", "red-cap: ", "trunk-path-dirty: ", "inputs-changed: ", "seat-degraded: seat ", "staging-failed: "} {
+		if strings.HasPrefix(reason, prefix) {
+			return baseOf(prefix), true
+		}
+	}
+	return "", false
+}
+
 // For resolves a recorded reason to its rule. Drain appends detail to a few reasons
 // ("node-failed: <node>"), so a declared prefix resolves to its base row; any other
 // unrecognized reason is Unknown, never guessed.
 func For(reason string) Rule {
-	if strings.HasPrefix(reason, "held behind milestone cutoff ") {
-		return Rules["held behind milestone cutoff"]
+	key, ok := resolve(reason)
+	if !ok {
+		return Unknown
 	}
-	if strings.HasPrefix(reason, "workflow-invalid: ") {
-		return Rules["workflow-invalid"]
+	rule := Rules[key]
+	if lane, named := strings.CutPrefix(reason, "staging-failed: "); named && key == "staging-failed" && lane != "" {
+		rule.Mover = "correct the reported staging cause on " + lane + "; then tillr drain retry or clear the lane condition"
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "intake-source-paused", "retry-circuit-breaker", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused", "workflow-size-budget", "condition-wait", "condition-wait-probed", "condition-probe-failed"} {
-		if strings.HasPrefix(reason, named+": ") {
-			return Rules[named]
-		}
+	return rule
+}
+
+// BaseReason maps a recorded reason, detail included, to the exact Rules key it resolves
+// to through the same lookup as For. An unrecognized non-empty reason is returned trimmed,
+// and an empty or blank reason is "".
+func BaseReason(reason string) string {
+	if key, ok := resolve(reason); ok {
+		return key
 	}
-	if lane, ok := strings.CutPrefix(reason, "staging-failed: "); ok && lane != "" {
-		r := Rules["staging-failed"]
-		r.Mover = "correct the reported staging cause on " + lane + "; then tillr drain retry or clear the lane condition"
-		return r
-	}
-	if rule, ok := Rules[reason]; ok {
-		return rule
-	}
-	for _, prefix := range []string{"trunk-rewritten: ", "blocker-landing-not-on-trunk: ", "red-cap: ", "trunk-path-dirty: ", "inputs-changed: ", "seat-degraded: seat ", "staging-failed: "} {
-		if strings.HasPrefix(reason, prefix) {
-			return Rules[baseOf(prefix)]
-		}
-	}
-	return Unknown
+	return strings.TrimSpace(reason)
 }
 
 func baseOf(prefix string) string {
