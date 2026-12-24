@@ -16,9 +16,9 @@ Companion implementation plan for [`docs/design/tillr-diff-review.md`](./tillr-d
 
 ## Decision provenance and scope
 
-Only [`D-DR1`](./tillr-diff-review.md#D-DR1), [`D-DR2`](./tillr-diff-review.md#D-DR2), [`OQ-DR1`](./tillr-diff-review.md#OQ-DR1), [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2), the 2026-11-21 exclusion of the worker's report from judgment (`d48f778501a7`), and the 2026-12-17 sole-`git-lean` charter ruling ([`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)) are owner rulings (together with parent rulings [`OQ-JL2`](../reference/tillr-judge-and-lifecycle.md#decision-ledger) on session independence and [rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules) against retry counts). [`D-DR3`](./tillr-diff-review.md#D-DR3) through [`D-DR14`](./tillr-diff-review.md#D-DR14) (`D-DR6` superseded) and the task cuts, package boundaries, verdict fields, store column, and `dr1` retirement reconciliation below are the designer's engineering decisions, which the owner may overturn.
+Only [`D-DR1`](./tillr-diff-review.md#D-DR1), [`D-DR2`](./tillr-diff-review.md#D-DR2), [`OQ-DR1`](./tillr-diff-review.md#OQ-DR1), [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2), the 2026-11-21 exclusion of the worker's report from judgment (`d48f778501a7`), and the 2026-12-17 sole-`git-lean` charter ruling ([`tillr-core-and-git-landing.md`](./tillr-core-and-git-landing.md#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter)) are owner rulings (together with parent rulings [`OQ-JL2`](../reference/tillr-judge-and-lifecycle.md#decision-ledger) on session independence and [rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules) against retry counts). [`D-DR3`](./tillr-diff-review.md#D-DR3) through [`D-DR16`](./tillr-diff-review.md#D-DR16) (`D-DR6` superseded) and the task cuts, package boundaries, verdict fields, store column, and `dr1` retirement reconciliation below are the designer's engineering decisions, which the owner may overturn.
 
-[`OQ-DR3`](./tillr-diff-review.md#OQ-DR3) remains blocked on live operation of tasks `dr1` through `dr4` hitting a repeated objection; until ruled, [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2) governs repeated objections (retain both sides and route the repeat breaker to the whale), so zero open questions hold tasks `dr2` through `dr6` (`dr1` already landed in `ee9aa561` and is retired via `Cancelled by ruling` under [`D-DR14`](./tillr-diff-review.md#D-DR14)). Step 5 of [Section 11](./tillr-diff-review.md#11-build-order) (turning the loop's review step into a policy-function node) waits on the graph executor in [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md) and is outside this plan.
+[`OQ-DR3`](./tillr-diff-review.md#OQ-DR3) remains blocked on live operation of the landing review hitting a repeated objection; until ruled, [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2) governs repeated objections (retain both sides and route the repeat breaker to the whale), so zero open questions hold tasks `dr2` through `dr9` (`dr1` already landed in `ee9aa561` and is retired via `Cancelled by ruling` under [`D-DR14`](./tillr-diff-review.md#D-DR14)). On 2026-12-24 the original `dr2` was split into `dr2`, `dr7`, `dr8` and `dr9` ([`D-DR16`](./tillr-diff-review.md#D-DR16)), in answer to `conflict-run-item-tillr-diff-review-dr2-a1-n2`. The build order is `dr2`, `dr7`, `dr8`, `dr3`, `dr4`, `dr9`, `dr5`, `dr6`, and the tasks below are listed in that order. Step 5 of [Section 11](./tillr-diff-review.md#11-build-order) (turning the loop's review step into a policy-function node) waits on the graph executor in [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md) and is outside this plan.
 
 ## Standing architecture constraints
 
@@ -50,19 +50,75 @@ Already built on `main` in `ee9aa561` (`feat(review): add landing-review verdict
 
 ### Task dr2: Run landing review on the review seat after a green gate for every code landing
 
-Wire the post-gate landing review into the drain loop (`D-DR1` through `D-DR5`, `D-DR7`, `D-DR8`, `D-DR12`, [`OQ-DR1`](./tillr-diff-review.md#OQ-DR1)), deferring commit-producing workflow evaluators into that single post-gate review while preserving `no_change` in-graph verification and `drain.Loop` field/mutex ceilings.
+First of four slices ([`D-DR16`](./tillr-diff-review.md#D-DR16)). The post-gate landing reader already runs, on charters other than `git-lean`, in `postGateReview` in [`judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go). This slice puts the `review` seat on the build seat's backend ([`OQ-DR1`](./tillr-diff-review.md#OQ-DR1)), refuses to start a landing loop that has no `review` backend, and pins which landings that reader covers (`D-DR7`, `D-DR8`). It changes no review behavior. Criterion verdicts are `dr7`, deferring the `verify` node is `dr8`, and the `git-lean` charter is `dr9`.
+
+The three parts:
+
+1. **Policy file.** Change `seats.review` from `pi` to `pi-build` in `config/tillr/backend-policy.json`. Leave `seats.compliance` alone.
+2. **Startup refusal.** In `loopFace` ([`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)), the policy comes from one of two branches: resolved profile references, or `*policyPath`. Check after both, next to the existing policy checks, and refuse with `failStartup(drain.Usagef(...))` when `policy.SeatList("review")` is empty. Skip the check when `nonLanding` is true.
+3. **Tests.** Inject readers through the loop config's `PostGateReaders`, so no backend runs. Record a landing charter whose name is not `git-lean` in the test store: `postGateReviewEnabled` returns false on `git-lean` until `dr9`, and a test there would pass without running anything.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** `dr1`
 - **Waits on questions:** none
-- **Paths:** `tools/tillr-drain/drain/`, `config/tillr/backend-policy.json`, `config/tillr/workflows/planned-build@v1.json`, `tools/tillr-drain/README.md`, `yolo-packs/tillr/`
+- **Paths:** `tools/tillr-drain/main.go`, `tools/tillr-drain/` (startup test), `tools/tillr-drain/drain/` (tests), `config/tillr/backend-policy.json`, `tools/tillr-drain/README.md`, `yolo-packs/tillr/`
 - **Criteria:**
-  - **c1:** `config/tillr/backend-policy.json` maps `seats.review` to `pi-build` alongside `seats.build` ([`OQ-DR1`](./tillr-diff-review.md#OQ-DR1)), and loop startup for definitions with `completes == "landing"` refuses to start naming `seats.review` when the active policy maps no backend to `review` ([Section 5.5](./tillr-diff-review.md#55-failure-cases)).
-  - **c2:** For commit-producing workflow runs (`head != base`), `finishWorkflow` and candidate examination (`tools/tillr-drain/drain/workflow_exit.go`, `workflow_evaluator.go`, `loop.go`) defer `planned-build@v1`'s `verify` evaluator out of pre-gate node execution into the post-gate landing review (updating `config/tillr/workflows/planned-build@v1.json` per [Section 12](./tillr-diff-review.md#12-amendments-owed)), while `no_change` runs (`head == base`) keep in-graph `verify` before `completeGraphWithoutCommit`; a red gate returns to the writer without starting any review run (`D-DR4`, `D-DR12`).
-  - **c3:** After the fast gate passes (`GatePassed` or `GatePassedInherited`) and before `landWithActions`, the loop runs `judgeCandidate` on the `review` seat whenever `reviewrules.ClassifyCandidate` triggers the landing review (`Landing.Triggered`, `D-DR7`; `tools/tillr-drain/drain/loop.go`, `judge.go`, `judge_landing.go`): staging the two-part `candidate.diff`, commit message, and passed gate checks, holding the gated candidate without landing when the `review` backend is closed, reusing an already-recorded passing review for the same `(item_id, base_sha, gated_tree)` on a second land attempt, and resuming an interrupted review run under its own run ID on restart ([Section 5.5](./tillr-diff-review.md#55-failure-cases)).
-  - **c4:** Documents-only candidates (every changed path a companion plan or live design document, as `reviewrules.ClassifyCandidate` classes them) and automatic reverts (`heavy_revert.go`) land without starting a review run (`D-DR2`, `D-DR7`, `D-DR8`), whereas agent-written trunk-fixer, tooling-defect, conflict-fix, and mixed code-plus-`docs/` candidates are reviewed (`D-DR7`, `D-DR8`); on a passing code-landing review, `verification-only` (and any workflow-declared) criteria are retired by the reviewer's verdict at landing without writing the mechanical verdict stamp ([Section 7](./tillr-diff-review.md#7-the-record-and-what-finished-means)).
-  - **c5:** Targeted drain tests assert that a planted debug line is held from landing by an `accidental` diff finding, an unmet criterion is held naming its `criterion_id`, a clean code candidate lands with agent verdicts, documents-only and automatic-revert landings run zero reviews, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` plus `just pack-sync` pass.
+  - **c1:** `config/tillr/backend-policy.json` maps `seats.review` to `pi-build`, the same backend as `seats.build` ([`OQ-DR1`](./tillr-diff-review.md#OQ-DR1)).
+  - **c2:** `tillr-drain loop` on a definition with `completes == "landing"` refuses to start, naming `seats.review`, when the active policy maps no backend to `review`, whether the policy came from a profile or from `--policy`; a non-landing definition starts without one ([Section 5.5](./tillr-diff-review.md#55-failure-cases)). A test covers the refusal and the non-landing case, and `tools/tillr-drain/README.md` states the requirement.
+  - **c3:** A drain test on a non-`git-lean` landing charter plants a debug line, has the injected landing reader answer with an `accidental` finding, and asserts that the candidate does not land and the finding reaches the writer; the same candidate with a passing reader lands.
+  - **c4:** Drain tests on that charter assert that a documents-only candidate (every changed path a companion plan or live design document) and an automatic revert start zero landing readers, and that a trunk-fixer candidate and a mixed code-plus-`docs/` candidate each start one (`D-DR2`, `D-DR7`, `D-DR8`).
+  - **c5:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `just pack-sync` pass.
+
+### Task dr7: Make the post-gate landing review the judge step, so its verdict retires the item's criteria
+
+Second slice ([`D-DR16`](./tillr-diff-review.md#D-DR16); `D-DR3`, `D-DR4`, `D-DR5`). The standalone landing reader returns pass or objection and retires no criterion, so `completeItem` still writes the mechanical stamp. `judgeCandidate` ([`judge.go`](../../tools/tillr-drain/drain/judge.go)) already checks criteria, but `verifyStepOnce` ([`loop.go`](../../tools/tillr-drain/drain/loop.go)) calls it before the gate and only for items that opted in. This slice runs it after the gate for every code landing.
+
+How to build it:
+
+1. **One predicate.** Add one method in `judge_landing.go` (proposed name `landingReviewDue`) that answers whether a candidate gets a landing review after the gate: a landing store, `postGateStage` at `final_merge`, `Landing.Triggered` from `reviewrules.ClassifyCandidate`, a mapped `review` seat, and, until `dr9`, a charter other than `git-lean`. It must not depend on the `compliance` seat, which `postGateReviewEnabled` requires. `dr8` and `dr9` reuse it. Where it answers no, every path stays as it is today, including the opted-in judge before the gate.
+2. **Position.** Where it answers yes, skip both calls to `judgeCandidate` that precede the gate in `verifyStepOnce` (the fresh path and the reattached-gate path) and call it once, immediately before `postGateReview`. `verifyNoChange` keeps its own call.
+3. **Trigger.** `judgeCandidate` returns early unless `judge_mode` is `agent` or an evaluator or receipt exists. Pass the predicate's answer in as an argument or a `Candidate` field; `drain.Loop` may gain no field.
+4. **No second read.** `postGateReview` runs next with the returned candidate, whose `Judge` receipt lets `skipJudgedLandingReader` drop the standalone landing reader. That function compares `receipt.Options.Tree` with the landed tree, but `judgeCandidate` binds `Options.Head` and `Options.Tree` to `WorkerHeadSHA`, and `bindSavedJudge` checks that binding. Keep the binding. Record the gated head and tree the reviewer was shown as separate `JudgeReceipt` fields, and have `skipJudgedLandingReader` accept a match on the gated tree.
+5. **Order.** The compliance, plan and audit readers run after this review passes. Do not try to run them beside it.
+
+A `planned-build@v1` candidate still arrives with its `verify` receipt until `dr8`. `judgeCandidate` reuses that receipt, and the standalone reader still runs when the loop added a commit the evaluator did not see.
+
+- **Seat:** `build`
+- **Workflow:** `planned-build@v1`
+- **After:** `dr2`
+- **Waits on questions:** none
+- **Paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/internal/diffreview/`, `tools/tillr-drain/README.md`, `yolo-packs/tillr/`
+- **Criteria:**
+  - **c1:** After `GatePassed` or `GatePassedInherited` and before `candidateGatedKind` is recorded, a code landing whose item did not opt in to a judge gets exactly one `judgeCandidate` run on the `review` seat; a red gate starts none. A test asserts the order and the count for both an opted-out and an opted-in item.
+  - **c2:** The reviewer is given `candidate.diff` in the two labelled parts of `diffreview.FormatDiff` (the writer's commits, then any commit the loop added), the commit message, the item's text and criteria, and the names of the gate checks that passed ([Section 3.1](./tillr-diff-review.md#31-what-the-reviewer-is-given), [Section 6](./tillr-diff-review.md#6-the-brief)).
+  - **c3:** On a pass, each `verification-only` criterion is recorded at landing as the reviewer's verdict through `recordLandedJudge`, and the mechanical `Steps.Verdict(VerdictPassed)` stamp is not written; on a documents-only landing the mechanical stamp is unchanged ([Section 7](./tillr-diff-review.md#7-the-record-and-what-finished-means)). An unmet criterion stops the landing and names its `criterion_id`.
+  - **c4:** With the `review` backend closed, the gated candidate waits on that backend and does not land. A second land attempt for the same `(item_id, base_sha, gated_tree)` reuses the recorded pass. A loop restarted during a review reattaches to the settled gate and resumes that review without gating again or starting a second one ([Section 5.5](./tillr-diff-review.md#55-failure-cases)).
+  - **c5:** A code candidate whose lane was released during trunk replay (`LaneReleasedForReplay`) is not recorded as gated for landing without a review: it stays pending with its settled gate result until it has a lane, and is then reviewed. Today `postGateReview` skips the review in this case and the candidate lands.
+  - **c6:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `just pack-sync` pass.
+
+### Task dr8: Run the planned-build verify node as the landing review after the gate
+
+Third slice ([`D-DR16`](./tillr-diff-review.md#D-DR16); `D-DR12`). `settleEvaluator` ([`workflow_evaluator.go`](../../tools/tillr-drain/drain/workflow_evaluator.go)) runs `planned-build@v1`'s `verify` node through `judgeCandidate` before the gate. This slice withholds that node when the landing review will run, and gives the landing review the node's identity and instruction.
+
+How to build it:
+
+1. **When to defer.** Defer only when `dr7`'s predicate answers yes for the candidate and `head != base`. A `no_change` run, a documents-only or out-of-scope candidate, and a `git-lean` store before `dr9` keep `verify` in the graph as today, so no candidate loses its only reader.
+2. **The exit.** `planned-build@v1`'s exit lists `verify` in `requires_nodes`, and `finishWorkflow` ([`workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go)) refuses an exit whose required node has not passed (`workflowAttemptDone`). Treat a deferred `verify` as owed after the gate, not as passed: do not write a passing attempt for it.
+3. **The receipt.** `attachWorkflowJudge` returns an error when `judge.json` is absent. Allow that only for a deferred evaluator.
+4. **The request.** After the gate, build the evaluator request (`Candidate.Evaluator`, with its workflow, node, task and inputs) before calling `judgeCandidate`. Its binding checks need the match, and `settleJudgeFailure` uses it to choose the `verify-not-done` and `plan-wrong:` routes. `judgeCandidate` checks for a closed backend only when `Candidate.Evaluator` is nil, so check the `review` backend for this case too.
+
+- **Seat:** `build`
+- **Workflow:** `planned-build@v1`
+- **After:** `dr7`
+- **Waits on questions:** none
+- **Paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/internal/planner/`, `config/tillr/workflows/planned-build@v1.json`, `tools/tillr-drain/README.md`, `yolo-packs/tillr/`
+- **Criteria:**
+  - **c1:** A `planned-build@v1` code candidate with `head != base` goes from `work` to the gate with no `verify` run, and gets one review after a green gate that carries the `verify` node's instruction and identity; a red gate returns to the writer with no review run (`D-DR4`, `D-DR12`).
+  - **c2:** A `no_change` run (`head == base`), and a candidate for which the landing review will not run, keep `verify` in the graph before the workflow finishes.
+  - **c3:** After the gate, an unmet criterion still returns to the writer as `verify-not-done`, `plan-wrong:` still returns to `plan`, and a closed `review` backend holds the gated candidate.
+  - **c4:** A candidate whose deferred `verify` has not ended in a pass never lands and never receives the mechanical stamp, including after a loop restart between the gate and the review.
+  - **c5:** The `verify` text in `config/tillr/workflows/planned-build@v1.json` says the node runs after the gate for a code landing ([Section 12](./tillr-diff-review.md#12-amendments-owed)); no other file in `config/tillr/workflows/` changes; `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `just pack-sync` pass.
 
 ### Task dr3: Return objections to the writer's session and route an identical repeat breaker to the whale
 
@@ -70,14 +126,14 @@ Replace `eval-failed` holds and text-matched verifier triage with uncounted writ
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
-- **After:** `dr2`
+- **After:** `dr8`
 - **Waits on questions:** none
 - **Paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/faults/`, `tools/tillr-drain/holdrules/`, `yolo-packs/tillr/`
 - **Criteria:**
   - **c1:** In `settleJudgeFailure`, `returned.go`, `worker_session.go`, and `landing_call.go`, every landing-review objection (unmet criteria, diff findings, or both) returns uncounted to the writer's retained session under a new run ID (`returned-with-evidence`, or `landing-answer.json` with `kind: "refused"` and `stage: "judge"` on `call-suspends` adapters) instead of holding under `eval-failed`, while preserving `plan-wrong:` return-to-`plan` on `planned-build@v1` (`D-DR9`).
   - **c2:** On a multi-writer workflow (`build-pieces@v1`), an objection carrying only diff findings whose paths belong to a single writing node routes to that node's retained session, and routes to the last writing node's session when findings span writers or a criterion is unmet ([Section 5.2](./tillr-diff-review.md#52-an-objection)).
   - **c3:** Subsequent fresh reviews on the same item receive the prior review objections and the writer's intervening commit message/response as claims to check ([Section 3.1](./tillr-diff-review.md#31-what-the-reviewer-is-given), [Section 6](./tillr-diff-review.md#6-the-brief)).
-  - **c4:** `verify_triage.go` computes `diffreview.EvidenceKey` on each landing-review objection in the active chain (reset by `AuthorizeRetry` or a design retry): an objection with a new key returns to the writer regardless of how many earlier objections ran ([rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules)), while an objection whose `EvidenceKey` matches any earlier objection in the chain - even with different wording or modified file blobs - trips the repeat breaker and routes directly to the whale (`conflict-whale` through `verify-triage` in `faults` and `holdrules`; never `needs you`, `conflict-owner`, or an owner wait, and with zero dismissal mechanism; [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2), `D-DR10`). The breaker record retains the repeated objection and writer's response together so the whale can overrule, land, retry, or split and retry without asking the owner.
+  - **c4:** `verify_triage.go` computes `diffreview.EvidenceKey` on each landing-review objection in the active chain (reset by `AuthorizeRetry` or a design retry): an objection with a new key returns to the writer regardless of how many earlier objections ran ([rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules)), while an objection whose `EvidenceKey` matches any earlier objection in the chain - even with different wording or modified file blobs - trips the repeat breaker and routes directly to the whale (`conflict-whale` through `verify-triage` in `faults` and `holdrules`; never `needs you`, `conflict-owner`, or an owner wait, and with zero dismissal mechanism; [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2), `D-DR10`). The breaker record retains the repeated objection and writer's response together so the whale can overrule, land, retry, or split and retry without asking the owner. A landing reader's repeat in `postGateReview` takes the same whale route in place of the owner wait that `stopPostGateForOwner` records.
   - **c5:** Targeted drain tests cover single-writer and multi-writer session resume, unlimited non-repeating objection chains, and wording-varied identical-repeat routing directly to the whale without an owner hold, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` plus `just pack-sync` pass.
 
 ### Task dr4: Route every cannot-judge outcome to an explicit mover
@@ -96,24 +152,42 @@ Implement all five rows of [Section 5.3](./tillr-diff-review.md#53-cannot-judge)
   - **c4:** When the verdict file is missing or invalid, the loop resumes the reviewer's own session once naming what failed validation; if the resumed turn still produces no valid verdict, the loop files a tooling-defect item and holds the candidate under `ReasonToolingDefect` on that item through a tested executable transition, with the defect ID visible to the mover ([Section 5.3](./tillr-diff-review.md#53-cannot-judge)).
   - **c5:** When a reviewer dirties the worktree, the loop saves `worktree-change.patch`, restores the worktree to the judged head, discards the verdict, and runs one fresh review session. If the fresh review also dirties the worktree, the loop files a tooling-defect item and waits under `ReasonToolingDefect` on that visible defect ID through a tested executable transition. Every row of [Section 5.3](./tillr-diff-review.md#53-cannot-judge) has a dedicated test asserting a non-empty named mover and its executable transition; no row may rely on prose-only `drain` handling, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` plus `just pack-sync` pass.
 
+### Task dr9: Turn the landing review on for the git-lean charter
+
+Last slice of the original `dr2` ([`D-DR15`](./tillr-diff-review.md#D-DR15), [`D-DR16`](./tillr-diff-review.md#D-DR16)). `git-lean` is the sole Git landing charter, and `postGateReviewEnabled` turns every post-gate reader off there. Remove the charter condition from `dr7`'s predicate only. Leave `postGateReviewEnabled` as it is, so the compliance, plan and audit readers stay off on `git-lean`.
+
+It follows `dr3` and `dr4` so that a repeated objection or a cannot-judge outcome already has a mover when the review starts running on the main charter. It precedes `dr5`, whose store check would otherwise refuse every `git-lean` code landing.
+
+- **Seat:** `build`
+- **Workflow:** `planned-build@v1`
+- **After:** `dr4`
+- **Waits on questions:** none
+- **Paths:** `tools/tillr-drain/drain/`, `config/tillr/charters/git-lean/README.md`, `docs/roadmap.md`, `yolo-packs/tillr/`
+- **Criteria:**
+  - **c1:** On a store whose recorded charter is `git-lean`, a code candidate gets one landing review after a green gate and does not land on an objection; a pass lands with the reviewer's criterion verdicts.
+  - **c2:** On that store, no compliance, plan or audit reader starts, and a documents-only candidate and an automatic revert land with no review run.
+  - **c3:** On that store, a `planned-build@v1` code candidate gets one review in total, after the gate, and no `verify` run before it.
+  - **c4:** `config/tillr/charters/git-lean/README.md`, the `postGateReviewEnabled` comment and the "Judge reuse for post-gate landing review" entry in `docs/roadmap.md` say that `git-lean` runs the landing review and omits the other post-gate readers.
+  - **c5:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `just pack-sync` pass.
+
 ### Task dr5: Require passing review for code landings in the store and surface review state in why and Observatory
 
 Enforce [Section 7](./tillr-diff-review.md#7-the-record-and-what-finished-means) (`D-DR13`) at the store boundary and expose landing-review state, daily counts, diff findings, and repeated-objection writer responses in `tillr drain why` and `tillr-view`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
-- **After:** `dr4`
+- **After:** `dr9`
 - **Waits on questions:** none
 - **Paths:** `tools/tillr/store/`, `tools/tillr-land/land/`, `tools/tillr-item/item/`, `tools/tillr-drain/drain/`, `tools/tillr-view/`, `yolo-packs/tillr/`
 - **Criteria:**
-  - **c1:** Store migration (`tools/tillr/store/`) and `tools/tillr-land/land/` record `code_landing` (`INTEGER NOT NULL DEFAULT 0`, computed from `base_sha..head_sha` by the same `reviewrules.ClassifyCandidate` landing-review decision that `dr2` uses, `D-DR7`) on `landings`; in `tools/tillr-item/item/terminal_evidence.go` (`checkTerminalEvidence`), when `landings` carries `code_landing = 1` on the item's current landing, transitioning to `landed` is refused (`review-missing`) unless a passing `drain.judge.landed` / `drain.judge.completed` review record binds that candidate's `(item_id, base_sha, gated_tree)`, and a zero-criteria code item with that passing review receipt is allowed to transition to `landed` (`D-DR13`). Legacy/minimal test schemas without `code_landing` remain compatible.
+  - **c1:** Store migration (`tools/tillr/store/`) and `tools/tillr-land/land/` record `code_landing` (`INTEGER NOT NULL DEFAULT 0`, computed from `base_sha..head_sha` by the same `reviewrules.ClassifyCandidate` landing-review decision that `dr7` uses, `D-DR7`) on `landings`; in `tools/tillr-item/item/terminal_evidence.go` (`checkTerminalEvidence`), when `landings` carries `code_landing = 1` on the item's current landing, transitioning to `landed` is refused (`review-missing`) unless a passing `drain.judge.landed` / `drain.judge.completed` review record binds that candidate's `(item_id, base_sha, gated_tree)`, and a zero-criteria code item with that passing review receipt is allowed to transition to `landed` (`D-DR13`). Legacy/minimal test schemas without `code_landing` remain compatible.
   - **c2:** `tillr drain why` (`tools/tillr-drain/drain/why.go`) reports when a post-gate landing review is running, when a review objected and the writer holds it, when an identical-repeat breaker is routed to the whale (naming `conflict-whale`, never an owner wait), and when a gated candidate waits on a closed `review` backend, and includes today's landing-review counts by outcome plus objections after which the candidate tree changed ([Section 7](./tillr-diff-review.md#7-the-record-and-what-finished-means)).
   - **c3:** `tools/tillr-view` (`item_history.go` and `tools/tillr-view/web/src/components/`) renders each landing review in sequence on the Item page - including top-level diff findings (`category`, `path`, `line`, `what`, `why`), passing notes, and, on an identical repeat ([`OQ-DR2`](./tillr-diff-review.md#OQ-DR2)), the repeated objection alongside the writer's intervening commit message/response - covered by Go and web component tests.
   - **c4:** `go -C tools/tillr-drain test . -run '^TestArchitecture$'` and `just pack-sync` pass.
 
 ### Task dr6: Record live review-seat spend and land cross-design ledger amendments
 
-Complete the live review measurement of [Section 8](./tillr-diff-review.md#8-cost) and land the cross-design amendments of [Section 12](./tillr-diff-review.md#12-amendments-owed) once `dr1` through `dr5` are on the trunk.
+Complete the live review measurement of [Section 8](./tillr-diff-review.md#8-cost) and land the cross-design amendments of [Section 12](./tillr-diff-review.md#12-amendments-owed) once `dr1` through `dr5` and `dr7` through `dr9` are on the trunk.
 
 - **Seat:** `docs`
 - **Workflow:** `single-worker@v1`
@@ -121,5 +195,5 @@ Complete the live review measurement of [Section 8](./tillr-diff-review.md#8-cos
 - **Waits on questions:** none
 - **Paths:** `docs/design/tillr-diff-review.md`, `docs/reference/tillr-judge-and-lifecycle.md`, `docs/design/tillr-graph-is-the-path.md`, `docs/design/tillr-planning-node-model-tiering.md`, `docs/tillr/design-status.md`
 - **Criteria:**
-  - **c1:** Run at least one live post-gate review on the `review` seat (plus a standing planted-defect fixture check) and record its measured input/output tokens, cost, and latency in [`docs/design/tillr-diff-review.md`](./tillr-diff-review.md) [Section 8](./tillr-diff-review.md#8-cost), updating the `Built` column of `D-DR1` through `D-DR13` (keeping `stage: DESIGN` while [`OQ-DR3`](./tillr-diff-review.md#OQ-DR3) remains blocked).
+  - **c1:** Run at least one live post-gate review on the `review` seat (plus a standing planted-defect fixture check) and record its measured input/output tokens, cost, and latency in [`docs/design/tillr-diff-review.md`](./tillr-diff-review.md) [Section 8](./tillr-diff-review.md#8-cost), updating the `Built` column of `D-DR1` through `D-DR16` (keeping `stage: DESIGN` while [`OQ-DR3`](./tillr-diff-review.md#OQ-DR3) remains blocked).
   - **c2:** Land the [Section 12](./tillr-diff-review.md#12-amendments-owed) amendments in [`docs/reference/tillr-judge-and-lifecycle.md`](../reference/tillr-judge-and-lifecycle.md) ([`OQ-JL1`](../reference/tillr-judge-and-lifecycle.md#decision-ledger), `D-JL1`, `D-JL2`, `D-JL8`, and judge outcome routes), [`docs/design/tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md) (post-gate code-landing judge rule, `cannot-judge` ending, and finding `(category, path)` in the evidence key), [`docs/design/tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md), and [`docs/tillr/design-status.md`](../tillr/design-status.md), passing `uvx vantage-check` across all edited documents.
