@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -91,6 +92,59 @@ func (p *Policy) UsesSeatShares(itemID, seat string, selectSeat bool, _ bool) bo
 	return !override
 }
 
+// seatShareMapJSON returns seat's normalized share map, each share divided by the
+// seat's total and keyed by backend, in the form stored in seat_share_epochs.shares_json.
+func seatShareMapJSON(p *Policy, seat string) (string, error) {
+	names, shares := p.SeatList(seat), p.SeatShares[seat]
+	total := 0.0
+	for _, share := range shares {
+		total += share
+	}
+	normalized := make(map[string]float64, len(shares))
+	for i, share := range shares {
+		if i < len(names) {
+			normalized[names[i]] = share / total
+		}
+	}
+	raw, err := json.Marshal(normalized)
+	return string(raw), err
+}
+
+// syncSeatShareEpoch returns the first seat_dispatches ordinal that counts toward
+// seat's shares (D-LD7). An unchanged normalized map keeps its recorded point. A map
+// that changed moves the point to the next ordinal, so only later dispatches count and
+// history stays intact. A seat with no recorded map counts from the start of history.
+func syncSeatShareEpoch(tx *store.Tx, p *Policy, seat string) (int64, error) {
+	if len(p.SeatShares[seat]) == 0 {
+		return 0, nil
+	}
+	shares, err := seatShareMapJSON(p, seat)
+	if err != nil {
+		return 0, err
+	}
+	var since int64
+	var saved string
+	err = tx.QueryRow(`SELECT since_seq,shares_json FROM seat_share_epochs WHERE seat=?`, seat).Scan(&since, &saved)
+	switch {
+	case err == nil && saved == shares:
+		return since, nil
+	case err == sql.ErrNoRows:
+		since = 0
+	case err != nil:
+		return 0, err
+	default:
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(ordinal),0)+1 FROM seat_dispatches`).Scan(&since); err != nil {
+			return 0, err
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO seat_share_epochs(seat,since_seq,shares_json,updated_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		ON CONFLICT(seat) DO UPDATE SET since_seq=excluded.since_seq,shares_json=excluded.shares_json,updated_at=excluded.updated_at`, seat, since, shares)
+	if err != nil {
+		return 0, err
+	}
+	return since, nil
+}
+
 // ChooseSeatBackend selects a backend for a shared seat inside the claim
 // transaction, honoring any previously saved or waiting choice. If the chosen
 // backend is shut, it returns *SeatWait so KeepSeatWait can persist the choice.
@@ -98,8 +152,12 @@ func ChooseSeatBackend(tx *store.Tx, p *Policy, runID, seat string, shut map[str
 	list := p.SeatList(seat)
 	shares := p.SeatShares[seat]
 	pick := p.SeatPicks[seat]
+	since, err := syncSeatShareEpoch(tx, p, seat)
+	if err != nil {
+		return "", err
+	}
 	var saved string
-	err := tx.QueryRow(`SELECT backend FROM seat_dispatches WHERE run_id=?`, runID).Scan(&saved)
+	err = tx.QueryRow(`SELECT backend FROM seat_dispatches WHERE run_id=?`, runID).Scan(&saved)
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
@@ -115,7 +173,7 @@ func ChooseSeatBackend(tx *store.Tx, p *Policy, runID, seat string, shut map[str
 	chosen := saved
 	if chosen == "" {
 		counts := map[string]int{}
-		rows, err := tx.Query(`SELECT backend,count(*) FROM seat_dispatches WHERE seat=? GROUP BY backend`, seat)
+		rows, err := tx.Query(`SELECT backend,count(*) FROM seat_dispatches WHERE seat=? AND ordinal>=? GROUP BY backend`, seat, since)
 		if err != nil {
 			return "", err
 		}
