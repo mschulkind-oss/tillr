@@ -84,3 +84,51 @@ func TestStageTempHomeRejectsTraversal(t *testing.T) {
 		t.Fatal("expected absolute path error")
 	}
 }
+
+func TestStageTempHomeCopiesYoloAgentEnv(t *testing.T) {
+	srcHome := t.TempDir()
+	envDir := filepath.Join(srcHome, ".config", "yolo-agent-env")
+	providerDir := filepath.Join(envDir, "provider-keys")
+	if err := os.MkdirAll(providerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	piEnv := filepath.Join(envDir, "pi.sh")
+	if err := os.WriteFile(piEnv, []byte("export FOO=bar\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	providerEnv := filepath.Join(providerDir, "pi.sh")
+	if err := os.WriteFile(providerEnv, []byte("export OPENROUTER_API_KEY=dummy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runHome := filepath.Join(t.TempDir(), "run-home")
+	staged, _, err := stageTempHome(runHome, srcHome, harnessCredentialFiles("pi"))
+	if err != nil {
+		t.Fatalf("stageTempHome: %v", err)
+	}
+	if len(staged) != 2 {
+		t.Fatalf("staged = %v, want 2 files", staged)
+	}
+	for _, rel := range []string{
+		filepath.Join(".config", "yolo-agent-env", "pi.sh"),
+		filepath.Join(".config", "yolo-agent-env", "provider-keys", "pi.sh"),
+	} {
+		dst := filepath.Join(runHome, rel)
+		info, err := os.Stat(dst)
+		if err != nil {
+			t.Fatalf("stat %s: %v", dst, err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s perm = %o, want 0600", dst, info.Mode().Perm())
+		}
+	}
+
+	if err := scrubTempHome(runHome, staged); err != nil {
+		t.Fatalf("scrubTempHome: %v", err)
+	}
+	for _, p := range staged {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("staged env file %s still exists after scrub", p)
+		}
+	}
+}
