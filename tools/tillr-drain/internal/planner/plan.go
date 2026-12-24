@@ -1550,10 +1550,11 @@ func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEd
 			if limit == 0 && p.Tick.AvailableLanes != nil {
 				limit = ordinaryLaneCount(*p.Tick.AvailableLanes)
 			}
-			if row.Express || len(p.ActiveOrdinaryAgents) < limit {
+			reserved := p.ordinaryAgentSlotReservedForLane(lane)
+			if row.Express || reserved || len(p.ActiveOrdinaryAgents) < limit {
 				if p.captureStart == nil {
 					p.pausedReserved[row.ItemID] = lane
-					if !row.Express {
+					if !row.Express && !reserved {
 						p.claimOrdinaryAgentSlot(false, false, lane, "paused:"+row.ItemID)
 					}
 				}
@@ -2037,7 +2038,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 				isMechanic := isMechanicDecision(decision, item)
 				decBackend, decSeat := decisionBackendAndSeat(decision, item.Seat)
-				if !p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat) {
+				if !p.agentSlotOpenForLane(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat, decision.LaneID) {
 					decision.From, decision.To = "candidate", ""
 					if isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "" {
 						decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
@@ -2047,7 +2048,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNoLane
 					}
 					identifyDecision(&decision)
-				} else {
+				} else if !p.ordinaryAgentSlotReservedForLane(decision.LaneID) {
 					p.claimAgentSlotFor(item.Express, isMechanic, isCommand, decision.LaneID, runKey, item.ItemID, decBackend, decSeat)
 				}
 			}
@@ -5439,13 +5440,23 @@ func (p *planner) agentSlotOpen(express, isMechanic, isCommand bool, runKey stri
 }
 
 func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string) bool {
+	return p.agentSlotOpenForLane(express, isMechanic, isCommand, runKey, backend, seat, "")
+}
+
+func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runKey, backend, seat, lane string) bool {
 	p.lastCapHold = ""
 	p.lastCapDeferred = ""
 	var poolOpen bool
 	if isMechanic {
 		poolOpen = p.mechanicAgentSlotOpen(isCommand, runKey)
 	} else {
+		laneShort := p.LaneShort
 		poolOpen = p.ordinaryAgentSlotOpen(express, isCommand, runKey)
+		if !poolOpen && !express && lane != "" && p.ordinaryAgentSlotReservedForLane(lane) {
+			poolOpen = true
+			p.LaneShort = laneShort
+			p.lastCapHold = ""
+		}
 	}
 	if !poolOpen {
 		return false
@@ -5453,7 +5464,28 @@ func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, 
 	if isCommand {
 		return true
 	}
-	return p.capCheckOpen(backend, seat, runKey)
+	capRunKey := runKey
+	if capRunKey == "" || p.activeRuns[capRunKey].RunID == "" {
+		for existingKey, active := range p.activeRuns {
+			if active.LaneID == lane && lane != "" {
+				capRunKey = existingKey
+				break
+			}
+		}
+	}
+	return p.capCheckOpen(backend, seat, capRunKey)
+}
+
+func (p *planner) ordinaryAgentSlotReservedForLane(lane string) bool {
+	if lane == "" {
+		return false
+	}
+	for _, reservedLane := range p.ActiveOrdinaryAgents {
+		if reservedLane == lane {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *planner) claimAgentSlot(express, isMechanic, isCommand bool, lane, runKey string) {

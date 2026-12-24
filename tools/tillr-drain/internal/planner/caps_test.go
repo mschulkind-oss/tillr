@@ -199,6 +199,46 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	}
 }
 
+func TestReservedJudgeContinuationsReuseTheirOwnOrdinarySlots(t *testing.T) {
+	t.Parallel()
+
+	activeOrdinary := map[string]string{}
+	activeRuns := map[string]ActiveRun{}
+	for i, itemID := range []string{"item-a", "item-b", "item-c"} {
+		runID := []string{"run-item-a-a1-n2", "run-item-b-a1-n2", "run-item-c-a1-n2"}[i]
+		activeOrdinary[runID] = itemID
+		activeRuns[runID] = ActiveRun{
+			RunID: runID, LaneID: itemID, ItemID: itemID,
+			Backend: "agy-review", Seat: "review", Pool: "ordinary",
+		}
+	}
+	p := &planner{
+		Tick:                 Pass{ItemWorktrees: true},
+		RunningAgentLimit:    3,
+		ActiveOrdinaryAgents: activeOrdinary,
+		backendCaps:          map[string]int{"agy-review": 3},
+		seatCaps:             map[string]int{"review": 3},
+		activeByBackend:      map[string]int{"agy-review": 3},
+		activeBySeat:         map[string]int{"review": 3},
+		activeRuns:           activeRuns,
+	}
+
+	for _, itemID := range []string{"item-a", "item-b", "item-c"} {
+		if !p.agentSlotOpenForLane(false, false, false, "judge:"+itemID, "agy-review", "review", itemID) {
+			t.Errorf("reserved n2 judge for %s self-deferred: %q", itemID, p.lastCapHold)
+		}
+		if !p.ordinaryAgentSlotReservedForLane(itemID) {
+			t.Errorf("%s lost its reserved ordinary slot", itemID)
+		}
+	}
+	if p.agentSlotOpenForLane(false, false, false, "judge:item-d", "agy-review", "review", "item-d") {
+		t.Fatal("unreserved n2 judge took a fourth slot above ordinary pool cap")
+	}
+	if got := len(p.ActiveOrdinaryAgents); got != 3 {
+		t.Fatalf("reserved judge checks changed ordinary occupancy to %d, want 3", got)
+	}
+}
+
 func TestPlanUnboundedExpressCountsLiveLeaseTowardBackendAndSeatCaps(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
