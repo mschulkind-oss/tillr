@@ -80,7 +80,7 @@ var (
 	runBaseLacks                 = lanepool.RunBaseLacks
 	blockCarrier                 = lanepool.BlockCarrier
 	latestStaleBase              = lanepool.LatestStaleBase
-	recordStaleBase              = lanepool.RecordStaleBase
+	rawRecordStaleBase           = lanepool.RecordStaleBase
 	laneRefusalf                 = lanepool.LaneRefusalf
 	unlandedLaneRefusal          = lanepool.UnlandedLaneRefusal
 	asLaneRefusal                = lanepool.AsLaneRefusal

@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -3624,10 +3625,20 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			case restageErr != nil:
 				holdMsg = fmt.Sprintf("%s; automatic restage failed: %v", refusal.Msg, restageErr)
 			case handled:
+				if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+					ItemID: request.ItemID, RunID: request.RunID, RestageAdvanced: true, RestartSafe: true,
+				}); routeErr != nil {
+					return nil, routeErr
+				}
 				_ = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "failed", refusal.Msg)
 				endStageLane()
 				continue
 			case moved:
+				if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+					ItemID: request.ItemID, RunID: request.RunID, RestageAdvanced: true, RestartSafe: true,
+				}); routeErr != nil {
+					return nil, routeErr
+				}
 				err = l.stageLane(ctx, spec)
 				if again := asLaneRefusal(err); again != nil && again.Reason == ReasonStaleBase {
 					holdMsg = fmt.Sprintf("%s; automatic restage did not clear it", again.Msg)
@@ -3636,6 +3647,11 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				holdMsg = fmt.Sprintf("%s; automatic restage found no landed dependency on the trunk to restage onto", refusal.Msg)
 			}
 			if holdMsg != "" {
+				if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+					ItemID: request.ItemID, RunID: request.RunID,
+				}); routeErr != nil {
+					return nil, routeErr
+				}
 				_ = pipelineFinishWithOutcome(l.cfg.Root, spec.RunID, observation, "failed", holdMsg)
 				endStageLane()
 				if holdErr := failStage("restage stale base", &lanepool.PreserveHoldError{Reason: ReasonStaleBase, Err: errors.New(holdMsg)}); holdErr != nil {

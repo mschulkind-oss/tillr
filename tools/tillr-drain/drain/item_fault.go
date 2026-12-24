@@ -19,6 +19,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -111,6 +112,17 @@ func (l *Loop) recordItemFaultTx(tx *store.Tx, f ItemFault) error {
 
 // appendItemFaultTx returns the active fault's sequence, including on a duplicate.
 func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
+	res, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateUnheld, holdlifecycle.EventRaiseFault, holdlifecycle.RaiseFaultInput{
+		ItemID:      f.ItemID,
+		FaultReason: f.Reason,
+		FaultRunID:  f.RunID,
+	}, holdlifecycle.DefaultHandlers{})
+	if err != nil {
+		return 0, fmt.Errorf("raise item fault %q through hold lifecycle: %w", f.Reason, err)
+	}
+	if !res.To.IsHeld() {
+		return 0, fmt.Errorf("raise item fault %q through hold lifecycle: non-held state %s", f.Reason, res.To)
+	}
 	if err := requireHold(tx.Reader(), f.Reason); err != nil {
 		return 0, err
 	}

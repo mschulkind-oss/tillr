@@ -9,14 +9,14 @@ import (
 
 func TestTerminalAndStateValidity(t *testing.T) {
 	t.Parallel()
-	if !StateCleared.IsTerminal() {
-		t.Fatal("StateCleared must be terminal")
+	if !StateCleared.IsTerminal() || !StateStaleBaseRestage.IsTerminal() {
+		t.Fatal("cleared and stale_base_restage must be terminal")
 	}
 	for _, st := range AllStates {
 		if !st.Valid() {
 			t.Fatalf("state %q reported invalid", st)
 		}
-		if st != StateCleared && st.IsTerminal() {
+		if st != StateCleared && st != StateStaleBaseRestage && st.IsTerminal() {
 			t.Fatalf("state %q must not be terminal", st)
 		}
 	}
@@ -25,6 +25,7 @@ func TestTerminalAndStateValidity(t *testing.T) {
 	h := DefaultHandlers{}
 	for _, ev := range []Event{
 		EventRaiseFault,
+		EventSettleStaleBase,
 		EventAuthorizeRetry,
 		EventAuthorizeRegate,
 		EventEvaluatePlan,
@@ -38,6 +39,72 @@ func TestTerminalAndStateValidity(t *testing.T) {
 		_, err := Step(ctx, StateCleared, ev, ClearFaultInput{ItemID: "item-1"}, h)
 		if !errors.Is(err, ErrUndeclaredTransition) {
 			t.Fatalf("Step(StateCleared, %s) err = %v, want ErrUndeclaredTransition", ev, err)
+		}
+	}
+}
+
+func TestRaiseFaultAdapterStatemap(t *testing.T) {
+	t.Parallel()
+	res, err := Step(context.Background(), StateUnheld, EventRaiseFault, RaiseFaultInput{
+		ItemID:      "item-adapter",
+		FaultReason: ReasonAdapterRefused,
+		FaultRunID:  "run-adapter",
+	}, DefaultHandlers{})
+	if err != nil {
+		t.Fatalf("raise adapter refusal: %v", err)
+	}
+	if res.To != StateTriageFaultHeld {
+		t.Fatalf("adapter refusal state = %s, want %s", res.To, StateTriageFaultHeld)
+	}
+}
+
+func TestSettleStaleBaseStatemap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name  string
+		in    SettleStaleBaseInput
+		state State
+	}{
+		{
+			name:  "clean restage",
+			in:    SettleStaleBaseInput{ItemID: "item-a", RunID: "run-a", LaneClean: true, RestartSafe: true},
+			state: StateStaleBaseRestage,
+		},
+		{
+			name:  "advanced restage",
+			in:    SettleStaleBaseInput{ItemID: "item-a", RunID: "run-a", RestageAdvanced: true, RestartSafe: true},
+			state: StateStaleBaseRestage,
+		},
+		{
+			name:  "preserved dirty work",
+			in:    SettleStaleBaseInput{ItemID: "item-a", RunID: "run-a", WorkPreserved: true},
+			state: StateStaleBaseFaultHeld,
+		},
+		{
+			name:  "preserved in-progress work",
+			in:    SettleStaleBaseInput{ItemID: "item-a", RunID: "run-a", WorkPreserved: true},
+			state: StateStaleBaseFaultHeld,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := Step(ctx, StateUnheld, EventSettleStaleBase, tt.in, DefaultHandlers{})
+			if err != nil {
+				t.Fatalf("settle stale base: %v", err)
+			}
+			if res.To != tt.state {
+				t.Fatalf("state = %s, want %s", res.To, tt.state)
+			}
+		})
+	}
+
+	for _, in := range []SettleStaleBaseInput{
+		{ItemID: "item-a", RunID: "run-a", LaneClean: true, WorkPreserved: true, RestartSafe: true},
+		{ItemID: "item-a", RunID: "run-a", RestageAdvanced: true, WorkPreserved: true, RestartSafe: true},
+	} {
+		if _, err := Step(ctx, StateUnheld, EventSettleStaleBase, in, DefaultHandlers{}); !errors.Is(err, ErrUndeclaredTransition) {
+			t.Fatalf("contradictory stale facts %+v err = %v, want ErrUndeclaredTransition", in, err)
 		}
 	}
 }
@@ -62,6 +129,7 @@ func TestClassifyFaultState(t *testing.T) {
 		{ReasonAdapterRefused, StateTriageFaultHeld},
 		{ReasonStageFailed, StateTriageFaultHeld},
 		{ReasonRunReleaseFailed, StateTriageFaultHeld},
+		{ReasonStaleBase, StateStaleBaseFaultHeld},
 		{"preserve-failed", StateNonRetryableFaultHeld},
 		{"decision-collision", StateNonRetryableFaultHeld},
 	}
@@ -192,7 +260,7 @@ func TestAuthorizeRegateTransitions(t *testing.T) {
 	}
 
 	// Other fault states refuse regate.
-	for _, st := range []State{StateTransientFaultHeld, StateCandidateFaultHeld, StateNonRetryableFaultHeld} {
+	for _, st := range []State{StateTransientFaultHeld, StateCandidateFaultHeld, StateStaleBaseFaultHeld, StateNonRetryableFaultHeld} {
 		if _, err := Step(ctx, st, EventAuthorizeRegate, AuthorizeRegateInput{
 			ItemID: "item-1", RunID: "run-1", FaultReason: "other",
 		}, h); !errors.Is(err, ErrUndeclaredTransition) {

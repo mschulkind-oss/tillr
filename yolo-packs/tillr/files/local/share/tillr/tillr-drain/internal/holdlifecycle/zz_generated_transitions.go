@@ -16,6 +16,8 @@ const (
 	StateTransientFaultHeld    State = "transient_fault_held"
 	StateCandidateFaultHeld    State = "candidate_fault_held"
 	StateTriageFaultHeld       State = "triage_fault_held"
+	StateStaleBaseFaultHeld    State = "stale_base_fault_held"
+	StateStaleBaseRestage      State = "stale_base_restage"
 	StateNonRetryableFaultHeld State = "non_retryable_fault_held"
 	StateRetryAuthorized       State = "retry_authorized"
 	StateRetryRefused          State = "retry_refused"
@@ -25,7 +27,7 @@ const (
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateNonRetryableFaultHeld, StateRetryAuthorized, StateRetryRefused, StateCleared:
+	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateStaleBaseFaultHeld, StateStaleBaseRestage, StateNonRetryableFaultHeld, StateRetryAuthorized, StateRetryRefused, StateCleared:
 		return true
 	default:
 		return false
@@ -35,7 +37,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCleared:
+	case StateStaleBaseRestage, StateCleared:
 		return true
 	default:
 		return false
@@ -50,6 +52,9 @@ func (s State) IsHeld() bool {
 		return true
 	}
 	if s == StateTriageFaultHeld {
+		return true
+	}
+	if s == StateStaleBaseFaultHeld {
 		return true
 	}
 	if s == StateNonRetryableFaultHeld {
@@ -106,6 +111,7 @@ type Event string
 
 const (
 	EventRaiseFault      Event = "raise_fault"
+	EventSettleStaleBase Event = "settle_stale_base"
 	EventAuthorizeRetry  Event = "authorize_retry"
 	EventAuthorizeRegate Event = "authorize_regate"
 	EventEvaluatePlan    Event = "evaluate_plan"
@@ -117,7 +123,7 @@ const (
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventRaiseFault, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus:
+	case EventRaiseFault, EventSettleStaleBase, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus:
 		return true
 	default:
 		return false
@@ -132,6 +138,20 @@ type RaiseFaultInput struct {
 
 type RaiseFaultOutput struct {
 	State State
+}
+
+type SettleStaleBaseInput struct {
+	ItemID          string
+	RunID           string
+	LaneClean       bool
+	RestageAdvanced bool
+	WorkPreserved   bool
+	RestartSafe     bool
+}
+
+type SettleStaleBaseOutput struct {
+	Restage bool
+	Hold    bool
 }
 
 type AuthorizeRetryInput struct {
@@ -273,10 +293,14 @@ type Handlers interface {
 	IsTransientFaultReason(ctx context.Context, in RaiseFaultInput) (bool, error)
 	IsCandidateFaultReason(ctx context.Context, in RaiseFaultInput) (bool, error)
 	IsTriageFaultReason(ctx context.Context, in RaiseFaultInput) (bool, error)
+	IsStaleBaseFaultReason(ctx context.Context, in RaiseFaultInput) (bool, error)
 	IsNonRetryableFaultReason(ctx context.Context, in RaiseFaultInput) (bool, error)
+	CanRestageStaleBase(ctx context.Context, in SettleStaleBaseInput) (bool, error)
+	MustHoldStaleBase(ctx context.Context, in SettleStaleBaseInput) (bool, error)
 	CanAuthorizeUnheldRetry(ctx context.Context, in AuthorizeRetryInput) (bool, error)
 	TransientFaultMatchesRetryRun(ctx context.Context, in AuthorizeRetryInput) (bool, error)
 	TriageFaultClearableByRetry(ctx context.Context, in AuthorizeRetryInput) (bool, error)
+	StaleBaseFaultClearableByRetry(ctx context.Context, in AuthorizeRetryInput) (bool, error)
 	CandidateFaultAllowsRetryRecord(ctx context.Context, in AuthorizeRetryInput) (bool, error)
 	ReplacementAckMatchesOutcome(ctx context.Context, in AuthorizeRetryInput) (bool, error)
 	CanRegateUnheldCandidate(ctx context.Context, in AuthorizeRegateInput) (bool, error)
@@ -288,6 +312,8 @@ type Handlers interface {
 	PlanRetryAuthorized(ctx context.Context, in EvaluatePlanInput) (bool, error)
 	DispatchRetrySupersedesTransientFault(ctx context.Context, in DispatchRetryInput) (bool, error)
 	DispatchRetryUnheld(ctx context.Context, in DispatchRetryInput) (bool, error)
+	RestageStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
+	HoldStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
 	ClearFaultForRetry(ctx context.Context, in AuthorizeRetryInput) (AuthorizeRetryOutput, error)
 	ClearTriageFaultForRetry(ctx context.Context, in AuthorizeRetryInput) (AuthorizeRetryOutput, error)
 	ReplaceRetryAck(ctx context.Context, in AuthorizeRetryInput) (AuthorizeRetryOutput, error)
@@ -318,6 +344,23 @@ func asRaiseFaultInput(input any) (RaiseFaultInput, error) {
 		return *v, nil
 	default:
 		return RaiseFaultInput{}, fmt.Errorf("event %q expects RaiseFaultInput, got %T", EventRaiseFault, input)
+	}
+}
+
+func asSettleStaleBaseInput(input any) (SettleStaleBaseInput, error) {
+	if input == nil {
+		return SettleStaleBaseInput{}, nil
+	}
+	switch v := input.(type) {
+	case SettleStaleBaseInput:
+		return v, nil
+	case *SettleStaleBaseInput:
+		if v == nil {
+			return SettleStaleBaseInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SettleStaleBaseInput{}, fmt.Errorf("event %q expects SettleStaleBaseInput, got %T", EventSettleStaleBase, input)
 	}
 }
 
@@ -463,10 +506,38 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			} else if ok {
 				return TransitionResult{From: state, Event: event, To: StateTriageFaultHeld, Guard: "IsTriageFaultReason", Effect: "", Actor: "drain"}, nil
 			}
+			if ok, err := h.IsStaleBaseFaultReason(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "IsStaleBaseFaultReason", Effect: "", Actor: "drain"}, nil
+			}
 			if ok, err := h.IsNonRetryableFaultReason(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
 				return TransitionResult{From: state, Event: event, To: StateNonRetryableFaultHeld, Guard: "IsNonRetryableFaultReason", Effect: "", Actor: "drain"}, nil
+			}
+		case EventSettleStaleBase:
+			in, err := asSettleStaleBaseInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.CanRestageStaleBase(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.RestageStaleBase(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateStaleBaseRestage, Guard: "CanRestageStaleBase", Effect: "RestageStaleBase", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.MustHoldStaleBase(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.HoldStaleBase(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "MustHoldStaleBase", Effect: "HoldStaleBase", Actor: "drain", Output: out}, nil
 			}
 		case EventAuthorizeRetry:
 			in, err := asAuthorizeRetryInput(input)
@@ -720,6 +791,57 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateTriageFaultHeld, Guard: "", Effect: "ExplainHoldOrRetry", Actor: "drain", Output: out}, nil
+		}
+	case StateStaleBaseFaultHeld:
+		switch event {
+		case EventAuthorizeRetry:
+			in, err := asAuthorizeRetryInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.StaleBaseFaultClearableByRetry(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ClearFaultForRetry(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateRetryAuthorized, Guard: "StaleBaseFaultClearableByRetry", Effect: "ClearFaultForRetry", Actor: "operator", Output: out}, nil
+			}
+		case EventEvaluatePlan:
+			in, err := asEvaluatePlanInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.PlanFaultHoldActive(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.HoldOnFaultInPlan(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "PlanFaultHoldActive", Effect: "HoldOnFaultInPlan", Actor: "drain", Output: out}, nil
+			}
+		case EventClearFault:
+			in, err := asClearFaultInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			out, err := h.ClearActiveFault(ctx, in)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
+		case EventExplainStatus:
+			in, err := asExplainStatusInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			out, err := h.ExplainHoldOrRetry(ctx, in)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "", Effect: "ExplainHoldOrRetry", Actor: "drain", Output: out}, nil
 		}
 	case StateNonRetryableFaultHeld:
 		switch event {

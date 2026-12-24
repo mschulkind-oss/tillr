@@ -13,10 +13,58 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestInvalidStaleStatemapRouteAppendsNothing(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+
+	err := fixtureWriteError(f, func(tx *store.Tx) error {
+		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: "item-a", Reason: ""})
+		return err
+	})
+	if !errors.Is(err, holdlifecycle.ErrUndeclaredTransition) {
+		t.Fatalf("invalid raise_fault err = %v, want ErrUndeclaredTransition", err)
+	}
+
+	err = fixtureWriteError(f, func(tx *store.Tx) error {
+		return appendStaleBaseFindingTx(ctx, tx, staleBase{
+			ItemID: "item-a",
+			RunID:  "run-a",
+		}, l.cfg.Now().UTC(), holdlifecycle.SettleStaleBaseInput{
+			ItemID:        "item-a",
+			RunID:         "run-a",
+			LaneClean:     true,
+			WorkPreserved: true,
+			RestartSafe:   true,
+		})
+	})
+	if !errors.Is(err, holdlifecycle.ErrUndeclaredTransition) {
+		t.Fatalf("invalid settle_stale_base err = %v, want ErrUndeclaredTransition", err)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if len(faults) != 0 {
+			t.Fatalf("invalid routes appended item faults: %+v", faults)
+		}
+		var stale int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.stale-base'`).Scan(&stale); err != nil {
+			return err
+		}
+		if stale != 0 {
+			t.Fatalf("invalid route appended %d stale findings", stale)
+		}
+		return nil
+	})
+}
 
 // writeBlock writes an item's whole-file definition (its body_ref names no anchor).
 func writeBlock(t *testing.T, root, id, text string) {

@@ -2,12 +2,58 @@ package drain
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func routeStaleBaseSettlement(ctx context.Context, in holdlifecycle.SettleStaleBaseInput) (holdlifecycle.SettleStaleBaseOutput, error) {
+	res, err := holdlifecycle.Step(ctx, holdlifecycle.StateUnheld, holdlifecycle.EventSettleStaleBase, in, holdlifecycle.DefaultHandlers{})
+	if err != nil {
+		return holdlifecycle.SettleStaleBaseOutput{}, fmt.Errorf("settle stale base %s/%s through hold lifecycle: %w", in.ItemID, in.RunID, err)
+	}
+	out, ok := res.Output.(holdlifecycle.SettleStaleBaseOutput)
+	if !ok {
+		return holdlifecycle.SettleStaleBaseOutput{}, fmt.Errorf("settle stale base %s/%s: unexpected router output %T", in.ItemID, in.RunID, res.Output)
+	}
+	switch res.To {
+	case holdlifecycle.StateStaleBaseRestage:
+		if !out.Restage || out.Hold {
+			return holdlifecycle.SettleStaleBaseOutput{}, fmt.Errorf("settle stale base %s/%s: restage state has output %+v", in.ItemID, in.RunID, out)
+		}
+	case holdlifecycle.StateStaleBaseFaultHeld:
+		if out.Restage || !out.Hold {
+			return holdlifecycle.SettleStaleBaseOutput{}, fmt.Errorf("settle stale base %s/%s: held state has output %+v", in.ItemID, in.RunID, out)
+		}
+	default:
+		return holdlifecycle.SettleStaleBaseOutput{}, fmt.Errorf("settle stale base %s/%s: unexpected state %s", in.ItemID, in.RunID, res.To)
+	}
+	return out, nil
+}
+
+func appendStaleBaseFindingTx(ctx context.Context, tx *store.Tx, finding staleBase, at time.Time, in holdlifecycle.SettleStaleBaseInput) error {
+	out, err := routeStaleBaseSettlement(ctx, in)
+	if err != nil {
+		return err
+	}
+	if !out.Restage {
+		return fmt.Errorf("stale finding %s/%s routed to hold instead of restage", finding.ItemID, finding.RunID)
+	}
+	return rawRecordStaleBase(tx, finding, at)
+}
+
+func recordStaleBase(tx *store.Tx, finding staleBase, at time.Time) error {
+	return appendStaleBaseFindingTx(context.Background(), tx, finding, at, holdlifecycle.SettleStaleBaseInput{
+		ItemID:      finding.ItemID,
+		RunID:       finding.RunID,
+		RestartSafe: true,
+	})
+}
 
 // releaseStaleBaseConflicts answers an owner conflict whose raising run was staged on a
 // base lacking what made its item ready. Such a report is about the staging, which no

@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
@@ -728,6 +729,16 @@ const staleBaseNoCandidateClassKey = "drain-item-fault:stale-base-no-candidate"
 // (D-OD15 rule 4). It pins refs/tillr/runs/<runID> to HEAD (never refs/tillr/items/<itemID>),
 // preserves the work against merge-base(HEAD, trunkTip), and records one ReasonStaleBase fault.
 func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunkTip, blocker string) error {
+	out, err := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+		ItemID: itemID,
+		RunID:  runID,
+	})
+	if err != nil {
+		return err
+	}
+	if !out.Hold {
+		return fmt.Errorf("stale item base %s/%s did not route to its preserved-work hold", itemID, runID)
+	}
 	worktree := l.laneTarget(lane)
 	head, err := l.revParse(ctx, worktree, "HEAD")
 	if err != nil {
@@ -897,6 +908,18 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 		return "", cleanErr
 	}
 	if clean {
+		out, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+			ItemID:      itemID,
+			RunID:       runID,
+			LaneClean:   true,
+			RestartSafe: true,
+		})
+		if routeErr != nil {
+			return "", routeErr
+		}
+		if !out.Restage {
+			return "", fmt.Errorf("clean stale item base %s/%s did not route to restage", itemID, runID)
+		}
 		if !recovering {
 			// The landing-offer check refuses without mutating anything; settlement recovery runs next.
 			return "", laneRefusalf(lane, ReasonStaleBase,
@@ -949,6 +972,14 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 				return "", ctx.Err()
 			}
 			if (offTrunk && !staleEff) || stagedFromMismatch {
+				if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+					ItemID:          itemID,
+					RunID:           runID,
+					RestageAdvanced: true,
+					RestartSafe:     true,
+				}); routeErr != nil {
+					return "", routeErr
+				}
 				return "", laneRefusalf(lane, ReasonStaleBase,
 					"retry the run from the current trunk; rebase-conflict handling will route any conflict",
 					"%s for run %s has a stale base: effective_base_sha %s is off trunk or staged_base_sha %s is not an ancestor of rebased_from_head %s",

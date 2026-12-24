@@ -19,6 +19,7 @@ const (
 	ReasonAdapterRefused   = "adapter-refused"
 	ReasonStageFailed      = "stage-failed"
 	ReasonRunReleaseFailed = "run-release-failed"
+	ReasonStaleBase        = "stale-base"
 
 	ActionRetry = "retry"
 	ActionHold  = "hold"
@@ -36,6 +37,8 @@ var AllStates = []State{
 	StateTransientFaultHeld,
 	StateCandidateFaultHeld,
 	StateTriageFaultHeld,
+	StateStaleBaseFaultHeld,
+	StateStaleBaseRestage,
 	StateNonRetryableFaultHeld,
 	StateRetryAuthorized,
 	StateRetryRefused,
@@ -81,6 +84,11 @@ func IsTriageFault(reason string) bool {
 	}
 }
 
+// IsStaleBaseFault reports whether reason is the preserved stale-base hold.
+func IsStaleBaseFault(reason string) bool {
+	return reason == ReasonStaleBase
+}
+
 // ClassifyFaultState maps an item fault reason onto its holdlifecycle.State.
 // An empty reason maps to StateUnheld.
 func ClassifyFaultState(reason string) State {
@@ -95,6 +103,9 @@ func ClassifyFaultState(reason string) State {
 	}
 	if IsTriageFault(reason) {
 		return StateTriageFaultHeld
+	}
+	if IsStaleBaseFault(reason) {
+		return StateStaleBaseFaultHeld
 	}
 	return StateNonRetryableFaultHeld
 }

@@ -27,6 +27,13 @@ state candidate_fault_held held
 state triage_fault_held held
   rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
 
+state stale_base_fault_held human_wait held
+  owner seat:designer
+  rationale: Preserved stale-base work requires an explicit design-seat recovery before retry.
+
+state stale_base_restage terminal
+  rationale: A clean or safely advanced stale base is restaged without an item fault.
+
 state non_retryable_fault_held held
   rationale: Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal.
 
@@ -43,6 +50,10 @@ event raise_fault
   error_field FaultReason
   input  { ItemID string, FaultReason string, FaultRunID string }
   output { State State }
+
+event settle_stale_base
+  input  { ItemID string, RunID string, LaneClean bool, RestageAdvanced bool, WorkPreserved bool, RestartSafe bool }
+  output { Restage bool, Hold bool }
 
 event authorize_retry
   input  { ItemID string, RunID string, FaultReason string, FaultRunID string, HasRunRow bool, RunReleased bool, Acknowledge string }
@@ -87,6 +98,11 @@ subsystem fault_classification
     actor  drain
     code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
 
+  from unheld on raise_fault -> stale_base_fault_held
+    guard  IsStaleBaseFaultReason
+    actor  drain
+    code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
+
   from unheld on raise_fault -> non_retryable_fault_held
     on_error exec_setup_refused
     actor  drain
@@ -112,6 +128,23 @@ subsystem fault_classification
     actor  drain
     code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
 
+subsystem stale_base_settlement
+  rationale:
+    Clean or safely advanced stale bases restage without a fault. Preserved
+    dirty, in-progress, or unlanded work enters one explicit stale-base hold.
+
+  from unheld on settle_stale_base -> stale_base_restage
+    guard  CanRestageStaleBase
+    effect RestageStaleBase
+    actor  drain
+    code   "settleRebasedBaseReceipt in tools/tillr-drain/drain/trunk_repair.go"
+
+  from unheld on settle_stale_base -> stale_base_fault_held
+    guard  MustHoldStaleBase
+    effect HoldStaleBase
+    actor  drain
+    code   "holdStaleItemBase in tools/tillr-drain/drain/trunk_repair.go"
+
 subsystem operator_retry_and_regate
   rationale:
     Operator retry and regate authorizations clear eligible holds atomically
@@ -131,6 +164,12 @@ subsystem operator_retry_and_regate
   from triage_fault_held on authorize_retry -> retry_authorized
     guard  TriageFaultClearableByRetry
     effect ClearTriageFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from stale_base_fault_held on authorize_retry -> retry_authorized
+    guard  StaleBaseFaultClearableByRetry
+    effect ClearFaultForRetry
     actor  operator
     code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
 
@@ -190,6 +229,13 @@ subsystem planner_hold_and_retry_evaluation
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
   from triage_fault_held on evaluate_plan -> triage_fault_held
+    guard   PlanFaultHoldActive
+    effect  HoldOnFaultInPlan
+    actor   drain
+    witness "hold_evaluated"
+    code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
+
+  from stale_base_fault_held on evaluate_plan -> stale_base_fault_held
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
@@ -261,6 +307,11 @@ subsystem dispatch_and_clear
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
+  from stale_base_fault_held on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
   from non_retryable_fault_held on clear_fault -> cleared
     effect ClearActiveFault
     actor  operator
@@ -289,6 +340,12 @@ subsystem why_explanation
     code    "why in tools/tillr-drain/drain/why.go"
 
   from triage_fault_held on explain_status -> triage_fault_held
+    effect  ExplainHoldOrRetry
+    actor   drain
+    witness "read_only_why_projection"
+    code    "why in tools/tillr-drain/drain/why.go"
+
+  from stale_base_fault_held on explain_status -> stale_base_fault_held
     effect  ExplainHoldOrRetry
     actor   drain
     witness "read_only_why_projection"

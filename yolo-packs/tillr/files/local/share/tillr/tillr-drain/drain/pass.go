@@ -3076,6 +3076,12 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 							l.reportf("loop: %s restage advancing base from stale %s to %s\n", d.ItemID, shortSHA(stale.BaseSHA), shortSHA(base))
 						} else {
 							detail := fmt.Sprintf("restage base %s did not advance past stale base %s (%s)", shortSHA(base), shortSHA(stale.BaseSHA), stale.Lacks)
+							if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
+								ItemID: d.ItemID,
+								RunID:  stale.RunID,
+							}); routeErr != nil {
+								return routeErr
+							}
 							if holdErr := l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ReasonStaleBase, detail); holdErr != nil {
 								return holdErr
 							}

@@ -23,11 +23,35 @@ func (DefaultHandlers) IsTriageFaultReason(_ context.Context, in RaiseFaultInput
 	return IsTriageFault(in.FaultReason), nil
 }
 
+func (DefaultHandlers) IsStaleBaseFaultReason(_ context.Context, in RaiseFaultInput) (bool, error) {
+	return IsStaleBaseFault(in.FaultReason), nil
+}
+
 func (DefaultHandlers) IsNonRetryableFaultReason(_ context.Context, in RaiseFaultInput) (bool, error) {
 	return in.FaultReason != "" &&
 		!IsTransientRetryFault(in.FaultReason) &&
 		!IsCandidateFault(in.FaultReason) &&
-		!IsTriageFault(in.FaultReason), nil
+		!IsTriageFault(in.FaultReason) &&
+		!IsStaleBaseFault(in.FaultReason), nil
+}
+
+func (DefaultHandlers) CanRestageStaleBase(_ context.Context, in SettleStaleBaseInput) (bool, error) {
+	return in.ItemID != "" && in.RunID != "" &&
+		!in.WorkPreserved && in.RestartSafe, nil
+}
+
+func (DefaultHandlers) MustHoldStaleBase(_ context.Context, in SettleStaleBaseInput) (bool, error) {
+	return in.ItemID != "" && in.RunID != "" &&
+		!in.LaneClean && !in.RestageAdvanced &&
+		!in.RestartSafe, nil
+}
+
+func (DefaultHandlers) RestageStaleBase(_ context.Context, _ SettleStaleBaseInput) (SettleStaleBaseOutput, error) {
+	return SettleStaleBaseOutput{Restage: true}, nil
+}
+
+func (DefaultHandlers) HoldStaleBase(_ context.Context, _ SettleStaleBaseInput) (SettleStaleBaseOutput, error) {
+	return SettleStaleBaseOutput{Hold: true}, nil
 }
 
 func (DefaultHandlers) CanAuthorizeUnheldRetry(_ context.Context, in AuthorizeRetryInput) (bool, error) {
@@ -51,6 +75,10 @@ func (DefaultHandlers) TriageFaultClearableByRetry(_ context.Context, in Authori
 	default:
 		return false, nil
 	}
+}
+
+func (DefaultHandlers) StaleBaseFaultClearableByRetry(_ context.Context, in AuthorizeRetryInput) (bool, error) {
+	return IsStaleBaseFault(in.FaultReason) && in.HasRunRow, nil
 }
 
 func (DefaultHandlers) CandidateFaultAllowsRetryRecord(_ context.Context, in AuthorizeRetryInput) (bool, error) {
