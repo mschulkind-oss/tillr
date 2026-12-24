@@ -31,7 +31,7 @@ func TestRecordRunSideDuties(t *testing.T) {
 
 	report := "# run report\n\nmodel: unknown\nunparseable lines: 3\ntokens: unknown\ncost usd: unknown\n\n---\nRESULT: done\n"
 	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	recordRunSideDuties(ctx, s, t0, "pi", StateExited, sideDutyDir, nil, "extractor exited 4", []byte(report), os.ErrNotExist, os.ErrNotExist)
+	recordRunSideDuties(ctx, s, t0, "pi", StateExited, sideDutyDir, nil, "extractor exited 4", []byte(report), os.ErrNotExist, os.ErrNotExist, false)
 
 	var active []string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -66,7 +66,7 @@ func TestRecordRunSideDuties(t *testing.T) {
 	cleanReport := "# run report\n\nmodel: claude-sonnet\nunparseable lines: 0\ntokens: 100\ncost usd: 0.01\n\n---\nRESULT: done\n"
 	toks := int64(100)
 	cost := 0.01
-	recordRunSideDuties(ctx, s, t0.Add(time.Second), "pi", StateExited, cleanSideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(cleanReport), nil, nil)
+	recordRunSideDuties(ctx, s, t0.Add(time.Second), "pi", StateExited, cleanSideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(cleanReport), nil, nil, false)
 
 	var cleared int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -148,8 +148,8 @@ func TestRecordRunSideDutiesAgyCostExemption(t *testing.T) {
 			costReport := []byte("# run report\n\nbackend: " + tt.backend + "\nunparseable lines: 0\ntokens: 100\ncost usd: unknown\n\n---\nRESULT: done\n")
 			toks := int64(100)
 			seedReport := []byte("# run report\n\nbackend: pi\nunparseable lines: 0\ntokens: 100\ncost usd: unknown\n\n---\nRESULT: done\n")
-			recordRunSideDuties(ctx, s, t0, "pi", StateExited, dir, &Usage{Tokens: &toks}, "", seedReport, nil, nil)
-			recordRunSideDuties(ctx, s, t0.Add(time.Second), tt.backend, StateExited, dir, &Usage{Tokens: &toks}, "", costReport, nil, nil, tt.command...)
+			recordRunSideDuties(ctx, s, t0, "pi", StateExited, dir, &Usage{Tokens: &toks}, "", seedReport, nil, nil, false)
+			recordRunSideDuties(ctx, s, t0.Add(time.Second), tt.backend, StateExited, dir, &Usage{Tokens: &toks}, "", costReport, nil, nil, false, tt.command...)
 
 			var cleared int
 			if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -191,7 +191,7 @@ func TestRecordRunSideDutiesAgyCostExemption(t *testing.T) {
 			} else {
 				usage = &Usage{Tokens: &toks}
 			}
-			recordRunSideDuties(ctx, s, t0, tt.backend, StateExited, dir, usage, "", report, nil, nil)
+			recordRunSideDuties(ctx, s, t0, tt.backend, StateExited, dir, usage, "", report, nil, nil, false)
 			var detail string
 			if err := s.ReadTx(ctx, func(r *store.Reader) error {
 				return r.QueryRow(`SELECT json_extract(payload, '$.detail') FROM events WHERE kind = ? AND object_id = 'usage-extract' ORDER BY seq DESC LIMIT 1`, SideDutyFailedKind).Scan(&detail)
@@ -226,11 +226,11 @@ func TestRecordRunSideDutiesMissingModelDoesNotLatch(t *testing.T) {
 
 	// Report with model: unknown but valid tokens and cost usd must not latch usage-extract.
 	reportUnknownModel := "# run report\n\nmodel: unknown\nunparseable lines: 0\ntokens: 100\ncost usd: 0.01\n\n---\nRESULT: done\n"
-	recordRunSideDuties(ctx, s, t0, "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil)
+	recordRunSideDuties(ctx, s, t0, "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil, false)
 
 	// Report omitting the model line altogether must also not latch usage-extract.
 	reportOmittedModel := "# run report\n\nunparseable lines: 0\ntokens: 100\ncost usd: 0.01\n\n---\nRESULT: done\n"
-	recordRunSideDuties(ctx, s, t0.Add(time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportOmittedModel), nil, nil)
+	recordRunSideDuties(ctx, s, t0.Add(time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportOmittedModel), nil, nil, false)
 
 	var failedCount int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -244,7 +244,7 @@ func TestRecordRunSideDutiesMissingModelDoesNotLatch(t *testing.T) {
 
 	// Missing tokens still latches usage-extract (and does not include model in detail).
 	reportMissingTokens := "# run report\n\nmodel: unknown\nunparseable lines: 0\ntokens: unknown\ncost usd: 0.01\n\n---\nRESULT: done\n"
-	recordRunSideDuties(ctx, s, t0.Add(2*time.Second), "pi", StateExited, sideDutyDir, &Usage{CostUSD: &cost}, "", []byte(reportMissingTokens), nil, nil)
+	recordRunSideDuties(ctx, s, t0.Add(2*time.Second), "pi", StateExited, sideDutyDir, &Usage{CostUSD: &cost}, "", []byte(reportMissingTokens), nil, nil, false)
 
 	var detail string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -257,7 +257,7 @@ func TestRecordRunSideDutiesMissingModelDoesNotLatch(t *testing.T) {
 	}
 
 	// A subsequent run with model: unknown and valid tokens/cost clears the latched alarm.
-	recordRunSideDuties(ctx, s, t0.Add(3*time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil)
+	recordRunSideDuties(ctx, s, t0.Add(3*time.Second), "pi", StateExited, sideDutyDir, &Usage{Tokens: &toks, CostUSD: &cost}, "", []byte(reportUnknownModel), nil, nil, false)
 
 	var clearedCount int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {

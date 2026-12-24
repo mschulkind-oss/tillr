@@ -14,7 +14,27 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error, command ...string) {
+// PreflightRefusedFile is the marker an adapter's brief preflight writes into the side-duty
+// directory when it refuses the brief before any provider session starts (refuse_preflight in
+// backends/preflight.sh). Its text is the refusal message, kept as the visible evidence.
+const PreflightRefusedFile = "preflight-refused"
+
+// preflightRefused reports whether a run was refused by its adapter's brief preflight: the
+// marker exists and the run ended as a plain exit 2 with no other ending. Neither the marker
+// alone nor an exit 2 alone exempts a run.
+func preflightRefused(sideDutyDir, state, endCause string, exitCode *int) bool {
+	if state != StateExited || endCause != EndNormalExit || exitCode == nil || *exitCode != 2 {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(sideDutyDir, PreflightRefusedFile))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// recordRunSideDuties records the run's side-duty outcomes. A refused run (see
+// preflightRefused) had no provider session, so no spend, stream, usage, harness or
+// evidence extraction ran for it and none is recorded as failed; only the adapter's own
+// failures.tsv entries are kept.
+func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error, refused bool, command ...string) {
 	if s == nil {
 		return
 	}
@@ -37,58 +57,61 @@ func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, back
 		}
 	}
 
-	if backend != "command" && state != StateFailedToStart {
-		if spendNote != "" || usage == nil {
-			detail := spendNote
-			if detail == "" {
-				detail = "backend reported no spend measurement"
+	if !refused {
+		if backend != "command" && state != StateFailedToStart {
+			if spendNote != "" || usage == nil {
+				detail := spendNote
+				if detail == "" {
+					detail = "backend reported no spend measurement"
+				}
+				failed["spend-extract"] = detail
+			} else {
+				failed["spend-extract"] = ""
 			}
-			failed["spend-extract"] = detail
-		} else {
-			failed["spend-extract"] = ""
+
+			if _, exists := failed["shell-trace"]; !exists {
+				failed["shell-trace"] = ""
+			}
 		}
 
-		if _, exists := failed["shell-trace"]; !exists {
-			failed["shell-trace"] = ""
+		if state != StateFailedToStart {
+			var evidenceErrs []string
+			if harnessErr != nil && (!os.IsNotExist(harnessErr) || backend == "pi") {
+				evidenceErrs = append(evidenceErrs, fmt.Sprintf("harness: %v", harnessErr))
+			}
+			if extSetErr != nil && (!os.IsNotExist(extSetErr) || backend == "pi") {
+				evidenceErrs = append(evidenceErrs, fmt.Sprintf("extension-set: %v", extSetErr))
+			}
+			if len(evidenceErrs) > 0 {
+				failed["run-evidence"] = strings.Join(evidenceErrs, "; ")
+			} else if backend == "pi" {
+				failed["run-evidence"] = ""
+			}
 		}
-	}
 
-	if state != StateFailedToStart {
-		var evidenceErrs []string
-		if harnessErr != nil && (!os.IsNotExist(harnessErr) || backend == "pi") {
-			evidenceErrs = append(evidenceErrs, fmt.Sprintf("harness: %v", harnessErr))
+		if backend == "pi" && state != StateFailedToStart {
+			if _, exists := failed["harness-record"]; !exists {
+				failed["harness-record"] = ""
+			}
+			if _, exists := failed["compile-cache"]; !exists {
+				failed["compile-cache"] = ""
+			}
 		}
-		if extSetErr != nil && (!os.IsNotExist(extSetErr) || backend == "pi") {
-			evidenceErrs = append(evidenceErrs, fmt.Sprintf("extension-set: %v", extSetErr))
-		}
-		if len(evidenceErrs) > 0 {
-			failed["run-evidence"] = strings.Join(evidenceErrs, "; ")
-		} else if backend == "pi" {
-			failed["run-evidence"] = ""
-		}
-	}
 
-	if backend == "pi" && state != StateFailedToStart {
-		if _, exists := failed["harness-record"]; !exists {
-			failed["harness-record"] = ""
+		if len(reportBody) > 0 {
+			unparseable, unknownFields := inspectReportSideDuties(string(reportBody), backend, command...)
+			if unparseable > 0 {
+				failed["stream-parse"] = fmt.Sprintf("stream had %d unparseable line(s)", unparseable)
+			} else {
+				failed["stream-parse"] = ""
+			}
+			if len(unknownFields) > 0 {
+				failed["usage-extract"] = fmt.Sprintf("report missing %s", strings.Join(unknownFields, ", "))
+			} else if backend != "command" {
+				failed["usage-extract"] = ""
+			}
 		}
-		if _, exists := failed["compile-cache"]; !exists {
-			failed["compile-cache"] = ""
-		}
-	}
 
-	if len(reportBody) > 0 {
-		unparseable, unknownFields := inspectReportSideDuties(string(reportBody), backend, command...)
-		if unparseable > 0 {
-			failed["stream-parse"] = fmt.Sprintf("stream had %d unparseable line(s)", unparseable)
-		} else {
-			failed["stream-parse"] = ""
-		}
-		if len(unknownFields) > 0 {
-			failed["usage-extract"] = fmt.Sprintf("report missing %s", strings.Join(unknownFields, ", "))
-		} else if backend != "command" {
-			failed["usage-extract"] = ""
-		}
 	}
 
 	if len(failed) == 0 {

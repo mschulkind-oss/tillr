@@ -1313,10 +1313,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		return stored, terminalErr
 	}
 	if s != nil {
+		refused := preflightRefused(sideDutyDir, payload.State, payload.EndCause, payload.ExitCode)
 		if len(req.Command) > 0 {
-			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, req.Command[0])
+			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, refused, req.Command[0])
 		} else {
-			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr)
+			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, refused)
 		}
 	}
 	return stored, pauseErr

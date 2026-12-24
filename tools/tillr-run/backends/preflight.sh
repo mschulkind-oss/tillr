@@ -28,6 +28,19 @@ refuse() {
     exit 2
 }
 
+# refuse_preflight <message> -- a refusal of the brief before any provider session starts.
+# It leaves the marker `preflight-refused` in the run's side-duty directory, so the harness
+# records no extraction failure for a run that never had a provider stream or usage. The
+# message is still on stderr, which is the visible evidence. Only preflight_brief uses it:
+# any other refusal, and any exit 2 after provider activity, carries no marker.
+refuse_preflight() {
+    if [ -n "${TILLR_SIDE_DUTY_DIR:-}" ]; then
+        mkdir -p -- "$TILLR_SIDE_DUTY_DIR" 2>/dev/null &&
+            printf '%s\n' "$1" > "$TILLR_SIDE_DUTY_DIR/preflight-refused" 2>/dev/null || true
+    fi
+    refuse "$1"
+}
+
 # require_opt <flag> <value> <why staging must supply it>
 require_opt() {
     if [ -z "${2:-}" ]; then
@@ -80,7 +93,7 @@ check_wall() {
 # fault.
 preflight_brief() {
     if [ ! -s "$1" ]; then
-        refuse "the brief '$1' is missing or empty: staging writes it from backends/brief-template.md before launch"
+        refuse_preflight "the brief '$1' is missing or empty: staging writes it from backends/brief-template.md before launch"
     fi
     # Saved words, an idea's or a filed request's, are appended after the rendered
     # template. The heading states exactly how many bytes remain through EOF; even
@@ -94,7 +107,7 @@ preflight_brief() {
         }
         { prefix += length($0) + 1; print }
     ' "$1"); then
-        refuse "the brief '$1' has a saved words byte count that does not match its suffix"
+        refuse_preflight "the brief '$1' has a saved words byte count that does not match its suffix"
     fi
     checked_template=$(printf '%s\n' "$template_text" | awk '
         /^## (Answered owner questions|Design answers|Retry reasons)$/ { in_recorded=1; print; next }
@@ -107,18 +120,18 @@ preflight_brief() {
     # an absent or non-numeric file is a refusal.
     literals=$(lane_path "$1" brace-literals)
     if [ ! -r "$literals" ]; then
-        refuse "missing or unreadable brace-literals file '$literals': staging always writes it beside the brief"
+        refuse_preflight "missing or unreadable brace-literals file '$literals': staging always writes it beside the brief"
     fi
     allowed=$(tr -d ' \t\r\n' < "$literals")
     case $allowed in
-        ''|*[!0-9]*) refuse "invalid brace-literals count '$allowed' in '$literals'" ;;
+        ''|*[!0-9]*) refuse_preflight "invalid brace-literals count '$allowed' in '$literals'" ;;
     esac
     found=$(printf '%s\n' "$checked_template" | grep -o '{{' | wc -l)
     if [ "$found" -gt "$allowed" ]; then
         if printf '%s\n' "$checked_template" | grep -q '{{[A-Z][A-Z0-9_]*}}'; then
-            refuse "the brief '$1' still carries an unfilled template placeholder ('{{NAME}}'): the template backends/brief-template.md is the thing to fix, and an unfilled template is not a brief"
+            refuse_preflight "the brief '$1' still carries an unfilled template placeholder ('{{NAME}}'): the template backends/brief-template.md is the thing to fix, and an unfilled template is not a brief"
         fi
-        refuse "the brief '$1' carries a literal '{{' that is not a template placeholder: it arrived in an item field (the title, the body reference, a criterion or an allowed path), so the item's record is the thing to fix and backends/brief-template.md is not"
+        refuse_preflight "the brief '$1' carries a literal '{{' that is not a template placeholder: it arrived in an item field (the title, the body reference, a criterion or an allowed path), so the item's record is the thing to fix and backends/brief-template.md is not"
     fi
     # Bespoke judge/post-gate-reader briefs do not use backends/brief-template.md, so they
     # skip the worker-template section check while keeping empty and placeholder checks.
@@ -128,7 +141,7 @@ preflight_brief() {
         case $kind in
             post-gate-reader|bespoke) return 0 ;;
             template) ;;
-            *) refuse "invalid brief-kind '$kind' in '$brief_kind'" ;;
+            *) refuse_preflight "invalid brief-kind '$kind' in '$brief_kind'" ;;
         esac
     elif ! printf '%s\n' "$template_text" | grep -q '^## Header' \
         && printf '%s\n' "$template_text" | grep -qx '## Files' \
@@ -140,7 +153,7 @@ preflight_brief() {
         # validate their own load-bearing sections instead of the 10-section worker template.
         for heading in 'Header' 'Task' 'Scope and boundaries' 'Seats' 'Settled decisions' 'Facts carried' 'Criteria'; do
             if ! printf '%s\n' "$template_text" | grep -q "^## $heading"; then
-                refuse "the brief '$1' has no '## $heading' section: evaluator briefs require all seven judge sections"
+                refuse_preflight "the brief '$1' has no '## $heading' section: evaluator briefs require all seven judge sections"
             fi
         done
         return 0
@@ -148,7 +161,7 @@ preflight_brief() {
     headings=$REQUIRED_HEADINGS
     contract="all ten of the template's sections"
     capability=$(lane_path "$1" ending-capability)
-    [ -r "$capability" ] || refuse "the brief '$1' has no readable ending-capability file at '$capability'"
+    [ -r "$capability" ] || refuse_preflight "the brief '$1' has no readable ending-capability file at '$capability'"
     cap_val=
     IFS= read -r cap_val < "$capability" || true
     case $cap_val in
@@ -159,13 +172,13 @@ Report shape
 Stop conditions}
 Finishing"
             if ! printf '%s\n' "$template_text" | grep -qx '## Finishing'; then
-                refuse "the brief '$1' has no '## Finishing' section for its staged $cap_val ending"
+                refuse_preflight "the brief '$1' has no '## Finishing' section for its staged $cap_val ending"
             fi
             ;;
         footer)
             ;;
         *)
-            refuse "the brief '$1' has unrecognized ending-capability '$cap_val' in '$capability' (expected footer, call-suspends, or call-blocks)"
+            refuse_preflight "the brief '$1' has unrecognized ending-capability '$cap_val' in '$capability' (expected footer, call-suspends, or call-blocks)"
             ;;
     esac
     while IFS= read -r heading; do
@@ -174,7 +187,7 @@ Finishing"
             continue
         fi
         if ! printf '%s\n' "$template_text" | grep -q "^## $heading"; then
-            refuse "the brief '$1' has no '## $heading' section: $contract are load-bearing, and one missing is a brief the driver must not dispatch"
+            refuse_preflight "the brief '$1' has no '## $heading' section: $contract are load-bearing, and one missing is a brief the driver must not dispatch"
         fi
     done <<EOF
 $headings

@@ -28,7 +28,7 @@ func TestGenuineProcessingErrorsRecordVisibleSideDuties(t *testing.T) {
 	}
 	report := "# run report\n\nmodel: claude-sonnet\nunparseable lines: 1\ntokens: unknown\ncost usd: unknown\n\n---\nRESULT: done\n"
 	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	recordRunSideDuties(ctx, s, at, "pi", StateExited, sideDutyDir, nil, "the extractor answered exit status 4", []byte(report), nil, nil)
+	recordRunSideDuties(ctx, s, at, "pi", StateExited, sideDutyDir, nil, "the extractor answered exit status 4", []byte(report), nil, nil, false)
 
 	details := map[string]string{}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
