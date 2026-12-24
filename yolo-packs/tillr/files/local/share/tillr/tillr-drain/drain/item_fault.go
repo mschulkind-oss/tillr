@@ -58,6 +58,10 @@ func isStoreReadFailure(err error) bool {
 	return errors.Is(err, errStoreReadFailed)
 }
 
+func isStoreSchemaNewerError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "is newer than supported version")
+}
+
 func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail string) error {
 	return l.holdItemFaultClaim(ctx, c, reason, detail, false)
 }
@@ -775,7 +779,7 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if errors.Is(stageErr, errItemFaultHeld) {
 		return nil
 	}
-	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || isStoreBusyError(stageErr) || boundary.IsRegistryLockWaitError(stageErr) {
+	if stoppedByOperator(ctx, stageErr) || ctx.Err() != nil || isStoreBusyError(stageErr) || isStoreSchemaNewerError(stageErr) || boundary.IsRegistryLockWaitError(stageErr) {
 		return stageErr
 	}
 	if l.cfg.Store == "" {
@@ -819,7 +823,7 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	}
 	code := ExitCode(failure)
 	if ctx.Err() != nil || stoppedByOperator(ctx, failure) || errors.Is(failure, context.Canceled) ||
-		errors.Is(failure, errRestartPending) || isStoreBusyError(failure) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
+		errors.Is(failure, errRestartPending) || isStoreBusyError(failure) || isStoreSchemaNewerError(failure) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
 		return failure
 	}
 	if terminal := asItemTerminal(failure); terminal != nil {

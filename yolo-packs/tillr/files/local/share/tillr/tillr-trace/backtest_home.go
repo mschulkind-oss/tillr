@@ -81,19 +81,83 @@ func stageTempHome(runHome, srcHome string, relFiles []string) (stagedFiles []st
 				return nil, nil, fmt.Errorf("credential %s is not a regular file", srcPath)
 			}
 
-			dstPath := filepath.Join(runHome, cleanRel)
-			if err := ensurePrivateDirTree(runHome, filepath.Dir(dstPath)); err != nil {
-				return nil, nil, err
-			}
-			if err := copyFile0600(srcPath, dstPath); err != nil {
+			dstPath, err := stageOneCredentialFile(runHome, srcPath, cleanRel)
+			if err != nil {
 				return nil, nil, err
 			}
 			stagedFiles = append(stagedFiles, dstPath)
 		}
+		envFiles, err := stageYoloAgentEnv(runHome, srcHome)
+		if err != nil {
+			return nil, nil, err
+		}
+		stagedFiles = append(stagedFiles, envFiles...)
 	}
 
 	env = buildIsolatedHomeEnv(runHome, xdgConfig, xdgData, xdgState, xdgCache)
 	return stagedFiles, env, nil
+}
+
+func stageOneCredentialFile(runHome, srcPath, cleanRel string) (string, error) {
+	dstPath := filepath.Join(runHome, cleanRel)
+	if err := ensurePrivateDirTree(runHome, filepath.Dir(dstPath)); err != nil {
+		return "", err
+	}
+	if err := copyFile0600(srcPath, dstPath); err != nil {
+		return "", err
+	}
+	return dstPath, nil
+}
+
+// stageYoloAgentEnv copies .config/yolo-agent-env/* scripts (such as pi.sh,
+// provider-keys/pi.sh, and sessions/<id>/*) into runHome so YOLO launcher
+// wrappers can load provider API keys even under an isolated HOME.
+func stageYoloAgentEnv(runHome, srcHome string) ([]string, error) {
+	srcRoot := filepath.Join(srcHome, ".config", "yolo-agent-env")
+	info, err := os.Stat(srcRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat %s: %w", srcRoot, err)
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+
+	var staged []string
+	err = filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("stat credential %s: %w", path, err)
+		}
+		if !st.Mode().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcHome, path)
+		if err != nil {
+			return fmt.Errorf("relative credential %s: %w", path, err)
+		}
+		dstPath, err := stageOneCredentialFile(runHome, path, rel)
+		if err != nil {
+			return err
+		}
+		staged = append(staged, dstPath)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return staged, nil
 }
 
 // scrubTempHome removes staged credential files and ephemeral cache directories

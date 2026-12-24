@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -182,4 +184,40 @@ func parseArtifactRefs(raw *string) map[string]string {
 		}
 	}
 	return out
+}
+
+func rebaseTillrArtifactPath(tillrDir, recorded string) string {
+	if recorded == "" {
+		return ""
+	}
+	if tillrDir != "" {
+		slash := filepath.ToSlash(recorded)
+		if idx := strings.LastIndex(slash, "/.tillr/"); idx >= 0 {
+			rebased := filepath.Join(tillrDir, filepath.FromSlash(slash[idx+len("/.tillr/"):]))
+			if fileExists(rebased) {
+				return rebased
+			}
+		} else if !filepath.IsAbs(recorded) {
+			rebased := filepath.Join(tillrDir, filepath.FromSlash(strings.TrimPrefix(slash, ".tillr/")))
+			if fileExists(rebased) {
+				return rebased
+			}
+		}
+	}
+	return recorded
+}
+
+func resolveRecordedArtifactPath(recorded string, tillrDirs ...string) string {
+	if recorded == "" {
+		return ""
+	}
+	for _, dir := range tillrDirs {
+		if dir == "" {
+			continue
+		}
+		if rebased := rebaseTillrArtifactPath(dir, recorded); rebased != recorded {
+			return rebased
+		}
+	}
+	return recorded
 }

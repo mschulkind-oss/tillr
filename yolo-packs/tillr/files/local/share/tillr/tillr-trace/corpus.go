@@ -266,7 +266,7 @@ func (c *Corpus) logPath(runID string, dirs []string, storeRow *StoreRun) string
 	var named string
 	if storeRow != nil {
 		refs := parseArtifactRefs(storeRow.ArtifactRefs)
-		named = refs["log"]
+		named = resolveRecordedArtifactPath(refs["log"], filepath.Dir(c.StorePath), filepath.Dir(c.LoopRoot))
 	}
 	if named != "" && fileExists(named) {
 		return named

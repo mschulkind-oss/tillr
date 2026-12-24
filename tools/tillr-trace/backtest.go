@@ -408,7 +408,7 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		if !o.Since.IsZero() && time.UnixMilli(r.Started).Before(o.Since) {
 			continue
 		}
-		c, reason := resolveBacktestCase(o.LoopDir, r)
+		c, reason := resolveBacktestCase(o.LoopDir, o.Repo, r)
 		if reason == "" && backtestMissingConflictInput(o.Repo, c.Prompt) {
 			reason = "referenced conflict.json unavailable"
 		}
@@ -418,10 +418,11 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		}
 		shas, err := backtestCheckoutSHAs(o.Repo, c.BaseSHA, c.Prompt)
 		if err != nil {
+			reason := "referenced base commit unavailable"
 			if backtestJudgesCandidate(c) && !strings.HasPrefix(err.Error(), "base ") {
-				return nil, skipped, fmt.Errorf("%s (%s): judged candidate commit unavailable: %w", r.RunID, r.ItemID, err)
+				reason = "judged candidate commit unavailable: " + err.Error()
 			}
-			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "referenced base commit unavailable"})
+			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: reason})
 			continue
 		}
 		if backtestJudgesCandidate(c) {
@@ -460,11 +461,12 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 // backtestMissingConflictInput reports whether a brief's staged conflict input
 // is absent. Loop-run and older lane-scratch paths are both historical forms.
 func backtestMissingConflictInput(repo, brief string) bool {
+	tillrDir := filepath.Join(repo, ".tillr")
 	for _, m := range backtestReplayInput.FindAllString(brief, -1) {
 		if filepath.Base(m) != "conflict.json" {
 			continue
 		}
-		path := m
+		path := resolveRecordedArtifactPath(m, tillrDir)
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(repo, path)
 		}
@@ -522,7 +524,7 @@ func interleaveBacktestCases(pass, fail []BacktestCase, limit int) []BacktestCas
 // resolveBacktestCase reads a run's recorded inputs from the loop directory and
 // its baseline footer from its recorded log. A non-empty reason means the run
 // is not replayable.
-func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string) {
+func resolveBacktestCase(loopDir, repo string, r backtestRunRow) (BacktestCase, string) {
 	dir := filepath.Join(loopDir, r.RunID)
 	base, err := os.ReadFile(filepath.Join(dir, "base_sha"))
 	if err != nil || strings.TrimSpace(string(base)) == "" {
@@ -532,7 +534,15 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 	if err != nil {
 		return BacktestCase{}, "brief.md unavailable"
 	}
-	logPath := parseArtifactRefs(r.Refs)["log"]
+	var tillrDirs []string
+	if loopDir != "" {
+		tillrDirs = append(tillrDirs, filepath.Dir(loopDir))
+	}
+	if repo != "" {
+		tillrDirs = append(tillrDirs, filepath.Join(repo, ".tillr"))
+	}
+	refs := parseArtifactRefs(r.Refs)
+	logPath := resolveRecordedArtifactPath(refs["log"], tillrDirs...)
 	if logPath == "" || !fileExists(logPath) {
 		return BacktestCase{}, "baseline run log unavailable"
 	}
@@ -543,7 +553,7 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 	stream := parseBacktestStream(logRaw)
 	verdict := stream.Verdict
 	if verdict == "" {
-		verdict = backtestReportVerdict(dir, parseArtifactRefs(r.Refs)["report"])
+		verdict = backtestReportVerdict(dir, resolveRecordedArtifactPath(refs["report"], tillrDirs...))
 	}
 	if verdict == "" {
 		return BacktestCase{}, "no RESULT footer in baseline run log"
@@ -657,7 +667,7 @@ func (r PiRunner) RunCase(ctx context.Context, job BacktestJob) BacktestOutcome 
 	if len(baseEnv) == 0 {
 		baseEnv = os.Environ()
 	}
-	cmd.Env = piRunnerEnv(baseEnv)
+	cmd.Env = append(piRunnerEnv(baseEnv), "YOLO_NO_LAUNCH_FLAGS=1")
 	cmd.Stdin = prompt
 	cmd.Stdout = artifact
 	start := time.Now()
