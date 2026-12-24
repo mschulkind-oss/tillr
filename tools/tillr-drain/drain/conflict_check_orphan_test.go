@@ -357,6 +357,25 @@ func TestOrphanedConflictCheckPreservesLandFenceRefusalDetail(t *testing.T) {
 	}
 }
 
+// A conflict-check candidate refused at fence keeps its committed head under the run pin before
+// any lane reset, so the answer stays discoverable for recovery.
+func TestFenceRefusedConflictCheckCandidateStaysPinned(t *testing.T) {
+	f, l := newOrphanCheck(t, orphanCheck{leaseLane: true})
+	head := runGit(t, f.root, "rev-parse", "--verify", "HEAD^{commit}")
+	pinRef := "refs/tillr/runs/" + orphanCheckRunID
+	if out, err := runGitOutput(f.root, "rev-parse", "--verify", "--quiet", pinRef); err == nil {
+		t.Fatalf("run %s already pinned at %s before the refusal", orphanCheckRunID, out)
+	}
+	c := orphanConflict(t, f)
+	ctx := context.Background()
+	if err := l.refuse(ctx, Candidate{ItemID: "item-a", RunID: orphanCheckRunID, LaneID: "lane-1", BaseSHA: head, HeadSHA: head, BlockConflict: &c, RefusalDetail: "plan-task-invalid: Task cfb2b names no task"}, &LoopResult{}, RefusalFence); err != nil {
+		t.Fatalf("refuse: %v", err)
+	}
+	if pinned := runGit(t, f.root, "rev-parse", "--verify", pinRef+"^{commit}"); pinned != head {
+		t.Fatalf("run pin = %s, want the refused candidate head %s", pinned, head)
+	}
+}
+
 func TestOrphanedConflictCheckLandedReceiptSettles(t *testing.T) {
 	f, l := newOrphanCheck(t, orphanCheck{receipt: true})
 	reconcileAcrossRestart(t, f, l)

@@ -346,6 +346,13 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		case RefusalPlanWrong, RefusalDeliveryOrder, RefusalNodeOutput, RefusalLeftUndoneNotRequest, RefusalLeftUndoneInvalid:
 			// Return the feedback, not a session working on the wrong plan or target.
 		case RefusalFence:
+			if candidate.BlockConflict != nil && candidate.HeadSHA != "" {
+				// A conflict-check candidate refused before landing stays reachable under its
+				// run pin, so a lane reset cannot strand the answer that recovery must repair.
+				if err := l.pinCandidateHead(ctx, candidate); err != nil {
+					return err
+				}
+			}
 			if candidate.PieceScope != nil {
 				// The piece runs again from its own start, with the escaped paths named.
 				payload.WorkerSession, payload.ScopeEscapes = candidate.PieceScope.Session, candidate.PieceScope.Paths
