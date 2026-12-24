@@ -63,7 +63,7 @@ func TestLoopCheckValidDomainPolicy(t *testing.T) {
 	// Valid custom pack also exits 0.
 	writeLoopPolicyFile(t, filepath.Join(root, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n")
 	writeLoopPolicyFile(t, filepath.Join(root, "loops", "review.toml"), "workflow = \"review\"\nversion = 1\n[[steps]]\nid = \"s1\"\nkind = \"agent\"\n")
-	writeLoopPolicyFile(t, filepath.Join(root, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"hook\"\nhandler_kind = \"hook\"\nhandler_id = \"hook:health\"\nsm_state = \"held\"\n")
+	writeLoopPolicyFile(t, filepath.Join(root, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\ndirect_to_owner = [\"access\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"recover trunk\"\nhandler_kind = \"drain\"\nhandler_id = \"drain:proveTrunkOrFileFixer\"\nsm_state = \"held\"\n")
 
 	code, out = invoke(t, "loop", "--check", "--root", root, "--store", storePath, "--item-bin", itemStub, "--brief-template", filepath.Join(root, "brief.md"))
 	if code != 0 {
@@ -128,9 +128,9 @@ func TestLoopCheckFailsFastBeforeSQLiteOnPolicyErrors(t *testing.T) {
 			name: "dangling handler ID",
 			setup: func(t *testing.T, root string) {
 				writeLoopPolicyFile(t, filepath.Join(root, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n")
-				writeLoopPolicyFile(t, filepath.Join(root, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"queue\"\nmover = \"whale\"\nhandler_kind = \"rung\"\nhandler_id = \"rung:missing\"\nsm_state = \"held\"\n")
+				writeLoopPolicyFile(t, filepath.Join(root, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\ndirect_to_owner = [\"access\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"queue\"\nmover = \"whale\"\nhandler_kind = \"rung\"\nhandler_id = \"rung:missing\"\nsm_state = \"held\"\n")
 			},
-			wantErr: "unknown rung",
+			wantErr: "closed 7-value HandlerKinds",
 		},
 		{
 			name: "missing lockfile SHA",

@@ -83,7 +83,7 @@ func CompileDir(dir string, opts ...Option) (*Compiled, error) {
 
 // CompileFiles validates parsed escalation specs and applies defaults.
 func CompileFiles(files []LoadedFile, opts ...Option) (*Compiled, error) {
-	_ = buildVerifyConfig(opts)
+	verify := buildVerifyConfig(opts)
 
 	allRungs := map[string]bool{}
 	declaredHoldIDs := map[string]bool{}
@@ -272,6 +272,9 @@ func CompileFiles(files []LoadedFile, opts ...Option) (*Compiled, error) {
 		}
 
 		for _, h := range sp.Holds {
+			if h.ID == "conflict-owner" || h.ID == "obstacle-owner" {
+				return nil, fmt.Errorf("%s: hold %q is a forbidden live owner conflict or obstacle route; use question-open for owner questions", file, h.ID)
+			}
 			if !IsValidClass(h.Class) {
 				return nil, fmt.Errorf("%s: hold %q class %q is not in closed holdrules.Classes", file, h.ID, h.Class)
 			}
@@ -341,11 +344,201 @@ func CompileFiles(files []LoadedFile, opts ...Option) (*Compiled, error) {
 		}
 	}
 
+	checks, err := verifyCompiledPolicy(compiledLadders, compiledRetries, compiledHolds, verify)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Compiled{
-		Ladders: compiledLadders,
-		Retries: compiledRetries,
-		Holds:   compiledHolds,
+		Ladders:            compiledLadders,
+		Retries:            compiledRetries,
+		Holds:              compiledHolds,
+		StateMachineChecks: checks,
 	}, nil
+}
+
+func verifyCompiledPolicy(ladders map[string]CompiledLadder, retries map[string]CompiledRetry, holds []CompiledHold, cfg *VerifyConfig) ([]StateMachineCheckResult, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+
+	if cfg.SMStates != nil {
+		for edge := range cfg.SMEdges {
+			if _, ok := cfg.SMStates[edge.From]; !ok {
+				return nil, fmt.Errorf("statemap edge %s -> %s references unknown source state %q", edge.From, edge.To, edge.From)
+			}
+			if _, ok := cfg.SMStates[edge.To]; !ok {
+				return nil, fmt.Errorf("statemap edge %s -> %s references unknown target state %q", edge.From, edge.To, edge.To)
+			}
+		}
+	}
+
+	holdsByID := make(map[string]CompiledHold, len(holds))
+	for _, hold := range holds {
+		holdsByID[hold.ID] = hold
+		holdsByID[hold.RawID] = hold
+	}
+
+	ladderNames := make([]string, 0, len(ladders))
+	for name := range ladders {
+		ladderNames = append(ladderNames, name)
+	}
+	sort.Strings(ladderNames)
+	for _, name := range ladderNames {
+		ladder := ladders[name]
+		for _, rung := range ladder.Rungs {
+			if cfg.SMStates != nil {
+				stateName := cfg.RungSMStates[rung]
+				state, ok := cfg.SMStates[stateName]
+				if stateName == "" || !ok {
+					return nil, fmt.Errorf("ladder %q rung %q has no declared statemap state binding", name, rung)
+				}
+				if state.Terminal {
+					return nil, fmt.Errorf("ladder %q rung %q binds terminal sm_state %q", name, rung, stateName)
+				}
+			}
+			switch rung {
+			case "owner":
+				// The owner is a terminal authority endpoint, represented by question-open holds.
+			case "whale":
+				if cfg.LoopHandlers != nil && !cfg.LoopHandlers[WhaleBoundPromoteHandlerID] {
+					return nil, fmt.Errorf("ladder %q declares whale rung without bound %s", name, WhaleBoundPromoteHandlerID)
+				}
+			default:
+				if cfg.SeatHandlers != nil && !cfg.SeatHandlers["seat:"+rung] {
+					return nil, fmt.Errorf("ladder %q references rung %q without registered seat handler %q", name, rung, "seat:"+rung)
+				}
+			}
+		}
+	}
+
+	checks := make([]StateMachineCheckResult, 0, len(holds))
+	for _, hold := range holds {
+		if hold.HandlerKind != HandlerHistory {
+			if cfg.KnownSMStates != nil && !cfg.KnownSMStates[hold.SMState] {
+				return nil, fmt.Errorf("%s: hold %q references unknown sm_state %q", hold.Source, hold.ID, hold.SMState)
+			}
+			if state, ok := cfg.SMStates[hold.SMState]; ok {
+				if state.Terminal {
+					return nil, fmt.Errorf("%s: hold %q binds terminal sm_state %q", hold.Source, hold.ID, hold.SMState)
+				}
+				if hold.HandlerKind == HandlerOwner && state.Kind != "human_wait" {
+					return nil, fmt.Errorf("%s: hold %q owner handler requires human_wait sm_state, got %q", hold.Source, hold.ID, state.Kind)
+				}
+				if hold.HandlerKind != HandlerOwner && state.Kind != "wait" {
+					return nil, fmt.Errorf("%s: hold %q active handler requires wait sm_state, got %q", hold.Source, hold.ID, state.Kind)
+				}
+			}
+		}
+
+		var bound bool
+		switch hold.HandlerKind {
+		case HandlerDrain:
+			bound = cfg.LoopHandlers != nil && cfg.LoopHandlers[hold.HandlerID]
+			if cfg.LoopHandlers != nil && !bound {
+				return nil, fmt.Errorf("%s: hold %q references missing or nil loop handler %q", hold.Source, hold.ID, hold.HandlerID)
+			}
+		case HandlerWorker, HandlerDesigner:
+			bound = cfg.SeatHandlers != nil && cfg.SeatHandlers[hold.HandlerID]
+			if cfg.SeatHandlers != nil && !bound {
+				return nil, fmt.Errorf("%s: hold %q references missing or nil seat handler %q", hold.Source, hold.ID, hold.HandlerID)
+			}
+		case HandlerHook:
+			bound = cfg.HookHandlers != nil && cfg.HookHandlers[hold.HandlerID]
+			if cfg.HookHandlers != nil && !bound {
+				return nil, fmt.Errorf("%s: hold %q references hook handler %q absent from explicit capabilities", hold.Source, hold.ID, hold.HandlerID)
+			}
+		case HandlerWhale:
+			bound = true
+			if cfg.LoopHandlers != nil && !cfg.LoopHandlers[WhaleBoundPromoteHandlerID] {
+				return nil, fmt.Errorf("%s: hold %q whale handler requires bound %s", hold.Source, hold.ID, WhaleBoundPromoteHandlerID)
+			}
+		case HandlerOwner:
+			bound = cfg.RegisteredHandlers == nil || cfg.RegisteredHandlers[hold.HandlerID]
+			if cfg.RegisteredHandlers != nil && !bound {
+				return nil, fmt.Errorf("%s: hold %q references unregistered handler_id %q", hold.Source, hold.ID, hold.HandlerID)
+			}
+		case HandlerHistory:
+			bound = true
+		}
+		if cfg.RegisteredHandlers != nil && hold.HandlerKind != HandlerHistory && hold.HandlerKind != HandlerOwner && !cfg.RegisteredHandlers[hold.HandlerID] {
+			return nil, fmt.Errorf("%s: hold %q references unregistered handler_id %q", hold.Source, hold.ID, hold.HandlerID)
+		}
+		if cfg.SMEdges != nil && hold.HandlerKind != HandlerHistory {
+			hasOutgoing := false
+			for edge := range cfg.SMEdges {
+				if edge.From == hold.SMState {
+					hasOutgoing = true
+					break
+				}
+			}
+			if !hasOutgoing {
+				return nil, fmt.Errorf("%s: hold %q sm_state %q has no outgoing statemap route", hold.Source, hold.ID, hold.SMState)
+			}
+		}
+		if hold.OnTimeout != "" && cfg.SMEdges != nil {
+			to, err := targetState(hold.OnTimeout, holdsByID, cfg.RungSMStates)
+			if err != nil {
+				return nil, fmt.Errorf("%s: hold %q on_timeout %w", hold.Source, hold.ID, err)
+			}
+			if !cfg.SMEdges[StateMachineEdge{From: hold.SMState, To: to}] {
+				return nil, fmt.Errorf("%s: hold %q on_timeout %q has no statemap edge %s -> %s", hold.Source, hold.ID, hold.OnTimeout, hold.SMState, to)
+			}
+		}
+		checks = append(checks, StateMachineCheckResult{
+			Target:  "hold:" + hold.ID,
+			SMState: hold.SMState,
+			Handler: hold.HandlerID,
+			Status:  "ok",
+		})
+	}
+
+	// Retry targets have no source policy state, but every declared target must
+	// be represented in the supplied rung/hold topology when topology is live.
+	if cfg.RungSMStates != nil {
+		retryNames := make([]string, 0, len(retries))
+		for name := range retries {
+			retryNames = append(retryNames, name)
+		}
+		sort.Strings(retryNames)
+		for _, name := range retryNames {
+			if _, err := targetState(retries[name].OnExhausted, holdsByID, cfg.RungSMStates); err != nil {
+				return nil, fmt.Errorf("retry %q on_exhausted %w", name, err)
+			}
+		}
+	}
+
+	sort.Slice(checks, func(i, j int) bool {
+		if checks[i].Target != checks[j].Target {
+			return checks[i].Target < checks[j].Target
+		}
+		if checks[i].SMState != checks[j].SMState {
+			return checks[i].SMState < checks[j].SMState
+		}
+		return checks[i].Handler < checks[j].Handler
+	})
+	return checks, nil
+}
+
+func targetState(target string, holds map[string]CompiledHold, rungs map[string]string) (string, error) {
+	if rung, ok := strings.CutPrefix(target, "escalate:"); ok {
+		state := rungs[rung]
+		if state == "" {
+			return "", fmt.Errorf("references rung %q without a statemap state binding", rung)
+		}
+		return state, nil
+	}
+	if id, ok := strings.CutPrefix(target, "hold:"); ok {
+		hold, ok := holds[id]
+		if !ok {
+			return "", fmt.Errorf("references unknown hold %q", id)
+		}
+		return hold.SMState, nil
+	}
+	if target == "soft_fail" {
+		return "", nil
+	}
+	return "", fmt.Errorf("has invalid target %q", target)
 }
 
 func validateTarget(target string, allRungs, declaredHoldIDs map[string]bool, allowSoftFail bool) error {

@@ -165,7 +165,7 @@ func TestCompileRejectsInvalidConfigsWithoutFallback(t *testing.T) {
 			name: "unknown sm_state in escalation hold",
 			setup: func(t *testing.T, dir string) {
 				writeFile(t, filepath.Join(dir, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n")
-				writeFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\n\n[[holds]]\nid = \"api-down\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"hook\"\nhandler_kind = \"hook\"\nhandler_id = \"hook:health\"\nsm_state = \"nonexistent_state\"\n")
+				writeFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\ndirect_to_owner = [\"access\", \"owner\"]\n\n[[holds]]\nid = \"api-down\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"hook\"\nhandler_kind = \"hook\"\nhandler_id = \"hook:health\"\nsm_state = \"nonexistent_state\"\n")
 			},
 			wantErr: "unknown sm_state",
 		},
@@ -175,7 +175,7 @@ func TestCompileRejectsInvalidConfigsWithoutFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			tc.setup(t, dir)
-			pol, err := Compile(dir)
+			pol, err := Compile(dir, WithKnownSMStates("held", "owner_wait"))
 			if err == nil {
 				t.Fatalf("expected error containing %q, got policy %+v", tc.wantErr, pol.Snapshot())
 			}

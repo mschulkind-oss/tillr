@@ -6,12 +6,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/escalation"
 )
 
 var (
-	slugPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	pinnedSHAReg  = regexp.MustCompile(`^sha:[0-9a-f]{40}$`)
-	defaultStates = []string{"not-started", "blocked", "in-queue", "landed", "resolved-elsewhere", "closed", "held", "owner_wait"}
+	slugPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	pinnedSHAReg = regexp.MustCompile(`^sha:[0-9a-f]{40}$`)
 )
 
 // LoadedLoop pairs a parsed LoopSpec with its source file path and optional binding.
@@ -179,6 +180,15 @@ func defaultValidatePack(ctx PackValidationContext) error {
 	return nil
 }
 
+func defaultValidateEscalation(ctx EscalationValidationContext) error {
+	files := make([]escalation.LoadedFile, 0, len(ctx.Escalations))
+	for _, item := range ctx.Escalations {
+		files = append(files, escalation.LoadedFile{File: item.File, Binding: item.Binding, Spec: item.Spec})
+	}
+	_, err := escalation.CompileFiles(files)
+	return err
+}
+
 func defaultValidateLoops(ctx LoopsValidationContext) error {
 	byWorkflow := map[string]LoadedLoop{}
 	for _, item := range ctx.Loops {
@@ -281,161 +291,4 @@ func defaultValidateLoops(ctx LoopsValidationContext) error {
 		}
 	}
 	return nil
-}
-
-func defaultValidateEscalation(ctx EscalationValidationContext) error {
-	allRungs := map[string]bool{}
-	for _, item := range ctx.Escalations {
-		for _, lad := range item.Spec.Ladder {
-			for _, r := range lad.Rungs {
-				if strings.TrimSpace(r) != "" {
-					allRungs[r] = true
-				}
-			}
-		}
-	}
-
-	seenHolds := map[string]string{}
-	for _, item := range ctx.Escalations {
-		file := item.File
-		sp := item.Spec
-		if sp.Schema != 1 {
-			return fmt.Errorf("%s: schema must be 1, got %d", file, sp.Schema)
-		}
-		if strings.TrimSpace(sp.Domain) == "" {
-			return fmt.Errorf("%s: domain must be non-empty", file)
-		}
-
-		ladderNames := make([]string, 0, len(sp.Ladder))
-		for k := range sp.Ladder {
-			ladderNames = append(ladderNames, k)
-		}
-		sort.Strings(ladderNames)
-		for _, name := range ladderNames {
-			lad := sp.Ladder[name]
-			if len(lad.Rungs) == 0 {
-				return fmt.Errorf("%s: ladder.%s.rungs must be non-empty", file, name)
-			}
-			rungSet := map[string]bool{}
-			for _, r := range lad.Rungs {
-				if strings.TrimSpace(r) == "" {
-					return fmt.Errorf("%s: ladder.%s.rungs contains empty entry", file, name)
-				}
-				if rungSet[r] {
-					return fmt.Errorf("%s: ladder.%s.rungs has duplicate rung %q", file, name, r)
-				}
-				rungSet[r] = true
-			}
-			for _, opt := range lad.OptionalRungs {
-				if !rungSet[opt] {
-					return fmt.Errorf("%s: ladder.%s.optional_rungs %q is not in rungs", file, name, opt)
-				}
-			}
-		}
-
-		retryNames := make([]string, 0, len(sp.Retry))
-		for k := range sp.Retry {
-			retryNames = append(retryNames, k)
-		}
-		sort.Strings(retryNames)
-		for _, name := range retryNames {
-			ret := sp.Retry[name]
-			if ret.MaxAttempts < 0 {
-				return fmt.Errorf("%s: retry.%s.max_attempts must be >= 0", file, name)
-			}
-			for _, b := range ret.Backoff {
-				d, err := time.ParseDuration(b)
-				if err != nil || d <= 0 {
-					return fmt.Errorf("%s: retry.%s.backoff %q must be a positive duration", file, name, b)
-				}
-			}
-			if strings.HasPrefix(ret.OnExhausted, "escalate:") && len(allRungs) > 0 {
-				rungName := strings.TrimPrefix(ret.OnExhausted, "escalate:")
-				if !allRungs[rungName] {
-					return fmt.Errorf("%s: retry.%s.on_exhausted references unknown rung %q", file, name, rungName)
-				}
-			}
-		}
-
-		for i, h := range sp.Holds {
-			if strings.TrimSpace(h.ID) == "" {
-				return fmt.Errorf("%s: holds[%d].id must be non-empty", file, i)
-			}
-			holdKey := h.ID
-			if item.Binding != "" {
-				holdKey = item.Binding + "." + h.ID
-			}
-			if prevFile, dup := seenHolds[holdKey]; dup {
-				return fmt.Errorf("%s: duplicate hold id %q (already defined in %s)", file, holdKey, prevFile)
-			}
-			seenHolds[holdKey] = file
-
-			if strings.TrimSpace(h.Class) == "" {
-				return fmt.Errorf("%s: hold %q class must be non-empty", file, h.ID)
-			}
-			if strings.TrimSpace(h.Where) == "" {
-				return fmt.Errorf("%s: hold %q where must be non-empty", file, h.ID)
-			}
-			if strings.TrimSpace(h.Mover) == "" {
-				return fmt.Errorf("%s: hold %q mover must be non-empty", file, h.ID)
-			}
-			if strings.TrimSpace(h.HandlerKind) == "" {
-				return fmt.Errorf("%s: hold %q handler_kind must be non-empty", file, h.ID)
-			}
-			if strings.TrimSpace(h.HandlerID) == "" {
-				return fmt.Errorf("%s: hold %q handler_id must be non-empty", file, h.ID)
-			}
-			if strings.HasPrefix(h.HandlerID, "rung:") && len(allRungs) > 0 {
-				rest := strings.TrimPrefix(h.HandlerID, "rung:")
-				rungName, _, _ := strings.Cut(rest, ":")
-				if !allRungs[rungName] {
-					return fmt.Errorf("%s: hold %q handler_id %q references unknown rung %q", file, h.ID, h.HandlerID, rungName)
-				}
-			}
-			if strings.TrimSpace(h.SMState) == "" {
-				return fmt.Errorf("%s: hold %q sm_state must be non-empty", file, h.ID)
-			}
-			if h.Timeout != "" {
-				d, err := time.ParseDuration(h.Timeout)
-				if err != nil || d <= 0 {
-					return fmt.Errorf("%s: hold %q timeout %q must be a positive duration", file, h.ID, h.Timeout)
-				}
-				if strings.TrimSpace(h.OnTimeout) == "" {
-					return fmt.Errorf("%s: hold %q with timeout must declare on_timeout", file, h.ID)
-				}
-				if strings.HasPrefix(h.OnTimeout, "escalate:") && len(allRungs) > 0 {
-					rungName := strings.TrimPrefix(h.OnTimeout, "escalate:")
-					if !allRungs[rungName] {
-						return fmt.Errorf("%s: hold %q on_timeout %q references unknown rung %q", file, h.ID, h.OnTimeout, rungName)
-					}
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func defaultCheckStateMachine(ctx StateMachineCheckContext) ([]StateMachineCheck, error) {
-	checks := make([]StateMachineCheck, 0, len(ctx.Handlers))
-	for _, h := range ctx.Handlers {
-		if len(ctx.KnownSMStates) > 0 && !ctx.KnownSMStates[h.SMState] {
-			return nil, fmt.Errorf("%s: hold %q references unknown sm_state %q", h.Source, h.ID, h.SMState)
-		}
-		if len(ctx.RegisteredHandlers) > 0 && !ctx.RegisteredHandlers[h.HandlerID] {
-			return nil, fmt.Errorf("%s: hold %q references unregistered handler_id %q", h.Source, h.ID, h.HandlerID)
-		}
-		checks = append(checks, StateMachineCheck{
-			Target:  "hold:" + h.ID,
-			SMState: h.SMState,
-			Handler: h.HandlerID,
-			Status:  "ok",
-		})
-	}
-	sort.Slice(checks, func(i, j int) bool {
-		if checks[i].Target != checks[j].Target {
-			return checks[i].Target < checks[j].Target
-		}
-		return checks[i].SMState < checks[j].SMState
-	})
-	return checks, nil
 }

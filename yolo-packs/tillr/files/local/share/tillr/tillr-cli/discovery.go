@@ -28,6 +28,7 @@ func tillrSchema() discovery.Schema {
 			{Name: "doctor", Group: "Nouns", Short: "Run tillr-doctor (or the built-in doctor)", Usage: "tillr doctor [args...]", Example: "tillr doctor --help"},
 			{Name: "operator", Group: "Nouns", Short: "Run tillr-operator (or the built-in operator)", Usage: "tillr operator [args...]", Example: "tillr operator --help"},
 			{Name: "policy", Group: "Nouns", Short: "Run tillr-policy (or the built-in policy)", Usage: "tillr policy [args...]", Example: "tillr policy --help"},
+			{Name: "escalation", Group: "Nouns", Short: "Verify escalation policy routes", Usage: "tillr escalation [args...]", Example: "tillr escalation check --json"},
 			{Name: "scout", Group: "Nouns", Short: "Run read-only ad-hoc scouts on the scout seat", Usage: "tillr scout [args...]", Example: "tillr scout --help"},
 			{Name: "charter", Group: "Nouns", Short: "List and inspect charter bundles", Usage: "tillr charter [list|show] [args...]", Example: "tillr charter list"},
 		},

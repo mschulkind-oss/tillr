@@ -1,0 +1,47 @@
+machine escalation_routing
+  package escalation
+  rationale:
+    Declarative escalation hold routing and terminal authority endpoints.
+    Escalation policy sm_state values and timeout targets bind to this graph.
+
+state held initial wait owner=drain timeout=30m escalate=whale_held
+  rationale: Active machinery or seat work is held behind a bound executable mover.
+
+state whale_held wait owner=drain timeout=30m escalate=routed
+  rationale: A timed hold has exhausted its local bound and is routed to the live whale machinery handler.
+
+state owner_wait human_wait owner=owner
+  rationale: A genuine owner question waits as question-open rather than as a machinery conflict hold.
+
+state routed terminal
+  rationale: The hold was cleared, answered, or moved to an executable terminal route.
+
+event timeout
+
+event route_owner_question
+event answer
+event clear
+
+subsystem bounded_machinery_routing
+  rationale: Every timed hold has an explicit bound; an expired machinery hold remains whale-routed.
+
+  from held on timeout -> whale_held
+    actor drain
+    code "drain:whaleBoundPromote"
+
+  from whale_held on timeout -> routed
+    actor drain
+    code "drain:whaleBoundPromote"
+
+  from whale_held on clear -> routed
+    actor hold_mover
+
+  from held on route_owner_question -> owner_wait
+    actor drain
+    code "rung:owner:question"
+
+  from owner_wait on answer -> routed
+    actor owner
+
+  from held on clear -> routed
+    actor hold_mover

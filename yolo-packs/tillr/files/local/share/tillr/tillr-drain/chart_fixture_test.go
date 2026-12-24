@@ -93,14 +93,15 @@ domain = "chart"
 
 [ladder.default]
 rungs = ["worker", "owner"]
+direct_to_owner = ["access", "owner"]
 
 [[holds]]
 id = "chart-hold"
 class = "alarm"
 where = "external"
-mover = "hook"
-handler_kind = "hook"
-handler_id = "hook:chart-health"
+mover = "recover trunk"
+handler_kind = "drain"
+handler_id = "drain:proveTrunkOrFileFixer"
 sm_state = "held"
 `)
 
@@ -123,8 +124,8 @@ sm_state = "held"
 	if len(snap.Loops) != 1 || snap.Loops[0].Workflow != "chart-review" {
 		t.Fatalf("loops = %+v, want 1 chart-review loop", snap.Loops)
 	}
-	if len(snap.EscalationHandlers) != 1 || snap.EscalationHandlers[0].ID != "chart-hold" || snap.EscalationHandlers[0].HandlerID != "hook:chart-health" {
-		t.Fatalf("escalation_handlers = %+v, want chart-hold -> hook:chart-health", snap.EscalationHandlers)
+	if len(snap.EscalationHandlers) != 1 || snap.EscalationHandlers[0].ID != "chart-hold" || snap.EscalationHandlers[0].HandlerID != "drain:proveTrunkOrFileFixer" {
+		t.Fatalf("escalation_handlers = %+v, want chart-hold -> drain:proveTrunkOrFileFixer", snap.EscalationHandlers)
 	}
 	if len(snap.StateMachineChecks) == 0 {
 		t.Fatalf("expected non-empty state_machine_checks")

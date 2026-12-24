@@ -208,13 +208,31 @@ type StateMachineCheckResult struct {
 	Status  string
 }
 
-// VerifyConfig holds optional live registries for static verification.
+// StateMachineState describes one state discovered from a compiled .sm topology.
+type StateMachineState struct {
+	Name     string
+	Kind     string
+	Terminal bool
+}
+
+// StateMachineEdge describes one directed edge discovered from a compiled .sm topology.
+type StateMachineEdge struct {
+	From string
+	To   string
+}
+
+// VerifyConfig holds optional live registries and compiled statemap topology for
+// static verification. Nil maps mean that verifier input was not supplied; a
+// non-nil empty map is an explicitly empty live registry.
 type VerifyConfig struct {
 	LoopHandlers       map[string]bool
 	SeatHandlers       map[string]bool
 	HookHandlers       map[string]bool
 	RegisteredHandlers map[string]bool
 	KnownSMStates      map[string]bool
+	SMStates           map[string]StateMachineState
+	SMEdges            map[StateMachineEdge]bool
+	RungSMStates       map[string]string
 }
 
 // Option configures escalation compilation and static verification.
@@ -246,6 +264,25 @@ func WithSeatHandlers(ids ...string) Option {
 			}
 		}
 	}
+}
+
+// WithLoopHandlerRegistry preserves false/nil entries so startup can reject an
+// advertised registry ID that is not backed by a function.
+func WithLoopHandlerRegistry(handlers map[string]bool) Option {
+	return func(c *VerifyConfig) { c.LoopHandlers = cloneBoolMap(handlers) }
+}
+
+// WithSeatHandlerRegistry preserves false/nil entries for static binding.
+func WithSeatHandlerRegistry(handlers map[string]bool) Option {
+	return func(c *VerifyConfig) { c.SeatHandlers = cloneBoolMap(handlers) }
+}
+
+func cloneBoolMap(in map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 // WithHookHandlers supplies advertised hook:* handler IDs (from <hook-argv> describe).
@@ -285,6 +322,56 @@ func WithKnownSMStates(states ...string) Option {
 		for _, s := range states {
 			if s != "" {
 				c.KnownSMStates[s] = true
+			}
+		}
+	}
+}
+
+// WithStateMachineStates supplies the state names, kinds, and terminality from
+// compiled .sm machines. Supplying this option enables non-terminal wait checks.
+func WithStateMachineStates(states ...StateMachineState) Option {
+	return func(c *VerifyConfig) {
+		if c.SMStates == nil {
+			c.SMStates = map[string]StateMachineState{}
+			c.KnownSMStates = map[string]bool{}
+		}
+		for _, state := range states {
+			if state.Name == "" {
+				continue
+			}
+			previous, exists := c.SMStates[state.Name]
+			if !exists || previous.Terminal == state.Terminal {
+				c.SMStates[state.Name] = state
+			}
+			c.KnownSMStates[state.Name] = true
+		}
+	}
+}
+
+// WithStateMachineEdges supplies directed edges from compiled .sm machines.
+func WithStateMachineEdges(edges ...StateMachineEdge) Option {
+	return func(c *VerifyConfig) {
+		if c.SMEdges == nil {
+			c.SMEdges = map[StateMachineEdge]bool{}
+		}
+		for _, edge := range edges {
+			if edge.From != "" && edge.To != "" {
+				c.SMEdges[edge] = true
+			}
+		}
+	}
+}
+
+// WithRungStateBindings maps authority/seat rungs to the .sm states reached by
+// their routing transition. It enables source-to-target timeout edge checks.
+func WithRungStateBindings(bindings map[string]string) Option {
+	return func(c *VerifyConfig) {
+		if c.RungSMStates == nil {
+			c.RungSMStates = map[string]string{}
+		}
+		for rung, state := range bindings {
+			if rung != "" && state != "" {
+				c.RungSMStates[rung] = state
 			}
 		}
 	}

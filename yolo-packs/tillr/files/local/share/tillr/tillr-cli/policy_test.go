@@ -80,6 +80,7 @@ domain = "chart"
 
 [ladder.default]
 rungs = ["worker", "owner"]
+direct_to_owner = ["access", "owner"]
 
 [[holds]]
 id = "upstream-down"
@@ -164,7 +165,7 @@ func TestPolicyCheckExit2OnInvalidPolicies(t *testing.T) {
 			name: "dangling handler ID (empty)",
 			setup: func(t *testing.T, dir string) {
 				writePolicyFile(t, filepath.Join(dir, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n")
-				writePolicyFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"hook\"\nhandler_kind = \"hook\"\nhandler_id = \"\"\nsm_state = \"held\"\n")
+				writePolicyFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\ndirect_to_owner = [\"access\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"external\"\nmover = \"hook\"\nhandler_kind = \"hook\"\nhandler_id = \"\"\nsm_state = \"held\"\n")
 			},
 			wantErr: "handler_id must be non-empty",
 		},
@@ -172,9 +173,9 @@ func TestPolicyCheckExit2OnInvalidPolicies(t *testing.T) {
 			name: "dangling handler ID (unknown rung)",
 			setup: func(t *testing.T, dir string) {
 				writePolicyFile(t, filepath.Join(dir, "pack.toml"), "[pack]\nname = \"chart\"\nschema = 1\n")
-				writePolicyFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"queue\"\nmover = \"whale\"\nhandler_kind = \"rung\"\nhandler_id = \"rung:nonexistent\"\nsm_state = \"held\"\n")
+				writePolicyFile(t, filepath.Join(dir, "escalation", "default.toml"), "schema = 1\ndomain = \"chart\"\n[ladder.default]\nrungs = [\"worker\", \"owner\"]\ndirect_to_owner = [\"access\", \"owner\"]\n[[holds]]\nid = \"h1\"\nclass = \"alarm\"\nwhere = \"queue\"\nmover = \"whale\"\nhandler_kind = \"rung\"\nhandler_id = \"rung:nonexistent\"\nsm_state = \"held\"\n")
 			},
-			wantErr: "unknown rung",
+			wantErr: "closed 7-value HandlerKinds",
 		},
 		{
 			name: "missing lockfile SHAs",

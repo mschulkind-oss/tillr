@@ -36,7 +36,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
-	drainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
@@ -1524,7 +1523,7 @@ func loopFace(args []string) int {
 	}
 	// Compile and validate EffectivePolicy before opening any SQLite transaction
 	// or reading store state.
-	compiledDomainPolicy, err := drainpolicy.Compile(*root)
+	compiledDomainPolicy, err := drain.CompileDomainPolicy(*root)
 	if err != nil {
 		return failStartup(drain.Usagef("domain policy: %v", err))
 	}

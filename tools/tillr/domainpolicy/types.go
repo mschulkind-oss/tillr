@@ -1,5 +1,7 @@
 package domainpolicy
 
+import "github.com/mschulkind-oss/tillr/escalation"
+
 // RecordVersion is the wire/snapshot schema version emitted by Snapshot().
 const RecordVersion = 1
 
@@ -144,42 +146,12 @@ type StepCheckSpec struct {
 	OnStall       string   `toml:"on_stall"`
 }
 
-// EscalationSpec represents one escalation/*.toml file.
-type EscalationSpec struct {
-	Schema int                   `toml:"schema"`
-	Domain string                `toml:"domain"`
-	Ladder map[string]LadderSpec `toml:"ladder"`
-	Retry  map[string]RetrySpec  `toml:"retry"`
-	Holds  []HoldSpec            `toml:"holds"`
-}
-
-// LadderSpec holds one [ladder.<name>] entry.
-type LadderSpec struct {
-	Rungs         []string `toml:"rungs"`
-	OptionalRungs []string `toml:"optional_rungs"`
-	DirectToOwner []string `toml:"direct_to_owner"`
-}
-
-// RetrySpec holds one [retry.<name>] entry.
-type RetrySpec struct {
-	MaxAttempts int      `toml:"max_attempts"`
-	Backoff     []string `toml:"backoff"`
-	OnExhausted string   `toml:"on_exhausted"`
-}
-
-// HoldSpec holds one [[holds]] entry.
-type HoldSpec struct {
-	ID          string `toml:"id"`
-	MatchPrefix bool   `toml:"match_prefix"`
-	Class       string `toml:"class"`
-	Where       string `toml:"where"`
-	Mover       string `toml:"mover"`
-	HandlerKind string `toml:"handler_kind"`
-	HandlerID   string `toml:"handler_id"`
-	SMState     string `toml:"sm_state"`
-	Timeout     string `toml:"timeout"`
-	OnTimeout   string `toml:"on_timeout"`
-}
+// The escalation schema is owned by tools/tillr/escalation. Aliases keep
+// domainpolicy's load boundary strict without maintaining a second schema.
+type EscalationSpec = escalation.Spec
+type LadderSpec = escalation.LadderSpec
+type RetrySpec = escalation.RetrySpec
+type HoldSpec = escalation.HoldSpec
 
 // Snapshot is the deterministic record_version: 1 JSON output of an EffectivePolicy.
 type Snapshot struct {

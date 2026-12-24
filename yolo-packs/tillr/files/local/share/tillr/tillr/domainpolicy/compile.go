@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/escalation"
 )
 
 //go:embed all:builtin/default
@@ -64,6 +66,7 @@ type compileConfig struct {
 	loopValidators       []ReviewLoopsValidator
 	escalationValidators []EscalationValidator
 	smCheckers           []StateMachineChecker
+	escalationOptions    []escalation.Option
 	knownSMStates        map[string]bool
 	registeredHandlers   map[string]bool
 }
@@ -116,6 +119,7 @@ func WithKnownSMStates(states ...string) Option {
 				c.knownSMStates[s] = true
 			}
 		}
+		c.escalationOptions = append(c.escalationOptions, escalation.WithKnownSMStates(states...))
 	}
 }
 
@@ -127,6 +131,48 @@ func WithRegisteredHandlers(handlers ...string) Option {
 			if h != "" {
 				c.registeredHandlers[h] = true
 			}
+		}
+		c.escalationOptions = append(c.escalationOptions, escalation.WithRegisteredHandlers(handlers...))
+	}
+}
+
+// WithLoopHandlers supplies live drain:* handlers to the authoritative escalation compiler.
+func WithLoopHandlers(handlers ...string) Option {
+	return func(c *compileConfig) {
+		c.escalationOptions = append(c.escalationOptions, escalation.WithLoopHandlers(handlers...))
+	}
+}
+
+// WithSeatHandlers supplies live seat:* handlers to the authoritative escalation compiler.
+func WithSeatHandlers(handlers ...string) Option {
+	return func(c *compileConfig) {
+		c.escalationOptions = append(c.escalationOptions, escalation.WithSeatHandlers(handlers...))
+	}
+}
+
+// WithHookHandlers supplies an explicitly discovered hook capability set.
+func WithHookHandlers(handlers ...string) Option {
+	return func(c *compileConfig) {
+		c.escalationOptions = append(c.escalationOptions, escalation.WithHookHandlers(handlers...))
+	}
+}
+
+// WithStateMachineTopology supplies compiled .sm states, edges, and rung bindings.
+func WithStateMachineTopology(states []escalation.StateMachineState, edges []escalation.StateMachineEdge, rungs map[string]string) Option {
+	return func(c *compileConfig) {
+		c.escalationOptions = append(c.escalationOptions,
+			escalation.WithStateMachineStates(states...),
+			escalation.WithStateMachineEdges(edges...),
+			escalation.WithRungStateBindings(rungs),
+		)
+	}
+}
+
+// WithEscalationOption forwards one compiler-native verification option.
+func WithEscalationOption(option escalation.Option) Option {
+	return func(c *compileConfig) {
+		if option != nil {
+			c.escalationOptions = append(c.escalationOptions, option)
 		}
 	}
 }
@@ -147,15 +193,9 @@ func Compile(dir string, opts ...Option) (*EffectivePolicy, error) {
 	}
 
 	cfg := &compileConfig{
-		packValidators:       []PackValidator{PackValidatorFunc(defaultValidatePack)},
-		loopValidators:       []ReviewLoopsValidator{ReviewLoopsValidatorFunc(defaultValidateLoops)},
-		escalationValidators: []EscalationValidator{EscalationValidatorFunc(defaultValidateEscalation)},
-		smCheckers:           []StateMachineChecker{StateMachineCheckerFunc(defaultCheckStateMachine)},
-		knownSMStates:        map[string]bool{},
-		registeredHandlers:   map[string]bool{},
-	}
-	for _, s := range defaultStates {
-		cfg.knownSMStates[s] = true
+		packValidators: []PackValidator{PackValidatorFunc(defaultValidatePack)},
+		loopValidators: []ReviewLoopsValidator{ReviewLoopsValidatorFunc(defaultValidateLoops)},
+		knownSMStates:  map[string]bool{},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -411,6 +451,16 @@ func finalizePolicy(
 			return nil, err
 		}
 	}
+	escalationFiles := make([]escalation.LoadedFile, 0, len(loadedEscs))
+	for _, loaded := range loadedEscs {
+		escalationFiles = append(escalationFiles, escalation.LoadedFile{
+			File: loaded.File, Binding: loaded.Binding, Spec: loaded.Spec,
+		})
+	}
+	compiledEscalation, err := escalation.CompileFiles(escalationFiles, cfg.escalationOptions...)
+	if err != nil {
+		return nil, err
+	}
 	for _, v := range cfg.escalationValidators {
 		if err := v.ValidateEscalation(EscalationValidationContext{Escalations: loadedEscs}); err != nil {
 			return nil, err
@@ -484,30 +534,24 @@ func finalizePolicy(
 		return compiledLoops[i].ID < compiledLoops[j].ID
 	})
 
-	// Build deterministic escalation handlers.
-	handlers := make([]EscalationHandler, 0)
-	for _, le := range loadedEscs {
-		for _, h := range le.Spec.Holds {
-			id := h.ID
-			if le.Binding != "" {
-				id = le.Binding + "." + h.ID
-			}
-			handlers = append(handlers, EscalationHandler{
-				ID:          id,
-				Domain:      le.Spec.Domain,
-				Binding:     le.Binding,
-				MatchPrefix: h.MatchPrefix,
-				Class:       h.Class,
-				Where:       h.Where,
-				Mover:       h.Mover,
-				HandlerKind: h.HandlerKind,
-				HandlerID:   h.HandlerID,
-				SMState:     h.SMState,
-				Timeout:     h.Timeout,
-				OnTimeout:   h.OnTimeout,
-				Source:      le.File,
-			})
-		}
+	// Build deterministic escalation handlers from the authoritative compiler.
+	handlers := make([]EscalationHandler, 0, len(compiledEscalation.Holds))
+	for _, h := range compiledEscalation.Holds {
+		handlers = append(handlers, EscalationHandler{
+			ID:          h.ID,
+			Domain:      h.Domain,
+			Binding:     h.Binding,
+			MatchPrefix: h.MatchPrefix,
+			Class:       h.Class,
+			Where:       h.Where,
+			Mover:       h.Mover,
+			HandlerKind: string(h.HandlerKind),
+			HandlerID:   h.HandlerID,
+			SMState:     h.SMState,
+			Timeout:     h.Timeout,
+			OnTimeout:   h.OnTimeout,
+			Source:      h.Source,
+		})
 	}
 	sort.Slice(handlers, func(i, j int) bool {
 		if handlers[i].ID != handlers[j].ID {
@@ -516,8 +560,13 @@ func finalizePolicy(
 		return handlers[i].Source < handlers[j].Source
 	})
 
-	// Run .sm cross-check hooks.
-	smChecks := make([]StateMachineCheck, 0)
+	// Preserve compiler-produced state/handler checks, then run optional custom hooks.
+	smChecks := make([]StateMachineCheck, 0, len(compiledEscalation.StateMachineChecks))
+	for _, check := range compiledEscalation.StateMachineChecks {
+		smChecks = append(smChecks, StateMachineCheck{
+			Target: check.Target, SMState: check.SMState, Handler: check.Handler, Status: check.Status,
+		})
+	}
 	for _, ch := range cfg.smCheckers {
 		res, err := ch.CheckStateMachine(StateMachineCheckContext{
 			Handlers:           handlers,

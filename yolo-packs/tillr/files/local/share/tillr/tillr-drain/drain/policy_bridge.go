@@ -6,8 +6,10 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
+	domainpolicy "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
+	tillrpolicy "github.com/mschulkind-oss/tillr/domainpolicy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -92,6 +94,13 @@ func readPolicyContentAt(root, ref string) (*Policy, []byte, string, error) {
 	return policy.ReadPolicyContentAt(root, ref)
 }
 func EffectivePolicy(root, ref string) (*Policy, error) { return policy.EffectivePolicy(root, ref) }
+
+// CompileDomainPolicy verifies the repository's escalation pack against the live
+// drain registries and parsed .sm topology.
+func CompileDomainPolicy(root string) (*tillrpolicy.EffectivePolicy, error) {
+	loop, seats := domainPolicyRegistryBindings()
+	return domainpolicy.CompileVerified(root, loop, seats)
+}
 func ReadSeatProfile(ctx context.Context, storePath string) (SeatProfileSelection, bool, error) {
 	return policy.ReadSeatProfile(ctx, storePath)
 }

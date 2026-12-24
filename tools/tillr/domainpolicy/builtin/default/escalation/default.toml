@@ -21,13 +21,13 @@ handler_id = "drain:proveTrunkOrFileFixer"
 sm_state = "held"
 
 [[holds]]
-id = "trunk-rewritten"
+id = "question-open"
 match_prefix = true
 class = "needs you"
-where = "trunk"
-mover = "restore the trunk's history"
+where = "queue"
+mover = "owner; answer the contextualized design question"
 handler_kind = "owner"
-handler_id = "rung:owner:decision"
+handler_id = "rung:owner:question"
 sm_state = "owner_wait"
 
 [[holds]]
@@ -39,4 +39,4 @@ handler_kind = "whale"
 handler_id = "rung:whale"
 sm_state = "held"
 timeout = "30m"
-on_timeout = "escalate:owner"
+on_timeout = "escalate:whale"

@@ -17,6 +17,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mschulkind-oss/tillr-item v0.0.0 // indirect
 	github.com/mschulkind-oss/tillr-land v0.0.0 // indirect
+	github.com/mschulkind-oss/tillr/tools/statemap v0.0.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -27,6 +28,8 @@ require (
 )
 
 replace github.com/mschulkind-oss/tillr => ../tillr
+
+replace github.com/mschulkind-oss/tillr/tools/statemap => ../statemap
 
 replace github.com/mschulkind-oss/tillr-drain => ../tillr-drain
 

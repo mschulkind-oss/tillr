@@ -3144,8 +3144,21 @@ func SeatHandlerRegistry() map[string]escalation.SeatHandler {
 	return map[string]escalation.SeatHandler{
 		"seat:worker":      {Doc: "stage the worker session that repairs the candidate", Fn: (*Loop).stageWorkerSession},
 		"seat:designer":    {Doc: "stage the design run that amends the spec", Fn: (*Loop).stageAssignedRun},
+		"seat:reviewer":    {Doc: "stage the assigned review run for the current candidate", Fn: (*Loop).stageAssignedRun},
 		"seat:live-runner": {Doc: "launch the inline command run that records owed live proof", Fn: (*Loop).stageAndLaunchInline},
 	}
+}
+
+func domainPolicyRegistryBindings() (map[string]bool, map[string]bool) {
+	loop := map[string]bool{}
+	for id, handler := range LoopHandlerRegistry() {
+		loop[id] = handler.Bound()
+	}
+	seats := map[string]bool{}
+	for id, handler := range SeatHandlerRegistry() {
+		seats[id] = handler.Bound()
+	}
+	return loop, seats
 }
 
 // ItemStateHandlers binds every non-terminal item state of the landing lifecycle

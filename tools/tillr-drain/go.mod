@@ -10,6 +10,7 @@ require (
 	github.com/mschulkind-oss/tillr-loop v0.0.0
 	github.com/mschulkind-oss/tillr-roll v0.0.0
 	github.com/mschulkind-oss/tillr-run v0.0.0
+	github.com/mschulkind-oss/tillr/tools/statemap v0.0.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
@@ -28,6 +29,8 @@ require (
 )
 
 replace github.com/mschulkind-oss/tillr => ../tillr
+
+replace github.com/mschulkind-oss/tillr/tools/statemap => ../statemap
 
 replace github.com/mschulkind-oss/tillr-gate => ../tillr-gate
 

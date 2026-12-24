@@ -46,6 +46,7 @@ domain = "chart"
 
 [ladder.default]
 rungs = ["worker", "owner"]
+direct_to_owner = ["access", "owner"]
 
 [[holds]]
 id = "chart-hold"
