@@ -84,7 +84,7 @@ func hasRefusalStep(t *testing.T, f refusalLoopFixture, itemID, step string) boo
 
 // TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding verifies both halves
 // of the open-test-fix hold on a single lane:
-//  1. When a candidate's gate fails only on a test that an open item names as
+//  1. When a candidate's gate times out on a test that an open item names as
 //     the test it fixes (and trunk replay does not confirm trunk red), the
 //     candidate is held blocked by that item with no refusal recorded, keeping
 //     its commit and releasing its lane so the fixing item can run and land.
@@ -102,11 +102,11 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 
 	candID := fileFixtureRequestWith(t, f, "Implement feature change.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, true)
 	fixerID := fileFixtureRequestWith(t, f,
-		"TestOneAppliedPassSharesItsGenerationAcrossRequests fails under load in trigger_test.go; fix the race at its cause.\n",
+		"TestFiftyRepoOrgStaysFarUnderTheHourlyQuota times out in sync/github; fix the test at its cause.\n",
 		"build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET title=? WHERE item_id=?`,
-			"Make the one-pass-one-generation drain test pass under load, at its cause", fixerID); err != nil {
+			"Fix TestFiftyRepoOrgStaysFarUnderTheHourlyQuota timeout, at its cause", fixerID); err != nil {
 			return err
 		}
 		// Ensure candID runs first on the single lane.
@@ -119,10 +119,11 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 
 	logDir := t.TempDir()
 	failLog := writeGateLog(t, logDir, "drain-unit.log",
-		"=== RUN   TestOneAppliedPassSharesItsGenerationAcrossRequests\n"+
-			"    trigger_test.go:101: one pass allocated multiple generations\n"+
-			"--- FAIL: TestOneAppliedPassSharesItsGenerationAcrossRequests (0.04s)\n"+
-			"FAIL\n")
+		"panic: test timed out after 2m0s\n"+
+			"\trunning tests:\n"+
+			"\t\tTestFiftyRepoOrgStaysFarUnderTheHourlyQuota (2m0s)\n"+
+			"\n"+
+			"goroutine 1 [running]:\n")
 
 	var candRuns, fixerRuns int
 	var candGates, fixerGates []Candidate
@@ -564,6 +565,7 @@ func TestSingleFailingTestNames(t *testing.T) {
 	rawGoTwoSubs := writeGateLog(t, dir, "go-two-subs.log", "--- FAIL: TestAlpha (0.02s)\n    --- FAIL: TestAlpha/a (0.01s)\n    --- FAIL: TestAlpha/b (0.01s)\nFAIL\n")
 	rawBuildFail := writeGateLog(t, dir, "build-fail.log", "FAIL\tgithub.com/example/pkg [build failed]\n")
 	rawShard := writeGateLog(t, dir, "shard.log", "go-test-shards: drain shard 2 failed (exit 1): TestShardedFlake\n")
+	rawTimeout := writeGateLog(t, dir, "timeout.log", "panic: test timed out after 2m0s\n\trunning tests:\n\t\tTestFiftyRepoOrgStaysFarUnderTheHourlyQuota (2m0s)\n\ngoroutine 1 [running]:\n")
 
 	cases := []struct {
 		name string
@@ -609,6 +611,11 @@ func TestSingleFailingTestNames(t *testing.T) {
 			name: "go-test-shards single test",
 			gate: GateOutcome{FailingChecks: []string{"unit"}, CheckLogs: map[string]string{"unit": rawShard}},
 			want: []string{"TestShardedFlake"},
+		},
+		{
+			name: "go test timeout running test",
+			gate: GateOutcome{FailingChecks: []string{"unit"}, CheckLogs: map[string]string{"unit": rawTimeout}},
+			want: []string{"TestFiftyRepoOrgStaysFarUnderTheHourlyQuota"},
 		},
 		{
 			name: "second failing check has no log",
@@ -1017,7 +1024,7 @@ func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
 }
 
 // TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding verifies that when
-// a worker reports OBSTACLE: trunk on a check whose failing test (from its prior
+// a worker reports OBSTACLE: trunk on a check whose timed-out test (from its prior
 // gate failure) is named by an open item as the test it fixes, and base replay
 // does not confirm the claim on the base, the item is held behind that open item
 // with no no-op refusal and released when the open item lands.
@@ -1040,11 +1047,11 @@ func TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding(t *testing.T) {
 		return nil
 	})
 	fixerID := fileFixtureRequestWith(t, f,
-		"TestOneAppliedPassSharesItsGenerationAcrossRequests fails under load; fix the race.\n",
+		"TestFiftyRepoOrgStaysFarUnderTheHourlyQuota times out; fix the timeout.\n",
 		"build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET title=?, rank='b' WHERE item_id=?`,
-			"Fix TestOneAppliedPassSharesItsGenerationAcrossRequests", fixerID); err != nil {
+			"Fix TestFiftyRepoOrgStaysFarUnderTheHourlyQuota timeout", fixerID); err != nil {
 			return err
 		}
 		// Record a prior gate refusal for item-a with its gate.verdict.json log.
@@ -1055,9 +1062,11 @@ func TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding(t *testing.T) {
 		}, l.cfg.Now().UTC())
 	})
 	failLog := writeGateLog(t, t.TempDir(), "go-tool-unit.log",
-		"=== RUN   TestOneAppliedPassSharesItsGenerationAcrossRequests\n"+
-			"--- FAIL: TestOneAppliedPassSharesItsGenerationAcrossRequests (0.04s)\n"+
-			"FAIL\n")
+		"panic: test timed out after 2m0s\n"+
+			"\trunning tests:\n"+
+			"\t\tTestFiftyRepoOrgStaysFarUnderTheHourlyQuota (2m0s)\n"+
+			"\n"+
+			"goroutine 1 [running]:\n")
 	if err := os.MkdirAll(RunDir(f.root, "run-item-a-prev"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -27,6 +27,7 @@ var (
 	pytestFailRe     = regexp.MustCompile(`^FAILED\s+(\S+?)(?:::(\S+))?(?:\s+-\s+.*)?$`)
 	goAffectedLineRe = regexp.MustCompile(`^  \S+:\s+(.+)$`)
 	goBuildFailRe    = regexp.MustCompile(`^FAIL\t\S+\s+\[(?:build|setup) failed\]`)
+	goTimedOutTestRe = regexp.MustCompile(`^((?:Test|Example|Fuzz)[^\s()]*)\s+\([^)]+\)$`)
 )
 
 func testFixHeldWait(wait item.WaitingOn) bool {
@@ -296,6 +297,8 @@ func failingTestsFromLog(logRef string) ([]string, bool) {
 	}
 
 	inGoAffectedSummary := false
+	goTestTimedOut := false
+	inGoTimeoutTests := false
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64<<10), triageScanMax)
 	for scanner.Scan() {
@@ -307,6 +310,21 @@ func failingTestsFromLog(logRef string) ([]string, bool) {
 		}
 		if goBuildFailRe.MatchString(trimmed) {
 			return nil, false
+		}
+		if strings.HasPrefix(trimmed, "panic: test timed out after ") {
+			goTestTimedOut = true
+			continue
+		}
+		if goTestTimedOut && trimmed == "running tests:" {
+			inGoTimeoutTests = true
+			continue
+		}
+		if inGoTimeoutTests {
+			if m := goTimedOutTestRe.FindStringSubmatch(trimmed); m != nil {
+				add(m[1])
+				continue
+			}
+			inGoTimeoutTests = false
 		}
 		if trimmed == "go-affected: failing packages and tests:" {
 			inGoAffectedSummary = true
