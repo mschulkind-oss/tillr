@@ -499,9 +499,13 @@ func AbandonedPendingWork(r *store.Reader, itemID, runID string, hasCandidate bo
 	} else if nonRunnablePendingHold(holdReason) {
 		faultReason = holdReason
 	}
-	// An owner-blocked item, or one held for a condition the drain cannot advance, has
-	// no runnable work: with no live run or examination it holds no lane.
-	idle := itemState == "blocked" || nonRunnablePendingHold(faultReason)
+	conditionWaiting, err := activeConditionWait(r, itemID)
+	if err != nil {
+		return false, err
+	}
+	// An owner-blocked item, or one held for work moved to a wait or another seat, has
+	// no runnable work on this pending lane: with no live run or examination it holds no lane.
+	idle := itemState == "blocked" || conditionWaiting || nonRunnablePendingHold(faultReason)
 	if runID == "" {
 		return idle, nil
 	}
@@ -564,8 +568,27 @@ func hasExitedFinish(r *store.Reader, itemID, runID string) (bool, error) {
 }
 
 func nonRunnablePendingHold(reason string) bool {
-	return reason == "candidate-record-mismatch" || reason == "settle-failed" || reason == "backend-window" ||
-		reason == "intake-source-paused" || strings.HasPrefix(reason, "intake-source-paused: ")
+	switch strings.TrimSpace(reason) {
+	case "candidate-record-mismatch", "settle-failed", "backend-window",
+		"intake-source-paused", "condition-wait", "condition-wait-probed", "condition-probe-failed",
+		"conflict-design", "split-call-design", "rewrite-call-design", "left-undone-design",
+		"triage-no-block", "verify-triage", "repeated-unfixed-criterion":
+		return true
+	default:
+		return strings.HasPrefix(reason, "intake-source-paused: ") ||
+			strings.HasPrefix(reason, "condition-wait: ") ||
+			strings.HasPrefix(reason, "condition-wait-probed: ") ||
+			strings.HasPrefix(reason, "condition-probe-failed: ")
+	}
+}
+
+func activeConditionWait(r *store.Reader, itemID string) (bool, error) {
+	var waiting bool
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM item_condition_waits WHERE item_id = ?)`, itemID).Scan(&waiting)
+	if err != nil && strings.Contains(err.Error(), "no such table:") {
+		return false, nil
+	}
+	return waiting, err
 }
 
 func latestDispatchHoldReason(r *store.Reader, itemID string) (string, error) {

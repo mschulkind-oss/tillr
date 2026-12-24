@@ -386,6 +386,11 @@ func (l *Loop) settlementHeldByBackendOrWait(r *store.Reader, d Decision, rec *r
 	if rec == nil {
 		return false, nil
 	}
+	if reason, _, err := conditionWaitHold(r, d.ItemID); err != nil {
+		return false, err
+	} else if reason != "" {
+		return true, nil
+	}
 	policy := l.currentPolicy()
 	var shut map[string]bool
 	loadShut := func() (map[string]bool, error) {

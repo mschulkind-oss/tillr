@@ -68,6 +68,9 @@ func TestWhyDoesNotReserveLaneForBlockedOrFaultHeldItemWithoutWorker(t *testing.
 		{name: "settle-failed", faultReason: "settle-failed"},
 		{name: "backend-window", holdReason: "backend-window"},
 		{name: "intake-source-paused", holdReason: "intake-source-paused: generated"},
+		{name: "condition-wait", holdReason: "condition-wait: dependency ready"},
+		{name: "conflict-design", holdReason: "conflict-design"},
+		{name: "split-call-design", holdReason: "split-call-design"},
 		{name: "plain unfinished work still reserves", wantReserved: 1},
 	}
 	for _, tc := range cases {

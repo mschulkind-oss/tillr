@@ -327,18 +327,19 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	cases := []struct {
-		name         string
-		runState     string
-		hasCandidate bool
-		staleBase    bool
-		faultReason  string
-		dispatchHold string
-		itemState    string
-		seat         string
-		newerRun     bool
-		settledKind  string
-		finishState  string
-		wantAbandon  bool
+		name             string
+		runState         string
+		hasCandidate     bool
+		staleBase        bool
+		faultReason      string
+		dispatchHold     string
+		conditionWaiting bool
+		itemState        string
+		seat             string
+		newerRun         bool
+		settledKind      string
+		finishState      string
+		wantAbandon      bool
 	}{
 		{name: "gate-failed", runState: "gate-failed", hasCandidate: true, wantAbandon: true},
 		{name: "failed-to-start", runState: "failed-to-start", hasCandidate: true, wantAbandon: true},
@@ -377,6 +378,11 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 		{name: "backend-window running stays held", runState: "running", hasCandidate: true, seat: "build", dispatchHold: "backend-window", wantAbandon: false},
 		{name: "intake-source-paused exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "intake-source-paused: generated", wantAbandon: true},
 		{name: "intake-source-paused running stays held", runState: "running", hasCandidate: true, seat: "build", dispatchHold: "intake-source-paused: generated", wantAbandon: false},
+		{name: "condition-wait row exited candidate", runState: "exited", hasCandidate: true, seat: "build", conditionWaiting: true, wantAbandon: true},
+		{name: "condition-wait row running stays held", runState: "running", hasCandidate: true, seat: "build", conditionWaiting: true, wantAbandon: false},
+		{name: "condition-wait hold exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "condition-wait: dependency ready", wantAbandon: true},
+		{name: "conflict-design exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "conflict-design", wantAbandon: true},
+		{name: "split-call-design exited candidate", runState: "exited", hasCandidate: true, seat: "build", dispatchHold: "split-call-design", wantAbandon: true},
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`); err != nil {
@@ -386,6 +392,9 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 			return err
 		}
 		if _, err := tx.Exec(`CREATE TABLE dispatches (decision_id TEXT PRIMARY KEY, item_id TEXT, action TEXT, reason TEXT, dispatched_at INTEGER)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE item_condition_waits (item_id TEXT NOT NULL)`); err != nil {
 			return err
 		}
 		for _, c := range cases {
@@ -415,6 +424,11 @@ func TestAbandonedPendingWorkReleasesRefusedAndEndedRuns(t *testing.T) {
 			}
 			if c.dispatchHold != "" {
 				if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES(?,?,?,?,1)`, "hold-"+item, item, "hold", c.dispatchHold); err != nil {
+					return err
+				}
+			}
+			if c.conditionWaiting {
+				if _, err := tx.Exec(`INSERT INTO item_condition_waits(item_id) VALUES(?)`, item); err != nil {
 					return err
 				}
 			}
