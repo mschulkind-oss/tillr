@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,8 +54,23 @@ CREATE INDEX IF NOT EXISTS active_item_pending_events_object
   ON active_item_pending_events(object_id, seq);
 `
 
+const terminalStates = `'landed','closed','resolved-elsewhere','completed'`
+
+// directItemSQL is the item an events row names itself, without looking up a run. The
+// history index is built on this exact expression, so a query must spell it the same way.
+const directItemSQL = `COALESCE(NULLIF(json_extract(payload,'$.decision.item_id'),''),NULLIF(json_extract(payload,'$.item_id'),''),CASE WHEN object_type='item' THEN object_id END)`
+
+// pendingRowSQL selects the events rows whose kind is projected.
+var pendingRowSQL = `kind IN ('` + strings.Join(Kinds, `','`) + `') AND json_valid(payload)`
+
+// historyIndexDDL lets one item's whole pending history be read without scanning the log.
+// Backfilling an item runs inside a write transaction, where a scan would hold the lock.
+var historyIndexDDL = `
+CREATE INDEX IF NOT EXISTS events_pending_item ON events(` + directItemSQL + `) WHERE ` + pendingRowSQL + `;
+`
+
 func init() {
-	if err := store.RegisterDDL("active-item-work", DDL); err != nil {
+	if err := store.RegisterDDL("active-item-work", DDL+historyIndexDDL); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterTableBackfill("active-item-work", "active_item_work", Rebuild); err != nil {
@@ -93,29 +111,23 @@ func Rebuild(ctx context.Context, tx store.MigrationExec) error {
 INSERT INTO active_item_work(item_id, head_seq, updated_at)
 SELECT item_id, 0, unixepoch('subsec') * 1000
 FROM items
-WHERE state NOT IN ('landed','closed','resolved-elsewhere','completed')`); err != nil {
+WHERE state NOT IN (`+terminalStates+`)`); err != nil {
 		return err
 	}
-	args := make([]any, len(Kinds))
-	for i := range Kinds {
-		args[i] = Kinds[i]
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(Kinds)), ",")
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO active_item_pending_events(seq,item_id,ts,kind,object_type,object_id,revision,payload)
 SELECT e.seq, resolved.item_id, e.ts, e.kind, e.object_type, e.object_id, e.revision, e.payload
 FROM events e
 JOIN (
   SELECT seq, COALESCE(
-    json_extract(payload, '$.decision.item_id'),
-    json_extract(payload, '$.item_id'),
-    CASE WHEN object_type = 'item' THEN object_id END,
-    (SELECT r.item_id FROM runs r WHERE r.run_id = COALESCE(object_id, json_extract(payload, '$.run_id')) LIMIT 1)
+    `+directItemSQL+`,
+    (SELECT r.item_id FROM runs r WHERE r.run_id = json_extract(payload, '$.run_id')),
+    (SELECT r.item_id FROM runs r WHERE r.run_id = object_id)
   ) AS item_id
   FROM events
-  WHERE json_valid(payload) AND kind IN (`+placeholders+`)
+  WHERE `+pendingRowSQL+`
 ) resolved ON resolved.seq = e.seq
-JOIN active_item_work a ON a.item_id = resolved.item_id`, args...); err != nil {
+JOIN active_item_work a ON a.item_id = resolved.item_id`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -134,36 +146,57 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 	return err
 }
 
+// querier is the read half shared by a write transaction and a read transaction.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func hasTable(q querier, name string) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n)
+	return n > 0, err
+}
+
+// projectedHead answers the last event the projection covers, or 0 if none is recorded.
+func projectedHead(q querier) (int64, error) {
+	var value string
+	if err := q.QueryRow(`SELECT value FROM meta WHERE key='projection_head_seq'`).Scan(&value); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	head, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("pendingprojection: reading projection_head_seq: %w", err)
+	}
+	return head, nil
+}
+
+// projectAppend projects one appended event. Programs that do not link this package append
+// events without running it, so it first projects whatever they left after the recorded
+// head: the head never moves past an event the projection has not seen.
 func projectAppend(tx *store.Tx, e event.Event, seq int64) error {
-	itemID, err := itemForAppend(tx, e)
+	head, err := projectedHead(tx)
 	if err != nil {
 		return err
 	}
-	if itemID != "" {
-		var state string
-		err = tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state)
-		if err != nil && err != sql.ErrNoRows {
+	if head < seq-1 {
+		migrated, err := hasTable(tx, "active_item_work")
+		if err != nil {
 			return err
 		}
-		if err == nil && terminal(state) {
-			if _, err := tx.ExecNoWake(`DELETE FROM active_item_work WHERE item_id=?`, itemID); err != nil {
-				return err
-			}
-			itemID = ""
-		} else {
-			if _, err := tx.ExecNoWake(`
-INSERT INTO active_item_work(item_id,head_seq,updated_at) VALUES(?,?,?)
-ON CONFLICT(item_id) DO UPDATE SET head_seq=excluded.head_seq, updated_at=excluded.updated_at`, itemID, seq, e.At.UnixMilli()); err != nil {
-				return err
-			}
+		if !migrated {
+			// Migration rebuilds the whole projection when it creates the tables.
+			return nil
+		}
+		if err := catchUp(tx, head, seq-1); err != nil {
+			return err
 		}
 	}
-	if itemID != "" && pendingKinds[e.Kind] {
-		if _, err := tx.ExecNoWake(`
-INSERT OR REPLACE INTO active_item_pending_events(seq,item_id,ts,kind,object_type,object_id,revision,payload)
-VALUES(?,?,?,?,?,?,?,?)`, seq, itemID, e.At.UnixMilli(), e.Kind, nullString(e.ObjectType), nullObjectID(e.ObjectID), nullRevision(e.Revision), rawPayload(e.Payload)); err != nil {
-			return err
-		}
+	if err := project(tx, e, seq); err != nil {
+		return err
 	}
 	_, err = tx.ExecNoWake(`
 INSERT INTO meta(key,value) VALUES('projection_head_seq',?)
@@ -171,7 +204,173 @@ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, fmt.Sprint(seq))
 	return err
 }
 
-func itemForAppend(tx *store.Tx, e event.Event) (string, error) {
+// catchUp projects the events in (head, through] and reconciles the active set with items,
+// since an unhooked writer may also have closed, reopened or created an item.
+func catchUp(tx *store.Tx, head, through int64) error {
+	hasItems, err := hasTable(tx, "items")
+	if err != nil || !hasItems {
+		return err
+	}
+	if _, err := tx.ExecNoWake(`DELETE FROM active_item_work WHERE EXISTS (
+  SELECT 1 FROM items i WHERE i.item_id=active_item_work.item_id AND i.state IN (` + terminalStates + `))`); err != nil {
+		return err
+	}
+	gap, err := gapEvents(tx, head, through)
+	if err != nil {
+		return err
+	}
+	for _, e := range gap {
+		if err := project(tx, e, e.Seq); err != nil {
+			return err
+		}
+	}
+	missing, err := unprojectedItems(tx, nil)
+	if err != nil {
+		return err
+	}
+	for _, itemID := range missing {
+		if err := activate(tx, itemID, through, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// project applies one event to the projection rows, without moving the recorded head.
+func project(tx *store.Tx, e event.Event, seq int64) error {
+	itemID, err := itemForAppend(tx, e)
+	if err != nil || itemID == "" {
+		return err
+	}
+	ended, err := itemEnded(tx, itemID)
+	if err != nil {
+		return err
+	}
+	if ended {
+		_, err := tx.ExecNoWake(`DELETE FROM active_item_work WHERE item_id=?`, itemID)
+		return err
+	}
+	if err := activate(tx, itemID, seq, e.At.UnixMilli()); err != nil {
+		return err
+	}
+	if !pendingKinds[e.Kind] {
+		return nil
+	}
+	_, err = tx.ExecNoWake(`
+INSERT OR REPLACE INTO active_item_pending_events(seq,item_id,ts,kind,object_type,object_id,revision,payload)
+VALUES(?,?,?,?,?,?,?,?)`, seq, itemID, e.At.UnixMilli(), e.Kind, nullString(e.ObjectType), nullObjectID(e.ObjectID), nullRevision(e.Revision), rawPayload(e.Payload))
+	return err
+}
+
+// activate moves an item's row to seq. Creating the row restores the item's history through
+// seq, because closing the item deleted whatever had been projected for it.
+func activate(tx *store.Tx, itemID string, seq, at int64) error {
+	res, err := tx.ExecNoWake(`INSERT INTO active_item_work(item_id,head_seq,updated_at) VALUES(?,?,?) ON CONFLICT(item_id) DO NOTHING`, itemID, seq, at)
+	if err != nil {
+		return err
+	}
+	created, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if created == 0 {
+		_, err := tx.ExecNoWake(`UPDATE active_item_work SET head_seq=?, updated_at=? WHERE item_id=?`, seq, at, itemID)
+		return err
+	}
+	history, err := historySQL(tx)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecNoWake(`
+INSERT OR REPLACE INTO active_item_pending_events(seq,item_id,ts,kind,object_type,object_id,revision,payload)
+SELECT seq,?1,ts,kind,object_type,object_id,revision,payload FROM events WHERE seq IN (`+history+`)`, itemID, seq)
+	return err
+}
+
+// historySQL answers the query for the seqs of item ?1's pending events through seq ?2:
+// the events that name the item, then those that name only one of its runs. A run with no
+// runs row belongs to the item whose event introduced it, as in itemForAppend.
+func historySQL(q querier) (string, error) {
+	runs := "runs"
+	hasRuns, err := hasTable(q, "runs")
+	if err != nil {
+		return "", err
+	}
+	if !hasRuns {
+		runs = `(SELECT NULL AS run_id, NULL AS item_id WHERE 0)`
+	}
+	// Each unary + keeps SQLite off an index: seeking the history index for NULL or the kind
+	// index would visit other items' events, where the run indexes visit only this item's.
+	// The + on own_run drops its TEXT affinity, which an expression index cannot match.
+	viaRun := `+` + pendingRowSQL + ` AND +` + directItemSQL + ` IS NULL
+    AND COALESCE((SELECT r.item_id FROM ` + runs + ` r WHERE r.run_id=json_extract(payload,'$.run_id')),?1)=?1`
+	return `
+WITH direct AS MATERIALIZED (
+  SELECT seq,object_type,object_id FROM events WHERE ` + pendingRowSQL + ` AND ` + directItemSQL + `=?1
+), own AS MATERIALIZED (
+  SELECT r.run_id AS own_run FROM ` + runs + ` r WHERE r.item_id=?1
+  UNION
+  SELECT d.object_id FROM direct d WHERE d.object_type='run' AND d.object_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM ` + runs + ` r WHERE r.run_id=d.object_id)
+), history AS (
+  SELECT seq FROM direct
+  UNION
+  SELECT seq FROM own CROSS JOIN events ON object_id=own_run WHERE ` + viaRun + `
+  UNION
+  SELECT seq FROM own CROSS JOIN events ON json_extract(payload,'$.run_id')=+own_run
+    WHERE json_extract(payload,'$.run_id') IS NOT NULL AND ` + viaRun + `
+)
+SELECT seq FROM history WHERE +seq<=?2`, nil
+}
+
+// unprojectedItems names the active items that have no projection row, limited to itemIDs
+// when any are given. The items table must exist.
+func unprojectedItems(q querier, itemIDs []string) ([]string, error) {
+	query := `SELECT i.item_id FROM items i WHERE i.state NOT IN (` + terminalStates + `)
+AND NOT EXISTS (SELECT 1 FROM active_item_work a WHERE a.item_id=i.item_id)`
+	var args []any
+	if len(itemIDs) != 0 {
+		query += ` AND i.item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
+		for _, id := range itemIDs {
+			args = append(args, id)
+		}
+	}
+	return queryStrings(q, query, args...)
+}
+
+func queryStrings(q querier, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+
+func gapEvents(q querier, head, through int64) ([]event.Event, error) {
+	return queryEvents(q, `SELECT seq,ts,kind,object_type,object_id,revision,payload FROM events
+WHERE seq>? AND seq<=? AND `+pendingRowSQL+` ORDER BY seq`, head, through)
+}
+
+// itemEnded reports whether the item is in a terminal state. An item with no row is not.
+func itemEnded(q querier, itemID string) (bool, error) {
+	var state string
+	err := q.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return terminal(state), err
+}
+
+func itemForAppend(tx querier, e event.Event) (string, error) {
 	var payload map[string]json.RawMessage
 	if len(e.Payload) > 0 {
 		_ = json.Unmarshal(e.Payload, &payload)
@@ -200,11 +399,11 @@ func itemForAppend(tx *store.Tx, e event.Event) (string, error) {
 		var itemID string
 		// A store whose run table is not linked into this program has no run to resolve
 		// through it; fall through to the pending-event lookup, as Rebuild does.
-		var hasRuns int
-		if err := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='runs'`).Scan(&hasRuns); err != nil {
+		hasRuns, err := hasTable(tx, "runs")
+		if err != nil {
 			return "", err
 		}
-		if hasRuns > 0 {
+		if hasRuns {
 			err := tx.QueryRow(`SELECT item_id FROM runs WHERE run_id=?`, runID).Scan(&itemID)
 			if err == nil {
 				return itemID, nil
@@ -213,7 +412,7 @@ func itemForAppend(tx *store.Tx, e event.Event) (string, error) {
 				return "", err
 			}
 		}
-		err := tx.QueryRow(`SELECT item_id FROM active_item_pending_events WHERE object_id=? LIMIT 1`, runID).Scan(&itemID)
+		err = tx.QueryRow(`SELECT item_id FROM active_item_pending_events WHERE object_id=? LIMIT 1`, runID).Scan(&itemID)
 		if err == nil {
 			return itemID, nil
 		}
@@ -261,23 +460,129 @@ func rawPayload(payload json.RawMessage) string {
 	return string(payload)
 }
 
-// ReadEvents reads only the bounded active projection. itemIDs limits the result to
-// the planner's active item set; an empty set is the complete active projection.
+// ReadEvents reads the active projection. itemIDs limits the result to the planner's active
+// item set; an empty set is the complete active projection. A reader cannot write, so what
+// the next hooked append will catch up is read from the log here: the history of active
+// items with no row, and events appended since the recorded head.
 func ReadEvents(r *store.Reader, itemIDs []string) ([]event.Event, error) {
-	const columns = `SELECT p.seq,p.ts,p.kind,p.object_type,p.object_id,p.revision,p.payload
+	query := `SELECT p.seq,p.ts,p.kind,p.object_type,p.object_id,p.revision,p.payload
 FROM active_item_pending_events p
 JOIN active_item_work a ON a.item_id=p.item_id`
-	query := columns
 	args := []any{}
+	wanted := make(map[string]bool, len(itemIDs))
 	if len(itemIDs) != 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")
-		query += ` WHERE p.item_id IN (` + placeholders + `)`
-		args = make([]any, len(itemIDs))
-		for i := range itemIDs {
-			args[i] = itemIDs[i]
+		query += ` WHERE p.item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
+		for _, id := range itemIDs {
+			args = append(args, id)
+			wanted[id] = true
 		}
 	}
-	rows, err := r.Query(query+` ORDER BY p.seq`, args...)
+	projected, err := queryEvents(r, query+` ORDER BY p.seq`, args...)
+	if err != nil {
+		return nil, err
+	}
+	hasItems, err := hasTable(r, "items")
+	if err != nil || !hasItems {
+		return projected, err
+	}
+	head, err := projectedHead(r)
+	if err != nil {
+		return nil, err
+	}
+	through, err := r.EventHeadSeq()
+	if err != nil {
+		return nil, err
+	}
+	var late []event.Event
+	missing, err := unprojectedItems(r, itemIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(missing) != 0 {
+		history, err := historySQL(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, itemID := range missing {
+			events, err := queryEvents(r, `SELECT seq,ts,kind,object_type,object_id,revision,payload FROM events WHERE seq IN (`+history+`)`, itemID, through)
+			if err != nil {
+				return nil, err
+			}
+			late = append(late, events...)
+		}
+	}
+	if head < through {
+		gap, err := gapEvents(r, head, through)
+		if err != nil {
+			return nil, err
+		}
+		// Runs introduced inside the gap are not in the projection for itemForAppend to find.
+		runItems := map[string]string{}
+		for _, e := range gap {
+			itemID, err := itemForAppend(r, e)
+			if err != nil {
+				return nil, err
+			}
+			if e.ObjectType == "run" && e.ObjectID != nil {
+				if itemID == "" {
+					itemID = runItems[*e.ObjectID]
+				} else {
+					runItems[*e.ObjectID] = itemID
+				}
+			}
+			if itemID == "" || len(wanted) != 0 && !wanted[itemID] {
+				continue
+			}
+			ended, err := itemEnded(r, itemID)
+			if err != nil {
+				return nil, err
+			}
+			if !ended {
+				late = append(late, e)
+			}
+		}
+	}
+	if len(late) == 0 {
+		return projected, nil
+	}
+	merged := append(projected, late...)
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+	out := merged[:1]
+	for _, e := range merged[1:] {
+		if e.Seq != out[len(out)-1].Seq {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// ActiveItems answers the items that are not in a terminal state, projected or not.
+func ActiveItems(r *store.Reader) (map[string]bool, error) {
+	out := map[string]bool{}
+	hasItems, err := hasTable(r, "items")
+	if err != nil || !hasItems {
+		return out, err
+	}
+	ids, err := queryStrings(r, `SELECT item_id FROM items WHERE state NOT IN (`+terminalStates+`)`)
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+// HasHistory reports whether the item has a pending event at or before seq.
+func HasHistory(r *store.Reader, itemID string, seq int64) (bool, error) {
+	history, err := historySQL(r)
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	err = r.QueryRow(`SELECT EXISTS (`+history+`)`, itemID, seq).Scan(&found)
+	return found, err
+}
+
+func queryEvents(q querier, query string, args ...any) ([]event.Event, error) {
+	rows, err := q.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

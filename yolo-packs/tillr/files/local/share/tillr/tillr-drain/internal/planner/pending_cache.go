@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/pendingprojection"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -164,6 +165,7 @@ type PendingHistoryCacheEntry struct {
 	lastPending   int64
 	anchor        event.Event
 	state         *PendingHistoryState
+	active        map[string]bool // items active when state was last extended
 	EventsFolded  atomic.Int64
 }
 
@@ -241,6 +243,21 @@ func LoadPendingHistoryStateCached(r *store.Reader, readOnly bool) (*PendingHist
 	return base, nil
 }
 
+// reopenedWithHistory reports whether an item became active since the cached state was
+// extended and has pending events that state may lack. A cold read omits closed items, so
+// folding only the new events would hide what the item did before it was closed.
+func reopenedWithHistory(r *store.Reader, before, now map[string]bool, through int64) (bool, error) {
+	for itemID := range now {
+		if before[itemID] {
+			continue
+		}
+		if found, err := pendingprojection.HasHistory(r, itemID, through); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*PendingHistoryState, error) {
 	path, err := runhistory.ReaderStorePath(r)
 	if err != nil {
@@ -259,6 +276,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 	lastPending := entry.lastPending
 	anchor := entry.anchor
 	cachedState := entry.state
+	cachedActive := entry.active
 	entry.mu.Unlock()
 
 	eventHead, err := r.EventHeadSeq()
@@ -266,6 +284,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 		return nil, err
 	}
 	replaced := false
+	var active map[string]bool
 	if cachedState != nil && lastPending > 0 && eventHead >= lastEventHead {
 		same, err := runhistory.SamePendingAnchor(r, anchor)
 		if err != nil {
@@ -275,6 +294,16 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 			if eventHead == lastEventHead {
 				return cachedState, nil
 			}
+			if active, err = pendingprojection.ActiveItems(r); err != nil {
+				return nil, err
+			}
+			reopened, err := reopenedWithHistory(r, cachedActive, active, lastEventHead)
+			if err != nil {
+				return nil, err
+			}
+			same = !reopened
+		}
+		if same {
 			meta := PendingFoldMeta{COW: true}
 			if err := FoldPendingHistoryWithMeta(r, lastEventHead, cachedState, nil, &meta); err != nil {
 				return nil, err
@@ -284,6 +313,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 					entry.mu.Lock()
 					if entry.state == cachedState && eventHead > entry.lastEventHead {
 						entry.lastEventHead = eventHead
+						entry.active = active
 					}
 					entry.mu.Unlock()
 				}
@@ -294,6 +324,7 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 				entry.mu.Lock()
 				if entry.state == cachedState || eventHead > entry.lastEventHead {
 					entry.state = meta.State
+					entry.active = active
 					entry.lastEventHead = eventHead
 					entry.lastPending = meta.Last.Seq
 					entry.anchor = meta.Last
@@ -305,6 +336,11 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 		replaced = true
 	}
 
+	if active == nil {
+		if active, err = pendingprojection.ActiveItems(r); err != nil {
+			return nil, err
+		}
+	}
 	state := NewPendingHistoryState()
 	meta := PendingFoldMeta{}
 	if err := FoldPendingHistoryWithMeta(r, 0, state, nil, &meta); err != nil {
@@ -315,11 +351,13 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 		entry.mu.Lock()
 		if meta.Count > 0 && (replaced || entry.state == nil || eventHead > entry.lastEventHead) {
 			entry.state = state
+			entry.active = active
 			entry.lastEventHead = eventHead
 			entry.lastPending = meta.Last.Seq
 			entry.anchor = meta.Last
 		} else if replaced && meta.Count == 0 {
 			entry.state = nil
+			entry.active = nil
 			entry.lastEventHead = 0
 			entry.lastPending = 0
 			entry.anchor = event.Event{}
