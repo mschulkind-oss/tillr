@@ -48,7 +48,7 @@ Above the `tillr-drain` cutoff now. Verify the unattended drain's core reliabili
 Admit this wave only after Milestone 1 is verified. Consolidate the remaining real consumer defects from the former Milestones 1, 2, and 4; bisection-specific work stays retired with bisection.
 
 1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
-2. **Handle provider quota failover and probe authentication.** Cover managed-settings probe auth, automatic weekly-quota failover on `claude-build`, and review-seat weekly-limit alarms.
+2. **Handle provider quota failover and probe authentication.** Add clear authentication guidance to failed backend probes ([design](design/failed-backend-probe-auth-guidance.md), [build plan](design/failed-backend-probe-auth-guidance-plan.md)) covering managed-settings probe auth (`bpa1`), alongside automatic weekly-quota failover on `claude-build` and review-seat weekly-limit alarms.
 3. **Fix `run.ending-call-failed` schema rejections.** Reduce ending-call schema and offer rejections on live runs.
 4. **Target tooling-worktree defects accurately.** Ensure tooling-worktree defects target the right diff and judge brief.
 5. **Turn on the local [`tillr-bridge` Flapboard adapter](design/external-ticket-bridge.md) ([build plan](design/external-ticket-bridge-plan.md)).** Finish local adapter activation, bridge health, and safe linkage to existing external requests after the core delivery path is stable.
