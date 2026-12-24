@@ -10,6 +10,8 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
 - Apply any standing owner **Whale Check-In Guidelines** passed by the whale on every tide, keeping the non-blocking invariant: advisory or feedback actions must never delay or gate local mitigation.
 - Return evidence that distinguishes observed facts, actions taken, and unchecked work. Never claim a repair, fresh-subagent completion, ticket transition, or consumer confirmation that was not observed.
+- Treat the check-in as a `tillr-audit` cycle when one is bound. Record evidence for the fresh subagent, stratified CPU, and priority-cork audit, then run `tillr-audit verify`; a coordinating-session recap is not a substitute for the worker's distinct run or session evidence.
+- Keep routine healthy telemetry local to the consumer store. Report upstream only actionable evidence: one targeted defect ticket per distinct failure or hold class, or a designated standing tuning thread for aggregate before/after measurements. Include the sample window, exact item or alert IDs, hold counts, CPU `p50`/`p90`, errors, commands, consumer `tillr` build SHA, and reproducible artifacts. There is no automatic consumer-to-`tillr` upload command.
 - Decision principles and standing owner rulings live in `docs/reference/operating-rulings.md`; check it before any dispatch, hold, priority, or escalation decision.
 
 ## Mandatory 6-Step Check-In
