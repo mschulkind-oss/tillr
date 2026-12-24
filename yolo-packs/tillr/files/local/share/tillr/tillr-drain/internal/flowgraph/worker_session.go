@@ -2,6 +2,7 @@ package flowgraph
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,6 +28,31 @@ type WorkerSession struct {
 	NodeIndex   int       `json:"node_index,omitempty"`
 	NodeBaseSHA string    `json:"node_base_sha,omitempty"`
 	Attempt     int       `json:"attempt,omitempty"`
+}
+
+// AppendConflictContinuationPayload carries the current conflict into a resumed
+// design turn. The original brief is intentionally not replayed on continuation.
+func AppendConflictContinuationPayload(prompt, root, runID string, c *item.Conflict) string {
+	if c == nil {
+		return prompt
+	}
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return prompt
+	}
+	delta := "New conflict payload for " + c.ConflictID + ":\n" + string(payload)
+	if root != "" && runID != "" {
+		delta += "\nCurrent conflict.json: " + filepath.Join(root, ".tillr", "loop", runID, "conflict.json")
+	}
+	delta += "\nRead this conflict record before acting; it is the new input for this design turn."
+	if strings.Contains(prompt, delta) {
+		return prompt
+	}
+	prompt = strings.TrimRight(prompt, "\n")
+	if prompt != "" {
+		prompt += "\n\n"
+	}
+	return prompt + delta
 }
 
 func ObjectorSessionReason(c item.Conflict, req *run.Request) string {

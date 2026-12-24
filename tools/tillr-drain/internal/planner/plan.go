@@ -6680,6 +6680,9 @@ func bindNodeSession(r *store.Reader, root string, d *Decision) error {
 		if d.RunRequest.ResumePrompt == "" {
 			d.RunRequest.ResumePrompt = nodeSessionDeltaPrompt(root, d, binding)
 		}
+		if seat == "design" {
+			d.RunRequest.ResumePrompt = flowgraph.AppendConflictContinuationPayload(d.RunRequest.ResumePrompt, root, d.RunRequest.RunID, d.BlockConflict)
+		}
 		return nil
 	}
 	prior, err := flowgraph.ReadPriorNodeSession(r, itemID, nodeID, seat, backend, route)

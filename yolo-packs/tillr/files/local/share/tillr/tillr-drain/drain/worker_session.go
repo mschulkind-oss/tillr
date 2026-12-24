@@ -716,6 +716,9 @@ func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpe
 	if d.RunRequest.ResumePrompt == "" {
 		d.RunRequest.ResumePrompt = "Continue node " + nodeID + " from run " + binding.LastRunID + ". Review the changed requirements, prior verdict, and current checkout delta only; do not replay the original brief."
 	}
+	if seat == "design" {
+		d.RunRequest.ResumePrompt = flowgraph.AppendConflictContinuationPayload(d.RunRequest.ResumePrompt, l.cfg.Root, d.RunRequest.RunID, d.BlockConflict)
+	}
 	l.appendContinuationOutputs(d, binding.LastRunID)
 	return nil
 }

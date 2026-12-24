@@ -9,6 +9,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -53,6 +54,50 @@ func TestGraphSeatsReuseNodeSessionsAcrossRounds(t *testing.T) {
 				t.Fatalf("round two replayed a full brief: %s", d.RunRequest.ResumePrompt)
 			}
 		})
+	}
+}
+
+func TestConflictAnswerSessionContinuationIncludesNewConflictPayload(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	binding := flowgraph.NodeSessionBinding{
+		ItemID: "item-a", NodeID: "answer", Seat: "design", Backend: "fixture", Route: "model-a",
+		SessionID: "designer-session", LastRunID: "old-design-run", TranscriptLocator: "old.log", UpdatedAt: 1,
+	}
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return flowgraph.WriteNodeSession(tx, binding)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	conflict := &item.Conflict{
+		ConflictID: "conflict-new", ItemID: "item-a", RunID: "run-new-build",
+		Text: "New 403 from /api/v5/license", Status: "raised", WaitingOn: "design",
+	}
+	for _, initial := range []string{"", "Continue after the prior contradiction."} {
+		d := Decision{
+			ItemID: "item-a", Seat: "design", BlockConflict: conflict,
+			Workflow:   &flowgraph.Workflow{Name: "conflict-answer", Version: 1, Stages: []flowgraph.WorkflowStage{{ID: "answer", Seat: "design", Access: "write"}}},
+			RunRequest: &run.Request{ItemID: "item-a", RunID: "new-design-run", Backend: "fixture", Seat: "design", Command: []string{"fixture", "--model", "model-a"}, ResumePrompt: initial},
+		}
+		if err := db.ReadTx(ctx, func(r *store.Reader) error { return bindNodeSession(r, root, &d) }); err != nil {
+			t.Fatal(err)
+		}
+		prompt := d.RunRequest.ResumePrompt
+		for _, want := range []string{
+			"New conflict payload for conflict-new",
+			`"conflict_id":"conflict-new"`,
+			`"text":"New 403 from /api/v5/license"`,
+			filepath.Join(root, ".tillr", "loop", "new-design-run", "conflict.json"),
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("continuation prompt missing %q:\n%s", want, prompt)
+			}
+		}
 	}
 }
 

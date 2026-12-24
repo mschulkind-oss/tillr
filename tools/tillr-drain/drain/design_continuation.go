@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -73,7 +74,7 @@ func (l *Loop) prepareDesignContinuation(ctx context.Context, r *store.Reader, d
 		d.RunRequest = &request
 		d.RunRequest.Backend, d.RunRequest.Command = old.Backend, old.Command
 		d.RunRequest.SessionTurn = true
-		d.RunRequest.ResumePrompt = "Continue the same design session. The current conflict and feedback follow:\n\n" + c.Text
+		d.RunRequest.ResumePrompt = flowgraph.AppendConflictContinuationPayload("Continue the same design session. The current conflict and feedback follow:", l.cfg.Root, d.RunRequest.RunID, c)
 		d.DesignerSessionID = session
 		d.SelectSeat = false
 		next.Text = c.Text + "\n\nContinuing the recorded designer session from run " + origin + "."
