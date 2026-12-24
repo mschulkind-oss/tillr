@@ -461,11 +461,35 @@ func terminateProcessGroup(pgid int, grace time.Duration, waitCh <-chan error) {
 	}
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
-	select {
-	case <-waitCh:
-		return
-	case <-timer.C:
-		_ = procgroup.Kill(pgid)
-		<-waitCh
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	leaderDone := false
+	for {
+		if processGroupGone(pgid) {
+			if !leaderDone {
+				<-waitCh
+			}
+			return
+		}
+		var leaderWait <-chan error
+		if !leaderDone {
+			leaderWait = waitCh
+		}
+		select {
+		case <-leaderWait:
+			leaderDone = true
+		case <-ticker.C:
+		case <-timer.C:
+			_ = procgroup.Kill(pgid)
+			if !leaderDone {
+				<-waitCh
+			}
+			return
+		}
 	}
+}
+
+func processGroupGone(pgid int) bool {
+	return errors.Is(procgroup.Signal(pgid, 0), syscall.ESRCH)
 }

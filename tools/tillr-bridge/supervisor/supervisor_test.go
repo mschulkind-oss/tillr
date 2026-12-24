@@ -311,6 +311,61 @@ sleep 10
 	}
 }
 
+func TestRunWatchCancellationKillsGroupAfterAdapterExits(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	script := writeTestScript(t, fmt.Sprintf(`
+cat >/dev/null
+trap 'exit 0' TERM
+(
+  trap '' TERM
+  exec sleep 30
+) &
+echo $! > %q
+printf '{"record_version":1,"kind":"ticket.adapter.event","id":"e1","producer":{"system":"tillr","utility":"fake","version":"0.1.0"},"created_at":"2026-12-07T00:00:00Z","payload":{"event_type":"heartbeat","cursor":"1:1","timestamp":"2026-12-07T00:00:00Z"}}\n'
+wait
+`, pidFile))
+	sup, err := supervisor.New(supervisor.Config{
+		Argv:                []string{script},
+		WatchSilenceTimeout: 10 * time.Second,
+		KillGracePeriod:     150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	err = sup.RunWatch(ctx, contract.WatchRequest{Config: map[string]any{}}, func(contract.WatchEvent) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunWatch cancellation error = %v, want context.Canceled", err)
+	}
+	rawPID, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read grandchild pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil {
+		t.Fatalf("parse grandchild pid %q: %v", rawPID, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			if idx := strings.LastIndex(string(stat), ") "); idx != -1 && len(stat) > idx+2 && stat[idx+2] == 'Z' {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild pid %d survived RunWatch cancellation", pid)
+		}
+		runtime.Gosched()
+	}
+}
+
 func TestRunWatchStreamHeartbeatAndSilenceTimeout(t *testing.T) {
 	t.Parallel()
 	script := writeTestScript(t, `

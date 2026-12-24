@@ -3,8 +3,12 @@ package ticketbridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -236,6 +240,64 @@ func TestTicketBridgeSupervisorInertAndLifecycle(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "watch") {
 		t.Fatalf("supervised args = %q, want watch", string(data))
+	}
+}
+
+func TestTicketBridgeSupervisorCloseKillsGroupAfterBridgeExits(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "grandchild.pid")
+	script := filepath.Join(dir, "tillr-bridge")
+	body := fmt.Sprintf(`#!/bin/sh
+trap 'exit 0' TERM
+(
+  trap '' TERM
+  exec sleep 30
+) &
+echo $! > %q
+wait
+`, pidFile)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sup, err := Start(context.Background(), Options{
+		Root:      dir,
+		BridgeBin: script,
+		Bridges:   []settings.TicketBridge{{Name: "fb"}},
+		KillGrace: 150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var rawPID []byte
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rawPID) == 0 {
+		rawPID, _ = os.ReadFile(pidFile)
+		if time.Now().After(deadline) {
+			sup.Close()
+			t.Fatal("timed out waiting for bridge grandchild")
+		}
+		runtime.Gosched()
+	}
+	sup.Close()
+	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil {
+		t.Fatalf("parse grandchild pid %q: %v", rawPID, err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			if idx := strings.LastIndex(string(stat), ") "); idx != -1 && len(stat) > idx+2 && stat[idx+2] == 'Z' {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild pid %d survived supervisor close", pid)
+		}
+		runtime.Gosched()
 	}
 }
 

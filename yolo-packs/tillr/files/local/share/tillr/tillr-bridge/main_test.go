@@ -3,10 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-bridge/conformance"
 	"github.com/mschulkind-oss/tillr-bridge/contract"
@@ -14,6 +21,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if repo := os.Getenv("TILLR_BRIDGE_TEST_WATCH_REPO"); repo != "" {
+		os.Exit(run([]string{"watch", "--repo", repo}, os.Stdout, os.Stderr, os.LookupEnv))
+	}
 	if os.Getenv("TILLR_BRIDGE_TEST_FAKE_ADAPTER") == "1" {
 		fa, err := fakeadapter.NewFileBacked(os.Getenv("TILLR_FAKE_ADAPTER_STATE"))
 		if err != nil {
@@ -164,6 +174,116 @@ func TestTestAdapterCLIJSONAndFailures(t *testing.T) {
 	}, &out, &errBuf, os.LookupEnv)
 	if code != contract.ExitNegative {
 		t.Fatalf("failing test-adapter code=%d, want %d", code, contract.ExitNegative)
+	}
+}
+
+func TestWatchHandlesTerminationSignalsAndReapsProcessGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sig  os.Signal
+	}{
+		{name: "sigterm", sig: syscall.SIGTERM},
+		{name: "sigint", sig: syscall.SIGINT},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			binDir := filepath.Join(repo, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			pidFile := filepath.Join(repo, "grandchild.pid")
+			adapter := filepath.Join(binDir, "watch-adapter")
+			body := fmt.Sprintf(`#!/bin/sh
+cat >/dev/null
+trap 'exit 0' TERM INT
+(
+  trap '' TERM INT
+  exec sleep 30
+) &
+echo $! > %q
+printf '{"record_version":1,"kind":"ticket.adapter.event","id":"e1","producer":{"system":"tillr","utility":"test","version":"1"},"created_at":"2026-01-01T00:00:00Z","payload":{"event_type":"heartbeat","cursor":"1:1","timestamp":"2026-01-01T00:00:00Z"}}\n'
+wait
+`, pidFile)
+			if err := os.WriteFile(adapter, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte(`
+[[tickets.bridge]]
+name = "test"
+adapter = ["./bin/watch-adapter"]
+mode = "inbound"
+actor = "test"
+`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(repo, ".tillr"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(exe)
+			cmd.Env = append(os.Environ(), "TILLR_BRIDGE_TEST_WATCH_REPO="+repo)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waitCh := make(chan error, 1)
+			go func() { waitCh <- cmd.Wait() }()
+
+			var rawPID []byte
+			deadline := time.Now().Add(10 * time.Second)
+			for len(rawPID) == 0 {
+				select {
+				case err := <-waitCh:
+					t.Fatalf("watch exited before adapter started: %v stderr=%s", err, stderr.String())
+				default:
+				}
+				rawPID, _ = os.ReadFile(pidFile)
+				if time.Now().After(deadline) {
+					_ = cmd.Process.Kill()
+					<-waitCh
+					t.Fatalf("timed out waiting for adapter grandchild; stderr=%s", stderr.String())
+				}
+				runtime.Gosched()
+			}
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatalf("signal bridge: %v", err)
+			}
+			select {
+			case err := <-waitCh:
+				if err != nil {
+					t.Fatalf("watch exited with %v; stderr=%s", err, stderr.String())
+				}
+			case <-time.After(8 * time.Second):
+				_ = cmd.Process.Kill()
+				<-waitCh
+				t.Fatalf("watch did not exit promptly after %v; stderr=%s", tc.sig, stderr.String())
+			}
+
+			pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+			if err != nil {
+				t.Fatalf("parse grandchild pid %q: %v", rawPID, err)
+			}
+			deadline = time.Now().Add(5 * time.Second)
+			for {
+				if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+					break
+				}
+				if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+					if idx := strings.LastIndex(string(stat), ") "); idx != -1 && len(stat) > idx+2 && stat[idx+2] == 'Z' {
+						break
+					}
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("adapter grandchild pid %d survived watch exit", pid)
+				}
+				runtime.Gosched()
+			}
+		})
 	}
 }
 

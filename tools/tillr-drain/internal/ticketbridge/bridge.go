@@ -24,6 +24,7 @@ import (
 const (
 	minBackoffSeconds = 5
 	maxBackoffSeconds = 300
+	defaultKillGrace  = 5 * time.Second
 )
 
 // Options configures the tillr-bridge child process supervisor.
@@ -34,6 +35,7 @@ type Options struct {
 	Bridges   []settings.TicketBridge
 	Report    func(string, ...any)
 	Backoff   func(attempt int) time.Duration
+	KillGrace time.Duration
 }
 
 // Supervisor manages a supervised `tillr-bridge watch` child process while the
@@ -60,6 +62,9 @@ func Start(ctx context.Context, opts Options) (*Supervisor, error) {
 	}
 	if opts.Backoff == nil {
 		opts.Backoff = defaultBackoff
+	}
+	if opts.KillGrace <= 0 {
+		opts.KillGrace = defaultKillGrace
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	s := &Supervisor{
@@ -145,11 +150,25 @@ func (s *Supervisor) terminateProcessGroup(cmd *exec.Cmd) {
 		return
 	}
 	_ = procgroup.Signal(pid, syscall.SIGTERM)
-	select {
-	case <-s.done:
-		return
-	case <-time.After(5 * time.Second):
-		_ = procgroup.Kill(pid)
+	timer := time.NewTimer(s.opts.KillGrace)
+	defer timer.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	done := s.done
+	for {
+		if errors.Is(procgroup.Signal(pid, 0), syscall.ESRCH) {
+			return
+		}
+		select {
+		case <-done:
+			// The direct child has exited. Its process group may still contain an
+			// adapter grandchild, so keep the grace deadline until the group is gone.
+			done = nil
+		case <-ticker.C:
+		case <-timer.C:
+			_ = procgroup.Kill(pid)
+			return
+		}
 	}
 }
 
