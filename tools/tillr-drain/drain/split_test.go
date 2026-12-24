@@ -2,8 +2,10 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1043,6 +1045,66 @@ func TestVerifierSplitAnswerLegacyEmptyDigestUsesExactSHA(t *testing.T) {
 			}
 			if covered != tc.covered {
 				t.Fatalf("covered = %v, want %v", covered, tc.covered)
+			}
+		})
+	}
+}
+
+// TestVerifierSplitAnswerHonorsDigestWithoutGeneration covers answers stamped before the
+// scope digest included the item generation: they carry forward across revisions until the
+// scope they did record (edit revision, amendment, landing count) changes.
+func TestVerifierSplitAnswerHonorsDigestWithoutGeneration(t *testing.T) {
+	ctx := context.Background()
+	sig := item.SplitSignal{Signal: item.SplitSignalS12, Files: 2, AddedLines: 40, FileLimit: 5, AddedLineLimit: 200, Attempt: 2}
+	for _, answer := range []string{item.SplitCallStatusNoSplit, item.SplitCallStatusAmended} {
+		t.Run(answer, func(t *testing.T) {
+			l, parent, _ := carryForwardFixture(t, answer, sig, []string{"a.go"}, []string{"gate:x"})
+			s, err := store.Open(ctx, l.cfg.Store, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(q, args...); return err }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			covered := func() bool {
+				t.Helper()
+				var got bool
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					var err error
+					got, err = verifierSplitAnswerCovers(r, Candidate{ItemID: parent, BaseSHA: "base-2", HeadSHA: "head-2"}, sig, []string{"a.go"}, []string{"gate:x"})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+
+			var revision int
+			var amendment string
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				var err error
+				if revision, err = item.CurrentEditRevision(r, parent); err != nil {
+					return err
+				}
+				amendment, err = item.LatestAmendmentID(r, parent)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// The stored format is spelled out here so a change to the production digest cannot
+			// silently change what this test treats as an existing row.
+			old := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "edit_revision=%d\namendment=%s\nlandings=0\n", revision, amendment)))
+			exec(`UPDATE split_calls SET scope_digest=? WHERE item_id=?`, old, parent)
+			if !covered() {
+				t.Fatal("an answer stored without a generation no longer covers its unchanged item")
+			}
+			exec(`UPDATE items SET edit_revision=edit_revision+1 WHERE item_id=?`, parent)
+			if covered() {
+				t.Fatal("an answer stored without a generation covered an edited item")
 			}
 		})
 	}

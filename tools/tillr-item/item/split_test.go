@@ -2,7 +2,9 @@ package item
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -1030,5 +1032,42 @@ func TestSplitCallAmendedStampsPostAmendmentDigest(t *testing.T) {
 	}
 	if amended.Status != SplitCallStatusAmended || amended.ScopeDigest == "" || amended.ScopeDigest != current {
 		t.Fatalf("amended call = %+v, want status amended with digest %q", amended, current)
+	}
+}
+
+// TestS1AnsweredNoSplitHonorsDigestWithoutGeneration covers rows stamped before the scope
+// digest included the item generation.
+func TestS1AnsweredNoSplitHonorsDigestWithoutGeneration(t *testing.T) {
+	ctx := context.Background()
+	s, itemID := openSplitTestStore(t)
+	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	sig := SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller: SplitCallerVerifier, Timestamp: t0, ItemID: itemID, RunID: "run-1", Signals: []SplitSignal{sig},
+		}); err != nil {
+			return err
+		}
+		if _, err := AnswerSplitNoSplit(ctx, tx, itemID, "design-1", "shared invariant", t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		rev, err := CurrentEditRevision(tx.Reader(), itemID)
+		if err != nil {
+			return err
+		}
+		old := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "edit_revision=%d\namendment=\nlandings=0\n", rev)))
+		_, err = tx.Exec(`UPDATE split_calls SET scope_digest=? WHERE item_id=?`, old, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		covered, err := S1AnsweredNoSplit(r, itemID, sig)
+		if err == nil && !covered {
+			t.Error("an answer stored without a generation no longer covers its unchanged item")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

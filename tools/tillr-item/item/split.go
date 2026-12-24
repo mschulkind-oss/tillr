@@ -1577,32 +1577,64 @@ func unmarshalSplitKeys(raw []byte, dest *[]string) error {
 	return json.Unmarshal(raw, dest)
 }
 
-// CurrentSplitScopeDigest digests the item scope a split answer is given against.
-func CurrentSplitScopeDigest(r *store.Reader, itemID string) (string, error) {
+// SplitScope identifies the item scope a split answer is given against.
+type SplitScope struct {
+	// Digest is the value stamped on new answers.
+	Digest string
+	// withoutGeneration is the same scope in the format stored before the digest
+	// included the item generation.
+	withoutGeneration string
+}
+
+// Matches reports whether a stored scope digest names this scope. A digest stored without
+// a generation is compared on the fields it recorded, so it cannot detect a generation
+// change. A blank digest never matches.
+func (s SplitScope) Matches(stored string) bool {
+	return stored != "" && (stored == s.Digest || stored == s.withoutGeneration)
+}
+
+// CurrentSplitScope reads the item's present split scope.
+func CurrentSplitScope(r *store.Reader, itemID string) (SplitScope, error) {
 	amendmentID, err := LatestAmendmentID(r, itemID)
 	if err != nil {
-		return "", err
+		return SplitScope{}, err
 	}
-	return splitScopeDigest(r, itemID, amendmentID)
+	return splitScope(r, itemID, amendmentID)
+}
+
+// CurrentSplitScopeDigest digests the item scope a split answer is given against. Compare
+// stored digests with SplitScope.Matches, which also accepts the older format.
+func CurrentSplitScopeDigest(r *store.Reader, itemID string) (string, error) {
+	scope, err := CurrentSplitScope(r, itemID)
+	return scope.Digest, err
 }
 
 // splitScopeDigest digests (item generation, edit_revision, amendment, landing cycle count).
 func splitScopeDigest(r *store.Reader, itemID, amendmentID string) (string, error) {
+	scope, err := splitScope(r, itemID, amendmentID)
+	return scope.Digest, err
+}
+
+func splitScope(r *store.Reader, itemID, amendmentID string) (SplitScope, error) {
 	rev, err := CurrentEditRevision(r, itemID)
 	if err != nil {
-		return "", err
+		return SplitScope{}, err
 	}
 	var generation, landings int64
 	if err := r.QueryRow(`SELECT generation FROM items WHERE item_id=?`, itemID).Scan(&generation); err != nil {
-		return "", Internalf("reading generation of %s: %v", itemID, err)
+		return SplitScope{}, Internalf("reading generation of %s: %v", itemID, err)
 	}
 	if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='land.landing' AND json_valid(payload)
 		AND json_extract(payload,'$.result')='landed'
 		AND COALESCE(NULLIF(json_extract(payload,'$.item_id'),''), CASE WHEN object_type='item' THEN object_id ELSE '' END)=?`, itemID).Scan(&landings); err != nil {
-		return "", Internalf("counting landings of %s: %v", itemID, err)
+		return SplitScope{}, Internalf("counting landings of %s: %v", itemID, err)
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "generation=%d\nedit_revision=%d\namendment=%s\nlandings=%d\n", generation, rev, amendmentID, landings))
-	return fmt.Sprintf("%x", sum[:]), nil
+	withoutGeneration := fmt.Sprintf("edit_revision=%d\namendment=%s\nlandings=%d\n", rev, amendmentID, landings)
+	digest := func(scope string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(scope))) }
+	return SplitScope{
+		Digest:            digest(fmt.Sprintf("generation=%d\n", generation) + withoutGeneration),
+		withoutGeneration: digest(withoutGeneration),
+	}, nil
 }
 
 func scanSplitCall(scan func(dest ...any) error) (SplitCall, error) {
@@ -1827,7 +1859,7 @@ func s1WithinNoSplitHysteresis(prev, sig SplitSignal) bool {
 }
 
 func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, error) {
-	scope, err := CurrentSplitScopeDigest(r, itemID)
+	scope, err := CurrentSplitScope(r, itemID)
 	if err != nil {
 		return false, err
 	}
@@ -1845,7 +1877,7 @@ func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, e
 		if err := rows.Scan(&raw, &answeredScope); err != nil {
 			return false, err
 		}
-		if answeredScope != scope {
+		if !scope.Matches(answeredScope) {
 			continue
 		}
 		var signals []SplitSignal

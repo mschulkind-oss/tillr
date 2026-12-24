@@ -391,7 +391,7 @@ func verifierSplitAnswerCovers(r *store.Reader, candidate Candidate, sig item.Sp
 	if err != nil {
 		return false, err
 	}
-	var scope string
+	var scope item.SplitScope
 	for _, call := range calls {
 		if call.Caller != item.SplitCallerVerifier ||
 			(call.Status != item.SplitCallStatusNoSplit && call.Status != item.SplitCallStatusAmended) {
@@ -402,12 +402,12 @@ func verifierSplitAnswerCovers(r *store.Reader, candidate Candidate, sig item.Sp
 				continue
 			}
 		} else {
-			if scope == "" {
-				if scope, err = item.CurrentSplitScopeDigest(r, candidate.ItemID); err != nil {
+			if scope.Digest == "" {
+				if scope, err = item.CurrentSplitScope(r, candidate.ItemID); err != nil {
 					return false, err
 				}
 			}
-			if call.ScopeDigest != scope {
+			if !scope.Matches(call.ScopeDigest) {
 				continue
 			}
 		}
