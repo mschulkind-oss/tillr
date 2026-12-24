@@ -227,7 +227,7 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		}
 	})
 
-	t.Run("filed-request/resumed-obstacle-call", func(t *testing.T) {
+	t.Run("filed-request/resumed-obstacle-call-restages-and-replaces-stale-check-answer", func(t *testing.T) {
 		f, l, itemID, base := requestFixture(t)
 		declareWorkerResumeFixture(t, l)
 
@@ -266,6 +266,13 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 				Tool:         "obstacle",
 			}, l.cfg.Now())
 		})
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendLandingCallEvent(tx, callAnswered, "call-req-def", landingAnswer{
+				CallID: "call-req-def",
+				Kind:   "judge-refused",
+				Text:   "Check run from the pre-answer check contradicted settled policy.",
+			}, l.cfg.Now())
+		})
 
 		docRel := "docs/design/resumed-answer.md"
 		docPath := filepath.Join(f.root, docRel)
@@ -287,6 +294,12 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		}
 		l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: template, Now: l.cfg.Now}
 		next := applyReturnedTurn(t, l, nextPlan, head)
+		if got := runGit(t, l.laneTarget(next.LaneID), "rev-parse", "HEAD"); got != head {
+			t.Fatalf("resumed conflict answer staged lane at %s, want post-answer SHA %s", got, head)
+		}
+		if got := l.laneFile(next.LaneID, BaseSHAFile); got != head {
+			t.Fatalf("resumed conflict answer recorded base %s, want %s", got, head)
+		}
 		raw, err := os.ReadFile(filepath.Join(run.DurableDir(laneDir, next.RunRequest.RunID), landingAnswerFile))
 		if err != nil {
 			t.Fatal(err)
@@ -299,6 +312,9 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 			if !strings.Contains(ans.Text, want) {
 				t.Fatalf("resumed obstacle answer missing %q:\n%s", want, ans.Text)
 			}
+		}
+		if strings.Contains(ans.Text, "pre-answer check") {
+			t.Fatalf("resumed obstacle answer re-delivered stale contradiction log:\n%s", ans.Text)
 		}
 	})
 

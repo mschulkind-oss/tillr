@@ -764,6 +764,15 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		}
 		return nil
 	}
+	// A parked obstacle call resumed after a landed design answer keeps its session,
+	// but not its pre-answer checkout or base. The normal staging path must cut the
+	// lane at the post-answer base so the conversation sees the landed decision.
+	if d.Reason == ReasonConflictAnswered && d.RunRequest != nil && d.RunRequest.SessionTurn {
+		spec.Continue = false
+		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
+		spec.SessionID = s.SessionID
+		return nil
+	}
 	// A landed lane was released and reset; a revert or squash-conflict return
 	// continues the conversation on the current trunk, not the now-stale checkout
 	// of the earlier candidate.

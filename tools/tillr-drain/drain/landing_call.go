@@ -1688,6 +1688,35 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 	if err != nil || answer.CallID == "" {
 		return err
 	}
+	if d.Reason == ReasonConflictAnswered {
+		conflict := d.BlockConflict
+		if conflict == nil {
+			stored, ok, readErr := l.conflictForItem(ctx, d.ItemID)
+			if readErr != nil {
+				return readErr
+			}
+			if ok {
+				conflict = &stored
+			}
+		}
+		if conflict != nil {
+			text := resumedDesignAnswer(*conflict)
+			currentAnswer := strings.Contains(answer.Text, text)
+			if conflict.AnswerHead != "" {
+				currentAnswer = currentAnswer && strings.Contains(answer.Text, conflict.AnswerHead)
+			}
+			if !currentAnswer {
+				if conflict.AnswerHead != "" {
+					text = designAnswerDetail(text, conflict.AnswerHead, conflict.AnswerDetail, "")
+				}
+				answer = landingAnswer{
+					CallID: call.CallID,
+					Kind:   "design-answer",
+					Text:   "ANSWER: design-answer\n" + text,
+				}
+			}
+		}
+	}
 	answer = landingAnswerForTurn(answer, d.RunRequest.RunID, dir)
 	if call.Capability == run.EndingCallBlocks {
 		returned := ReturnedEnding{}
