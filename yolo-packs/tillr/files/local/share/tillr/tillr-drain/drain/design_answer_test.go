@@ -680,18 +680,18 @@ func TestAbsentBaseBlockDesignAnswerSettlesWithoutBlockRemovedRefusal(t *testing
 
 // A raised design conflict is the loop's to move: the design seat is dispatched on the next
 // pass, and the retry face refuses a retry while it waits. An unread reader hold beside it
-// would deadlock both, so the hold yields. A conflict raised for the owner or the whale is a
-// genuine whale hold stays, while an owner-routed question is already named by its
+// would deadlock both, so the hold yields. A conflict raised for the whale is a genuine hold
+// that stays: the unread-answer hold yields to it, and the planner holds the item for the
+// whale with reason conflict-whale. An owner-routed question is already named by its
 // waiting_on and must not be relabeled as an unread writer answer.
 func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 	cases := []struct {
 		name      string
 		waitingOn string
-		wantHold  bool
 	}{
-		{name: "design seat", waitingOn: "design", wantHold: false},
-		{name: "owner", waitingOn: "owner", wantHold: false},
-		{name: "whale", waitingOn: "whale", wantHold: true},
+		{name: "design seat", waitingOn: "design"},
+		{name: "owner", waitingOn: "owner"},
+		{name: "whale", waitingOn: "whale"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -707,12 +707,12 @@ func TestUnreadReaderHoldYieldsToARaisedDesignConflictOnly(t *testing.T) {
 				return err
 			})
 			decision := decisionFor(t, l, "item-a").decision
-			if tc.wantHold {
-				if hold != ReasonNodeAnswerUnread+": scout2" {
-					t.Fatalf("a %s conflict released the genuine hold: %q", tc.waitingOn, hold)
+			if tc.waitingOn == "whale" {
+				if hold != "" {
+					t.Fatalf("a whale conflict is still held as unread answer %q", hold)
 				}
-				if decision.Action != ActionHold {
-					t.Fatalf("a %s owner hold was bypassed by %+v", tc.waitingOn, decision)
+				if decision.Action != ActionHold || decision.Reason != ReasonConflictWhale || decision.Seat != "whale" {
+					t.Fatalf("a whale conflict did not hold for the whale: %+v", decision)
 				}
 				return
 			}
