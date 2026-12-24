@@ -287,8 +287,8 @@ func TestSharedPathsReadsPreV9StoreAndMigratesAdditively(t *testing.T) {
 		t.Fatalf("OpenMigrated: %v", err)
 	}
 	defer migrated.Close()
-	if version, err := migrated.SchemaVersion(); err != nil || version != 9 {
-		t.Fatalf("schema version = %d (%v), want 9", version, err)
+	if version, err := migrated.SchemaVersion(); err != nil || version != 10 {
+		t.Fatalf("schema version = %d (%v), want 10", version, err)
 	}
 	if err := migrated.ReadTx(ctx, func(r *store.Reader) error {
 		var shared, allowed string

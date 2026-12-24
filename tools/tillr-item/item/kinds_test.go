@@ -80,8 +80,8 @@ func kindItemEnvelope(t *testing.T, id string, at time.Time, payload map[string]
 }
 
 func TestKindSchemaVersionAndApplyValidation(t *testing.T) {
-	if store.SchemaVersion != 9 {
-		t.Fatalf("store.SchemaVersion = %d, want 9", store.SchemaVersion)
+	if store.SchemaVersion != 10 {
+		t.Fatalf("store.SchemaVersion = %d, want 10", store.SchemaVersion)
 	}
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
