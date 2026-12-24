@@ -506,7 +506,17 @@ func RunOfferChecks(req OfferCheckRequest) error {
 			effectiveChecksDir = settings.DefaultChecksDir
 		}
 		refusal := formatOfferCheckRefusal(req.CWD, effectiveChecksDir, req.BaseSHA, failingLogs)
-		// Transient host faults (ENOSPC, timeout, budget overrun) are not properties of the commit: never cache them in offer_refused.
+		if offerFailuresAllTransient(failingLogs) {
+			// A timeout or host/budget fault says nothing about the candidate. Let
+			// the drain's ordinary gate and base replay classify it instead of
+			// returning the same committed HEAD to the worker until it reaches an
+			// attempt or offer-refusal alert.
+			fmt.Fprintf(os.Stderr, "tillr-run offer-check: %s; passing transient offer through for drain base-replay classification\n", strings.TrimSpace(refusal))
+			return nil
+		}
+		// Any deterministic failure is a property worth returning to the
+		// worker. Mixed verdicts containing a transient failure are not cached,
+		// so retrying can still reproduce and isolate the deterministic part.
 		if statePath != "" && !offerFailureIsTransient(failingLogs) {
 			_ = recordOfferRefusal(statePath, head, req.CallID, refusal)
 		}
@@ -577,6 +587,18 @@ var offerTimeoutOutputPattern = regexp.MustCompile(`(?m)(^panic: test timed out 
 // commit: low-space output (ENOSPC), a timeout (in the verdict's cause or the check's output), or a
 // CPU/wall budget overrun. A verdict carrying such a failure is never cached in offer_refused, even
 // when it also holds a real failure, so a retry on the same tree runs the checks again.
+func offerFailuresAllTransient(failures []offerCheckFailureDetail) bool {
+	if len(failures) == 0 {
+		return false
+	}
+	for _, failure := range failures {
+		if !offerFailureIsTransient([]offerCheckFailureDetail{failure}) {
+			return false
+		}
+	}
+	return true
+}
+
 func offerFailureIsTransient(failures []offerCheckFailureDetail) bool {
 	for _, failure := range failures {
 		if strings.HasPrefix(failure.Cause, offerTimeoutCausePrefix) || failure.OverBudgetMS > 0 {

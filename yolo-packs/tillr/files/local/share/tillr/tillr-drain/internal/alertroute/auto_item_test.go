@@ -199,6 +199,72 @@ func TestRouteAutoItemsDeterministicTemplateAndDedupReuse(t *testing.T) {
 	}
 }
 
+func TestRouteAutoItemsLinksConsumerAlertToExistingBlocker(t *testing.T) {
+	for _, ruleID := range []string{"drain-item-fifth-attempt", "drain-repeated-refusal"} {
+		t.Run(ruleID, func(t *testing.T) {
+			s := openAutoItemTestStore(t)
+			ctx := context.Background()
+			now := time.Unix(1700000000, 0).UTC()
+			const subjectID = "item-request-comment-only"
+			const blockerID = "item-request-failing-test"
+
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				for _, id := range []string{blockerID, subjectID} {
+					payload, _ := json.Marshal(map[string]any{
+						"item_id": id, "title": id, "state": "in-queue", "blocked_by": []string{},
+						"rank": "050", "allowed_paths": []string{}, "seat": "build",
+						"criteria": []map[string]string{{"criterion_id": "done", "text": "done", "state": "not-done"}},
+					})
+					env := record.Envelope{
+						RecordVersion: 1, Kind: item.RecordKind, ID: id,
+						Producer:  record.Producer{System: "tillr", Utility: "tillr-drain", Version: "1"},
+						CreatedAt: now, Payload: payload,
+					}
+					if _, err := item.ApplyFiledWithSource(ctx, tx, env, "tillr-drain", item.IntakeSourceGenerated); err != nil {
+						return err
+					}
+				}
+				_, err := item.SetState(ctx, tx, subjectID, "blocked", now, item.WaitingOn{
+					Waiter: "item:" + blockerID,
+					Reason: "trunk-already-red: go-check",
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			rules := []watch.Rule{{
+				ID: ruleID, Scope: "core", Enabled: true, Severity: "warning",
+				Reads:    watch.Reads{Events: []string{testItemAttemptEventKind}},
+				When:     watch.When{Pattern: watch.PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+				Delivery: watch.Delivery{Remediation: watch.RemediationAutoItem, Receiver: "triage"},
+			}}
+			alertID := emitAndEvalAutoItem(t, s, rules, testItemAttemptEventKind, subjectID, now)
+
+			res, err := RouteAutoItems(ctx, s, now, AutoItemOptions{ConsumerRepo: true, Rules: rules})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Linked) != 1 || res.Linked[0].AlertID != alertID || res.Linked[0].ItemID != blockerID {
+				t.Fatalf("consumer alert was not linked to blocker: %+v", res)
+			}
+			if len(res.Escalated) != 0 || len(res.Filed) != 0 {
+				t.Fatalf("consumer alert was escalated or duplicated instead of linked: %+v", res)
+			}
+
+			var tracked string
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT COALESCE(tracking_item_id, '') FROM alert_episodes WHERE alert_id = ?`, alertID).Scan(&tracked)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tracked != blockerID {
+				t.Fatalf("tracking item = %q, want %q", tracked, blockerID)
+			}
+		})
+	}
+}
+
 func TestConsumerSlowGateRulesRemainLocallyTriagable(t *testing.T) {
 	for _, ruleID := range []string{"fast-gate-run-slow", "fast-gate-median-slow"} {
 		rules := []watch.Rule{{ID: ruleID, Scope: "core", Enabled: true}}

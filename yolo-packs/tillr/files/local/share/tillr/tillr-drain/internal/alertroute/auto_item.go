@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,21 +150,7 @@ func RouteAutoItems(ctx context.Context, s *store.Store, now time.Time, opts Aut
 		}
 		r := rulesByID[ep.RuleID]
 
-		// 1. Consumer-repo guard (D-OD8): refuse to file unbuildable tillr code items.
-		if opts.ConsumerRepo && isConsumerCoreRule(r) && !consumerItemRuleIDs[ep.RuleID] {
-			remedyCmd := consumerRemedyCommand(ep, s.Path())
-			reason := fmt.Sprintf("consumer repository lacks tillr source for core rule %s (%s); refusing to file unbuildable tillr code item (D-OD8)", ep.RuleID, ep.SubjectKey)
-			if _, err := eval.PromoteAutoItemConsumerEscalation(ctx, ep.AlertID, reason, remedyCmd); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			res.Escalated = append(res.Escalated, ep.AlertID)
-			continue
-		}
-
-		// 2. Check for existing non-terminal item matching dedup_key or slow-check-<slug>.
+		// 1. Reuse an existing non-terminal item matching dedup_key or slow-check-<slug>.
 		dedupKey := AutoItemDedupKey(ep.RuleID, ep.SubjectKey)
 		existingID, err := findOpenAutoItem(ctx, s, ep.RuleID, ep.SubjectKey, dedupKey)
 		if err != nil {
@@ -197,7 +184,54 @@ func RouteAutoItems(ctx context.Context, s *store.Store, now time.Time, opts Aut
 			continue
 		}
 
-		// 3. Deterministic rule with structured template: file directly via FileRequest.
+		// 2. An alert on an item that is already waiting for another open item is
+		// evidence for that blocker, not a request for another queue item.
+		blockerID, err := findOpenEpisodeBlocker(ctx, s, ep)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if blockerID != "" {
+			if err := appendAutoItemEvidence(ctx, s, blockerID, ep.AlertID, evidence); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if err := eval.LinkAutoItem(ctx, ep.AlertID, watch.AutoItemLinkOptions{
+				ItemID:      blockerID,
+				LinkKind:    "linked",
+				OutcomeKind: "fix-fault",
+				By:          "tillr-drain",
+				Finding:     evidence,
+				Note:        evidence,
+			}); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			res.Linked = append(res.Linked, Filed{AlertID: ep.AlertID, ItemID: blockerID})
+			continue
+		}
+
+		// 3. Consumer-repo guard (D-OD8): refuse to file unbuildable tillr code items.
+		if opts.ConsumerRepo && isConsumerCoreRule(r) && !consumerItemRuleIDs[ep.RuleID] {
+			remedyCmd := consumerRemedyCommand(ep, s.Path())
+			reason := fmt.Sprintf("consumer repository lacks tillr source for core rule %s (%s); refusing to file unbuildable tillr code item (D-OD8)", ep.RuleID, ep.SubjectKey)
+			if _, err := eval.PromoteAutoItemConsumerEscalation(ctx, ep.AlertID, reason, remedyCmd); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			res.Escalated = append(res.Escalated, ep.AlertID)
+			continue
+		}
+
+		// 4. Deterministic rule with structured template: file directly via FileRequest.
 		if r.Delivery.Template != nil {
 			itemID, err := fileAutoItemFromTemplate(ctx, s, ep, r.Delivery.Template, dedupKey, now)
 			if err != nil {
@@ -249,6 +283,71 @@ func slowCheckBaseID(checkID string) string {
 		slug = "check"
 	}
 	return "slow-check-" + slug
+}
+
+func episodeItemIDs(ep watch.EligibleTriageEpisode) []string {
+	var ids []string
+	add := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	add(ep.TrackingItemID)
+	add(ep.SubjectKey)
+	if strings.TrimSpace(ep.VariablesJSON) != "" && ep.VariablesJSON != "{}" {
+		var vars map[string]any
+		if json.Unmarshal([]byte(ep.VariablesJSON), &vars) == nil {
+			for _, key := range []string{"item_id", "tracking_item_id", "subject"} {
+				if value, ok := vars[key].(string); ok {
+					add(value)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+func findOpenEpisodeBlocker(ctx context.Context, s *store.Store, ep watch.EligibleTriageEpisode) (string, error) {
+	var blockerID string
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		for _, subjectID := range episodeItemIDs(ep) {
+			var exists bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE item_id = ?)`, subjectID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				continue
+			}
+			waiting, _, err := item.ReadWaitingOn(r, subjectID)
+			if err != nil {
+				return err
+			}
+			if waiting == nil || !strings.HasPrefix(waiting.Waiter, "item:") {
+				continue
+			}
+			candidate := strings.TrimSpace(strings.TrimPrefix(waiting.Waiter, "item:"))
+			if candidate == "" || candidate == subjectID {
+				continue
+			}
+			var state string
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, candidate).Scan(&state); err == sql.ErrNoRows {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if !declared.Parsed.IsFinished(state) {
+				blockerID = candidate
+				return nil
+			}
+		}
+		return nil
+	})
+	return blockerID, err
 }
 
 func findOpenAutoItem(ctx context.Context, s *store.Store, ruleID, subjectKey, dedupKey string) (string, error) {

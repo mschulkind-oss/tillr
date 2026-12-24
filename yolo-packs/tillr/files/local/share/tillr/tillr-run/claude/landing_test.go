@@ -1698,6 +1698,12 @@ func TestOfferCheckLowSpaceFailureIsNotCachedAsRefusal(t *testing.T) {
 	if !offerFailureIsTransient([]offerCheckFailureDetail{{ID: "j", LogPath: timeoutPanic}}) {
 		t.Fatal("a check whose output reports a test timeout must not be cached")
 	}
+	if !offerFailuresAllTransient([]offerCheckFailureDetail{{ID: "timeout", LogPath: timeoutPanic}, {ID: "space", LogPath: enospc}}) {
+		t.Fatal("a verdict containing only transient failures must pass through")
+	}
+	if offerFailuresAllTransient([]offerCheckFailureDetail{{ID: "timeout", LogPath: timeoutPanic}, {ID: "real", LogPath: realFailure}}) {
+		t.Fatal("a mixed transient/deterministic verdict must still refuse the deterministic failure")
+	}
 	if !offerSavedRefusalIsTransient("Log: x\nwrite /tmp/x: no space left on device") {
 		t.Fatal("a cached refusal with ENOSPC output must not be replayed")
 	}
@@ -1727,9 +1733,10 @@ func offerGateStub(t *testing.T, logBody, cause string, overBudgetMS int64, runs
 	return stub
 }
 
-// A failed offer check caused by the host (ENOSPC, a timeout, a budget overrun) is not cached in
-// offer_refused, so a retry on the same tree runs the checks again. A real failure is still cached.
-func TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed(t *testing.T) {
+// A wholly transient offer-check failure (ENOSPC, a timeout, a budget overrun) is not convicting
+// evidence: the offer passes through to the drain, where the ordinary gate and base replay can
+// classify a trunk fault. A deterministic failure remains in-session and is cached.
+func TestOfferCheckTransientFailurePassesThroughToDrain(t *testing.T) {
 	for _, tc := range []struct {
 		name, logBody, cause string
 		overBudgetMS         int64
@@ -1770,23 +1777,25 @@ func TestOfferCheckTransientFailureIsRunAgainOnRetryNotReplayed(t *testing.T) {
 			runs := filepath.Join(t.TempDir(), "runs")
 			t.Setenv("TILLR_GATE_BIN", offerGateStub(t, tc.logBody, tc.cause, tc.overBudgetMS, runs))
 
-			if d, _ := f.pre("", "call-1", nil); d != "deny" {
-				t.Fatalf("first offer decision = %q, want deny", d)
-			}
-			d2, reason2 := f.pre("", "call-1b", nil)
-			if d2 != "deny" {
-				t.Fatalf("retry offer decision = %q, want deny", d2)
-			}
-			rawRuns, _ := os.ReadFile(runs)
-			gateRuns := strings.Count(string(rawRuns), "run\n")
+			d, reason := f.pre("", "call-1", nil)
 			if tc.cached {
-				if !strings.Contains(reason2, "already failed offer checks") || gateRuns != 1 {
-					t.Fatalf("real failure retry = %q with %d gate runs; want cached refusal and 1 run", reason2, gateRuns)
+				if d != "deny" {
+					t.Fatalf("deterministic first offer decision = %q, want deny", d)
+				}
+				d2, reason2 := f.pre("", "call-1b", nil)
+				rawRuns, _ := os.ReadFile(runs)
+				gateRuns := strings.Count(string(rawRuns), "run\n")
+				if d2 != "deny" || !strings.Contains(reason2, "already failed offer checks") || gateRuns != 1 {
+					t.Fatalf("real failure retry = (%q, %q) with %d gate runs; want cached refusal and 1 run", d2, reason2, gateRuns)
 				}
 				return
 			}
-			if strings.Contains(reason2, "already failed offer checks") || gateRuns != 2 {
-				t.Fatalf("%s retry = %q with %d gate runs; want checks re-run (2 runs), not replayed", tc.name, reason2, gateRuns)
+			if d != "defer" {
+				t.Fatalf("%s offer decision = %q (%q), want defer for drain classification", tc.name, d, reason)
+			}
+			rawRuns, _ := os.ReadFile(runs)
+			if gateRuns := strings.Count(string(rawRuns), "run\n"); gateRuns != 1 {
+				t.Fatalf("%s gate runs = %d, want one offer check before pass-through", tc.name, gateRuns)
 			}
 		})
 	}
