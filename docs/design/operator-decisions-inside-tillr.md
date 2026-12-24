@@ -473,7 +473,15 @@ The drain checks five invariants at startup and at each run settlement (`Check` 
 | `idle-lane` (`invariants/check.go`) | `idleLanes` already skips items never offered a lane and requires `IdleGrace` (`10m`) with all lanes unleased | **Build item** (`defect-*` on `build` seat, wiring stalled item via `blocked_by`) | **Operator alert** (no build item, no `blocked_by`) | `tillr drain why <item-id> --store <store>`, and if no hold explains the skip, `tillr drain restart --root <root>` |
 | `closed-store` (`keep/closedstore.go`) | `ClosedStoreWatch` already requires `ClosedStoreGrace` (`60s`) with no open handle on the store or its `-wal`/`-shm` | **Operator alert and build item** (alert so the wedged loop is restarted; deduplicated `defect-*` item with no `blocked_by` waiters so a worker fixes the bug once restarted) | **Operator alert** (no build item, no `blocked_by`) | `tillr drain stop --root <root>` (or `kill <pid>` if the closed store prevents reading the stop request), then start a fresh loop with `tillr drain loop --root <root>` or let `tillr drain keep` restart it |
 
-**Relationship to [OQ-OD1](#OQ-OD1).** The owner chose Option A. At startup, `RepairStartupDeadWorktreeLocks` unlocks and removes only registrations owned by the drain whose holder PID is dead; it records what it repaired and leaves live, ambiguous, or other-tool ownership untouched for alerting. This is Slice 13 as built, not a live owner question.
+**Relationship to [OQ-OD1](#OQ-OD1).** The owner chose Option A. At startup, `RepairStartupDeadWorktreeLocks` unlocks and removes only registrations that meet all three conditions: the path is under the drain's own directories (the lane root or the repository's `.tillr` directory), the worktree is absent from disk, and the lock names a process that is dead. The loop logs each repair and, in a tillr-source repository, files a deduplicated `defect-*` item for it. This is Slice 13 as built, not a live owner question.
+
+Repair leaves every other registration untouched, but an untouched registration is not always an alert. `checkWorktrees` in `tools/tillr-drain/internal/invariants/check.go` decides what is reported:
+
+- **Outside the drain's own directories:** nothing is reported, whatever the lock says.
+- **Inside them, absent from disk, and not under a per-run scratch directory:** `worktree-missing` is reported, whether or not the registration is locked and whoever holds the lock.
+- **Inside them, with a lock naming a dead process:** `lock-dead-holder` is reported. After startup repair, this is normally a worktree still on disk.
+- **Inside them, with a lock whose reason is exactly `initializing`:** `lock-dead-holder` is reported only when the holder check succeeds and finds no live process.
+- **Inside them, with a lock naming a live process, or any other reason that names no process:** the lock itself is never reported as `lock-dead-holder`.
 
 A stuck state that stops the whole loop is a fault of the kind [rule 5 of the unattended-drain design](./unattended-drain.md#65-rule-5-one-items-fault-holds-that-item-and-nothing-else) removes. This design does not restate that rule.
 
@@ -665,7 +673,7 @@ Each slice was filed and landed independently. This table is the historical deli
 | 10 | A worker or the design seat may state that the trunk already satisfies an item, naming the commits. The closing check decides, and a pass finishes the item as resolved elsewhere | No item is set to landed on a reason typed by hand | Slice 7 of [the split design](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone) |
 | 11 | The drain checks invariants at start and settlement; the keeper checks a closed-running store. Transients wait one full pass, persistent tillr-code defects file repair work in a tillr-source repository, and external/consumer states emit deduplicated invariant alerts with remedy commands. Nothing is repaired by `tillr-watch`. | A stuck state is routed to something able to fix it without unbuildable `defect-*` work. | Built (`1681b6f6`, amended by `be519c6c`) |
 | 12 | A tillr-watch rule alerts on a hand action of a kind whose slice has landed. It notifies and does nothing else | A taker that failed is noticed | Built (`f2020033`, after Slice 1) |
-| 13 | Startup repairs drain-owned dead-holder locks/registrations, while external-tool registrations remain alerts under `D-OD8` | A drain-owned stuck state no longer waits for a person | Built on Option A of [OQ-OD1](#OQ-OD1) (`RepairStartupDeadWorktreeLocks`) |
+| 13 | Startup repairs missing drain-owned registrations whose lock names a dead process and leaves all others untouched; `D-OD8` alerts cover only what the invariant check reports ([§5.5](#55-a-stuck-state-cleared-by-hand)) | A drain-owned stuck state no longer waits for a person | Built on Option A of [OQ-OD1](#OQ-OD1) (`RepairStartupDeadWorktreeLocks`) |
 
 Kind 2 has no slice here: it is owned by the split design. Kind 7's first source is the queue-mirrors-designs mechanism, and its empty-queue behavior is the built Option A of [OQ-OD2](#OQ-OD2).
 
