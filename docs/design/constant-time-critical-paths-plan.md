@@ -2,7 +2,7 @@
 title: "Constant-time critical paths across tillr: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-23
+updated: 2026-12-24
 planning-actions: none
 depends-on:
   - ./constant-time-critical-paths.md
@@ -15,15 +15,16 @@ vantage:
 # Constant-time critical paths across `tillr`: implementation plan
 
 **Design:** [`constant-time-critical-paths.md`](./constant-time-critical-paths.md)
-**Tree re-surveyed at:** `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57` (2026-12-23)
+**Tree re-surveyed at:** `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57` (2026-12-23); `ct1` projection ownership reconciled at `b56b8f21b53d` (2026-12-24)
 
-The re-survey found no task closure: the planner still exposes the uncached history path, `statepartition.ReadSnapshot` still selects terminal tables broadly, active lane consumers still enumerate the lane root, the named Git walks remain unbounded, and the Observatory still contains full-history reads.
+The re-survey found partial `ct1` progress (`active_item_work` / `active_item_pending_events` in `b56b8f21b53d` and `control_room_rollups` in `a876ff84993d`), while `active_item_faults`, `heavy_proof_summary`, unified `projections.Rebuild` / `tillr-store rebuild-projections`, readiness and fault reader cutovers, `statepartition.ReadSnapshot` active-set selection, active lane directory indexing, bounded Git walks, and full Observatory pagination remain open.
 
-All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5)) are settled. This plan introduces no behavioral ruling; it orders the remaining work and records which historical audit findings have already moved.
+All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled. This plan introduces no behavioral ruling; it orders the remaining work and records which historical audit findings have already moved.
 
 ## Ground truth on HEAD
 
-- The planner now has an incremental `PendingHistoryCacheEntry`, scoped object reads, and copy-on-write delta support in [`tools/tillr-drain/internal/planner/`](../../tools/tillr-drain/internal/planner/). A fresh reader can still reconstruct from historical pending kinds, and completed items are not yet represented by a durable active-only projection.
+- `b56b8f21b53d` landed schema-v10 `active_item_work` and `active_item_pending_events` in [`tools/tillr-drain/internal/pendingprojection/projection.go`](../../tools/tillr-drain/internal/pendingprojection/projection.go) (maintained via `store.RegisterAppendHook` and registered through [`tools/tillr-drain/schema/schema.go`](../../tools/tillr-drain/schema/schema.go)) and cut over cold `ReadPendingHistory` in [`tools/tillr-drain/internal/planner/pass.go`](../../tools/tillr-drain/internal/planner/pass.go) to `pendingprojection.ReadEvents`. Per [`D-CT1`](./constant-time-critical-paths.md#D-CT1), `active_item_faults`, `heavy_proof_summary`, and unified `projections.Rebuild` belong in the public leaf package `tools/tillr-drain/projections` alongside `pendingprojection`, without replacing `active_item_work`.
+- `a876ff84993d` landed telemetry-owned `control_room_rollups` in `telemetry.db` (`tools/tillr/telemetry/control_room.go`, `tools/tillr-drain/internal/telemetrydb/telemetrydb.go`, and `tools/tillr-view/control_room_metrics.go`). `active_item_faults`, `heavy_proof_summary` (and `tools/tillr-view/control_room.go` heavy-proof reads), readiness/fault reader cutovers, `tillr-store rebuild-projections`, and the `100` vs `100,000` cold-planner fixture remain unlanded.
 - The general event cache is no longer the whole-log implementation: `store.CacheSelectedEvents` in [`narrowcache.go`](../../tools/tillr/store/narrowcache.go) bounds retained bytes per store and key and reads committed deltas. Cold selected histories and consumers that still request all rows of a historical kind therefore remain in scope only where profiling demonstrates them on a critical path.
 - `items_active` and `runs_live` indexes already exist in the item and run schemas. `statepartition.ReadSnapshot` still selects all `items`, all `runs` before filtering live states in Go, all `read_only_runs`, and all `landings` in its reconciler snapshot; the existing indexes are not yet sufficient for the snapshot's read shape.
 - Tier-2 `telemetry.db` is implemented and watch reads merge it with `state.db`. The current migration covers `drain.loop-pass`, `drain.process-cpu`, `drain.read-face-timing`, `drain.lane-cpu`, and other listed telemetry kinds; preserve the tiered-storage design's distinction between high-frequency telemetry and domain-durable `drain.heavy-progress`. The 2026-12-22 finding does not prove which store operation is slow.
@@ -64,7 +65,7 @@ Measure the 2026-12-22 slow-pass shape with a focused reproduction or representa
 
 ### Task ct1: Build bounded projections and replace cold pending-history folds
 
-Implement the [`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) projection mechanism. Maintain `active_item_work`, `active_item_faults`, and `heavy_proof_summary` in `state.db`; maintain `control_room_rollups` in `telemetry.db`, alongside its authoritative `telemetry_samples`. Go-side write helpers update a projection in the same database transaction as that projection's source, provide deterministic migration/backfill and `tillr-store rebuild-projections`, and migrate planner, readiness, and fault readers off fresh full-history folds. `heavy_proof_summary` owns the current proof state and a bounded ring of the last `50` completed durations; `control_room_rollups` owns exactly the fixed `24` hourly and `7` daily efficiency buckets. Retain the selected-event cache for genuine delta readers, evict terminal items from warm in-memory state, and preserve store-replacement cursor reset semantics.
+Implement the [`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1) projection mechanism. Preserve [`tools/tillr-drain/internal/pendingprojection`](../../tools/tillr-drain/internal/pendingprojection/projection.go)'s normalized schema-v10 `active_item_work` and `active_item_pending_events` tables (landed in `b56b8f21b53d`); add `active_item_faults` and `heavy_proof_summary` in the public leaf package `tools/tillr-drain/projections` using `store.RegisterDDL`, independent per-table `store.RegisterTableBackfill` registrations (`"active_item_faults"` and `"heavy_proof_summary"`), and `store.RegisterAppendHook` (registered via [`tools/tillr-drain/schema/schema.go`](../../tools/tillr-drain/schema/schema.go)); maintain `control_room_rollups` in `telemetry.db` alongside `telemetry_samples` *(landed in `a876ff84993d`)*. Expose unified `projections.Rebuild` (delegating `active_item_work` and `active_item_pending_events` to `pendingprojection.Rebuild` and recording only `meta.projection_head_seq` in one `state.db` transaction), wire `tillr-store rebuild-projections`, migrate `tools/tillr-view/control_room.go` to read `heavy_proof_summary` without replaying unbounded history, and migrate remaining readiness and fault readers off fresh full-history folds. `heavy_proof_summary` owns the current proof state and a bounded ring of the last `50` completed durations; `control_room_rollups` owns exactly the fixed `24` hourly and `7` daily efficiency buckets. Retain the selected-event cache for genuine delta readers, evict terminal items from warm in-memory state, and preserve store-replacement cursor reset semantics.
 
 - **Seat:** `tricky`
 - **After:** ct0
