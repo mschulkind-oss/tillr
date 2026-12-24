@@ -913,6 +913,8 @@ func (l *Loop) hasSplitClosingResults() bool {
 }
 
 func (l *Loop) startSplitClosingRun(ctx context.Context, req run.Request) error {
+	_, laneDir, _ := splitclosing.Dirs(l.cfg.Root, l.cfg.LaneRoot, l.laneDirPath, req.RunID)
+	pinRequestBriefToLane(&req, laneDir)
 	runCtx := ctx
 	if loopCtx := l.getLoopCtx(); loopCtx != nil {
 		runCtx = loopCtx

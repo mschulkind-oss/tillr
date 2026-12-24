@@ -528,6 +528,13 @@ func setRequestBrief(command []string, briefPath string) []string {
 	return argv
 }
 
+func pinRequestBriefToLane(req *run.Request, laneDir string) {
+	if req == nil || req.Backend == "command" || laneDir == "" {
+		return
+	}
+	req.Command = setRequestBrief(req.Command, filepath.Join(laneDir, BriefFile))
+}
+
 // ensureRequestBrief ensures a non-command request carries an absolute --brief
 // path rooted at the item's lane directory (or node directory), replacing any
 // relative --brief path that would break when worktree is a symlink to a warm

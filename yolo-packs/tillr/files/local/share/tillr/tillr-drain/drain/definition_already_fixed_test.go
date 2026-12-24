@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -213,6 +214,7 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 				t: t, f: f,
 				report: func(req run.Request) (string, *landingOffer) {
 					if strings.HasPrefix(req.RunID, "claim-") {
+						assertRequestUsesStagedLaneBrief(t, f.laneRoot, req)
 						writeClaimVerdict(t, f, req, baseSHA, tc.verify)
 						return "RESULT: done\n", nil
 					}
@@ -290,6 +292,38 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 				t.Fatalf("lifecycle_by = %q, want the verifier run", by)
 			}
 		})
+	}
+}
+
+func assertRequestUsesStagedLaneBrief(t *testing.T, laneRoot string, req run.Request) {
+	t.Helper()
+	var brief string
+	for i := 1; i < len(req.Command); i++ {
+		switch {
+		case req.Command[i] == "--brief" && i+1 < len(req.Command):
+			brief = req.Command[i+1]
+			i++
+		case strings.HasPrefix(req.Command[i], "--brief="):
+			brief = strings.TrimPrefix(req.Command[i], "--brief=")
+		}
+	}
+	want, err := filepath.Abs(filepath.Join(laneRoot, req.LaneID, BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if brief != want {
+		t.Fatalf("claim request brief = %q, want staged lane brief %q (command %v)", brief, want, req.Command)
+	}
+	if _, err := os.Stat(brief); err != nil {
+		t.Fatalf("claim request brief %s is not staged: %v", brief, err)
+	}
+	preflight, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", `PROG=run-pi; . "$1"; preflight_brief "$2"`, "preflight", preflight, brief).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run-pi preflight refused claim brief %s: %v\n%s", brief, err, out)
 	}
 }
 

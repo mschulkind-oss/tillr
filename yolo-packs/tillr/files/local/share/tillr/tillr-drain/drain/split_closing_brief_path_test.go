@@ -12,7 +12,7 @@ import (
 )
 
 // TestSplitClosingRequestBriefPathIsTheStagedLaneBrief pins the path a split closing
-// check's pi request hands run-pi: the --brief that ensureRequestBrief gives the request
+// check's pi request hands run-pi: the --brief pinned to the closing lane
 // must be the brief.md StageBriefFiles wrote, with the same text, and preflight_brief
 // (the check run-pi makes before it launches) must accept it.
 func TestSplitClosingRequestBriefPathIsTheStagedLaneBrief(t *testing.T) {
@@ -78,7 +78,7 @@ func TestSplitClosingRequestBriefPathIsTheStagedLaneBrief(t *testing.T) {
 			t.Fatalf("closing request already names a --brief before staging: %v", req.Command)
 		}
 	}
-	ensureRequestBrief(l.cfg.LaneRoot, req)
+	pinRequestBriefToLane(req, laneDir)
 
 	briefArg := ""
 	for i := 1; i+1 < len(req.Command); i++ {
