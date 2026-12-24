@@ -2525,6 +2525,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					resumeNode = 0
 				}
 				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
+					if !conflictWorkflow {
+						w = withItemTimeout(w, item.TimeoutMS)
+					}
 					decision.Workflow = w
 					decision.NodeIndex = resumeNode
 					if useSplitDonor {
@@ -7049,7 +7052,13 @@ func itemSelect(r *store.Reader) (string, error) {
 	milestoneCol := "''"
 	trunkRepairCol := "0"
 	roadmapFileCol := "''"
+	timeoutCol := "0"
 	if r != nil {
+		if hasTimeout, err := hasItemsColumn(r, "timeout_ms"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasTimeout {
+			timeoutCol = "COALESCE(timeout_ms, 0)"
+		}
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
 			return "", storelog.ReadFailure(err)
@@ -7105,14 +7114,14 @@ func itemSelect(r *store.Reader) (string, error) {
 		}
 	}
 	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, ` + closeReasonCol + `, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + `, ` + roadmapFileCol + ` FROM items `, nil
+	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + `, ` + roadmapFileCol + `, ` + timeoutCol + ` FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 	var row ItemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.CloseReason, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.CloseReason, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile, &row.TimeoutMS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ItemRow{}, err
 		}

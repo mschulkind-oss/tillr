@@ -103,6 +103,7 @@ var itemTableColumns = []struct {
 	{"items", "intake_source", "TEXT NOT NULL DEFAULT ''"},
 	{"items", "due_at", "INTEGER"},
 	{"items", "recur_interval_ms", "INTEGER"},
+	{"items", "timeout_ms", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // EnsureItemTables creates the item tables and additive columns if absent,

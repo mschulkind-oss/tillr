@@ -120,6 +120,7 @@ type ExportItem struct {
 	EditRevision    int               `json:"edit_revision,omitempty"`
 	DueAt           *int64            `json:"due_at,omitempty"`
 	RecurIntervalMs *int64            `json:"recur_interval_ms,omitempty"`
+	TimeoutMS       int64             `json:"timeout_ms,omitempty"`
 	Criteria        []ExportCriterion `json:"criteria"`
 }
 
@@ -515,7 +516,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, timeout_ms
 		  FROM items
 		 ORDER BY CASE WHEN rank = '' THEN 1 ELSE 0 END, rank ASC, item_id ASC`)
 	if err != nil {
@@ -530,7 +531,7 @@ func Export(ctx context.Context, r *store.Reader, opts ExportOptions) (record.En
 			&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.SharedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 			&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 			&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
-			&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
+			&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur, &it.TimeoutMS,
 		); err != nil {
 			return record.Envelope{}, Internalf("scanning item: %v", err)
 		}
@@ -1637,14 +1638,14 @@ func updateExportedItemIfNeeded(ctx context.Context, tx *store.Tx, _ definition.
 		        workflow = ?, workflow_args = ?, judge_mode = ?, express = ?, exclusive = ?,
 		        waiting_on = ?, underlying_state = ?, close_reason = ?, closed_at = ?,
 		        closed_by = ?, closed_from = ?, lifecycle_reason = ?, lifecycle_by = ?,
-		        resolves_via = ?, finding = ?, intake_source = ?, due_at = ?, recur_interval_ms = ?
+		        resolves_via = ?, finding = ?, intake_source = ?, due_at = ?, recur_interval_ms = ?, timeout_ms = ?
 		  WHERE item_id = ?`,
 		it.Title, nullText(it.BodyRef), it.Task, it.State, nullText(it.DesignDoc),
 		at.UnixMilli(), it.AllowedPaths, it.SharedPaths, it.Rank, it.RoadmapFile, it.RankBefore, it.Seat, it.Prose,
 		it.Workflow, it.WorkflowArgs, it.JudgeMode, it.Express, it.Exclusive,
 		it.WaitingOn, it.UnderlyingState, it.CloseReason, it.ClosedAt,
 		it.ClosedBy, it.ClosedFrom, it.LifecycleReason, it.LifecycleBy,
-		it.ResolvesVia, it.Finding, it.IntakeSource, nullableInt64(it.DueAt), nullableInt64(it.RecurIntervalMs),
+		it.ResolvesVia, it.Finding, it.IntakeSource, nullableInt64(it.DueAt), nullableInt64(it.RecurIntervalMs), it.TimeoutMS,
 		it.ItemID,
 	); err != nil {
 		return false, Internalf("updating item %s: %v", it.ItemID, err)
@@ -1741,6 +1742,7 @@ func exportItemToPayload(it ExportItem, state string) (itemPayload, error) {
 		Exclusive:       it.Exclusive != 0,
 		DueAt:           it.DueAt,
 		RecurIntervalMs: it.RecurIntervalMs,
+		TimeoutMS:       it.TimeoutMS,
 		Criteria:        criteria,
 	}, nil
 }
@@ -1753,13 +1755,13 @@ func readExportItem(ctx context.Context, r *store.Reader, itemID string) (Export
 		       updated_at, event_seq, allowed_paths, COALESCE(shared_paths, ''), rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args,
 		       judge_mode, express, exclusive, waiting_on, underlying_state, close_reason,
 		       closed_at, closed_by, closed_from, lifecycle_reason, lifecycle_by, resolves_via,
-		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms
+		       finding, intake_source, COALESCE(edit_revision, 0), due_at, recur_interval_ms, timeout_ms
 		  FROM items WHERE item_id = ?`, itemID).Scan(
 		&it.ItemID, &it.Title, &it.BodyRef, &it.Task, &it.State, &it.DesignDoc,
 		&it.UpdatedAt, &it.EventSeq, &it.AllowedPaths, &it.SharedPaths, &it.Rank, &it.RoadmapFile, &it.RankBefore, &it.Seat, &it.Prose, &it.Workflow, &it.WorkflowArgs,
 		&it.JudgeMode, &it.Express, &it.Exclusive, &it.WaitingOn, &it.UnderlyingState, &it.CloseReason,
 		&it.ClosedAt, &it.ClosedBy, &it.ClosedFrom, &it.LifecycleReason, &it.LifecycleBy, &it.ResolvesVia,
-		&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur,
+		&it.Finding, &it.IntakeSource, &it.EditRevision, &dueAt, &recur, &it.TimeoutMS,
 	)
 	if err != nil {
 		return ExportItem{}, Internalf("reading item %s: %v", itemID, err)
@@ -1813,6 +1815,7 @@ func itemsEqual(a, b ExportItem) bool {
 		a.JudgeMode == b.JudgeMode &&
 		a.Express == b.Express &&
 		a.Exclusive == b.Exclusive &&
+		a.TimeoutMS == b.TimeoutMS &&
 		a.WaitingOn == b.WaitingOn &&
 		a.UnderlyingState == b.UnderlyingState &&
 		a.CloseReason == b.CloseReason &&

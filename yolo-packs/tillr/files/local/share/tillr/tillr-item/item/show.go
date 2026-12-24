@@ -597,6 +597,9 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 			payload.RecurIntervalMs = &v
 		}
 	}
+	if payload.TimeoutMS, err = readTimeoutMS(r, id); err != nil {
+		return itemPayload{}, time.Time{}, err
+	}
 	stored := time.UnixMilli(updatedAt).UTC()
 	payload.UpdatedAt = stored.Format(time.RFC3339)
 	if payload.AllowedPaths, err = decodeAllowedPaths(allowedPaths); err != nil {

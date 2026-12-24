@@ -102,6 +102,25 @@ func ResolveStageTimeoutMS(stage workflow.WorkflowStage, currentTimeoutMS, defau
 	return fallback
 }
 
+// withItemTimeout returns w with the item's own timeout on every write stage that is not an
+// evaluation seat. It replaces a stage's timeout_ms because a dispatched graph stores the
+// timeout it resolved. Later stages, restarts and failovers resolve from this graph, and the
+// lane lease expires on the request's timeout, so the override reaches all of them. w is
+// never modified.
+func withItemTimeout(w *workflow.Workflow, timeoutMS int) *workflow.Workflow {
+	if w == nil || timeoutMS <= 0 {
+		return w
+	}
+	bounded := *w
+	bounded.Stages = append([]workflow.WorkflowStage(nil), w.Stages...)
+	for i := range bounded.Stages {
+		if stage := &bounded.Stages[i]; stage.Kind == "agent" && stage.Access == "write" && !IsEvalSeat(stage.Seat) {
+			stage.TimeoutMS = timeoutMS
+		}
+	}
+	return &bounded
+}
+
 // ResolveStageMaxTurns returns the effective turn cap for a workflow stage.
 // On the classify seat it enforces a ceiling of DefaultClassifyMaxTurns while
 // preserving any stricter positive currentMaxTurns already set by policy.
@@ -444,8 +463,10 @@ type Decision struct {
 type ItemRow struct {
 	OwnerOwed *ownercriteria.OwnerCriterion
 	// Express is read from the stored definition before workflow seat routing.
-	Express             bool
-	StoredExpress       bool
+	Express       bool
+	StoredExpress bool
+	// TimeoutMS is the item's own wall timeout for its write stages, 0 when it sets none.
+	TimeoutMS           int
 	Exclusive           bool
 	KindDefaultWorkflow string
 	JudgeMode           string

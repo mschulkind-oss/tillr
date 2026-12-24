@@ -122,9 +122,11 @@ type itemPayload struct {
 	TrunkRepair      bool      `json:"trunk_repair"`
 	DueAt            *int64    `json:"due_at,omitempty"`
 	RecurIntervalMs  *int64    `json:"recur_interval_ms,omitempty"`
-	UpdatedAt        string    `json:"updated_at,omitempty"`
-	EventSeq         int64     `json:"event_seq,omitempty"`
-	Warning          string    `json:"warning,omitempty"`
+	// TimeoutMS is the item's own wall timeout for its write stages; 0 means none.
+	TimeoutMS int64  `json:"timeout_ms,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	EventSeq  int64  `json:"event_seq,omitempty"`
+	Warning   string `json:"warning,omitempty"`
 	// Questions and QuestionsSource are show's read-through of the design document
 	// the item points at. They are never stored: the document is the only copy.
 	Questions       []Question `json:"questions,omitempty"`
@@ -368,6 +370,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		if !hasPayloadField(env.Payload, "recur_interval_ms") {
 			payload.RecurIntervalMs = storedItemPayload.RecurIntervalMs
 		}
+		if !hasPayloadField(env.Payload, "timeout_ms") {
+			payload.TimeoutMS = storedItemPayload.TimeoutMS
+		}
 		from = storedItemPayload.State
 		if err := checkSplitMove(d, payload.ItemID, storedItemPayload.WaitingOn, payload.State); err != nil {
 			return record.Envelope{}, err
@@ -473,6 +478,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err := checkScheduleValues(payload.ItemID, payload.DueAt, payload.RecurIntervalMs); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := checkTimeoutMS(payload.ItemID, payload.TimeoutMS); err != nil {
+		return record.Envelope{}, err
+	}
 	scheduleChanged := (!existing && (payload.DueAt != nil || payload.RecurIntervalMs != nil)) ||
 		(existing && (!equalInt64Ptr(storedDueAt, payload.DueAt) || !equalInt64Ptr(storedRecurIntervalMs, payload.RecurIntervalMs)))
 	if scheduleChanged && !isScheduleAuthority(receipt.By) {
@@ -558,11 +566,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			insertState = initialState
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, shared_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, shared_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms, timeout_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, insertState, payload.DesignDoc, env.CreatedAt.UnixMilli(),
 			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
-			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
+			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
 		); err != nil {
 			return record.Envelope{}, Internalf("writing the item: %v", err)
 		}
@@ -577,7 +585,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			   title = ?, kind = ?, body_ref = ?, task = ?, state = ?,
 			   design_doc = ?, updated_at = ?,
 			   allowed_paths = ?, shared_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?, workflow = ?, workflow_args = ?, judge_mode = ?, roadmap_milestone = ?, category = ?, express = ?, exclusive = ?, trunk_repair = ?,
-			   due_at = ?, recur_interval_ms = ?,
+			   due_at = ?, recur_interval_ms = ?, timeout_ms = ?,
 			   waiting_on = CASE WHEN ? IN (?, ?) THEN waiting_on ELSE '' END,
 			   underlying_state = CASE WHEN ? IN (?, ?) THEN underlying_state ELSE '' END,
 			   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?,
@@ -586,7 +594,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State,
 			payload.DesignDoc, env.CreatedAt.UnixMilli(),
 			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
-			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
+			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
 			payload.State, lc.Blocked, lc.Closed,
 			payload.State, lc.Blocked, lc.Closed,
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
@@ -897,7 +905,7 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 	return a.State == b.State && a.Title == b.Title && a.Kind == b.Kind && a.BodyRef == b.BodyRef && a.Task == b.Task &&
 		a.DesignDoc == b.DesignDoc && a.Rank == b.Rank && a.Seat == b.Seat &&
 		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.RoadmapMilestone == b.RoadmapMilestone && a.Category == b.Category && a.Express == b.Express && a.Exclusive == b.Exclusive && a.TrunkRepair == b.TrunkRepair &&
-		equalInt64Ptr(a.DueAt, b.DueAt) && equalInt64Ptr(a.RecurIntervalMs, b.RecurIntervalMs) &&
+		a.TimeoutMS == b.TimeoutMS && equalInt64Ptr(a.DueAt, b.DueAt) && equalInt64Ptr(a.RecurIntervalMs, b.RecurIntervalMs) &&
 		slices.EqualFunc(ac, bc, func(x, y criterion) bool {
 			return x.CriterionID == y.CriterionID && x.Text == y.Text && x.State == y.State &&
 				x.ClaimClass == y.ClaimClass && x.LiveCheck == y.LiveCheck && slices.Equal(x.Supersessions, y.Supersessions)

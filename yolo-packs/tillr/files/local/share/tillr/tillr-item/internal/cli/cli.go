@@ -1514,6 +1514,7 @@ func editFace(args []string) (record.Envelope, int) {
 	seat := fs.String("seat", "", "updated seat")
 	workflow := fs.String("workflow", "", "updated workflow reference")
 	express := fs.Bool("express", false, "updated express flag")
+	timeout := fs.Duration("timeout", 0, "wall timeout for this item's write stages, e.g. 3h; the lane lease follows it and it applies from the next attempt; 0 clears it")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
 	var criteria []string
 	fs.Func("criterion", "replace non-standard criteria (repeatable)", func(s string) error {
@@ -1574,7 +1575,7 @@ func editFace(args []string) (record.Envelope, int) {
 		}
 		if len(itemIDs) > 0 || setFlags["words"] || *wordsFile != "" || *wordsStdin ||
 			setFlags["title"] || setFlags["task"] || setFlags["seat"] || setFlags["workflow"] ||
-			setFlags["express"] || setFlags["criterion"] || setFlags["path"] || setFlags["shared-path"] {
+			setFlags["express"] || setFlags["timeout"] || setFlags["criterion"] || setFlags["path"] || setFlags["shared-path"] {
 			return record.Envelope{}, fail(item.Usagef("edit --batch cannot be combined with single-item field flags"))
 		}
 		var raw []byte
@@ -1681,6 +1682,13 @@ func editFace(args []string) (record.Envelope, int) {
 	if setFlags["express"] {
 		v := *express
 		in.Express = &v
+	}
+	if setFlags["timeout"] {
+		if *timeout%time.Second != 0 {
+			return record.Envelope{}, fail(item.Usagef("--timeout %s must be a whole number of seconds", *timeout))
+		}
+		v := timeout.Milliseconds()
+		in.TimeoutMS = &v
 	}
 	if setFlags["criterion"] {
 		c := append([]string(nil), criteria...)

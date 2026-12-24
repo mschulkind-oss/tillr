@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS items (
   category TEXT NOT NULL DEFAULT '',
   due_at INTEGER,
   recur_interval_ms INTEGER,
+  timeout_ms INTEGER NOT NULL DEFAULT 0,
   generation INTEGER NOT NULL DEFAULT 0
 );
 
@@ -357,6 +358,11 @@ CREATE INDEX IF NOT EXISTS holds_active ON holds (item_id, hold_id, release_afte
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "items", "recur_interval_ms", "INTEGER"); err != nil {
+		panic(err)
+	}
+	// timeout_ms is the item's own wall timeout for its write stages; 0 means none, so the
+	// workflow stage, backend policy and drain default decide.
+	if err := store.RegisterColumn("item", "items", "timeout_ms", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "items", "generation", "INTEGER NOT NULL DEFAULT 0"); err != nil {

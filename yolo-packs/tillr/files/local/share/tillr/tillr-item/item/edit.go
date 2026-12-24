@@ -38,6 +38,7 @@ type EditSnapshot struct {
 	SharedPaths  []string        `json:"shared_paths,omitempty"`
 	Workflow     string          `json:"workflow,omitempty"`
 	Express      bool            `json:"express"`
+	TimeoutMS    int64           `json:"timeout_ms,omitempty"`
 }
 
 // EditHistoryEntry is one immutable row in item_edit_history.
@@ -70,7 +71,9 @@ type EditItemInput struct {
 	SharedPaths      *[]string         `json:"shared_paths,omitempty"`
 	Workflow         *string           `json:"workflow,omitempty"`
 	Express          *bool             `json:"express,omitempty"`
-	DenyList         DenyList          `json:"-"`
+	// TimeoutMS sets the item's own wall timeout; 0 clears it.
+	TimeoutMS *int64   `json:"timeout_ms,omitempty"`
+	DenyList  DenyList `json:"-"`
 }
 
 // EditItemResult is the outcome of one in-place edit.
@@ -248,6 +251,7 @@ func editSnapshotsEqual(a, b EditSnapshot) bool {
 		a.Seat != b.Seat ||
 		a.Workflow != b.Workflow ||
 		a.Express != b.Express ||
+		a.TimeoutMS != b.TimeoutMS ||
 		!slices.Equal(a.AllowedPaths, b.AllowedPaths) ||
 		!slices.Equal(a.SharedPaths, b.SharedPaths) ||
 		len(a.Criteria) != len(b.Criteria) {
@@ -324,7 +328,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 	if in.RequestWords == nil && in.Title == nil && in.Task == nil &&
 		in.Criteria == nil && len(in.CriterionUpdates) == 0 &&
-		in.Seat == nil && in.AllowedPaths == nil && in.SharedPaths == nil && in.Workflow == nil && in.Express == nil {
+		in.Seat == nil && in.AllowedPaths == nil && in.SharedPaths == nil && in.Workflow == nil && in.Express == nil && in.TimeoutMS == nil {
 		return EditItemResult{}, Rejectionf("edit-empty", itemID, "edit requires at least one field to update")
 	}
 	at := in.At
@@ -360,6 +364,10 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		return EditItemResult{}, Internalf("reading item %s: %v", itemID, err)
 	}
 
+	timeoutMS, err := readTimeoutMS(r, itemID)
+	if err != nil {
+		return EditItemResult{}, err
+	}
 	d, err := itemDefinition(r)
 	if err != nil {
 		return EditItemResult{}, err
@@ -418,6 +426,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		SharedPaths:  append([]string(nil), beforeSharedPaths...),
 		Workflow:     workflow,
 		Express:      expressInt != 0,
+		TimeoutMS:    timeoutMS,
 	}
 	after := EditSnapshot{
 		RequestWords: before.RequestWords,
@@ -429,6 +438,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		SharedPaths:  append([]string(nil), before.SharedPaths...),
 		Workflow:     before.Workflow,
 		Express:      before.Express,
+		TimeoutMS:    before.TimeoutMS,
 	}
 
 	if in.RequestWords != nil {
@@ -466,6 +476,12 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 	if in.Express != nil {
 		after.Express = *in.Express
+	}
+	if in.TimeoutMS != nil {
+		if err := checkTimeoutMS(itemID, *in.TimeoutMS); err != nil {
+			return EditItemResult{}, err
+		}
+		after.TimeoutMS = *in.TimeoutMS
 	}
 	if in.AllowedPaths != nil {
 		if err := checkAllowedPaths(itemID, *in.AllowedPaths); err != nil {
@@ -594,12 +610,15 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, seat_override = CASE WHEN ? THEN 1 ELSE seat_override END, workflow = ?, express = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
-		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, in.Seat != nil, after.Workflow, expressVal, newRev, at.UnixMilli(), itemID,
+		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, seat_override = CASE WHEN ? THEN 1 ELSE seat_override END, workflow = ?, express = ?, timeout_ms = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
+		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, in.Seat != nil, after.Workflow, expressVal, after.TimeoutMS, newRev, at.UnixMilli(), itemID,
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}
-	if after.Workflow != before.Workflow {
+	// A dispatched graph stores the timeout it resolved, so clearing the item's timeout also
+	// drops the stored selection; the next attempt then loads the workflow's own value.
+	timeoutCleared := before.TimeoutMS != 0 && after.TimeoutMS == 0
+	if after.Workflow != before.Workflow || timeoutCleared {
 		if err := ClearWorkflowSelection(tx, itemID); err != nil {
 			return EditItemResult{}, err
 		}
