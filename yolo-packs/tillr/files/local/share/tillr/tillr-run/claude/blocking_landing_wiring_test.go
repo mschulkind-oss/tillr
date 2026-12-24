@@ -266,7 +266,7 @@ func TestRunClaudeCallBlocksUnsetOrZeroKeepsCallSuspends(t *testing.T) {
 
 func TestRunClaudeCallBlocksNeverHijacksFooterRun(t *testing.T) {
 	harness, run, durable := runClaudeAdapterStaged(t, "footer", "TILLR_CALL_BLOCKS=1")
-	if args := readStubFile(t, harness); strings.Contains(args, "--mcp-config") || strings.Contains(args, "--settings") {
+	if args := readStubFile(t, harness); strings.Contains(args, "--mcp-config") || strings.Contains(args, "claude-settings.json") {
 		t.Fatalf("footer run under TILLR_CALL_BLOCKS=1 got delivery flags:\n%s", args)
 	}
 	if prep := readStubFile(t, run); prep != "" {

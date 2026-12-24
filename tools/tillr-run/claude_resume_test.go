@@ -62,7 +62,7 @@ func TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-			want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "fixture-model", "--effort", "medium", flag, session, "--strict-mcp-config", "--dangerously-skip-permissions", "--tools", "Read,Edit,Bash"}
+			want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "fixture-model", "--effort", "medium", flag, session, "--settings", `{"enabledPlugins":{"watchers@inline":false}}`, "--strict-mcp-config", "--dangerously-skip-permissions", "--tools", "Read,Edit,Bash"}
 			if !reflect.DeepEqual(args, want) {
 				t.Fatalf("argv=%q want=%q", args, want)
 			}

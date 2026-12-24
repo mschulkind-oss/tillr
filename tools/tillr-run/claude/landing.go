@@ -2889,17 +2889,17 @@ func parseLandingArgs(argv []string) (landingOptions, error) {
 	opts.command = positionals[0]
 	opts.rest = positionals[1:]
 	switch opts.command {
-	case "mcp", "pre-tool-use", "post-tool-use", "stop", "held", "prepare", "answer", "ending-stop", "ending-prepare":
+	case "mcp", "pre-tool-use", "post-tool-use", "stop", "held", "prepare", "answer", "ending-stop", "ending-prepare", "merge-settings":
 		return opts, nil
 	default:
-		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer, ending-stop, ending-prepare)", opts.command)
+		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer, ending-stop, ending-prepare, merge-settings)", opts.command)
 	}
 }
 
 // RunLanding is the CLI entry point for `tillr-run claude-landing`.
 func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,post-tool-use,stop,held,prepare,answer,ending-stop,ending-prepare} [options]")
+		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,post-tool-use,stop,held,prepare,answer,ending-stop,ending-prepare,merge-settings} [options]")
 		return 0
 	}
 	opts, err := parseLandingArgs(args)
@@ -2936,6 +2936,24 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err := os.WriteFile(opts.rest[2], []byte(text), 0644); err != nil {
 			return 1
 		}
+		return 0
+	}
+	if opts.command == "merge-settings" {
+		settings := map[string]any{}
+		for _, spec := range opts.rest {
+			incoming, err := loadSettingsSpec(spec)
+			if err != nil {
+				fmt.Fprintf(stderr, "landing: invalid settings: %v\n", err)
+				return 2
+			}
+			mergeSettings(settings, incoming)
+		}
+		encoded, err := json.Marshal(settings)
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(encoded))
 		return 0
 	}
 	if opts.durable == "" {

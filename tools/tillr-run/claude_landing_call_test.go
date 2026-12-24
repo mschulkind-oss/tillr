@@ -111,7 +111,7 @@ func TestClaudeFooterRunGetsNoDeliveryServer(t *testing.T) {
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGV\"\ncat >/dev/null\n")
 	argv := filepath.Join(dir, "argv")
 	runClaudeAdapter(t, adapter, worktree, durable, bin, "new", "STUB_ARGV="+argv)
-	if args := readFile(t, argv); strings.Contains(args, "--mcp-config") || strings.Contains(args, "--settings") {
+	if args := readFile(t, argv); strings.Contains(args, "--mcp-config") || strings.Contains(args, "claude-settings.json") {
 		t.Fatalf("a footer run got delivery flags:\n%s", args)
 	}
 }

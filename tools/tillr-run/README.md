@@ -240,7 +240,9 @@ samples** with no output or CPU activity. The interval and count are constants i
 [the run package](./run/settled.go), with injected sample instants in the tests.
 New stdout, stderr (including the adapter's separate stream error file), CPU ticks,
 or changed group membership restarts the count. A new `agent_start` removes the
-settlement evidence. A resumed execution cannot reuse an earlier segment's footer.
+settlement evidence. For a `claude` or `claude-<role>` backend the settlement event is
+Claude Code's `result` line without `is_error`, and a later turn (`system` `init`,
+`assistant` or `user`) or a failed `result` removes it. A resumed execution cannot reuse an earlier segment's footer.
 
 If Pi's last assistant turn has neither visible text nor a tool call, the extractor
 reports a missing result even if an earlier turn printed a footer or Pi exited zero.

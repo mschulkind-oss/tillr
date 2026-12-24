@@ -161,9 +161,23 @@ func (m *settledMonitor) observe() error {
 			Messages     []providerTurn  `json:"messages"`
 			Success      *bool           `json:"success"`
 			FinalError   string          `json:"finalError"`
+			IsError      bool            `json:"is_error"`
+			Subtype      string          `json:"subtype"`
 		}
 		if json.Unmarshal(line, &e) != nil {
 			continue
+		}
+		if isClaudeBackend(m.backend) {
+			// Claude Code's settlement is its final `result`. It stays alive after one when
+			// a plugin or background task can still prompt it; a prompt opens a new turn,
+			// which takes the evidence back.
+			switch {
+			case e.Type == "result" && !e.IsError:
+				m.settledAt = time.Now().UTC().Format(time.RFC3339Nano)
+			case e.Type == "result", e.Type == "assistant", e.Type == "user",
+				e.Type == "system" && e.Subtype == "init":
+				m.unsettle()
+			}
 		}
 		switch e.Type {
 		case "message", "message_end", "turn_end":
@@ -204,9 +218,7 @@ func (m *settledMonitor) observe() error {
 				m.repeating = repeatingCall(e.Tool, e.Action, e.Shape, e.Args, e.Streak)
 			}
 		case "agent_start":
-			m.settledAt = ""
-			m.ready = false
-			m.idle = 0
+			m.unsettle()
 		}
 		if m.stallDetector != nil && m.stall == nil {
 			if stall := m.stallDetector.observeLine(line); stall != nil {
@@ -219,6 +231,19 @@ func (m *settledMonitor) observe() error {
 		}
 	}
 	return nil
+}
+
+// unsettle drops the settlement evidence when the session starts another turn.
+func (m *settledMonitor) unsettle() {
+	m.settledAt = ""
+	m.ready = false
+	m.idle = 0
+}
+
+// isClaudeBackend reports whether a backend is Claude Code: `claude` or a seat alias
+// `claude-<role>`, the names run-claude accepts.
+func isClaudeBackend(backend string) bool {
+	return backend == "claude" || strings.HasPrefix(backend, "claude-")
 }
 
 func (m *settledMonitor) silenceRevision() int64 {

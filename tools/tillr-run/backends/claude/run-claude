@@ -92,7 +92,12 @@ check_wall "$wall"
 if [ "$probe" -eq 1 ] && { [ -z "$wall" ] || [ "$wall" -eq 0 ]; }; then
     wall=60
 fi
-subscription_settings=
+# The settings every launch carries. The owner's `watchers` plugin arms background watchers
+# (CI after a push, for one) that hold a headless session open after its final result and
+# prompt it again, so a finished lane kept its berth until its lease ran out. A lane has the
+# drain to wake it, so the plugin is off here; every other plugin still loads. `@inline` is
+# the source the harness gives a plugin it loads from a directory.
+base_settings='{"enabledPlugins":{"watchers@inline":false}}'
 case $account in
     "") ;;
     subscription)
@@ -104,7 +109,7 @@ case $account in
         for var in $(env | sed -n 's/^\(ANTHROPIC_DEFAULT_[^=]*\)=.*/\1/p'); do
             unset "$var"
         done
-        subscription_settings='{"env":{"CLAUDE_CODE_USE_BEDROCK":"","ANTHROPIC_BEDROCK_REGION_PREFIX":"","ANTHROPIC_SMALL_FAST_MODEL":"","ANTHROPIC_DEFAULT_FABLE_MODEL":"","ANTHROPIC_DEFAULT_FABLE_MODEL_NAME":"","ANTHROPIC_DEFAULT_HAIKU_MODEL":"","ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME":"","ANTHROPIC_DEFAULT_OPUS_MODEL":"","ANTHROPIC_DEFAULT_OPUS_MODEL_NAME":"","ANTHROPIC_DEFAULT_SONNET_MODEL":"","ANTHROPIC_DEFAULT_SONNET_MODEL_NAME":""}}'
+        base_settings='{"enabledPlugins":{"watchers@inline":false},"env":{"CLAUDE_CODE_USE_BEDROCK":"","ANTHROPIC_BEDROCK_REGION_PREFIX":"","ANTHROPIC_SMALL_FAST_MODEL":"","ANTHROPIC_DEFAULT_FABLE_MODEL":"","ANTHROPIC_DEFAULT_FABLE_MODEL_NAME":"","ANTHROPIC_DEFAULT_HAIKU_MODEL":"","ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME":"","ANTHROPIC_DEFAULT_OPUS_MODEL":"","ANTHROPIC_DEFAULT_OPUS_MODEL_NAME":"","ANTHROPIC_DEFAULT_SONNET_MODEL":"","ANTHROPIC_DEFAULT_SONNET_MODEL_NAME":""}}'
         ;;
     *) refuse "unknown account '$account' (expected 'subscription')" ;;
 esac
@@ -142,7 +147,7 @@ if [ "$probe" -eq 1 ]; then
     set -- claude -p --output-format stream-json --verbose \
         --model "$model" --effort "$effort" \
         --no-session-persistence --tools "" --max-turns 1 \
-        ${subscription_settings:+--settings} ${subscription_settings:+"$subscription_settings"} \
+        ${base_settings:+--settings} ${base_settings:+"$base_settings"} \
         --strict-mcp-config --dangerously-skip-permissions \
         "$@"
     if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
@@ -302,16 +307,16 @@ if [ -n "$goal_base" ] && { [ -n "$call_blocks" ] || [ "$staged_capability" = ca
         esac
     done
     prepared=$("${TILLR_RUN_BIN:-tillr-run}" claude-landing prepare --durable "$landing_dir" --base "$goal_base" \
-        ${subscription_settings:+--settings-json} ${subscription_settings:+"$subscription_settings"} \
+        ${base_settings:+--settings-json} ${base_settings:+"$base_settings"} \
         --extra-settings-file "$extra_settings_file" ${call_blocks:+--blocking} 2>>"$err") ||
         refuse "cannot write the delivery call's MCP and settings files"
     rm -f -- "$extra_settings_file"
     if [ -n "$call_blocks" ]; then
         printf '%s\n' call-blocks > "$landing_dir/ending-capability"
     fi
-    # The generated settings carry the subscription override and any harness_args --settings,
+    # The generated settings carry the base settings and any harness_args --settings,
     # so one --settings is passed.
-    subscription_settings=
+    base_settings=
     landing_args="--mcp-config $landing_dir/claude-mcp.json --settings $landing_dir/claude-settings.json"
     # A call-blocks run receives each answer inside its blocked tool call, never by resume.
     if [ -z "$call_blocks" ] && [ -e "$landing_dir/landing-answer.json" ]; then
@@ -429,10 +434,10 @@ process.stdout.write([...set].join(","));
                 esac
             done
             if guard_settings_out=$("${TILLR_RUN_BIN:-tillr-run}" claude-design-guard prepare --policy "$subagent_policy" --durable "$guard_dir" \
-                ${subscription_settings:+--settings-json} ${subscription_settings:+"$subscription_settings"} \
+                ${base_settings:+--settings-json} ${base_settings:+"$base_settings"} \
                 --extra-settings-file "$guard_extra_settings" --scout-fallback "$scout_fallback_file"); then
                 guard_settings=$guard_settings_out
-                subscription_settings=
+                base_settings=
             fi
             rm -f -- "$guard_extra_settings" 2>/dev/null || true
         fi
@@ -455,6 +460,40 @@ if [ -z "$landing_args" ] && [ -n "${TILLR_NODE_ENDING_CONTRACT:-}" ] && [ -n "$
     fi
 fi
 
+# The harness honors only the last `--settings` it is given, so the settings of a run that
+# has several sources (the base settings, the design guard, the node-ending guard and the
+# policy row's own) are merged into one. The delivery call's `prepare` already did this.
+merge_settings() {
+    base_settings=$("${TILLR_RUN_BIN:-tillr-run}" claude-landing merge-settings -- "$base_settings" "$1" 2>>"$err") ||
+        refuse "cannot merge the run's settings with '$1'"
+}
+if [ -z "$landing_args" ]; then
+    if [ -n "$guard_settings" ]; then
+        # The design guard's file already holds the base settings and the policy row's.
+        base_settings=$guard_settings
+    fi
+    if [ -n "$ending_args" ]; then
+        merge_settings "$ending_dir/claude-ending-settings.json"
+    fi
+    arg_count=$#
+    arg_index=0
+    while [ "$arg_index" -lt "$arg_count" ]; do
+        arg=$1
+        shift
+        arg_index=$((arg_index + 1))
+        case $arg in
+            --settings)
+                [ "$arg_index" -lt "$arg_count" ] || refuse "--settings in harness arguments needs a value"
+                merge_settings "$1"
+                shift
+                arg_index=$((arg_index + 1))
+                ;;
+            --settings=*) merge_settings "${arg#--settings=}" ;;
+            *) set -- "$@" "$arg" ;;
+        esac
+    done
+fi
+
 # The harness argv is built in front of the harness arguments still sitting in "$@", so
 # they keep their own words and order with no re-quoting. `${session:+...}` adds the pair
 # only when there is a session id to pass.
@@ -472,14 +511,12 @@ set -- claude -p --output-format stream-json --verbose \
     --model "$model" --effort "$effort" \
     ${max_turns:+--max-turns} ${max_turns:+"$max_turns"} \
     ${session:+"$session_flag"} ${session:+"$session"} \
-    ${subscription_settings:+--settings} ${subscription_settings:+"$subscription_settings"} \
-    ${guard_settings:+--settings} ${guard_settings:+"$guard_settings"} \
+    ${base_settings:+--settings} ${base_settings:+"$base_settings"} \
     ${disallowed_tools:+--disallowedTools} ${disallowed_tools:+"$disallowed_tools"} \
     --strict-mcp-config --dangerously-skip-permissions \
     ${landing_args:+--mcp-config} ${landing_args:+"$landing_dir/claude-mcp.json"} \
     ${landing_args:+--settings} ${landing_args:+"$landing_dir/claude-settings.json"} \
     ${ending_args:+--mcp-config} ${ending_args:+"$ending_dir/claude-ending-mcp.json"} \
-    ${ending_args:+--settings} ${ending_args:+"$ending_dir/claude-ending-settings.json"} \
     ${agents_json:+--agents} ${agents_json:+"$agents_json"} \
     "$@"
 

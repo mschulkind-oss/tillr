@@ -73,6 +73,13 @@ and no wrapper is prepended.
   and passes `--settings` clearing those keys from `~/.claude/settings.json` so Claude Code
   authenticates with the saved subscription login instead of Amazon Bedrock; leaving
   `account` unset preserves the ambient environment.
+- **The `watchers` plugin is off.** Every launch passes
+  `"enabledPlugins":{"watchers@inline":false}` in `--settings`. That plugin arms background
+  watchers, such as one on CI after a push, which keep a headless session alive after its
+  final `result` and prompt it again. Other plugins still load. The harness honors only the
+  last `--settings` it is given, so outside `--probe` the adapter merges its own settings
+  with a row's `--settings` and passes one. If a session still lingers, the runner's
+  [settled-harness rule](../../README.md#ending-a-settled-harness-that-lingers) ends it.
 - **The recording seam** is the same as `run-pi`'s: with a run id in the environment,
   `BASH_ENV`, `TILLR_TRACE_DIR` and `TILLR_REPO_ROOT` are exported, all fail-open. No
   `GIT_TRACE2_*` variable is exported, and any the loop carries are unset. The table is in

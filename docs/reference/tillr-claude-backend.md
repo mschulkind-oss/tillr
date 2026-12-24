@@ -132,6 +132,9 @@ claude -p --output-format stream-json --verbose \
 - **`--strict-mcp-config` is always passed.** A run sees only the servers the adapter or its row
   names with `--mcp-config`. A worker with an account's mail, calendar and chat connectors is a
   worker that can act outside the repository, and nothing in a brief needs them.
+- **The `watchers` plugin is disabled** through `--settings`, because a watcher it arms keeps a
+  finished headless session alive. The [adapter README](../../tools/tillr-run/backends/claude/README.md)
+  has the detail.
 - **`YOLO_NO_LAUNCH_FLAGS=1` is exported and the permission flag is passed by the adapter**, so
   the argument list is the same whether or not a launcher wraps `claude`.
 - **The lane markers are exported** exactly as `run-pi` exports them, along with the recording
