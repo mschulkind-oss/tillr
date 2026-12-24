@@ -531,11 +531,13 @@ func SessionHoldsCall(r *store.Reader, session string) (bool, error) {
 func GateJudgmentEpoch(r *store.Reader, runID string) (int64, error) {
 	var seq int64
 	err := r.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE
+ (kind=? AND object_type='run' AND object_id=?) OR
  (kind=? AND object_id=?) OR
  (kind=? AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.reason') IN (?,?)) OR
  (kind=? AND object_id=? AND json_extract(payload,'$.kept_candidate')=1) OR
  (kind=? AND object_id=? AND json_extract(payload,'$.step')=?) OR
  (kind=? AND object_type='run' AND object_id=?)`,
+		GateStartedKind, runID,
 		gateStallHeldKind, runID,
 		faults.ClearedKind, runID, stopGateHarnessError, reasonGateStalled,
 		FixerAttachedKind, runID,

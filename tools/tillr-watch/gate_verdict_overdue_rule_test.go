@@ -60,7 +60,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "operator-session" ||
-		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.LegacyGateVerdictKind, wire.GateVerdictKind, wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.LegacyGateVerdictKind, wire.GateVerdictKind, "drain.gated", wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
 		rule.When.GroupBy != "object_id" ||
 		rule.When.Pattern != watch.DurationWithoutEvent ||
 		rule.When.ThresholdDuration != 3650*time.Second ||
@@ -284,6 +284,47 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		setItemState("item-open", "closed")
 		if notices := pending(); len(notices) != 0 {
 			t.Fatalf("closing item-open should resolve %s for run-open-1, got %+v", ruleID, notices)
+		}
+	})
+
+	t.Run("re-examined candidate reaching drain.gated does not fire on later dirty-trunk hold", func(t *testing.T) {
+		ctx, st, now, pending := newHarness(t, []watch.Rule{rule}, t0)
+		const (
+			runID  = "run-item-design-design-planning-index-measurement-a4-n1"
+			itemID = "item-design-design-planning-index-measurement"
+		)
+		appendRunEvent := func(kind string, at time.Time, payload any) {
+			t.Helper()
+			body, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := runID
+			if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Append(event.Event{Kind: kind, ObjectType: "run", ObjectID: &id, At: at, Payload: body})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// The candidate was already judged, then a loop re-examination started the gate again.
+		*now = t0.Add(-3 * time.Minute)
+		appendGateStarted(ctx, t, st, runID, itemID, "lane-6", "1111bbbb", *now)
+		appendGateVerdict(ctx, t, st, runID, itemID, "lane-6", "2222bbbb", "pass", 32, now.Add(time.Millisecond*32))
+
+		*now = t0
+		appendGateStarted(ctx, t, st, runID, itemID, "lane-6", "1111bbbb", *now)
+		appendRunEvent("drain.gated", now.Add(32*time.Millisecond), map[string]any{
+			"item_id": itemID, "run_id": runID, "lane_id": "lane-6", "base_sha": "1111bbbb",
+		})
+		appendRunEvent("drain.trunk-path-dirty", now.Add(time.Second), map[string]any{
+			"item_id": itemID, "run_id": runID, "lane_id": "lane-6", "reason": "trunk-path-dirty: docs/plans/index.md",
+		})
+
+		*now = t0.Add(3650 * time.Second)
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("re-examined candidate already advanced to drain.gated opened overdue notices: %+v", notices)
 		}
 	})
 

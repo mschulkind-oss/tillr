@@ -157,8 +157,8 @@ exit 0
 			t.Fatalf("Gate(%s) outcome = %q, want %q", c.RunID, res.out.Outcome, drain.GatePassed)
 		}
 
-		var startedSeqs []int64
-		var planSeq, verdictSeq int64
+		var startedSeqs, verdictSeqs []int64
+		var planSeq int64
 		for _, e := range eventsOf(t, storePath) {
 			if e.ObjectID == nil || *e.ObjectID != c.RunID {
 				continue
@@ -177,14 +177,22 @@ exit 0
 			case drain.GatePlanKind:
 				planSeq = e.Seq
 			case drain.GateVerdictKind:
-				verdictSeq = e.Seq
+				verdictSeqs = append(verdictSeqs, e.Seq)
 			}
 		}
 		if len(startedSeqs) != wantCount {
 			t.Fatalf("after gate finished for %s: gate.started count = %d, want %d", c.RunID, len(startedSeqs), wantCount)
 		}
-		if wantCount == 1 && (startedSeqs[0] >= planSeq || startedSeqs[0] >= verdictSeq) {
-			t.Fatalf("gate.started seq %d should precede gate.plan (%d) and gate.verdict (%d)", startedSeqs[0], planSeq, verdictSeq)
+		if len(verdictSeqs) != wantCount {
+			t.Fatalf("after gate finished for %s: gate.verdict count = %d, want one per gate.started (%d)", c.RunID, len(verdictSeqs), wantCount)
+		}
+		if wantCount == 1 && (startedSeqs[0] >= planSeq || startedSeqs[0] >= verdictSeqs[0]) {
+			t.Fatalf("gate.started seq %d should precede gate.plan (%d) and gate.verdict (%d)", startedSeqs[0], planSeq, verdictSeqs[0])
+		}
+		for i := range startedSeqs {
+			if startedSeqs[i] >= verdictSeqs[i] {
+				t.Fatalf("gate start %d seq %d should precede paired verdict seq %d for %s", i+1, startedSeqs[i], verdictSeqs[i], c.RunID)
+			}
 		}
 	}
 
