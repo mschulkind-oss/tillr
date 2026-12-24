@@ -97,7 +97,10 @@ func landArgs(c Candidate) []string {
 	if c.BaseRef != "" {
 		args = append(args, "--base-ref", c.BaseRef)
 	}
-	if c.WorkerHeadSHA != "" {
+	if c.TakeInHeadSHA != "" {
+		// WorkerHeadSHA is then the loop's take-in merge, whose subject must not land.
+		args = append(args, "--message-from", c.TakeInHeadSHA)
+	} else if c.WorkerHeadSHA != "" {
 		args = append(args, "--message-from", c.WorkerHeadSHA)
 	}
 	if c.LandingKind == "early" || c.BlockConflict != nil {

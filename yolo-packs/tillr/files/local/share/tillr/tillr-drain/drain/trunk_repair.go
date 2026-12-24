@@ -1315,6 +1315,7 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	oldHead := candidate.HeadSHA
 	candidate.BaseSHA = rebaseTarget
 	candidate.HeadSHA = head
+	candidate.ClearTakeIn()
 	if candidate.RebasedFromHead == "" && oldHead != "" && oldHead != head {
 		candidate.RebasedFromHead = oldHead
 	}
@@ -1447,6 +1448,7 @@ func (l *Loop) rebaseCandidateOntoTip(ctx context.Context, candidate Candidate, 
 	candidate.HeadSHA = head
 	candidate.WorkerHeadSHA = ""
 	candidate.RetirementTreeSHA = ""
+	candidate.ClearTakeIn()
 	if candidate.RebasedFromHead == "" && oldHead != "" && oldHead != head {
 		candidate.RebasedFromHead = oldHead
 	}
@@ -1595,6 +1597,7 @@ func (l *Loop) replayOffBaseCandidate(ctx context.Context, candidate Candidate) 
 	}
 	oldHead := candidate.HeadSHA
 	candidate.HeadSHA = head
+	candidate.ClearTakeIn()
 	if candidate.RebasedFromHead == "" && oldHead != head {
 		candidate.RebasedFromHead = oldHead
 	}

@@ -15,6 +15,9 @@ type Candidate struct {
 	// (HeadOld). It stays paired with the replayed head.
 	WorkerHeadOld string
 	BaseNew       string
+	// MessageFrom, when set, is the worker commit whose message and identity the replayed
+	// worker commit keeps: the original is then the loop's take-in merge of the trunk.
+	MessageFrom string
 }
 
 // Conflict is a replay the three-way merge could not complete. Paths are sorted and unique,
@@ -67,7 +70,7 @@ func (r Repo) ReplayCandidate(ctx context.Context, m *CommitMap, c Candidate) (R
 	}
 	onto, mergeBase := c.BaseNew, c.BaseOld
 	if paired {
-		w, conflict, err := r.replayOne(ctx, mergeBase, onto, c.WorkerHeadOld)
+		w, conflict, err := r.replayOne(ctx, mergeBase, onto, c.WorkerHeadOld, c.MessageFrom)
 		if err != nil || conflict != nil {
 			out.Conflict = conflict
 			return out, err
@@ -75,7 +78,11 @@ func (r Repo) ReplayCandidate(ctx context.Context, m *CommitMap, c Candidate) (R
 		out.WorkerHeadNew = w
 		onto, mergeBase = w, c.WorkerHeadOld
 	}
-	h, conflict, err := r.replayOne(ctx, mergeBase, onto, c.HeadOld)
+	headMessage := c.MessageFrom
+	if paired {
+		headMessage = ""
+	}
+	h, conflict, err := r.replayOne(ctx, mergeBase, onto, c.HeadOld, headMessage)
 	if err != nil || conflict != nil {
 		out.WorkerHeadNew, out.Conflict = "", conflict
 		return out, err
@@ -87,7 +94,7 @@ func (r Repo) ReplayCandidate(ctx context.Context, m *CommitMap, c Candidate) (R
 	return out, nil
 }
 
-func (r Repo) replayOne(ctx context.Context, mergeBase, onto, commit string) (string, *Conflict, error) {
+func (r Repo) replayOne(ctx context.Context, mergeBase, onto, commit, messageFrom string) (string, *Conflict, error) {
 	res, err := r.git(ctx, nil, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "--merge-base="+mergeBase, onto, commit)
 	if err != nil && res.code != 1 {
 		return "", nil, err
@@ -109,7 +116,10 @@ func (r Repo) replayOne(ctx context.Context, mergeBase, onto, commit string) (st
 		return "", &Conflict{Commit: commit, Paths: paths}, nil
 	}
 	tree := strings.TrimSpace(lines[0])
-	raw, err := r.git(ctx, nil, "", "cat-file", "commit", commit)
+	if messageFrom == "" {
+		messageFrom = commit
+	}
+	raw, err := r.git(ctx, nil, "", "cat-file", "commit", messageFrom)
 	if err != nil {
 		return "", nil, err
 	}
@@ -122,7 +132,7 @@ func (r Repo) replayOne(ctx context.Context, mergeBase, onto, commit string) (st
 		}
 		name, date, ok := splitIdent(val)
 		if !ok {
-			return "", nil, fmt.Errorf("commit %s has a malformed %s line", commit, key)
+			return "", nil, fmt.Errorf("commit %s has a malformed %s line", messageFrom, key)
 		}
 		prefix := "GIT_AUTHOR_"
 		if key == "committer" {

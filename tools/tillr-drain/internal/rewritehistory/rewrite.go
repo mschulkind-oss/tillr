@@ -391,7 +391,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 			if mapped, _, _ := commitMap.Lookup(info.HeadSHA); mapped == "" {
 				// Adopt the kept commit, replaying it onto bNew. A paired retirement keeps
 				// its worker commit replayed first, so the pair is re-bound together.
-				kc := Candidate{BaseOld: info.BaseSHA, HeadOld: keptOID, WorkerHeadOld: info.WorkerHeadSHA, BaseNew: bNew}
+				kc := Candidate{BaseOld: info.BaseSHA, HeadOld: keptOID, WorkerHeadOld: info.WorkerHeadSHA, BaseNew: bNew, MessageFrom: rawString(info.CandidateRaw, takeInHeadKey)}
 				if info.WorkerHeadSHA == "" || info.WorkerHeadSHA == keptOID {
 					kc.WorkerHeadOld = ""
 					kc.BaseOld, _ = repo.FirstParent(ctx, keptOID)
@@ -460,6 +460,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 			HeadOld:       info.HeadSHA,
 			WorkerHeadOld: info.WorkerHeadSHA,
 			BaseNew:       bNew,
+			MessageFrom:   rawString(info.CandidateRaw, takeInHeadKey),
 		})
 		if err != nil {
 			return res, fmt.Errorf("replaying candidate %s (%s): %w", info.RunID, info.ItemID, err)
@@ -481,6 +482,9 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		raw["observed_trunk"] = newTip
 		if err := translateCarriedRaw(ctx, repo, raw, replayed); err != nil {
 			return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
+		}
+		if replayed.Adopted {
+			carryTakeIn(commitMap, info.CandidateRaw, raw)
 		}
 		changed := bindingChanged(info, replayed.BaseNew, replayed.HeadNew, replayed.WorkerHeadNew)
 		raw["gate_binding_changed"] = changed
@@ -567,7 +571,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 			parent, err := repo.FirstParent(ctx, cr.OID)
 			if err == nil && parent != "" {
 				if pNew, perr := resolveSHA(parent); perr == nil && pNew != "" {
-					replayedOID, conflict, rerr := repo.replayOne(ctx, parent, pNew, cr.OID)
+					replayedOID, conflict, rerr := repo.replayOne(ctx, parent, pNew, cr.OID, "")
 					if rerr == nil && conflict == nil && replayedOID != "" {
 						custodyMoves = append(custodyMoves, refMove{name: cr.Name, oid: replayedOID})
 						continue
@@ -1355,10 +1359,36 @@ func adoptKeptHead(ctx context.Context, repo Repo, keptOID string, c Candidate) 
 	return replayed, nil
 }
 
+// takeInHeadKey and takeInTipKey name a candidate's recorded trunk take-in: the worker head
+// and the trunk tip its loop-owned merge joined.
+const (
+	takeInHeadKey = "take_in_head_sha"
+	takeInTipKey  = "take_in_tip_sha"
+)
+
+func rawString(raw map[string]any, key string) string {
+	v, _ := raw[key].(string)
+	return v
+}
+
+// carryTakeIn maps the take-in of an adopted candidate, whose merge commit survived the
+// rewrite with its parents. A take-in missing from the map stays dropped.
+func carryTakeIn(m *CommitMap, old, raw map[string]any) {
+	head, _, _ := m.Lookup(rawString(old, takeInHeadKey))
+	tip, _, _ := m.Lookup(rawString(old, takeInTipKey))
+	if head != "" && tip != "" {
+		raw[takeInHeadKey], raw[takeInTipKey] = head, tip
+	}
+}
+
 // translateCarriedRaw rewrites the pre-rewrite worker and retirement bindings of a carried
 // candidate to the replayed commits. recoverRetirement checks retirement_tree_sha strictly against
 // the replayed head. An unpaired replay has no retirement, so both stale bindings are dropped.
+// A replay flattens a take-in merge into one commit that keeps the worker's message
+// (Candidate.MessageFrom), so the take-in record is dropped too.
 func translateCarriedRaw(ctx context.Context, repo Repo, raw map[string]any, replayed Replayed) error {
+	delete(raw, takeInHeadKey)
+	delete(raw, takeInTipKey)
 	if replayed.WorkerHeadNew == "" {
 		delete(raw, "worker_head_sha")
 		delete(raw, "retirement_tree_sha")
@@ -1409,6 +1439,11 @@ func applyCandidateMap(info *pendingCandidateInfo, raw map[string]any) {
 	merged := copyMap(info.CandidateRaw)
 	for k, v := range raw {
 		merged[k] = v
+	}
+	if head := rawString(raw, "head_sha"); head != "" && head != info.HeadSHA && rawString(raw, takeInHeadKey) == "" {
+		// A new head without a take-in was rewritten, which drops the earlier record.
+		delete(merged, takeInHeadKey)
+		delete(merged, takeInTipKey)
 	}
 	info.CandidateRaw = merged
 	if v, ok := raw["base_sha"].(string); ok && v != "" {

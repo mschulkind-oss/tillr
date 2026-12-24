@@ -93,8 +93,13 @@ type Candidate struct {
 	// WorkerHeadSHA and RetirementTreeSHA bind loop-owned maintenance to the
 	// worker commit and the exact staged tree. The intent is persisted before committing,
 	// so a restarted loop can recover HEAD without exempting any worker change from its fence.
-	WorkerHeadSHA      string                   `json:"worker_head_sha,omitempty"`
-	RetirementTreeSHA  string                   `json:"retirement_tree_sha,omitempty"`
+	WorkerHeadSHA     string `json:"worker_head_sha,omitempty"`
+	RetirementTreeSHA string `json:"retirement_tree_sha,omitempty"`
+	// TakeInHeadSHA and TakeInTipSHA record the worker head and trunk tip of a take-in
+	// merge made because the item's block landed after the candidate's base. The merge is
+	// loop-owned, so the landed message still comes from TakeInHeadSHA.
+	TakeInHeadSHA      string                   `json:"take_in_head_sha,omitempty"`
+	TakeInTipSHA       string                   `json:"take_in_tip_sha,omitempty"`
 	WorkerSession      *flowgraph.WorkerSession `json:"worker_session,omitempty"`
 	DeferGateJudgment  bool                     `json:"-"` // an ordinary phase's result may not be the final gate verdict
 	Reenabled          []string                 `json:"-"` // disabled-list entries the candidate removes; each runs once after the gate
@@ -236,3 +241,11 @@ type PieceScopeEscape struct {
 	Session *flowgraph.WorkerSession
 	Paths   []string
 }
+
+// PendingTakeIn reports a recorded trunk take-in that no retirement binding covers yet.
+func (c Candidate) PendingTakeIn() bool {
+	return c.TakeInTipSHA != "" && c.RetirementTreeSHA == "" && c.WorkerHeadSHA == ""
+}
+
+// ClearTakeIn drops a take-in record once the candidate's commits are rewritten.
+func (c *Candidate) ClearTakeIn() { c.TakeInHeadSHA, c.TakeInTipSHA = "", "" }

@@ -1034,6 +1034,7 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	detail := undeclaredAtTipDetail(undeclared, stillDeclared, base, tip, moved)
 	if moved != "" {
 		candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = tip, moved, moved
+		candidate.ClearTakeIn()
 	}
 	candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
 	candidate.TrunkMoved = true
@@ -1111,6 +1112,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		detail := repairedAtTipDetail(gate.FailingChecks, oldBase, reading.RepairedAt, moved)
 		if moved != "" {
 			candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = reading.RepairedAt, moved, moved
+			candidate.ClearTakeIn()
 		}
 		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
 		l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt))

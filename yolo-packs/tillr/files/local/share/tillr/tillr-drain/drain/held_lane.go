@@ -264,7 +264,7 @@ func (l *Loop) recordedHeadKeep(ctx context.Context, work *pendingWork, reason s
 	if head == c.HeadSHA || head == repairReset || head == work.ReleasePending {
 		return "", nil
 	}
-	if c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "" {
+	if (c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "") || c.PendingTakeIn() {
 		if retired, err := l.recoverRetirement(ctx, c); err == nil && retired.HeadSHA == head {
 			return retiredHeadKeep, nil
 		}

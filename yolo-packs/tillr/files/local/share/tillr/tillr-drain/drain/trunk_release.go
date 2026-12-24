@@ -647,7 +647,7 @@ func (l *Loop) candidateCommitAvailable(ctx context.Context, work *pendingWork) 
 	if head == c.HeadSHA {
 		return true
 	}
-	if c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "" {
+	if (c.WorkerHeadSHA != "" && c.RetirementTreeSHA != "") || c.PendingTakeIn() {
 		if retired, rerr := l.recoverRetirement(ctx, c); rerr == nil && retired.HeadSHA == head {
 			return true
 		}

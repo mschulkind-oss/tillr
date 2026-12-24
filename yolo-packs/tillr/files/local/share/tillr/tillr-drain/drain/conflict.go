@@ -535,7 +535,7 @@ func (l *Loop) repairMirrorOnlyConflict(ctx context.Context, candidate Candidate
 			return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
 		}
 	}
-	msg, err := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%B", reapplyHead)
+	msg, err := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%B", messageHead(candidate, reapplyHead))
 	if err != nil || strings.TrimSpace(msg) == "" {
 		msg = "chore: reapply candidate onto trunk"
 	} else {
@@ -553,6 +553,7 @@ func (l *Loop) repairMirrorOnlyConflict(ctx context.Context, candidate Candidate
 	repaired.HeadSHA = newHead
 	repaired.WorkerHeadSHA = ""
 	repaired.RetirementTreeSHA = ""
+	repaired.ClearTakeIn()
 	repaired.MirrorRepairCount = candidate.MirrorRepairCount + 1
 	if repaired.RebasedFromHead == "" && reapplyHead != "" && reapplyHead != newHead {
 		repaired.RebasedFromHead = reapplyHead
@@ -563,6 +564,15 @@ func (l *Loop) repairMirrorOnlyConflict(ctx context.Context, candidate Candidate
 	l.reportf("loop: %s conflicted only on pack mirror paths (%s); repaired mechanically onto %s without a worker run\n",
 		candidate.ItemID, strings.Join(mirrorModules, ", "), shortSHA(mainSHA))
 	return l.verify(ctx, &repaired, result, timing)
+}
+
+// messageHead is the commit a reapplied change takes its message and author from: the
+// worker's own head when reapplyHead is the loop's take-in merge.
+func messageHead(candidate Candidate, reapplyHead string) string {
+	if candidate.TakeInHeadSHA != "" {
+		return candidate.TakeInHeadSHA
+	}
+	return reapplyHead
 }
 
 func (l *Loop) mechanicalRebaseFromTree(ctx context.Context, candidate Candidate, mainSHA, reapplyHead, tree string, result *LoopResult, timing *PassTiming) (string, bool, error) {
@@ -586,15 +596,16 @@ func (l *Loop) mechanicalRebaseFromTree(ctx context.Context, candidate Candidate
 		l.reportf("loop: %s change is already on %s\n", candidate.ItemID, shortSHA(mainSHA))
 		return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
 	}
+	source := messageHead(candidate, reapplyHead)
 	var commitArgs []string
-	if author, aErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%an <%ae>", reapplyHead); aErr == nil && strings.TrimSpace(author) != "" {
+	if author, aErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%an <%ae>", source); aErr == nil && strings.TrimSpace(author) != "" {
 		commitArgs = append(commitArgs, "--author", strings.TrimSpace(author))
 	}
-	if date, dErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%aI", reapplyHead); dErr == nil && strings.TrimSpace(date) != "" {
+	if date, dErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%aI", source); dErr == nil && strings.TrimSpace(date) != "" {
 		commitArgs = append(commitArgs, "--date", strings.TrimSpace(date))
 	}
-	if _, err := l.git(ctx, candidate.Worktree, append([]string{"commit", "-C", reapplyHead}, commitArgs...)...); err != nil {
-		msg, logErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%B", reapplyHead)
+	if _, err := l.git(ctx, candidate.Worktree, append([]string{"commit", "-C", source}, commitArgs...)...); err != nil {
+		msg, logErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%B", source)
 		if logErr != nil || strings.TrimSpace(msg) == "" {
 			msg = "chore: reapply candidate onto trunk"
 		} else {
@@ -627,6 +638,7 @@ func (l *Loop) finishMechanicalRebase(ctx context.Context, candidate Candidate, 
 	rebased.HeadSHA = newHead
 	rebased.WorkerHeadSHA = ""
 	rebased.RetirementTreeSHA = ""
+	rebased.ClearTakeIn()
 	rebased.MechanicalRebaseCount = candidate.MechanicalRebaseCount + 1
 	if rebased.RebasedFromHead == "" && reapplyHead != "" && reapplyHead != newHead {
 		rebased.RebasedFromHead = reapplyHead

@@ -5423,12 +5423,19 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	// running before the fence: a rebase moves the candidate's head, and the fence must be
 	// read against the tree that is actually judged.
 	var err error
+	recordedBase := candidate.BaseSHA
 	candidate, err = l.recoverRetirement(ctx, candidate)
 	if err != nil {
 		if ExitCode(err) == record.ExitExternal {
 			return "", false, l.candidateFault(ctx, candidate, err.Error())
 		}
 		return "", false, err
+	}
+	if candidate.BaseSHA != recordedBase {
+		// The loop stopped between a take-in merge and its record: move the base now.
+		if err := l.recordMirrorRebasedCandidate(ctx, candidate); err != nil {
+			return "", false, err
+		}
 	}
 	if landedTrunk, alreadyLanded, landErr := l.durableLandedRun(ctx, candidate); landErr != nil {
 		return "", false, landErr
@@ -5822,6 +5829,14 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		retireBlock := candidate.LandingKind != "early" && candidate.BlockConflict == nil && item.ProseRewriteOriginal(candidate.ItemID) == ""
 		if candidate.LandingKind != "early" {
 			candidate, err = l.prepareCandidate(ctx, candidate, retireBlock)
+			var takeIn *takeInConflict
+			if errors.As(err, &takeIn) {
+				finishPreGate()
+				l.reportf("loop: %v; sending to conflict repair\n", takeIn)
+				endConflict := timeHandoffPhase(ctx, "conflict_fix")
+				defer endConflict()
+				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: takeIn.Reports}, result, timing)
+			}
 			if err != nil {
 				return "", false, err
 			}

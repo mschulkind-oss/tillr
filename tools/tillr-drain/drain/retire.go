@@ -3,9 +3,7 @@ package drain
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +32,18 @@ func (l *Loop) prepareCandidate(ctx context.Context, candidate Candidate, retire
 	}
 	if strings.TrimSpace(head) != candidate.HeadSHA {
 		return candidate, Externalf("candidate %s HEAD differs from its recorded head; refusing unbound maintenance", candidate.ItemID)
+	}
+	if retireBlock {
+		tip, err := l.staleBaseTip(ctx, candidate)
+		if err != nil {
+			return candidate, err
+		}
+		if tip != "" {
+			// Before mirror staging, because a merge needs a clean index.
+			if candidate, err = l.takeInTrunkForRetirement(ctx, candidate, tip); err != nil {
+				return candidate, err
+			}
+		}
 	}
 	mirrored, err := l.stagePackMirror(ctx, candidate)
 	if err != nil {
@@ -132,54 +142,28 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 		changes = append(changes, change{path: doc.Path, text: text, mode: info.Mode().Perm()})
 	}
 	if !found {
-		if l.cfg.Store != "" {
-			var bodyRef string
-			var isRequest bool
-			var alreadyRetired bool
-			r, openErr := store.OpenRead(ctx, l.cfg.Store)
-			if openErr != nil {
-				return false, openErr
+		bodyRef, required, err := l.retirementBlockRef(ctx, candidate)
+		if err != nil {
+			return false, err
+		}
+		if required {
+			c := item.Conflict{
+				ConflictID:      "conflict-" + candidate.RunID,
+				ItemID:          candidate.ItemID,
+				RunID:           candidate.RunID,
+				BodyRef:         bodyRef,
+				Text:            fmt.Sprintf("Document block for %s (%s) was not found in candidate %s for retirement.", candidate.ItemID, bodyRef, shortSHA(candidate.HeadSHA)),
+				Status:          "raised",
+				WaitingOn:       "design",
+				BlockedCriteria: []string{},
 			}
-			readErr := r.ReadTx(ctx, func(tx *store.Reader) error {
-				err := tx.QueryRow(`SELECT COALESCE(body_ref, '') FROM items WHERE item_id = ?`, candidate.ItemID).Scan(&bodyRef)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				var reqErr error
-				isRequest, reqErr = isFiledRequest(tx, candidate.ItemID)
-				if reqErr != nil {
-					return reqErr
-				}
-				return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ?)`, candidateRetirementKind, candidate.ItemID).Scan(&alreadyRetired)
-			})
-			r.Close()
-			if readErr != nil {
-				return false, readErr
+			if err := l.saveBlockConflict(ctx, c); err != nil {
+				return false, err
 			}
-			bodyDoc, _, _ := strings.Cut(bodyRef, "#")
-			isCompanionPlanTask := strings.HasSuffix(filepath.ToSlash(filepath.Clean(bodyDoc)), "-plan.md")
-			if !isRequest && !alreadyRetired && !isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID) && !strings.HasPrefix(candidate.ItemID, "item-graduate-") && !isCompanionPlanTask && bodyRef != "" {
-				c := item.Conflict{
-					ConflictID:      "conflict-" + candidate.RunID,
-					ItemID:          candidate.ItemID,
-					RunID:           candidate.RunID,
-					BodyRef:         bodyRef,
-					Text:            fmt.Sprintf("Document block for %s (%s) was not found in candidate %s for retirement.", candidate.ItemID, bodyRef, shortSHA(candidate.HeadSHA)),
-					Status:          "raised",
-					WaitingOn:       "design",
-					BlockedCriteria: []string{},
-				}
-				if err := l.saveBlockConflict(ctx, c); err != nil {
-					return false, err
-				}
-				if err := l.holdItemFault(ctx, candidate, ReasonSettleFailed, c.Text); err != nil {
-					return false, err
-				}
-				return false, errItemFaultHeld
+			if err := l.holdItemFault(ctx, candidate, ReasonSettleFailed, c.Text); err != nil {
+				return false, err
 			}
+			return false, errItemFaultHeld
 		}
 		l.reportf("loop: %s document block not found; continuing candidate\n", candidate.ItemID)
 	}
@@ -199,7 +183,11 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 
 // recoverRetirement accepts only the one maintenance commit whose parent and tree the
 // durable intent binds. No missing or partial intent is read as permission to skip scope.
+// A take-in recorded before any retirement is recognized by its parents instead.
 func (l *Loop) recoverRetirement(ctx context.Context, candidate Candidate) (Candidate, error) {
+	if candidate.PendingTakeIn() {
+		return l.recoverTakeIn(ctx, candidate)
+	}
 	if candidate.WorkerHeadSHA == "" && candidate.RetirementTreeSHA == "" {
 		return candidate, nil
 	}
