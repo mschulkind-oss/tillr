@@ -166,7 +166,7 @@ type StageSpec struct {
 }
 
 func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, _ bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
-	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) {
+	if blockConflict != nil || conflict != nil || deskDocument != "" || item.IsCommentItem(itemID) || IsGeneratedRepair(itemID) || stage != nil && stage.Seat == "verify" {
 		return false
 	}
 	if w == nil {

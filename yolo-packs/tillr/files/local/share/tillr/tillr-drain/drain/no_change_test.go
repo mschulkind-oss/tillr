@@ -203,6 +203,131 @@ func TestSingleWorkerNoChangeClosesWithFindingAndNoHold(t *testing.T) {
 	}
 }
 
+func TestVerifySeatNoChangeIsRefusedWithoutClosing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		callSuspend bool
+		capability  string
+	}{
+		{name: "footer", capability: run.EndingFooter},
+		{name: "call-suspends", callSuspend: true, capability: run.EndingCallSuspends},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			steps := &singleWorkerNoChangeSteps{
+				callSuspend: tc.callSuspend,
+				cancelAfter: 1,
+				cancel:      cancel,
+				report:      "CAUSE: obstacle only\nEVIDENCE: the prerequisite landed but qualification was not completed\nWHY_NO_CHANGE: decline re-amending the settled block\nRESULT: no_change\n",
+			}
+			f, l := setupSingleWorkerNoChange(t, ctx, steps, tc.capability)
+			if l.cfg.Policy.Seats == nil {
+				l.cfg.Policy.Seats = map[string]string{}
+			}
+			l.cfg.Policy.Seats["verify"] = "fixture"
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET seat='verify' WHERE item_id='item-a'`)
+				return err
+			})
+
+			_, _ = l.Run(runCtx)
+			if strings.Contains(steps.brief, noChangeMarkerLine) {
+				t.Fatalf("verify brief offered no_change:\n%s", steps.brief)
+			}
+			var state string
+			var holds, noOpRefusals int
+			fixtureRead(t, f, func(r *store.Reader) error {
+				if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id='item-a'`, obstacles.HeldKind).Scan(&holds); err != nil {
+					return err
+				}
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.step')=?`, RefusalKind, RefusalNoOp).Scan(&noOpRefusals)
+			})
+			if state != "in-queue" || holds != 0 || noOpRefusals == 0 {
+				t.Fatalf("state=%q holds=%d noOpRefusals=%d, want in-queue, 0, >0", state, holds, noOpRefusals)
+			}
+		})
+	}
+}
+
+func TestDefinitionObstacleRecoveryNoChangePreservesConflict(t *testing.T) {
+	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
+	settleReport(t, f, l, work, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: live qualification remains incomplete\nRESULT: blocked")
+	conflict, ok := conflictOf(t, f, "item-a")
+	if !ok || conflict.WaitingOn != "design" {
+		t.Fatalf("definition obstacle: %+v (%v)", conflict, ok)
+	}
+
+	p := decisionFor(t, l, "item-a")
+	if p.decision.Seat != "design" || p.decision.BlockConflict == nil {
+		t.Fatalf("obstacle recovery decision: %+v", p.decision)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	claimed, recovery, err := l.applyPlan(context.Background(), p, base, l.cfg.Now())
+	if err != nil || !claimed {
+		t.Fatalf("claim obstacle recovery: %v %v", claimed, err)
+	}
+	settleReport(t, f, l, recovery, "CAUSE: no amendment needed\nEVIDENCE: the prerequisite already landed, but the item criterion is still unqualified\nWHY_NO_CHANGE: decline re-amending the block\nRESULT: no_change\n")
+
+	after, ok := conflictOf(t, f, "item-a")
+	if !ok || after.ConflictID != conflict.ConflictID || after.WaitingOn != conflict.WaitingOn {
+		t.Fatalf("active conflict cleared or changed mover: before=%+v after=%+v (%v)", conflict, after, ok)
+	}
+	var state string
+	var noOpRefusals, closed int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.step')=?`, RefusalKind, RefusalNoOp).Scan(&noOpRefusals); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.no-change-closed' AND object_id='item-a'`).Scan(&closed)
+	})
+	if state == "closed" || noOpRefusals == 0 || closed != 0 {
+		t.Fatalf("state=%q noOpRefusals=%d closed=%d, want unclosed item, refusal, no closure", state, noOpRefusals, closed)
+	}
+}
+
+func TestCompleteNoChangeExitGuardsVerifyAndConflictOrigins(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		decision  Decision
+		candidate Candidate
+	}{
+		{
+			name:      "active-conflict",
+			decision:  Decision{BlockConflict: &item.Conflict{ItemID: "item-a", ObstacleKind: ObstacleDefinition}},
+			candidate: Candidate{ItemID: "item-a", RunID: "run-1", NoChange: &noChangeRecord{RunID: "run-1"}},
+		},
+		{
+			name:      "decision-verify-seat",
+			decision:  Decision{Seat: "verify"},
+			candidate: Candidate{ItemID: "item-a", RunID: "run-1", NoChange: &noChangeRecord{RunID: "run-1"}},
+		},
+		{
+			name:      "candidate-verify-seat",
+			decision:  Decision{},
+			candidate: Candidate{ItemID: "item-a", RunID: "run-1", Seat: "verify", NoChange: &noChangeRecord{RunID: "run-1"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-a")
+			l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			if err := l.completeNoChangeExit(context.Background(), tc.decision, tc.candidate); err == nil {
+				t.Fatal("completeNoChangeExit accepted disallowed finding")
+			}
+			if state := itemStateInStore(t, f, "item-a"); state != "in-queue" {
+				t.Fatalf("state=%q, want in-queue", state)
+			}
+		})
+	}
+}
+
 func TestNoChangeLandingCallDoesNotRemainABlockingPendingOffer(t *testing.T) {
 	ctx := context.Background()
 	steps := &singleWorkerNoChangeSteps{callSuspend: true}

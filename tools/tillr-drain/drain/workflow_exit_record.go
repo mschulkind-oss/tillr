@@ -174,6 +174,12 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 	if c.NoChange == nil {
 		return fmt.Errorf("no_change exit requires a finding")
 	}
+	if d.BlockConflict != nil {
+		return fmt.Errorf("no_change exit cannot close an item with an active block conflict")
+	}
+	if c.NoChange.RunID == c.RunID && (d.Seat == "verify" || c.Seat == "verify") {
+		return fmt.Errorf("no_change exit cannot close from a self-originated verify finding")
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err

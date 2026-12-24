@@ -612,6 +612,9 @@ const (
 )
 
 func (l *Loop) allowsNoChangeDecision(d Decision) bool {
+	if d.Seat == "verify" {
+		return false
+	}
 	var stage *WorkflowStage
 	if d.Workflow != nil {
 		if d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
@@ -1123,6 +1126,20 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return true, l.markExamined(ctx, d)
 	}
 	noChangeAllowed := footer == "no_change" && l.allowsNoChangeDecision(d)
+	if footer == "no_change" && !noChangeAllowed && (d.BlockConflict != nil || d.Seat == "verify" || stage.Seat == "verify") {
+		if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+			return true, err
+		}
+		detail := fmt.Sprintf("node %s reported no_change without authority to finish the item", stage.ID)
+		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Seat: d.Seat, BlockConflict: d.BlockConflict, RefusalDetail: detail}
+		if err := l.refuse(ctx, c, result, RefusalNoOp); err != nil {
+			return true, err
+		}
+		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+			return true, retainedAfter(d.LaneID, stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
 	artifactsCompleted := !offered && !noChangeAllowed && l.completedReadOnlyArtifacts(d, rec, log)
 	if artifactsCompleted && !readableFooter(footer) {
 		footer = "done"

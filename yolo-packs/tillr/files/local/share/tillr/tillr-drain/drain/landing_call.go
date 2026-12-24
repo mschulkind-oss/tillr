@@ -452,9 +452,10 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 			return landingCall{}, Externalf("obstacle call for %s is incomplete: %s", rec.RunID, obs.Problem)
 		}
 	case "no_change":
-		if !l.allowsNoChangeDecision(d) {
-			return landingCall{}, Externalf("no_change call for %s is not allowed on this workflow node", rec.RunID)
-		}
+		// Keep a disallowed no_change offer intact until settlement, where it is a
+		// worker RefusalNoOp rather than a machinery fault. The brief and decision
+		// capability still control whether no_change is advertised or accepted as a
+		// completion finding.
 		if offer.Commit != "" {
 			return landingCall{}, Externalf("no_change call for %s must not name a commit", rec.RunID)
 		}
