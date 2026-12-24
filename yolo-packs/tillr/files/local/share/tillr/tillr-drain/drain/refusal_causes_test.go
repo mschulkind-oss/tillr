@@ -238,6 +238,11 @@ func TestComputeRefusalCauses(t *testing.T) {
 			want:    []RefusalCause{{Cause: "no-op"}},
 		},
 		{
+			name:    "invalid obstacle schema is a protocol refusal",
+			payload: refusalPayload{Step: RefusalNoOp, Detail: "The run's trunk obstacle did not name only trunk check IDs: failing tests"},
+			want:    []RefusalCause{{Cause: "obstacle-schema"}},
+		},
+		{
 			name:    "step-level node-output-missing",
 			payload: refusalPayload{Step: RefusalNodeOutput},
 			want:    []RefusalCause{{Cause: "node-output-missing"}},

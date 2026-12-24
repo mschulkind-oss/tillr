@@ -265,9 +265,16 @@ func hasCommandFlag(args []string) bool {
 	return false
 }
 
+const InvalidTrunkObstacleDetailPrefix = "The run's trunk obstacle did not name only trunk check IDs: "
+
+// IsInvalidTrunkObstacleDetail reports whether detail is a recoverable obstacle-schema refusal.
+func IsInvalidTrunkObstacleDetail(detail string) bool {
+	return strings.HasPrefix(strings.TrimSpace(detail), InvalidTrunkObstacleDetailPrefix)
+}
+
 // InvalidTrunkObstacleDetail builds the worker refusal detail for an invalid trunk obstacle.
 func InvalidTrunkObstacleDetail(o Obstacle, rejected ...RejectedTrunkCheck) string {
-	detail := "The run's trunk obstacle did not name only trunk check IDs: " + o.Field("CHECKS")
+	detail := InvalidTrunkObstacleDetailPrefix + o.Field("CHECKS")
 	if len(rejected) > 0 {
 		detail += " (" + FormatRejectedTrunkChecks(rejected) + ")"
 	}

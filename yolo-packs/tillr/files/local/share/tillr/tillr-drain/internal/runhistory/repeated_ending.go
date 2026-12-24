@@ -444,6 +444,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	gatePassed := map[string]bool{}
 	gateNoVerdictRefusal := map[string]bool{}
 	staleBaseRun := map[string]bool{}
+	obstacleSchemaRefusal := map[string]bool{}
+	endingCallFailed := map[string]bool{}
 	quotaRefusedSeq := map[string]int64{}
 	finishSeq := map[string]int64{}
 	judgeRequested := map[string]bool{}
@@ -460,10 +462,10 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		evRows, err := r.Query(
 			`SELECT seq, kind, object_id, payload FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?, ?, ?, ?, ?)
+			    AND kind IN (?, ?, ?, ?, ?, ?, ?, ?)
 			  ORDER BY seq`,
 			string(runIDsJSON), storelog.RefusalKind, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
-			run.FinishKind, backendQuotaRefusedKind, "drain.judge.request", staleBaseRecordedKind,
+			run.FinishKind, backendQuotaRefusedKind, "drain.judge.request", staleBaseRecordedKind, run.EndingCallFailedKind,
 		)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)
@@ -485,6 +487,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 				if json.Unmarshal(raw, &p) == nil && strings.TrimSpace(p.PostGateReader) != "" {
 					postGateReader[objID] = true
 				}
+			case run.EndingCallFailedKind:
+				endingCallFailed[objID] = true
 			case backendQuotaRefusedKind:
 				quotaRefusedSeq[objID] = seq
 			case run.FinishKind:
@@ -500,6 +504,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 				}
 				if json.Unmarshal(raw, &p) == nil && p.Step != "" {
 					refusalStep[objID] = p.Step
+					for _, cause := range p.RefusalCauses {
+						if cause.Cause == "obstacle-schema" {
+							obstacleSchemaRefusal[objID] = true
+						}
+					}
 					if p.VerifyFeedback != nil {
 						refusalCount[objID] = len(p.VerifyFeedback.Findings)
 						refusalCountKnown[objID] = true
@@ -851,6 +860,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			strings.EqualFold(strings.TrimSpace(nm.seat), "review")
 		infraRefusal := step == "" || step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict
 		if step == drainmodel.ReasonObstacleTooling && isReview {
+			acquitted = true
+		}
+		if step == RefusalNoOp && (obstacleSchemaRefusal[rr.runID] || endingCallFailed[rr.runID]) {
+			// A schema refusal can be corrected in-session. When a run exits without a valid
+			// ending anyway, the next attempt is a protocol repair, not a failed candidate.
 			acquitted = true
 		}
 		if step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict {

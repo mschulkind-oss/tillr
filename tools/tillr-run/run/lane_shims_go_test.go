@@ -75,7 +75,8 @@ func TestGoShimWholeSuite(t *testing.T) {
 			cmd = "cd " + r.lane1 + " && " + cmd
 			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
 			if code != 1 || strings.Contains(out, "real-go") || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
-				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "has no `tools/tillr-gate`") || strings.Contains(errOut, "shards tools/mod -k 6") {
+				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "has no `tools/tillr-gate`") ||
+				!strings.Contains(errOut, "not by a test verdict") || strings.Contains(errOut, "shards tools/mod -k 6") {
 				t.Errorf("%s %q: exit %d out %q err %q", shell, cmd, code, out, errOut)
 			}
 			if strings.Contains(errOut, "TILLR_SHIM_BYPASS") {
@@ -155,7 +156,8 @@ func TestGoShimShards(t *testing.T) {
 			cmd := "cd " + r.lane1 + " && " + tc.cmd
 			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
 			if code != 1 || strings.Contains(out, "real-go") || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
-				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "shards "+tc.wantMod+" -k 6") {
+				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "declared-gate/lane-shim mismatch") ||
+				!strings.Contains(errOut, "do not report this policy refusal in CHECKS") || !strings.Contains(errOut, "shards "+tc.wantMod+" -k 6") {
 				t.Errorf("%s %q: exit %d out %q err %q", shell, tc.cmd, code, out, errOut)
 			}
 			if strings.Contains(errOut, "TILLR_SHIM_BYPASS") {

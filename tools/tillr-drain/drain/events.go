@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -215,9 +216,13 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 		return []RefusalCause{{Cause: "staging"}}
 	case RefusalVerifyNotDone, ReasonEvalFailed:
 		return verifyReturnCauses(p.VerifyFeedback)
+	case RefusalNoOp:
+		if triage.IsInvalidTrunkObstacleDetail(p.Detail) {
+			return []RefusalCause{{Cause: "obstacle-schema"}}
+		}
+		return []RefusalCause{{Cause: p.Step}}
 	case RefusalFence,
 		RefusalLand,
-		RefusalNoOp,
 		RefusalNodeOutput,
 		RefusalLeftUndoneNotRequest,
 		RefusalLeftUndoneInvalid,

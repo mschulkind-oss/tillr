@@ -417,9 +417,9 @@ shim__go_judge() {
     shim__go_grant "$__ge_rel" && return 0
     SHIM_HIT=$__ge_rel
     if [ "$__gj_whole" = 1 ]; then
-        SHIM_WHY="unsharded \`go test ${__gj_all#test }\` in \`$__ge_rel\` bypasses the machine-wide test slot pool; the gate runs the affected suites once and returns any failing case to this session"
+        SHIM_WHY="unsharded \`go test ${__gj_all#test }\` in \`$__ge_rel\` was refused by lane policy, not by a test verdict; the gate runs the affected suites once and returns any failing case to this session"
     else
-        SHIM_WHY="an unnarrowed \`go test\` of $__gj_total tests in \`$__ge_rel\` bypasses the machine-wide test slot pool; the gate runs the affected suites once and returns any failing case to this session"
+        SHIM_WHY="an unnarrowed \`go test\` of $__gj_total tests in \`$__ge_rel\` was refused by lane policy, not by a test verdict; the gate runs the affected suites once and returns any failing case to this session"
     fi
     SHIM_EDITED=$(shim__go_edited "$__gj_mod")
     return 1
@@ -445,6 +445,7 @@ $__gw_repro"
     fi
     if shim__go_gate_present; then
         __gw_remedy="$__gw_remedy
+  If this command came from a declared gate check, this is a declared-gate/lane-shim mismatch: the gate runs without worker shims; do not report this policy refusal in CHECKS as a trunk failure. Run a narrow command in the lane, or use \`land\` / \`offer-check\` to run the declared gate.
   For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
     else
         __gw_remedy="$__gw_remedy

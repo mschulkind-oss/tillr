@@ -109,6 +109,42 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 				return err
 			}
 		}
+		// item-protocol: invalid obstacle schemas and ending-call corrections are protocol
+		// refusals, not failed candidate verdicts, and must not burn the item ceiling.
+		for _, spec := range []struct {
+			itemID  string
+			prefix  string
+			cause   string
+			callErr bool
+		}{
+			{itemID: "item-schema", prefix: "run-schema-", cause: `"refusal_causes":[{"cause":"obstacle-schema"}]`},
+			{itemID: "item-ending-call", prefix: "run-ending-", callErr: true},
+		} {
+			for i := 1; i <= 4; i++ {
+				rid := fmt.Sprintf("%s%d", spec.prefix, i)
+				ts := baseAt.Add(time.Duration(i) * time.Minute).UnixMilli()
+				if _, err := tx.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+					 VALUES (?, ?, 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+					rid, spec.itemID, run.StateExited, ts, ts+1000, 100+i,
+				); err != nil {
+					return err
+				}
+				id := rid
+				payload := fmt.Sprintf(`{"item_id":%q,"step":"no-op"}`, spec.itemID)
+				if spec.cause != "" {
+					payload = fmt.Sprintf(`{"item_id":%q,"step":"no-op",%s}`, spec.itemID, spec.cause)
+				}
+				if _, err := tx.Append(event.Event{Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &id, Payload: []byte(payload), At: baseAt.Add(time.Duration(i) * time.Minute)}); err != nil {
+					return err
+				}
+				if spec.callErr {
+					if _, err := tx.Append(event.Event{Kind: run.EndingCallFailedKind, ObjectType: "run", ObjectID: &id, Payload: []byte(`{"tool":"obstacle","error":"missing checks"}`), At: baseAt.Add(time.Duration(i)*time.Minute + time.Second)}); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		// item-acquitted: 4 trunk-already-red refusals must NOT trip attempts ceiling.
 		for i := 1; i <= 4; i++ {
 			rid := "run-acq-" + string(rune('0'+i))
@@ -139,7 +175,7 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	var got map[string]CircuitBreakerState
 	if err := st.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
-		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-attempts", "item-tokens", "item-acquitted"})
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-attempts", "item-tokens", "item-schema", "item-ending-call", "item-acquitted"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -151,8 +187,10 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	if !got["item-tokens"].Tripped || got["item-tokens"].TrippedBy != "tokens" {
 		t.Fatalf("item-tokens = %+v, want tripped by tokens", got["item-tokens"])
 	}
-	if got["item-acquitted"].Tripped || got["item-acquitted"].FailedAttempts != 0 {
-		t.Fatalf("item-acquitted = %+v, want 0 failed attempts and not tripped", got["item-acquitted"])
+	for _, itemID := range []string{"item-schema", "item-ending-call", "item-acquitted"} {
+		if got[itemID].Tripped || got[itemID].FailedAttempts != 0 {
+			t.Fatalf("%s = %+v, want 0 failed attempts and not tripped", itemID, got[itemID])
+		}
 	}
 
 	// A persisted explicit raise supersedes the default token ceiling.

@@ -93,6 +93,21 @@ func TestDrainObstacleHoldRule(t *testing.T) {
 	if len(notices) != 2 || counts["item-a"] != 1 || counts["item-b"] != 1 {
 		t.Fatalf("want one notice per held item, got %+v", notices)
 	}
+
+	now = now.Add(time.Minute)
+	appendEvent(wire.ObstacleClearedKind, "item-a", wire.ObstacleClear{ItemID: "item-a", RunID: "run-a2", Reason: "checks green"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alert := range status.Alerts {
+		if alert.Subject == "item-a" {
+			t.Fatalf("cleared obstacle remained active in status: %+v", alert)
+		}
+	}
 }
 
 func TestDrainAccessObstacleHoldEscalatesWithoutTriage(t *testing.T) {
@@ -193,6 +208,24 @@ func TestDrainAccessObstacleHoldEscalatesWithoutTriage(t *testing.T) {
 	if len(repeated) != 1 || repeated[0].AlertID != notices[0].AlertID {
 		t.Fatalf("repeat access hold replaced/deduplicated notice incorrectly: first=%+v repeated=%+v", notices, repeated)
 	}
+	now = now.Add(time.Minute)
+	body, err := json.Marshal(wire.ObstacleClear{ItemID: "item-access", RunID: "run-access-2", Reason: "condition repaired"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearedItemID := "item-access"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: wire.ObstacleClearedKind, ObjectType: "item", ObjectID: &clearedItemID, At: now, Payload: body})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cleared, err := e.Pending(ctx, "operator-session"); err != nil || len(cleared) != 0 {
+		t.Fatalf("cleared access hold remained live: notices=%+v err=%v", cleared, err)
+	}
 
 	// Drain-handled trunk holds remain suppressed by this dedicated access rule.
 	appendHold("item-trunk", "run-trunk", "trunk", "drain", map[string]string{"CHECKS": "go-test-tillr"})
@@ -200,7 +233,7 @@ func TestDrainAccessObstacleHoldEscalatesWithoutTriage(t *testing.T) {
 		t.Fatal(err)
 	}
 	trunkNotices, err := e.Pending(ctx, "operator-session")
-	if err != nil || len(trunkNotices) != 1 {
+	if err != nil || len(trunkNotices) != 0 {
 		t.Fatalf("trunk hold changed operator notices: notices=%+v err=%v", trunkNotices, err)
 	}
 }

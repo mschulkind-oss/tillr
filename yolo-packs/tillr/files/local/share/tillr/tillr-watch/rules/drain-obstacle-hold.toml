@@ -6,12 +6,13 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.obstacle-hold"]
+events = ["drain.obstacle-hold", "drain.obstacle-hold-cleared"]
 
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
-match = 'event.mover != "drain"'
+match = 'event.kind == "drain.obstacle-hold" and event.mover != "drain"'
+clear_when = 'event.kind == "drain.obstacle-hold-cleared"'
 window = "1h"
 
 [rule.guidance]
@@ -32,12 +33,13 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.obstacle-hold"]
+events = ["drain.obstacle-hold", "drain.obstacle-hold-cleared"]
 
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
-match = 'event.mover == "drain" and not empty(event.fields.MISSING) and not empty(event.fields.EVIDENCE)'
+match = 'event.kind == "drain.obstacle-hold" and event.mover == "drain" and not empty(event.fields.MISSING) and not empty(event.fields.EVIDENCE)'
+clear_when = 'event.kind == "drain.obstacle-hold-cleared"'
 window = "1h"
 
 [rule.guidance]
