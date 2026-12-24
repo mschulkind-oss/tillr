@@ -4263,7 +4263,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 				decision.WorkerSessionReason = reason
 				if reason == "resumed-worker" {
 					decision.RunRequest.SessionTurn = true
-					decision.RunRequest.ResumePrompt = conflict.Text
+					decision.RunRequest.ResumePrompt = designAnswerResumePrompt(conflict)
 				} else {
 					decision.RunRequest.SessionTurn = false
 					decision.RunRequest.ResumePrompt = ""
@@ -9076,11 +9076,19 @@ func judgeStageNext(d Decision) bool {
 }
 
 // designAnswerResumePrompt is the brief a worker resumed after a non-amending design answer gets.
+//
+// c.Text is the worker's obstacle together with the design seat's prompt, so it is never the
+// resume prompt: once the design seat has answered, that prompt is superseded. With no answer
+// detail, the recorded design answer stands in, else a pointer to the answering design run.
 func designAnswerResumePrompt(c item.Conflict) string {
-	if strings.TrimSpace(c.AnswerDetail) == "" {
-		return c.Text
+	answer := strings.TrimSpace(c.AnswerDetail)
+	if answer == "" {
+		answer = strings.TrimSpace(c.DesignAnswer)
 	}
-	return "The design seat answered your obstacle. Continue the same attempt from this answer, preserving existing work.\n\n" + c.AnswerDetail
+	if answer == "" {
+		answer = "The design answer is recorded on the conflict record for design run " + c.DesignRunID + "."
+	}
+	return "The design seat answered your obstacle. Continue the same attempt from this answer, preserving existing work.\n\n" + answer
 }
 
 // conflictAnswerRecordsAmendment identifies the canonical answer text written by

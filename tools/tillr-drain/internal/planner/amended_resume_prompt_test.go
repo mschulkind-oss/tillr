@@ -36,7 +36,37 @@ func TestDesignAnswerResumePromptCarriesAnswerNotStaleObstacle(t *testing.T) {
 	if strings.Contains(got, "Design-seat prompt follows") {
 		t.Fatalf("resume prompt still carries the stale obstacle:\n%s", got)
 	}
-	if fallback := designAnswerResumePrompt(item.Conflict{Text: "obstacle"}); fallback != "obstacle" {
-		t.Fatalf("no answer text should keep the obstacle text, got %q", fallback)
+}
+
+// With no answer detail, the resume prompt must not hand the builder its own obstacle text:
+// that text carries the design seat's prompt, which the design answer supersedes.
+func TestDesignAnswerResumePromptWithoutAnswerDetailNeverEchoesDesignPrompt(t *testing.T) {
+	t.Parallel()
+	c := item.Conflict{
+		Text:         "Obstacle: c6 cannot be met as written.\n\nDesign-seat prompt follows: write amend-statement.json for request-flaws.json.",
+		DesignAnswer: "The block stands as written; build it.",
+		DesignRunID:  "run-design-1",
+	}
+	got := designAnswerResumePrompt(c)
+	if strings.Contains(got, "Design-seat prompt follows") || strings.Contains(got, "request-flaws.json") {
+		t.Fatalf("resume prompt echoes the superseded design prompt:\n%s", got)
+	}
+	if !strings.Contains(got, "The block stands as written; build it.") {
+		t.Fatalf("resume prompt drops the recorded design answer:\n%s", got)
+	}
+}
+
+func TestDesignAnswerResumePromptWithoutAnyAnswerNamesDesignRun(t *testing.T) {
+	t.Parallel()
+	c := item.Conflict{
+		Text:        "Obstacle: c6 cannot be met as written.\n\nDesign-seat prompt follows.",
+		DesignRunID: "run-design-1",
+	}
+	got := designAnswerResumePrompt(c)
+	if strings.Contains(got, "Design-seat prompt follows") {
+		t.Fatalf("resume prompt echoes the superseded design prompt:\n%s", got)
+	}
+	if !strings.Contains(got, "run-design-1") {
+		t.Fatalf("resume prompt does not point at the answering design run:\n%s", got)
 	}
 }
