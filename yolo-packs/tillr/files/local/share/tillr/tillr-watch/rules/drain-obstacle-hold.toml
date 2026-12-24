@@ -22,3 +22,29 @@ do = ["If the hold needs your answer, run tillr drain retry --item {{subject}} -
 [rule.delivery]
 remediation = "auto-item"
 receiver = "triage"
+
+# Access holds are moved by the drain but wait on an external condition and the whale.
+# Keep them out of the auto-item/triage path so a restricted dispatch scope cannot
+# hide the alert: this rule escalates directly to the visible operator session.
+[[rule]]
+id = "drain-access-obstacle-hold"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.obstacle-hold"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.mover == "drain" and not empty(event.fields.MISSING) and not empty(event.fields.EVIDENCE)'
+window = "1h"
+
+[rule.guidance]
+summary = "Item {{subject}} is waiting for external access: {{event.fields.MISSING}}. Evidence: {{event.fields.EVIDENCE}}"
+check = ["Run tillr drain why {{subject}} --store <path> to read the access condition and the held run's evidence."]
+do = ["Grant or repair the named external access outside the lane, then run tillr drain retry for {{subject}}; do not widen restricted dispatch scope just to route this alert through triage."]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

@@ -95,6 +95,116 @@ func TestDrainObstacleHoldRule(t *testing.T) {
 	}
 }
 
+func TestDrainAccessObstacleHoldEscalatesWithoutTriage(t *testing.T) {
+	const ruleID = "drain-access-obstacle-hold"
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule", ruleID)
+	}
+	if got := rules[idx].Delivery; got.Remediation != watch.RemediationEscalate || got.Receiver != "operator-session" {
+		t.Fatalf("delivery = %+v, want direct operator-session escalation", got)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+	appendHold := func(itemID, runID, kind, mover string, fields map[string]string) {
+		t.Helper()
+		body, err := json.Marshal(wire.ObstacleHold{
+			ItemID: itemID,
+			RunID:  runID,
+			Kind:   kind,
+			Fields: fields,
+			Reason: kind,
+			Mover:  mover,
+			Action: "retry after the external condition is resolved",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: wire.ObstacleHeldKind, ObjectType: "item", ObjectID: &itemID, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	fields := map[string]string{
+		"MISSING":  "AWS staging credentials",
+		"EVIDENCE": "credential broker denied the request",
+	}
+	appendHold("item-access", "run-access-1", "access", "drain", fields)
+	results, err := e.EvaluateRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Diagnostic() != "" || results[0].Skipped != 0 {
+		t.Fatalf("access evaluation = %+v rule=%+v", results, rules[idx])
+	}
+	notices, err := e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notices) != 1 || notices[0].Bundle.Subject != "item-access" {
+		t.Fatalf("operator notices = %+v, want item-access escalation", notices)
+	}
+	if summary := notices[0].Bundle.Guidance.Summary; !strings.Contains(summary, fields["MISSING"]) || !strings.Contains(summary, fields["EVIDENCE"]) {
+		t.Fatalf("notice summary lacks access context: %q", summary)
+	}
+	if triageNotices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(triageNotices) != 0 {
+		t.Fatalf("access hold entered triage delivery: notices=%+v err=%v", triageNotices, err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM alert_episodes WHERE rule_id = ? AND escalation_rung > 0 AND COALESCE(tracking_item_id, '') = ''`, ruleID).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("direct escalated episodes without triage item = %d, want 1", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A repeat hold keeps the one episode rather than flooding notifications.
+	appendHold("item-access", "run-access-2", "access", "drain", fields)
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated) != 1 || repeated[0].AlertID != notices[0].AlertID {
+		t.Fatalf("repeat access hold replaced/deduplicated notice incorrectly: first=%+v repeated=%+v", notices, repeated)
+	}
+
+	// Drain-handled trunk holds remain suppressed by this dedicated access rule.
+	appendHold("item-trunk", "run-trunk", "trunk", "drain", map[string]string{"CHECKS": "go-test-tillr"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	trunkNotices, err := e.Pending(ctx, "operator-session")
+	if err != nil || len(trunkNotices) != 1 {
+		t.Fatalf("trunk hold changed operator notices: notices=%+v err=%v", trunkNotices, err)
+	}
+}
+
 func TestDrainObstacleHoldSkipsDrainMovedTrunkHold(t *testing.T) {
 	const ruleID = "drain-obstacle-hold"
 	rules, err := watch.LoadRules("rules")
