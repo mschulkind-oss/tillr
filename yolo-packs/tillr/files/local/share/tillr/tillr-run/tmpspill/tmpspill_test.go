@@ -158,14 +158,50 @@ func TestMinFreeBytesReadsOverride(t *testing.T) {
 	}
 }
 
-func TestRunRootHonorsRootEnv(t *testing.T) {
+func TestRunRootHonorsExplicitOverrides(t *testing.T) {
 	t.Setenv(RootEnv, "/relocated/tmp")
+	t.Setenv("TILLR_EPHEMERAL_DIR", "/ephemeral")
+	t.Setenv("TMPDIR", "/tmp/explicit")
 	if got := RunRoot(); got != "/relocated/tmp" {
-		t.Fatalf("RunRoot() = %q, want relocated root", got)
+		t.Fatalf("RunRoot() = %q, want per-run root", got)
 	}
+
 	t.Setenv(RootEnv, "")
+	if got := RunRoot(); got != "/ephemeral" {
+		t.Fatalf("RunRoot() = %q, want Tier-1 override", got)
+	}
+
+	t.Setenv("TILLR_EPHEMERAL_DIR", "")
+	if got := RunRoot(); got != "/tmp/explicit" {
+		t.Fatalf("RunRoot() = %q, want TMPDIR override", got)
+	}
+}
+
+func TestRunRootPrefersVarTmpOnlyWithIndependentHeadroom(t *testing.T) {
+	t.Setenv(RootEnv, "")
+	t.Setenv("TILLR_EPHEMERAL_DIR", "")
+	t.Setenv("TMPDIR", "")
+	old := tempRootStatusFn
+	t.Cleanup(func() { tempRootStatusFn = old })
+
+	tempRootStatusFn = func(dir string) (tempRootStatus, error) {
+		if dir == "/tmp" {
+			return tempRootStatus{freeBytes: 10, inodes: 100, freeInodes: 20, device: 1}, nil
+		}
+		return tempRootStatus{freeBytes: 20, inodes: 100, freeInodes: 30, device: 2}, nil
+	}
+	if got := RunRoot(); got != "/var/tmp" {
+		t.Fatalf("RunRoot() = %q, want /var/tmp with more bytes and inodes", got)
+	}
+
+	tempRootStatusFn = func(dir string) (tempRootStatus, error) {
+		if dir == "/tmp" {
+			return tempRootStatus{freeBytes: 10, inodes: 100, freeInodes: 40, device: 1}, nil
+		}
+		return tempRootStatus{freeBytes: 20, inodes: 100, freeInodes: 30, device: 1}, nil
+	}
 	if got := RunRoot(); got != "/tmp" {
-		t.Fatalf("RunRoot() with no override = %q, want /tmp", got)
+		t.Fatalf("RunRoot() = %q, want /tmp when /var/tmp is not an independent headroom win", got)
 	}
 }
 

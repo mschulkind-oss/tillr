@@ -44,12 +44,72 @@ func statfsFreeBytes(dir string) (uint64, error) {
 	return uint64(st.Bavail) * uint64(st.Bsize), nil
 }
 
-// RunRoot is the directory per-run tmp dirs are created in: RootEnv when set, else /tmp.
-func RunRoot() string {
-	if v := os.Getenv(RootEnv); v != "" {
-		return v
+type tempRootStatus struct {
+	freeBytes  uint64
+	inodes     uint64
+	freeInodes uint64
+	device     uint64
+}
+
+var tempRootStatusFn = statfsTempRootStatus
+
+func statfsTempRootStatus(dir string) (tempRootStatus, error) {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		if err == nil {
+			err = fmt.Errorf("%s is not a directory", dir)
+		}
+		return tempRootStatus{}, err
 	}
-	return sysTmp
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return tempRootStatus{}, fmt.Errorf("%s has no filesystem identity", dir)
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return tempRootStatus{}, err
+	}
+	return tempRootStatus{
+		freeBytes:  uint64(st.Bavail) * uint64(st.Bsize),
+		inodes:     uint64(st.Files),
+		freeInodes: uint64(st.Ffree),
+		device:     uint64(stat.Dev),
+	}, nil
+}
+
+// RunRoot is the directory per-run tmp dirs are created in. Explicit per-run, Tier-1,
+// and TMPDIR settings win. Otherwise /var/tmp is used when it is a distinct writable
+// filesystem with more free bytes and at least as much inode headroom as /tmp.
+func RunRoot() string {
+	for _, key := range []string{RootEnv, "TILLR_EPHEMERAL_DIR", "TMPDIR"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value
+		}
+	}
+	return preferredTempRoot(sysTmp, "/var/tmp")
+}
+
+func preferredTempRoot(primary, alternate string) string {
+	if !writableExistingDirectory(primary) || !writableExistingDirectory(alternate) {
+		return primary
+	}
+	primaryStatus, primaryErr := tempRootStatusFn(primary)
+	alternateStatus, alternateErr := tempRootStatusFn(alternate)
+	if primaryErr != nil || alternateErr != nil || primaryStatus.device == alternateStatus.device {
+		return primary
+	}
+	if alternateStatus.freeBytes <= primaryStatus.freeBytes {
+		return primary
+	}
+	if primaryStatus.inodes != 0 && alternateStatus.inodes != 0 && alternateStatus.freeInodes < primaryStatus.freeInodes {
+		return primary
+	}
+	return alternate
+}
+
+func writableExistingDirectory(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir() && ensureWritable(dir) == nil
 }
 
 // MinFreeBytes is the /tmp free-space floor: MinFreeBytesEnv when it parses, else 2 GiB.

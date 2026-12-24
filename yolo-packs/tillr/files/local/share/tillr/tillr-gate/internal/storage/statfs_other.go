@@ -12,3 +12,5 @@ func statfsBytes(dir string) (uint64, uint64, error) {
 	total, avail, _, _, err := statfsHeadroom(dir)
 	return total, avail, err
 }
+
+func sameFilesystem(string, string) bool { return true }

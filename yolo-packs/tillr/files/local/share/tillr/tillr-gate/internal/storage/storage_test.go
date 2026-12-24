@@ -68,6 +68,60 @@ func TestHasScratchHeadroomChecksBytesAndInodes(t *testing.T) {
 	}
 }
 
+func TestPreferredTempRootRequiresDistinctBytesAndInodeHeadroom(t *testing.T) {
+	primary := t.TempDir()
+	alternate := t.TempDir()
+	oldHeadroom := tempRootHeadroomFn
+	oldSame := sameTempFilesystemFn
+	t.Cleanup(func() {
+		tempRootHeadroomFn = oldHeadroom
+		sameTempFilesystemFn = oldSame
+	})
+	sameTempFilesystemFn = func(string, string) bool { return false }
+
+	tempRootHeadroomFn = func(dir string) (uint64, uint64, uint64, uint64, error) {
+		if dir == primary {
+			return 100, 20, 100, 40, nil
+		}
+		return 100, 30, 100, 50, nil
+	}
+	if got := preferredTempRoot(primary, alternate); got != alternate {
+		t.Fatalf("preferredTempRoot() = %q, want alternate with more bytes and inodes", got)
+	}
+
+	tempRootHeadroomFn = func(dir string) (uint64, uint64, uint64, uint64, error) {
+		if dir == primary {
+			return 100, 20, 100, 60, nil
+		}
+		return 100, 30, 100, 50, nil
+	}
+	if got := preferredTempRoot(primary, alternate); got != primary {
+		t.Fatalf("preferredTempRoot() = %q, want primary when alternate has fewer inodes", got)
+	}
+
+	tempRootHeadroomFn = func(string) (uint64, uint64, uint64, uint64, error) {
+		return 100, 30, 100, 50, nil
+	}
+	sameTempFilesystemFn = func(string, string) bool { return true }
+	if got := preferredTempRoot(primary, alternate); got != primary {
+		t.Fatalf("preferredTempRoot() = %q, want primary on the same filesystem", got)
+	}
+}
+
+func TestResolveEphemeralDirHonorsExplicitTmpDirBeforeAutoSelection(t *testing.T) {
+	explicit := t.TempDir()
+	t.Setenv(EphemeralDirEnv, "")
+	t.Setenv("TMPDIR", explicit)
+	t.Setenv(Tier1MinFreeBytesEnv, "0")
+	t.Setenv(Tier1MinFreePctEnv, "0")
+	t.Setenv(Tier1MinFreeInodesEnv, "0")
+	t.Setenv(Tier1MinFreeInodePctEnv, "0")
+
+	if got, spilled := ResolveEphemeralDirWithStatus(""); got != explicit || spilled {
+		t.Fatalf("ResolveEphemeralDirWithStatus() = (%q, %v), want (%q, false)", got, spilled, explicit)
+	}
+}
+
 func TestResolveEphemeralDirAndSpillover(t *testing.T) {
 	tier1 := t.TempDir()
 	tier2 := t.TempDir()

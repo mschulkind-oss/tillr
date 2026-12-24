@@ -78,7 +78,7 @@ func ResolveEphemeralDir(fallbackDir string) string {
 func ResolveEphemeralDirWithStatus(fallbackDir string) (string, bool) {
 	tier1 := strings.TrimSpace(os.Getenv(EphemeralDirEnv))
 	if tier1 == "" {
-		tier1 = os.TempDir()
+		tier1 = defaultEphemeralDir()
 	}
 	if HasTier1Headroom(tier1) {
 		return tier1, false
@@ -115,6 +115,51 @@ func HasTier1Headroom(dir string) bool {
 	pctInodes := percentageOf(inodes, minInodePct)
 	requiredInodes := max(minInodes, pctInodes)
 	return avail >= requiredBytes && (inodes == 0 || freeInodes >= requiredInodes)
+}
+
+func defaultEphemeralDir() string {
+	if tmp := strings.TrimSpace(os.Getenv("TMPDIR")); tmp != "" {
+		return tmp
+	}
+	return preferredTempRoot("/tmp", "/var/tmp")
+}
+
+// preferredTempRoot keeps temporary allocations on primary unless alternate is a distinct,
+// writable filesystem with strictly more free bytes and at least as many free inodes.
+var tempRootHeadroomFn = statfsHeadroom
+var sameTempFilesystemFn = sameFilesystem
+
+func preferredTempRoot(primary, alternate string) string {
+	if !writableDirectory(primary) || !writableDirectory(alternate) {
+		return primary
+	}
+	primaryTotal, primaryAvail, primaryInodes, primaryFreeInodes, primaryErr := tempRootHeadroomFn(primary)
+	alternateTotal, alternateAvail, alternateInodes, alternateFreeInodes, alternateErr := tempRootHeadroomFn(alternate)
+	if primaryErr != nil || alternateErr != nil || primaryTotal == 0 || alternateTotal == 0 || sameTempFilesystemFn(primary, alternate) {
+		return primary
+	}
+	if alternateAvail <= primaryAvail {
+		return primary
+	}
+	if primaryInodes != 0 && alternateInodes != 0 && alternateFreeInodes < primaryFreeInodes {
+		return primary
+	}
+	return alternate
+}
+
+func writableDirectory(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	probe, err := os.CreateTemp(dir, ".tillr-temp-probe-*")
+	if err != nil {
+		return false
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 // HasScratchHeadroom reports whether the selected scratch mount has enough room to
