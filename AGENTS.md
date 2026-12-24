@@ -40,3 +40,4 @@ The gate's `scratch`, `citations` and `documents` checks refuse four kinds of ev
 ## Flapboard
 
 - Project: `tillr` - run the `flapboard` skill to check in and absorb accepted tickets into [`docs/roadmap.md`](./docs/roadmap.md).
+- **Consumer pickup instructions on resolved tickets:** Whenever you resolve a consumer Flapboard ticket (or comment that a fix landed on `main`), always include the exact pickup command in the comment (`yolo pack upgrade mschulkind-oss/tillr`, plus `tillr-drain restart --root <repo> --wait` if a drain loop is running, or note if a jail relaunch is needed for non-binary pack surfaces).

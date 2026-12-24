@@ -144,7 +144,10 @@ Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main r
 
 ## Autonomous roll protocol
 
-When a `tillr` fix relevant to this repository lands upstream, the whale rolls it without asking the owner. Do not wait for permission; routine upgrades are operational repairs under rule 1.
+**A resolved Flapboard ticket or a commit on `tillr`'s `main` is not live in your jail yet.** A running jail continues executing the binaries installed when it started (or last upgraded) until you pull the update yourself. When a `tillr` fix relevant to this repository lands upstream (or a Flapboard ticket you filed is marked `resolved`), the whale rolls it without asking the owner. Do not wait for permission or a jail relaunch; routine upgrades are operational repairs under rule 1.
+
+- **Binary fixes (`tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-trace`, `tillr-watch`, `tillr-item`, etc.):** run `yolo pack upgrade mschulkind-oss/tillr` to swap `~/.yolo/bin/live/tillr*` live with no jail relaunch. One-shot CLI tools (`tillr-trace`, `tillr-item`, `tillr-view`) pick up the new binary immediately; running daemons (`tillr-drain loop`, `tillr-view serve`) adopt it after `tillr-drain restart --root <repo> --wait` (or `tillr-view restart --store .tillr/state.db --wait`).
+- **Non-binary pack surfaces (skills, hooks, config):** still require a jail relaunch after upgrading.
 
 1. Confirm the fix is relevant: the landed upstream commit touches a behavior this repository runs or depends on (drain, gate, store, restart, or a pack this repository consumes).
 2. Upgrade the installed pack from the upstream source:
