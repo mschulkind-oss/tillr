@@ -1529,9 +1529,9 @@ func startExtendWithDefective(ctx context.Context, env Env, s *store.Store, pare
 	return true, nil
 }
 
-// refuseExtend records a split-closing-extend refusal. When the refusal reaches the
-// circuit-breaker limit, the parent hold commits in the same transaction, so a
-// refusal never lands without its routing and the run cannot loop.
+// refuseExtend records a split-closing-extend refusal and atomically records any
+// hold chosen for it, including the repeat guard and the circuit breaker. A refusal
+// never lands without its routing, so settlement cannot leave the run to loop.
 func refuseExtend(ctx context.Context, env Env, s *store.Store, started StartedPayload, st State, extendState candland.State, in candland.SettleSplitExtendInput, reason string) (bool, error) {
 	at := env.Now().UTC()
 	var appended bool
@@ -1558,16 +1558,20 @@ func refuseExtend(ctx context.Context, env Env, s *store.Store, started StartedP
 		case candland.StateSplitExtendRefused:
 		case candland.StateSplitHeld:
 			out, _ := res.Output.(candland.SettleSplitExtendOutput)
-			if res.Guard != "SplitExtendCircuitBreaker" || out.HeldMover != "operator" {
-				return fmt.Errorf("refusal for %s held by %s, want the operator circuit breaker", started.RunID, res.Guard)
+			if out.HeldMover != "operator" || (res.Guard != "SplitExtendCircuitBreaker" && res.Guard != "SplitExtendRepeatRefusal") {
+				return fmt.Errorf("refusal for %s held by %s, want an operator extension hold", started.RunID, res.Guard)
+			}
+			holdReason := reason
+			if res.Guard == "SplitExtendCircuitBreaker" {
+				holdReason = fmt.Sprintf("design extension refused %d consecutive times (limit %d); the operator must decide. Latest refusal: %s",
+					in.ConsecutiveRefusals, candland.SplitExtendRefusalLimit, reason)
 			}
 			holdBody, err := json.Marshal(HeldPayload{
 				ItemID:        started.ItemID,
 				RunID:         started.RunID,
 				StatementHash: st.StatementHash,
-				Reason: fmt.Sprintf("design extension refused %d consecutive times (limit %d); the operator must decide. Latest refusal: %s",
-					in.ConsecutiveRefusals, candland.SplitExtendRefusalLimit, reason),
-				Mover: out.HeldMover,
+				Reason:        holdReason,
+				Mover:         out.HeldMover,
 			})
 			if err != nil {
 				return err
@@ -1601,7 +1605,11 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 	}
 
 	stepHold := func(in candland.SettleSplitExtendInput, reason, moverOverride string) (bool, error) {
-		if in.NeedsRefusal(extendState) {
+		// A repeated schema refusal still needs its own durable refusal event. The
+		// repeat guard may hold immediately, but omission of the event makes the
+		// refusal history understate the attempts and loses the cycle's witness.
+		closingRefusal := extendState == candland.StateSplitExtending && (in.InvalidExtension || in.OwnerDecision)
+		if in.NeedsRefusal(extendState) || closingRefusal {
 			in.ConsecutiveRefusals = st.ConsecutiveRefusals + 1
 			return refuseExtend(ctx, env, s, started, st, extendState, in, reason)
 		}

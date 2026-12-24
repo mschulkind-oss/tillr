@@ -144,8 +144,11 @@ func TestSettleExtendRefusalPerCurrentRun(t *testing.T) {
 	settle(replaced, false)
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		events, err := r.EventsForObjects(0, []string{"parent"}, RefusedKind)
-		if err == nil && (len(events) != 3 || events[1].Seq <= events[0].Seq || events[2].Seq <= events[1].Seq) {
+		if err == nil && (len(events) != 4 || events[1].Seq <= events[0].Seq || events[2].Seq <= events[1].Seq || events[3].Seq <= events[2].Seq) {
 			t.Errorf("refusal events: %+v", events)
+		}
+		if err == nil && len(events) == 4 && (!strings.Contains(string(events[2].Payload), "bad_two") || !strings.Contains(string(events[3].Payload), "bad_two")) {
+			t.Errorf("repeated schema refusal did not keep its own durable event: %+v", events)
 		}
 		return err
 	}); err != nil {
