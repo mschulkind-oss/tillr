@@ -600,17 +600,37 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 				})
 			}
 			status.Watermarks = summaries
-			if len(status.FailingChecks) == 0 {
-				for _, s := range summaries {
-					if s.Status == "red" {
-						status.FailingChecks = append(status.FailingChecks, HeavyCheck{
-							CheckID:         s.CheckID,
-							Tier:            s.Tier,
-							FirstRedLanding: wm.Checks[s.CheckID].RedSinceCommit,
-							Result:          "fail",
-						})
+			clearedStaleFailure := false
+			retained := status.FailingChecks[:0]
+			for _, failed := range status.FailingChecks {
+				watermark, ok := wm.Checks[failed.CheckID]
+				if ok && watermark.Status == "green" && watermark.GreenCommit != "" &&
+					failed.FirstRedLanding != "" && watermark.GreenCommit != failed.FirstRedLanding {
+					if _, ancErr := GitOutput(ctx, root, "merge-base", "--is-ancestor", failed.FirstRedLanding, watermark.GreenCommit); ancErr == nil {
+						clearedStaleFailure = true
+						continue
 					}
 				}
+				retained = append(retained, failed)
+			}
+			status.FailingChecks = retained
+			present := make(map[string]bool, len(status.FailingChecks))
+			for _, failed := range status.FailingChecks {
+				present[failed.CheckID] = true
+			}
+			for _, s := range summaries {
+				if s.Status == "red" && !present[s.CheckID] {
+					status.FailingChecks = append(status.FailingChecks, HeavyCheck{
+						CheckID:         s.CheckID,
+						Tier:            s.Tier,
+						FirstRedLanding: wm.Checks[s.CheckID].RedSinceCommit,
+						Result:          "fail",
+					})
+				}
+			}
+			if clearedStaleFailure && status.Result == "red" && len(status.FailingChecks) == 0 && len(status.UnavailableChecks) == 0 {
+				status.Result = "green"
+				status.Detail = ""
 			}
 		}
 	}

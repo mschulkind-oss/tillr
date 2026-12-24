@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -144,6 +145,88 @@ func TestReadStatusReportsLiveRunningProofOnlyWhileLocked(t *testing.T) {
 	if status.Result != "running" || status.Detail != "proving "+tip[:12] {
 		t.Fatalf("locked status = %+v, want running proving %s", status, tip[:12])
 	}
+}
+
+func TestReadStatusClearsRunFailureSupersededByGreenWatermark(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	red := gitTestOutput(t, ctx, root, "rev-parse", "HEAD")
+	for _, args := range [][]string{
+		{"commit", "--allow-empty", "-m", "fix failed check"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	green := gitTestOutput(t, ctx, root, "rev-parse", "HEAD")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "refs/tillr/green", green)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("update green ref: %v: %s", err, out)
+	}
+
+	dir, err := Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runRaw, err := json.Marshal(HeavyRun{
+		Result: "red",
+		TipSHA: red,
+		Checks: []HeavyCheck{{CheckID: "go-heavy", Result: "fail", FirstRedLanding: red}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "heavy.json"), runRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wmRaw, err := json.Marshal(CheckWatermarks{
+		Version: CheckWatermarksVersion,
+		Checks: map[string]CheckWatermark{
+			"go-heavy": {CheckID: "go-heavy", Status: "green", GreenCommit: green, LastJudgedCommit: green},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, CheckWatermarksFile), wmRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := ReadStatus(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Result != "green" || len(status.FailingChecks) != 0 {
+		t.Fatalf("status = %+v, want green with no failing checks", status)
+	}
+	if len(status.Watermarks) != 1 || status.Watermarks[0].Status != "green" || status.Watermarks[0].GreenCommit != green {
+		t.Fatalf("watermarks = %+v, want green at %s", status.Watermarks, green)
+	}
+}
+
+func gitTestOutput(t *testing.T, ctx context.Context, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func TestReadStatusPopulatesDisabledCount(t *testing.T) {

@@ -197,6 +197,7 @@
         "drain.remote-roll-pending",
         "drain.remote-sync-replay",
         "drain.remote-sync-staged",
+        "drain.repair-cleared",
         "drain.repair-held",
         "drain.repeated-unfixed-criterion",
         "drain.repeated-unfixed-criterion-cleared",

@@ -343,6 +343,23 @@ func TestPreDispatchFixerProvedAdvancesWatermarksAndGreen(t *testing.T) {
 		if err != nil || proof == nil || proof.Green != head {
 			t.Fatalf("fixerProvedProof = %+v, %v; want Green=%s", proof, err, head)
 		}
+		var recovered string
+		if err := r.QueryRow(`SELECT COALESCE(json_extract(payload, '$.repaired_checks[0].check_id'), '')
+FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, repairWatermarkClearedKind).Scan(&recovered); err != nil {
+			t.Fatalf("read repair recovery event: %v", err)
+		}
+		if recovered != "chk-b" {
+			t.Fatalf("recovered check = %q, want chk-b", recovered)
+		}
+		var progressTip, progressPhase, progressOutcome string
+		if err := r.QueryRow(`SELECT COALESCE(json_extract(payload, '$.tip_sha'), ''),
+COALESCE(json_extract(payload, '$.phase'), ''), COALESCE(json_extract(payload, '$.outcome'), '')
+FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, HeavyProgressKind).Scan(&progressTip, &progressPhase, &progressOutcome); err != nil {
+			t.Fatalf("read watermark-derived progress event: %v", err)
+		}
+		if progressTip != head || progressPhase != "ended" || progressOutcome != "green" {
+			t.Fatalf("progress = (%q, %q, %q), want (%q, ended, green)", progressTip, progressPhase, progressOutcome, head)
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

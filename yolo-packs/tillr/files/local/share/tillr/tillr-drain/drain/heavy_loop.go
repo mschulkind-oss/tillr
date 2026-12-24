@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -829,12 +830,14 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		return
 	}
 	checks := make([]HeavyCheck, 0, len(ids))
+	provedIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
 		if id == "" || fixer.IsNamedGoTestSelector(id) {
 			continue
 		}
 		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+		provedIDs = append(provedIDs, id)
 	}
 	if len(checks) == 0 {
 		return
@@ -855,8 +858,23 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		l.reportf("loop: recording proved check watermarks at %s: %v\n", shortSHA(commit), err)
 		return
 	}
+	if l.cfg.Store != "" {
+		payload := map[string]any{
+			"commit":          commit,
+			"repaired_checks": storelog.ToRepairedChecks(provedIDs),
+		}
+		if err := appendJudgment(ctx, l.cfg.Store, repairWatermarkClearedKind, "trunk", "main", payload, l.nowTimeUTC()); err != nil {
+			l.reportf("loop: recording cleared repair watermarks at %s: %v\n", shortSHA(commit), err)
+		}
+	}
 	if derived != "" {
 		if l.cfg.Store != "" {
+			trunkSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+			if err := appendJudgment(ctx, l.cfg.Store, HeavyProgressKind, "trunk", "main", HeavyProgressFact{
+				TipSHA: derived, Phase: "ended", Outcome: "green", TrunkSHA: trunkSHA,
+			}, l.nowTimeUTC()); err != nil {
+				l.reportf("loop: recording watermark-derived green proof at %s: %v\n", shortSHA(commit), err)
+			}
 			l.recordTrunkProofState(ctx, derived, trunkproof.StateProved)
 		}
 		if l.notifyEnabled() && l.cfg.Store != "" {

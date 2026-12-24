@@ -150,6 +150,14 @@ func TestRepairRefusedRule(t *testing.T) {
 	if len(notices) != 1 || notices[0].Bundle.Subject != "chk-a" {
 		t.Fatalf("notices after second refusal = %+v, want 1 for chk-a", notices)
 	}
+
+	appendRuleTestEvent(t, s, "drain.repair-cleared", "trunk", "main", t0.Add(7*time.Minute), map[string]any{
+		"commit":          "fixed-commit",
+		"repaired_checks": []map[string]string{{"check_id": "chk-a"}},
+	})
+	if notices := pendingAtRule(t, e, now, t0.Add(8*time.Minute)); len(notices) != 0 {
+		t.Fatalf("notices after watermark recovery = %+v, want 0", notices)
+	}
 }
 
 func TestSlotIdleRule(t *testing.T) {
