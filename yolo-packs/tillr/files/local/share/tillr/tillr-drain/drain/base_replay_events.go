@@ -461,11 +461,13 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 		seen[clean] = true
 		parents = append(parents, clean)
 	}
-	if ps != nil && (ps.Root != "" || ps.LaneRoot != "") {
-		addParent(ps.ReplayWorktreeRoot())
-		addParent(ps.detachedWorktreePool().ScratchRoot())
-	} else if repoRoot != "" {
-		addParent(EphemeralReplayRoot(repoRoot, l.getenv(EphemeralDirEnv)))
+	getenv := l.getenv
+	if ps != nil {
+		getenv = ps.childEnvValue
+	}
+	if repoRoot != "" {
+		addParent(detachedpool.EphemeralDetachedRoot(repoRoot, getenv(detachedpool.EphemeralDirEnv)))
+		addParent(detachedpool.ScratchDetachedRoot(repoRoot, laneRoot, getenv(detachedpool.ScratchDirEnv)))
 	}
 	if laneRoot != "" {
 		addParent(filepath.Join(laneRoot, ".replay"))
@@ -473,6 +475,9 @@ func (l *Loop) reconcileOrphanedBaseReplays(ctx context.Context) {
 	}
 	for _, parent := range parents {
 		l.cleanupOrphanedReplayWorktrees(ctx, repoRoot, parent, sessionID, ps)
+	}
+	if _, err := l.recoverAbandonedDetachedSlots(ctx, "startup"); err != nil && ctx.Err() == nil {
+		l.reportf("loop: detached-slot startup recovery failed: %v\n", err)
 	}
 	if l.cfg.Store != "" {
 		if reaped, err := basereplaymemo.ReapDeadLeases(ctx, l.cfg.Store); err == nil && reaped > 0 {
@@ -569,8 +574,12 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, rep
 		removedAny = true
 	}
 
+	// Non-worktree replay scratch (for example go-replay-*) is outside the
+	// detached slot recovery contract and has no owner lease. Keep reconciling
+	// those legacy children, but never apply this raw process cleanup to slot-*
+	// worktrees, whose cross-process owner lease is authoritative.
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "slot-") {
 			continue
 		}
 		wt := filepath.Clean(filepath.Join(replayParent, entry.Name()))
@@ -581,10 +590,6 @@ func (l *Loop) cleanupOrphanedReplayWorktrees(ctx context.Context, repoRoot, rep
 		removeWorktree(wt)
 		removedAny = true
 	}
-
-	// Slots removed above may leave their sibling owner leases behind; drop the
-	// leases whose slot is gone and that no live pool still holds.
-	detachedpool.CleanOrphanOwnerLocks(replayParent)
 
 	if removedAny && repoRoot != "" {
 		_ = exec.Command("git", "-C", repoRoot, "worktree", "prune").Run()

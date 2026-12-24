@@ -104,7 +104,7 @@ func (l *Loop) collectNow() time.Time {
 }
 
 func init() {
-	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind, worktreeBudgetOvershootClearedKind} {
+	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind, worktreeBudgetOvershootClearedKind, detachedSlotRecoveryKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -1976,6 +1976,9 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 	now := l.cfg.Now().UTC()
 	if !l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
 		return
+	}
+	if _, err := l.recoverAbandonedDetachedSlots(ctx, "periodic"); err != nil && ctx.Err() == nil {
+		l.reportf("loop: detached-slot periodic recovery failed: %v\n", err)
 	}
 	activeLanes, activeRuns := l.inFlightLanesAndRuns()
 	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {

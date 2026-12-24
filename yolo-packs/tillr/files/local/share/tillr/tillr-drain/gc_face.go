@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/record"
@@ -98,6 +99,32 @@ func gcFace(args []string) int {
 		rep.Errors = append(rep.Errors, probeErr.Error())
 	}
 
+	slotOpts := detachedpool.RecoverOptions{
+		RepoRoot: *root,
+		LaneRoot: *laneRoot,
+		DryRun:   *dryRun,
+	}
+	if *maxItems > 0 {
+		slotOpts.MaxPerPass = *maxItems
+	}
+	slotRep, slotErr := drain.RecoverAbandonedDetachedSlots(context.Background(), slotOpts)
+	for _, entry := range slotRep.Reclaimed {
+		rep.PrunedDetachedSlots = append(rep.PrunedDetachedSlots, dirgc.Entry{
+			Kind: "detached-slot", Name: entry.Name, Path: entry.Path, Reason: entry.Reason, Bytes: entry.Bytes,
+		})
+	}
+	for _, entry := range slotRep.Retained {
+		rep.Skipped = append(rep.Skipped, dirgc.Entry{
+			Kind: "detached-slot", Name: entry.Name, Path: entry.Path, Reason: entry.Reason, Bytes: entry.Bytes,
+		})
+	}
+	rep.DeferredCount += slotRep.DeferredCount
+	rep.FreedBytes += slotRep.FreedBytes
+	rep.Errors = append(rep.Errors, slotRep.Errors...)
+	if slotErr != nil && len(slotRep.Errors) == 0 {
+		rep.Errors = append(rep.Errors, slotErr.Error())
+	}
+
 	if *asJSON {
 		raw, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {
@@ -111,10 +138,11 @@ func gcFace(args []string) int {
 	if rep.DryRun {
 		verb = "would prune"
 	}
-	fmt.Printf("gc: %s %d lane dir(s), %d loop run dir(s) (%s); kept %d loop run(s), skipped %d",
+	fmt.Printf("gc: %s %d lane dir(s), %d loop run dir(s), %d detached slot(s) (%s); kept %d loop run(s), skipped %d",
 		verb,
 		len(rep.PrunedLanes),
 		len(rep.PrunedLoopRuns),
+		len(rep.PrunedDetachedSlots),
 		worktreebudget.FormatBytes(rep.FreedBytes),
 		rep.KeptLoopRuns,
 		len(rep.Skipped),
@@ -134,6 +162,9 @@ func gcFace(args []string) int {
 	}
 	for _, e := range rep.PrunedDurableWorktrees {
 		fmt.Printf("  %s durable-worktree %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, e := range rep.PrunedDetachedSlots {
+		fmt.Printf("  %s detached-slot %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
 	}
 	for _, errMsg := range rep.Errors {
 		fmt.Fprintf(os.Stderr, "tillr-drain gc: %s\n", errMsg)

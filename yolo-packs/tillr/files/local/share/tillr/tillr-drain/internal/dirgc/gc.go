@@ -121,6 +121,7 @@ type Report struct {
 	PrunedShards           []Entry   `json:"pruned_shards,omitempty"`
 	PrunedRollDirs         []Entry   `json:"pruned_roll_dirs,omitempty"`
 	PrunedDurableWorktrees []Entry   `json:"pruned_durable_worktrees,omitempty"`
+	PrunedDetachedSlots    []Entry   `json:"pruned_detached_slots,omitempty"`
 	Skipped                []Entry   `json:"skipped,omitempty"`
 	KeptLoopRuns           int       `json:"kept_loop_runs"`
 	KeptLoopBytes          int64     `json:"kept_loop_bytes,omitempty"`

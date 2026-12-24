@@ -289,6 +289,6 @@ func releaseAbandonedUnder(ctx context.Context, repo, parent string) ([]string, 
 	return boundary.ReleaseAbandonedUnder(ctx, repo, parent)
 }
 
-func holdersOfWorktree(dir string) ([]int, error) {
-	return boundary.HoldersOfWorktree(dir)
+func holdersOfWorktree(paths ...string) ([]int, error) {
+	return boundary.HoldersOfWorktree(paths...)
 }

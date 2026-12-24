@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
@@ -26,6 +27,69 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestPeriodicDirGCReclaimsAbandonedDetachedSlot(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	ephemeral := t.TempDir()
+	l.cfg.GetEnv = func(key string) string {
+		if key == detachedpool.EphemeralDirEnv {
+			return ephemeral
+		}
+		return ""
+	}
+
+	parent := detachedpool.EphemeralDetachedRoot(f.root, ephemeral)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	slot := filepath.Join(parent, "slot-abandoned")
+	if out, err := exec.Command("git", "-C", f.root, "worktree", "add", "--detach", "--force", slot, "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
+	}
+	lock := filepath.Join(parent, ".slot-abandoned.owner.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	l.runPeriodicDirGC(context.Background())
+
+	if _, err := os.Stat(slot); !os.IsNotExist(err) {
+		t.Fatalf("abandoned detached slot survived periodic GC: %v", err)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("abandoned owner lease survived periodic GC: %v", err)
+	}
+	listed, err := exec.Command("git", "-C", f.root, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(listed), slot) {
+		t.Fatalf("abandoned slot registration survived periodic GC:\n%s", listed)
+	}
+	if got := reports.String(); !strings.Contains(got, "detached-slot recovery (periodic): reclaimed 1") {
+		t.Fatalf("periodic recovery was not reported: %q", got)
+	}
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var raw []byte
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, detachedSlotRecoveryKind).Scan(&raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var recorded DetachedSlotRecovery
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded.Trigger != "periodic" || len(recorded.Report.Reclaimed) != 1 || recorded.Report.Reclaimed[0].Path != slot {
+		t.Fatalf("detached recovery event = %+v", recorded)
+	}
+}
 
 func TestCollectIdleWorktreesUsesOneSnapshotReadForManyWorktrees(t *testing.T) {
 	f := newRefusalLoopFixture(t)
