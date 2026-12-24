@@ -361,8 +361,12 @@ func nonPassingVerdict(reportBody string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	leadingToken := verdict
+	if fields := strings.Fields(verdict); len(fields) > 0 {
+		leadingToken = strings.TrimRight(fields[0], ".,:;!?)]}")
+	}
 	for _, pass := range []string{"pass", "passed", "approve", "approved", "accept", "accepted", "done", "clean", "success", "successful"} {
-		if verdict == pass || strings.HasPrefix(verdict, pass+" ") || strings.HasPrefix(verdict, pass+"-") || strings.HasPrefix(verdict, pass+"—") {
+		if leadingToken == pass || verdict == pass || strings.HasPrefix(verdict, pass+" ") || strings.HasPrefix(verdict, pass+"-") || strings.HasPrefix(verdict, pass+"—") {
 			return "", false
 		}
 	}

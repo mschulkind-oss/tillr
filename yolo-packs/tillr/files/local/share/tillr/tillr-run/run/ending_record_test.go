@@ -250,6 +250,7 @@ func TestResolveStatedEnding(t *testing.T) {
 		for _, body := range []string{
 			"**Verdict: APPROVE**\n\nLooks good.\n\nRESULT: done\n",
 			"**Verdict: PASS**\n\nLooks good.\n\nRESULT: done\n",
+			"VERDICT: pass. Conflict resolved; git diff --check passed.\nRESULT: done\n",
 			"Implemented detection for `CHANGES REQUESTED` verdict contradicting `RESULT: done`.\nRESULT: done\n",
 		} {
 			got := ResolveStatedEnding(StatedEndingInput{
