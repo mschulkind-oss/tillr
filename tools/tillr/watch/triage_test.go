@@ -105,6 +105,99 @@ func TestTriageClaimSerializationOpenAndAutoResolved(t *testing.T) {
 	}
 }
 
+func TestTriageCompletionDoesNotOverwriteWhaleSettle(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		claim    bool
+		complete func(context.Context, *Evaluator, string) error
+	}{
+		{
+			name: "success",
+			complete: func(ctx context.Context, e *Evaluator, alertID string) error {
+				return e.RecordTriage(ctx, alertID, RecordTriageOptions{
+					RunID:        "drain-consumer-core-" + alertID,
+					Outcome:      "escalated",
+					EscalateTo:   "operator-session",
+					Finding:      "stale consumer-core finding",
+					ActionNeeded: "stale action",
+				})
+			},
+		},
+		{
+			name:  "failure",
+			claim: true,
+			complete: func(ctx context.Context, e *Evaluator, alertID string) error {
+				return e.RecordTriageFailure(ctx, alertID, TriageFailureOptions{
+					RunID:        "stale-run",
+					Finding:      "stale runner failure",
+					ActionNeeded: "stale recovery",
+				})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			register(t, "watch-test.fact", "watch-test.clear")
+			ctx := context.Background()
+			now := time.Unix(1700000000, 0)
+			s := watchStore(t)
+			r := Rule{
+				ID:       "triage-settle-race-rule",
+				Scope:    "core",
+				Enabled:  true,
+				Severity: "warning",
+				Reads:    Reads{Events: []string{"watch-test.fact", "watch-test.clear"}},
+				When:     When{Pattern: PredicateMatch, GroupBy: "global", Threshold: 1, Window: time.Hour, ClearWhen: mustExpr(t, `event.kind == "watch-test.clear"`)},
+				Delivery: Delivery{Receiver: "foreground"},
+			}
+			e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+			evaluateLifecycle(t, &e)
+			watchFact(t, s, now, `{}`)
+			evaluateLifecycle(t, &e)
+
+			var alertID string
+			lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE state='open'`, &alertID)
+			if tc.claim {
+				if err := e.ClaimTriage(ctx, alertID, "stale-run"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.Settle(ctx, alertID, SettleOptions{
+				By:       "whale",
+				Outcome:  OutcomeNoChange,
+				Cause:    "operator accepted temporary load",
+				Evidence: "current metrics are healthy",
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			var beforeSeq int64
+			var beforeState, beforeOutcome, beforeSettlement, beforeSettledBy, beforeEscalated, beforeRun, beforeBundle string
+			lifecycleRead(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`, &beforeSeq)
+			lifecycleRead(t, s, `SELECT settlement_state, COALESCE(settled_by, ''), COALESCE(triage_state, ''), COALESCE(triage_outcome, ''), COALESCE(escalated_to, ''), COALESCE(active_triage_run_id, ''), bundle_json FROM alert_episodes WHERE alert_id='`+alertID+`'`,
+				&beforeSettlement, &beforeSettledBy, &beforeState, &beforeOutcome, &beforeEscalated, &beforeRun, &beforeBundle)
+
+			if err := tc.complete(ctx, &e, alertID); !errors.Is(err, ErrTriageClaimChanged) {
+				t.Fatalf("stale completion error = %v, want ErrTriageClaimChanged", err)
+			}
+
+			var afterSeq int64
+			var afterState, afterOutcome, afterSettlement, afterSettledBy, afterEscalated, afterRun, afterBundle string
+			lifecycleRead(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`, &afterSeq)
+			lifecycleRead(t, s, `SELECT settlement_state, COALESCE(settled_by, ''), COALESCE(triage_state, ''), COALESCE(triage_outcome, ''), COALESCE(escalated_to, ''), COALESCE(active_triage_run_id, ''), bundle_json FROM alert_episodes WHERE alert_id='`+alertID+`'`,
+				&afterSettlement, &afterSettledBy, &afterState, &afterOutcome, &afterEscalated, &afterRun, &afterBundle)
+			if afterSeq != beforeSeq {
+				t.Fatalf("stale completion appended events: seq %d -> %d", beforeSeq, afterSeq)
+			}
+			if afterSettlement != beforeSettlement || afterSettledBy != beforeSettledBy || afterState != beforeState || afterOutcome != beforeOutcome || afterEscalated != beforeEscalated || afterRun != beforeRun || afterBundle != beforeBundle {
+				t.Fatalf("stale completion changed settled episode: before=(%s,%s,%s,%s,%s,%s,%s) after=(%s,%s,%s,%s,%s,%s,%s)", beforeSettlement, beforeSettledBy, beforeState, beforeOutcome, beforeEscalated, beforeRun, beforeBundle, afterSettlement, afterSettledBy, afterState, afterOutcome, afterEscalated, afterRun, afterBundle)
+			}
+			if afterSettlement != "settled" || afterSettledBy != "whale" {
+				t.Fatalf("whale settlement lost: settlement=%s settled_by=%s", afterSettlement, afterSettledBy)
+			}
+		})
+	}
+}
+
 func TestTriageRefusesExpectedAndRecordsThreeOutcomes(t *testing.T) {
 	register(t, "watch-test.fact", "watch-test.clear")
 	ctx := context.Background()

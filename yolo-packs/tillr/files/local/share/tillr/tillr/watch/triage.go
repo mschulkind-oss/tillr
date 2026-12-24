@@ -22,8 +22,8 @@ var ErrTriageAlreadyClaimed = errors.New("alert triage already claimed")
 // ErrTriageNotEligible reports that an episode is not in an untriaged eligible state.
 var ErrTriageNotEligible = errors.New("alert is not eligible for triage")
 
-// ErrTriageClaimChanged reports that a compare-and-swap on active_triage_run_id
-// found the claim settled or held by another run, so nothing was written.
+// ErrTriageClaimChanged reports that a triage completion found its episode
+// settled or its active claim held by another run, so nothing was written.
 var ErrTriageClaimChanged = errors.New("alert triage claim changed")
 
 // ErrInvalidTriageOutcome reports an invalid or refused triage outcome.
@@ -357,6 +357,9 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 		if err != nil {
 			return err
 		}
+		if a.settlementState == "settled" {
+			return fmt.Errorf("%w: alert %s is already settled", ErrTriageClaimChanged, alertID)
+		}
 		hasTriage, err := hasTriageColumns(tx)
 		if err != nil {
 			return err
@@ -403,7 +406,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 			// records settlement_state='investigated' without settling the episode,
 			// so D-TW-AF2 keeps live wakes quiet while the item moves and D-TW-AF5
 			// auto-settles once the fix lands and the condition clears.
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
+			res, err := tx.Exec(`UPDATE alert_episodes SET
 				settlement_state='investigated',
 				investigated_by='tillr-triage',
 				investigated_at=?,
@@ -423,10 +426,17 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 				triaged_at=?,
 				active_triage_run_id=NULL,
 				escalated_to=NULL
-				WHERE alert_id=?`,
+				WHERE alert_id=?
+				  AND settlement_state<>'settled'`,
 				nowMs, opts.Finding, opts.Finding, opts.OutcomeKind, opts.ItemID, opts.Outcome,
-				opts.Outcome, opts.OutcomeKind, opts.RunID, opts.Finding, nowMs, alertID); err != nil {
+				opts.Outcome, opts.OutcomeKind, opts.RunID, opts.Finding, nowMs, alertID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n != 1 {
+				return fmt.Errorf("%w: alert %s changed before triage result", ErrTriageClaimChanged, alertID)
 			}
 			seq, err := appendAlertSeq(tx, alertID, triagedKind, now, map[string]any{
 				"alert_id":     alertID,
@@ -490,7 +500,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 		}
 
 		if opts.ItemID != "" {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
+			res, err := tx.Exec(`UPDATE alert_episodes SET
 				settlement_state='settled',
 				investigated_by='tillr-triage',
 				investigated_at=?,
@@ -516,13 +526,20 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 				active_triage_run_id=NULL,
 				escalated_to=?,
 				bundle_json=?
-				WHERE alert_id=?`,
+				WHERE alert_id=?
+				  AND settlement_state<>'settled'`,
 				nowMs, opts.Finding, opts.Finding, opts.OutcomeKind, opts.ItemID, nowMs, settledSeq,
-				opts.OutcomeKind, opts.RunID, opts.Finding, nullStr(opts.ActionNeeded), nullStr(opts.Question), optionsJSON, nowMs, opts.EscalateTo, string(newBundle), alertID); err != nil {
+				opts.OutcomeKind, opts.RunID, opts.Finding, nullStr(opts.ActionNeeded), nullStr(opts.Question), optionsJSON, nowMs, opts.EscalateTo, string(newBundle), alertID)
+			if err != nil {
 				return err
 			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n != 1 {
+				return fmt.Errorf("%w: alert %s changed before triage result", ErrTriageClaimChanged, alertID)
+			}
 		} else {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
+			res, err := tx.Exec(`UPDATE alert_episodes SET
 				settlement_state='investigated',
 				investigated_by='tillr-triage',
 				investigated_at=?,
@@ -540,10 +557,17 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 				active_triage_run_id=NULL,
 				escalated_to=?,
 				bundle_json=?
-				WHERE alert_id=?`,
+				WHERE alert_id=?
+				  AND settlement_state<>'settled'`,
 				nowMs, opts.Finding, opts.Finding,
-				opts.RunID, opts.Finding, nullStr(opts.ActionNeeded), nullStr(opts.Question), optionsJSON, nowMs, opts.EscalateTo, string(newBundle), alertID); err != nil {
+				opts.RunID, opts.Finding, nullStr(opts.ActionNeeded), nullStr(opts.Question), optionsJSON, nowMs, opts.EscalateTo, string(newBundle), alertID)
+			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n != 1 {
+				return fmt.Errorf("%w: alert %s changed before triage result", ErrTriageClaimChanged, alertID)
 			}
 		}
 
@@ -714,6 +738,9 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 		if err != nil {
 			return err
 		}
+		if a.settlementState == "settled" {
+			return fmt.Errorf("%w: alert %s is already settled", ErrTriageClaimChanged, alertID)
+		}
 		hasTriage, err := hasTriageColumns(tx)
 		if err != nil {
 			return err
@@ -782,7 +809,8 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			active_triage_run_id=NULL,
 			escalated_to='operator-session',
 			bundle_json=?
-			WHERE alert_id=?`
+			WHERE alert_id=?
+			  AND settlement_state<>'settled'`
 		args := []any{nowMs, opts.Finding, opts.Finding,
 			nullStr(opts.OutcomeKind), nullStr(opts.RunID), opts.Finding, opts.ActionNeeded, nowMs, string(newBundle), alertID}
 		if expected != "" {
@@ -793,14 +821,15 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 		if err != nil {
 			return err
 		}
-		if expected != "" {
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n == 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			if expected != "" {
 				return fmt.Errorf("%w: alert %s (expected active run %s)", ErrTriageClaimChanged, alertID, expected)
 			}
+			return fmt.Errorf("%w: alert %s changed before triage failure", ErrTriageClaimChanged, alertID)
 		}
 		body := map[string]any{
 			"alert_id":      alertID,
