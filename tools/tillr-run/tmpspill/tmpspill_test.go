@@ -182,7 +182,14 @@ func TestRunRootPrefersVarTmpOnlyWithIndependentHeadroom(t *testing.T) {
 	t.Setenv("TILLR_EPHEMERAL_DIR", "")
 	t.Setenv("TMPDIR", "")
 	old := tempRootStatusFn
-	t.Cleanup(func() { tempRootStatusFn = old })
+	oldWritable := writableDirFn
+	t.Cleanup(func() {
+		tempRootStatusFn = old
+		writableDirFn = oldWritable
+	})
+	// Both roots are reported writable so the choice depends only on the stubbed statistics,
+	// not on whether the real /tmp or /var/tmp accepts a probe file at test time.
+	writableDirFn = func(string) bool { return true }
 
 	tempRootStatusFn = func(dir string) (tempRootStatus, error) {
 		if dir == "/tmp" {
@@ -313,5 +320,27 @@ func TestSpillStaysOutsideTillrWhenRepoRootIsInItemStore(t *testing.T) {
 	assertOutsideProtected(t, dir)
 	if !strings.HasPrefix(dir, filepath.Join(base, "spill")+string(os.PathSeparator)) {
 		t.Fatalf("spill dir %q not under the resolved spill root", dir)
+	}
+}
+
+func TestRunRootStaysOnTmpWhenVarTmpNotWritable(t *testing.T) {
+	t.Setenv(RootEnv, "")
+	t.Setenv("TILLR_EPHEMERAL_DIR", "")
+	t.Setenv("TMPDIR", "")
+	oldStatus := tempRootStatusFn
+	oldWritable := writableDirFn
+	t.Cleanup(func() {
+		tempRootStatusFn = oldStatus
+		writableDirFn = oldWritable
+	})
+	tempRootStatusFn = func(dir string) (tempRootStatus, error) {
+		if dir == "/tmp" {
+			return tempRootStatus{freeBytes: 10, inodes: 100, freeInodes: 20, device: 1}, nil
+		}
+		return tempRootStatus{freeBytes: 20, inodes: 100, freeInodes: 30, device: 2}, nil
+	}
+	writableDirFn = func(dir string) bool { return dir != "/var/tmp" }
+	if got := RunRoot(); got != "/tmp" {
+		t.Fatalf("RunRoot() = %q, want /tmp when /var/tmp is not writable", got)
 	}
 }

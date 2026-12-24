@@ -89,8 +89,12 @@ func RunRoot() string {
 	return preferredTempRoot(sysTmp, "/var/tmp")
 }
 
+// writableDirFn reports whether dir is an existing, unprivileged-writable directory. Tests replace
+// it so RunRoot's choice never depends on the real /tmp or /var/tmp being writable at that moment.
+var writableDirFn = writableExistingDirectory
+
 func preferredTempRoot(primary, alternate string) string {
-	if !writableExistingDirectory(primary) || !writableExistingDirectory(alternate) {
+	if !writableDirFn(primary) || !writableDirFn(alternate) {
 		return primary
 	}
 	primaryStatus, primaryErr := tempRootStatusFn(primary)
