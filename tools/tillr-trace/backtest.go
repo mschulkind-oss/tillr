@@ -408,7 +408,7 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		if !o.Since.IsZero() && time.UnixMilli(r.Started).Before(o.Since) {
 			continue
 		}
-		c, reason := resolveBacktestCase(o.LoopDir, r)
+		c, reason := resolveBacktestCase(o.LoopDir, o.Repo, r)
 		if reason == "" && backtestMissingConflictInput(o.Repo, c.Prompt) {
 			reason = "referenced conflict.json unavailable"
 		}
@@ -522,7 +522,7 @@ func interleaveBacktestCases(pass, fail []BacktestCase, limit int) []BacktestCas
 // resolveBacktestCase reads a run's recorded inputs from the loop directory and
 // its baseline footer from its recorded log. A non-empty reason means the run
 // is not replayable.
-func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string) {
+func resolveBacktestCase(loopDir, repo string, r backtestRunRow) (BacktestCase, string) {
 	dir := filepath.Join(loopDir, r.RunID)
 	base, err := os.ReadFile(filepath.Join(dir, "base_sha"))
 	if err != nil || strings.TrimSpace(string(base)) == "" {
@@ -532,7 +532,15 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 	if err != nil {
 		return BacktestCase{}, "brief.md unavailable"
 	}
-	logPath := parseArtifactRefs(r.Refs)["log"]
+	var tillrDirs []string
+	if loopDir != "" {
+		tillrDirs = append(tillrDirs, filepath.Dir(loopDir))
+	}
+	if repo != "" {
+		tillrDirs = append(tillrDirs, filepath.Join(repo, ".tillr"))
+	}
+	refs := parseArtifactRefs(r.Refs)
+	logPath := resolveRecordedArtifactPath(refs["log"], tillrDirs...)
 	if logPath == "" || !fileExists(logPath) {
 		return BacktestCase{}, "baseline run log unavailable"
 	}
@@ -543,7 +551,7 @@ func resolveBacktestCase(loopDir string, r backtestRunRow) (BacktestCase, string
 	stream := parseBacktestStream(logRaw)
 	verdict := stream.Verdict
 	if verdict == "" {
-		verdict = backtestReportVerdict(dir, parseArtifactRefs(r.Refs)["report"])
+		verdict = backtestReportVerdict(dir, resolveRecordedArtifactPath(refs["report"], tillrDirs...))
 	}
 	if verdict == "" {
 		return BacktestCase{}, "no RESULT footer in baseline run log"
