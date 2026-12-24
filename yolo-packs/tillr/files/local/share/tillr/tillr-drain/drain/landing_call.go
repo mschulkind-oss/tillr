@@ -1592,7 +1592,7 @@ func (a landingAnswer) legacyReportOnly() bool {
 	return true
 }
 
-func (l *Loop) landingState(ctx context.Context, itemID, session string) (map[string]any, error) {
+func (l *Loop) landingState(ctx context.Context, itemID, runID, session string) (map[string]any, error) {
 	state := map[string]any{"open": []landingOffer{}, "refused": []landingRefusal{}}
 	db, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -1621,7 +1621,9 @@ func (l *Loop) landingState(ctx context.Context, itemID, session string) (map[st
 			if err := json.Unmarshal(raw, &call); err != nil {
 				return err
 			}
-			if session != "" && call.SessionID == session && !finished {
+			// A session may survive into a new attempt. Only the current run owns an open call;
+			// otherwise its stale entry in landing-state.json blocks every ending call in the next attempt.
+			if runID != "" && call.RunID == runID && session != "" && call.SessionID == session && !finished {
 				open = append(open, call.recordedOffer())
 			}
 			if len(answerRaw) > 0 {
@@ -1645,7 +1647,7 @@ func (l *Loop) landingState(ctx context.Context, itemID, session string) (map[st
 }
 
 func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSpec) error {
-	state, err := l.landingState(ctx, d.ItemID, spec.SessionID)
+	state, err := l.landingState(ctx, d.ItemID, d.RunRequest.RunID, spec.SessionID)
 	if err != nil {
 		return err
 	}

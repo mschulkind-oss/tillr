@@ -116,25 +116,26 @@ func TestLandingCallRefusesSecondAnswer(t *testing.T) {
 	})
 }
 
-func TestLandingStateIncludesPriorRefusalsAndOpenCalls(t *testing.T) {
+func TestLandingStateScopesOpenCallsToRunAndSession(t *testing.T) {
 	t.Parallel()
 	f, l := passFixture(t)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for _, c := range []landingCall{
-			{landingOffer: landingOffer{CallID: "old", Commit: "old-head"}, ItemID: "item-a", SessionID: "session"},
-			{landingOffer: landingOffer{CallID: "open", Commit: "new-head"}, ItemID: "item-a", SessionID: "session"},
-			{landingOffer: landingOffer{CallID: "other", Commit: "other-head"}, ItemID: "item-a", SessionID: "other-session"},
+			{landingOffer: landingOffer{CallID: "refused", Commit: "old-head"}, ItemID: "item-a", RunID: "run-previous", SessionID: "session"},
+			{landingOffer: landingOffer{CallID: "stale-open", Commit: "stale-head"}, ItemID: "item-a", RunID: "run-previous", SessionID: "session"},
+			{landingOffer: landingOffer{CallID: "open", Commit: "new-head"}, ItemID: "item-a", RunID: "run-current", SessionID: "session"},
+			{landingOffer: landingOffer{CallID: "other-session", Commit: "other-head"}, ItemID: "item-a", RunID: "run-current", SessionID: "other-session"},
 		} {
 			if err := appendLandingCallEvent(tx, callOffered, c.CallID, c, l.cfg.Now()); err != nil {
 				return err
 			}
 		}
-		if err := appendLandingCallEvent(tx, callAnswered, "old", landingAnswer{CallID: "old", Kind: "refused", Text: "gate evidence"}, l.cfg.Now()); err != nil {
+		if err := appendLandingCallEvent(tx, callAnswered, "refused", landingAnswer{CallID: "refused", Kind: "refused", Text: "gate evidence"}, l.cfg.Now()); err != nil {
 			return err
 		}
-		return appendLandingCallEvent(tx, callDelivered, "old", landingCallDelivery{Form: "tool-result", RunID: "previous"}, l.cfg.Now())
+		return appendLandingCallEvent(tx, callDelivered, "refused", landingCallDelivery{Form: "tool-result", RunID: "run-previous"}, l.cfg.Now())
 	})
-	state, err := l.landingState(context.Background(), "item-a", "session")
+	state, err := l.landingState(context.Background(), "item-a", "run-current", "session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +143,37 @@ func TestLandingStateIncludesPriorRefusalsAndOpenCalls(t *testing.T) {
 	refused := state["refused"].([]landingRefusal)
 	if len(open) != 1 || open[0].CallID != "open" || len(refused) != 1 || refused[0] != (landingRefusal{Commit: "old-head", Answer: "gate evidence"}) {
 		t.Fatalf("wrong state: %+v", state)
+	}
+
+	state, err = l.landingState(context.Background(), "item-a", "run-next", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open = state["open"].([]landingOffer); len(open) != 0 {
+		t.Fatalf("attempt run-next inherited stale open calls from prior runs: %+v", open)
+	}
+
+	d := Decision{ItemID: "item-a", LaneID: "lane-next", RunRequest: &run.Request{RunID: "run-next"}}
+	durable := run.DurableDir(l.laneDirPath(d.LaneID), d.RunRequest.RunID)
+	if err := os.MkdirAll(durable, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(durable, "landing-state.json"), `{"open":[{"call_id":"stale-open"}],"refused":[]}`)
+	if err := l.stageLandingAnswer(context.Background(), d, &StageSpec{SessionID: "session"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(durable, "landing-state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged struct {
+		Open []landingOffer `json:"open"`
+	}
+	if err := json.Unmarshal(raw, &staged); err != nil {
+		t.Fatal(err)
+	}
+	if len(staged.Open) != 0 {
+		t.Fatalf("staged landing-state.json inherited a previous run's open call: %s", raw)
 	}
 }
 
