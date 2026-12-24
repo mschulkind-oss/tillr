@@ -149,7 +149,7 @@ func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *
 	// transaction is already in; the commit's own error is the one reported.
 	defer tx.Rollback()
 	if err := fn(&Tx{ctx: ctx, tx: tx, storePath: s.path, events: s.events}); err != nil {
-		return false, err
+		return isRetryableWriteErr(err), err
 	}
 	if err := tx.Commit(); err != nil {
 		return isRetryableWriteErr(err), fmt.Errorf("store: committing the write transaction: %w", err)

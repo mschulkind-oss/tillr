@@ -33,6 +33,40 @@ func TestIsRetryableWriteErr(t *testing.T) {
 	}
 }
 
+func TestWriteTxRetriesBusyReturnedFromTransactionBody(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "body-retry.db")
+	s, err := Open(ctx, path, true, WithPrivateConnections())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	calls := 0
+	err = s.WriteTx(ctx, func(tx *Tx) error {
+		calls++
+		if calls == 1 {
+			return codedErr{"database is locked (5)", 5}
+		}
+		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('body-retried', 'ok')`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("WriteTx did not retry SQLITE_BUSY from its transaction body: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("transaction body calls = %d, want 2", calls)
+	}
+
+	var got string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'body-retried'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "ok" {
+		t.Fatalf("meta['body-retried'] = %q, want ok", got)
+	}
+}
+
 func TestWriteTxRetriesTransientBusyLock(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "retry.db")

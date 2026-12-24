@@ -73,6 +73,10 @@ import (
 // says the budget ran out). Before the restart write the cycle holds this process's writers
 // back and copies the frames they added during the bulk checkpoint.
 //
+// If the read fence cannot drain within its budget, the cycle keeps the PASSIVE copy as
+// bounded progress and stops before the restart write. Retrying an impossible restart only
+// adds frames while the reader that fenced it remains open.
+//
 // The owner's presence is a shared flock on a lock file beside the store (lockPath). The
 // kernel drops it when the owning process dies, so a crashed loop leaves no owner behind.
 // Nothing makes the owner unique: two loops on one store are two owners, each of whose pins
@@ -368,7 +372,9 @@ func (o *CheckpointOwner) ownerCycle() cycle {
 }
 
 // Checkpoint runs one owner cycle. Nothing here holds SQLite's writer except the owner's
-// two small writes, and the only flush either makes is the restart's header.
+// small pre-write and, when the fence drains, restart write; the only flush either makes is
+// the restart's header. A fenced timeout keeps the PASSIVE checkpoint result and skips the
+// restart write.
 //
 // A cycle that did not restart the log answers Restarted false and is not an error. Neither
 // is one whose write waited out the busy timeout behind another writer (WriterBusy): a
@@ -715,6 +721,13 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointe
 		}
 	}
 	if fence != nil {
+		// The PASSIVE checkpoint above is the non-blocking fallback when the read fence
+		// cannot drain. Do not spend another write proving that a restart cannot happen:
+		// the frames copied by PASSIVE are progress, while a fenced restart write can add
+		// to the same log on every heartbeat without advancing it.
+		if timedOut {
+			return c, nil
+		}
 		// The reads open as the restart write begins, unless a beat already sampled them.
 		fence.sampleOpenReads()
 	}
