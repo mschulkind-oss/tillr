@@ -207,8 +207,17 @@ exit 1
 		"created_at":     "2026-12-01T00:00:00Z",
 		"payload":        map[string]any{"checks": []any{}},
 	})
-	writeRunFile("run-missing-plan", GateVerdictRecord, string(verdictEnvelope))
-	out, err = steps.Gate(ctx, Candidate{ItemID: "item-1", LaneID: "lane-1", RunID: "run-missing-plan", Worktree: root})
+	missingPlanSteps := &ProcessSteps{
+		Root:  root,
+		Store: filepath.Join(root, "absent.db"),
+		GateProgram: executable(t, `dir=$(dirname "$TILLR_GATE_SPANS_OUT")
+mkdir -p "$dir"
+printf '%s\n' '`+string(verdictEnvelope)+`' > "$dir/`+GateVerdictRecord+`"
+exit 1
+`),
+		Now: time.Now,
+	}
+	out, err = missingPlanSteps.Gate(ctx, Candidate{ItemID: "item-1", LaneID: "lane-1", RunID: "run-missing-plan", Worktree: root})
 	if err != nil {
 		t.Fatalf("Gate(missing plan) err = %v", err)
 	}

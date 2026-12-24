@@ -48,9 +48,11 @@ func TestGateStartedWrittenOncePerGateStartAndVisibleToViewEvents(t *testing.T) 
 	releaseFile := filepath.Join(dir, "gate.release")
 	blockingGate := stub(t, "blocking-gate", `#!/bin/sh
 set -eu
-run=; prev=
+run=; base=; head=; prev=
 for a in "$@"; do
   if [ "$prev" = "--run" ]; then run=$a; fi
+  if [ "$prev" = "--base" ]; then base=$a; fi
+  if [ "$prev" = "--head" ]; then head=$a; fi
   prev=$a
 done
 printf '%s\n' "$run" > "$GATE_ENTERED"
@@ -59,7 +61,8 @@ while [ ! -f "$GATE_RELEASE" ]; do
 done
 dir="$GATE_ROOT/.tillr/loop/$run"
 mkdir -p "$dir"
-payload='{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"pass","checks":[]}'
+tree=$(git rev-parse --verify --quiet "$head^{tree}" 2>/dev/null || true)
+payload="{\"plan_id\":\"plan-1\",\"registry_digest\":\"d1\",\"base_sha\":\"$base\",\"tree_sha\":\"$tree\",\"result\":\"pass\",\"checks\":[]}"
 printf '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-24T00:00:00Z","payload":%s}\n' "$payload" > "$dir/gate.plan.json"
 printf '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-24T00:00:00Z","payload":%s}\n' "$payload" > "$dir/gate.verdict.json"
 exit 0

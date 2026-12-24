@@ -104,6 +104,8 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 	})
 	out2, err := steps.finishDetachedGate(ctx, c2, detachedGateHandle{dir: RunDir(root, c2.RunID)}, detachedGateDone{
 		RunID:        c2.RunID,
+		BaseSHA:      c2.BaseSHA,
+		HeadSHA:      c2.HeadSHA,
 		Argv:         []string{script},
 		Cwd:          root,
 		StartedAtMS:  10,

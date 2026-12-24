@@ -19,8 +19,15 @@ import (
 // its second half from.
 const failingGateBody = `dir=$(dirname "$TILLR_GATE_SPANS_OUT")
 mkdir -p "$dir"
-printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
-printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","base_sha":"b1","tree_sha":"t1","registry_digest":"d1","checks":[{"check_id":"unit","kind":"unit","label":"the unit suite","reads":["src/"],"writes":[]}],"in_process":[]}}' > "$dir/gate.plan.json"
+base=; head=; prev=
+for a in "$@"; do
+  if [ "$prev" = "--base" ]; then base=$a; fi
+  if [ "$prev" = "--head" ]; then head=$a; fi
+  prev=$a
+done
+tree=$(git rev-parse --verify --quiet "$head^{tree}" 2>/dev/null || true)
+printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"'"$base"'","tree_sha":"'"$tree"'","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
+printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","base_sha":"'"$base"'","tree_sha":"'"$tree"'","registry_digest":"d1","checks":[{"check_id":"unit","kind":"unit","label":"the unit suite","reads":["src/"],"writes":[]}],"in_process":[]}}' > "$dir/gate.plan.json"
 exit 1
 `
 
@@ -584,8 +591,15 @@ printf 'RESULT: done\n'
 func TestGateRefusalMixedTipChecks(t *testing.T) {
 	const mixedFailingGateBody = `dir=$(dirname "$TILLR_GATE_SPANS_OUT")
 mkdir -p "$dir"
-printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"b1","tree_sha":"t1","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""},{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
-printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","base_sha":"b1","tree_sha":"t1","registry_digest":"d1","checks":[{"check_id":"unit","kind":"unit","label":"the unit suite","reads":["src/"],"writes":[]},{"check_id":"lint","kind":"lint","label":"the lint suite","reads":["candidate.txt"],"writes":[]}],"in_process":[]}}' > "$dir/gate.plan.json"
+base=; head=; prev=
+for a in "$@"; do
+  if [ "$prev" = "--base" ]; then base=$a; fi
+  if [ "$prev" = "--head" ]; then head=$a; fi
+  prev=$a
+done
+tree=$(git rev-parse --verify --quiet "$head^{tree}" 2>/dev/null || true)
+printf '%s\n' '{"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","registry_digest":"d1","base_sha":"'"$base"'","tree_sha":"'"$tree"'","result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""},{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}' > "$dir/gate.verdict.json"
+printf '%s\n' '{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-13T06:21:56Z","payload":{"plan_id":"plan-1","base_sha":"'"$base"'","tree_sha":"'"$tree"'","registry_digest":"d1","checks":[{"check_id":"unit","kind":"unit","label":"the unit suite","reads":["src/"],"writes":[]},{"check_id":"lint","kind":"lint","label":"the lint suite","reads":["candidate.txt"],"writes":[]}],"in_process":[]}}' > "$dir/gate.plan.json"
 exit 1
 `
 	t.Run("clean_rebase_onto_tip", func(t *testing.T) {
