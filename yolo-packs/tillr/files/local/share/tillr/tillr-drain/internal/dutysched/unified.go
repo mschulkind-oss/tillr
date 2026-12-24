@@ -305,7 +305,7 @@ func actionableHold(d readiness.ItemDecision) bool {
 		return false
 	}
 	switch d.Reason {
-	case "", "blocked", "agent-limit", "no-lane":
+	case "", "blocked", "agent-limit", "backend-capped", "seat-capped", "work-capped", "no-lane":
 		return false
 	}
 	return true

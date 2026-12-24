@@ -191,6 +191,9 @@ func TestReadyStepHoldDeletesOnReadinessLossAndCancellation(t *testing.T) {
 	reasons := []string{
 		drainmodel.ReasonPathHeld,
 		drainmodel.ReasonAgentLimit,
+		drainmodel.ReasonBackendCapped,
+		drainmodel.ReasonSeatCapped,
+		drainmodel.ReasonWorkCapped,
 		drainmodel.ReasonNoLane,
 		drainmodel.ReasonWorktreeBound,
 		drainmodel.ReasonForkHeld,

@@ -182,10 +182,19 @@ func queueHoldLabel(reason, kind string) string {
 	return reason
 }
 
+// isCapacityWait reports whether a base hold reason only waits for a lane or a running agent.
+func isCapacityWait(base string) bool {
+	switch base {
+	case "agent-limit", "backend-capped", "seat-capped", "work-capped", "no-lane":
+		return true
+	}
+	return false
+}
+
 // ClassifyQueue partitions items into runnable and held, using the item's recorded decision
 // from decisions. A cutoff member is held first. A recorded hold is active unless it is a
-// stale owner-only-owed, a ready or moving class, or a live agent-limit or no-lane capacity
-// wait; an item with an unanswered owner-only criterion is held under owner-only-owed when no
+// stale owner-only-owed, a ready or moving class, or a live agent-limit, concurrency-cap or
+// no-lane capacity wait; an item with an unanswered owner-only criterion is held under owner-only-owed when no
 // active hold applies. It is pure: it reads no store.
 func ClassifyQueue(items []QueueItem, decisions map[string]ItemDecision) QueueSummary {
 	type group struct{ reason, kind, label, class string }
@@ -206,7 +215,7 @@ func ClassifyQueue(items []QueueItem, decisions map[string]ItemDecision) QueueSu
 			if !lifted {
 				rule := holdrules.For(d.Reason)
 				base := holdrules.BaseReason(d.Reason)
-				capacityWait := base == "agent-limit" || base == "no-lane"
+				capacityWait := isCapacityWait(base)
 				if rule.Class != "ready" && rule.Class != "moving" && !capacityWait {
 					if base == "" {
 						base = "unknown"

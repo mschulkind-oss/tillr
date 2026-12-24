@@ -425,6 +425,12 @@ func WhyPresentation(d planner.Decision) (class, where, mover string) {
 		return "waits on work", where, "the next pass"
 	case drainmodel.ReasonAgentLimit:
 		return "waits on work", where, "a running ordinary agent to finish"
+	case drainmodel.ReasonBackendCapped:
+		return "waits on work", where, "a run on the capped backend to finish, or a higher cap"
+	case drainmodel.ReasonSeatCapped:
+		return "waits on work", where, "a run in the capped seat to finish, or a higher cap"
+	case drainmodel.ReasonWorkCapped:
+		return "waits on work", where, "active work of the capped kind to finish, or a higher cap"
 	case drainmodel.ReasonExclusiveBusy:
 		return "waits on work", where, "running work to finish so the exclusive item can run solo"
 	case drainmodel.ReasonExclusiveActive:

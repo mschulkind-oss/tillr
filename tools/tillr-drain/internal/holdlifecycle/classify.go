@@ -26,6 +26,9 @@ const (
 
 	ReasonRetry         = "operator-retry"
 	ReasonAgentLimit    = "agent-limit"
+	ReasonBackendCapped = "backend-capped"
+	ReasonSeatCapped    = "seat-capped"
+	ReasonWorkCapped    = "work-capped"
 	ReasonNoLane        = "no-lane"
 	ReasonRetryJudged   = "retry-judged"
 	ReasonRetryUnjudged = "retry-unjudged"

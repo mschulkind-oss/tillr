@@ -238,7 +238,7 @@ func TestHandlerKindCountsMatchTheDesignTable(t *testing.T) {
 	}
 	// The design table is supplemented by recorded rows bound to the same ladder.
 	// The removed release-stabilization hold no longer contributes an owner reason.
-	want := map[HandlerKind]int{HandlerDrain: 73, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 48, HandlerOwner: 28, HandlerHistory: 0}
+	want := map[HandlerKind]int{HandlerDrain: 76, HandlerWorker: 6, HandlerDesigner: 16, HandlerWhale: 48, HandlerOwner: 28, HandlerHistory: 0}
 	for k, n := range want {
 		if counts[k] != n {
 			t.Errorf("%s rules = %d, want %d", k, counts[k], n)
@@ -302,6 +302,16 @@ func TestEveryRuleHasPlainEnglishHumanPhrase(t *testing.T) {
 	} {
 		if bad := bannedTier1JargonMatches(sample); len(bad) == 0 {
 			t.Errorf("expected banned jargon match in %q, got none", sample)
+		}
+	}
+}
+
+func TestConcurrencyCapsWaitOnWork(t *testing.T) {
+	limit := For("agent-limit")
+	for _, reason := range []string{"backend-capped", "seat-capped", "work-capped"} {
+		rule := For(reason)
+		if rule.Class != limit.Class || rule.HandlerKind != limit.HandlerKind || rule.HandlerID != limit.HandlerID || rule.Mover == "" || rule.Mover == limit.Mover {
+			t.Errorf("%s rule = %+v, want its own mover in the class of agent-limit", reason, rule)
 		}
 	}
 }

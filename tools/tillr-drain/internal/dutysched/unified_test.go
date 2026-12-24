@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -367,5 +368,14 @@ func TestSchedulerStepKeepsFailedRollWithoutAdmittedCleanDescendant(t *testing.T
 				t.Fatalf("failed roll no longer actionable: %+v", res.Next)
 			}
 		})
+	}
+}
+
+func TestCapacityWaitsAreNotActionableHolds(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"agent-limit", "backend-capped", "seat-capped", "work-capped", "no-lane"} {
+		if actionableHold(readiness.ItemDecision{Action: "hold", Reason: reason}) {
+			t.Errorf("%s is actionable, want a capacity wait", reason)
+		}
 	}
 }

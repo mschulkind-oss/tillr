@@ -56,6 +56,14 @@
     "handler_id": "drain:awaitDependency"
   },
   {
+    "reason": "backend-capped",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "a run on the capped backend to finish, or a higher cap",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
+  },
+  {
     "reason": "backend-closed",
     "class": "alarm",
     "where": "backend",
@@ -1136,6 +1144,14 @@
     "handler_id": "rung:whale"
   },
   {
+    "reason": "seat-capped",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "a run in the capped seat to finish, or a higher cap",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
+  },
+  {
     "reason": "seat-degraded",
     "class": "ready",
     "where": "queue",
@@ -1342,6 +1358,14 @@
     "mover": "inspect the missing words file and authorize a retry",
     "handler_kind": "whale",
     "handler_id": "rung:whale"
+  },
+  {
+    "reason": "work-capped",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "active work of the capped kind to finish, or a higher cap",
+    "handler_kind": "drain",
+    "handler_id": "drain:scheduleCapacity"
   },
   {
     "reason": "workflow-invalid",

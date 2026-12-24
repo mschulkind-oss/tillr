@@ -256,6 +256,78 @@
       }
     },
     {
+      "name": "capacity-backend-capped-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "backend-capped",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "capacity-seat-capped-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "seat-capped",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
+      "name": "capacity-work-capped-runnable",
+      "items": [
+        {
+          "ItemID": "a",
+          "BehindCutoff": false,
+          "OwnerOwed": false
+        }
+      ],
+      "decisions": {
+        "a": {
+          "DecisionID": "d1",
+          "Action": "hold",
+          "Reason": "work-capped",
+          "DispatchedMS": 1000
+        }
+      },
+      "expected": {
+        "Total": 1,
+        "Runnable": 1,
+        "Held": 0,
+        "Holds": null
+      }
+    },
+    {
       "name": "capacity-no-lane-runnable",
       "items": [
         {

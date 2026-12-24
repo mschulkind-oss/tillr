@@ -157,3 +157,15 @@ func TestReadLatestDecisionsForItemsUsesItemIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCapHoldsClassifyAsCapacityWaitsLikeAgentLimit(t *testing.T) {
+	t.Parallel()
+	items := []QueueItem{{ItemID: "item-a"}, {ItemID: "item-b"}}
+	want := ClassifyQueue(items, map[string]ItemDecision{"item-a": {Action: "hold", Reason: "agent-limit"}})
+	for _, reason := range []string{"backend-capped", "seat-capped", "work-capped"} {
+		got := ClassifyQueue(items, map[string]ItemDecision{"item-a": {Action: "hold", Reason: reason}})
+		if got.Runnable != want.Runnable || got.Held != want.Held {
+			t.Errorf("%s partition runnable=%d held=%d, want agent-limit's runnable=%d held=%d", reason, got.Runnable, got.Held, want.Runnable, want.Held)
+		}
+	}
+}

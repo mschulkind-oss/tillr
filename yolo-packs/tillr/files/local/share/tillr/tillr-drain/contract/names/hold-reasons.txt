@@ -5,6 +5,7 @@ awaiting-oq-qm2
 awaiting-oq-qm3
 awaiting-replan
 awaits-rewrite
+backend-capped
 backend-closed
 backend-missing
 backend-window
@@ -140,6 +141,7 @@ run-processes-live
 run-release-failed
 run-reprompted
 run-unjudged
+seat-capped
 seat-degraded
 seat-unmapped
 session-lost
@@ -166,6 +168,7 @@ waits on the document's desk
 waits-on-pieces
 words-altered
 words-missing
+work-capped
 workflow-invalid
 workflow-size-budget
 worktree-bound

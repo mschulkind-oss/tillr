@@ -1074,7 +1074,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			}
 		}
 		eligibleTrunkRewrite := d.Action == ActionDispatch || d.Action == ActionRetry ||
-			(d.Action == ActionHold && (d.Reason == ReasonNoLane || d.Reason == ReasonAgentLimit || d.Reason == ReasonWorktreeBound))
+			(d.Action == ActionHold && (d.Reason == ReasonNoLane || isAgentCapacityReason(d.Reason) || d.Reason == ReasonWorktreeBound))
 		finished := slices.Contains(def.AllFinished(), it.State)
 		if trunkRewriteHold && eligibleTrunkRewrite && !finished && d.From != "running" && d.From != "candidate" {
 			d.Action = ActionHold
@@ -1312,9 +1312,9 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			row.Why = exp.Why
 			row.SetTableReason(exp.TableReason)
 			row.Mover = exp.Mover
-		case d.Reason == ReasonAgentLimit:
+		case isAgentCapacityReason(d.Reason):
 			runs := splitDeferredRuns(d.DeferredBy)
-			if excluded := refusedLaneWaits(configured, it.Express, refused); len(excluded) != 0 {
+			if excluded := refusedLaneWaits(configured, it.Express, refused); d.Reason == ReasonAgentLimit && len(excluded) != 0 {
 				row.SetTableReason("waiting for lane capacity (lanes out of rotation)")
 				row.WaitingOn = append(runs, excluded...)
 				row.Why = row.TableReason() + ": " + strings.Join(row.WaitingOn, "; ")
@@ -3070,6 +3070,9 @@ func isLoopWideHold(reason string) bool {
 		ReasonCharterSyncFailed,
 		ReasonNoLane,
 		ReasonAgentLimit,
+		ReasonBackendCapped,
+		ReasonSeatCapped,
+		ReasonWorkCapped,
 		ReasonDeskCapacity,
 		ReasonDocumentDeskBusy,
 		ReasonWorktreeBound,

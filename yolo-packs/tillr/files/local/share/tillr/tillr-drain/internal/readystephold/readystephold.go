@@ -21,6 +21,9 @@ func IsTrackedReason(reason string) bool {
 	switch reason {
 	case drainmodel.ReasonPathHeld,
 		drainmodel.ReasonAgentLimit,
+		drainmodel.ReasonBackendCapped,
+		drainmodel.ReasonSeatCapped,
+		drainmodel.ReasonWorkCapped,
 		drainmodel.ReasonNoLane,
 		drainmodel.ReasonWorktreeBound,
 		drainmodel.ReasonForkHeld,

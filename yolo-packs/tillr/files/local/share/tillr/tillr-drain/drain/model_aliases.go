@@ -69,6 +69,9 @@ const (
 	ReasonCharterSyncFailed         = drainmodel.ReasonCharterSyncFailed
 	ReasonNoLane                    = drainmodel.ReasonNoLane
 	ReasonAgentLimit                = drainmodel.ReasonAgentLimit
+	ReasonBackendCapped             = drainmodel.ReasonBackendCapped
+	ReasonSeatCapped                = drainmodel.ReasonSeatCapped
+	ReasonWorkCapped                = drainmodel.ReasonWorkCapped
 	ReasonExclusiveBusy             = drainmodel.ReasonExclusiveBusy
 	ReasonExclusiveActive           = drainmodel.ReasonExclusiveActive
 	ReasonExclusiveWaiting          = drainmodel.ReasonExclusiveWaiting
@@ -314,6 +317,8 @@ func AcceptRewrite(ctx context.Context, req AcceptRewriteRequest) (RewriteAccept
 func chooseLandingCallAnswer(outcome string) landingCallChoice {
 	return drainmodel.ChooseLandingCallAnswer(outcome)
 }
+
+func isAgentCapacityReason(reason string) bool { return drainmodel.IsAgentCapacityReason(reason) }
 
 func IsTrunkFixer(itemID string) bool { return drainmodel.IsTrunkFixer(itemID) }
 

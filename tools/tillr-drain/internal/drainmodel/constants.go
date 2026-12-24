@@ -96,6 +96,9 @@ const (
 	ReasonCharterSyncFailed         = "charter-sync-failed"
 	ReasonNoLane                    = "no-lane"
 	ReasonAgentLimit                = "agent-limit"
+	ReasonBackendCapped             = "backend-capped"
+	ReasonSeatCapped                = "seat-capped"
+	ReasonWorkCapped                = "work-capped"
 	ReasonExclusiveBusy             = "exclusive-busy"
 	ReasonExclusiveActive           = "exclusive-active"
 	ReasonExclusiveWaiting          = "exclusive-waiting"
@@ -169,6 +172,16 @@ const (
 	SlowCheckPrefix   = "slow-check-"
 	HeavyRepairPrefix = "heavy-repair-"
 )
+
+// IsAgentCapacityReason reports whether reason waits for a running agent to finish: a full
+// lane or agent pool, or a full backend, seat or work cap.
+func IsAgentCapacityReason(reason string) bool {
+	switch reason {
+	case ReasonAgentLimit, ReasonBackendCapped, ReasonSeatCapped, ReasonWorkCapped:
+		return true
+	}
+	return false
+}
 
 // IsTrunkFixer answers whether an item is a trunk fixer.
 func IsTrunkFixer(itemID string) bool {

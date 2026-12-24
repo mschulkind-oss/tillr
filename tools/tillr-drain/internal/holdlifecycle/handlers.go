@@ -243,6 +243,12 @@ func (DefaultHandlers) ExplainHoldOrRetry(_ context.Context, in ExplainStatusInp
 			Why:         why,
 			TableReason: why,
 		}, nil
+	case (in.Reason == ReasonBackendCapped || in.Reason == ReasonSeatCapped || in.Reason == ReasonWorkCapped) && in.RetryLaneWait:
+		why := "operator retry waiting for a concurrency cap (" + in.Reason + ")"
+		return ExplainStatusOutput{
+			Why:         why,
+			TableReason: why,
+		}, nil
 	case in.Reason == ReasonNoLane && in.RetryLaneWait:
 		why := "operator retry waiting for a lane"
 		return ExplainStatusOutput{

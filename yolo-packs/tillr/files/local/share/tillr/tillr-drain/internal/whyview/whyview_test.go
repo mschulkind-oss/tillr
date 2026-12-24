@@ -145,3 +145,31 @@ func TestReadWhyRefusalsAndForItems(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestRetryWaitingOnACapNamesTheCap(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{drainmodel.ReasonBackendCapped, drainmodel.ReasonSeatCapped, drainmodel.ReasonWorkCapped} {
+		d := planner.Decision{ItemID: "item-a", Action: drainmodel.ActionHold, Reason: reason}
+		if got := ExplainHoldRetryStatus(holdlifecycle.StateRetryAuthorized, d, nil, true); !strings.Contains(got.Why, reason) {
+			t.Errorf("retry held on %s explained as %q", reason, got.Why)
+		}
+	}
+}
+
+func TestCapHoldsPresentAsWaitingOnWorkWithOwnMover(t *testing.T) {
+	t.Parallel()
+	movers := map[string]string{}
+	for _, reason := range []string{drainmodel.ReasonBackendCapped, drainmodel.ReasonSeatCapped, drainmodel.ReasonWorkCapped} {
+		class, _, mover := WhyPresentation(planner.Decision{ItemID: "item-a", Action: drainmodel.ActionHold, Reason: reason})
+		if class != "waits on work" {
+			t.Errorf("%s class = %q, want %q", reason, class, "waits on work")
+		}
+		if mover == "" || mover == "a running ordinary agent to finish" {
+			t.Errorf("%s mover = %q, want its own mover text", reason, mover)
+		}
+		if other, dup := movers[mover]; dup {
+			t.Errorf("%s and %s share mover %q", reason, other, mover)
+		}
+		movers[mover] = reason
+	}
+}
