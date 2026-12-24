@@ -566,7 +566,8 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	checkBC := *checkDec.BlockConflict
 	checkBC.DesignRunID = checkDec.RunRequest.RunID
 	checkDec.BlockConflict = &checkBC
-	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+	// A contradiction verdict is authoritative even when the reviewer uses RESULT: failed.
+	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: failed\n", l.cfg.Now().UTC())
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES(?,?,?,?,?,?,?)`, "dec-"+checkRec.RunID, checkRec.ItemID, checkRec.LaneID, checkRec.RunID, "dispatch", "ready", 2); err != nil {
 			return err
@@ -574,7 +575,7 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 		return applyTerminal(tx, checkRec)
 	})
 	writeForkFile(t, filepath.Join(l.laneDirPath(checkDec.LaneID), FenceFile), "")
-	if handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+	if handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: failed\n", base, &LoopResult{}, false); err != nil || !handled {
 		t.Fatalf("check contradiction settleNode = (%v, %v)", handled, err)
 	}
 
@@ -589,6 +590,16 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	if !strings.Contains(c.Text, "MissingFunc") || !strings.Contains(c.Text, "tools/item-a/main.go#MissingFunc") {
 		t.Fatalf("conflict text missing formatted contradiction table:\n%s", c.Text)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var refusals int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ?`, RefusalKind, "item-a").Scan(&refusals); err != nil {
+			return err
+		}
+		if refusals != 0 {
+			t.Fatalf("valid contradiction settlement emitted %d drain.refusal events", refusals)
+		}
+		return nil
+	})
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)

@@ -19,6 +19,14 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
 	l.cfg.Steps = steps
 	d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+	plannedBuildGraph, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, graph, source) VALUES('item-a', 'planned-build@v1', ?, 'item') ON CONFLICT(item_id) DO UPDATE SET workflow='planned-build@v1', graph=excluded.graph`, string(plannedBuildGraph))
+		return err
+	})
 	answerRunID := d.RunRequest.RunID
 
 	// Record a session ID for answer so prepareDesignContinuation can resume it.
@@ -125,6 +133,16 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 	if !ok || c.Status != "whale" || c.WaitingOn != "whale" {
 		t.Fatalf("next pass bypassed the cycle breaker: conflict = %+v (ok=%v)", c, ok)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		hold, err := commandNodeHold(r, "item-a")
+		if err != nil {
+			return err
+		}
+		if hold != "" {
+			t.Fatalf("whale conflict was masked by node hold %q", hold)
+		}
+		return nil
+	})
 	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
 		t.Fatalf("next pass did not keep the conflict held: %+v", d)
 	}
@@ -132,5 +150,17 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 		if !strings.Contains(c.Text, want) {
 			t.Fatalf("hold text missing %q:\n%s", want, c.Text)
 		}
+	}
+
+	retry, err := retryDesignRun(t, f, l, answerRunID)
+	if err != nil {
+		t.Fatalf("retry of cycle-ceiling answer run: %v", err)
+	}
+	if retry.SupersedesRunID != answerRunID {
+		t.Fatalf("retry supersedes %q, want %q", retry.SupersedesRunID, answerRunID)
+	}
+	next := decisionFor(t, l, "item-a").decision
+	if next.Action != ActionDispatch || next.Workflow == nil || next.Workflow.Name != "conflict-answer" || next.NodeIndex != 0 {
+		t.Fatalf("retry did not dispatch conflict answer: %+v", next)
 	}
 }

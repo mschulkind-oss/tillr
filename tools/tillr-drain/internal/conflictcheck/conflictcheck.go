@@ -23,7 +23,7 @@ const (
 	OutcomeContradiction = "contradiction"
 
 	// VerdictSchemaDescription is the exact field contract exposed to check judges.
-	VerdictSchemaDescription = "Required top-level JSON fields: verdict (string, exactly pass or contradiction), read_paths (array of repository-relative strings), and contradictions (array). Optional top-level field: corrections (array). Each contradictions entry requires exactly these string fields: category, path, claim, checked, symbol_or_key, actual. Each corrections entry requires exactly these string fields: path, old, new; no other field is accepted at the top level or inside contradictions or corrections."
+	VerdictSchemaDescription = "Required top-level JSON fields: verdict (string, exactly pass or contradiction), read_paths (array of repository-relative strings), and contradictions (array). Optional top-level field: corrections (array). Each contradictions entry requires exactly these string fields: category, path, claim, checked, symbol_or_key, actual. Each corrections entry requires exactly these string fields: path, old, new; no other field is accepted at the top level or inside contradictions or corrections. End the check report with RESULT: done for either verdict, including contradiction; reserve RESULT: blocked for an obstacle."
 )
 
 // The five closed check categories of Section 3.3.

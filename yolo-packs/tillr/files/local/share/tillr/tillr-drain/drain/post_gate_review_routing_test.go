@@ -1371,8 +1371,8 @@ func TestPostGateSupersededConflictClearedOnLanding(t *testing.T) {
 				RunID:           a3Run,
 				Text:            "Post-gate review objections the designer repairs before the worker is returned",
 				BlockedCriteria: []string{},
-				WaitingOn:       "design",
-				Status:          "raised",
+				WaitingOn:       "whale",
+				Status:          "whale",
 			}, p.l.cfg.Now().UTC()); err != nil {
 				return err
 			}
@@ -1385,18 +1385,25 @@ func TestPostGateSupersededConflictClearedOnLanding(t *testing.T) {
 		})
 
 		// conflictRaisedForDesign must also treat the superseded post-gate-* conflict as inactive.
-		var raisedForDesign bool
+		var raisedForDesign, heldForEscalation bool
 		fixtureRead(t, p.f, func(r *store.Reader) error {
 			var err error
 			raisedForDesign, err = conflictRaisedForDesign(r, itemID)
+			if err != nil {
+				return err
+			}
+			heldForEscalation, err = conflictHeldForEscalation(r, itemID)
 			return err
 		})
 		if raisedForDesign {
 			t.Fatalf("conflictRaisedForDesign = true, want false for superseded post-gate-* conflict")
 		}
+		if heldForEscalation {
+			t.Fatalf("conflictHeldForEscalation = true, want false for superseded post-gate-* conflict")
+		}
 
-		// Even though the store still has state='blocked' and status='raised' for the stale
-		// post-gate-* conflict, the planner must skip it and advance the item to build.
+		// Even though the store still has state='blocked' and a stale open whale conflict,
+		// the planner must skip that superseded post-gate-* conflict and advance the item to build.
 		next := decisionFor(t, p.l, itemID).decision
 		if next.Action != ActionDispatch || next.Seat != "build" || next.BlockConflict != nil || next.ConflictID != "" {
 			t.Fatalf("next plan = %+v, want ActionDispatch on build with no BlockConflict or stale ConflictID", next)

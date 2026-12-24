@@ -1484,7 +1484,15 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		judgeReport = l.readRunReport(rec)
 	}
 	judgeRejected := isWorkThenJudgeRejected(d, stage, rec, judgeReport, log, footer, failedCommand)
-	if failedCommand || (stage.Kind == "agent" && (footer == "failed" || judgeRejected)) {
+	failedCheckHasContradiction := false
+	if isConflictAnswerNode(d, "check") && stage.Kind == "agent" && footer == "failed" {
+		_, verdictOutputErr := checkNodeOutputs(l.cfg.Root, d)
+		checkBase := l.conflictAnswerSettlementBase(ctx, d, target, base, head)
+		checkBase = l.workerForkPoint(ctx, Candidate{Worktree: target, BaseSHA: checkBase, HeadSHA: head})
+		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, verdictOutputErr)
+		failedCheckHasContradiction = verdictErr == nil && verdict.Verdict == conflictcheck.OutcomeContradiction
+	}
+	if !failedCheckHasContradiction && (failedCommand || (stage.Kind == "agent" && (footer == "failed" || judgeRejected))) {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
 		}

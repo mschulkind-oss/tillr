@@ -229,6 +229,13 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 			if raised {
 				return "", nil
 			}
+			escalated, err := conflictHeldForEscalation(r, id)
+			if err != nil {
+				return "", err
+			}
+			if escalated {
+				return "", nil
+			}
 			return RefusalNodeOutput, nil
 		}
 		if step == RefusalVerifyNotDone {
@@ -274,6 +281,13 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 			return "", err
 		}
 		if raised {
+			return "", nil
+		}
+		escalated, err := conflictHeldForEscalation(r, id)
+		if err != nil {
+			return "", err
+		}
+		if escalated {
 			return "", nil
 		}
 		switch step {
@@ -325,6 +339,13 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		return "", err
 	}
 	if raised {
+		return "", nil
+	}
+	escalated, err := conflictHeldForEscalation(r, id)
+	if err != nil {
+		return "", err
+	}
+	if escalated {
 		return "", nil
 	}
 	if step == RefusalNodeOutput {
@@ -407,6 +428,13 @@ func unreadAnswerHold(r *store.Reader, id string) (string, error) {
 	if raised {
 		return "", nil
 	}
+	escalated, err := conflictHeldForEscalation(r, id)
+	if err != nil {
+		return "", err
+	}
+	if escalated {
+		return "", nil
+	}
 	return fmt.Sprintf("%s: %s", ReasonNodeAnswerUnread, node), nil
 }
 
@@ -435,6 +463,33 @@ func conflictRaisedForDesign(r *store.Reader, itemID string) (bool, error) {
 	}
 	c, ok := conflicts[itemID]
 	if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.TriageVersion != "" {
+		return false, nil
+	}
+	if internalplanner.IsOpenPostGateConflict(c) {
+		superseded, err := internalplanner.PostGateConflictSuperseded(r, c)
+		if err != nil {
+			return false, err
+		}
+		if superseded {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// conflictHeldForEscalation reports whether a live conflict routes the item to the whale
+// or owner. That conflict is the planner's hold, so an older workflow-node failure must not
+// mask its richer reason.
+func conflictHeldForEscalation(r *store.Reader, itemID string) (bool, error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{itemID})
+	if err != nil {
+		return false, err
+	}
+	c, ok := conflicts[itemID]
+	if !ok || c.Status == "closed" || c.Status == "answered" {
+		return false, nil
+	}
+	if c.Status != "whale" && c.Status != "owner" && c.WaitingOn != "whale" && c.WaitingOn != "owner" {
 		return false, nil
 	}
 	if internalplanner.IsOpenPostGateConflict(c) {
