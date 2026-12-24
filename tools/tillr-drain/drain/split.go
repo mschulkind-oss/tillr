@@ -1058,6 +1058,10 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 		BeginLaneStaging: l.beginLaneStaging,
 		RevParse:         l.revParse,
 		ContainsCommit:   containsCommit,
+		IsCommitAncestor: containsCommit,
+		OnClose: func(ctx context.Context, itemID string) {
+			l.runLifecycleHooks(ctx, LifecycleHookClose, itemID, "closed", "")
+		},
 		SelectSeats: func(seat string) (splitclosing.SeatSelection, bool) {
 			p := l.currentPolicy()
 			if p == nil {

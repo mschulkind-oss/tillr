@@ -10,10 +10,13 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/criterionsupersession"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -32,6 +35,7 @@ const (
 	FindingKind = "drain.split-closing-finding"
 	RefusedKind = "drain.split-closing-refused"
 	HeldKind    = "drain.split-closing-held"
+	ClosedKind  = "drain.split-closing-closed"
 
 	RunKindCheck           = "check"
 	RunKindExtend          = "extend"
@@ -92,10 +96,24 @@ type HeldPayload struct {
 	Mover         string `json:"mover"`
 }
 
+type ClosedPayload struct {
+	ItemID             string                  `json:"item_id"`
+	RunID              string                  `json:"run_id"`
+	StatementHash      string                  `json:"statement_hash"`
+	TrunkSHA           string                  `json:"trunk_sha"`
+	Outcome            string                  `json:"outcome"`
+	Reason             string                  `json:"reason"`
+	SupersededCriteria []string                `json:"superseded_criteria"`
+	Evidence           []string                `json:"evidence"`
+	Parts              []item.SplitPartLanding `json:"parts"`
+	Record             string                  `json:"record"`
+}
+
 type State struct {
 	StatementHash string
 	Started       *StartedPayload
 	Held          *HeldPayload
+	Closed        *ClosedPayload
 	Finding       *FindingPayload
 	Refused       *RefusedPayload
 	// Refusals lists the split-closing-extend refusal reasons for this statement since
@@ -164,6 +182,8 @@ type Env struct {
 	BeginLaneStaging   func(laneID string) func()
 	RevParse           func(ctx context.Context, dir, rev string) (string, error)
 	ContainsCommit     func(ctx context.Context, dir, ancestor, descendant string) (bool, error)
+	IsCommitAncestor   func(ctx context.Context, dir, ancestor, descendant string) (bool, error)
+	OnClose            func(ctx context.Context, itemID string)
 	SelectSeats        func(seat string) (SeatSelection, bool)
 	CanStart           func(ctx context.Context) bool
 	StartRun           func(ctx context.Context, req run.Request) error
@@ -261,7 +281,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	}
 	stmtHash := item.CriterionHash(string(rawStmt))
 	st := State{StatementHash: stmtHash}
-	events, err := r.EventsForObjects(0, []string{parent}, StartedKind, FindingKind, RefusedKind, HeldKind)
+	events, err := r.EventsForObjects(0, []string{parent}, StartedKind, FindingKind, RefusedKind, HeldKind, ClosedKind)
 	if err != nil {
 		return State{}, err
 	}
@@ -293,6 +313,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				latestStarted = &cp
 				startedByRun[p.RunID] = p
 				st.Held = nil
+				st.Closed = nil
 			}
 		case FindingKind:
 			var p FindingPayload
@@ -315,6 +336,16 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 				if sp, ok := startedByRun[p.RunID]; !ok || sp.Kind != RunKindDefectiveExtend {
 					closing = append(closing, closingRefusal{seq: ev.Seq, reason: p.Reason})
 				}
+				if p.RunID != "" {
+					settledRuns[p.RunID] = true
+				}
+			}
+		case ClosedKind:
+			var p ClosedPayload
+			if err := json.Unmarshal(raw, &p); err == nil && p.StatementHash == stmtHash {
+				cp := p
+				st.Closed = &cp
+				st.Held = nil
 				if p.RunID != "" {
 					settledRuns[p.RunID] = true
 				}
@@ -431,7 +462,7 @@ func nextRunID(ctx context.Context, s *store.Store, root, prefix, parent string)
 		if err := r.QueryRow(`SELECT count(*) FROM runs WHERE item_id=? AND run_id LIKE ?`, parent, base+"%").Scan(&runCount); err != nil {
 			return err
 		}
-		if err := r.QueryRow(`SELECT count(*) FROM events WHERE object_type='item' AND object_id=? AND kind IN (?,?,?,?)`, parent, StartedKind, FindingKind, RefusedKind, HeldKind).Scan(&evCount); err != nil {
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE object_type='item' AND object_id=? AND kind IN (?,?,?,?,?)`, parent, StartedKind, FindingKind, RefusedKind, HeldKind, ClosedKind).Scan(&evCount); err != nil {
 			return err
 		}
 		if runCount > evCount {
@@ -564,16 +595,19 @@ func recentDistinctRefusals(reasons []string, limit int) []string {
 // so a retry does not reintroduce a rule an earlier refusal already named.
 const extensionSchemaContract = `
 ### Schema Contract (all of these hold together)
-- A new part with takes "nothing" must omit paths and shared_files. Only takes "named" lists repo-relative paths, and it must list at least one.
+- A SplitExtension adds at least one new required part. A new part with takes "nothing" must omit paths and shared_files. Only takes "named" lists repo-relative paths, and it must list at least one.
 - coverage is optional and replaces only the criteria it names. Each named criterion either assigns one whole-criterion owner (an active required part or closing_check: true) or quotes and assigns every clause in order to active required parts.
 - Never remove or modify an existing part.
+- Instead of adding work, you may emit exactly: outcome "superseded", reason, superseded_criteria, evidence. This shape is mutually exclusive with parts, coverage, replaces, and owner_decision.
+- outcome must be exactly "superseded". reason must be non-empty. superseded_criteria must be a unique non-empty list naming every criterion from the recorded closing-check findings and only valid parent criterion IDs.
+- evidence must be unique typed pointers: commit:<7-to-40-hex-sha>, item:<id>, or doc:<clean-repo-relative-path>. Include at least one landed commit or landed item outside the parent and its own parts. Prefer commit evidence because it survives a store rebuild. Every pointer must resolve on trunk; doc pointers alone cannot prove a landed superseding decision.
 `
 
 func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []byte, wordsSuffix func([]byte) string, criteria []Criterion, statement *item.SplitStatement, landings []item.SplitPartLanding, finding *FindingPayload, priorRefusals []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Split Closing Extension\n\n## Header\nItem: %s; run: %s; seat: design; node: split-closing-extend; target: %s (read-only)\n\n", parent, runID, target)
 	fmt.Fprintf(&b, "## Task\nThe closing check on split parent %s found missing work after all required parts landed.\n", parent)
-	fmt.Fprintf(&b, "Write a SplitExtension JSON object to %s adding at least one new required part.\n\n", outPath)
+	fmt.Fprintf(&b, "Write JSON to %s: either a SplitExtension adding at least one new required part, or an outcome of \"superseded\" only when every unmet criterion in the recorded findings was superseded by later landed decisions on trunk and adding a part would contradict or regress that landed work.\n\n", outPath)
 	fmt.Fprintf(&b, "## Scope and boundaries\nDo not commit, edit the worktree, modify git refs, or write the store. %s is your only deliverable.\n\n", outPath)
 	fmt.Fprintf(&b, "## Seats\nThese are seats tillr runs as nodes; a worker cannot start one.\n\n%s\n\n", seats)
 	fmt.Fprintf(&b, "## Settled decisions\n- A split statement only grows: NEVER remove or modify any existing part.\n")
@@ -604,9 +638,10 @@ func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []
 		fmt.Fprintf(&b, "- %s (%s): required=%t state=%s commit=%s\n", p.Label, p.ItemID, p.Required, p.State, p.Commit)
 	}
 	fmt.Fprintf(&b, "\n## Method\nReview the closing-check findings against the parent's criteria, existing split statement, and landed part commits.\n")
-	fmt.Fprintf(&b, "Write a SplitExtension JSON object matching this schema:\n```json\n{\n  \"parts\": [\n    {\n      \"label\": \"new-part-label\",\n      \"title\": \"Short title\",\n      \"share\": \"What this new part implements\",\n      \"leaves\": {},\n      \"criteria\": [\"Criterion text for this part\"],\n      \"follows\": [],\n      \"required\": true\n    }\n  ],\n  \"coverage\": {}\n}\n```\n\n")
-	fmt.Fprintf(&b, "## Verification commands\nNone required; verify that your JSON output matches the SplitExtension schema and preserves all existing parts.\n\n")
-	fmt.Fprintf(&b, "## Report shape\nWrite the SplitExtension JSON to %s, then report RESULT: done.\n\n", outPath)
+	fmt.Fprintf(&b, "For new work, write a SplitExtension JSON object matching this schema:\n```json\n{\n  \"parts\": [\n    {\n      \"label\": \"new-part-label\",\n      \"title\": \"Short title\",\n      \"share\": \"What this new part implements\",\n      \"leaves\": {},\n      \"criteria\": [\"Criterion text for this part\"],\n      \"follows\": [],\n      \"required\": true\n    }\n  ],\n  \"coverage\": {}\n}\n```\n\n")
+	fmt.Fprintf(&b, "When every recorded unmet criterion is superseded, write this mutually exclusive shape instead:\n```json\n{\n  \"outcome\": \"superseded\",\n  \"reason\": \"Why the cited landed decisions supersede every listed criterion\",\n  \"superseded_criteria\": [\"c1\"],\n  \"evidence\": [\"commit:<landed-sha>\"]\n}\n```\n\n")
+	fmt.Fprintf(&b, "## Verification commands\nNone required; verify the selected JSON shape, every recorded finding criterion, all cited landed evidence, and preservation of existing parts.\n\n")
+	fmt.Fprintf(&b, "## Report shape\nWrite the selected JSON object to %s, then report RESULT: done.\n\n", outPath)
 	fmt.Fprintf(&b, "## Stop conditions\nDo not edit the repository, commit, or write the store.\n")
 	if len(words) > 0 && wordsSuffix != nil {
 		b.WriteString(wordsSuffix(words))
@@ -797,42 +832,169 @@ type ownerDecisionOutput struct {
 	Question      string `json:"question"`
 }
 
-func parseExtensionOrOwnerDecision(raw []byte) (item.SplitExtension, *ownerDecisionOutput, error) {
+type supersededOutcomeOutput struct {
+	Outcome            string   `json:"outcome"`
+	Reason             string   `json:"reason"`
+	SupersededCriteria []string `json:"superseded_criteria"`
+	Evidence           []string `json:"evidence"`
+}
+
+type extensionOutput struct {
+	Extension  *item.SplitExtension
+	Owner      *ownerDecisionOutput
+	Superseded *supersededOutcomeOutput
+}
+
+var commitEvidencePattern = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
+
+func parseExtensionOutput(raw []byte) (extensionOutput, error) {
 	if !utf8.Valid(raw) {
-		return item.SplitExtension{}, nil, fmt.Errorf("invalid split extension: input must be UTF-8")
+		return extensionOutput{}, fmt.Errorf("invalid split extension: input must be UTF-8")
 	}
 	if err := CheckSplitJSONSurrogates(raw); err != nil {
-		return item.SplitExtension{}, nil, fmt.Errorf("invalid split extension: %v", err)
+		return extensionOutput{}, fmt.Errorf("invalid split extension: %v", err)
 	}
 	if err := UniqueJSON(raw); err != nil {
-		return item.SplitExtension{}, nil, fmt.Errorf("invalid split extension: %v", err)
+		return extensionOutput{}, fmt.Errorf("invalid split extension: %v", err)
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err == nil {
-		if _, hasOD := top["owner_decision"]; hasOD {
-			var od ownerDecisionOutput
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&od); err != nil {
-				return item.SplitExtension{}, nil, fmt.Errorf("invalid owner_decision: %v", err)
-			}
-			if _, err := dec.Token(); err != io.EOF {
-				return item.SplitExtension{}, nil, fmt.Errorf("invalid owner_decision: expected a single JSON object")
-			}
-			if !od.OwnerDecision {
-				return item.SplitExtension{}, nil, fmt.Errorf("invalid owner_decision: owner_decision must be true")
-			}
-			if strings.TrimSpace(od.Question) == "" {
-				return item.SplitExtension{}, nil, fmt.Errorf("invalid owner_decision: question must not be empty")
-			}
-			return item.SplitExtension{}, &od, nil
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return extensionOutput{}, fmt.Errorf("invalid split extension: %v", err)
+	}
+	decode := func(v any, label string) error {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(v); err != nil {
+			return fmt.Errorf("invalid %s: %v", label, err)
 		}
+		if _, err := dec.Token(); err != io.EOF {
+			return fmt.Errorf("invalid %s: expected a single JSON object", label)
+		}
+		return nil
+	}
+	if _, hasOutcome := top["outcome"]; hasOutcome {
+		var sup supersededOutcomeOutput
+		if err := decode(&sup, "superseded outcome"); err != nil {
+			return extensionOutput{}, err
+		}
+		if sup.Outcome != "superseded" {
+			return extensionOutput{}, fmt.Errorf(`invalid superseded outcome: outcome must be "superseded"`)
+		}
+		if err := validateSupersededSchema(sup); err != nil {
+			return extensionOutput{}, err
+		}
+		sup.Reason = strings.TrimSpace(sup.Reason)
+		sup.SupersededCriteria = uniqueTrimmed(sup.SupersededCriteria)
+		sup.Evidence = uniqueTrimmed(sup.Evidence)
+		return extensionOutput{Superseded: &sup}, nil
+	}
+	if _, hasOD := top["owner_decision"]; hasOD {
+		var od ownerDecisionOutput
+		if err := decode(&od, "owner_decision"); err != nil {
+			return extensionOutput{}, err
+		}
+		if !od.OwnerDecision {
+			return extensionOutput{}, fmt.Errorf("invalid owner_decision: owner_decision must be true")
+		}
+		if strings.TrimSpace(od.Question) == "" {
+			return extensionOutput{}, fmt.Errorf("invalid owner_decision: question must not be empty")
+		}
+		return extensionOutput{Owner: &od}, nil
 	}
 	ext, err := parseExtensionDirect(raw)
 	if err != nil {
+		return extensionOutput{}, err
+	}
+	return extensionOutput{Extension: &ext}, nil
+}
+
+func parseExtensionOrOwnerDecision(raw []byte) (item.SplitExtension, *ownerDecisionOutput, error) {
+	out, err := parseExtensionOutput(raw)
+	if err != nil {
 		return item.SplitExtension{}, nil, err
 	}
-	return ext, nil, nil
+	if out.Superseded != nil {
+		return item.SplitExtension{}, nil, fmt.Errorf("outcome %q requires split-closing settlement", out.Superseded.Outcome)
+	}
+	if out.Extension != nil {
+		return *out.Extension, nil, nil
+	}
+	return item.SplitExtension{}, out.Owner, nil
+}
+
+func validateSupersededSchema(sup supersededOutcomeOutput) error {
+	if strings.TrimSpace(sup.Reason) == "" {
+		return errors.New("invalid superseded outcome: reason must not be empty")
+	}
+	criteria := uniqueTrimmed(sup.SupersededCriteria)
+	if criteria == nil {
+		return errors.New("invalid superseded outcome: superseded_criteria must be a non-empty array of unique, non-empty strings")
+	}
+	evidence := uniqueTrimmed(sup.Evidence)
+	if evidence == nil {
+		return errors.New("invalid superseded outcome: evidence must be a non-empty array of unique, non-empty strings")
+	}
+	hasLanded := false
+	for _, pointer := range evidence {
+		switch {
+		case strings.HasPrefix(pointer, "commit:"):
+			sha := strings.TrimPrefix(pointer, "commit:")
+			if !commitEvidencePattern.MatchString(sha) {
+				return fmt.Errorf("invalid superseded evidence %q: commit SHA must contain 7 to 40 hexadecimal characters", pointer)
+			}
+			hasLanded = true
+		case strings.HasPrefix(pointer, "item:"):
+			id := strings.TrimPrefix(pointer, "item:")
+			if id == "" || strings.IndexFunc(id, unicode.IsSpace) >= 0 {
+				return fmt.Errorf("invalid superseded evidence %q: item ID must be a non-empty token", pointer)
+			}
+			hasLanded = true
+		case strings.HasPrefix(pointer, "doc:"):
+			if _, err := cleanSupersededDocPath(pointer); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("invalid superseded evidence %q: expected commit:<sha>, item:<id>, or doc:<repo-relative-path>", pointer)
+		}
+	}
+	if !hasLanded {
+		return errors.New("invalid superseded outcome: evidence requires at least one commit:<sha> or item:<id> landed reference")
+	}
+	return nil
+}
+
+func uniqueTrimmed(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || seen[trimmed] {
+			return nil
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func cleanSupersededDocPath(pointer string) (string, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(pointer, "doc:"))
+	if raw == "" || path.IsAbs(raw) || path.Clean(raw) == "." {
+		return "", fmt.Errorf("invalid superseded evidence %q: doc path must be a non-empty clean repo-relative path", pointer)
+	}
+	for _, part := range strings.Split(raw, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("invalid superseded evidence %q: doc path must not traverse outside the repository", pointer)
+		}
+	}
+	clean := path.Clean(raw)
+	if clean != raw {
+		return "", fmt.Errorf("invalid superseded evidence %q: doc path is not clean", pointer)
+	}
+	return clean, nil
 }
 
 func parseExtension(raw []byte) (item.SplitExtension, error) {
@@ -1586,6 +1748,143 @@ func refuseExtend(ctx context.Context, env Env, s *store.Store, started StartedP
 	return appended && err == nil, err
 }
 
+func verifySupersededEvidence(ctx context.Context, env Env, sup *supersededOutcomeOutput) (string, []string, error) {
+	if env.RevParse == nil {
+		return "", nil, errors.New("split superseded settlement requires RevParse")
+	}
+	trunkSHA, err := env.RevParse(ctx, env.Root, env.TrunkRef)
+	if err != nil {
+		return "", nil, err
+	}
+	trunkSHA = strings.TrimSpace(trunkSHA)
+	if trunkSHA == "" {
+		return "", nil, errors.New("split superseded settlement resolved an empty trunk SHA")
+	}
+	if env.IsCommitAncestor == nil {
+		return "", nil, errors.New("split superseded settlement requires IsCommitAncestor")
+	}
+	canonical := make([]string, 0, len(sup.Evidence))
+	seen := map[string]bool{}
+	add := func(pointer string) error {
+		if seen[pointer] {
+			return fmt.Errorf("invalid superseded evidence: duplicate pointer %q after canonicalization", pointer)
+		}
+		seen[pointer] = true
+		canonical = append(canonical, pointer)
+		return nil
+	}
+	for _, raw := range sup.Evidence {
+		pointer := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(pointer, "commit:"):
+			sha := strings.TrimPrefix(pointer, "commit:")
+			full, resolveErr := env.RevParse(ctx, env.Root, sha+"^{commit}")
+			if resolveErr != nil {
+				if ctx.Err() != nil {
+					return "", nil, ctx.Err()
+				}
+				return "", nil, fmt.Errorf("invalid superseded evidence: cannot resolve commit %s", sha)
+			}
+			full = strings.ToLower(strings.TrimSpace(full))
+			if len(full) != 40 || !commitEvidencePattern.MatchString(full) {
+				return "", nil, fmt.Errorf("invalid superseded evidence: resolved commit %s is not a full commit SHA", sha)
+			}
+			ancestor, ancestorErr := env.IsCommitAncestor(ctx, env.Root, full, trunkSHA)
+			if ancestorErr != nil {
+				return "", nil, ancestorErr
+			}
+			if !ancestor {
+				return "", nil, fmt.Errorf("invalid superseded evidence: commit %s is not an ancestor of trunk %s", full, trunkSHA)
+			}
+			if err := add("commit:" + full); err != nil {
+				return "", nil, err
+			}
+		case strings.HasPrefix(pointer, "doc:"):
+			clean, cleanErr := cleanSupersededDocPath(pointer)
+			if cleanErr != nil {
+				return "", nil, cleanErr
+			}
+			resolved, resolveErr := env.RevParse(ctx, env.Root, trunkSHA+":"+clean)
+			if resolveErr != nil || strings.TrimSpace(resolved) == "" {
+				if ctx.Err() != nil {
+					return "", nil, ctx.Err()
+				}
+				return "", nil, fmt.Errorf("invalid superseded evidence: doc %s does not exist at trunk %s", clean, trunkSHA)
+			}
+			if err := add("doc:" + clean); err != nil {
+				return "", nil, err
+			}
+		default:
+			if err := add(pointer); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return trunkSHA, canonical, nil
+}
+
+func validateSupersededStore(r *store.Reader, parent string, st State, sup *supersededOutcomeOutput, evidence []string) ([]item.SplitPartLanding, error) {
+	if st.Finding == nil || len(st.Finding.Findings) == 0 {
+		return nil, errors.New(`outcome "superseded" requires recorded unmet closing-check findings`)
+	}
+	_, criteria, statement, landings, err := readInputs(r, parent)
+	if err != nil {
+		return nil, err
+	}
+	validCriteria := map[string]bool{}
+	for _, criterion := range criteria {
+		validCriteria[criterion.ID] = true
+	}
+	named := map[string]bool{}
+	for _, id := range sup.SupersededCriteria {
+		trimmed := strings.TrimSpace(id)
+		if !validCriteria[trimmed] {
+			return nil, fmt.Errorf("outcome %q names unknown parent criterion %s", sup.Outcome, trimmed)
+		}
+		named[trimmed] = true
+	}
+	for _, finding := range st.Finding.Findings {
+		if !named[finding.CriterionID] {
+			return nil, fmt.Errorf("outcome %q omits closing-check finding criterion %s", sup.Outcome, finding.CriterionID)
+		}
+	}
+	ownCommits := map[string]bool{}
+	for _, landing := range landings {
+		ownCommits[strings.ToLower(strings.TrimSpace(landing.Commit))] = true
+	}
+	ownItems := map[string]bool{parent: true}
+	if statement != nil {
+		for _, part := range statement.Parts {
+			ownItems[item.SplitPartID(parent, part.Label)] = true
+		}
+	}
+	for _, pointer := range evidence {
+		switch {
+		case strings.HasPrefix(pointer, "commit:"):
+			sha := strings.TrimPrefix(pointer, "commit:")
+			if ownCommits[sha] {
+				return nil, fmt.Errorf("invalid superseded evidence: commit %s is a landing of this split parent's own part", sha)
+			}
+		case strings.HasPrefix(pointer, "item:"):
+			id := strings.TrimPrefix(pointer, "item:")
+			if ownItems[id] {
+				return nil, fmt.Errorf("invalid superseded evidence: item %s is this split parent or one of its own parts", id)
+			}
+			var state string
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil, fmt.Errorf("invalid superseded evidence: item %s does not exist in the store", id)
+				}
+				return nil, err
+			}
+			if state != drainmodel.StateLanded {
+				return nil, fmt.Errorf("invalid superseded evidence: item %s is %s, not landed", id, state)
+			}
+		}
+	}
+	return landings, nil
+}
+
 func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, st State, started StartedPayload, res RunResult) (bool, error) {
 	if started.ItemID != parent || started.StatementHash != st.StatementHash || started.RunID == "" {
 		return false, fmt.Errorf("split extension start does not match parent %s", parent)
@@ -1644,12 +1943,106 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		return st.Refused != nil && st.Refused.Reason == reason
 	}
 
-	ext, od, err := parseExtensionOrOwnerDecision(rawExt)
+	out, err := parseExtensionOutput(rawExt)
 	if err != nil {
 		return stepHold(candland.SettleSplitExtendInput{
 			InvalidExtension:  true,
 			RepeatSameRefusal: repeatReason(err.Error()),
 		}, err.Error(), "")
+	}
+	if out.Superseded != nil {
+		if len(defectiveParts) > 0 {
+			reason := `outcome "superseded" is only valid on split-closing-extend, not defective-part repair; emit a replacement SplitExtension or owner_decision`
+			return stepHold(candland.SettleSplitExtendInput{Superseded: true, RepeatSameRefusal: repeatReason(reason)}, reason, "")
+		}
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			_, err := validateSupersededStore(r, parent, st, out.Superseded, out.Superseded.Evidence)
+			return err
+		}); err != nil {
+			if strings.HasPrefix(err.Error(), `outcome "superseded"`) || strings.HasPrefix(err.Error(), "invalid superseded evidence") {
+				return stepHold(candland.SettleSplitExtendInput{InvalidExtension: true, RepeatSameRefusal: repeatReason(err.Error())}, err.Error(), "")
+			}
+			return false, err
+		}
+		trunkSHA, evidence, verifyErr := verifySupersededEvidence(ctx, env, out.Superseded)
+		if verifyErr != nil {
+			if strings.HasPrefix(verifyErr.Error(), "invalid superseded") {
+				return stepHold(candland.SettleSplitExtendInput{InvalidExtension: true, RepeatSameRefusal: repeatReason(verifyErr.Error())}, verifyErr.Error(), "")
+			}
+			return false, verifyErr
+		}
+		recordPath := filepath.Join(drainmodel.RunDir(env.Root, runID), "closing-superseded.json")
+		closedAt := env.Now().UTC()
+		closedBy := "run=" + runID
+		if started.Route != "" {
+			closedBy += ";route=" + started.Route
+		}
+		var closed bool
+		var wroteReceipt bool
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			current, err := currentRun(tx, started)
+			if err != nil || !current {
+				return err
+			}
+			landings, err := validateSupersededStore(tx.Reader(), parent, st, out.Superseded, evidence)
+			if err != nil {
+				return err
+			}
+			stepRes, err := candland.Step(ctx, candland.StateSplitExtending, candland.EventSettleSplitExtend, candland.SettleSplitExtendInput{Superseded: true}, candland.DefaultHandlers{})
+			if err != nil {
+				return err
+			}
+			if stepRes.To != candland.StateSplitClosed {
+				return fmt.Errorf("superseded extension for %s routed to %s", runID, stepRes.To)
+			}
+			payload := ClosedPayload{
+				ItemID: parent, RunID: runID, StatementHash: st.StatementHash, TrunkSHA: trunkSHA,
+				Outcome: "superseded", Reason: strings.TrimSpace(out.Superseded.Reason),
+				SupersededCriteria: append([]string(nil), out.Superseded.SupersededCriteria...),
+				Evidence:           append([]string(nil), evidence...), Parts: landings, Record: recordPath,
+			}
+			if err := item.RecordFinding(ctx, tx, parent, item.Finding{
+				Cause: "superseded", Evidence: strings.Join(evidence, "; "), WhyNoChange: payload.Reason,
+				EvaluatedHead: trunkSHA, WorkerRun: runID,
+			}); err != nil {
+				return err
+			}
+			if _, err := item.Close(ctx, tx, parent, "superseded: "+payload.Reason, closedBy, closedAt); err != nil {
+				return err
+			}
+			body, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{Kind: ClosedKind, ObjectType: "item", ObjectID: &started.ItemID, Payload: body, At: closedAt}); err != nil {
+				return err
+			}
+			if err := WriteAtomicJSON(recordPath, payload); err != nil {
+				return err
+			}
+			wroteReceipt = true
+			closed = true
+			return nil
+		})
+		if writeErr != nil {
+			if wroteReceipt {
+				_ = os.Remove(recordPath)
+			}
+			message := writeErr.Error()
+			if strings.HasPrefix(message, `outcome "superseded"`) || strings.HasPrefix(message, "invalid superseded evidence") {
+				return stepHold(candland.SettleSplitExtendInput{InvalidExtension: true, RepeatSameRefusal: repeatReason(message)}, message, "")
+			}
+			return false, writeErr
+		}
+		if closed && env.OnClose != nil {
+			env.OnClose(context.WithoutCancel(ctx), parent)
+		}
+		return closed, nil
+	}
+	od := out.Owner
+	ext := item.SplitExtension{}
+	if out.Extension != nil {
+		ext = *out.Extension
 	}
 	if od != nil {
 		reason := "owner_decision is only valid when repairing a defective required part"

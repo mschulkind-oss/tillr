@@ -362,6 +362,14 @@ func TestSplitParentCompletionTransitions(t *testing.T) {
 		if err != nil || res.To != StateSplitHeld || res.Output.(SettleSplitExtendOutput).HeldMover != "owner" {
 			t.Fatalf("owner_decision on defective extend = (%+v, %v), want split_held owner", res, err)
 		}
+		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{Superseded: true}, h)
+		if err != nil || res.To != StateSplitClosed || res.Output.(SettleSplitExtendOutput).Action != "close-superseded" {
+			t.Fatalf("superseded extend = (%+v, %v), want split_closed", res, err)
+		}
+		res, err = Step(ctx, StateSplitDefectiveExtending, EventSettleSplitExtend, SettleSplitExtendInput{Superseded: true, RefusalSeq: 1}, h)
+		if err != nil || res.To != StateSplitExtendRefused {
+			t.Fatalf("superseded defective repair = (%+v, %v), want split_extend_refused", res, err)
+		}
 		res, err = Step(ctx, StateSplitExtending, EventSettleSplitExtend, SettleSplitExtendInput{PreviousPartCount: 2, PartCount: 3}, h)
 		if err != nil || res.To != StateSplitWaitingParts {
 			t.Fatalf("applied extend = (%+v, %v), want split_waiting_parts", res, err)

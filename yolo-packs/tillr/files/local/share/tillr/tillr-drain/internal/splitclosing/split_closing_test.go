@@ -156,6 +156,24 @@ func TestSettleExtendRefusalPerCurrentRun(t *testing.T) {
 	}
 }
 
+func TestParseSupersededExtensionOutput(t *testing.T) {
+	valid := `{"outcome":"superseded","reason":"newer landed contract replaced c6","superseded_criteria":["c6"],"evidence":["commit:abcdef0","doc:docs/contract.md"]}`
+	out, err := parseExtensionOutput([]byte(valid))
+	if err != nil || out.Superseded == nil || out.Superseded.Outcome != "superseded" || out.Extension != nil || out.Owner != nil {
+		t.Fatalf("parse valid superseded output: %+v, %v", out, err)
+	}
+	for _, raw := range []string{
+		`{"outcome":"superseded","reason":"x","superseded_criteria":["c6"],"evidence":["freeform claim"]}`,
+		`{"outcome":"superseded","reason":"x","superseded_criteria":[],"evidence":["commit:abcdef0"]}`,
+		`{"outcome":"superseded","reason":"x","superseded_criteria":["c6"],"evidence":["doc:docs/a.md"]}`,
+		`{"outcome":"superseded","reason":"x","superseded_criteria":["c6"],"evidence":["commit:abcdef0"],"parts":[]}`,
+	} {
+		if _, err := parseExtensionOutput([]byte(raw)); err == nil {
+			t.Fatalf("accepted invalid superseded output: %s", raw)
+		}
+	}
+}
+
 func TestFormatExtensionBriefCarriesRefusalHistory(t *testing.T) {
 	var reasons []string
 	for _, r := range []string{"r1", "r2", "r3", "r4", "r5", "r6", "r2", "r7"} {

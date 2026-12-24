@@ -28,12 +28,13 @@ const (
 	StateSplitExtendRefused            State = "split_extend_refused"
 	StateSplitHeld                     State = "split_held"
 	StateSplitLanded                   State = "split_landed"
+	StateSplitClosed                   State = "split_closed"
 )
 
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateCandidateReady, StateCandidateGated, StateCandidateEarlyConflictPending, StateCandidateFinalConflictPending, StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitWaitingParts, StateSplitChecking, StateSplitFindingRecorded, StateSplitExtending, StateSplitDefectiveExtending, StateSplitExtendRefused, StateSplitHeld, StateSplitLanded:
+	case StateCandidateReady, StateCandidateGated, StateCandidateEarlyConflictPending, StateCandidateFinalConflictPending, StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitWaitingParts, StateSplitChecking, StateSplitFindingRecorded, StateSplitExtending, StateSplitDefectiveExtending, StateSplitExtendRefused, StateSplitHeld, StateSplitLanded, StateSplitClosed:
 		return true
 	default:
 		return false
@@ -43,7 +44,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCandidateEarlyConflictPending, StateCandidateFinalConflictPending, StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitHeld, StateSplitLanded:
+	case StateCandidateEarlyConflictPending, StateCandidateFinalConflictPending, StateCandidateEarlyLanded, StateCandidateFinalLanded, StateCandidateRefused, StateCandidateHeld, StateSplitHeld, StateSplitLanded, StateSplitClosed:
 		return true
 	default:
 		return false
@@ -200,6 +201,7 @@ type SettleSplitExtendInput struct {
 	InvalidExtension    bool
 	OwnerDecision       bool
 	MissingReplaces     bool
+	Superseded          bool
 	RepeatSameRefusal   bool
 	PreviousRefusalSeq  int64
 	RefusalSeq          int64
@@ -272,6 +274,7 @@ type Handlers interface {
 	SplitExtendRepeatRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendCircuitBreaker(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendFirstRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
+	SplitExtendSuperseded(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendApplied(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitDefectiveOwnerDecision(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitDefectiveRepeatRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
@@ -302,6 +305,7 @@ type Handlers interface {
 	HoldSplitExtendLoopRetry(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	HoldSplitExtendOperator(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	RefuseSplitExtend(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
+	CloseSplitParentSuperseded(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	ApplySplitExtension(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 	HoldSplitExtendOwner(ctx context.Context, in SettleSplitExtendInput) (SettleSplitExtendOutput, error)
 }
@@ -753,6 +757,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitExtendRefused, Guard: "SplitExtendFirstRefusal", Effect: "RefuseSplitExtend", Actor: "seat:design", Output: out}, nil
+			}
+			if ok, err := h.SplitExtendSuperseded(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.CloseSplitParentSuperseded(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateSplitClosed, Guard: "SplitExtendSuperseded", Effect: "CloseSplitParentSuperseded", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.SplitExtendApplied(ctx, in); err != nil {
 				return TransitionResult{}, err

@@ -65,6 +65,9 @@ state split_held terminal held
 state split_landed terminal
   rationale: Split parent closing check passed, closing-check.json and drain.graph-completed recorded, and item state set to landed.
 
+state split_closed terminal
+  rationale: Split parent closing extension declared all unmet parent criteria superseded by later landed decisions; structured finding, closing-superseded receipt, and drain.split-closing-closed recorded, and item state closed.
+
 event route_post_gate
   input  { LandingKind string, IsDesignItem bool }
   output { Stage string }
@@ -91,7 +94,7 @@ event settle_split_check
   output { Action string, HeldMover string }
 
 event settle_split_extend
-  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, RepeatSameRefusal bool, PreviousRefusalSeq int64, RefusalSeq int64, PreviousPartCount int, PartCount int, ConsecutiveRefusals int }
+  input  { NoTerminalRecord bool, RunFailed bool, MissingOutput bool, InvalidExtension bool, OwnerDecision bool, MissingReplaces bool, Superseded bool, RepeatSameRefusal bool, PreviousRefusalSeq int64, RefusalSeq int64, PreviousPartCount int, PartCount int, ConsecutiveRefusals int }
   output { Action string, HeldMover string }
 
 subsystem candidate_landing_routing
@@ -301,6 +304,12 @@ subsystem split_parent_completion
     actor   seat:design
     witness "RefusalSeq > prev"
     code    "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
+
+  from split_extending on settle_split_extend -> split_closed
+    guard  SplitExtendSuperseded
+    effect CloseSplitParentSuperseded
+    actor  drain
+    code   "settleExtend in tools/tillr-drain/internal/splitclosing/split_closing.go"
 
   from split_extending on settle_split_extend -> split_waiting_parts
     guard   SplitExtendApplied

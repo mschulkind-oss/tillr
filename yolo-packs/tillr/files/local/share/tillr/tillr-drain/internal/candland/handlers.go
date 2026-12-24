@@ -244,7 +244,7 @@ func (in SettleSplitExtendInput) NeedsRefusal(state State) bool {
 	case StateSplitExtending:
 		return in.InvalidExtension || in.OwnerDecision
 	case StateSplitDefectiveExtending:
-		return !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces)
+		return !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces || in.Superseded)
 	}
 	return false
 }
@@ -253,8 +253,12 @@ func (DefaultHandlers) SplitExtendFirstRefusal(_ context.Context, in SettleSplit
 	return in.NeedsRefusal(StateSplitExtending) && in.RefusalSeq > in.PreviousRefusalSeq, nil
 }
 
+func (DefaultHandlers) SplitExtendSuperseded(_ context.Context, in SettleSplitExtendInput) (bool, error) {
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && !in.OwnerDecision && in.Superseded, nil
+}
+
 func (DefaultHandlers) SplitExtendApplied(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && !in.OwnerDecision, nil
+	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.InvalidExtension && !in.OwnerDecision && !in.Superseded, nil
 }
 
 func (DefaultHandlers) SplitDefectiveOwnerDecision(_ context.Context, in SettleSplitExtendInput) (bool, error) {
@@ -262,7 +266,7 @@ func (DefaultHandlers) SplitDefectiveOwnerDecision(_ context.Context, in SettleS
 }
 
 func (DefaultHandlers) SplitDefectiveRepeatRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces) && in.RepeatSameRefusal, nil
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && (in.InvalidExtension || in.MissingReplaces || in.Superseded) && in.RepeatSameRefusal, nil
 }
 
 func (DefaultHandlers) SplitDefectiveFirstRefusal(_ context.Context, in SettleSplitExtendInput) (bool, error) {
@@ -270,7 +274,7 @@ func (DefaultHandlers) SplitDefectiveFirstRefusal(_ context.Context, in SettleSp
 }
 
 func (DefaultHandlers) SplitDefectiveExtendApplied(_ context.Context, in SettleSplitExtendInput) (bool, error) {
-	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && !in.InvalidExtension && !in.MissingReplaces, nil
+	return in.PartCount > in.PreviousPartCount && !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && !in.OwnerDecision && !in.InvalidExtension && !in.MissingReplaces && !in.Superseded, nil
 }
 
 func (DefaultHandlers) HoldSplitExtendLoopRetry(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {
@@ -283,6 +287,10 @@ func (DefaultHandlers) HoldSplitExtendOperator(_ context.Context, _ SettleSplitE
 
 func (DefaultHandlers) RefuseSplitExtend(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {
 	return SettleSplitExtendOutput{Action: "refuse"}, nil
+}
+
+func (DefaultHandlers) CloseSplitParentSuperseded(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {
+	return SettleSplitExtendOutput{Action: "close-superseded"}, nil
 }
 
 func (DefaultHandlers) ApplySplitExtension(_ context.Context, _ SettleSplitExtendInput) (SettleSplitExtendOutput, error) {

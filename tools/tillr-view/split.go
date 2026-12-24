@@ -335,6 +335,8 @@ func applySplitClosingEvent(st *splitClosingState, kind string, raw []byte, want
 	case "drain.split-closing-finding":
 		st.Held = nil
 		st.Finding = formatSplitClosingFindingWhy(payload.Reasons)
+	case "drain.split-closing-closed":
+		st.Held = nil
 	case "drain.split-closing-held":
 		st.Held = &splitClosingHold{Mover: payload.Mover, Reason: payload.Reason}
 	case "drain.split-closing-refused":
@@ -369,7 +371,7 @@ func readSplitClosingStates(r *store.Reader) (map[string]splitClosingState, erro
 	if len(hashes) == 0 {
 		return out, nil
 	}
-	erows, err := r.Query(`SELECT object_id, kind, payload FROM events WHERE object_type='item' AND kind IN ('drain.split-closing-started','drain.split-closing-finding','drain.split-closing-held','drain.split-closing-refused') ORDER BY seq ASC`)
+	erows, err := r.Query(`SELECT object_id, kind, payload FROM events WHERE object_type='item' AND kind IN ('drain.split-closing-started','drain.split-closing-finding','drain.split-closing-held','drain.split-closing-refused','drain.split-closing-closed') ORDER BY seq ASC`)
 	if isMissingTable(err) {
 		return out, nil
 	}
@@ -446,7 +448,7 @@ func readSplitClosingStatesFor(r *store.Reader, parentIDs []string) (map[string]
 	if len(hashes) == 0 {
 		return out, nil
 	}
-	events, err := r.EventsForObjects(0, parentIDs, "drain.split-closing-started", "drain.split-closing-finding", "drain.split-closing-held", "drain.split-closing-refused")
+	events, err := r.EventsForObjects(0, parentIDs, "drain.split-closing-started", "drain.split-closing-finding", "drain.split-closing-held", "drain.split-closing-refused", "drain.split-closing-closed")
 	if isMissingTable(err) {
 		return out, nil
 	}

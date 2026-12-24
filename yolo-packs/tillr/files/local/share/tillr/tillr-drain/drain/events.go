@@ -34,6 +34,7 @@ const (
 	splitClosingFindingKind = splitclosing.FindingKind
 	splitClosingRefusedKind = splitclosing.RefusedKind
 	splitClosingHeldKind    = splitclosing.HeldKind
+	splitClosingClosedKind  = splitclosing.ClosedKind
 
 	earlyCutRepairQueuedKind      = "drain.early-cut-repair-queued"
 	earlyCutRepairClearedKind     = "drain.early-cut-repair-cleared"
@@ -43,7 +44,7 @@ const (
 )
 
 func init() {
-	eventKinds := []string{auxiliaryAttemptKind, judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, nodeAnswerConsumedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, repairWatermarkClearedKind, trunkRepairRemainingTestsKind, conflictCheckRearmedKind, PrePauseCompactKind, checkloop.EventPassKind, checkloop.EventFindingsKind, checkloop.EventInfraStalledKind, checkloop.EventConfigHoldKind, checkloop.EventJudgeUnreadableKind, checkloop.EventRepeatedFindingKind, checkloop.EventHardFailKind, checkloop.EventUnlaunchableKind}
+	eventKinds := []string{auxiliaryAttemptKind, judgeRequestKind, judgeLandedKind, verifyTriageResetKind, verifyRepeatedUnfixedKind, verifyRepeatedUnfixedClearedKind, "drain.graph-completed", nodeOutputAcceptedKind, nodeAnswerConsumedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind, splitClosingClosedKind, "drain.flake-quarantined", "drain.flake-claim-rejected", earlyCutRepairQueuedKind, earlyCutRepairClearedKind, repairWatermarkClearedKind, trunkRepairRemainingTestsKind, conflictCheckRearmedKind, PrePauseCompactKind, checkloop.EventPassKind, checkloop.EventFindingsKind, checkloop.EventInfraStalledKind, checkloop.EventConfigHoldKind, checkloop.EventJudgeUnreadableKind, checkloop.EventRepeatedFindingKind, checkloop.EventHardFailKind, checkloop.EventUnlaunchableKind}
 	eventKinds = append(eventKinds, originwatchEventKinds()...)
 	for _, kind := range eventKinds {
 		if err := event.Register(kind, Utility); err != nil {

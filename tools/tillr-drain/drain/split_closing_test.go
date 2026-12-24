@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -903,6 +904,99 @@ func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 			t.Fatalf("expected no further design calls after hold, got %d", designCalls)
 		}
 	})
+}
+
+func TestSplitClosingExtendClosesParentWhenFindingCriteriaAreSuperseded(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+
+	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+	writeForkFile(t, filepath.Join(f.root, "superseding.txt"), "new contract\n")
+	runGit(t, f.root, "add", "superseding.txt")
+	runGit(t, f.root, "commit", "-qm", "supersede parent contract")
+	supersedingSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	steps.onReview = func(req run.Request, _ string, evalOut string) error {
+		head := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "fail", map[string]item.JudgeEntry{
+			"c6": {Verdict: item.VerdictNotDone, Reason: "superseded contract still evaluated", Evidence: []string{"file:superseding.txt"}, Findings: item.VerdictFindings{{Kind: "gap", Case: "old contract", Paths: []string{"file:superseding.txt"}}}},
+		})
+		return nil
+	}
+	steps.onDesign = func(_ run.Request, brief, extOut string) error {
+		if !strings.Contains(brief, `outcome of "superseded"`) || !strings.Contains(brief, "superseded_criteria") {
+			t.Fatalf("extension brief does not describe superseded exit:\n%s", brief)
+		}
+		return splitclosing.WriteAtomicJSON(extOut, map[string]any{
+			"outcome":             "superseded",
+			"reason":              "Later landed trunk decision replaced the old c6 contract.",
+			"superseded_criteria": []string{"c6"},
+			"evidence":            []string{"commit:" + supersedingSHA},
+		})
+	}
+
+	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("finding pass: worked=%v err=%v", worked, err)
+	}
+	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+		fixtureRead(t, f, func(r *store.Reader) error {
+			st, readErr := splitclosing.ReadState(r, parent)
+			t.Logf("split state after failed extension pass: started=%+v finding=%+v refused=%+v held=%+v closed=%+v; readErr=%v", st.Started, st.Finding, st.Refused, st.Held, st.Closed, readErr)
+			return readErr
+		})
+		t.Fatalf("superseded settlement pass: worked=%v err=%v", worked, err)
+	}
+
+	var state, closeReason, findingJSON string
+	var closedEvents, graphCompletedEvents int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT state, close_reason, finding FROM items WHERE item_id=?`, parent).Scan(&state, &closeReason, &findingJSON); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id=?`, splitclosing.ClosedKind, parent).Scan(&closedEvents); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind='drain.graph-completed' AND json_extract(payload,'$.item_id')=?`, parent).Scan(&graphCompletedEvents)
+	})
+	if state != "closed" || closeReason != "superseded: Later landed trunk decision replaced the old c6 contract." {
+		t.Fatalf("parent state=%q reason=%q", state, closeReason)
+	}
+	var finding item.Finding
+	if err := json.Unmarshal([]byte(findingJSON), &finding); err != nil {
+		t.Fatal(err)
+	}
+	if finding.Cause != "superseded" || finding.EvaluatedHead != supersedingSHA || finding.WorkerRun == "" || !strings.Contains(finding.Evidence, "commit:"+supersedingSHA) {
+		t.Fatalf("parent finding: %+v", finding)
+	}
+	if closedEvents != 1 || graphCompletedEvents != 0 {
+		t.Fatalf("close events=%d graph-completed events=%d", closedEvents, graphCompletedEvents)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		st, err := splitclosing.ReadState(r, parent)
+		if err != nil {
+			return err
+		}
+		if st.Started != nil || st.Held != nil || st.Closed == nil || st.Closed.Outcome != "superseded" {
+			t.Fatalf("closed split state: %+v", st)
+		}
+		lanes, err := splitclosing.RunningLanes(r)
+		if err != nil {
+			return err
+		}
+		if len(lanes) != 0 {
+			t.Fatalf("closed split retained running lanes: %v", lanes)
+		}
+		return nil
+	})
+	receiptGlob := filepath.Join(drainmodel.RunDir(f.root, finding.WorkerRun), "closing-superseded.json")
+	if _, err := os.Stat(receiptGlob); err != nil {
+		t.Fatalf("missing superseded receipt %s: %v", receiptGlob, err)
+	}
+	if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || worked {
+		t.Fatalf("closed parent advanced again: worked=%v err=%v", worked, err)
+	}
 }
 
 func TestSplitClosingRequiredPartClosedWithoutLanding(t *testing.T) {
