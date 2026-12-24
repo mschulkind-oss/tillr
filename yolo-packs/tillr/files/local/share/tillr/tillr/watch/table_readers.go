@@ -34,6 +34,7 @@ type ItemTableReader interface {
 	GetItems(rd StateQuerier, itemIDs []string) (map[string]ItemRow, error)
 	ListAllItems(rd StateQuerier) (map[string]ItemRow, error)
 	ListFixerItems(rd StateQuerier, openOnly bool) ([]ItemRow, error)
+	HasActiveTrunkRepair(rd StateQuerier) (bool, error)
 }
 
 // WorkflowTableReader reads workflow selection rows for watch without

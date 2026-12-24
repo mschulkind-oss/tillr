@@ -40,6 +40,13 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.Close() })
+		// tillr-item owns this column; the watch-only test schema does not carry it.
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`ALTER TABLE items ADD COLUMN trunk_repair INTEGER NOT NULL DEFAULT 0`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 		now := t0
 		e := &watch.Evaluator{
 			Store: s,
@@ -141,25 +148,100 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 		}
 	})
 
-	t.Run("active_express_trunk_repair_prevents_reopening", func(t *testing.T) {
-		t0 := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
-		s, e, now := openEvaluator(t, t0)
-		if notices := pendingAt(t, e, now, t0); len(notices) != 0 {
-			t.Fatalf("expected no notice before the red proof, got %+v", notices)
+	// moveRepair files or moves a repair the way tillr-item does: the row and its event
+	// land in one transaction.
+	moveRepair := func(t *testing.T, s *store.Store, kind, id, state string, express, trunkRepair bool, at time.Time) {
+		t.Helper()
+		if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO items (item_id, title, state, express, trunk_repair, updated_at) VALUES (?, 'Repair', ?, ?, ?, ?)
+				ON CONFLICT (item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`, id, state, express, trunkRepair, at.UnixMilli())
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
-
-		appendRedProof(t, s, "red-active", t0)
-		appendEvent(t, s, "item.add", "item", "item-express-repair", t0.Add(5*time.Minute), map[string]any{
-			"item_id":      "item-express-repair",
-			"state":        "in-queue",
-			"express":      true,
-			"trunk_repair": true,
+		appendEvent(t, s, kind, "item", id, at, map[string]any{
+			"item_id": id, "state": state, "express": express, "trunk_repair": trunkRepair,
 		})
-		if notices := pendingAt(t, e, now, t0.Add(10*time.Minute)); len(notices) != 0 {
-			t.Fatalf("active express trunk repair must prevent the notice, got %+v", notices)
-		}
-		if notices := pendingAt(t, e, now, t0.Add(20*time.Minute)); len(notices) != 0 {
-			t.Fatalf("active express trunk repair must not reopen the notice, got %+v", notices)
+	}
+
+	for _, tc := range []struct {
+		name, id             string
+		express, trunkRepair bool
+		suppresses           bool
+	}{
+		{"trunk_repair_only", "heavy-repair-go-test", false, true, true},
+		{"express_fixer_only", "fixer-main-abc123def456", true, false, true},
+		{"express_and_trunk_repair", "item-express-repair", true, true, true},
+		{"ordinary_express_item", "item-urgent-feature", true, false, false},
+	} {
+		t.Run("active_repair/"+tc.name, func(t *testing.T) {
+			t0 := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
+			s, e, now := openEvaluator(t, t0)
+			pendingAt(t, e, now, t0)
+
+			appendRedProof(t, s, "red-first", t0)
+			moveRepair(t, s, "item.add", tc.id, "in-queue", tc.express, tc.trunkRepair, t0.Add(5*time.Minute))
+			want := 1
+			if tc.suppresses {
+				want = 0
+			}
+			if notices := pendingAt(t, e, now, t0.Add(20*time.Minute)); len(notices) != want {
+				t.Fatalf("after first red proof: want %d notices, got %+v", want, notices)
+			}
+			if !tc.suppresses {
+				return
+			}
+
+			// A second red proof must not forget the repair filed before it.
+			t1 := t0.Add(30 * time.Minute)
+			appendRedProof(t, s, "red-second", t1)
+			if notices := pendingAt(t, e, now, t1.Add(20*time.Minute)); len(notices) != 0 {
+				t.Fatalf("active repair must suppress a second red proof, got %+v", notices)
+			}
+
+			// Blocking the repair exposes the unresolved red proof; releasing it clears
+			// the notice, and blocking it again reopens it.
+			moveRepair(t, s, "item.update", tc.id, "blocked", tc.express, tc.trunkRepair, t1.Add(21*time.Minute))
+			notices := pendingAt(t, e, now, t1.Add(21*time.Minute))
+			if len(notices) != 1 || !strings.Contains(notices[0].Bundle.Guidance.Summary, "red-second") {
+				t.Fatalf("blocked repair must alert on the newest red proof, got %+v", notices)
+			}
+			moveRepair(t, s, "item.update", tc.id, "in-queue", tc.express, tc.trunkRepair, t1.Add(22*time.Minute))
+			if notices := pendingAt(t, e, now, t1.Add(22*time.Minute)); len(notices) != 0 {
+				t.Fatalf("released repair must clear the notice, got %+v", notices)
+			}
+			moveRepair(t, s, "item.update", tc.id, "blocked", tc.express, tc.trunkRepair, t1.Add(23*time.Minute))
+			if notices := pendingAt(t, e, now, t1.Add(23*time.Minute)); len(notices) != 1 {
+				t.Fatalf("repair blocked again must alert again, got %+v", notices)
+			}
+			moveRepair(t, s, "item.update", tc.id, "in-queue", tc.express, tc.trunkRepair, t1.Add(24*time.Minute))
+
+			// A landed repair waits for the next proof; if that proof is red with no
+			// repair left, the clock starts again.
+			moveRepair(t, s, "item.update", tc.id, "landed", tc.express, tc.trunkRepair, t1.Add(25*time.Minute))
+			if notices := pendingAt(t, e, now, t1.Add(45*time.Minute)); len(notices) != 0 {
+				t.Fatalf("landed repair must stay quiet until the next proof, got %+v", notices)
+			}
+			t2 := t1.Add(50 * time.Minute)
+			appendRedProof(t, s, "red-third", t2)
+			if notices := pendingAt(t, e, now, t2.Add(9*time.Minute)); len(notices) != 0 {
+				t.Fatalf("want no notice before 10m, got %+v", notices)
+			}
+			if notices := pendingAt(t, e, now, t2.Add(10*time.Minute)); len(notices) != 1 {
+				t.Fatalf("a landed repair must not hide a later red proof, got %+v", notices)
+			}
+		})
+	}
+
+	t.Run("closed_repair_does_not_suppress", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 4, 12, 45, 0, 0, time.UTC)
+		s, e, now := openEvaluator(t, t0)
+		pendingAt(t, e, now, t0)
+		moveRepair(t, s, "item.add", "fixer-main-closed", "in-queue", true, false, t0.Add(time.Minute))
+		appendRedProof(t, s, "red-closed", t0.Add(2*time.Minute))
+		moveRepair(t, s, "item.update", "fixer-main-closed", "closed", true, false, t0.Add(3*time.Minute))
+		if notices := pendingAt(t, e, now, t0.Add(12*time.Minute)); len(notices) != 1 {
+			t.Fatalf("closing a repair without landing it must leave the alert, got %+v", notices)
 		}
 	})
 

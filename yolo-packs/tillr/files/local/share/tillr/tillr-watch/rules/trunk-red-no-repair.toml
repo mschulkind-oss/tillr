@@ -1,28 +1,38 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a red trunk
 # proof goes 10m without a successful revert, verified drop, completed green proof,
-# or an express trunk-repair item entering the active queue.
-# Filing an ordinary or blocked fixer does not show that repair is moving.
+# or an active trunk repair.
+#
+# The drain files two repair kinds: heavy-repair-* items carry only trunk_repair, and
+# fixer-main-* items carry only express. trunk_repair.active covers both. It reads the
+# current items, so a repair filed before a later red proof still counts, and blocking
+# or closing the repair exposes the unresolved red proof again. An ordinary express
+# item is not a repair.
+#
+# A landed repair ends the wait: the next proof decides, and trunk-proof-lag and
+# trunk-proof-stalled watch for a proof that never comes.
 [[rule]]
 id = "trunk-red-no-repair"
 scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-progress", "drain.revert", "item.add"]
+events = ["drain.heavy-progress", "drain.revert", "item.update"]
+projections = ["trunk_repairs"]
 
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
 after = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
-match = '(event.kind == "drain.revert" and event.result in ["reverted", "dropped"]) or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green") or (event.kind == "item.add" and event.express == true and event.trunk_repair == true and event.state == "in-queue")'
+match = '(event.kind == "drain.revert" and event.result in ["reverted", "dropped"]) or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green") or (event.kind == "item.update" and event.state == "landed" and (event.trunk_repair == true or event.item_id matches "^fixer-main-"))'
+clear_when = 'trunk_repair.active'
 threshold_duration = "10m"
 window = "24h"
 
 [rule.guidance]
-summary = "Trunk proof on {{event.tip_sha}} ended red ({{event.failing_checks}}), with no successful revert, verified drop, or green proof for {{elapsed}}."
+summary = "Trunk proof on {{event.tip_sha}} ended red ({{event.failing_checks}}), with no successful revert, verified drop, or green proof for {{elapsed}}, and no trunk repair is active."
 check = [
   "Inspect the latest drain.heavy-progress ended/red event on {{event.tip_sha}}, .git/tillr-gate/heavy.json, and tillr drain why.",
-  "Check whether a fixer-main-* repair is running or parked; filing one is not evidence that the repair is moving.",
+  "Look for a blocked or closed fixer-main-* or heavy-repair-* item; a blocked repair does not count as active.",
 ]
 do = [
   "If no repair is moving, identify the highest-priority fixer's blocker, who can clear it, and the next action. Follow through to a green proof.",

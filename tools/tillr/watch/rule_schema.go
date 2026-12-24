@@ -83,6 +83,10 @@ func checkProjectionOperands(k keys, r Rule, refs, proofRefs map[string]bool) {
 				if !slices.Contains(r.Reads.Projections, ProcessProjection) {
 					k.reject(expr.key, "%s requires the process projection in reads.projections", operand.name)
 				}
+			case operand.name == trunkRepairActive:
+				if !slices.Contains(r.Reads.Projections, trunkRepairsProjection) {
+					k.reject(expr.key, "%s requires the trunk_repairs projection in reads.projections", operand.name)
+				}
 			case operand.name == "item.fixer_proved":
 				if r.When.GroupBy == "global" || !slices.Contains(r.Reads.Projections, "fixer_checks") || !proofRefs[operand.ref] {
 					k.reject(expr.key, "item.fixer_proved(%q) requires a non-global subject, fixer_checks, and green_proof:%s in reads.projections", operand.ref, operand.ref)

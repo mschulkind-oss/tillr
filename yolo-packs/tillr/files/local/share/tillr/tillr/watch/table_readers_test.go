@@ -512,6 +512,27 @@ func (testItemTableReader) ListAllItems(rd StateQuerier) (map[string]ItemRow, er
 	return out, nil
 }
 
+// HasActiveTrunkRepair reports whether a drain-filed trunk repair can still move: a
+// best-effort repair carries trunk_repair, a trunk fixer only its fixer-main- id.
+// Blocked, not-started, and finished items are not active.
+func (testItemTableReader) HasActiveTrunkRepair(rd StateQuerier) (bool, error) {
+	hasItems, err := testItemTableReader{}.HasItemsTable(rd)
+	if err != nil || !hasItems {
+		return false, err
+	}
+	hasTrunkRepair, err := testHasItemCol(rd, "trunk_repair")
+	if err != nil {
+		return false, err
+	}
+	repair := `item_id >= 'fixer-main-' AND item_id < 'fixer-main.'`
+	if hasTrunkRepair {
+		repair += ` OR trunk_repair = 1`
+	}
+	var active bool
+	err = rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere') AND state NOT IN ('blocked', 'not-started') AND (` + repair + `))`).Scan(&active)
+	return active, err
+}
+
 func (testItemTableReader) ListFixerItems(rd StateQuerier, openOnly bool) ([]ItemRow, error) {
 	hasWaitingOn, err := testHasItemCol(rd, "waiting_on")
 	if err != nil {

@@ -337,7 +337,7 @@ commit later ([D-TW35](#D-TW35)).
 | :--- | :--- |
 | `id`, `severity`, `scope`, `enabled` | Identity, `warning` or `high`, layer, on/off |
 | `reads.events` | Event kinds the rule reads |
-| `reads.projections` | `items`, `charter`, or `git_refs:<ref>,<ref>` |
+| `reads.projections` | `items`, `charter`, `trunk_repairs`, or `git_refs:<ref>,<ref>` |
 | `when.group_by` | The subject: `global`, one event field, or a list of fields |
 | `when.pattern` | One of the six patterns below |
 | `when.match`, `clear_when`, `reset`, `after`, `reopen_when` | Expressions; which apply depends on the pattern |
@@ -1083,7 +1083,9 @@ lifecycle commands. All of it is built.
 - **Projections** are read once per pass. `items` gives `item.state`, `item.seat` and
   `item.waiting_on`. `charter` gives `charter.name`, `charter.ready`, `charter.blocked`,
   `charter.closed`, `charter.states` and `charter.finished`. `git_refs:` gives `git.ref("<ref>")`
-  ([D-TW30](#D-TW30)).
+  ([D-TW30](#D-TW30)). `trunk_repairs` gives `trunk_repair.active`, which is true while any
+  `fixer-main-*` item or item with `trunk_repair` set is neither blocked, not started, nor
+  finished. It describes the whole store, so a `global` rule can use it.
 - **Fingerprint.** `fingerprint` lists names; their values are hashed with SHA-256. It is not
   available on `lag_behind`. `silence --until-change` ends when the hash changes
   ([D-TW32](#D-TW32)).

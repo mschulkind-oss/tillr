@@ -176,6 +176,12 @@ func (s *TillrStoreSource) Project(ctx context.Context, names []string) (map[str
 					}
 				}
 				out["fixer_checks"] = fcOut
+			case trunkRepairsProjection:
+				active, err := loadActiveTrunkRepair(rd)
+				if err != nil {
+					return unreadableProjection{trunkRepairsProjection, err}
+				}
+				out[trunkRepairActive] = active
 			case "workflow_selections":
 				wfs, err := loadAllWorkflows(rd)
 				if err != nil {
@@ -279,6 +285,22 @@ func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error
 		}}
 	}
 	return out, nil
+}
+
+// The trunk_repairs projection exposes trunk_repair.active: whether any drain-filed
+// trunk repair is neither blocked nor finished. It is a store-wide fact, so unlike the
+// items operands it is available to a rule with group_by = "global".
+const (
+	trunkRepairsProjection = "trunk_repairs"
+	trunkRepairActive      = "trunk_repair.active"
+)
+
+func loadActiveTrunkRepair(rd *store.Reader) (bool, error) {
+	ir := currentItemTableReader()
+	if ir == nil {
+		return false, errors.New("watch: no items table reader registered")
+	}
+	return ir.HasActiveTrunkRepair(rd)
 }
 
 type fixerChecksFacts struct {
@@ -508,6 +530,7 @@ type tillrRuleFacts struct {
 	workflow       string
 	items          bool
 	fixerChecks    bool
+	trunkRepair    bool // an active trunk repair exists; read only for trunk_repairs rules
 }
 
 func charterFactsFromDefinition(d definition.Definition) CharterFacts {
@@ -611,6 +634,11 @@ func (p *storeFacts) forRule(r Rule, g gitSnapshot, ancestors fixerAncestorFacts
 			}
 			p.items = items
 			p.itemsLoaded = true
+		}
+	}
+	if slices.Contains(r.Reads.Projections, trunkRepairsProjection) {
+		if facts.trunkRepair, err = loadActiveTrunkRepair(p.rd); err != nil {
+			return facts, "", unreadableProjection{trunkRepairsProjection, err}
 		}
 	}
 	if facts.fixerChecks {
@@ -766,6 +794,8 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 			column = item.intakeSource
 		case "item.fixer_proved":
 			return fixerProved[op.ref]
+		case trunkRepairActive:
+			return p.trunkRepair
 		case "git.ref":
 			return p.git.refs[op.ref].value
 		default:

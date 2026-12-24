@@ -451,7 +451,7 @@ func (p *parser) value() (operand, termMeta) {
 		if name == "process.alive" || name == "process.pid" {
 			return p.project(projectionOperand{name: name}), termMeta{kind: "bare"}
 		}
-		if strings.HasPrefix(name, "item.") || strings.HasPrefix(name, "charter.") || strings.HasPrefix(name, "check.") {
+		if strings.HasPrefix(name, "item.") || strings.HasPrefix(name, "charter.") || strings.HasPrefix(name, "check.") || name == trunkRepairActive {
 			return p.project(projectionOperand{name: name}), termMeta{kind: "bare"}
 		}
 		if name == "threshold" || strings.HasPrefix(name, "threshold.") {

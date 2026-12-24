@@ -421,7 +421,7 @@ delivery.
 
 | Rule | Fires when | Default |
 | :--- | :--- | :--- |
-| Trunk red, no resolution | The proof is red and neither a green proof nor a verified legacy drop has followed; merely filing a fixer does not clear it | 10 minutes |
+| Trunk red, no resolution | The proof is red and neither a green proof nor a verified legacy drop has followed; a trunk repair that is neither blocked nor finished holds the alert back | 10 minutes |
 | Repair refused | A fixer for the same check is refused a second time | 2 refusals |
 | Slot idle with work ready | A worker slot is free while a ready item waits | 2 minutes |
 | Held on a person | An item's mover is the operator or the owner | immediately (designer's refinement of `D-UD10`, which the owner may overturn; existing `drain-operator-hold.toml` and `drain-obstacle-hold.toml` already alert immediately) |
@@ -437,8 +437,9 @@ built on `main`)*:
   [`tools/tillr-watch/rules/trunk-red-no-repair.toml`](../../tools/tillr-watch/rules/trunk-red-no-repair.toml)
   (introduced in `0994e270`, changed to the current resolution semantics in `5542435b`), observing
   red `drain.heavy-progress` until a green proof or a successful historical revert/drop clears it.
-  A `fixer-main-*` filing is not resolution by itself: the item may still be
-  queued, refused, or held.
+  An active drain-filed repair (a `fixer-main-*` item, or any item with `trunk_repair` set) holds
+  the alert back, across later red proofs too. Blocking the repair, or closing it without landing
+  it, lets the alert fire. A landed repair ends the wait until the next proof.
 - **Held on a person:**
   [`tools/tillr-watch/rules/drain-operator-hold.toml`](../../tools/tillr-watch/rules/drain-operator-hold.toml)
   and
