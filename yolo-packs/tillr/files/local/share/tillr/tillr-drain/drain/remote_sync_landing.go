@@ -42,6 +42,7 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 	if !ok || st.BaseSHA == "" || optionalCommit(ctx, root, pin) != st.BaseSHA {
 		return "", false, Externalf("remote-sync item %s has no pinned stage", c.ItemID)
 	}
+	// This also requires the candidate base and the head's parent to be st.BaseSHA.
 	if msg, err := l.checkRemoteSyncTree(ctx, c); err != nil {
 		return "", false, err
 	} else if msg != "" {
@@ -64,8 +65,8 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 		Source: checkresult.ResultWord,
 		Word:   verdict.Result,
 	}).Outcome == checkresult.Pass
-	if verdict.BaseSHA != c.BaseSHA || verdict.TreeSHA != tree || !verdictOK {
-		return refuse("remote-sync needs a passing gate verdict bound to the candidate base and tree")
+	if c.BaseSHA != st.BaseSHA || verdict.BaseSHA != st.BaseSHA || verdict.TreeSHA != tree || !verdictOK {
+		return refuse("remote-sync needs a passing gate verdict bound to the staged base and candidate tree")
 	}
 	trunkRef := l.trunkRef()
 	before, err := l.revParse(ctx, root, "refs/heads/"+trunkRef)
@@ -190,7 +191,8 @@ func (l *Loop) finishRemoteSyncReplayLocked(ctx context.Context, intent *remoteS
 	if err := l.completeRemoteSyncReplayItem(ctx, c, repair); err != nil {
 		return err
 	}
-	if _, err := rawGit(ctx, root, nil, "update-ref", "-d", remoteSyncPinRef(c.ItemID), c.BaseSHA); err != nil {
+	// The pin was written from the stage, so the stage names the value to delete.
+	if _, err := rawGit(ctx, root, nil, "update-ref", "-d", remoteSyncPinRef(c.ItemID), intent.Stage.BaseSHA); err != nil {
 		return err
 	}
 	return l.writeRemoteSyncReplay(ctx, nil)

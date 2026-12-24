@@ -21,14 +21,17 @@ func ProtectedRemoteSyncConflict(itemID string, conflicts []string, isGateCode f
 	return ""
 }
 
-// ValidateRemoteSyncTree checks that headSHA is one authored commit atop the
-// replay parent used at runtime. The replay may already contain rewritten or
-// upstream commits, so only the final commit is constrained to the recorded
-// candidate; every non-conflicting tree entry is still checked against the
-// mechanical merge from that runtime parent.
+// ValidateRemoteSyncTree checks that headSHA is a single linear commit atop the
+// staged conflict base and preserves all non-conflicting tree entries relative
+// to the mechanical merge-tree. Both the candidate base and the commit's parent
+// must be the staged base: any other parent could drop replayed trunk content or
+// carry earlier commits this check never examines.
 func ValidateRemoteSyncTree(ctx context.Context, root, worktree, itemID, baseSHA, headSHA string, st RemoteSyncState, found bool, boundaryEnv []string, isGateCode func(string) bool) (string, error) {
 	if !found {
 		return fmt.Sprintf("%s: no remote-sync staging record found for %s", ScopeEscape, itemID), nil
+	}
+	if baseSHA != st.BaseSHA {
+		return fmt.Sprintf("%s: candidate base %s does not match staged conflict base %s", ScopeEscape, shortSHA(baseSHA), shortSHA(st.BaseSHA)), nil
 	}
 	parentsCmd := exec.CommandContext(ctx, "git", "-C", worktree, "rev-list", "--parents", "-n", "1", headSHA)
 	subprocenv.FromBase(boundaryEnv).Apply(parentsCmd)
@@ -40,12 +43,11 @@ func ValidateRemoteSyncTree(ctx context.Context, root, worktree, itemID, baseSHA
 	}
 	parentsOut := string(parentsBytes)
 	fields := strings.Fields(parentsOut)
-	if len(fields) != 2 {
-		return fmt.Sprintf("%s: %s must be a single linear commit (got %s)",
-			ScopeEscape, shortSHA(headSHA), strings.TrimSpace(parentsOut)), nil
+	if len(fields) != 2 || fields[1] != st.BaseSHA {
+		return fmt.Sprintf("%s: %s must be a single linear commit atop %s (got %s)",
+			ScopeEscape, shortSHA(headSHA), shortSHA(st.BaseSHA), strings.TrimSpace(parentsOut)), nil
 	}
-	parent := fields[1]
-	mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+st.ConflictParent, parent, st.ConflictCommit)
+	mt := exec.CommandContext(ctx, "git", "-C", root, "merge-tree", "--write-tree", "--name-only", "-z", "--merge-base="+st.ConflictParent, st.BaseSHA, st.ConflictCommit)
 	subprocenv.FromBase(boundaryEnv).Apply(mt)
 	var stderr bytes.Buffer
 	mt.Stderr = &stderr

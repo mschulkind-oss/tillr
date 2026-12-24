@@ -77,40 +77,75 @@ func TestRemoteSyncPreGateTreeCheck(t *testing.T) {
 	checkRemoteSyncCandidate(t, p, st, wt, "", "")
 }
 
-func TestRemoteSyncPreGateAcceptsReplayAdvancedFromStaleBase(t *testing.T) {
+func TestRemoteSyncPreGateRefusesReplayAdvancedFromStaleBase(t *testing.T) {
 	ctx := context.Background()
 	p := newPushFixture(t)
-	original, wt := fileTreeCheckRepair(t, p, "three.txt")
+	st, wt := fileTreeCheckRepair(t, p, "three.txt")
 
-	// Rewrite the lane directly onto the fetched remote tip. That runtime parent
-	// is not the staged replay base and need not contain it in its ancestry.
-	runGit(t, wt, "checkout", "-q", "--detach", original.RemoteTip)
-	if err := os.MkdirAll(filepath.Join(wt, ".tillr"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(wt, ".tillr", "upstream.txt"), "already on the advanced replay\n")
-	runGit(t, wt, "add", ".tillr/upstream.txt")
-	runGit(t, wt, "commit", "-qm", "advance replay past the candidate base")
-
+	// The repair itself is clean, but it sits on a commit the stage never recorded.
+	writeForkFile(t, filepath.Join(wt, "upstream.txt"), "advanced past the staged base\n")
+	runGit(t, wt, "add", "upstream.txt")
+	runGit(t, wt, "commit", "-qm", "advance replay past the staged base")
+	advanced := runGit(t, wt, "rev-parse", "HEAD")
 	writeForkFile(t, filepath.Join(wt, "three.txt"), "resolved\n")
 	runGit(t, wt, "add", "three.txt")
 	runGit(t, wt, "commit", "-qm", "resolve advanced replay conflict")
-	candidate := Candidate{
-		ItemID: original.ItemID, Worktree: wt, BaseSHA: original.BaseSHA,
-		HeadSHA: runGit(t, wt, "rev-parse", "HEAD"),
+	candidate := Candidate{ItemID: st.ItemID, Worktree: wt, HeadSHA: runGit(t, wt, "rev-parse", "HEAD")}
+	for base, want := range map[string]string{
+		st.BaseSHA: "single linear commit atop",
+		advanced:   "does not match staged conflict base",
+	} {
+		candidate.BaseSHA = base
+		if detail, err := p.l.fenceViolationAt(ctx, candidate, ""); err != nil || !strings.Contains(detail, want) {
+			t.Errorf("advanced replay at candidate base %s = %q, %v; want %q", base, detail, err, want)
+		}
 	}
-	fenceFile := filepath.Join(t.TempDir(), "fence.txt")
-	writeForkFile(t, fenceFile, "three.txt\n")
-	if detail, err := p.l.fenceViolationAt(ctx, candidate, fenceFile); err != nil || detail != "" {
-		t.Fatalf("advanced replay pre-gate check = %q, %v; want clean", detail, err)
-	}
+}
 
-	writeForkFile(t, filepath.Join(wt, "one.txt"), "candidate tamper\n")
-	runGit(t, wt, "add", "one.txt")
-	runGit(t, wt, "commit", "--amend", "--no-edit", "-q")
-	candidate.HeadSHA = runGit(t, wt, "rev-parse", "HEAD")
-	if detail, err := p.l.fenceViolationAt(ctx, candidate, fenceFile); err != nil || !strings.Contains(detail, "one.txt") {
-		t.Fatalf("tampered advanced replay pre-gate check = %q, %v; want one.txt", detail, err)
+// The mechanical-merge check accepts or reports each of these candidates in its own
+// words, so the ordinary boundary checks have to answer first.
+func TestRemoteSyncPreGateKeepsOrdinaryBoundaryChecks(t *testing.T) {
+	const denyList = "config/tillr/deny-list.json"
+	for _, tc := range []struct {
+		name, path, body, seat, want string
+		mode                         os.FileMode
+		owns                         []string
+		deny                         string
+	}{
+		{name: "deny-list", deny: "three.txt", want: "matches denied entry"},
+		{name: "tools-binary", path: "tools/x/x", body: "\x7fELF\x00\x00", mode: 0o755, want: "is an executable binary under tools/"},
+		{name: "mechanic-boundary", path: "tools/gate/checks/fake.json", body: "{}\n", mode: 0o644, seat: "mechanic", want: "mechanic boundary"},
+		{name: "scope-owns", owns: []string{"one.txt"}, want: "outside the drain's [scope] owns"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPushFixture(t)
+			st, wt := fileTreeCheckRepair(t, p, "three.txt")
+			write := func(root, path, body string, mode os.FileMode) {
+				t.Helper()
+				full := filepath.Join(root, path)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, root, "add", path)
+			}
+			if tc.deny != "" {
+				write(p.f.root, denyList, `{"entries":[{"path":"`+tc.deny+`","reason":"fixture"}]}`+"\n", 0o644)
+				runGit(t, p.f.root, "commit", "-qm", "deny a path")
+			}
+			p.l.cfg.PostLanding.Scope.Owns = tc.owns
+			write(wt, "three.txt", "resolved\n", 0o644)
+			if tc.path != "" {
+				write(wt, tc.path, tc.body, tc.mode)
+			}
+			runGit(t, wt, "commit", "-qm", "resolve conflict")
+			c := Candidate{ItemID: st.ItemID, Worktree: wt, BaseSHA: st.BaseSHA, HeadSHA: runGit(t, wt, "rev-parse", "HEAD"), Seat: tc.seat}
+			if detail, err := p.l.fenceViolationAt(context.Background(), c, ""); err != nil || !strings.Contains(detail, tc.want) {
+				t.Fatalf("pre-gate check = %q, %v; want %q", detail, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -7208,13 +7208,6 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 				ScopeEscape, strings.Join(strings.Split(dirty, "\n"), "; ")), nil, nil
 		}
 	}
-	if !blocked && IsRemoteSyncItem(candidate.ItemID) {
-		if candidate.HeadSHA == candidate.BaseSHA {
-			return "", nil, nil
-		}
-		detail, err := l.checkRemoteSyncTree(ctx, candidate)
-		return detail, nil, err
-	}
 	diffBase := candidate.BaseSHA
 	if candidate.BaseSHA != "" && candidate.HeadSHA != "" {
 		var err error
@@ -7236,6 +7229,13 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 			return detail, nil, err
 		}
 		if detail, err := l.scopeOwnsViolation(ctx, diffCand); err != nil || detail != "" {
+			return detail, nil, err
+		}
+		if IsRemoteSyncItem(candidate.ItemID) {
+			if candidate.HeadSHA == candidate.BaseSHA {
+				return "", nil, nil
+			}
+			detail, err := l.checkRemoteSyncTree(ctx, candidate)
 			return detail, nil, err
 		}
 	}

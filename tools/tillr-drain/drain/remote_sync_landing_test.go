@@ -340,6 +340,87 @@ func TestRemoteSyncLandingRejectsVerdictForDifferentTree(t *testing.T) {
 	}
 }
 
+// A gated resolution on any parent but the staged base must not land: an older parent
+// drops trunk content the replay already carries, and a newer one publishes commits
+// that the final-commit tree check never examined.
+func TestRemoteSyncLandingRefusesCandidateOffStagedBase(t *testing.T) {
+	for _, shape := range []string{"dropped-trunk-content", "smuggled-earlier-commit"} {
+		for _, advertised := range []string{"staged-base", "runtime-parent"} {
+			t.Run(shape+"/"+advertised, func(t *testing.T) {
+				p, st, c := stagedReplay(t)
+				root, wt := p.f.root, c.Worktree
+				if shape == "dropped-trunk-content" {
+					// RemoteTip lacks one.txt, which the staged base replayed.
+					runGit(t, wt, "checkout", "-q", "--detach", st.RemoteTip)
+					if _, err := os.Stat(filepath.Join(wt, "one.txt")); !os.IsNotExist(err) {
+						t.Fatalf("fixture parent already holds the replayed trunk content: %v", err)
+					}
+				} else {
+					runGit(t, wt, "checkout", "-q", "--detach", st.BaseSHA)
+					writeForkFile(t, filepath.Join(wt, "smuggled.txt"), "never examined\n")
+					runGit(t, wt, "add", "smuggled.txt")
+					runGit(t, wt, "commit", "-qm", "earlier worker commit")
+				}
+				parent := runGit(t, wt, "rev-parse", "HEAD")
+				writeForkFile(t, filepath.Join(wt, "two.txt"), "resolved two\n")
+				runGit(t, wt, "add", "two.txt")
+				runGit(t, wt, "commit", "-qm", "resolved two.txt")
+				c.HeadSHA = runGit(t, wt, "rev-parse", "HEAD")
+				want := "single linear commit atop"
+				if advertised == "runtime-parent" {
+					c.BaseSHA = parent
+					want = "does not match staged conflict base"
+				}
+				gateRemoteSyncRepair(t, p, c)
+				if msg, err := p.l.checkRemoteSyncTree(context.Background(), c); err != nil || !strings.Contains(msg, want) {
+					t.Errorf("tree check = %q, %v; want %q", msg, err, want)
+				}
+				var result LoopResult
+				if tip, ok, err := p.l.landRemoteSync(context.Background(), c, &result); err != nil || ok || tip != "" || result.Landed != 0 || result.RefusedSteps[RefusalLand] != 1 {
+					t.Errorf("landing off the staged base = %q, %v, %v; result %+v", tip, ok, err, result)
+				}
+				for ref, want := range map[string]string{TrunkRef: st.OldTrunk, remoteSyncPinRef(st.ItemID): st.BaseSHA} {
+					if got := optionalCommit(context.Background(), root, ref); got != want {
+						t.Errorf("ref %s = %s; want %s", ref, got, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// An intent written before candidates were bound to the staged base can name another
+// one. The pin still holds the staged base, so recovery must release that value.
+func TestRemoteSyncRecoveryDeletesPinAtStagedBase(t *testing.T) {
+	ctx := context.Background()
+	p, st, c := stagedReplay(t)
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TRIGGER stop_sync BEFORE INSERT ON landings BEGIN SELECT RAISE(ABORT, 'interrupted replay'); END`)
+		return err
+	})
+	if _, ok, err := p.l.landRemoteSync(ctx, c, &LoopResult{}); ok || err == nil || !strings.Contains(err.Error(), "interrupted replay") {
+		t.Fatalf("interrupted landing = %v, %v", ok, err)
+	}
+	fixtureWrite(t, p.f, func(tx *store.Tx) error { _, err := tx.Exec(`DROP TRIGGER stop_sync`); return err })
+	intent, err := p.l.readRemoteSyncReplay(ctx)
+	if err != nil || intent == nil {
+		t.Fatalf("interrupted landing left intent %+v, %v", intent, err)
+	}
+	intent.Candidate.BaseSHA, intent.Verdict.BaseSHA = st.RemoteTip, st.RemoteTip
+	if err := p.l.writeRemoteSyncReplay(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := p.l.recoverRemoteSyncReplay(ctx); err != nil || recovered == nil {
+		t.Fatalf("recovery = %+v, %v", recovered, err)
+	}
+	if pin := optionalCommit(ctx, p.f.root, remoteSyncPinRef(st.ItemID)); pin != "" {
+		t.Errorf("recovery kept staging pin %s", pin)
+	}
+	if left, err := p.l.readRemoteSyncReplay(ctx); err != nil || left != nil {
+		t.Errorf("recovery kept its intent: %+v, %v", left, err)
+	}
+}
+
 func TestRemoteSyncLandingSettlesRealItemEvidence(t *testing.T) {
 	for _, phase := range []string{"uninterrupted", "interrupted", "newer-conflict"} {
 		t.Run(phase, func(t *testing.T) { testRemoteSyncLandingEvidence(t, phase) })
