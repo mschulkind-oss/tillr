@@ -215,3 +215,61 @@ func TestLeftUndoneRepromptReportsEverySchemaErrorInOnePass(t *testing.T) {
 		}
 	}
 }
+
+// TestLeftUndoneCorrectedMetadataSettlesOnSameCandidate covers the warm-session path: a list with a
+// quote mismatch and a free-text reason gets one combined correction, and the worker's corrected
+// resubmission settles on the candidate it already committed, with no second correction cycle.
+func TestLeftUndoneCorrectedMetadataSettlesOnSameCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	wf := &Workflow{
+		Name:    "build",
+		Version: 1,
+		Stages:  []WorkflowStage{{ID: "work", Kind: "agent", Seat: "build", Access: "write"}},
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wt := l.lanePath("lane-1")
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("real work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, wt, "add", "work.txt")
+	runGit(t, wt, "commit", "-m", "work")
+	head := runGit(t, wt, "rev-parse", "HEAD")
+	runID := "run-combined-lu-1"
+
+	req := run.Request{ItemID: parent, RunID: runID, LaneID: "lane-1", Backend: "builder", NodeID: "work"}
+	stamp := l.cfg.Now().Format(time.RFC3339)
+	rec := run.Record{RunID: runID, ItemID: parent, LaneID: "lane-1", Backend: "builder", State: run.StateExited, ExitCode: intPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit}
+	dec := Decision{
+		ItemID: parent, LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+		Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, Attempt: 1, RunRequest: &req,
+	}
+	bad := "RESULT: done\nLEFT-UNDONE: [{\"quote\":\"a sentence the request never said\",\"reason\":\"The request omits the deployment policy.\",\"evidence\":\"needs a design decision\"}]\n"
+	good := "RESULT: done\nLEFT-UNDONE: [{\"quote\":\"Keep this whitespace.\",\"reason\":\"other-seat\",\"evidence\":\"needs a design decision\"}]\n"
+
+	var res LoopResult
+	var prompt string
+	handled, err := l.settleNodeFormat(ctx, dec, rec, bad, base, &res, false, &prompt)
+	if err != nil || !handled {
+		t.Fatalf("first settle = (%v, %v), want (true, nil)", handled, err)
+	}
+	if !strings.Contains(prompt, `"a sentence the request never said"`) || !strings.Contains(prompt, `reason "The request omits the deployment policy."`) {
+		t.Fatalf("first settle prompt = %q, want one correction naming both failures", prompt)
+	}
+	if res.RefusedSteps[RefusalNodeOutput] != 0 || res.RefusedSteps[RefusalLeftUndoneInvalid] != 0 {
+		t.Fatalf("first settle refused %+v, want the combined correction instead", res.RefusedSteps)
+	}
+
+	rec.Resumed = true
+	prompt = ""
+	handled, err = l.settleNodeFormat(ctx, dec, rec, good, base, &res, false, &prompt)
+	if err != nil || !handled {
+		t.Fatalf("corrected settle = (%v, %v), want (true, nil)", handled, err)
+	}
+	if prompt != "" || res.RefusedSteps[RefusalLeftUndoneInvalid] != 0 || res.RefusedSteps[RefusalNodeOutput] != 0 {
+		t.Fatalf("corrected settle prompt=%q refused=%+v, want accepted with no further correction", prompt, res.RefusedSteps)
+	}
+	if got := runGit(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("candidate head moved from %s to %s, want the same candidate", head, got)
+	}
+}
