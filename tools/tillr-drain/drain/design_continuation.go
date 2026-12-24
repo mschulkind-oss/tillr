@@ -89,6 +89,12 @@ func (l *Loop) prepareDesignContinuation(ctx context.Context, r *store.Reader, d
 	}
 	if refusal.DesignHeadSHA != "" {
 		repairBase, expectedHead = refusal.DesignBaseSHA, refusal.DesignHeadSHA
+	} else if refusal.HeadSHA != "" {
+		// A pre-gate fence refusal is recorded on the conflict-answer check run, whose
+		// candidate may have left the lane by the time the design continuation is staged.
+		// Its durable refusal head is the candidate to repair, not a reason to restart at
+		// trunk and reconstruct the same answer.
+		repairBase, expectedHead = refusal.BaseSHA, refusal.HeadSHA
 	}
 	if c.DesignBranchHeadSHA != "" && (refusal.DesignHeadSHA == "" || c.AnswerHead != "" || c.CutSHA != "") {
 		expectedHead = c.DesignBranchHeadSHA

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -241,8 +242,12 @@ func TestOrphanedConflictCheckNoReceiptRaisesAgainAcrossRestart(t *testing.T) {
 		}
 		l = reconcileAcrossRestart(t, f, l)
 		c := orphanConflict(t, f)
-		if c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
-			t.Fatalf("conflict = %s/%s/%q, want raised on design with no design run", c.Status, c.WaitingOn, c.DesignRunID)
+		wantOrigin := ""
+		if withRefusal {
+			wantOrigin = orphanCheckRunID
+		}
+		if c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != wantOrigin {
+			t.Fatalf("conflict = %s/%s/%q, want raised on design with origin %q", c.Status, c.WaitingOn, c.DesignRunID, wantOrigin)
 		}
 		if n := orphanRearmed(t, f); n != 1 {
 			t.Fatalf("rearmed events = %d, want 1", n)
@@ -259,6 +264,64 @@ func TestOrphanedConflictCheckNoReceiptRaisesAgainAcrossRestart(t *testing.T) {
 		if d := planFor(t, l, "item-a"); d.Action != ActionDispatch || d.BlockConflict == nil {
 			t.Fatalf("plan = %s/%s, want the design seat dispatched with the conflict", d.Action, d.Reason)
 		}
+	}
+}
+
+func TestOrphanedConflictCheckPreservesPlanFenceRefusalAndCandidate(t *testing.T) {
+	f, l := newOrphanCheck(t, orphanCheck{leaseLane: true})
+	candidateBase := runGit(t, f.root, "rev-parse", TrunkRef)
+	candidateHead := candidateBase
+	const detail = `plan-task-invalid: docs/design/custom-flows-live-e2e-bench-plan.md:396 (Task cfb2b): After names "cfb5; the Wands half also needs cfb0e", which is neither a task of this plan nor an item id`
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, RefusalKind, orphanCheckRunID, refusalPayload{
+			Step: RefusalFence, ItemID: "item-a", LaneID: "lane-1", Detail: detail,
+			BaseSHA: candidateBase, HeadSHA: candidateHead,
+			WorkerSession: &flowgraph.WorkerSession{RunID: orphanCheckRunID, LaneID: "lane-1", BaseSHA: candidateBase, HeadSHA: candidateHead},
+		}, l.cfg.Now())
+	})
+	l = reconcileAcrossRestart(t, f, l)
+	if err := l.pin(context.Background(), orphanCheckRunID, candidateHead); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef(orphanCheckRunID)); got != candidateHead {
+		t.Fatalf("pin = %s, want %s", got, candidateHead)
+	}
+	c := orphanConflict(t, f)
+	if c.Status != "raised" || !strings.Contains(c.Text, "step=fence") || !strings.Contains(c.Text, detail) {
+		t.Fatalf("recovered conflict = %+v, want exact fence refusal %q", c, detail)
+	}
+	var eventDetail, refusalStep string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),''), COALESCE(json_extract(payload,'$.refusal_step'),'') FROM events WHERE kind=? AND object_id='item-a' ORDER BY seq DESC LIMIT 1`, conflictCheckRearmedKind).Scan(&eventDetail, &refusalStep)
+	})
+	if refusalStep != RefusalFence || eventDetail != detail {
+		t.Fatalf("rearmed refusal = step %q detail %q, want %q %q", refusalStep, eventDetail, RefusalFence, detail)
+	}
+	if c.DesignRunID != orphanCheckRunID {
+		t.Fatalf("recovered conflict origin = %q, want candidate-producing run %q", c.DesignRunID, orphanCheckRunID)
+	}
+	work := &pendingWork{Decision: Decision{ItemID: "item-a", LaneID: "lane-1", RunRequest: &run.Request{RunID: orphanCheckRunID, Backend: "fixture"}}}
+	next := Decision{ItemID: "item-a", LaneID: "lane-1", BlockConflict: &c, RunRequest: &run.Request{RunID: "run-item-a-a3-n1", Backend: "fixture"}}
+	l.actors.Active.Store(true)
+	base := ""
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return l.prepareDesignContinuation(context.Background(), tx.Reader(), &next, work, &base)
+	})
+	if next.DesignContinuationHead != candidateHead || base != candidateBase {
+		t.Fatalf("continuation = head %q base %q, want candidate %q on %q", next.DesignContinuationHead, base, candidateHead, candidateBase)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		c := orphanConflict(t, f)
+		c.Status, c.WaitingOn, c.DesignRunID = "awaiting", "design", orphanCheckRunID
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+	if err := l.reconcileOrphanedConflictChecks(context.Background(), l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fault, ok := orphanFault(t, f)
+	if !ok || fault.Reason != ReasonSettleFailed || !strings.Contains(fault.Detail, "step=fence") || !strings.Contains(fault.Detail, detail) {
+		t.Fatalf("recovery fault = %+v (%v), want exact fence refusal %q", fault, ok, detail)
 	}
 }
 

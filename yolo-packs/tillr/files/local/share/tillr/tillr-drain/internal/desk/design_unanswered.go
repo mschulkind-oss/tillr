@@ -102,6 +102,8 @@ type DesignRefusal struct {
 	Checks        []runhistory.EndingCheck `json:"checks,omitempty"`
 	DesignBaseSHA string                   `json:"design_base_sha,omitempty"`
 	DesignHeadSHA string                   `json:"design_head_sha,omitempty"`
+	BaseSHA       string                   `json:"base_sha,omitempty"`
+	HeadSHA       string                   `json:"head_sha,omitempty"`
 }
 
 // DesignEnding names how a design run ended, for the loop's report line.
