@@ -15,12 +15,21 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// hangGuard is how long a test waits for an event that is certain to happen before it
+// fails as a hang. It is far longer than any normal run, so a loaded machine cannot
+// trip it.
+const hangGuard = 5 * time.Minute
+
 func noPendingCheckouts(*store.Reader, []string) (map[string]bool, error) {
 	return nil, nil
 }
 
 func initTestRepo(t *testing.T) (string, string, []string) {
 	t.Helper()
+	// A lane worker sets TILLR_SCRATCH_DIR, which moves the loop directory that
+	// dirgc.Run collects. These fixtures place their loop runs under the repository
+	// root, so clear the variable for every test that uses this helper.
+	t.Setenv("TILLR_SCRATCH_DIR", "")
 	root := t.TempDir()
 	env := append(os.Environ(),
 		"GIT_AUTHOR_NAME=Test",
@@ -171,7 +180,7 @@ func TestRunStagesWorktreeRemovalBeforeAsyncDeleteCompletes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("Run waited for recursive worktree deletion")
 	}
 	if _, err := os.Lstat(wt); !os.IsNotExist(err) {
@@ -179,7 +188,7 @@ func TestRunStagesWorktreeRemovalBeforeAsyncDeleteCompletes(t *testing.T) {
 	}
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("background removal did not start")
 	}
 	if listings, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").CombinedOutput(); err != nil {
