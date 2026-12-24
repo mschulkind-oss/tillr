@@ -378,3 +378,37 @@ func TestPoolCloseDestroysInFlightOnReleaseAndConcurrentSafety(t *testing.T) {
 		t.Fatalf("in-flight slot %q still exists after post-Close release (err=%v)", dirs[2], err)
 	}
 }
+
+// A slot is a worktree the gate's tests run inside, and a test may run as a
+// different user than the drain that created the slot. os.MkdirTemp makes the
+// slot root 0700, which hides every file in it from other users. The slot must
+// be traversable and readable like the git worktree it holds.
+func TestPoolSlotRootIsReadableByOtherUsers(t *testing.T) {
+	t.Parallel()
+	repo, rev1, _ := initTestRepo(t)
+	tier1 := t.TempDir()
+	pool := New(Config{
+		RepoRoot: repo,
+		LaneRoot: filepath.Join(t.TempDir(), "lanes"),
+		Getenv: func(key string) string {
+			if key == EphemeralDirEnv {
+				return tier1
+			}
+			return ""
+		},
+	})
+	t.Cleanup(pool.Close)
+
+	dir, release, err := pool.Acquire(context.Background(), rev1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm&0o055 != 0o055 {
+		t.Fatalf("slot root %s has mode %o; other users cannot traverse it", dir, perm)
+	}
+}

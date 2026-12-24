@@ -439,6 +439,12 @@ func (p *Pool) createSlot(ctx context.Context, parent, wantRev string) (string, 
 		if err != nil {
 			return fmt.Errorf("creating detached worktree directory under %s: %w", parent, err)
 		}
+		// MkdirTemp makes the slot root 0700. Git gives the worktree contents
+		// the usual 0755, so other users (a test runner) must be able to enter it.
+		if err := os.Chmod(dir, 0o755); err != nil {
+			_ = os.RemoveAll(dir)
+			return fmt.Errorf("making detached worktree directory %s readable: %w", dir, err)
+		}
 		lock, err := acquireOwnerLock(dir)
 		if err != nil {
 			_ = os.RemoveAll(dir)
