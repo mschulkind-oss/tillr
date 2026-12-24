@@ -313,6 +313,7 @@ var (
 	buildStageForGateReturnFn               func(*flowgraph.Workflow, int) (*flowgraph.Workflow, int)
 	buildStageForConflictReturnFn           func(*flowgraph.Workflow, int) (*flowgraph.Workflow, int)
 	selectWorkflowFn                        func(*store.Reader, string, ItemRow, map[string]string, *policyPkg.Policy) (*flowgraph.Workflow, string, string, error)
+	selectWorkflowDeferredFn                func(*store.Reader, string, ItemRow, map[string]string, *policyPkg.Policy) func() (*flowgraph.Workflow, string, string, error)
 	conflictDesignWorkflowFn                func(string, map[string]string, *policyPkg.Policy) (*flowgraph.Workflow, error)
 	evaluatorNodeFn                         func(Decision) bool
 	commandNodeHoldFn                       func(*store.Reader, string) (string, error)
@@ -381,6 +382,12 @@ func RegisterBuildStageForConflictReturn(fn func(*flowgraph.Workflow, int) (*flo
 }
 func RegisterSelectWorkflow(fn func(*store.Reader, string, ItemRow, map[string]string, *policyPkg.Policy) (*flowgraph.Workflow, string, string, error)) {
 	selectWorkflowFn = fn
+}
+
+// RegisterSelectWorkflowDeferred registers a selection that reads the stored workflow choice
+// inside the read transaction and returns a loader to run after the transaction ends.
+func RegisterSelectWorkflowDeferred(fn func(*store.Reader, string, ItemRow, map[string]string, *policyPkg.Policy) func() (*flowgraph.Workflow, string, string, error)) {
+	selectWorkflowDeferredFn = fn
 }
 func RegisterConflictDesignWorkflow(fn func(string, map[string]string, *policyPkg.Policy) (*flowgraph.Workflow, error)) {
 	conflictDesignWorkflowFn = fn

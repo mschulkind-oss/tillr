@@ -1076,6 +1076,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		iceboxDocs:  iceboxDocs,
 		diagBaseTip: diagBaseTip,
 	}
+	type deferredWorkflow struct {
+		id   string
+		load func() (*flowgraph.Workflow, string, string, error)
+	}
+	var deferredWorkflows []deferredWorkflow
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		preloaded.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
@@ -1134,8 +1139,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				}
 			}
 		}
-		if selectWorkflowFn != nil {
-			preloaded.workflows = make(map[string]preloadedWorkflow, len(openItemIDs))
+		if selectWorkflowDeferredFn != nil {
 			for _, row := range items {
 				lc := lifecycleFor(def, row.Kind)
 				if lc.IsFinished(row.State) || !tick.PlansItem(row.ItemID, works[row.ItemID]) {
@@ -1149,13 +1153,21 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				if (hasSplit || hasRewrite) && def.Completes == "landing" && row.State == lc.Ready {
 					continue
 				}
-				w, sel, src, lErr := selectWorkflow(r, root, row, tick.WorkflowDefaults, policy)
-				preloaded.workflows[row.ItemID] = preloadedWorkflow{w: w, selected: sel, source: src, err: lErr}
+				deferredWorkflows = append(deferredWorkflows, deferredWorkflow{id: row.ItemID, load: selectWorkflowDeferredFn(r, root, row, tick.WorkflowDefaults, policy)})
 			}
 		}
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	// Workflow files are loaded after the read transaction so the read fence is not held
+	// across one file parse per item; only the stored selection lookup needs the reader.
+	if len(deferredWorkflows) > 0 {
+		preloaded.workflows = make(map[string]preloadedWorkflow, len(deferredWorkflows))
+		for _, d := range deferredWorkflows {
+			w, sel, src, lErr := d.load()
+			preloaded.workflows[d.id] = preloadedWorkflow{w: w, selected: sel, source: src, err: lErr}
+		}
 	}
 	cycleBreaks := 0
 	for {

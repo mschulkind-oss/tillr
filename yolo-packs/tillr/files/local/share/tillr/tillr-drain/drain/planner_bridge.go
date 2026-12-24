@@ -52,6 +52,7 @@ func init() {
 	internalplanner.RegisterBuildStageForGateReturn(buildStageForGateReturn)
 	internalplanner.RegisterBuildStageForConflictReturn(buildStageForConflictReturn)
 	internalplanner.RegisterSelectWorkflow(selectWorkflow)
+	internalplanner.RegisterSelectWorkflowDeferred(selectWorkflowDeferred)
 	internalplanner.RegisterConflictDesignWorkflow(conflictDesignWorkflow)
 	internalplanner.RegisterEvaluatorNode(evaluatorNode)
 	internalplanner.RegisterCommandNodeHold(commandNodeHold)

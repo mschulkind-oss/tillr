@@ -94,6 +94,23 @@ func selectWorkflow(r *store.Reader, root string, row itemRow, defaults map[stri
 	return selectWorkflowFromStored(storedWorkflowSelection{selected: selected, source: source, graph: graph}, root, row, defaults, policy)
 }
 
+// selectWorkflowDeferred reads the stored workflow selection for row (the only part that
+// needs r) and returns a loader that resolves the workflow file once the transaction ends.
+func selectWorkflowDeferred(r *store.Reader, root string, row itemRow, defaults map[string]string, policy *Policy) func() (*Workflow, string, string, error) {
+	if IsGeneratedRepair(row.ItemID) || item.IsCommentItem(row.ItemID) {
+		return func() (*Workflow, string, string, error) {
+			return selectWorkflow(nil, root, row, defaults, policy)
+		}
+	}
+	selected, source, graph, err := item.ReadWorkflowSelection(r, row.ItemID)
+	if err != nil {
+		return func() (*Workflow, string, string, error) { return nil, "", "", err }
+	}
+	return func() (*Workflow, string, string, error) {
+		return selectWorkflowFromStored(storedWorkflowSelection{selected: selected, source: source, graph: graph}, root, row, defaults, policy)
+	}
+}
+
 func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row itemRow, defaults map[string]string, policy *Policy) (*Workflow, string, string, error) {
 	if IsGeneratedRepair(row.ItemID) {
 		seat := row.Seat
