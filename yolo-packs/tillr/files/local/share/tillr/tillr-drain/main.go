@@ -148,6 +148,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return disposeEndedFace(rest)
 	case "acquit", "examine", "set-aside":
 		return recoveryFace(face, rest)
+	case "restage-lane":
+		return restageLaneFace(rest)
 	case "retry":
 		return retryFace(rest)
 	case "answer-condition":
@@ -1098,7 +1100,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")

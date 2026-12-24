@@ -154,6 +154,13 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain set-aside --help",
 			},
 			{
+				Name:    "restage-lane",
+				Group:   "Faults & Recovery",
+				Short:   "Save and restage a clean lane held by a stale item base",
+				Usage:   "tillr-drain restage-lane --root DIR --item ID --run ID [--head SHA --item-base SHA --trunk SHA --why TEXT]",
+				Example: "tillr-drain restage-lane --help",
+			},
+			{
 				Name:    "answer-condition",
 				Group:   "Faults & Recovery",
 				Short:   "Answer an open condition blocking an item or loop",

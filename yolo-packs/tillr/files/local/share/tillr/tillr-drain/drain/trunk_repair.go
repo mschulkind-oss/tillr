@@ -769,8 +769,9 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 		preservedRefs = "none (no uncommitted work to snapshot)"
 	}
 	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD)%s; the lane was not reset or cleaned; "+
-		"recovery: resolve the lane work, then run `tillr-drain clear-fault --item %s --all-matching` and `tillr-drain retry --item %s --run %s`",
-		strings.TrimSpace(preservedRefs), pinRef(runID), retainedItem, itemID, itemID, runID)
+		"recovery: when the lane is clean and its HEAD holds unlanded commits, run `tillr-drain restage-lane --item %s --run %s` and then run it again with the commit flags it prints; "+
+		"clear-fault and retry alone raise this hold again while the lane's item base is off trunk; when the lane is dirty or in the middle of a Git operation, settle that first",
+		strings.TrimSpace(preservedRefs), pinRef(runID), retainedItem, itemID, runID)
 	c := Candidate{ItemID: itemID, RunID: runID, LaneID: lane, HeadSHA: head}
 	if err := l.holdItemFault(ctx, c, ReasonStaleBase, detail); err != nil {
 		return err
@@ -784,12 +785,20 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 // lands anything. It removes the stale receipt, resets the lane to trunkTip, and moves
 // BaseSHAFile and ItemBaseSHAFile in the lane (and run, when present) to trunkTip.
 func (l *Loop) recoverCleanStaleItemBase(ctx context.Context, lane, itemID, runID, trunkTip string) error {
-	laneDir := l.laneDirPath(lane)
-	durableDir := run.DurableDir(laneDir, runID)
 	if err := l.verifyEarlierCandidatePins(ctx, lane, itemID, runID, trunkTip); err != nil {
 		head, _ := l.revParse(ctx, l.laneTarget(lane), "HEAD")
 		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
 	}
+	return l.resetStaleBaseLaneToTrunk(ctx, lane, runID, trunkTip)
+}
+
+// resetStaleBaseLaneToTrunk removes the run's stale rebased-base receipt, resets lane to
+// trunkTip, and writes trunkTip to BaseSHAFile and ItemBaseSHAFile in the lane and run
+// directories. It is the shared reset for D-OD15 rule 3 and the operator restage (D-OD22).
+// It does not check the lane's state; callers check it first.
+func (l *Loop) resetStaleBaseLaneToTrunk(ctx context.Context, lane, runID, trunkTip string) error {
+	laneDir := l.laneDirPath(lane)
+	durableDir := run.DurableDir(laneDir, runID)
 	if err := os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

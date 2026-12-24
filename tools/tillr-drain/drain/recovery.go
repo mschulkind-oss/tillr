@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -535,4 +536,286 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		}
 	}
 	return ref, err
+}
+
+// RestageRequest names one held stale-base run for `tillr-drain restage-lane` (D-OD22).
+// Head, ItemBase and Trunk are the evidence the check form printed. All three empty is the
+// check form, which changes nothing; any of them set is the acting form, which needs all three
+// and a Why.
+type RestageRequest struct {
+	ItemID   string
+	RunID    string
+	Head     string
+	ItemBase string
+	Trunk    string
+	Why      string
+	By       string
+	// Acknowledge is passed to AuthorizeRetry unchanged: "" or the outcome AuthorizeRetry names.
+	Acknowledge string
+}
+
+// RestageResult is the evidence the check form read (Head, ItemBase, Trunk), and, when Acted is
+// true, the ref that now holds the lane's saved work.
+type RestageResult struct {
+	Lane         string
+	Head         string
+	ItemBase     string
+	Trunk        string
+	Acted        bool
+	PreservedRef string
+}
+
+// acting reports whether any commit flag is set, so the request is the acting form.
+func (r RestageRequest) acting() bool {
+	return r.Head != "" || r.ItemBase != "" || r.Trunk != ""
+}
+
+// restageState is the evidence read under the store's read lock and Git's current state.
+type restageState struct {
+	lane     string
+	faultSeq int64
+	head     string
+	itemBase string
+	trunk    string
+}
+
+// RestageLane implements D-OD22 for a clean, inactive landing lane held by stale-base. It
+// saves the lane's unlanded HEAD at refs/tillr/preserved/lane-tip-<head>, moves the lane and
+// both base files onto the current trunk, ends the held run as unjudged, and authorizes one
+// retry. Only an operator runs it. It lands nothing, and it does not change the ancestry checks
+// that decide whether a lane is stale.
+func (l *Loop) RestageLane(ctx context.Context, req RestageRequest) (RestageResult, error) {
+	defer boundaryPkg.EnterLoop()() // an operator recovery command writes refs/tillr as the loop (D-LS8)
+	var res RestageResult
+	if strings.TrimSpace(req.ItemID) == "" || strings.TrimSpace(req.RunID) == "" {
+		return res, Usagef("restage-lane needs --item and --run")
+	}
+	if req.acting() {
+		if req.Head == "" || req.ItemBase == "" || req.Trunk == "" {
+			return res, Usagef("restage-lane takes --head, --item-base and --trunk together; run it with only --item and --run first to read them")
+		}
+		if strings.TrimSpace(req.Why) == "" {
+			return res, Usagef("restage-lane needs --why <text> to act")
+		}
+		if req.By == "" {
+			req.By = "operator"
+		}
+	}
+	if l.nonLanding {
+		return res, Usagef("restage-lane applies to landing lanes, not plain lane files")
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return res, err
+	}
+	defer s.Close()
+	st, err := l.restageEvidence(ctx, s, req)
+	if err != nil {
+		return res, err
+	}
+	res = RestageResult{Lane: st.lane, Head: st.head, ItemBase: st.itemBase, Trunk: st.trunk}
+	if !req.acting() {
+		return res, nil
+	}
+	if req.Head != st.head || req.ItemBase != st.itemBase || req.Trunk != st.trunk {
+		return res, Usagef("restage-lane evidence changed: lane %s now has HEAD %s, item base %s and trunk %s; nothing was changed. Run restage-lane with only --item and --run to read the current values",
+			st.lane, st.head, st.itemBase, st.trunk)
+	}
+	// Validate the retry authorization before anything changes. The authorization runs in a
+	// transaction that always rolls back, so a refusal here leaves no preservation ref, reset or
+	// fault change behind.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := l.authorizeRestagedRetry(ctx, tx, st, req, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		return errRestageValidated
+	}); err != nil && !errors.Is(err, errRestageValidated) {
+		return res, err
+	}
+	worktree := l.laneTarget(st.lane)
+	ref := preservedPrefix + "lane-tip-" + st.head
+	existing := l.pinnedCommit(ctx, worktree, ref)
+	if existing != "" && existing != st.head {
+		return res, Usagef("preserved ref %s already names %s, not HEAD %s; nothing was changed", ref, shortSHA(existing), shortSHA(st.head))
+	}
+	if existing == "" {
+		if _, err := l.git(ctx, worktree, "update-ref", ref, st.head, strings.Repeat("0", 40)); err != nil {
+			return res, Externalf("preserving lane %s before restage failed; nothing was reset: %v", st.lane, err)
+		}
+	}
+	if got := l.pinnedCommit(ctx, worktree, ref); got != st.head {
+		return res, Externalf("preserved ref %s reads back as %q, not HEAD %s; nothing was reset", ref, got, shortSHA(st.head))
+	}
+	res.PreservedRef = ref
+	if err := l.verifyEarlierCandidatePins(ctx, st.lane, req.ItemID, req.RunID, st.trunk); err != nil {
+		return res, Usagef("restage-lane refused: %v; nothing was reset", err)
+	}
+	// Reread the evidence after saving: a change since the check refuses before the reset.
+	again, err := l.restageEvidence(ctx, s, req)
+	if err != nil {
+		return res, err
+	}
+	if again != st {
+		return res, Usagef("restage-lane evidence changed while saving; the saved work is at %s and nothing was reset", ref)
+	}
+	if err := l.resetStaleBaseLaneToTrunk(ctx, st.lane, req.RunID, st.trunk); err != nil {
+		return res, Externalf("restage-lane reset lane %s to trunk %s failed: %v; the saved work is at %s", st.lane, shortSHA(st.trunk), err, ref)
+	}
+	at := l.cfg.Now().UTC()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		f, ok := faults[req.ItemID]
+		if !ok || f.Seq != st.faultSeq || f.Reason != ReasonStaleBase || f.RunID != req.RunID {
+			return Usagef("item %q's stale-base hold changed during restage-lane; the lane is on trunk and the saved work is at %s", req.ItemID, ref)
+		}
+		return l.authorizeRestagedRetry(ctx, tx, st, req, at)
+	})
+	if err != nil {
+		return res, fmt.Errorf("restage-lane moved lane %s to trunk and saved its work at %s, but the retry was not authorized: %w", st.lane, ref, err)
+	}
+	res.Acted = true
+	return res, nil
+}
+
+// errRestageValidated ends the validation transaction, which always rolls back.
+var errRestageValidated = errors.New("restage-lane validated")
+
+// authorizeRestagedRetry ends the held run as examined and unjudged, clears its stale-base hold,
+// and authorizes one retry for it (D-OD22 step 4.3). The caller owns the transaction.
+func (l *Loop) authorizeRestagedRetry(ctx context.Context, tx *store.Tx, st restageState, req RestageRequest, at time.Time) error {
+	if err := appendEffect(tx, examinationDoneKind, req.RunID, struct{}{}, at); err != nil {
+		return err
+	}
+	if _, err := ClearItemFaultHoldBy(tx, req.ItemID, st.faultSeq, at, req.By); err != nil {
+		return err
+	}
+	_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+		StorePath: l.cfg.Store, ItemID: req.ItemID, RunID: req.RunID, By: req.By, Why: req.Why,
+		At: at, Acknowledge: req.Acknowledge,
+	})
+	return err
+}
+
+// restageEvidence checks every condition D-OD22 rule 2 lists and returns the lane's current
+// HEAD, item base and trunk. It writes nothing.
+func (l *Loop) restageEvidence(ctx context.Context, s *store.Store, req RestageRequest) (restageState, error) {
+	var st restageState
+	var laneState string
+	var leasedRun *string
+	var sessions []recoverySession
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := refuseTerminalItem(r, req.ItemID, "restage-lane"); err != nil {
+			return err
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		f, ok := faults[req.ItemID]
+		if !ok || f.Reason != ReasonStaleBase {
+			return Usagef("item %q has no active %s hold, so there is nothing to restage", req.ItemID, ReasonStaleBase)
+		}
+		if f.RunID != req.RunID {
+			return Usagef("item %q's %s hold names run %q, not %q", req.ItemID, ReasonStaleBase, f.RunID, req.RunID)
+		}
+		var latest string
+		if err := r.QueryRow(`SELECT run_id FROM runs WHERE item_id=? ORDER BY rowid DESC LIMIT 1`, req.ItemID).Scan(&latest); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if latest != req.RunID {
+			return Usagef("run %q is not item %q's latest finished run (%q); restage-lane acts only on the held run", req.RunID, req.ItemID, latest)
+		}
+		st.lane, st.faultSeq = f.LaneID, f.Seq
+		if st.lane == "" {
+			return Usagef("item %q's %s hold names no lane", req.ItemID, ReasonStaleBase)
+		}
+		err = r.QueryRow(`SELECT state,run_id FROM lanes WHERE lane_id=?`, st.lane).Scan(&laneState, &leasedRun)
+		if errors.Is(err, sql.ErrNoRows) {
+			laneState, leasedRun = run.LaneStateIdle, nil
+		} else if err != nil {
+			return err
+		}
+		if laneState != run.LaneStateIdle || leasedRun != nil {
+			rows, err := r.Query(`SELECT loop_owner, next_pass_at FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var raw []byte
+				var next int64
+				if err := rows.Scan(&raw, &next); err != nil {
+					return err
+				}
+				var owner LoopOwner
+				if err := json.Unmarshal(raw, &owner); err != nil {
+					return err
+				}
+				sessions = append(sessions, recoverySession{owner: owner, nextPassAt: next})
+			}
+			return rows.Err()
+		}
+		return nil
+	})
+	if err != nil {
+		return st, err
+	}
+	if l.laneForkTarget(st.lane) != "" {
+		return st, Usagef("lane %q is a fork lane; restage-lane applies to landing lanes", st.lane)
+	}
+	if laneState != run.LaneStateIdle || leasedRun != nil {
+		held, err := l.setAsideLaneHeld(sessions, Candidate{ItemID: req.ItemID, RunID: req.RunID, LaneID: st.lane}, leasedRun)
+		if err != nil {
+			return st, err
+		}
+		if held {
+			return st, Usagef("lane %q is held; stop its loop before restage-lane", st.lane)
+		}
+	}
+	if live, err := liveRunIDs(l.cfg.Store); err != nil {
+		return st, err
+	} else if live[req.RunID] {
+		return st, Usagef("run %q is still live; stop its loop before restage-lane", req.RunID)
+	}
+	worktree := l.laneTarget(st.lane)
+	if info, err := os.Stat(worktree); err != nil || !info.IsDir() {
+		return st, Usagef("lane %q has no worktree to restage", st.lane)
+	}
+	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return st, err
+	}
+	if strings.TrimSpace(status) != "" {
+		return st, Usagef("lane %q has uncommitted or untracked work; settle it by hand before restage-lane", st.lane)
+	}
+	if op, err := l.inProgressGitOperation(ctx, worktree); err != nil {
+		return st, err
+	} else if op != "" {
+		return st, Usagef("lane %q is in the middle of a Git %s; settle it before restage-lane", st.lane, op)
+	}
+	st.itemBase = strings.TrimSpace(l.laneFile(st.lane, ItemBaseSHAFile))
+	if st.itemBase == "" {
+		return st, Usagef("lane %q has no recorded item base", st.lane)
+	}
+	if st.head, err = l.revParse(ctx, worktree, "HEAD"); err != nil {
+		return st, err
+	}
+	trunk, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return st, err
+	}
+	st.trunk = strings.TrimSpace(trunk)
+	if l.isCommitAncestor(ctx, worktree, st.itemBase, "HEAD") {
+		return st, Usagef("item base %s is an ancestor of lane HEAD; the stale-base hold does not apply here", shortSHA(st.itemBase))
+	}
+	if l.isCommitAncestor(ctx, worktree, st.itemBase, st.trunk) {
+		return st, Usagef("item base %s is on trunk; restage-lane covers only a base that is on neither HEAD nor trunk", shortSHA(st.itemBase))
+	}
+	if l.isCommitAncestor(ctx, worktree, st.head, st.trunk) {
+		return st, Usagef("lane HEAD %s is already on trunk and holds no unlanded commits", shortSHA(st.head))
+	}
+	return st, ctx.Err()
 }

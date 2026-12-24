@@ -61,7 +61,7 @@ The faces, each of which prints its own flags with `--help`:
   profile(s) or file (refusing held, example, or invalid targets with exit 2 without touching
   the store), records `seat_profile` in `drain_runtime_config` in `.tillr/state.db` with a
   `drain.config-changed` event, and switches a running loop at the next pass boundary.
-- `retry`, `clear-fault`, `acquit`, `answer-condition`, `examine` and `set-aside` are the operator's acts on a
+- `retry`, `clear-fault`, `acquit`, `answer-condition`, `examine`, `set-aside` and `restage-lane` are the operator's acts on a
   held item. `answer-condition` records one clearing fact for a named outside condition and releases every item waiting on it in one transaction. `split` files a design seat's division of a request into parts.
 - `method` manages recorded working methods (`method list`, `method record`,
   `method promote`, and `method retire`), projecting between the tracked
@@ -1205,6 +1205,16 @@ keeping the earlier failing `gate.verdict` beside the new one.
 `tillr drain examine` settles and judges one named run with the loop's own step programs.
 `tillr drain set-aside` pins an item's committed candidate, releases its lane, and holds the
 item for rework.
+
+`tillr-drain restage-lane` recovers a clean, idle landing lane held by `stale-base` after a
+trunk history rewrite, when the lane's `item_base_sha` is on neither its `HEAD` nor trunk and
+its `HEAD` holds unlanded commits. Run it with only `--item` and `--run` first: it reads the
+lane's `HEAD`, item base and trunk and prints the exact command to run next. That second form
+adds `--head`, `--item-base`, `--trunk` and `--why`, and it refuses if any value has changed.
+It saves the `HEAD` at `refs/tillr/preserved/lane-tip-<head>` before it moves the lane and both
+base files to trunk. It ends the held run as examined and unjudged, and authorizes one retry.
+It lands nothing and only an operator runs it; the loop never does. `clear-fault` and `retry`
+alone raise the stale-base hold again while the item base is off trunk.
 
 ## Faults that stop the whole loop
 

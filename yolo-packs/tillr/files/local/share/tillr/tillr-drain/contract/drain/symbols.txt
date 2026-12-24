@@ -93,6 +93,7 @@ ResolveConfigDir
 ResolveProfilePath
 ResolveProfilePaths
 ResolveSeatProfileSelection
+RestageRequest
 RestartConfig
 Resume
 ResumeConfig
