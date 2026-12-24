@@ -122,7 +122,18 @@ func decodeTOML(raw []byte, source string) (tomlWorkflow, error) {
 	if doc.EscalateAfterRounds != nil {
 		return tomlWorkflow{}, fmt.Errorf("workflow-forbidden-knob: %s: escalate_after_rounds is forbidden (no worker round-count ceilings)", source)
 	}
+	if d := doc.Defaults; d != nil {
+		if d.InfraRetryMax != nil || d.MalformedRetryMax != nil {
+			return tomlWorkflow{}, fmt.Errorf("workflow-forbidden-knob: %s: [defaults] infra_retry_max and malformed_retry_max are forbidden (no attempt-count ceilings)", source)
+		}
+	}
 	for i, s := range doc.Steps {
+		if s.InfraRetryMax != nil || s.MalformedRetryMax != nil {
+			return tomlWorkflow{}, fmt.Errorf("workflow-forbidden-knob: %s: step %q: infra_retry_max and malformed_retry_max are forbidden (no attempt-count ceilings)", source, s.ID)
+		}
+		if s.Check != nil && (s.Check.InfraRetryMax != nil || s.Check.MalformedRetryMax != nil) {
+			return tomlWorkflow{}, fmt.Errorf("workflow-forbidden-knob: %s: step %q check: infra_retry_max and malformed_retry_max are forbidden (no attempt-count ceilings)", source, s.ID)
+		}
 		if s.EscalateAfterRounds != nil {
 			return tomlWorkflow{}, fmt.Errorf("workflow-forbidden-knob: %s: step %q: escalate_after_rounds is forbidden (no worker round-count ceilings)", source, s.ID)
 		}

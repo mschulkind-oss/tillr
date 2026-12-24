@@ -123,14 +123,27 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 		seenIDs[s.ID] = true
 	}
 
-	defs := defaultDefaults()
-	if opts.InlineLimitBytes > 0 {
-		defs.DescriptionFileInlineLimitBytes = opts.InlineLimitBytes
+	// Order matters: variables resolve first, then every knob that may carry a
+	// {{var}} reference is substituted before it is parsed or validated.
+	vars, varSpecs, err := resolveVars(doc.Vars, opts.Vars, source)
+	if err != nil {
+		return nil, err
+	}
+	defs, err := resolveDefaults(doc.Defaults, vars, opts.InlineLimitBytes, source)
+	if err != nil {
+		return nil, err
+	}
+	scopes := map[string]Scope{}
+	for name, sc := range doc.Scopes {
+		if sc.OnFail != "abort_scope" {
+			return nil, fmt.Errorf("workflow-scope: %s: scope %q on_fail must be \"abort_scope\", got %q", source, name, sc.OnFail)
+		}
+		scopes[name] = Scope{Name: name, OnFail: sc.OnFail}
 	}
 
 	maxParallel := DefaultMaxParallel
 	if doc.MaxParallel != nil {
-		mp, err := parseTOMLInt(doc.MaxParallel, "max_parallel")
+		mp, err := parseTOMLIntWithVars(doc.MaxParallel, "max_parallel", vars, source)
 		if err != nil {
 			return nil, fmt.Errorf("workflow-max-parallel: %s: %w", source, err)
 		}
@@ -142,8 +155,12 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 
 	stages := make([]Stage, 0, len(doc.Steps))
 	edges := append([]Edge(nil), doc.Edges...)
-	for _, s := range doc.Steps {
-		st, err := buildStageFromTOML(s, source)
+	for _, raw := range doc.Steps {
+		s, err := substituteStep(raw, vars, source)
+		if err != nil {
+			return nil, err
+		}
+		st, err := buildStageFromTOML(s, defs, vars, source)
 		if err != nil {
 			return nil, err
 		}
@@ -151,6 +168,17 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 		for _, dep := range s.Needs {
 			edges = append(edges, Edge{From: dep, To: st.ID})
 		}
+	}
+	stages, edges, err = pruneConditions(stages, edges, doc.Exit, vars, source)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateTOMLStages(stages, scopes, source); err != nil {
+		return nil, err
+	}
+	stages, edges, err = expandCheckStages(stages, edges, source)
+	if err != nil {
+		return nil, err
 	}
 
 	checkpoint := false
@@ -170,6 +198,9 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 		Inputs:       doc.Inputs,
 		Outputs:      doc.Outputs,
 		Exit:         doc.Exit,
+		Vars:         varSpecs,
+		ResolvedVars: vars,
+		Scopes:       scopes,
 		Defaults:     defs,
 		Stages:       stages,
 		Edges:        edges,
@@ -180,18 +211,7 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 	return wf, nil
 }
 
-func parseTOMLInt(raw any, field string) (int, error) {
-	switch v := raw.(type) {
-	case int64:
-		return int(v), nil
-	case int:
-		return v, nil
-	default:
-		return 0, fmt.Errorf("%s: expected integer, got %T", field, raw)
-	}
-}
-
-func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
+func buildStageFromTOML(s tomlStep, defs Defaults, vars map[string]string, source string) (Stage, error) {
 	kind := s.Kind
 	if kind == "" {
 		kind = "agent"
@@ -202,16 +222,33 @@ func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
 		return Stage{}, err
 	}
 
+	if s.Prompt != "" && s.DescriptionFile != "" {
+		return Stage{}, fmt.Errorf("workflow-description-conflict: %s: step %q sets both prompt and description_file", source, s.ID)
+	}
 	prompt := s.Prompt
-	if prompt == "" {
+	if prompt == "" && s.DescriptionFile == "" {
 		prompt = s.Description
 	}
 
 	var timeoutMS int
 	if s.TimeoutMS != nil {
-		timeoutMS, err = parseTOMLInt(s.TimeoutMS, "timeout_ms")
+		timeoutMS, err = parseTOMLIntWithVars(s.TimeoutMS, "timeout_ms", vars, source)
 		if err != nil {
 			return Stage{}, fmt.Errorf("workflow-timeout: %s: step %q: %w", source, s.ID, err)
+		}
+	}
+
+	checkTimeout, checkTimeoutDuration := defs.CheckTimeout, defs.CheckTimeoutDuration
+	if s.CheckTimeout != "" {
+		d, err := time.ParseDuration(s.CheckTimeout)
+		if err != nil || d <= 0 {
+			return Stage{}, fmt.Errorf("workflow-check-timeout: %s: step %q check_timeout must be > 0s, got %q", source, s.ID, s.CheckTimeout)
+		}
+		checkTimeout, checkTimeoutDuration = s.CheckTimeout, d
+	}
+	for _, b := range s.InfraBackoff {
+		if d, err := time.ParseDuration(b); err != nil || d < 0 {
+			return Stage{}, fmt.Errorf("workflow-check-backoff: %s: step %q invalid duration %q", source, s.ID, b)
 		}
 	}
 
@@ -247,51 +284,61 @@ func buildStageFromTOML(s tomlStep, source string) (Stage, error) {
 	}
 	var check *CheckSpec
 	if s.Check != nil {
-		check, err = buildCheckSpec(s.Check, s.ID, source)
+		check, err = buildCheckSpec(s.Check, s.ID, source, defs)
 		if err != nil {
 			return Stage{}, err
 		}
 	}
 
+	// A check_group with no infra_backoff of its own inherits the resolved
+	// [defaults] value, which is the built-in 10s/30s/90s unless overridden.
+	infraBackoff := append([]string(nil), s.InfraBackoff...)
+	if kind == "check_group" && len(s.InfraBackoff) == 0 {
+		infraBackoff = append([]string(nil), defs.InfraBackoff...)
+	}
+
 	return Stage{
-		ID:               s.ID,
-		Title:            s.Title,
-		Description:      s.Description,
-		Prompt:           prompt,
-		DescriptionFile:  s.DescriptionFile,
-		Kind:             kind,
-		Seat:             s.Seat,
-		Access:           s.Access,
-		Role:             s.Role,
-		Scope:            s.Scope,
-		Checkpoint:       checkpoint,
-		Needs:            s.Needs,
-		Condition:        s.Condition,
-		CommandRef:       s.CommandRef,
-		Flags:            s.Flags,
-		Argv:             s.Argv,
-		TimeoutMS:        timeoutMS,
-		Skippable:        s.Skippable,
-		Precondition:     s.Precondition,
-		WriteScope:       ws,
-		Workflow:         s.Workflow,
-		Args:             s.Args,
-		Repeat:           s.Repeat,
-		Inputs:           inputs,
-		OptionalInputs:   optInputs,
-		Outputs:          s.Outputs,
-		MayReplace:       s.MayReplace,
-		JudgeClasses:     s.JudgeClasses,
-		Check:            check,
-		Children:         s.Children,
-		RepairActorOrder: s.RepairActorOrder,
-		SandboxProbe:     s.SandboxProbe,
-		OnFindings:       s.OnFindings,
-		OnStall:          s.OnStall,
+		ID:                   s.ID,
+		Title:                s.Title,
+		Description:          s.Description,
+		Prompt:               prompt,
+		DescriptionFile:      s.DescriptionFile,
+		Kind:                 kind,
+		Seat:                 s.Seat,
+		Access:               s.Access,
+		Role:                 s.Role,
+		Scope:                s.Scope,
+		Checkpoint:           checkpoint,
+		Needs:                s.Needs,
+		Condition:            s.Condition,
+		CommandRef:           s.CommandRef,
+		Flags:                s.Flags,
+		Argv:                 s.Argv,
+		TimeoutMS:            timeoutMS,
+		Skippable:            s.Skippable,
+		Precondition:         s.Precondition,
+		WriteScope:           ws,
+		Workflow:             s.Workflow,
+		Args:                 s.Args,
+		Repeat:               s.Repeat,
+		Inputs:               inputs,
+		OptionalInputs:       optInputs,
+		Outputs:              s.Outputs,
+		MayReplace:           s.MayReplace,
+		JudgeClasses:         s.JudgeClasses,
+		Check:                check,
+		Children:             s.Children,
+		RepairActorOrder:     s.RepairActorOrder,
+		SandboxProbe:         s.SandboxProbe,
+		OnFindings:           s.OnFindings,
+		OnStall:              s.OnStall,
+		CheckTimeout:         checkTimeout,
+		CheckTimeoutDuration: checkTimeoutDuration,
+		InfraBackoff:         infraBackoff,
 	}, nil
 }
 
-func buildCheckSpec(raw *tomlCheck, stageID, source string) (*CheckSpec, error) {
+func buildCheckSpec(raw *tomlCheck, stageID, source string, defs Defaults) (*CheckSpec, error) {
 	spec := &CheckSpec{
 		Mode:              raw.Mode,
 		Argv:              append([]string(nil), raw.Argv...),
@@ -301,9 +348,9 @@ func buildCheckSpec(raw *tomlCheck, stageID, source string) (*CheckSpec, error) 
 		DescriptionFile:   raw.DescriptionFile,
 		SandboxProbe:      raw.SandboxProbe,
 		Timeout:           raw.Timeout,
-		InfraRetryMax:     DefaultInfraRetryMax,
-		InfraBackoff:      append([]string(nil), DefaultInfraBackoff...),
-		MalformedRetryMax: DefaultMalformedRetryMax,
+		InfraRetryMax:     defs.InfraRetryMax,
+		InfraBackoff:      append([]string(nil), defs.InfraBackoff...),
+		MalformedRetryMax: defs.MalformedRetryMax,
 		OnFindings:        raw.OnFindings,
 		OnStall:           raw.OnStall,
 	}
@@ -315,28 +362,11 @@ func buildCheckSpec(raw *tomlCheck, stageID, source string) (*CheckSpec, error) 
 		}
 	}
 	if spec.Timeout == "" {
-		spec.Timeout = DefaultCheckTimeoutString
+		spec.Timeout = defs.CheckTimeout
 	}
 	spec.TimeoutDuration, _ = time.ParseDuration(spec.Timeout)
 	if spec.TimeoutDuration <= 0 {
 		return nil, fmt.Errorf("workflow-check-timeout: %s: step %q timeout must be > 0s", source, stageID)
-	}
-	if raw.InfraRetryMax != nil {
-		v, err := parseTOMLInt(raw.InfraRetryMax, "infra_retry_max")
-		if err != nil {
-			return nil, fmt.Errorf("workflow-check-retries: %s: step %q: %w", source, stageID, err)
-		}
-		spec.InfraRetryMax = v
-	}
-	if raw.MalformedRetryMax != nil {
-		v, err := parseTOMLInt(raw.MalformedRetryMax, "malformed_retry_max")
-		if err != nil {
-			return nil, fmt.Errorf("workflow-check-retries: %s: step %q: %w", source, stageID, err)
-		}
-		spec.MalformedRetryMax = v
-	}
-	if spec.InfraRetryMax < 0 || spec.MalformedRetryMax < 0 {
-		return nil, fmt.Errorf("workflow-check-retries: %s: step %q retry maxima must be nonnegative", source, stageID)
 	}
 	if len(raw.InfraBackoff) > 0 {
 		spec.InfraBackoff = append([]string(nil), raw.InfraBackoff...)
