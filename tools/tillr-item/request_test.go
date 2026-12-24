@@ -437,4 +437,21 @@ func TestRequestFaceHonorsWorkflowDefaultsFromConfig(t *testing.T) {
 	}); err != nil || storedWorkflow != "planned-build@v1" {
 		t.Fatalf("stored workflow=%q err=%v", storedWorkflow, err)
 	}
+
+	// Promotion changes the effective seat after the request's initial build workflow
+	// was selected. The promoted filing must use the design default, not retain the
+	// build seat's workflow as an explicit-looking item selection.
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[intake]\ndir = \"docs/ideas\"\npaths = [\"docs/\"]\n\n[workflows.default]\nbuild = \"planned-build@v1\"\ndesign = \"single-worker@v1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out = requestRun(t, "Add a new capability to export metrics.\n", "--store", path, "--root", root, "--title", "Add metrics export capability", "--now", "2026-11-18T22:17:00-05:00")
+	if code != 0 || !strings.Contains(out, `"seat":"design"`) || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
+		t.Fatalf("promoted request with a design workflow default: %d %s", code, out)
+	}
+	var storedSeat, promotedWorkflow string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT seat, workflow FROM items WHERE title='Add metrics export capability'`).Scan(&storedSeat, &promotedWorkflow)
+	}); err != nil || storedSeat != "design" || promotedWorkflow != "single-worker@v1" {
+		t.Fatalf("promoted filing=(seat %q, workflow %q) err=%v", storedSeat, promotedWorkflow, err)
+	}
 }

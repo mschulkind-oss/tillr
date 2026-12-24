@@ -298,6 +298,10 @@ func requestFace(args []string) (record.Envelope, int) {
 		if promoteAtFiling {
 			filing.Seat = "design"
 			filing.Category = itemmeta.CategoryFeature
+			filing.Workflow = requestWorkflowForSeat(config.WorkflowDefaults, filing.Seat)
+			if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
+				return rejectionOrFailure(err, at)
+			}
 		}
 	}
 	ctx := context.Background()

@@ -4069,6 +4069,13 @@ func hasDispatchablePlan(plans []plannedApplication, inert map[int]bool) bool {
 	return false
 }
 
+// passNeedsImmediateReplan reports whether this pass made progress or still has work that
+// can run now. A live worker owns the next trigger; re-planning beside it can only repeat
+// alarm holds and pass bookkeeping while the worker continues on another backend.
+func passNeedsImmediateReplan(applied int, tickID string, saturated, liveWorker bool, plans []plannedApplication, inert map[int]bool) bool {
+	return applied > 0 || (tickID != "" && !saturated && !liveWorker && hasDispatchablePlan(plans, inert))
+}
+
 // laneSaturatedExcept is laneSaturated with the plans at the inert indexes set aside:
 // they offer nothing for a lane, so they neither count as work nor as a berth wait.
 func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
@@ -4686,7 +4693,7 @@ plans:
 	// A saturated pass (every ready item waits on a busy berth, nothing can take one)
 	// re-plans to the same answer, so it waits for a trigger instead of re-planning at once.
 	saturated := laneSaturatedExcept(plans, inertJudge)
-	if timing.Applied > 0 || (timing.TickID != "" && !saturated && hasDispatchablePlan(plans, inertJudge)) {
+	if passNeedsImmediateReplan(timing.Applied, timing.TickID, saturated, l.activeCount() > 0, plans, inertJudge) {
 		l.idleWait.detail = ""
 		l.idleWait.nextExpiry = time.Time{}
 		return "", nil

@@ -216,8 +216,15 @@ func TestHoldOnlyPassHasNoDispatchableWork(t *testing.T) {
 	if hasDispatchablePlan([]plannedApplication{hold(ReasonRunLive), judge}, map[int]bool{1: true}) {
 		t.Fatal("an inert judge set aside is not dispatchable work")
 	}
-	if !hasDispatchablePlan([]plannedApplication{hold(ReasonBackendWindow), judge}, nil) {
+	dispatchable := []plannedApplication{hold(ReasonBackendWindow), judge}
+	if !hasDispatchablePlan(dispatchable, nil) {
 		t.Fatal("a judge the coordinator would take is dispatchable work")
+	}
+	if !passNeedsImmediateReplan(0, "pass-with-dispatchable-work", false, false, dispatchable, nil) {
+		t.Fatal("dispatchable work without a live worker should re-plan immediately")
+	}
+	if passNeedsImmediateReplan(0, "pass-beside-live-worker", false, true, dispatchable, nil) {
+		t.Fatal("a live worker must own the next trigger despite a dispatchable-looking plan and pass alarms")
 	}
 }
 
