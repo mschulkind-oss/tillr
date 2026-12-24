@@ -6,6 +6,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 )
 
 func TestRebindWorkThenJudgeSeatMovesWorkStageOnly(t *testing.T) {
@@ -39,5 +40,44 @@ func TestRebindWorkThenJudgeSeatLeavesOtherWorkflows(t *testing.T) {
 	got, err := rebindWorkThenJudgeSeat(wf, "tricky", nil)
 	if err != nil || got != wf || got.Stages[0].Seat != "build" {
 		t.Fatalf("single-worker changed: %v %v", err, got)
+	}
+}
+
+func TestConvergingBuilderSeatRequiresLateProgressAndDistinctTrickyBackend(t *testing.T) {
+	pol := &policyPkg.Policy{
+		Seats:    map[string]string{"build": "pi-build", "tricky": "pi-tricky"},
+		Backends: map[string]policyPkg.Backend{"pi-build": {}, "pi-tricky": {}},
+	}
+	state := runhistory.CircuitBreakerState{Converging: true, FailedAttempts: 3, MaxTokens: 15_000_000}
+	if got := convergingBuilderSeat(pol, "build", state); got != "tricky" {
+		t.Fatalf("late converging build seat = %q, want tricky", got)
+	}
+	state.FailedAttempts = 2
+	if got := convergingBuilderSeat(pol, "build", state); got != "" {
+		t.Fatalf("early build seat = %q, want no escalation", got)
+	}
+	state.FailedAttempts = 3
+	state.Converging = false
+	if got := convergingBuilderSeat(pol, "build", state); got != "" {
+		t.Fatalf("non-converging build seat = %q, want no escalation", got)
+	}
+	state.Converging = true
+	pol.Seats["tricky"] = "pi-build"
+	if got := convergingBuilderSeat(pol, "build", state); got != "" {
+		t.Fatalf("same-tier build seat = %q, want no escalation", got)
+	}
+}
+
+func TestRebindCurrentBuilderSeatClonesRetainedWorkflow(t *testing.T) {
+	wf := &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{
+		{ID: "work", Seat: "build"},
+		{ID: "judge", Seat: "review"},
+	}}
+	got := rebindCurrentBuilderSeat(wf, 0, "build", "tricky")
+	if got == wf || got.Stages[0].Seat != "tricky" || got.Stages[1].Seat != "review" {
+		t.Fatalf("promoted workflow = %+v", got)
+	}
+	if wf.Stages[0].Seat != "build" {
+		t.Fatalf("retained workflow mutated: %+v", wf.Stages[0])
 	}
 }

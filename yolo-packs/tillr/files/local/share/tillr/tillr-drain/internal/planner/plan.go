@@ -2422,6 +2422,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			} else if e != nil && e.Cause == runhistory.RefusalVerifyNotDone && e.Replan {
 				routed.Seat = "plan"
 			}
+			if cb, ok := p.circuitBreakers[item.ItemID]; ok {
+				if promotedSeat := convergingBuilderSeat(policy, routed.Seat, cb); promotedSeat != "" {
+					w = rebindCurrentBuilderSeat(w, resumeNode, routed.Seat, promotedSeat)
+					routed.Seat = promotedSeat
+				}
+			}
 			hold := ""
 			_, hasRetry := retries[item.ItemID]
 			obstacleReleased := p.Latest[item.ItemID] != "" && p.releasedObstacles[item.ItemID] == p.Latest[item.ItemID]
@@ -3386,9 +3392,23 @@ func (p *planner) notDue(item ItemRow) bool {
 	return item.DueAt != nil && *item.DueAt > p.At.UnixMilli()
 }
 
-func (p *planner) circuitBreakerTripped(itemID string) bool {
-	cb, ok := p.circuitBreakers[itemID]
-	return ok && cb.Tripped
+func (p *planner) circuitBreakerTripped(item ItemRow) bool {
+	cb, ok := p.circuitBreakers[item.ItemID]
+	if !ok {
+		return false
+	}
+	if cb.Tripped {
+		return true
+	}
+	return cb.AttemptEscalationPending && convergingBuilderSeat(p.Policy, "build", cb) == ""
+}
+
+func (p *planner) circuitBreakerReason(itemID string) string {
+	cb := p.circuitBreakers[itemID]
+	if cb.Tripped {
+		return cb.Reason()
+	}
+	return cb.AttemptCeilingReason()
 }
 
 const AuxiliaryAttemptKind = "drain.auxiliary-attempt"
@@ -3473,11 +3493,10 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		hasConflict = false
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
-		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item.ItemID) {
-			cb := p.circuitBreakers[item.ItemID]
+		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item) {
 			routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
-				BreakerTripped: cb.Tripped,
-				BreakerReason:  cb.Reason(),
+				BreakerTripped: true,
+				BreakerReason:  p.circuitBreakerReason(item.ItemID),
 			})
 			if !ok {
 				return decision
@@ -3717,11 +3736,10 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		// operator is the mover (holdrules "repeating-call").
 		decision.Action, decision.Reason = repeatedDisposition.action, repeatedDisposition.reason
 		decision.SupersedesRunID = repeated.RunID
-	case retry == nil && p.circuitBreakerTripped(item.ItemID):
-		cb := p.circuitBreakers[item.ItemID]
+	case retry == nil && p.circuitBreakerTripped(item):
 		routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
-			BreakerTripped: cb.Tripped,
-			BreakerReason:  cb.Reason(),
+			BreakerTripped: true,
+			BreakerReason:  p.circuitBreakerReason(item.ItemID),
 		})
 		if !ok {
 			return decision

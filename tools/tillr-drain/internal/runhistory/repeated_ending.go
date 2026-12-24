@@ -61,6 +61,10 @@ type CircuitBreakerAttempt struct {
 	// Progress marks a successful review/check verdict that resolves the current attempt's
 	// non-convergence streak. It is distinct from an infrastructure acquittal.
 	Progress bool
+	// RefusalCount is the number of structured unmet criteria or failing checks carried by
+	// this attempt. Comparable counts let the breaker distinguish polish from churn.
+	RefusalCount      int
+	RefusalCountKnown bool
 	// NoSplitAnswer marks a design run that answered a verifier split-call with
 	// no-split. It is not a design/review ping-pong step.
 	NoSplitAnswer bool
@@ -91,7 +95,15 @@ type CircuitBreakerState struct {
 	MaxTokens             int64
 	Tripped               bool
 	TrippedBy             string // combination of "attempts", "non-converging", "ping-pong", "design-churn", "tokens"
-	Reset                 CircuitBreakerReset
+	// Converging is true when the last two comparable failed builder attempts carried a
+	// strictly decreasing structured refusal count.
+	Converging bool
+	// EscalatedBuildAttempts counts failed attempts already run on the stronger tricky seat.
+	EscalatedBuildAttempts int
+	// AttemptEscalationPending means only the ordinary attempt ceiling was deferred so a
+	// converging builder can receive a bounded stronger-seat polish pass.
+	AttemptEscalationPending bool
+	Reset                    CircuitBreakerReset
 }
 
 // Reason returns the hold reason string when the circuit breaker has tripped, or "".
@@ -118,6 +130,14 @@ func (s CircuitBreakerState) Reason() string {
 		return fmt.Sprintf("%s: %s; %s", drainmodel.ReasonRetryCircuitBreaker, strings.Join(details, "; "), base)
 	}
 	return fmt.Sprintf("%s: %s", drainmodel.ReasonRetryCircuitBreaker, base)
+}
+
+// AttemptCeilingReason returns the hold text for an attempt ceiling that was deferred in
+// hope of a stronger builder. It is used when policy cannot perform that escalation.
+func (s CircuitBreakerState) AttemptCeilingReason() string {
+	copy := s
+	copy.Tripped = true
+	return copy.Reason()
 }
 
 // EvaluateCircuitBreaker computes whether itemID has tripped the per-item retry circuit
@@ -157,6 +177,8 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	var lastPingPongSeat string
 	var pingPongAlternations int
 	var lastChurnSeat string
+	var convergence []CircuitBreakerAttempt
+	var escalatedAttempts = map[int]bool{}
 	for i, a := range attempts {
 		if supersededIdx >= 0 && i <= supersededIdx {
 			continue
@@ -174,6 +196,8 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 		}
 		if a.Progress {
 			clear(seenAttempts)
+			convergence = convergence[:0]
+			clear(escalatedAttempts)
 			unnumberedAttempts = 0
 			if a.Attempt > 0 {
 				convergedAttempts[a.Attempt] = true
@@ -209,6 +233,20 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			}
 		}
 		seat := strings.ToLower(strings.TrimSpace(a.Seat))
+		if a.Failed && a.RefusalCountKnown && (seat == "build" || seat == "tricky" || seat == "work") {
+			if len(convergence) > 0 && a.Attempt > 0 && convergence[len(convergence)-1].Attempt == a.Attempt {
+				convergence[len(convergence)-1] = a
+			} else {
+				convergence = append(convergence, a)
+			}
+		}
+		if a.Failed && seat == "tricky" {
+			if a.Attempt > 0 {
+				escalatedAttempts[a.Attempt] = true
+			} else {
+				escalatedAttempts[-len(escalatedAttempts)-1] = true
+			}
+		}
 		// A no-split design run is auxiliary and excluded from the active build<->design streak.
 		// Any other seat, or real progress, breaks consecutiveness; an applied pass must not
 		// combine with later bounces into a synthetic loop.
@@ -239,11 +277,21 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 	if pingPongAlternations > 0 {
 		st.PingPongCycles = (pingPongAlternations + 1) / 2
 	}
+	if len(convergence) >= 2 {
+		previous, latest := convergence[len(convergence)-2], convergence[len(convergence)-1]
+		st.Converging = previous.RefusalCount > latest.RefusalCount
+	}
+	st.EscalatedBuildAttempts = len(escalatedAttempts)
 	byAttempts := st.FailedAttempts >= maxAttempts
 	byTotal := st.TotalAttempts >= maxTotalAttempts
 	byPingPong := st.PingPongCycles >= maxPingPongCycles
 	byTokens := st.CumulativeTokens >= maxTokens
 	byDesignChurn := st.DesignChurnBounces >= st.MaxDesignChurnBounces
+	if st.Converging && st.EscalatedBuildAttempts < 2 && (byAttempts || byTotal) && !byTokens && !byPingPong && !byDesignChurn {
+		st.AttemptEscalationPending = true
+		byAttempts = false
+		byTotal = false
+	}
 	var reasons []string
 	if byAttempts {
 		reasons = append(reasons, "attempts")
@@ -385,6 +433,8 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 
 	// 2. Read refusal and gate-verdict events for those runs to classify failed attempts.
 	refusalStep := map[string]string{}
+	refusalCount := map[string]int{}
+	refusalCountKnown := map[string]bool{}
 	gateFailed := map[string]bool{}
 	gatePassed := map[string]bool{}
 	gateNoVerdictRefusal := map[string]bool{}
@@ -436,11 +486,22 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 				finishSeq[objID] = seq
 			case storelog.RefusalKind:
 				var p struct {
-					Step          string                  `json:"step"`
-					RefusalCauses []storelog.RefusalCause `json:"refusal_causes"`
+					Step           string                  `json:"step"`
+					RefusalCauses  []storelog.RefusalCause `json:"refusal_causes"`
+					FailingChecks  []string                `json:"failing_checks"`
+					VerifyFeedback *struct {
+						Findings []json.RawMessage `json:"findings"`
+					} `json:"verify_feedback"`
 				}
 				if json.Unmarshal(raw, &p) == nil && p.Step != "" {
 					refusalStep[objID] = p.Step
+					if p.VerifyFeedback != nil {
+						refusalCount[objID] = len(p.VerifyFeedback.Findings)
+						refusalCountKnown[objID] = true
+					} else if len(p.FailingChecks) > 0 {
+						refusalCount[objID] = len(p.FailingChecks)
+						refusalCountKnown[objID] = true
+					}
 					if p.Step == RefusalGate && hasGateNoVerdictCause(p.RefusalCauses) {
 						gateNoVerdictRefusal[objID] = true
 					}
@@ -819,17 +880,19 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		progress := nm.outcome == "passed" && strings.ToLower(strings.TrimSpace(nm.nodeID)) == "check" &&
 			strings.EqualFold(strings.TrimSpace(seat), "review")
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
-			RunID:         rr.runID,
-			Attempt:       attemptNum,
-			Seat:          seat,
-			StartedAt:     rr.startedAt,
-			FinishedAt:    rr.finishedAt,
-			EventSeq:      rr.eventSeq,
-			Tokens:        tokens,
-			Failed:        failed,
-			Acquitted:     acquitted,
-			Progress:      progress,
-			NoSplitAnswer: noSplitRuns[rr.runID],
+			RunID:             rr.runID,
+			Attempt:           attemptNum,
+			Seat:              seat,
+			StartedAt:         rr.startedAt,
+			FinishedAt:        rr.finishedAt,
+			EventSeq:          rr.eventSeq,
+			Tokens:            tokens,
+			Failed:            failed,
+			RefusalCount:      refusalCount[rr.runID],
+			RefusalCountKnown: refusalCountKnown[rr.runID],
+			Acquitted:         acquitted,
+			Progress:          progress,
+			NoSplitAnswer:     noSplitRuns[rr.runID],
 		})
 	}
 	for _, id := range itemIDs {

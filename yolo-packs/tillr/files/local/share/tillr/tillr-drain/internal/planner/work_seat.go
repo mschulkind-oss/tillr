@@ -5,7 +5,44 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 )
+
+// convergingBuilderSeat selects the stronger builder seat for a late, converging build.
+// The escalation is deliberately opt-in by policy shape: tricky must exist and map to a
+// distinct backend. It never applies to a different original seat.
+func convergingBuilderSeat(policy *policyPkg.Policy, seat string, cb runhistory.CircuitBreakerState) string {
+	if policy == nil || seat != "build" || !cb.Converging || cb.FailedAttempts < 3 || cb.EscalatedBuildAttempts >= 2 {
+		return ""
+	}
+	if cb.Tripped || (cb.MaxTokens > 0 && cb.CumulativeTokens >= cb.MaxTokens) {
+		return ""
+	}
+	build, tricky := policy.Seats["build"], policy.Seats["tricky"]
+	if build == "" || tricky == "" || build == tricky {
+		return ""
+	}
+	if _, ok := policy.Backends[build]; !ok {
+		return ""
+	}
+	if _, ok := policy.Backends[tricky]; !ok {
+		return ""
+	}
+	return "tricky"
+}
+
+// rebindCurrentBuilderSeat clones the workflow before promoting the active writer stage.
+// A retained worker snapshot remains immutable and can therefore continue to describe its
+// original build run for diagnostics.
+func rebindCurrentBuilderSeat(w *flowgraph.Workflow, node int, from, to string) *flowgraph.Workflow {
+	if w == nil || node < 0 || node >= len(w.Stages) || from == "" || to == "" || w.Stages[node].Seat != from {
+		return w
+	}
+	copy := *w
+	copy.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
+	copy.Stages[node].Seat = to
+	return &copy
+}
 
 // rebindWorkThenJudgeSeat gives the work stage of a work-then-judge workflow the item's
 // current seat, cloning the workflow so a retained snapshot is never mutated in place.
