@@ -869,16 +869,7 @@ func staleItemBaseLane(t *testing.T, mutate func(worktree string)) (refusalLoopF
 	}
 	runGit(t, f.root, "update-ref", "refs/tillr/items/item-a", oldBase)
 	writeForkFile(t, filepath.Join(laneDir, FenceFile), "")
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-stale-base','item-a','lane-1','run-item-a-a1','dispatch','ready',1)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-item-a-a1','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
-		return err
-	})
+	seedStaleItemBaseRows(t, f)
 	return f, l, oldBase, trunkTip
 }
 
@@ -1252,4 +1243,415 @@ func TestReleaseStaleRebasedResultHoldKeptWithoutReceipt(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// divergedItemBaseLane builds a trunk merge whose item base and effective base are siblings:
+// neither contains the other, and both are on trunk. The lane sits at the merge (trunk tip).
+func divergedItemBaseLane(t *testing.T, mutate func(worktree string)) (refusalLoopFixture, *Loop, string, string, string, string) {
+	t.Helper()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	itemBase := ownerCommit(t, f.root, "item-base.txt")
+	runGit(t, f.root, "checkout", "-q", "-b", "side-eff", base)
+	effectiveSHA := ownerCommit(t, f.root, "effective-side.txt")
+	runGit(t, f.root, "checkout", "-q", "main")
+	runGit(t, f.root, "merge", "--no-ff", "-q", "-m", "trunk merge", "side-eff")
+	trunkTip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	laneDir := l.laneDirPath("lane-1")
+	worktree := l.laneTarget("lane-1")
+	runGit(t, worktree, "checkout", "-q", "--detach", TrunkRef)
+	if mutate != nil {
+		mutate(worktree)
+	}
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), itemBase+"\n")
+	writeForkFile(t, filepath.Join(laneDir, FenceFile), "")
+	seedStaleItemBaseRows(t, f)
+	return f, l, base, itemBase, effectiveSHA, trunkTip
+}
+
+// seedStaleItemBaseRows records the lane, dispatch, and finished run that a stale-base
+// settlement fixture needs in the store.
+func seedStaleItemBaseRows(t *testing.T, f refusalLoopFixture) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO lanes(lane_id,state) VALUES('lane-1','idle')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES('dec-stale-base','item-a','lane-1','run-item-a-a1','dispatch','ready',1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-item-a-a1','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	})
+}
+
+// staleItemBaseLineageDetail is the pre-fix settle-failed detail for an item_base_sha that the
+// staged/effective lineage check refused (D-OD19 rule 4).
+func staleItemBaseLineageDetail(itemBase string) string {
+	return fmt.Sprintf("settle: item_base_sha %s is not on the staged/effective base lineage", itemBase)
+}
+
+// writeOwnRebasedBase writes the receipt of runID with the given staged and effective bases.
+func writeOwnRebasedBase(t *testing.T, laneDir, runID string, rb trunkgreen.RebasedBase) string {
+	t.Helper()
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return rbPath
+}
+
+// TestSettleRebasedBaseAheadOfEffectiveOnTrunkRemovesReceiptWithoutFault: an item base on HEAD
+// and on trunk that is ahead of the receipt's effective base removes the obsolete receipt and
+// leaves both base files unchanged, with no settle-failed fault (D-OD19 rule 2).
+func TestSettleRebasedBaseAheadOfEffectiveOnTrunkRemovesReceiptWithoutFault(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		runGit(t, worktree, "checkout", "-q", "--detach", TrunkRef)
+	})
+	runID := "run-item-a-a1"
+	laneDir := l.laneDirPath("lane-1")
+	rbPath := writeOwnRebasedBase(t, laneDir, runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    oldBase,
+		PreviousBaseSHA:  oldBase,
+		EffectiveBaseSHA: oldBase,
+		RebasedFromHead:  oldBase,
+		RebasedToHead:    oldBase,
+		TrunkGreenSeq:    1,
+	})
+
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settle with item base ahead of effective base on trunk: %v", err)
+	}
+	if _, err := os.Stat(rbPath); !os.IsNotExist(err) {
+		t.Fatalf("obsolete receipt still present (stat err %v)", err)
+	}
+	if got := readLaneFileForTest(t, filepath.Join(laneDir, BaseSHAFile)); got != oldBase {
+		t.Fatalf("base_sha = %s, want unchanged %s", got, oldBase)
+	}
+	if got := readLaneFileForTest(t, filepath.Join(laneDir, ItemBaseSHAFile)); got != trunkTip {
+		t.Fatalf("item_base_sha = %s, want unchanged %s", got, trunkTip)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("ahead item base recorded a fault: %+v", fault)
+		}
+		return nil
+	})
+}
+
+// TestSettleRebasedBaseAheadOnNodeCheckoutRemovesReceipt: the ahead row of D-OD19 applies
+// to a per-node checkout. The D-OD15 scope guard covers only the diverged row (D-OD19 rule 2),
+// so the obsolete receipt is removed and the run is not refused on the lineage check.
+func TestSettleRebasedBaseAheadOnNodeCheckoutRemovesReceipt(t *testing.T) {
+	ctx := context.Background()
+	_, l, oldBase, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		runGit(t, worktree, "checkout", "-q", "--detach", TrunkRef)
+	})
+	runID := "run-item-a-a1"
+	rbPath := writeOwnRebasedBase(t, l.laneDirPath("lane-1"), runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    oldBase,
+		PreviousBaseSHA:  oldBase,
+		EffectiveBaseSHA: oldBase,
+		RebasedFromHead:  oldBase,
+		RebasedToHead:    oldBase,
+		TrunkGreenSeq:    1,
+	})
+
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "nodes/x", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settle ahead item base from a node checkout: %v", err)
+	}
+	if _, err := os.Stat(rbPath); !os.IsNotExist(err) {
+		t.Fatalf("obsolete receipt still present (stat err %v)", err)
+	}
+}
+
+// TestSettleRebasedBaseDivergedAcrossTrunkMergeUsesStaleBaseRecovery: an item base and an
+// effective base that diverge across a trunk merge (D-OD19 rule 2). A clean lane is refused
+// by the landing-offer check without change, then recovers onto trunk through the settlement
+// recovery (D-OD15 rule 3). The lane's base files and the receipt are not left on the old base.
+func TestSettleRebasedBaseDivergedAcrossTrunkMergeUsesStaleBaseRecovery(t *testing.T) {
+	ctx := context.Background()
+	_, l, base, itemBase, effectiveSHA, trunkTip := divergedItemBaseLane(t, nil)
+	runID := "run-item-a-a1"
+	laneDir := l.laneDirPath("lane-1")
+	rbPath := writeOwnRebasedBase(t, laneDir, runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: effectiveSHA,
+		RebasedFromHead:  base,
+		RebasedToHead:    effectiveSHA,
+		TrunkGreenSeq:    1,
+	})
+
+	_, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, trunkTip, l.cfg.Now().UTC())
+	if refusal := asLaneRefusal(err); refusal == nil || refusal.Reason != ReasonStaleBase {
+		t.Fatalf("landing-offer settle of a clean diverged lane = %v, want ReasonStaleBase refusal", err)
+	}
+	if got := readLaneFileForTest(t, filepath.Join(laneDir, ItemBaseSHAFile)); got != itemBase {
+		t.Fatalf("landing-offer check moved item_base_sha to %s", got)
+	}
+	if _, statErr := os.Stat(rbPath); statErr != nil {
+		t.Fatalf("landing-offer check removed the receipt: %v", statErr)
+	}
+
+	_, err = l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errStaleItemBaseRecovered) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+	}
+	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
+		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
+	}
+	if got := readLaneFileForTest(t, filepath.Join(laneDir, ItemBaseSHAFile)); got != trunkTip {
+		t.Fatalf("item_base_sha = %s, want trunk %s", got, trunkTip)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("stale receipt still present (stat err %v)", statErr)
+	}
+}
+
+// TestSettleRebasedBaseDivergedDirtyLaneHoldsOnceAsStaleBase: a dirty diverged lane keeps its
+// work, is not reset, and is held once as ReasonStaleBase. The hold says the bases diverged,
+// not that the item base is off HEAD (D-OD19 rule 2, D-OD15 rule 4).
+func TestSettleRebasedBaseDivergedDirtyLaneHoldsOnceAsStaleBase(t *testing.T) {
+	ctx := context.Background()
+	f, l, base, itemBase, effectiveSHA, trunkTip := divergedItemBaseLane(t, func(worktree string) {
+		writeForkFile(t, filepath.Join(worktree, "scratch.txt"), "work\n")
+	})
+	runID := "run-item-a-a1"
+	laneDir := l.laneDirPath("lane-1")
+	writeOwnRebasedBase(t, laneDir, runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: effectiveSHA,
+		RebasedFromHead:  base,
+		RebasedToHead:    effectiveSHA,
+		TrunkGreenSeq:    1,
+	})
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("dirty diverged lane was reset: HEAD %s, want %s", got, head)
+	}
+	if _, statErr := os.Stat(filepath.Join(worktree, "scratch.txt")); statErr != nil {
+		t.Fatalf("dirty work was removed: %v", statErr)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("fault = (%v, %+v), want held %s", held, fault, ReasonStaleBase)
+		}
+		if strings.Contains(fault.Detail, "is not an ancestor of HEAD") {
+			t.Fatalf("diverged hold says the item base is off HEAD: %q", fault.Detail)
+		}
+		if !strings.Contains(fault.Detail, "diverged") || !strings.Contains(fault.Detail, itemBase[:12]) {
+			t.Fatalf("diverged hold does not name the divergence or item base: %q", fault.Detail)
+		}
+		return nil
+	})
+}
+
+// TestSettleRebasedBaseDivergedWithUnlandedCommitHoldsOnceAsStaleBase: a diverged lane whose
+// HEAD holds an unlanded commit is not clean. It keeps the commit, is not reset, and is held
+// once as ReasonStaleBase, with a detail that says the bases diverged (D-OD19 rule 2, D-OD15
+// rule 4).
+func TestSettleRebasedBaseDivergedWithUnlandedCommitHoldsOnceAsStaleBase(t *testing.T) {
+	ctx := context.Background()
+	f, l, base, itemBase, effectiveSHA, trunkTip := divergedItemBaseLane(t, func(worktree string) {
+		ownerCommit(t, worktree, "unlanded.txt")
+	})
+	runID := "run-item-a-a1"
+	laneDir := l.laneDirPath("lane-1")
+	writeOwnRebasedBase(t, laneDir, runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: effectiveSHA,
+		RebasedFromHead:  base,
+		RebasedToHead:    effectiveSHA,
+		TrunkGreenSeq:    1,
+	})
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errItemFaultHeld", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("unlanded diverged lane was reset: HEAD %s, want %s", got, head)
+	}
+	if _, statErr := os.Stat(filepath.Join(worktree, "unlanded.txt")); statErr != nil {
+		t.Fatalf("unlanded work was removed: %v", statErr)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("fault = (%v, %+v), want held %s", held, fault, ReasonStaleBase)
+		}
+		if !strings.Contains(fault.Detail, "diverged") || !strings.Contains(fault.Detail, itemBase[:12]) {
+			t.Fatalf("diverged hold does not name the divergence or item base: %q", fault.Detail)
+		}
+		return nil
+	})
+}
+
+// TestSettleRebasedBaseItemBaseOffTrunkKeepsLineageRefusal: an item base on HEAD that is not on
+// trunk, and not behind the effective base, keeps today's lineage refusal (D-OD19 rule 1, off
+// trunk row).
+func TestSettleRebasedBaseItemBaseOffTrunkKeepsLineageRefusal(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	worktree := l.laneTarget("lane-1")
+	runGit(t, f.root, "checkout", "-q", "-b", "off-trunk", base)
+	offTrunk := ownerCommit(t, f.root, "off-trunk.txt")
+	runGit(t, f.root, "checkout", "-q", "main")
+	runGit(t, worktree, "checkout", "-q", "--detach", offTrunk)
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), offTrunk+"\n")
+	writeForkFile(t, filepath.Join(laneDir, FenceFile), "")
+	seedStaleItemBaseRows(t, f)
+	runID := "run-item-a-a1"
+	writeOwnRebasedBase(t, laneDir, runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: base,
+		RebasedFromHead:  base,
+		RebasedToHead:    base,
+		TrunkGreenSeq:    1,
+	})
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", base, l.cfg.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), "is not on the staged/effective base lineage") {
+		t.Fatalf("settle with off-trunk item base = %v, want the lineage refusal", err)
+	}
+}
+
+// TestSettleRebasedBaseOrphanedEffectiveBaseIsNotDivergedHold: a receipt whose effective base
+// is an orphan commit, off HEAD and off trunk, is not a trunk merge. Even with an unlanded
+// commit on the lane, it falls through to the stale-receipt check: the receipt is removed,
+// HEAD is not reset, and no ReasonStaleBase hold is recorded (D-OD19 rule 1 precondition).
+func TestSettleRebasedBaseOrphanedEffectiveBaseIsNotDivergedHold(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		runGit(t, worktree, "checkout", "-q", "--detach", TrunkRef)
+		ownerCommit(t, worktree, "unlanded.txt")
+	})
+	runGit(t, f.root, "checkout", "-q", "--orphan", "orphan-eff")
+	orphan := ownerCommit(t, f.root, "orphan.txt")
+	runGit(t, f.root, "checkout", "-q", "main")
+
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	runID := "run-item-a-a1"
+	rbPath := writeOwnRebasedBase(t, l.laneDirPath("lane-1"), runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    oldBase,
+		PreviousBaseSHA:  oldBase,
+		EffectiveBaseSHA: orphan,
+		RebasedFromHead:  oldBase,
+		RebasedToHead:    oldBase,
+		TrunkGreenSeq:    1,
+	})
+
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settle with orphaned effective base: %v", err)
+	}
+	if _, err := os.Stat(rbPath); !os.IsNotExist(err) {
+		t.Fatalf("stale receipt still present (stat err %v)", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("lane was reset: HEAD %s, want %s", got, head)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("orphaned effective base recorded a diverged hold: %+v", fault)
+		}
+		return nil
+	})
+}
+
+// TestStaleItemBaseLineageSettleFaultReleasesOncePerRun: a recorded lineage settle-failed hold
+// clears once for its run, and the same run's fault returning stays held (D-OD19 rule 4).
+func TestStaleItemBaseLineageSettleFaultReleasesOncePerRun(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, func(worktree string) {
+		runGit(t, worktree, "checkout", "-q", "--detach", TrunkRef)
+	})
+	runID := "run-item-a-a1"
+	detail := staleItemBaseLineageDetail(trunkTip)
+	hold := func() {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+	}
+
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("recorded lineage hold still active: %+v", fault)
+		}
+		return nil
+	})
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+	}
+
+	// The cleared lane settles with no new settle-failed fault. Its receipt is obsolete,
+	// because the item base is ahead of the effective base on trunk, so settlement removes it.
+	rbPath := writeOwnRebasedBase(t, l.laneDirPath("lane-1"), runID, trunkgreen.RebasedBase{
+		StagedBaseSHA:    oldBase,
+		PreviousBaseSHA:  oldBase,
+		EffectiveBaseSHA: oldBase,
+		RebasedFromHead:  oldBase,
+		RebasedToHead:    oldBase,
+		TrunkGreenSeq:    1,
+	})
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settle after the lineage clear: %v", err)
+	}
+	if _, err := os.Stat(rbPath); !os.IsNotExist(err) {
+		t.Fatalf("obsolete receipt still present after settle (stat err %v)", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("settling after the clear recorded a fault: %+v", fault)
+		}
+		return nil
+	})
+
+	hold()
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("second releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonSettleFailed {
+			t.Fatalf("returning lineage fault for the same run = (%v, %+v), want held %s", held, fault, ReasonSettleFailed)
+		}
+		return nil
+	})
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears after return = %d, want 1", got)
+	}
 }

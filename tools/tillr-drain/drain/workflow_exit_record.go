@@ -755,7 +755,11 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	if err == nil {
 		for _, f := range cleared {
 			if isStaleItemBaseSettleFault(f) {
-				l.reportf("loop: cleared %s hold on %s: item_base_sha is off HEAD on a lane that settles from current trunk; class: %s\n", f.Reason, f.ItemID, staleBaseNoCandidateClassKey)
+				refusal := "item_base_sha is off HEAD on a lane that settles from current trunk"
+				if strings.Contains(f.Detail, " is not on the staged/effective base lineage") {
+					refusal = "item_base_sha is not on the staged/effective base lineage, which settles on trunk history"
+				}
+				l.reportf("loop: cleared %s hold on %s: %s; class: %s\n", f.Reason, f.ItemID, refusal, staleBaseNoCandidateClassKey)
 				continue
 			}
 			l.reportf("loop: cleared %s hold on %s: rebased-base.json off-trunk staged_base_sha now settles via item_base_sha lineage\n", f.Reason, f.ItemID)
@@ -764,13 +768,16 @@ func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	return err
 }
 
-// isStaleItemBaseSettleFault reports whether a settle-failed fault is the pre-fix refusal of
-// a lane whose recorded item_base_sha is not an ancestor of HEAD (D-OD15 rule 5). A detail
-// that the staged-ancestor release already selects is not counted here.
+// isStaleItemBaseSettleFault reports whether a settle-failed fault is a recorded refusal of an
+// item_base_sha that settlement no longer needs to fail on: the pre-fix refusal of a lane whose
+// item_base_sha is not an ancestor of HEAD (D-OD15 rule 5), or the lineage refusal of an item
+// base that is not on the staged/effective lineage (D-OD19 rule 4). A detail that the
+// staged-ancestor release already selects is not counted here.
 func isStaleItemBaseSettleFault(f ItemFault) bool {
 	return f.Reason == ReasonSettleFailed &&
 		strings.Contains(f.Detail, "item_base_sha ") &&
-		strings.Contains(f.Detail, " is not an ancestor of HEAD") &&
+		(strings.Contains(f.Detail, " is not an ancestor of HEAD") ||
+			strings.Contains(f.Detail, " is not on the staged/effective base lineage")) &&
 		!rebasedBaseStagedAncestorDetail(f.Detail)
 }
 

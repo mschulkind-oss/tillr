@@ -158,7 +158,10 @@ func verifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		if !isAncestor(ctx, worktree, curItemBase, "HEAD") {
 			return RebasedBaseSettlement{}, fmt.Errorf("item_base_sha %s is not an ancestor of HEAD", curItemBase)
 		}
-		if curItemBase != eff && (!isAncestor(ctx, worktree, curItemBase, staged) || !isAncestor(ctx, worktree, curItemBase, eff)) {
+		// D-OD19 rule 1: an item base behind the effective base settles forward whether or not
+		// it is behind the staged base. Ahead and diverged item bases are settled by the drain
+		// (settleItemBaseOnTrunkHistory) before this check; here they still refuse.
+		if curItemBase != eff && !isAncestor(ctx, worktree, curItemBase, eff) {
 			return RebasedBaseSettlement{}, fmt.Errorf("item_base_sha %s is not on the staged/effective base lineage", curItemBase)
 		}
 	}

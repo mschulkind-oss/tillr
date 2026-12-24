@@ -642,21 +642,36 @@ func (l *Loop) cleanStaleItemBase(ctx context.Context, lane, workingDir, trunkTi
 	if l.isCommitAncestor(ctx, worktree, curItemBase, "HEAD") {
 		return false, nil
 	}
+	blocker, err := l.staleItemBaseBlocker(ctx, lane, trunkTip)
+	return err == nil && blocker == "", err
+}
+
+// staleItemBaseBlocker names the condition that makes a lane's worktree hold work a reset
+// would lose: a dirty or untracked tree, an in-progress Git operation, or HEAD not on
+// trunkTip. It returns "" for a clean lane whose HEAD is on trunk (D-OD15 rule 2).
+func (l *Loop) staleItemBaseBlocker(ctx context.Context, lane, trunkTip string) (string, error) {
+	worktree := l.laneTarget(lane)
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
 	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if strings.TrimSpace(status) != "" || !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
-		return false, nil
+	if strings.TrimSpace(status) != "" {
+		return "dirty or untracked files in the lane worktree", nil
 	}
-	inProgress, err := l.inProgressGitOperation(ctx, worktree)
-	if err != nil || inProgress != "" {
-		return false, err
+	op, err := l.inProgressGitOperation(ctx, worktree)
+	if err != nil {
+		return "", err
 	}
-	return true, nil
+	if op != "" {
+		return "an in-progress Git operation (" + op + ")", nil
+	}
+	if !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
+		return "HEAD holds unlanded commits that are not on trunk " + shortSHA(trunkTip), nil
+	}
+	return "", nil
 }
 
 // inProgressGitStates names the Git state files whose presence means an operation is in progress.
@@ -698,27 +713,7 @@ func (l *Loop) unpreservedStaleItemBase(ctx context.Context, lane, workingDir, t
 	if l.isCommitAncestor(ctx, worktree, strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile)), "HEAD") {
 		return "", nil
 	}
-	if ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(status) != "" {
-		return "dirty or untracked files in the lane worktree", nil
-	}
-	op, err := l.inProgressGitOperation(ctx, worktree)
-	if err != nil {
-		return "", err
-	}
-	if op != "" {
-		return "an in-progress Git operation (" + op + ")", nil
-	}
-	if !l.isCommitAncestor(ctx, worktree, "HEAD", trunkTip) {
-		return "HEAD holds unlanded commits that are not on trunk " + shortSHA(trunkTip), nil
-	}
-	return "", nil
+	return l.staleItemBaseBlocker(ctx, lane, trunkTip)
 }
 
 // staleBaseNoCandidateClassKey names the stale item_base_sha no-candidate recovery class in
@@ -756,8 +751,14 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 		base = strings.TrimSpace(mb)
 	}
 	itemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
-	detail := fmt.Sprintf("stale item_base_sha %s is not an ancestor of HEAD %s on lane %s; blocking condition: %s; class: %s",
-		shortSHA(itemBase), shortSHA(head), lane, blocker, staleBaseNoCandidateClassKey)
+	condition := fmt.Sprintf("stale item_base_sha %s is not an ancestor of HEAD %s on lane %s",
+		shortSHA(itemBase), shortSHA(head), lane)
+	if itemBase != "" && l.isCommitAncestor(ctx, worktree, itemBase, "HEAD") {
+		// D-OD19 rule 2: the item base is on HEAD, so the bases diverged across a trunk merge.
+		condition = fmt.Sprintf("item_base_sha %s and its effective base diverged across a trunk merge (HEAD %s) on lane %s",
+			shortSHA(itemBase), shortSHA(head), lane)
+	}
+	detail := fmt.Sprintf("%s; blocking condition: %s; class: %s", condition, blocker, staleBaseNoCandidateClassKey)
 	if err := l.preserveWorkFromBase(ctx, lane, runID, base, detail); err != nil {
 		return retainedAfter(lane, l.retainUnpreserved(ctx, lane, runID, head, err))
 	}
@@ -777,6 +778,86 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 		return err
 	}
 	return errItemFaultHeld
+}
+
+// settleItemBaseOnTrunkHistory decides a receipt whose item_base_sha is an ancestor of both
+// HEAD and trunkTip but is not the receipt's effective base (D-OD19 rule 2). It returns done
+// when it has settled the receipt or refused the run; otherwise the ordinary settlement runs.
+//   - Behind the effective base: not handled here. Verification settles it forward.
+//   - Ahead of the effective base: the receipt is obsolete. Remove it and keep both base files.
+//   - Diverged across a trunk merge: the D-OD15 clean recovery (rule 3), or its single
+//     ReasonStaleBase hold with the work preserved (rule 4). The hold names the divergence.
+//
+// settleItemBaseOnTrunkHistory settles an item base that is on HEAD and on trunk against
+// its receipt by ancestry (D-OD19 rules 1 and 2). It returns done=false to fall through to
+// the existing receipt checks when the rule does not apply.
+func (l *Loop) settleItemBaseOnTrunkHistory(ctx context.Context, lane, itemID, runID, trunkTip, workingDir string, recovering bool, durableDir string) (bool, error) {
+	if lane == "" || trunkTip == "" {
+		return false, nil
+	}
+	curItemBase := strings.TrimSpace(l.laneFile(lane, ItemBaseSHAFile))
+	worktree := l.laneTarget(lane)
+	if curItemBase == "" {
+		return false, nil
+	}
+	if info, err := os.Stat(worktree); err != nil || !info.IsDir() {
+		return false, nil
+	}
+	rb, ok, err := trunkgreen.ReadRebasedBase(durableDir)
+	if err != nil || !ok {
+		return false, err
+	}
+	eff := strings.TrimSpace(rb.EffectiveBaseSHA)
+	if eff == "" || eff == curItemBase {
+		return false, nil
+	}
+	if !l.isCommitAncestor(ctx, worktree, curItemBase, "HEAD") || !l.isCommitAncestor(ctx, worktree, curItemBase, trunkTip) {
+		return false, nil
+	}
+	// D-OD19 rule 1 applies only when the receipt's effective base is on trunk and on HEAD.
+	// An orphaned or unresolvable effective base falls through to the existing stale-receipt checks.
+	if !l.isCommitAncestor(ctx, worktree, eff, "HEAD") || !l.isCommitAncestor(ctx, worktree, eff, trunkTip) {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if l.isCommitAncestor(ctx, worktree, curItemBase, eff) {
+		return false, nil
+	}
+	if l.isCommitAncestor(ctx, worktree, eff, curItemBase) {
+		if err := os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true, err
+		}
+		l.reportf("loop: removed obsolete %s for %s (run %s, lane %s): effective_base_sha %s is an ancestor of item_base_sha %s on trunk; both base files are unchanged\n",
+			trunkgreen.RebasedBaseFile, itemID, runID, lane, shortSHA(eff), shortSHA(curItemBase))
+		return true, nil
+	}
+	// Diverged: neither base contains the other, so the item base is on trunk through a merge.
+	// The D-OD15 recovery applies only to landing lanes that are not fork lanes, outside nodes/.
+	// Other diverged lanes keep the existing refusal.
+	if l.nonLanding || l.laneForkTarget(lane) != "" || strings.HasPrefix(workingDir, "nodes/") {
+		return false, nil
+	}
+	blocker, err := l.staleItemBaseBlocker(ctx, lane, trunkTip)
+	if err != nil {
+		return true, err
+	}
+	if blocker == "" {
+		if !recovering {
+			// The landing-offer check refuses without mutating anything; settlement recovery runs next.
+			return true, laneRefusalf(lane, ReasonStaleBase,
+				"settle the clean lane's item base on the current trunk and retry the run",
+				"item_base_sha and effective_base_sha diverged across a trunk merge on clean lane %s with no candidate; class: %s", lane, staleBaseNoCandidateClassKey)
+		}
+		if err := l.recoverCleanStaleItemBase(ctx, lane, itemID, runID, trunkTip); err != nil {
+			return true, err
+		}
+		l.reportf("loop: settled clean lane %s (run %s) from a diverged item_base_sha onto trunk %s; its earlier candidates keep their pins; class: %s\n",
+			lane, runID, shortSHA(trunkTip), staleBaseNoCandidateClassKey)
+		return true, errStaleItemBaseRecovered
+	}
+	return true, l.holdStaleItemBase(ctx, lane, itemID, runID, trunkTip, blocker)
 }
 
 // recoverCleanStaleItemBase settles a clean no-candidate lane (D-OD15 rule 3). It never
@@ -1076,6 +1157,9 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 	laneDir := l.laneDirPath(lane)
 	worktree := l.laneTarget(lane)
 	durableDir := run.DurableDir(laneDir, runID)
+	if done, err := l.settleItemBaseOnTrunkHistory(ctx, lane, itemID, runID, trunkTip, workingDir, recovering, durableDir); done || err != nil {
+		return "", err
+	}
 	runDir := ""
 	if l.cfg.Root != "" {
 		runDir = RunDir(l.cfg.Root, runID)

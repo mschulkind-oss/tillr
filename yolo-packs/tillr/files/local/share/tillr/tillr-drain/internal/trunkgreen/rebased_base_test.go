@@ -535,3 +535,65 @@ func TestVerifyAndSettleRebasedBaseIgnoresOrphanedTrunkOverlapTarget(t *testing.
 		t.Fatal("expected refusal when live on-trunk trunk-overlap.json target_sha is behind effective_base_sha")
 	}
 }
+
+// TestVerifyAndSettleRebasedBaseBehindEffectiveBaseOffStagedLineage: an item base that is an
+// ancestor of the effective base but not of the staged base settles forward (D-OD19 rule 1).
+// The item base here is a trunk commit between the staged and effective bases.
+func TestVerifyAndSettleRebasedBaseBehindEffectiveBaseOffStagedLineage(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	runGitTest(t, root, "init", "-b", "main")
+	runGitTest(t, root, "config", "user.name", "Test")
+	runGitTest(t, root, "config", "user.email", "test@example.com")
+	commit := func(name string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGitTest(t, root, "add", name)
+		runGitTest(t, root, "commit", "-m", name)
+		return runGitTest(t, root, "rev-parse", "HEAD")
+	}
+	commit("a.txt")
+	stagedSHA := commit("staged.txt")
+	itemBaseSHA := commit("item.txt")
+	targetSHA := commit("target.txt")
+
+	laneDir := filepath.Join(root, ".tillr", "lanes", "lane-1")
+	worktree := filepath.Join(laneDir, "worktree")
+	durableDir := filepath.Join(laneDir, "scratch", "run-1")
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "worktree", "add", "-b", "lane/item-1", worktree, targetSHA)
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(stagedSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "item_base_sha"), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, _ := json.Marshal(RebasedBase{
+		StagedBaseSHA:    stagedSHA,
+		PreviousBaseSHA:  stagedSHA,
+		EffectiveBaseSHA: targetSHA,
+		RebasedFromHead:  stagedSHA,
+		RebasedToHead:    targetSHA,
+	})
+	if err := os.WriteFile(filepath.Join(durableDir, RebasedBaseFile), rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, "", targetSHA)
+	if err != nil {
+		t.Fatalf("item base behind the effective base must settle forward: %v", err)
+	}
+	if !res.Advanced || res.EffectiveBaseSHA != targetSHA {
+		t.Fatalf("unexpected settlement: %+v", res)
+	}
+	if got := readTrimmed(filepath.Join(laneDir, "item_base_sha")); got != targetSHA {
+		t.Fatalf("item_base_sha = %s, want %s", got, targetSHA)
+	}
+	if got := readTrimmed(filepath.Join(laneDir, "base_sha")); got != targetSHA {
+		t.Fatalf("base_sha = %s, want %s", got, targetSHA)
+	}
+}
