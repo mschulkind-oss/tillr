@@ -642,6 +642,17 @@ func TestRecordTriageFailureAndHelpers(t *testing.T) {
 	if governing != "" {
 		t.Fatalf("governingFixItemID = %q, want none (meta-item must not govern)", governing)
 	}
+	// A stale wait cursor must not replay the escalation for the resolved
+	// episode, even though settlement is investigated by triage-failed.
+	notices, err := e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range notices {
+		if n.AlertID == id1 {
+			t.Fatalf("resolved triage-failed episode replayed stale notice: %+v", n)
+		}
+	}
 	// The diagnostic id is kept in the bundle header.
 	var bundle string
 	lifecycleRead(t, s, `SELECT bundle_json FROM alert_episodes WHERE alert_id='`+id1+`'`, &bundle)
@@ -665,6 +676,19 @@ func TestRecordTriageFailureAndHelpers(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RecordTriageFailure without item: %v", err)
 	}
+	notices, err = e.Pending(ctx, "operator-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failedNotices []Notice
+	for _, n := range notices {
+		if n.Bundle.Triage != nil && n.Bundle.Triage.Outcome == "triage-failed" {
+			failedNotices = append(failedNotices, n)
+		}
+	}
+	if len(failedNotices) != 1 || failedNotices[0].AlertID != id2 {
+		t.Fatalf("live triage-failed notices = %+v, want %s", failedNotices, id2)
+	}
 
 	// A triage-failed alert is not settled, so the operator can silence it.
 	until := now.Add(time.Hour).UTC().Format(time.RFC3339)
@@ -672,17 +696,12 @@ func TestRecordTriageFailureAndHelpers(t *testing.T) {
 		t.Fatalf("silence after triage-failed: %v", err)
 	}
 
-	// Both failures wake operator-session with Bundle.Triage.Outcome == "triage-failed".
-	notices, err := e.Pending(ctx, "operator-session")
+	// Settlement and silencing remove the old escalation from later delivery.
+	notices, err = e.Pending(ctx, "operator-session")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notices) != 2 {
-		t.Fatalf("expected 2 notices for operator-session, got %d", len(notices))
-	}
-	for _, n := range notices {
-		if n.Bundle.Triage == nil || n.Bundle.Triage.Outcome != "triage-failed" || n.Bundle.Triage.EscalatedTo != "operator-session" {
-			t.Fatalf("expected triage-failed header on notice %s, got %+v", n.AlertID, n.Bundle.Triage)
-		}
+	if len(notices) != 0 {
+		t.Fatalf("terminal triage-failed episodes replayed notices: %+v", notices)
 	}
 }

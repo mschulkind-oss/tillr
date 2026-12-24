@@ -146,11 +146,24 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 			if err := rows.Scan(&c.notice.Seq, &c.kind, &c.notice.AlertID, &c.ruleID, &c.epState, &c.settlement, &c.activeRun, &c.escalatedTo, &c.triageState, &c.escalationRung, &c.quietWakeCause, &c.trackingItemID, &bundle); err != nil {
 				return err
 			}
+			bundleDecoded := false
 			if c.kind == escalatedKind {
 				if !acceptsEscalations || c.escalatedTo == "owner" || (c.escalationRung == 1 && c.escalatedTo == "") {
 					continue
 				}
-				if c.escalationRung >= 2 && (c.epState != "open" || c.settlement == "settled" || !receiverMatchesOwner(c.escalatedTo, owner)) {
+				if err := json.Unmarshal(bundle, &c.notice.Bundle); err != nil {
+					return err
+				}
+				bundleDecoded = true
+				triageFailed := c.notice.Bundle.Triage != nil && c.notice.Bundle.Triage.Outcome == "triage-failed"
+				// A historical triage-failed event must not wake the owner for
+				// a resolved episode. Successful explicit escalations can still
+				// request review of a resolved alert, while ordinary rung >= 2
+				// escalations retain their stricter live-open requirement.
+				if c.settlement == "settled" || (c.epState != "open" && (triageFailed || c.escalationRung >= 2)) {
+					continue
+				}
+				if c.escalationRung >= 2 && !receiverMatchesOwner(c.escalatedTo, owner) {
 					continue
 				}
 			} else {
@@ -192,8 +205,10 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 					continue
 				}
 			}
-			if err := json.Unmarshal(bundle, &c.notice.Bundle); err != nil {
-				return err
+			if !bundleDecoded {
+				if err := json.Unmarshal(bundle, &c.notice.Bundle); err != nil {
+					return err
+				}
 			}
 			cands = append(cands, c)
 		}
