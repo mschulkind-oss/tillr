@@ -18,7 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-func TestDrainRepeatedItemConflictsRulePostGateExclusion(t *testing.T) {
+func TestDrainRepeatedItemConflictsRuleDesignHandoffExclusions(t *testing.T) {
 	const ruleID = "drain-repeated-item-conflicts"
 	rules, err := watch.LoadRules("rules")
 	if err != nil {
@@ -32,31 +32,49 @@ func TestDrainRepeatedItemConflictsRulePostGateExclusion(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		conflicts        [][2]string
+		conflicts        [][3]string // conflict_id, waiting_on, obstacle_kind
 		wantAlertCount   int
 		wantEpisodeCount int
 	}{
 		{
 			name:             "worker obstacle plus post-gate design conflict stays quiet",
-			conflicts:        [][2]string{{"conflict-run-1", "design"}, {"post-gate-run-2-abc123", "design"}},
+			conflicts:        [][3]string{{"conflict-run-1", "design"}, {"post-gate-run-2-abc123", "design"}},
 			wantAlertCount:   0,
 			wantEpisodeCount: 0,
 		},
 		{
 			name:             "two post-gate design conflicts stay quiet",
-			conflicts:        [][2]string{{"post-gate-run-1-abc123", "design"}, {"post-gate-run-2-def456", "design"}},
+			conflicts:        [][3]string{{"post-gate-run-1-abc123", "design"}, {"post-gate-run-2-def456", "design"}},
 			wantAlertCount:   0,
 			wantEpisodeCount: 0,
 		},
 		{
 			name:             "post-gate owner conflict plus worker obstacle alerts",
-			conflicts:        [][2]string{{"post-gate-run-1-abc123", "owner"}, {"conflict-run-2", "design"}},
+			conflicts:        [][3]string{{"post-gate-run-1-abc123", "owner"}, {"conflict-run-2", "design"}},
 			wantAlertCount:   1,
 			wantEpisodeCount: 1,
 		},
 		{
 			name:             "two worker obstacles alert",
-			conflicts:        [][2]string{{"conflict-run-1", "design"}, {"conflict-run-2", "design"}},
+			conflicts:        [][3]string{{"conflict-run-1", "design"}, {"conflict-run-2", "design"}},
+			wantAlertCount:   1,
+			wantEpisodeCount: 1,
+		},
+		{
+			name:             "definition obstacle plus seat obstacle sent to design stays quiet",
+			conflicts:        [][3]string{{"conflict-run-1", "design", "definition"}, {"conflict-run-2", "design", "seat"}},
+			wantAlertCount:   0,
+			wantEpisodeCount: 0,
+		},
+		{
+			name:             "seat obstacle waiting on the owner still counts",
+			conflicts:        [][3]string{{"conflict-run-1", "design", "definition"}, {"conflict-run-2", "owner", "seat"}},
+			wantAlertCount:   1,
+			wantEpisodeCount: 1,
+		},
+		{
+			name:             "two definition obstacles alert despite a seat obstacle between them",
+			conflicts:        [][3]string{{"conflict-run-1", "design", "definition"}, {"conflict-run-2", "design", "seat"}, {"conflict-run-3", "design", "definition"}},
 			wantAlertCount:   1,
 			wantEpisodeCount: 1,
 		},
@@ -89,14 +107,18 @@ func TestDrainRepeatedItemConflictsRulePostGateExclusion(t *testing.T) {
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				for i, conflict := range tt.conflicts {
-					payload, err := json.Marshal(map[string]any{
+					fields := map[string]any{
 						"conflict_id": conflict[0],
 						"item_id":     itemID,
 						"run_id":      fmt.Sprintf("run-%d", i+1),
 						"text":        "conflict",
 						"waiting_on":  conflict[1],
 						"status":      "raised",
-					})
+					}
+					if conflict[2] != "" {
+						fields["obstacle_kind"] = conflict[2]
+					}
+					payload, err := json.Marshal(fields)
 					if err != nil {
 						return err
 					}

@@ -569,7 +569,12 @@ whatever the reason was.
 
 `drain-repeated-item-conflicts` counts `item.conflict` events with `status == "raised"` and opens
 at two inside 24 hours. It reads the `items` and `charter` projections so that an item already
-landed or closed does not open an episode ([D-TW53](#D-TW53)).
+landed or closed does not open an episode ([D-TW53](#D-TW53)). Two kinds of conflict sent to the
+design seat do not count: routine post-gate review objections
+([D-WPG1](./watch-exclude-post-gate-conflicts.md#D-WPG1)), and seat obstacles, where a worker
+reports that the work needs a stronger model (`obstacle_kind == "seat"`). A seat obstacle repeated
+on the same criteria after its design answer goes to the whale, and `drain-conflict-whale` alerts on
+it.
 
 ### 5.9 Trunk proof lag and stalled heavy-proof progress ([D-TW54](#D-TW54))
 

@@ -90,7 +90,7 @@ Verified at `fa2e8b44ac425e397600b0a8e792e9bace57778f`. The prose above explains
 | `reads.events` | `["item.conflict"]` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
 | `reads.projections` | `["items", "charter"]` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
 | `group_by` / `pattern` | `"item_id"` / `"count_in_window"` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
-| `match` | `'event.status == "raised" and item.state != charter.closed and item.state not in charter.finished'` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
+| `match` | `'event.status == "raised" and not (event.conflict_id matches "^post-gate-" and event.waiting_on == "design") and not (event.obstacle_kind == "seat" and event.waiting_on == "design") and item.state != charter.closed and item.state not in charter.finished'` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
 | `distinct_by` | `"conflict_id"` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
 | `threshold` / `window` | `2` / `"24h"` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
 | `delivery.remediation` / `delivery.receiver` | `"auto-item"` / `"triage"` | `tools/tillr-watch/rules/drain-repeated-item-conflicts.toml` |
