@@ -2,7 +2,6 @@ package drain
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +11,10 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestResumedWorkerToolResultInlinesRecordedAmendment reproduces a resumed-worker dispatch
-// after a conflict-answer recorded an amendment: the design run's amendment replaces c6, and
-// the resumed worker's obstacle toolResult and resume prompt must carry the amended criterion
-// text rather than only the amendment ID or the stale obstacle.
-func TestResumedWorkerToolResultInlinesRecordedAmendment(t *testing.T) {
+// TestAmendedDesignAnswerStartsFreshBuildSession reproduces a build follow-up after a
+// definition obstacle is settled by a design amendment. The pre-amendment build session must
+// not be reopened with either its session turn or the design continuation prompt.
+func TestAmendedDesignAnswerStartsFreshBuildSession(t *testing.T) {
 	f, l, _, base := designAnswerFixture(t)
 	declareWorkerResumeFixture(t, l)
 	c, ok := conflictOf(t, f, "item-a")
@@ -81,42 +79,34 @@ func TestResumedWorkerToolResultInlinesRecordedAmendment(t *testing.T) {
 		t.Fatal(err)
 	}
 	nextPlan := mustPlan(t, l)[0]
-	if nextPlan.decision.RunRequest == nil || !nextPlan.decision.RunRequest.SessionTurn || nextPlan.decision.Reason != ReasonConflictAnswered {
-		t.Fatalf("expected resumed build turn for amended obstacle, got %+v", nextPlan.decision)
+	if nextPlan.decision.RunRequest == nil || nextPlan.decision.Reason != ReasonConflictAnswered {
+		t.Fatalf("expected build dispatch after amended obstacle, got %+v", nextPlan.decision)
 	}
-	for _, want := range []string{"c6 replace: Design seat marks slice table", "Only the slice table"} {
-		if !strings.Contains(nextPlan.decision.RunRequest.ResumePrompt, want) {
-			t.Fatalf("resume prompt missing %q:\n%s", want, nextPlan.decision.RunRequest.ResumePrompt)
-		}
+	if nextPlan.decision.RunRequest.SessionTurn || nextPlan.decision.RunRequest.ResumePrompt != "" || !nextPlan.decision.RunRequest.FreshSession {
+		t.Fatalf("amended build inherited stale continuation: %+v", nextPlan.decision.RunRequest)
 	}
-	if strings.Contains(nextPlan.decision.RunRequest.ResumePrompt, c.Text) {
-		t.Fatalf("resume prompt repeats the stale obstacle:\n%s", nextPlan.decision.RunRequest.ResumePrompt)
+	if nextPlan.decision.WorkerSessionReason != "amendment-restart" {
+		t.Fatalf("worker session reason = %q, want amendment-restart", nextPlan.decision.WorkerSessionReason)
 	}
 	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
 	next := applyReturnedTurn(t, l, nextPlan, base)
-	raw, err := os.ReadFile(filepath.Join(run.DurableDir(lane, next.RunRequest.RunID), landingAnswerFile))
+	if next.RunRequest.SessionTurn || next.RunRequest.ResumePrompt != "" || !next.RunRequest.FreshSession {
+		t.Fatalf("staging rebound the amended build session: %+v", next)
+	}
+	brief, err := os.ReadFile(filepath.Join(l.laneDirPath(next.LaneID), BriefFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ans landingAnswer
-	if err := json.Unmarshal(raw, &ans); err != nil {
-		t.Fatal(err)
-	}
-	if ans.CallID != "call-def" || ans.Kind != "design-answer" {
-		t.Fatalf("unexpected design answer reply: %+v", ans)
-	}
+	briefText := string(brief)
 	for _, want := range []string{"Recorded amendment", "c6 replace: Design seat marks slice table", "Only the slice table"} {
-		if !strings.Contains(ans.Text, want) {
-			t.Fatalf("resume toolResult missing %q:\n%s", want, ans.Text)
+		if !strings.Contains(briefText, want) {
+			t.Fatalf("fresh build brief missing %q:\n%s", want, briefText)
 		}
 	}
-	// The answer leads the reply: the line after the ANSWER header is the recorded amendment,
-	// and no conflict-commit line comes before it, so a truncated reply still shows the answer.
-	lead, _, _ := strings.Cut(strings.TrimPrefix(ans.Text, "ANSWER: design-answer\n"), "\n")
-	if !strings.HasPrefix(lead, "Recorded amendment") {
-		t.Fatalf("resume toolResult does not lead with the design answer:\n%s", ans.Text)
+	if strings.Contains(briefText, c.Text) {
+		t.Fatalf("fresh build brief repeats the stale obstacle:\n%s", briefText)
 	}
-	if i := strings.Index(ans.Text, "Design answer commit:"); i >= 0 && i < strings.Index(ans.Text, "Recorded amendment") {
-		t.Fatalf("commit line precedes the design answer:\n%s", ans.Text)
+	if _, err := os.Stat(filepath.Join(run.DurableDir(lane, next.RunRequest.RunID), landingAnswerFile)); !os.IsNotExist(err) {
+		t.Fatalf("fresh build unexpectedly received a parked session tool result: %v", err)
 	}
 }

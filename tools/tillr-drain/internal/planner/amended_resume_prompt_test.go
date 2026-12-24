@@ -7,20 +7,36 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 )
 
-func TestAmendedResumePromptCarriesAmendedCriterionNotStaleObstacle(t *testing.T) {
+func TestAmendedConflictAnswerIsDistinctFromDesignAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer string
+		want   bool
+	}{
+		{"recorded amendment", "Recorded amendment amend-1 (seq 1)\nCriteria: ...", true},
+		{"ordinary design answer", "Use lock order A then B.", false},
+		{"blank answer", "", false},
+	} {
+		if got := conflictAnswerRecordsAmendment(item.Conflict{AnswerDetail: tc.answer}); got != tc.want {
+			t.Errorf("%s: amendment=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestDesignAnswerResumePromptCarriesAnswerNotStaleObstacle(t *testing.T) {
 	t.Parallel()
 	c := item.Conflict{
-		Text:         "Obstacle: c6 cannot be met as written. Design-seat prompt follows.",
-		AnswerDetail: "Recorded amendment amend-1 (seq 1)\nCriteria (the amended text replaces the criterion of the same ID):\n- c6 replace: Design seat updates slice table",
+		Text:         "Obstacle: lock order is unclear. Design-seat prompt follows.",
+		AnswerDetail: "Use lock order A then B and keep both locks in one scope.",
 	}
-	got := amendedResumePrompt(c)
-	if !strings.Contains(got, "c6 replace: Design seat updates slice table") {
-		t.Fatalf("resume prompt missing amended criterion:\n%s", got)
+	got := designAnswerResumePrompt(c)
+	if !strings.Contains(got, c.AnswerDetail) {
+		t.Fatalf("resume prompt missing design answer:\n%s", got)
 	}
 	if strings.Contains(got, "Design-seat prompt follows") {
 		t.Fatalf("resume prompt still carries the stale obstacle:\n%s", got)
 	}
-	if fallback := amendedResumePrompt(item.Conflict{Text: "obstacle"}); fallback != "obstacle" {
+	if fallback := designAnswerResumePrompt(item.Conflict{Text: "obstacle"}); fallback != "obstacle" {
 		t.Fatalf("no answer text should keep the obstacle text, got %q", fallback)
 	}
 }

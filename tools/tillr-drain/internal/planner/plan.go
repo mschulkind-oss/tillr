@@ -4079,9 +4079,17 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		if decision.ConflictID != "" {
 			decision.Reason = triage.ReasonConflictAnswered
-			if returned != nil && answeredObstacle != nil && decision.WorkerSessionReason == "resumed-worker" {
+			if returned != nil && answeredObstacle != nil && conflictAnswerRecordsAmendment(conflict) {
+				// An amendment replaces the request the parked build session was working from.
+				// Deliver the answer in a fresh build brief instead of reopening that session
+				// with a design-seat continuation prompt.
+				decision.WorkerSessionReason = "amendment-restart"
+				decision.RunRequest.SessionTurn = false
+				decision.RunRequest.ResumePrompt = ""
+				decision.RunRequest.FreshSession = true
+			} else if returned != nil && answeredObstacle != nil && decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
-				decision.RunRequest.ResumePrompt = amendedResumePrompt(conflict)
+				decision.RunRequest.ResumePrompt = designAnswerResumePrompt(conflict)
 			} else if conflict.ObjectorHeadSHA != "" {
 				reason := flowgraph.ObjectorSessionReason(conflict, decision.RunRequest)
 				decision.WorkerSessionReason = reason
@@ -8750,12 +8758,17 @@ func judgeStageNext(d Decision) bool {
 	return stage.Kind == "agent" && stage.Seat == "review"
 }
 
-// amendedResumePrompt is the brief a worker resumed after a conflict-answer gets. A recorded
-// amendment's text (replaced criteria, readings, scope) replaces the stale obstacle and
-// design-seat prompt; the obstacle text stays only when no answer text was recorded.
-func amendedResumePrompt(c item.Conflict) string {
+// designAnswerResumePrompt is the brief a worker resumed after a non-amending design answer gets.
+func designAnswerResumePrompt(c item.Conflict) string {
 	if strings.TrimSpace(c.AnswerDetail) == "" {
 		return c.Text
 	}
 	return "The design seat answered your obstacle. Continue the same attempt from this answer, preserving existing work.\n\n" + c.AnswerDetail
+}
+
+// conflictAnswerRecordsAmendment identifies the canonical answer text written by
+// internal/amendment.AnswerText. A session that predates that amendment cannot safely
+// continue against the replaced request text.
+func conflictAnswerRecordsAmendment(c item.Conflict) bool {
+	return strings.HasPrefix(strings.TrimSpace(c.AnswerDetail), "Recorded amendment ")
 }
