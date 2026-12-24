@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
@@ -1965,6 +1966,45 @@ func (l *Loop) sweepLaneScratch(ctx context.Context, lanes map[string]bool, maxR
 		l.reportf("loop: swept %d stale lane scratch dir(s) (freed %s)\n",
 			len(rep.Pruned), worktreebudget.FormatBytes(rep.FreedBytes))
 	}
+}
+
+// recoverAbandonedDetachedSlots runs one detached-slot recovery pass over this loop's
+// roots, retaining every slot the loop itself still owns.
+func (l *Loop) recoverAbandonedDetachedSlots(ctx context.Context, trigger string) (detachedpool.RecoveryReport, error) {
+	opts := detachedpool.RecoverOptions{
+		RepoRoot: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Getenv: l.getenv, GitEnv: l.cfg.ChildEnv,
+	}
+	ps, _ := l.cfg.Steps.(*ProcessSteps)
+	if ps != nil {
+		opts.Getenv = ps.childEnvValue
+		if opts.RepoRoot == "" {
+			opts.RepoRoot = ps.Root
+		}
+		if opts.LaneRoot == "" {
+			opts.LaneRoot = ps.LaneRoot
+		}
+	}
+	opts.LocalOwns = func(wt string) bool {
+		if ps != nil && ps.ownsReplayWorktree(wt) {
+			return true
+		}
+		l.heavyState.DetachedPoolMu.Lock()
+		pool := l.heavyState.DetachedPool
+		l.heavyState.DetachedPoolMu.Unlock()
+		return pool != nil && pool.Owns(wt)
+	}
+	rep, err := RecoverAbandonedDetachedSlots(ctx, opts)
+	recovery := DetachedSlotRecovery{Trigger: trigger, Report: rep}
+	if recovery.Empty() {
+		return rep, err
+	}
+	l.reportf("loop: %s\n", recovery.Summary())
+	if l.cfg.Store != "" {
+		if recordErr := recovery.Record(ctx, l.cfg.Store, opts.RepoRoot, l.collectNow()); recordErr != nil {
+			l.reportf("loop: recording detached-slot recovery failed: %v\n", recordErr)
+		}
+	}
+	return rep, err
 }
 
 // runPeriodicDirGC runs a bounded .tillr/ retention pass at most once per

@@ -1652,7 +1652,8 @@ func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decisi
 	if spec != nil && spec.PreviousRunID != "" {
 		prevRunID = spec.PreviousRunID
 	}
-	return l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID, result)
+	_, handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID, result)
+	return handled, err
 }
 
 // advanceStaleWorkflowSpecForLandedBlockers advances or rebases a workflow
@@ -1735,11 +1736,11 @@ func (l *Loop) restageAnsweredConflict(ctx context.Context, decision *Decision, 
 		if prevRunID == "" {
 			prevRunID = conflict.RunID
 		}
-		handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, l.laneDirPath(decision.LaneID), l.laneTarget(decision.LaneID), itemBase, target, "landed conflict answer", prevRunID, result)
+		replayed, handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, l.laneDirPath(decision.LaneID), l.laneTarget(decision.LaneID), itemBase, target, "landed conflict answer", prevRunID, result)
 		if err != nil || handled {
 			return handled, err
 		}
-		candidate = spec.KeptHeadSHA
+		candidate = replayed
 	}
 	if candidate == "" || candidate == target {
 		spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
@@ -1883,24 +1884,31 @@ func (l *Loop) advanceStaleSpec(ctx context.Context, decision *Decision, spec *S
 	if spec.PreviousRunID != "" {
 		prevRunID = spec.PreviousRunID
 	}
-	return l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, blockerSHA, "landed blocker "+blockerID, prevRunID, result)
+	_, handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, spec, laneDir, worktree, itemBase, blockerSHA, "landed blocker "+blockerID, prevRunID, result)
+	return handled, err
 }
 
-func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID string, result *LoopResult) (bool, error) {
+// rebaseWorkflowLaneOntoTarget replays the lane's prior node work from itemBase onto
+// targetSHA and advances spec and decision to the result. It returns the commit the lane
+// now stands on: the replayed head, or targetSHA itself when no prior work could be
+// restored. Callers that need the replayed work must read that head rather than
+// spec.KeptHeadSHA, which is cleared when a missing worktree is restored and continued in
+// place. handled means the rebase conflicted and was routed; the head is then empty.
+func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decision, spec *StageSpec, laneDir, worktree, itemBase, targetSHA, targetReason, prevRunID string, result *LoopResult) (head string, handled bool, err error) {
 	restoredMissing := false
 	if _, statErr := os.Stat(filepath.Join(worktree, ".git")); os.IsNotExist(statErr) {
 		fresh, err := l.restageMissingWorktreeForBetweenNodeRebase(ctx, decision, spec, laneDir, worktree, prevRunID, targetSHA, targetReason, itemBase)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
 		if fresh {
-			return false, nil
+			return targetSHA, false, nil
 		}
 		restoredMissing = true
 	}
 	headBefore, err := l.revParse(ctx, worktree, "HEAD")
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	targetHead := headBefore
 	if spec != nil && !spec.Continue && spec.KeptHeadSHA != "" && headBefore != spec.KeptHeadSHA {
@@ -1916,7 +1924,7 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 		Workflow: decision.WorkflowRef(),
 	}
 	if err := l.restoreCandidateLane(ctx, cand, targetHead); err != nil {
-		return false, err
+		return "", false, err
 	}
 	rebase := func() error {
 		_, err := l.git(ctx, worktree, "rebase", "--onto", targetSHA, itemBase)
@@ -1929,23 +1937,23 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 		conflictErr := l.abortCandidateRebase(ctx, cand, targetSHA, err)
 		c := asCandidateRebaseConflict(conflictErr)
 		if c == nil || l.cfg.Store == "" {
-			return false, conflictErr
+			return "", false, conflictErr
 		}
 		if prevRunID != "" {
 			if pErr := l.preserveWork(ctx, decision.LaneID, prevRunID, "between-node rebase conflict"); pErr != nil {
-				return false, pErr
+				return "", false, pErr
 			}
 		}
 		l.resolveBetweenNodeConflictCandidate(ctx, *decision, &cand)
 		if _, _, cfErr := l.routeConflict(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports, RebaseTargetSHA: c.Tip}, result, &PassTiming{}, decision); cfErr != nil {
-			return false, cfErr
+			return "", false, cfErr
 		}
 		// The candidate is pinned for evidence by conflictFix, but it is no longer the
 		// continuation to replay. Advance the lane's durable between-node boundary to
 		// the attempted target so a later missing worktree is staged fresh for the
 		// returned producer instead of restoring this exact conflicting commit.
 		if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, "", targetSHA, targetSHA); err != nil {
-			return false, err
+			return "", false, err
 		}
 		decision.NodeBaseSHA = targetSHA
 		if spec != nil {
@@ -1955,14 +1963,14 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 			spec.KeptItemBaseSHA = ""
 			spec.Continue = false
 		}
-		return true, nil
+		return "", true, nil
 	}
 	newHead, err := l.revParse(ctx, worktree, "HEAD")
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if err := l.recordBetweenNodeBaseFiles(laneDir, decision.LaneID, prevRunID, targetSHA, newHead); err != nil {
-		return false, err
+		return "", false, err
 	}
 	decision.NodeBaseSHA = newHead
 	if spec != nil {
@@ -2001,7 +2009,7 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 	}
 	l.reportf("loop: rebased %s between nodes onto %s (%s, node base %s)\n",
 		decision.ItemID, shortSHA(targetSHA), targetReason, shortSHA(newHead))
-	return false, nil
+	return newHead, false, nil
 }
 
 func (l *Loop) recordBetweenNodeBaseFiles(laneDir, laneID, prevRunID, itemBaseSHA, nodeBaseSHA string) error {
