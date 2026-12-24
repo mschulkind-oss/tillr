@@ -118,6 +118,15 @@ func ResolveStageMaxTurns(stage workflow.WorkflowStage, currentMaxTurns int) int
 // ExpressBounded reports whether the express pool has a limit, including a limit of zero.
 func (t Pass) ExpressBounded() bool { return t.ExpressLimit > 0 || t.ExpressLimitSet }
 
+// DerivedPathInputs names the settings revision each side loaded and the normalized
+// patterns of the paths the lander regenerates. The patterns apply only while the two
+// revisions are the same (D-FP11).
+type DerivedPathInputs struct {
+	PlannerRevision string
+	LanderRevision  string
+	Patterns        []string
+}
+
 // Pass is the pure planner's input. The store supplies lanes when none are offered.
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.
@@ -177,6 +186,9 @@ type Pass struct {
 	FullProofPending    bool               `json:"full_proof_pending,omitempty"`
 	// Build is supplied by a loop so the snapshot identifies that running binary.
 	Build *BuildStamp `json:"-"`
+	// DerivedPaths is the trusted regenerator declaration both this planner and the lander
+	// loaded. The zero value excludes nothing from a conflict set.
+	DerivedPaths DerivedPathInputs `json:"-"`
 	// WorkflowDefaults comes from settings.Read, never from a caller-supplied pass.
 	WorkflowDefaults map[string]string `json:"-"`
 	// SyncRoadmaps carries the loop's running [sync] roadmaps so planning does not
@@ -397,6 +409,8 @@ type Decision struct {
 	CycleResolution string `json:"cycle_resolution,omitempty"`
 	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.
 	ContendedPaths []string `json:"contended_paths,omitempty"`
+	// AntiCollision explains the soft disjoint preference behind a dispatch.
+	AntiCollision *AntiCollision `json:"anti_collision,omitempty"`
 	// Backend holds carry the closure evidence and what can reopen the backend.
 	BackendHoldCause string `json:"backend_hold_cause,omitempty"`
 	BackendHoldMover string `json:"backend_hold_mover,omitempty"`

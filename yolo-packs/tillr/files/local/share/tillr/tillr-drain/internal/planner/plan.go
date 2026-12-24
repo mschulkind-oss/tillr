@@ -1671,8 +1671,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		}
 	}
 	decisions := make([]record.Envelope, 0, len(items))
+	decided := make([]int, 0, len(items))
 	var itemOrder map[string]int
-	for idx, item := range items {
+	disjoint := p.newSoftDisjoint(items, edges, faults, works, pre)
+	for idx, item := range disjoint.order() {
 		work := works[item.ItemID]
 		if !tick.PlansItem(item.ItemID, work) {
 			continue
@@ -2720,18 +2722,20 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 			continue
 		}
+		disjoint.note(idx, &decision)
 		env, err := decisionEnvelope(decision, at)
 		if err != nil {
 			return nil, nil, err
 		}
 		decisions = append(decisions, env)
+		decided = append(decided, idx)
 		if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
 			claimed[decision.LaneID] = decision.ItemID
 		} else if reserved := p.pausedReserved[item.ItemID]; reserved != "" && (decision.Action == runhistory.ActionSettle || decision.Action == runhistory.ActionJudge) {
 			claimed[reserved] = item.ItemID
 		}
 	}
-	return decisions, claimed, nil
+	return disjoint.inQueueOrder(decisions, decided), claimed, nil
 }
 
 // planner is one tick's decision state: the tick, the policy, the store's item states and
