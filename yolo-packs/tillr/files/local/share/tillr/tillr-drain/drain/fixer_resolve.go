@@ -785,6 +785,161 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 	return nil
 }
 
+// cancelStaleQueuedHeavyRepairs resolves generated heavy-repair-* items once a newer
+// refs/tillr/green commit proves the commit named in their filing criterion. A live
+// run remains in control of its item; resolving only idle in-queue items also leaves a
+// deliberate blocked repair for the owner.
+func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) error {
+	if l.cfg.Root == "" || l.cfg.Store == "" {
+		return nil
+	}
+	greenSHA := optionalCommit(ctx, l.cfg.Root, GreenRef)
+	if greenSHA == "" {
+		return nil
+	}
+
+	type queuedRepair struct {
+		id, target string
+	}
+	var queued []queuedRepair
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT i.item_id, COALESCE(c.text, '')
+			FROM items i
+			JOIN item_criteria c ON c.item_id=i.item_id AND c.criterion_id='heavy-repair'
+			WHERE i.item_id LIKE 'heavy-repair-%' AND i.state=?
+			ORDER BY i.item_id`, StateInQueue)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, text string
+			if err := rows.Scan(&id, &text); err != nil {
+				return err
+			}
+			if short := heavyRepairTargetSHA(text); short != "" {
+				queued = append(queued, queuedRepair{id: id, target: short})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		kept := queued[:0]
+		for _, q := range queued {
+			live, err := fixerKeepsLive(r, q.id)
+			if err != nil {
+				return err
+			}
+			if !live {
+				kept = append(kept, q)
+			}
+		}
+		queued = kept
+		return nil
+	}); err != nil || len(queued) == 0 {
+		return err
+	}
+
+	type staleRepair struct {
+		id, reason string
+	}
+	var stale []staleRepair
+	for _, q := range queued {
+		red, err := resolveCommit(ctx, l.cfg.Root, q.target)
+		if err != nil {
+			return err
+		}
+		if red == "" || red == greenSHA {
+			continue
+		}
+		past, err := containsCommit(ctx, l.cfg.Root, red, greenSHA)
+		if err != nil {
+			return err
+		}
+		if past {
+			stale = append(stale, staleRepair{
+				id:     q.id,
+				reason: fmt.Sprintf("auto-resolved stale heavy repair: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red)),
+			})
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	var reports reportBuffer
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, c := range stale {
+			var state string
+			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, c.id).Scan(&state); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
+			}
+			if state != StateInQueue {
+				continue
+			}
+			live, err := fixerKeepsLive(tx.Reader(), c.id)
+			if err != nil {
+				return err
+			}
+			if live {
+				continue
+			}
+			// The same proof marker that exempts stale fixers from a false
+			// resolved-elsewhere-after-run alert applies to generated heavy repairs.
+			if err := appendEffect(tx, FixerProvedKind, c.id, fixerProof{
+				FixerItem: c.id,
+				Green:     greenSHA,
+				ProvedAt:  at.Format("2006-01-02T15:04:05.000Z"),
+			}, at); err != nil {
+				return err
+			}
+			if _, err := item.SetStateWithReceipt(ctx, tx, c.id, StateResolvedElsewhere, at, item.MoveReceipt{
+				Reason:      c.reason,
+				By:          Utility,
+				ResolvesVia: "commit:" + greenSHA,
+			}); err != nil {
+				return err
+			}
+			reports.addf("loop: %s %s\n", c.id, c.reason)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	l.flushReports(reports)
+	return nil
+}
+
+func heavyRepairTargetSHA(criteriaText string) string {
+	const marker = "observed failing at "
+	_, after, ok := strings.Cut(criteriaText, marker)
+	if !ok {
+		return ""
+	}
+	var sha strings.Builder
+	for _, r := range after {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') {
+			sha.WriteRune(r)
+			continue
+		}
+		break
+	}
+	out := sha.String()
+	if len(out) < 7 || len(out) > 40 {
+		return ""
+	}
+	return out
+}
+
 func (l *Loop) disabledTestsPath() string {
 	path := l.postLandingSettings().DisabledTestsPath()
 	if l.cfg.Root != "" {

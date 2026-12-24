@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -62,6 +65,94 @@ func TestStaleFixerAutoCancelOnGreenAdvance(t *testing.T) {
 	}
 	if got := fixerState(t, f, blockedFixer); got != StateBlocked {
 		t.Fatalf("blocked fixer state = %s, want %s (only queued fixers auto-cancel)", got, StateBlocked)
+	}
+}
+
+func TestStaleHeavyRepairAutoResolvesAfterGreenAdvancesPastTarget(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-declared")
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, red)
+
+	fileRepair := func(tip string) {
+		t.Helper()
+		if err := heavycadence.FileBestEffortRepairs(ctx, heavycadence.RepairInput{
+			Root:      f.root,
+			StorePath: f.storePath,
+			TrunkRef:  TrunkRef,
+			TipSHA:    tip,
+			Checks: []heavy.HeavyCheck{{
+				CheckID: "go-test-example",
+				Detail:  "still failing",
+			}},
+			Now: l.cfg.Now().UTC(),
+			FinishedFunc: func(d definition.Definition, state string) bool {
+				return d.IsFinished(state)
+			},
+		}); err != nil {
+			t.Fatalf("FileBestEffortRepairs(%s): %v", shortSHA(tip), err)
+		}
+	}
+	fileRepair(red)
+
+	var repairID string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT item_id FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&repairID)
+	})
+	if err := l.cancelStaleQueuedHeavyRepairs(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedHeavyRepairs at target: %v", err)
+	}
+	if got := fixerState(t, f, repairID); got != StateInQueue {
+		t.Fatalf("repair at green == target = %s, want %s", got, StateInQueue)
+	}
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "green past repair")
+	green := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, green)
+	if err := l.cancelStaleQueuedHeavyRepairs(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedHeavyRepairs after green advance: %v", err)
+	}
+	if got := fixerState(t, f, repairID); got != StateResolvedElsewhere {
+		t.Fatalf("repair after green advance = %s, want %s", got, StateResolvedElsewhere)
+	}
+	if n := countStoreEvents(t, f.storePath, FixerProvedKind, repairID); n != 1 {
+		t.Fatalf("%s events for resolved repair = %d, want 1", FixerProvedKind, n)
+	}
+
+	// The resolved item no longer deduplicates a later red episode for the same check.
+	fileRepair(green)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		var nextID, nextState string
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 2 {
+			t.Fatalf("heavy repair count after second red = %d, want 2", count)
+		}
+		if err := r.QueryRow(`SELECT item_id, state FROM items WHERE item_id LIKE 'heavy-repair-%' ORDER BY item_id DESC LIMIT 1`).Scan(&nextID, &nextState); err != nil {
+			return err
+		}
+		if nextID != repairID+"-2" || nextState != StateInQueue {
+			t.Fatalf("fresh repair = (%q, %q), want (%q, %q)", nextID, nextState, repairID+"-2", StateInQueue)
+		}
+		return nil
+	})
+}
+
+func TestHeavyRepairTargetSHA(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want string
+	}{
+		{"heavy checks pass on trunk (observed failing at 1234567890ab)", "1234567890ab"},
+		{"heavy checks pass on trunk (observed failing at 1234567890ab). log: heavy.log", "1234567890ab"},
+		{"heavy checks pass on trunk (observed failing at short)", ""},
+		{"unrelated criterion", ""},
+	} {
+		if got := heavyRepairTargetSHA(tc.text); got != tc.want {
+			t.Fatalf("heavyRepairTargetSHA(%q) = %q, want %q", tc.text, got, tc.want)
+		}
 	}
 }
 
