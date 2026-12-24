@@ -1664,6 +1664,22 @@ func (l *Loop) landingState(ctx context.Context, itemID, runID, session string) 
 	return state, err
 }
 
+// designAnswerToolResultCurrent reports whether the stored result keeps the echoed worker
+// conflict out of the leading payload. A committed document can contribute an answer body that
+// differs from the conflict's stored summary, so the test keys on the prompt markers rather
+// than requiring exact payload equality.
+func designAnswerToolResultCurrent(result, answer, headSHA string) bool {
+	if headSHA != "" && !strings.Contains(result, headSHA) {
+		return false
+	}
+	answerAt := strings.Index(result, answer)
+	if answerAt < 0 {
+		return false
+	}
+	prefix := result[:answerAt]
+	return !strings.Contains(prefix, "\nOBSTACLE:") && !strings.Contains(prefix, "\nTRIED:")
+}
+
 func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSpec) error {
 	state, err := l.landingState(ctx, d.ItemID, d.RunRequest.RunID, spec.SessionID)
 	if err != nil {
@@ -1701,10 +1717,7 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 		}
 		if conflict != nil {
 			text := resumedDesignAnswer(*conflict)
-			currentAnswer := strings.Contains(answer.Text, text)
-			if conflict.AnswerHead != "" {
-				currentAnswer = currentAnswer && strings.Contains(answer.Text, conflict.AnswerHead)
-			}
+			currentAnswer := designAnswerToolResultCurrent(answer.Text, text, conflict.AnswerHead)
 			if !currentAnswer {
 				if conflict.AnswerHead != "" {
 					text = designAnswerDetail(text, conflict.AnswerHead, conflict.AnswerDetail, "")

@@ -111,6 +111,21 @@ func TestResumedDesignAnswerLeadsWithLatestAnswer(t *testing.T) {
 	}
 }
 
+// A legacy tool result may contain the right design answer after a full conflict prompt. That
+// result is stale for resume purposes: bounding it can remove the only useful part.
+func TestDesignAnswerToolResultMustLeadWithAnswer(t *testing.T) {
+	const answer = "Use lock order A then B."
+	prompt := "OBSTACLE: seat\nTRIED: " + strings.Repeat("two lock orders deadlocked; ", 150) + "\n" + designSeatBoilerplate
+
+	if designAnswerToolResultCurrent("ANSWER: design-answer\n"+prompt+"\n"+answer+"\nDesign answer commit: abc123", answer, "abc123") {
+		t.Fatal("tool result with the answer behind the conflict prompt was treated as current")
+	}
+	current := "ANSWER: design-answer\n" + answer + "\nDesign answer commit: abc123"
+	if !designAnswerToolResultCurrent(current, answer, "abc123") {
+		t.Fatal("tool result leading with the design answer was treated as stale")
+	}
+}
+
 // A committed design answer leads its payload with the answer, not the commit line, and a
 // conflict detail or body that repeats the answer is not appended a second time.
 func TestDesignAnswerDetailLeadsWithTheAnswer(t *testing.T) {
