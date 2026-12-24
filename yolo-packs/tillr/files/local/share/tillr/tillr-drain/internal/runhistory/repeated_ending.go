@@ -867,6 +867,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			// ending anyway, the next attempt is a protocol repair, not a failed candidate.
 			acquitted = true
 		}
+		if step == RefusalLeftUndoneInvalid || step == RefusalLeftUndoneNotRequest {
+			// LEFT-UNDONE targeting is rejected before the candidate reaches gate or judge.
+			// It is a correctable ending-call/protocol error, not a failed work attempt.
+			acquitted = true
+		}
 		if step == drainmodel.ReasonJudgeUnreadable || step == RefusalVerifyNoVerdict {
 			acquitted = true
 		}

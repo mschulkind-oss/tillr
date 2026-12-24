@@ -170,6 +170,34 @@ func TestLeftUndoneValidationAndRecording(t *testing.T) {
 	}
 }
 
+func TestLeftUndoneCanonicalizesMarkdownAndWhitespaceInQuote(t *testing.T) {
+	s, id := openAmendStore(t)
+	var recorded []item.LeftUndoneEntry
+	if err := write(t, s, func(ctx context.Context, tx *store.Tx) error {
+		var err error
+		recorded, err = item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+			ItemID:  id,
+			RunID:   "run-normalized-quote",
+			HeadSHA: "abc123",
+			Entries: []item.LeftUndoneEntryInput{{
+				Quote:    "Update the `slice table`  to mark this slice built.",
+				Reason:   item.LeftUndoneReasonOtherSeat,
+				Evidence: "the design seat owns the table",
+			}},
+			At: time.Date(2026, 12, 19, 7, 0, 0, 0, time.UTC),
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("RecordLeftUndone: %v", err)
+	}
+	if len(recorded) != 1 {
+		t.Fatalf("recorded = %+v, want one entry", recorded)
+	}
+	if want := "Update the slice table to mark this slice built."; recorded[0].Quote != want {
+		t.Fatalf("recorded quote = %q, want exact saved-words span %q", recorded[0].Quote, want)
+	}
+}
+
 func TestLeftUndoneAcceptsFilerCriteriaWithStandardLikeIDs(t *testing.T) {
 	s, id := openAmendStore(t)
 	// A filer criterion stored under the standard id c1 with text that is not the standard text,

@@ -259,6 +259,67 @@ func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	}
 }
 
+func TestReadCircuitBreakerStatesAcquitsPreJudgeLeftUndoneRefusals(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseAt := time.Date(2026, 12, 19, 7, 0, 0, 0, time.UTC)
+	cases := []struct {
+		itemID string
+		step   string
+	}{
+		{"item-left-undone-quote", RefusalLeftUndoneInvalid},
+		{"item-left-undone-context", RefusalLeftUndoneNotRequest},
+	}
+	var itemIDs []string
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, tc := range cases {
+			itemIDs = append(itemIDs, tc.itemID)
+			for i := 1; i <= 4; i++ {
+				runID := fmt.Sprintf("run-%s-%d", tc.itemID, i)
+				at := baseAt.Add(time.Duration(i) * time.Minute)
+				if _, err := tx.Exec(
+					`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+					 VALUES (?, ?, 'lane-1', 'pi', ?, 1, ?, ?, '[]', ?, 100000)`,
+					runID, tc.itemID, run.StateExited, at.UnixMilli(), at.Add(time.Second).UnixMilli(), i,
+				); err != nil {
+					return err
+				}
+				if _, err := tx.Append(event.Event{
+					Kind: storelog.RefusalKind, ObjectType: "run", ObjectID: &runID,
+					Payload: fmt.Appendf(nil, `{"item_id":%q,"step":%q,"detail":"land LEFT-UNDONE quote syntax"}`, tc.itemID, tc.step),
+					At:      at,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := ReadCircuitBreakerStatesForItems(r, itemIDs)
+		if err != nil {
+			return err
+		}
+		for _, tc := range cases {
+			state := got[tc.itemID]
+			if state.Tripped || state.FailedAttempts != 0 || state.TotalAttempts != 0 || state.CumulativeTokens != 0 {
+				t.Fatalf("%s = %+v, want pre-judge %s refusals acquitted", tc.itemID, state, tc.step)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadCircuitBreakerStatesAcquitsStaleBaseGateNoVerdict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

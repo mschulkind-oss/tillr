@@ -53,6 +53,49 @@ function savedRequestWords(briefPath?: string): string | undefined {
 	return match ? raw.slice(match.index + match[0].length) : undefined;
 }
 
+function canonicalLeftUndoneQuote(quote: string, requestWords: string): string | undefined {
+	const normalize = (input: string) => {
+		let text = "";
+		const starts: number[] = [];
+		const ends: number[] = [];
+		let pendingSpaceStart = -1;
+		let pendingSpaceEnd = -1;
+		const append = (value: string, start: number, end: number) => {
+			for (let j = 0; j < value.length; j++) {
+				starts.push(start);
+				ends.push(end);
+			}
+			text += value;
+		};
+		for (let i = 0; i < input.length;) {
+			const char = String.fromCodePoint(input.codePointAt(i) ?? 0);
+			const end = i + char.length;
+			if (char === "`") {
+				i = end;
+				continue;
+			}
+			if (/\s/u.test(char)) {
+				if (pendingSpaceStart < 0) pendingSpaceStart = i;
+				pendingSpaceEnd = end;
+				i = end;
+				continue;
+			}
+			if (pendingSpaceStart >= 0 && text) append(" ", pendingSpaceStart, pendingSpaceEnd);
+			pendingSpaceStart = -1;
+			pendingSpaceEnd = -1;
+			append(char, i, end);
+			i = end;
+		}
+		return { text, starts, ends };
+	};
+	const quoted = normalize(quote);
+	if (!quoted.text) return undefined;
+	const saved = normalize(requestWords);
+	const at = saved.text.indexOf(quoted.text);
+	if (at < 0) return undefined;
+	return requestWords.slice(saved.starts[at], saved.ends[at + quoted.text.length - 1]);
+}
+
 function validateLeftUndone(raw: unknown, requestWords: string | undefined) {
 	if (raw === undefined) return undefined;
 	if (requestWords === undefined) {
@@ -66,9 +109,10 @@ function validateLeftUndone(raw: unknown, requestWords: string | undefined) {
 			throw new Error(`left_undone[${i}] must be an object.`);
 		}
 		const rec = item as Record<string, unknown>;
-		const quote = typeof rec.quote === "string" ? rec.quote : "";
+		const rawQuote = typeof rec.quote === "string" ? rec.quote : "";
+		const quote = rawQuote ? canonicalLeftUndoneQuote(rawQuote, requestWords) : "";
 		const criterionId = typeof rec.criterion_id === "string" ? rec.criterion_id.trim() : "";
-		if (!quote && !criterionId) {
+		if (!quote && !rawQuote && !criterionId) {
 			throw new Error(`left_undone[${i}] must provide a non-empty quote or criterion_id.`);
 		}
 		const reason = typeof rec.reason === "string" ? rec.reason.trim() : "";
@@ -79,10 +123,10 @@ function validateLeftUndone(raw: unknown, requestWords: string | undefined) {
 		if (!evidence) {
 			throw new Error(`left_undone[${i}].evidence must be non-empty.`);
 		}
-		if (quote && !requestWords.includes(quote)) {
+		if (rawQuote && !quote) {
 			throw new Error(
-				`Your LEFT-UNDONE quote ${JSON.stringify(quote)} is not found byte for byte in the saved request words below. ` +
-				`Copy each quote exactly from these words, or name a filer criterion_id instead.\n\nSaved request words:\n${requestWords}`,
+				`Your LEFT-UNDONE quote ${JSON.stringify(rawQuote)} is not found in the saved request words, even after ignoring inline Markdown backticks and whitespace. ` +
+				`Correct it or name a filer criterion_id, then call land again in this session; do not exit.\n\nSaved request words:\n${requestWords}`,
 			);
 		}
 		const entry: Record<string, string> = { reason, evidence };

@@ -1,13 +1,14 @@
 package item
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -98,6 +99,65 @@ type LeftUndoneAnswerInput struct {
 	At          time.Time
 }
 
+type normalizedLeftUndoneQuote struct {
+	text   string
+	starts []int
+	ends   []int
+}
+
+func normalizeLeftUndoneQuote(input string) normalizedLeftUndoneQuote {
+	var out normalizedLeftUndoneQuote
+	var b strings.Builder
+	spaceStart, spaceEnd := -1, -1
+	appendRune := func(value string, start, end int) {
+		for range len(value) {
+			out.starts = append(out.starts, start)
+			out.ends = append(out.ends, end)
+		}
+		b.WriteString(value)
+	}
+	for at := 0; at < len(input); {
+		r, size := utf8.DecodeRuneInString(input[at:])
+		end := at + size
+		if r == '`' {
+			at = end
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if spaceStart < 0 {
+				spaceStart = at
+			}
+			spaceEnd = end
+			at = end
+			continue
+		}
+		if spaceStart >= 0 && b.Len() > 0 {
+			appendRune(" ", spaceStart, spaceEnd)
+		}
+		spaceStart, spaceEnd = -1, -1
+		appendRune(input[at:end], at, end)
+		at = end
+	}
+	out.text = b.String()
+	return out
+}
+
+// canonicalLeftUndoneQuote returns the exact request-words span matching quote after
+// inline Markdown backticks and whitespace differences are ignored.
+func canonicalLeftUndoneQuote(words, quote string) (string, bool) {
+	wanted := normalizeLeftUndoneQuote(quote)
+	if wanted.text == "" {
+		return "", false
+	}
+	saved := normalizeLeftUndoneQuote(words)
+	at := strings.Index(saved.text, wanted.text)
+	if at < 0 {
+		return "", false
+	}
+	end := at + len(wanted.text) - 1
+	return words[saved.starts[at]:saved.ends[end]], true
+}
+
 // ValidateLeftUndoneEntries validates a worker's left-undone entries against a filed request's
 // saved words and filer criteria (§7.2, D-RA7).
 func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUndoneEntryInput) error {
@@ -140,8 +200,10 @@ func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUnd
 		if quote == "" && cid == "" {
 			return Rejectionf("left-undone-target", itemID, "left_undone[%d] must name a quote from request_words or a filer criterion_id", i)
 		}
-		if quote != "" && !bytes.Contains(words, []byte(quote)) {
-			return Rejectionf("quote-mismatch", itemID, "left_undone[%d].quote is not found byte for byte in the saved words: %q", i, quote)
+		if quote != "" {
+			if _, ok := canonicalLeftUndoneQuote(string(words), quote); !ok {
+				return Rejectionf("quote-mismatch", itemID, "left_undone[%d].quote is not found in the saved words after ignoring inline Markdown backticks and whitespace: %q", i, quote)
+			}
 		}
 		if cid != "" {
 			if standardCriteria[cid] {
@@ -173,6 +235,16 @@ func RecordLeftUndone(ctx context.Context, tx *store.Tx, in LeftUndoneInput) ([]
 	if err := ValidateLeftUndoneEntries(tx.Reader(), in.ItemID, in.Entries); err != nil {
 		return nil, err
 	}
+	entries := append([]LeftUndoneEntryInput(nil), in.Entries...)
+	words, err := RequestWords(tx.Reader(), in.ItemID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		if entries[i].Quote != "" {
+			entries[i].Quote, _ = canonicalLeftUndoneQuote(string(words), entries[i].Quote)
+		}
+	}
 	existing, err := leftUndoneForRun(tx.Reader(), in.ItemID, in.RunID)
 	if err != nil {
 		return nil, err
@@ -188,8 +260,8 @@ func RecordLeftUndone(ctx context.Context, tx *store.Tx, in LeftUndoneInput) ([]
 	if in.At.IsZero() {
 		at = time.Now().UTC()
 	}
-	out := make([]LeftUndoneEntry, 0, len(in.Entries))
-	for i, e := range in.Entries {
+	out := make([]LeftUndoneEntry, 0, len(entries))
+	for i, e := range entries {
 		entry := LeftUndoneEntry{
 			EntryID:     fmt.Sprintf("lu-%s-%d", in.ItemID, total+i+1),
 			ItemID:      in.ItemID,

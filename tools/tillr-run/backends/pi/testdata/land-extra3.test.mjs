@@ -59,14 +59,18 @@ test('land accepts optional left_undone entries and rejects malformed ones befor
   assert.equal(existsSync(offer), false);
 
   const entries = [
-    { quote: 'Mark slice built.', reason: 'other-seat', evidence: 'only design marks slices built' },
+    { quote: 'Mark `slice`  built.', reason: 'other-seat', evidence: 'only design marks slices built' },
     { criterion_id: 'c5', reason: 'tree-does-not-establish', evidence: 'missing table' },
+  ];
+  const canonicalEntries = [
+    { quote: 'Mark slice built.', reason: 'other-seat', evidence: 'only design marks slices built' },
+    entries[1],
   ];
   const res = executeLand('c-ok', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', entries, undefined, brief);
   assert.equal(res.park, true);
   const recorded = JSON.parse(readFileSync(offer, 'utf8'));
   assert.equal(recorded.commit, head);
-  assert.deepEqual(recorded.left_undone, entries);
+  assert.deepEqual(recorded.left_undone, canonicalEntries);
 });
 
 test('land refuses left_undone on a non-request brief and a quote missing from the saved request words', (t) => {
@@ -97,7 +101,7 @@ test('land refuses left_undone on a non-request brief and a quote missing from t
   const brief = requestBrief(dir, 'Mark slice built. Keep the table.');
   assert.throws(
     () => executeLand('c-para', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', [{ quote: 'sanitizeTicket and aggregation', reason: 'other-seat', evidence: 'sibling owns it' }], undefined, brief),
-    /not found byte for byte[\s\S]*Saved request words:\n/,
+    /not found in the saved request words[\s\S]*call land again[\s\S]*Saved request words:\n/,
   );
   assert.equal(existsSync(offer), false);
 });
