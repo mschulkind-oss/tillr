@@ -146,19 +146,18 @@ func TillrModule(p string) (string, bool) {
 // that is never a run's to touch, whatever command it chose. It is stated in paths because a
 // fence is paths, and the same list holds for every item, so it is not a per-item value.
 //
-// The one path outside the fence that is a run's own is its scratch directory, and it is a
-// bullet here because this is the only place a worker is told where scratch belongs: a
-// scratch directory a worker cannot find is a scratch directory it puts in the repository,
-// which is the fence violation the per-run durable directory exists to prevent. The path is
-// the one `run exec` exports as YOLO_DURABLE_DIR, so it is a value and not a constant.
+// The one path outside the fence that is a run's own is stated separately from the denied
+// list: a worker needs a clear, writable scratch exception rather than a path that looks
+// forbidden. The path is the one `run exec` exports as YOLO_DURABLE_DIR, so it is a value and
+// not a constant.
 func OutOfFence(durableDir string) string {
 	return "- the store, under the repository's .tillr directory;\n" +
 		"- any other lane directory under the lane root;\n" +
 		"- the main checkout, unless this brief names it as the target;\n" +
 		"- git internals and refs other than the lane's own branch (including every patch/<fork> delivery branch);\n" +
 		"- .forks/ outside the lane's own fork checkout;\n" +
-		"- any edited or removed `tillr: item` directive comment. Only saved idea intake and document triage may add the declarations their task calls for;\n" +
-		"- your scratch directory, " + durableDir + ": it is not part of the change, and it is the one path outside the target worktree that is yours to write."
+		"- any edited or removed `tillr: item` directive comment. Only saved idea intake and document triage may add the declarations their task calls for.\n\n" +
+		"Writable exception outside the target: your run's scratch directory, " + durableDir + ". It is not part of the repository change, and it is the only path outside the target worktree that this run may write."
 }
 
 // ConflictBrief is the conflict a conflict-fix run is asked to resolve: the paths git

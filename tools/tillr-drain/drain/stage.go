@@ -994,6 +994,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		if err != nil {
 			return err
 		}
+		if spec.SplitCall != nil {
+			brief = splitCallReadOnlyBrief(brief, durableDir)
+		}
 		if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 			// Node instructions and carried context belong before the closing contract.
 			at := strings.LastIndex(brief, "\n## Finishing\n")
@@ -2123,6 +2126,65 @@ This item is a trunk-repair task. Pass the candidate (mark criteria done) when a
 2. The commit fixes a non-empty subset of the task's failing tests (or proves all named tests already pass).
 3. No regression or standing repository guard (such as TestArchitecture, pack-sync, format, or fast checks) fails.
 4. Every unmet named test from the task statement is accounted for in the builder report's ` + "`REMAINING-TESTS:`" + ` section with status (` + "`still-failing`" + `, ` + "`already-passing`" + `, ` + "`moved`" + `, or ` + "`other-cause`" + `) and one line of evidence (never silently dropped).`
+
+func briefSection(body, heading, nextHeading string) (string, bool) {
+	startMarker := "\n## " + heading + "\n"
+	start := strings.Index(body, startMarker)
+	if start < 0 {
+		return "", false
+	}
+	start += len(startMarker)
+	end := strings.Index(body[start:], "\n## "+nextHeading+"\n")
+	if end < 0 {
+		return "", false
+	}
+	return strings.TrimSpace(body[start : start+end]), true
+}
+
+func replaceBriefSection(body, heading, nextHeading, replacement string) string {
+	startMarker := "\n## " + heading + "\n"
+	start := strings.Index(body, startMarker)
+	if start < 0 {
+		return body
+	}
+	end := len(body)
+	if nextHeading != "" {
+		at := strings.Index(body[start+len(startMarker):], "\n## "+nextHeading+"\n")
+		if at < 0 {
+			return body
+		}
+		end = start + len(startMarker) + at
+	}
+	return body[:start] + startMarker + "\n" + strings.TrimSpace(replacement) + "\n\n" + body[end:]
+}
+
+func splitCallReadOnlyBrief(brief, durableDir string) string {
+	brief = replaceBriefSection(brief, "Scope and boundaries", "Seats", `This run is read-only. Inspect only the repository source and the context carried in this brief. Do not edit the target worktree, create a commit, modify git refs, or write the store.
+
+Do not touch denied paths:
+
+`+OutOfFence(durableDir))
+	brief = replaceBriefSection(brief, "Method", "Verification commands", `Inspect the donor and the carried criteria, then produce exactly one split statement or a no-split answer. Repository edits, commits, test fixes, and progress claims are out of scope. Run only read-only commands needed to assess the answer and write deliverables only in the scratch directory named above.`)
+	brief = replaceBriefSection(brief, "Verification commands", "Report shape", `Validate the answer against the carried split contract before ending: a split statement must be valid and cover every required criterion, while a no-split answer must carry the literal SPLIT-ANSWER and REASON lines. No repository test or build is required for this read-only assessment.`)
+
+	report := ""
+	if old, ok := briefSection(brief, "Report shape", "Stop conditions"); ok {
+		if start := strings.Index(old, "The only other ending is an **obstacle**:"); start >= 0 {
+			if end := strings.Index(old[start:], "These are not obstacles"); end >= 0 {
+				report = strings.TrimSpace(old[start : start+end])
+			}
+		}
+	}
+	if report == "" {
+		report = "If a fact this run cannot change prevents the answer, report one applicable OBSTACLE kind with its required evidence."
+	}
+	brief = replaceBriefSection(brief, "Report shape", "Stop conditions", `The goal of this run is one valid split-call answer in the report or declared scratch output. No repository commit is required or expected, and the target worktree must remain unchanged.
+
+`+report+`
+
+On success, end with one concise optional VERIFIED line and then RESULT: done. For an obstacle, give the obstacle and its required fields, then end with RESULT: blocked. RESULT: done means the split answer was delivered; it does not mean a commit exists.`)
+	return replaceBriefSection(brief, "Stop conditions", "", `There is no stop condition other than the delivered split answer or an obstacle named in Report shape.`)
+}
 
 func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, baseSHA, durableDir string, at time.Time) (briefValues, error) {
 	if recorded.ItemID == "" {

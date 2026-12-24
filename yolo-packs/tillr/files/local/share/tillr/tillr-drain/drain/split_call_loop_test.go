@@ -214,7 +214,13 @@ func TestSplitCallDesignBriefIncludesRequiredContextAndAnswerContract(t *testing
 	}
 
 	tmpl := filepath.Join(t.TempDir(), "brief-template.md")
-	writeForkFile(t, tmpl, "# {{ITEM_ID}} {{TITLE}}\n## Task\n{{TASK}}\n## Criteria\n{{CRITERION_1}}\n## Facts\n{{FACTS}}\n## Settled\n{{SETTLED}}\n")
+	writeForkFile(t, tmpl, "# {{ITEM_ID}} {{TITLE}}\n## Task\n{{TASK}}\n## Criteria\n{{CRITERION_1}}\n## Facts\n{{FACTS}}\n## Settled\n{{SETTLED}}\n"+
+		"## Scope and boundaries\n\nChange what the work needs, and nothing the work does not need. Do not change files outside the target worktree or touch denied paths:\n\n{{OUT_OF_FENCE_PATHS}}\n\nWhen the work is done, **commit it in the target worktree**.\n"+
+		"## Seats\n\n{{SEAT_LINES}}\n"+
+		"## Method\n\n{{METHOD}}\n"+
+		"## Verification commands\n\n{{VERIFICATION}}\n"+
+		"## Report shape\n\nThe goal of this run is one commit in the target. Do not end your turn until that commit exists.\n\nThe only other ending is an **obstacle**:\n\n| `OBSTACLE:` | When | Required lines |\n|---|---|---|\n| `definition` | item contradicts tree | evidence |\n\nThese are not obstacles. RESULT: done means the commit exists.\n"+
+		"## Stop conditions\n\nThere is no stop other than the commit and the obstacles in Report shape.\n")
 	stager := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Store: l.cfg.Store, Template: tmpl, Now: l.cfg.Now}
 	runID := "run-split-brief-test"
 	spec := StageSpec{
@@ -252,9 +258,23 @@ func TestSplitCallDesignBriefIncludesRequiredContextAndAnswerContract(t *testing
 		"SPLIT-ANSWER: no-split",
 		"REASON:",
 		"No repository edits or commits are required",
+		"Writable exception outside the target: your run's scratch directory",
+		"No repository commit is required or expected",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("brief missing %q:\n%s", want, brief)
+		}
+	}
+	for _, unwanted := range []string{
+		"When the work is done, **commit it in the target worktree**",
+		"The goal of this run is one commit in the target",
+		"Do not end your turn until that commit exists",
+		"RESULT: done means the commit exists",
+		"There is no stop other than the commit",
+		"- your scratch directory",
+	} {
+		if strings.Contains(brief, unwanted) {
+			t.Errorf("read-only split-call brief contains contradictory %q:\n%s", unwanted, brief)
 		}
 	}
 }
