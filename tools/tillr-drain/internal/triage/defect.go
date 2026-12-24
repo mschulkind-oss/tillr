@@ -209,6 +209,43 @@ func ToolingCommandName(command string) string {
 	return ""
 }
 
+// ToolingCommandMatchesRepoPath reports whether a command names a repository path by
+// running a CLI rooted at the first path component or by invoking a named path directly.
+// This gives a tracked tool such as `wharf up ...` with PATHS under wharf/ an owner without
+// allowing arbitrary untracked shell plumbing.
+func ToolingCommandMatchesRepoPath(command string, paths []string) bool {
+	for {
+		wrapped, ok := unwrapWorkingDirectoryCommand(command)
+		if !ok {
+			break
+		}
+		command = wrapped
+	}
+	name := ToolingCommandName(command)
+	if name == "" {
+		return false
+	}
+	words := strings.Fields(command)
+	for _, rawPath := range paths {
+		repoPath := strings.Trim(strings.TrimSpace(rawPath), "`\"'")
+		repoPath = strings.TrimPrefix(strings.TrimPrefix(repoPath, "./"), "/")
+		if repoPath == "" {
+			continue
+		}
+		if first, _, _ := strings.Cut(repoPath, "/"); first == name {
+			return true
+		}
+		for _, rawWord := range words[1:] {
+			word := strings.Trim(rawWord, "`\"'")
+			word = strings.TrimPrefix(word, "./")
+			if word == repoPath {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ephemeralToolingCommands names shell and git plumbing. A tooling obstacle whose command
 // is one of these failed in a lane's scratch shell, not in a repository tool, so it files no
 // defect item: the defect would be junk, and holding the item behind it waits on nothing.
@@ -240,6 +277,9 @@ func IsEphemeralToolingCommand(command string) bool {
 	if strings.TrimSpace(command) == "" {
 		return false
 	}
+	if wrapped, ok := unwrapWorkingDirectoryCommand(command); ok {
+		return IsEphemeralToolingCommand(wrapped)
+	}
 	name := ToolingCommandName(command)
 	if ephemeralToolingCommands[name] || hasUnquotedShellOperator(command) {
 		return true
@@ -251,6 +291,83 @@ func IsEphemeralToolingCommand(command string) bool {
 		}
 	}
 	return ephemeralInterpreters[strings.ToLower(name)] && isInlineInterpreterInvocation(command)
+}
+
+// unwrapWorkingDirectoryCommand removes a leading cd-and-run wrapper so classification
+// applies to the actual tool. Other unquoted shell composition remains subject to the
+// ephemeral-command rules.
+func unwrapWorkingDirectoryCommand(command string) (string, bool) {
+	rest := strings.TrimSpace(command)
+	var word string
+	var ok bool
+	for {
+		word, rest, ok = takeShellWord(rest)
+		if !ok {
+			return "", false
+		}
+		if !isEnvironmentAssignment(strings.Trim(word, "`\"'")) {
+			break
+		}
+		rest = strings.TrimSpace(rest)
+	}
+	if path.Base(strings.Trim(word, "`\"'")) != "cd" {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest)
+	word, rest, ok = takeShellWord(rest)
+	if !ok {
+		return "", false
+	}
+	if strings.Trim(word, "`\"'") == "--" {
+		word, rest, ok = takeShellWord(strings.TrimSpace(rest))
+		if !ok {
+			return "", false
+		}
+	}
+	if word == "" {
+		return "", false
+	}
+	rest = strings.TrimSpace(rest)
+	if !strings.HasPrefix(rest, "&&") {
+		return "", false
+	}
+	wrapped := strings.TrimSpace(rest[2:])
+	return wrapped, wrapped != ""
+}
+
+func takeShellWord(s string) (word, rest string, ok bool) {
+	var quote rune
+	escaped := false
+	for i, r := range s {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' && quote != '\'' {
+			escaped = true
+			continue
+		}
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		if r == '\'' || r == '"' {
+			quote = r
+			continue
+		}
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' || strings.ContainsRune(";&|<>", r) {
+			if i == 0 {
+				return "", s, false
+			}
+			return s[:i], s[i:], true
+		}
+	}
+	if s == "" || quote != 0 || escaped {
+		return "", s, false
+	}
+	return s, "", true
 }
 
 func hasUnquotedShellOperator(command string) bool {

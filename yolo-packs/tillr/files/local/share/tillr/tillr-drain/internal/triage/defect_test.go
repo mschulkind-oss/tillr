@@ -121,6 +121,7 @@ func TestIsEphemeralToolingCommandKeepsRepoToolDefects(t *testing.T) {
 		"tillr-gate check",
 		"go test ./internal/triage",
 		"go test -run 'TestAlpha|TestBeta' ./internal/triage",
+		"cd tools/tillr && go test ./...",
 		"make test",
 		"npm run lint",
 		"python3 -m pytest",
@@ -134,12 +135,30 @@ func TestIsEphemeralToolingCommandKeepsRepoToolDefects(t *testing.T) {
 	}
 }
 
+func TestToolingCommandMatchesRepoPath(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		command string
+		paths   []string
+		want    bool
+	}{
+		{command: "wharf up --level blocks", paths: []string{"wharf/internal/setup/blocks.go"}, want: true},
+		{command: "cd /workspace/repo && wharf up --level blocks", paths: []string{"wharf/internal/setup/blocks.go"}, want: true},
+		{command: "python3 scripts/check.py", paths: []string{"scripts/check.py"}, want: true},
+		{command: "pip install -r requirements.txt", paths: []string{"pyproject.toml"}, want: false},
+		{command: "git status", paths: []string{"wharf/internal/setup/blocks.go"}, want: false},
+	} {
+		if got := ToolingCommandMatchesRepoPath(row.command, row.paths); got != row.want {
+			t.Errorf("ToolingCommandMatchesRepoPath(%q, %q) = %v, want %v", row.command, row.paths, got, row.want)
+		}
+	}
+}
+
 func TestIsEphemeralToolingCommandClassifiesAdHocShellFailures(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{
 		"grep -rn needle .",
 		"jq . result.json",
-		"cd tools/tillr && go test ./...",
 		"go test ./... | tail -n 20",
 		`python3 -c "print('hi')"`,
 		`node -e "throw new Error('x')"`,

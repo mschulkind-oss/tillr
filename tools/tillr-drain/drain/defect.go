@@ -183,9 +183,13 @@ func (l *Loop) toolingPathsExistInRepo(o Obstacle, laneID string) bool {
 
 // toolingUnreproducible reports whether a tooling obstacle's command has no shim-compatible
 // reproduction in the repository, so a defect item for it could never be satisfied by a build
-// lane. Such an obstacle is escalated to the operator instead of filed. Without a configured
-// checkout there is no tree to derive a reproduction from, so nothing is escalated.
+// lane. A command tied to a repository PATHS entry is itself the reproduction. Other such
+// obstacles are escalated to the operator instead of filed. Without a configured checkout
+// there is no tree to derive a reproduction from, so nothing is escalated.
 func (l *Loop) toolingUnreproducible(o Obstacle) bool {
+	if triage.ToolingCommandMatchesRepoPath(o.Field("COMMAND"), o.List("PATHS")) {
+		return false
+	}
 	return l.cfg.Root != "" && triage.NoShimReproduction(l.cfg.Root, o.Field("COMMAND"), o.Field("EVIDENCE"))
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +31,9 @@ var ephemeralFourRuleMatrixRows = []struct {
 	{name: "rule4 tmp script", command: "/tmp/tc-probe/run.sh --check", want: "ephemeral"},
 	{name: "rule4 lane scratch script", command: "/workspace/.tillr/lanes/lane-a/scratch/run-1/probe.sh --check", want: "ephemeral"},
 	{name: "control quoted pipe in repo tool argument", command: `go test ./internal/triage -run "TestA|TestB"`, want: "defect"},
+	{name: "control bare repository CLI", command: "wharf up --level blocks", paths: "wharf/internal/setup/blocks.go", want: "defect"},
+	{name: "control repository CLI after cd wrapper", command: "cd /workspace/repo && wharf up --level blocks -v", paths: "wharf/internal/setup/blocks.go", want: "defect"},
+	{name: "control plumbing after cd wrapper remains ephemeral", command: "cd /workspace/repo && git status", want: "ephemeral"},
 	{name: "control repository script without reproduction", command: "./scripts/ec2-probe.sh --dry-run", want: "hold"},
 	{name: "control interpreter -m module without reproduction", command: "python3 -m tillr_probe --check", want: "hold"},
 	{name: "control build/test runner", command: "go test ./internal/triage -run TestX", want: "defect"},
@@ -93,6 +98,15 @@ func TestHoldToolingDefectEphemeralFourRuleMatrixWritesNoDefectHoldOrWait(t *tes
 	for _, row := range ephemeralFourRuleMatrixRows {
 		t.Run(row.name, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
+			if strings.HasPrefix(row.paths, "wharf/") {
+				path := filepath.Join(f.root, filepath.FromSlash(row.paths))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("package setup\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			evidence := "transient probe output: pid=1234"
 			runID := "run-eto1-" + strings.ReplaceAll(strings.ReplaceAll(row.name, " ", "-"), "/", "-")
 			d := Decision{ItemID: "item-a", RunRequest: &run.Request{RunID: runID, ItemID: "item-a"}}
