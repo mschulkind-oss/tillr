@@ -76,6 +76,34 @@ func TestCandidateCarriedKindClearsStaleHoldsAndConflictBindings(t *testing.T) {
 	}
 }
 
+func TestCandidateCarriedObservedTrunkOnlyPreservesGate(t *testing.T) {
+	t.Parallel()
+	const runID, itemID = "run-carried-observed", "item-carried-observed"
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+	cand := judgesettle.Candidate{ItemID: itemID, RunID: runID, LaneID: "lane-1", BaseSHA: "same-base", HeadSHA: "same-head", ObservedTrunk: "old-tip"}
+	work := &PendingWork{
+		Decision: Decision{ItemID: itemID, LaneID: "lane-1", RunRequest: &run.Request{RunID: runID, ItemID: itemID, LaneID: "lane-1"}},
+		BaseSHA:  cand.BaseSHA, Candidate: &cand, Gated: true, JudgeLanded: true,
+	}
+	state := NewPendingHistoryState()
+	state.Works[itemID] = work
+	state.ByRun[runID] = work
+	payload := []byte(`{"base_sha":"same-base","head_sha":"same-head","observed_trunk":"new-tip","gate_binding_changed":false}`)
+	if err := FoldPendingHistory(nil, 0, state, []event.Event{
+		{Kind: runhistory.CandidateCarriedKind, ObjectType: "run", ObjectID: ptr(runID), Payload: payload, At: now, Seq: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := state.ByRun[runID]
+	if got.Candidate == nil || got.Candidate.ObservedTrunk != "new-tip" {
+		t.Fatalf("observed trunk was not refreshed: %+v", got.Candidate)
+	}
+	if !got.Gated || !got.JudgeLanded {
+		t.Fatalf("unchanged gate binding was invalidated: gated=%v judgeLanded=%v", got.Gated, got.JudgeLanded)
+	}
+}
+
 // TestCarriedCandidateWarmCacheMatchesColdFold pins D-RHV2 cache parity: a warm incremental fold
 // of a carried restart must equal a cold fold from sequence zero.
 func TestCarriedCandidateWarmCacheMatchesColdFold(t *testing.T) {

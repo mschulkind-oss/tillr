@@ -261,6 +261,99 @@ func TestRewriteHistoryDropMissingSkipsSupersededAttempt(t *testing.T) {
 	}
 }
 
+func TestRewriteHistoryDoesNotHoldStoreWriterDuringRollingGit(t *testing.T) {
+	root, storePath, c0, c1, c2, c2New, c1New := setupRewriteTestRepo(t)
+	ctx := context.Background()
+	mapPath := filepath.Join(t.TempDir(), "map")
+	mapBody := c0 + " " + strings.Repeat("0", 40) + "\n" +
+		c1 + " " + c1New + "\n" +
+		c2 + " " + strings.Repeat("0", 40) + "\n"
+	if err := os.WriteFile(mapPath, []byte(mapBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Force rolling watermark translation down its slow rev-list fallback.
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE rolling_state SET watermark_sha=? WHERE id=1`, c0)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := filepath.Join(t.TempDir(), "rolling-git-started")
+	release := filepath.Join(t.TempDir(), "release-rolling-git")
+	wrapperDir := t.TempDir()
+	wrapper := filepath.Join(wrapperDir, "git")
+	script := `#!/bin/sh
+case " $* " in
+  *" rev-list --first-parent -n 128 "*)
+    : > "$TILLR_ROLLING_GIT_STARTED"
+    while [ ! -e "$TILLR_ROLLING_GIT_RELEASE" ]; do sleep 0.01; done
+    ;;
+esac
+exec "$TILLR_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_REAL_GIT", realGit)
+	t.Setenv("TILLR_ROLLING_GIT_STARTED", started)
+	t.Setenv("TILLR_ROLLING_GIT_RELEASE", release)
+	t.Setenv("PATH", wrapperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	finished := make(chan error, 1)
+	go func() {
+		_, rewriteErr := RewriteHistory(ctx, Request{
+			Root: root, Store: storePath, CommitMapPath: mapPath, Now: time.Now().UTC(),
+		})
+		finished <- rewriteErr
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = os.WriteFile(release, nil, 0o644)
+			t.Fatal("rewrite did not reach rolling watermark Git read")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	writer, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		_ = os.WriteFile(release, nil, 0o644)
+		t.Fatal(err)
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, time.Second)
+	writeErr := writer.WriteTx(writeCtx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE trunk_history SET lost_tip=lost_tip`)
+		return err
+	})
+	cancel()
+	writer.Close()
+	_ = os.WriteFile(release, nil, 0o644)
+	if rewriteErr := <-finished; rewriteErr != nil {
+		t.Fatalf("RewriteHistory: %v", rewriteErr)
+	}
+	if writeErr != nil {
+		t.Fatalf("control writer waited on rolling Git read: %v", writeErr)
+	}
+	if got := runGitTest(t, root, "rev-parse", "refs/heads/main"); got != c2New {
+		t.Fatalf("main = %s, want %s", got, c2New)
+	}
+}
+
 func TestRewriteHistoryChainedRewritesAndPrunedEmptyCommits(t *testing.T) {
 	root, storePath, c0, c1, c2, c1New, _ := setupRewriteTestRepo(t)
 	ctx := context.Background()

@@ -293,6 +293,22 @@ func TestRewriteHistoryRestartGatesRewrittenPairAndLands(t *testing.T) {
 	runDir := RunDir(f.root, c.runID)
 	assertStaleGateRecordsArchived(t, runDir)
 
+	// Reapplying the same rewrite is a no-op for the carried binding. It must not
+	// append another candidate-carried event and force a second post-rewrite gate.
+	mapPath := filepath.Join(t.TempDir(), "same-rewrite-map")
+	if err := os.WriteFile(mapPath, []byte(tOld+" "+tNew+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := rewritehistory.RewriteHistory(ctx, rewritehistory.Request{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, CommitMapPath: mapPath, Now: time.Now().UTC().Add(2 * time.Second),
+	})
+	if err != nil {
+		t.Fatalf("repeat RewriteHistory: %v", err)
+	}
+	if len(repeated.CarriedCandidates) != 0 {
+		t.Fatalf("repeat rewrite carried %d candidates, want 0: %+v", len(repeated.CarriedCandidates), repeated.CarriedCandidates)
+	}
+
 	// The gate's records bind the rewritten base and the replayed head's tree.
 	newTree := runGit(t, c.worktree, "rev-parse", newHead+"^{tree}")
 	plan, verdict := gatePairRecords(t, "plan-rewritten", tNew, newTree)

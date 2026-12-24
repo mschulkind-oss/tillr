@@ -878,8 +878,9 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigg
 	return true, nil
 }
 
-// hasPriorGateNoVerdict reports whether this run already recorded a gate-no-verdict
-// hold, making another GateErrored on the same run a repeatable gate error.
+// hasPriorGateNoVerdict reports whether this candidate binding already recorded a
+// gate-no-verdict hold. A prepared, carried or explicitly re-gated binding starts a
+// fresh retry boundary; an old pre-rewrite hold must not consume its one retry.
 func (l *Loop) hasPriorGateNoVerdict(ctx context.Context, c Candidate) (bool, error) {
 	if l.cfg.Store == "" || c.ItemID == "" || c.RunID == "" {
 		return false, nil
@@ -892,8 +893,14 @@ func (l *Loop) hasPriorGateNoVerdict(ctx context.Context, c Candidate) (bool, er
 	var count int
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		return r.QueryRow(
-			`SELECT COUNT(*) FROM dispatches WHERE item_id=? AND run_id=? AND action=? AND reason=?`,
-			c.ItemID, c.RunID, ActionHold, ReasonGateNoVerdict,
+			`SELECT COUNT(*) FROM dispatches
+			 WHERE item_id=? AND run_id=? AND action=? AND reason=?
+			 AND dispatched_at > COALESCE((
+			   SELECT MAX(ts) FROM events WHERE object_id=? AND kind IN (?, ?, ?, ?, ?)
+			 ), 0)`,
+			c.ItemID, c.RunID, ActionHold, ReasonGateNoVerdict, c.RunID,
+			candidateReadyKind, candidatePreparedKind, candidateRetirementKind,
+			candidateCarriedKind, CandidateRegateKind,
 		).Scan(&count)
 	})
 	return count > 0, err

@@ -346,6 +346,7 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		info    *pendingCandidateInfo
 		carried CarriedCandidate
 		raw     map[string]any
+		emit    bool
 	}
 	type plannedConflict struct {
 		info     *pendingCandidateInfo
@@ -354,6 +355,9 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	}
 	var carries []plannedCarry
 	var conflicts []plannedConflict
+	bindingChanged := func(info *pendingCandidateInfo, baseNew, headNew, workerHeadNew string) bool {
+		return baseNew != info.BaseSHA || headNew != info.HeadSHA || workerHeadNew != info.WorkerHeadSHA
+	}
 
 	// A rewritten candidate or dirty worktree belongs to the item's latest run. Historical
 	// attempts share the same item-owned worktree and must not replay or snapshot it repeatedly.
@@ -416,6 +420,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 				if err := translateCarriedRaw(ctx, repo, raw, kept); err != nil {
 					return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
 				}
+				changed := bindingChanged(info, bNew, kept.HeadNew, kept.WorkerHeadNew)
+				raw["gate_binding_changed"] = changed
 				carries = append(carries, plannedCarry{
 					info: info,
 					carried: CarriedCandidate{
@@ -424,7 +430,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 						WorkerHeadNew: kept.WorkerHeadNew,
 						Adopted:       true,
 					},
-					raw: raw,
+					raw:  raw,
+					emit: changed || info.ObservedTrunk != newTip,
 				})
 				continue
 			}
@@ -475,6 +482,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		if err := translateCarriedRaw(ctx, repo, raw, replayed); err != nil {
 			return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
 		}
+		changed := bindingChanged(info, replayed.BaseNew, replayed.HeadNew, replayed.WorkerHeadNew)
+		raw["gate_binding_changed"] = changed
 		carries = append(carries, plannedCarry{
 			info: info,
 			carried: CarriedCandidate{
@@ -484,7 +493,8 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 				WorkerHeadNew: replayed.WorkerHeadNew,
 				Adopted:       replayed.Adopted,
 			},
-			raw: raw,
+			raw:  raw,
+			emit: changed || info.ObservedTrunk != newTip,
 		})
 	}
 
@@ -834,6 +844,18 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		res.OrphanedDocCitations, _ = repo.ScanOrphanedDocCitations(ctx, newTip, olds)
 	}
 
+	// Resolve Git-backed rolling bindings before opening the store writer. A slow
+	// rewrite must not keep every loop/control-plane writer waiting on this work.
+	newWatermark, newLastTip := "", ""
+	if hasRolling {
+		newWatermark = translateRollingWatermark(ctx, repo, commitMap, watermarkSHA, newTip)
+		if lastTipSHA != "" {
+			if m, err := resolveSHA(lastTipSHA); err == nil {
+				newLastTip = m
+			}
+		}
+	}
+
 	// 10. Open s.WriteTx to update store atomically.
 	s, err := store.Open(ctx, req.Store, true)
 	if err != nil {
@@ -869,19 +891,15 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 		}
 
 		if hasRolling {
-			newWatermark := translateRollingWatermark(ctx, repo, commitMap, watermarkSHA, newTip)
-			newLastTip := ""
-			if lastTipSHA != "" {
-				if m, err := resolveSHA(lastTipSHA); err == nil {
-					newLastTip = m
-				}
-			}
 			if _, err := tx.Exec(`UPDATE rolling_state SET watermark_sha = ?, last_tip_sha = ? WHERE id = 1`, newWatermark, newLastTip); err != nil {
 				return err
 			}
 		}
 
 		for _, pc := range carries {
+			if !pc.emit {
+				continue
+			}
 			body, err := json.Marshal(pc.raw)
 			if err != nil {
 				return err

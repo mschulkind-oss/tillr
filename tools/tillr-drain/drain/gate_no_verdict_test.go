@@ -2,9 +2,11 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -45,13 +47,12 @@ func (s *noVerdictSteps) gatesOf(itemID string) []Candidate {
 }
 
 // A gate that answers "error" reached no verdict, so nothing about the candidate was
-// judged. The loop gates the same candidate again on its own -- same commit, same lane --
-// with no operator, no retry, no acknowledgment and no count, and the item never sits
-// in a hold whose mover is a person. Run on 2026-11-18: item-gate-pinned-fork-inputs sat
-// an hour in `gate-harness-error` with mover "operator" after one such answer.
+// judged. The loop gives the same binding one automatic retry -- same commit, same lane --
+// with no operator, no retry authorization and no count. A second inconclusive answer is
+// held as a harness fault rather than re-gated forever.
 func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
-	steps := &noVerdictSteps{errors: 3}
+	steps := &noVerdictSteps{errors: 1}
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]'`)
@@ -85,8 +86,8 @@ func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 		t.Fatalf("a no-verdict gate did not end in a landing on its own: %+v / %v", result, err)
 	}
 	gates := steps.gatesOf("item-a")
-	if len(gates) != 4 {
-		t.Fatalf("item-a was gated %d times, want 3 no-verdict answers and the judging fourth", len(gates))
+	if len(gates) != 2 {
+		t.Fatalf("item-a was gated %d times, want one no-verdict answer and one judging retry", len(gates))
 	}
 	for _, c := range gates[1:] {
 		if c.RunID != gates[0].RunID || c.LaneID != gates[0].LaneID || c.Worktree != gates[0].Worktree {
@@ -122,7 +123,79 @@ func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 	}
 }
 
-// While the re-gate is pending, the hold names the loop as its mover, never a person.
+func TestGateNoVerdictRetryBoundaryResetsOnCandidateCarry(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	candidate := prepareReadyCandidate(t, f, l, "item-a")
+	candidate.Request = &run.Request{RunID: candidate.RunID, ItemID: candidate.ItemID, LaneID: candidate.LaneID}
+	if err := l.holdGateNoVerdict(context.Background(), candidate); !errors.Is(err, errGateNoVerdict) {
+		t.Fatalf("holdGateNoVerdict = %v, want %v", err, errGateNoVerdict)
+	}
+	prior, err := l.hasPriorGateNoVerdict(context.Background(), candidate)
+	if err != nil || !prior {
+		t.Fatalf("prior no-verdict = %v, %v; want true", prior, err)
+	}
+
+	carried := candidate
+	carried.BaseSHA = "rewritten-base"
+	carried.HeadSHA = "rewritten-head"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, candidateCarriedKind, candidate.RunID, carried, l.cfg.Now().Add(time.Second))
+	})
+	prior, err = l.hasPriorGateNoVerdict(context.Background(), carried)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior {
+		t.Fatal("pre-rewrite gate-no-verdict consumed the carried binding's retry")
+	}
+}
+
+func TestGateNoVerdictStopsAfterOneRetry(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
+	candidate := prepareReadyCandidate(t, f, l, "item-a")
+	steps := &noVerdictSteps{errors: 100}
+	l.cfg.Steps = steps
+
+	for i := 0; i < 2; i++ {
+		if _, err := l.Run(context.Background()); err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+	}
+	gates := steps.gatesOf("item-a")
+	if len(gates) != 2 {
+		t.Fatalf("same candidate binding was gated %d times, want exactly one initial gate and one retry", len(gates))
+	}
+	for _, got := range gates {
+		if got.BaseSHA != candidate.BaseSHA || got.HeadSHA != candidate.HeadSHA {
+			t.Errorf("gate binding = %s..%s, want %s..%s", got.BaseSHA, got.HeadSHA, candidate.BaseSHA, candidate.HeadSHA)
+		}
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults["item-a"]
+		if !ok || fault.Reason != StopGateHarnessError || fault.HeadSHA != candidate.HeadSHA {
+			t.Fatalf("fault = %+v (held %v), want %s bound to %s", fault, ok, StopGateHarnessError, candidate.HeadSHA)
+		}
+		var waits int
+		if err := r.QueryRow(`SELECT count(*) FROM dispatches WHERE item_id='item-a' AND reason=?`, ReasonGateNoVerdict).Scan(&waits); err != nil {
+			return err
+		}
+		if waits != 1 {
+			t.Errorf("gate-no-verdict waits = %d, want exactly 1 before the harness fault", waits)
+		}
+		return nil
+	})
+}
+
+// While the one re-gate is pending, the hold names the loop as its mover, never a person.
 func TestGateNoVerdictHoldNamesTheLoop(t *testing.T) {
 	t.Parallel()
 	rule := holdrules.For(ReasonGateNoVerdict)

@@ -6324,12 +6324,21 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			return "", false, l.gateFault(ctx, candidate, gate.ErrorDetail)
 		}
-		if priorNoVerdict, priorErr := l.hasPriorGateNoVerdict(ctx, candidate); priorErr == nil && priorNoVerdict {
-			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, ReasonGateNoVerdict, "repeatable gate error with no verdict"); acqErr != nil {
+		priorNoVerdict, priorErr := l.hasPriorGateNoVerdict(ctx, candidate)
+		if priorErr != nil {
+			return "", false, priorErr
+		}
+		if priorNoVerdict {
+			const detail = "gate returned no verdict twice for the same candidate binding"
+			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, ReasonGateNoVerdict, detail); acqErr != nil {
 				return "", false, acqErr
 			} else if acquitted {
 				return "", false, nil
 			}
+			// A machinery result that remains inconclusive after one immediate retry is
+			// not progress. Bound it as a harness fault instead of scheduling the same
+			// post-rewrite gate on every pass.
+			return "", false, l.gateFault(ctx, candidate, detail)
 		}
 		l.clearGateStartFailed(ctx)
 		return "", false, l.holdGateNoVerdict(ctx, candidate)

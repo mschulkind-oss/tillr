@@ -622,19 +622,29 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				}
 			}
 		case runhistory.CandidateCarriedKind:
-			// A carried candidate is the same work on a rewritten trunk: its bindings are
-			// the replayed ones and any earlier verdict or claim speaks no more, so the
-			// planner examines it again without dispatching a worker run.
+			// A carried candidate is the same work on a rewritten trunk. Older events from
+			// rewrite-history omit gate_binding_changed and retain the historical full-reset
+			// behavior. A false marker only advances observed_trunk because the base/head pair
+			// did not change; preserve its gate instead of scheduling a redundant post-rewrite gate.
 			if work := byRun[*e.ObjectID]; work != nil {
 				var c judgesettle.Candidate
 				if err := json.Unmarshal(e.Payload, &c); err != nil {
 					return err
 				}
+				var marker struct {
+					GateBindingChanged *bool `json:"gate_binding_changed"`
+				}
+				if err := json.Unmarshal(e.Payload, &marker); err != nil {
+					return err
+				}
 				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
 				work.BaseSHA = c.BaseSHA
 				work.Candidate = &c
-				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
-				work.ExaminationStartedAt = time.Time{}
+				work.Examining, work.Examiner, work.ExaminationStartedAt = false, nil, time.Time{}
+				if marker.GateBindingChanged != nil && !*marker.GateBindingChanged {
+					break
+				}
+				work.Gated, work.JudgeLanded = false, false
 				// Pre-rewrite holds and conflict/reopen bindings described the old trunk and
 				// gate; clearing them lets the carried pair start a fresh gate/land evaluation (D-RHV2).
 				work.DirtyHold, work.RedCapHold, work.RepairHold, work.GateStall = nil, nil, nil, nil

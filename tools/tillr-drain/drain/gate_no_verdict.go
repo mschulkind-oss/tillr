@@ -2,16 +2,16 @@ package drain
 
 import (
 	"context"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // holdGateNoVerdict records the wait after a gate that reached no verdict. The
 // examination may release the lane once the candidate pin is verified. The loop
-// gates the same commit again until the gate judges it. Nothing is counted,
-// nothing is acknowledged, no retry is
-// authorized and no fault is written, so the hold's mover is the next pass and never a
-// person. The gate's answer is already recorded as its own `gate.verdict` (result
+// gives the same binding one retry. Nothing is counted, acknowledged or newly
+// authorized; the first hold's mover is the next pass, while a second no-verdict
+// result becomes a gate-harness fault. The gate's answer is recorded as `gate.verdict` (result
 // "error"), which is the evidence a reader follows.
 //
 // The operator-held `gate-harness-error` remains for the one case re-gating cannot help:
@@ -28,9 +28,21 @@ func (l *Loop) holdGateNoVerdict(ctx context.Context, c Candidate) error {
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, ReasonGateNoVerdict); err != nil {
 			return err
 		}
+		at := l.cfg.Now().UTC()
+		var bindingAt int64
+		if err := tx.QueryRow(
+			`SELECT COALESCE(MAX(ts), 0) FROM events WHERE object_id=? AND kind IN (?, ?, ?, ?, ?)`,
+			c.RunID, candidateReadyKind, candidatePreparedKind, candidateRetirementKind,
+			candidateCarriedKind, CandidateRegateKind,
+		).Scan(&bindingAt); err != nil {
+			return err
+		}
+		if at.UnixMilli() <= bindingAt {
+			at = time.UnixMilli(bindingAt + 1).UTC()
+		}
 		d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: ReasonGateNoVerdict, PassID: c.TickID}
 		identifyDecision(&d)
-		return recordDirtyDecision(tx, d, l.cfg.Now().UTC())
+		return recordDirtyDecision(tx, d, at)
 	})
 	if err != nil {
 		return err
