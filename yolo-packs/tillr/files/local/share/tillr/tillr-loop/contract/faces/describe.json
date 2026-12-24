@@ -50,6 +50,7 @@
       "--base-ref",
       "--message-from",
       "--observed-trunk",
+      "--regenerated-verdict",
       "--kind",
       "--scope-owns",
       "--shared-path"
