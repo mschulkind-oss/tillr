@@ -1905,6 +1905,24 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 						row.Mover = moverAction
 					}
 				}
+				if d.Reason == ReasonRunUnjudged {
+					runID, whyDetail, moverAction, holdErr := runUnjudgedHold(r, it.ItemID, d.SupersedesRunID)
+					actor = "operator"
+					if runID != "" {
+						row.WaitingOn = append(row.WaitingOn, runID)
+					}
+					if holdErr != nil {
+						row.Why += "; lookup error: " + holdErr.Error()
+						row.Mover = "lookup error: " + holdErr.Error()
+					} else {
+						if row.Why == ReasonRunUnjudged {
+							row.Why = ReasonRunUnjudged + ": " + whyDetail
+						} else {
+							row.Why += "; " + whyDetail
+						}
+						row.Mover = moverAction
+					}
+				}
 				if d.Reason == ReasonRewriteCallDesign {
 					row.Mover = "design"
 				} else if d.Reason == ReasonQuestionRemoved {

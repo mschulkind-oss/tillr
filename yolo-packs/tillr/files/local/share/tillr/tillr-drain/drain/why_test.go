@@ -710,3 +710,51 @@ func TestWhyJoinsDecisionsByItemID(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWhyRunUnjudgedShowsConcreteRunIDAndEndCause(t *testing.T) {
+	f, l := passFixture(t, "item_041")
+	baseAt := l.cfg.Now()
+
+	heldRun := "run-item_041-a1-n1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID:      heldRun,
+			ItemID:     "item_041",
+			LaneID:     "lane-1",
+			Backend:    "fixture",
+			State:      run.StateTimedOut,
+			EndCause:   run.EndTimeLimit,
+			StartedAt:  baseAt.Format(time.RFC3339),
+			FinishedAt: baseAt.Add(10 * time.Second).Format(time.RFC3339),
+		})
+	})
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		if len(answer.Rows) != 1 {
+			t.Fatalf("rows = %+v, want 1", answer.Rows)
+		}
+		row := answer.Rows[0]
+		if row.Reason != ReasonRunUnjudged {
+			t.Fatalf("reason = %q, want %q", row.Reason, ReasonRunUnjudged)
+		}
+		wantCmd := "tillr drain retry --item item_041 --run " + heldRun + " --by <who> --why <reason> --acknowledge unjudged"
+		if !strings.Contains(row.Mover, wantCmd) {
+			t.Fatalf("Mover = %q, want %q", row.Mover, wantCmd)
+		}
+		if strings.Contains(row.Mover, "<the held run>") {
+			t.Fatalf("Mover still contains placeholder <the held run>: %q", row.Mover)
+		}
+		if !strings.Contains(row.Why, heldRun) || !strings.Contains(row.Why, run.StateTimedOut+", "+run.EndTimeLimit) {
+			t.Fatalf("Why = %q, want run ID %s and ending (%s, %s)", row.Why, heldRun, run.StateTimedOut, run.EndTimeLimit)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

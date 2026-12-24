@@ -96,6 +96,42 @@ func runLinkMissingHold(r *store.Reader, itemID, fallbackRunID string) (runID, w
 		nil
 }
 
+// runUnjudgedHold returns the held unjudged run ID, a `Why` explanation suffix naming
+// the run and its terminal state/end_cause, and the exact retry command with
+// `--acknowledge unjudged`.
+func runUnjudgedHold(r *store.Reader, itemID, fallbackRunID string) (runID, whyDetail, moverAction string, err error) {
+	var state, endCause string
+	err = r.QueryRow(
+		`SELECT run_id, state, COALESCE(end_cause, '') FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&runID, &state, &endCause)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", readFailure(err)
+	}
+	if runID == "" {
+		runID = fallbackRunID
+	}
+	if runID == "" {
+		return "", "item history has no recorded unjudged run", "inspect item runs; tillr drain retry --help", nil
+	}
+	cmd := retryCommand(itemID, runID, RetryAckUnjudged)
+	ending := state
+	if endCause != "" {
+		if ending != "" {
+			ending += ", " + endCause
+		} else {
+			ending = endCause
+		}
+	}
+	if ending != "" {
+		whyDetail = fmt.Sprintf("run %s (%s) ended unjudged; use %s", runID, ending, cmd)
+	} else {
+		whyDetail = fmt.Sprintf("run %s ended unjudged; use %s", runID, cmd)
+	}
+	return runID, whyDetail, "authorize retry for run " + runID + ": " + cmd, nil
+}
+
 // itemGuidanceBrief renders any answered owner questions and operator retry reasons
 // recorded for itemID so every subsequent node and judge brief carries them verbatim.
 func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) (string, error) {
