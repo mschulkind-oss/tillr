@@ -46,6 +46,7 @@
       ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
+        "TestExitOnStalledCLIAndEnv",
         "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
         "TestLoopAndExamineRefuseHeldAndExamplePolicies",
         "TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch",
@@ -65,6 +66,7 @@
       ],
       "github.com/mschulkind-oss/tillr-run": [
         "TestDrainCurrentPackBinaryPropagatesTillrRunBin",
+        "TestExitOnStalledCLIAndEnv",
         "TestExpressItemRunsWithoutExpressDirAndPlanWhyNameItemDir",
         "TestLoopAndExamineRefuseHeldAndExamplePolicies",
         "TestLoopCollectsEndedItemWorktreeAndScratchWhilePreservingRunningScratch",

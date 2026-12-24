@@ -104,6 +104,17 @@ func TestLandlockPolicyGrantsRepoContractAndHookParityEdges(t *testing.T) {
 			test: "TestGateContractExamplesParse",
 			want: []string{filepath.Join(absRoot, "tools/tillr-gate/contract")},
 		},
+		{
+			// TestExitOnStalledCLIAndEnv runs nested `go build -C ../tillr-run` and
+			// `go build -C ../tillr-item` (faceSiblingBins); both sibling modules must be
+			// declared per test in build_tests, or Landlock denies the nested reads.
+			pkg:  "github.com/mschulkind-oss/tillr-drain",
+			test: "TestExitOnStalledCLIAndEnv",
+			want: []string{
+				filepath.Join(absRoot, "tools/tillr-run"),
+				filepath.Join(absRoot, "tools/tillr-item"),
+			},
+		},
 	} {
 		info, ok := graph.PkgInfo[tc.pkg]
 		if !ok {
