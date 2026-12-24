@@ -1335,3 +1335,82 @@ func TestNoOpDesignOwnerObstacleDoesNotParkOnStaleCacheAfterFailedRefresh(t *tes
 		t.Fatalf("conflict = %+v (ok=%v), want status=whale", c, hasConflict)
 	}
 }
+
+// TestSyncDesignOwnerObstacleParksOnCommittedOpenQuestion verifies that a sync-design
+// item (both without a block conflict and with an active block conflict) parks on a
+// committed open Vantage OQ cited by bare question ID even when multiple OQs are open.
+func TestSyncDesignOwnerObstacleParksOnCommittedOpenQuestion(t *testing.T) {
+	const doc = "docs/design/item-sync.md"
+	const report = "OBSTACLE: owner\nQUESTION: Owner ruling needed on OQ-TP1 and OQ-TP2.\nRESULT: blocked\n"
+	const docBody = "" +
+		"1. **OQ-TP1: First open question?**\n\n   <!-- vantage: question id=OQ-TP1 -->\n\n" +
+		"2. **OQ-TP2: Second open question?**\n\n   <!-- vantage: question id=OQ-TP2 -->\n"
+
+	for _, withConflict := range []bool{false, true} {
+		name := "no-conflict"
+		if withConflict {
+			name = "with-conflict"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newRefusalLoopFixture(t, "item-design-sync-a")
+			l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			l.cfg.Policy = &Policy{
+				Seats:    map[string]string{"build": "fixture", "design": "fixture"},
+				Backends: map[string]Backend{"fixture": {Adapter: "fixture"}},
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET seat='design', intake_source='sync-design', design_doc=?, body_ref='docs/design/item-sync.md#spec' WHERE item_id='item-design-sync-a'`, doc)
+				return err
+			})
+			trunk := commitFilesForTest(t, f.root, map[string]string{doc: docBody}, "docs: record multiple open questions")
+			l.syncedSHA = trunk
+
+			if withConflict {
+				if err := l.saveBlockConflict(context.Background(), item.Conflict{
+					ConflictID: "cf-1",
+					ItemID:     "item-design-sync-a",
+					RunID:      "run-item-design-sync-a-a0",
+					Text:       "worker blocked",
+					Status:     "raised",
+					WaitingOn:  "design",
+				}); err != nil {
+					t.Fatalf("saveBlockConflict: %v", err)
+				}
+			}
+
+			d := Decision{
+				ItemID:       "item-design-sync-a",
+				IntakeSource: "sync-design",
+				Seat:         "design",
+				RunRequest:   &run.Request{RunID: "run-item-design-sync-a-a1", ItemID: "item-design-sync-a", Backend: "fixture"},
+			}
+			if err := l.reportedBlock(context.Background(), d, report); err != nil {
+				t.Fatalf("reportedBlock: %v", err)
+			}
+
+			var parkedOn []string
+			fixtureRead(t, f, func(r *store.Reader) error {
+				rows, err := r.Query(`SELECT ref_key FROM item_question_waits WHERE item_id='item-design-sync-a' AND source='worker-obstacle'`)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var key string
+					if err := rows.Scan(&key); err != nil {
+						return err
+					}
+					parkedOn = append(parkedOn, key)
+				}
+				return rows.Err()
+			})
+			if len(parkedOn) != 1 || parkedOn[0] != doc+"#OQ-TP1" {
+				t.Fatalf("worker-obstacle waits = %v, want [%s#OQ-TP1]", parkedOn, doc)
+			}
+			c, hasConflict := conflictOf(t, f, "item-design-sync-a")
+			if hasConflict && c.Status == "whale" {
+				t.Fatalf("conflict routed to the whale: %+v", c)
+			}
+		})
+	}
+}

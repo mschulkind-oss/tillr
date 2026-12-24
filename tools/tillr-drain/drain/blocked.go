@@ -414,6 +414,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 			switch designReadingOf(false, true, true, nextActor) {
 			case designObjectionOwner:
+				if parked, err := l.parkOnTrunkOpenQuestion(ctx, d, parseObstacle(text)); err != nil || parked {
+					return err
+				}
 				c.DesignRunID = d.RunRequest.RunID
 				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 				c.Text += "\n\nThe design seat still returned an owner request without a committed Vantage OQ. Route the failure to the whale; do not emit an owner hold."

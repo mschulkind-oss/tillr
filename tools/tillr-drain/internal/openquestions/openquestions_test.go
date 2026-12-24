@@ -98,7 +98,10 @@ func TestOpenCitedNeedsAnOpenQuestionOfTheDesignDocument(t *testing.T) {
 	if ref, ok := openquestions.OpenCited(src, "docs/d.md", "docs/d.md#OQ-1 — needs it"); !ok || ref.Canonical() != "docs/d.md#OQ-1" || ref.Key != "docs/d.md#OQ-1" {
 		t.Fatalf("open cited: %+v %v", ref, ok)
 	}
-	for _, q := range []string{"docs/d.md#OQ-2 — answered", "docs/d.md#OQ-9 — unknown", "docs/other.md#OQ-1 — wrong doc", "Which one?"} {
+	if ref, ok := openquestions.OpenCited(src, "docs/d.md", "Needs owner ruling on OQ-1 before proceeding"); !ok || ref.Canonical() != "docs/d.md#OQ-1" {
+		t.Fatalf("bare open id cited: %+v %v", ref, ok)
+	}
+	for _, q := range []string{"docs/d.md#OQ-2 — answered", "docs/d.md#OQ-9 — unknown", "docs/other.md#OQ-1 — wrong doc", "Which one?", "OQ-2 is already answered", "OQ-10 is a different token"} {
 		if _, ok := openquestions.OpenCited(src, "docs/d.md", q); ok {
 			t.Errorf("%q must not match", q)
 		}

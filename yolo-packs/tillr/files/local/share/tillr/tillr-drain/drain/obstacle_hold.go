@@ -369,9 +369,6 @@ func (l *Loop) questionsAtTrunk(ctx context.Context) QuestionSource {
 // one the report cites, or else the document's only open question. It reports false,
 // writing nothing, when no such question exists.
 func (l *Loop) parkOnTrunkOpenQuestion(ctx context.Context, d Decision, obs Obstacle) (bool, error) {
-	if isDesignItemWithSource(d.Kind, d.IntakeSource, d.ItemID) {
-		return false, nil
-	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return false, err

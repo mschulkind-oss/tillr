@@ -95,24 +95,62 @@ func Brief(src Source, doc string, waits item.QuestionWaits) string {
 }
 
 // OpenCited answers the open question a worker's QUESTION text cites as
-// `<doc>#<question-id>`, when the document is the item's design document and the index
-// reports that question unanswered right now. ok is false for anything else, including an
-// unreadable index, so the ordinary owner-obstacle path stays the default.
+// `<doc>#<question-id>` (or by bare open question ID when no `<doc>#<id>` citation is
+// present), when the document is the item's design document and the index reports that
+// question unanswered right now. ok is false for anything else, including an unreadable
+// index, so the ordinary owner-obstacle path stays the default.
 func OpenCited(src Source, designDoc, question string) (ref item.QuestionRef, ok bool) {
+	if src == nil || designDoc == "" {
+		return item.QuestionRef{}, false
+	}
 	doc, id, cited := Citation(question)
-	if !cited || src == nil || designDoc == "" || path.Clean(doc) != path.Clean(designDoc) {
+	if cited && path.Clean(doc) != path.Clean(designDoc) {
 		return item.QuestionRef{}, false
 	}
 	answer, err := src.Document(designDoc)
 	if err != nil || !answer.Present {
 		return item.QuestionRef{}, false
 	}
-	for _, q := range Open(answer.Questions) {
-		if q.ID == id {
-			return item.QuestionRef{Key: designDoc + "#" + id, DocPath: designDoc, QuestionID: id}, true
+	open := Open(answer.Questions)
+	if cited {
+		for _, q := range open {
+			if q.ID == id {
+				return item.QuestionRef{Key: designDoc + "#" + id, DocPath: designDoc, QuestionID: id}, true
+			}
+		}
+		return item.QuestionRef{}, false
+	}
+	for _, q := range open {
+		if containsQuestionIDToken(question, q.ID) {
+			return item.QuestionRef{Key: designDoc + "#" + q.ID, DocPath: designDoc, QuestionID: q.ID}, true
 		}
 	}
 	return item.QuestionRef{}, false
+}
+
+func isQuestionIDChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+}
+
+func containsQuestionIDToken(text, id string) bool {
+	if id == "" {
+		return false
+	}
+	for off := 0; off <= len(text)-len(id); {
+		idx := strings.Index(text[off:], id)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + len(id)
+		leftOK := start == 0 || !isQuestionIDChar(text[start-1])
+		rightOK := end == len(text) || !isQuestionIDChar(text[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = start + 1
+	}
+	return false
 }
 
 // OnlyOpen answers the one open question of the item's design document when the index
