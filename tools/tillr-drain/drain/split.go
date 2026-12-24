@@ -281,16 +281,48 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 	}
 }
 
+// verifierSplitSignalFor evaluates S1 and S12 for a candidate. S12 is an
+// indivisibility check for one-file, one-criterion sync-design items: a split
+// call cannot produce smaller independent parts, so the normal retry path is
+// the useful response. S1 still applies when that one-file candidate exceeds a
+// measured size limit.
+func (l *Loop) verifierSplitSignalFor(ctx context.Context, itemID string, size candidateSize, attempt int) (item.SplitSignal, bool, error) {
+	sig, ok := splitSignalFor(size, attempt)
+	if !ok || sig.Signal != item.SplitSignalS12 || size.Files > 1 {
+		return sig, ok, nil
+	}
+	var intakeSource string
+	var criteria int
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		err := r.QueryRow(`SELECT COALESCE(intake_source, ''),
+			(SELECT COUNT(*) FROM item_criteria WHERE item_id = items.item_id)
+			FROM items WHERE item_id = ?`, itemID).Scan(&intakeSource, &criteria)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return item.SplitSignal{}, false, err
+	}
+	if intakeSource == item.IntakeSourceSyncDesign && criteria <= 1 {
+		return item.SplitSignal{}, false, nil
+	}
+	return sig, true, nil
+}
+
 // verifierSplitCall evaluates whether a refusal (or the step before verify) should
-// record a verifier split call on S1. It routes ONLY on measured signal S1, on every
-// item kind, regardless of repeated findings, never re-raises an S1 reading already
-// answered by a no-split on the same candidate revision without new evidence, and
-// never splits a candidate its verifier already accepted (D-SP4).
+// record a verifier split call. It routes on measured S1 or S12, never re-raises a
+// reading covered by a split answer, and never splits a candidate its verifier
+// already accepted (D-SP4).
 func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size *candidateSize, failure []string, at time.Time) (*item.SplitCall, error) {
 	if size == nil {
 		return nil, nil
 	}
-	sig, ok := splitSignalFor(*size, attemptFromRunID(candidate.ItemID, candidate.RunID))
+	sig, ok, err := l.verifierSplitSignalFor(ctx, candidate.ItemID, *size, attemptFromRunID(candidate.ItemID, candidate.RunID))
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, nil
 	}

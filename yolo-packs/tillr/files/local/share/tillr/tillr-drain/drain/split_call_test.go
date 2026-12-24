@@ -148,6 +148,71 @@ func TestVerifierSplitCallHighAttemptSubLimitItemSplits(t *testing.T) {
 	}
 }
 
+func TestVerifierSplitCallS12SkipsIndivisibleSyncDesign(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		intakeSource string
+		criteria     int
+		files        int
+		linesPerFile int
+		wantSignal   string
+	}{
+		{name: "single-file single-criterion sync-design", intakeSource: item.IntakeSourceSyncDesign, criteria: 1, files: 1, linesPerFile: 1},
+		{name: "single-file no-criterion sync-design", intakeSource: item.IntakeSourceSyncDesign, criteria: 0, files: 1, linesPerFile: 1},
+		{name: "multi-criterion sync-design", intakeSource: item.IntakeSourceSyncDesign, criteria: 2, files: 1, linesPerFile: 1, wantSignal: item.SplitSignalS12},
+		{name: "multi-file sync-design", intakeSource: item.IntakeSourceSyncDesign, criteria: 1, files: 2, linesPerFile: 1, wantSignal: item.SplitSignalS12},
+		{name: "single-file request", intakeSource: item.IntakeSourceRequest, criteria: 1, files: 1, linesPerFile: 1, wantSignal: item.SplitSignalS12},
+		{name: "oversized single-file sync-design", intakeSource: item.IntakeSourceSyncDesign, criteria: 1, files: 1, linesPerFile: 6, wantSignal: item.SplitSignalS1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, parent := splitFixture(t)
+			l.cfg.CandidateSizeLimits = &settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 5}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = ?`, tc.intakeSource, parent); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`DELETE FROM item_criteria WHERE item_id = ?`, parent); err != nil {
+					return err
+				}
+				for i := 0; i < tc.criteria; i++ {
+					if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, ?, ?, 'open')`, parent, fmt.Sprintf("c%d", i+1), fmt.Sprintf("criterion %d", i+1)); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+
+			base, head := commitTestFiles(t, f.root, tc.files, tc.linesPerFile, "indivisible")
+			err := l.recordRefusal(ctx, Candidate{
+				ItemID: parent, LaneID: "lane-1", RunID: attemptRunID(parent, item.AttemptSplitLimit) + "-n1",
+				Worktree: f.root, BaseSHA: base, HeadSHA: head,
+			}, RefusalVerifyNotDone)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var calls []item.SplitCall
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				var err error
+				calls, err = item.ReadSplitCalls(r, parent)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantSignal == "" {
+				if len(calls) != 0 {
+					t.Fatalf("indivisible sync-design recorded %d split calls: %+v", len(calls), calls)
+				}
+				return
+			}
+			if len(calls) != 1 || len(calls[0].Signals) != 1 || calls[0].Signals[0].Signal != tc.wantSignal {
+				t.Fatalf("split calls = %+v, want one %s signal", calls, tc.wantSignal)
+			}
+		})
+	}
+}
+
 func TestVerifierSplitCallAtOrBelowLimitRecordsNoCallAndNonRequestItemsSplit(t *testing.T) {
 	ctx := context.Background()
 	f, l, parent := splitFixture(t)
