@@ -10,12 +10,12 @@
   "tier": "heavy",
   "timeout_ms": 120000,
   "reads": [
-    "tools/statemap/",
-    "tools/tillr/",
+    ".tillr.toml",
     "tools/gate/disabled-tests.json",
     "tools/go-test-durations.json",
+    "tools/statemap/",
     "tools/tillr-gate/",
-    ".tillr.toml"
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "tools/statemap/"

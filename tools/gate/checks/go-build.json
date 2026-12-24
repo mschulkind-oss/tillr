@@ -9,13 +9,13 @@
   "tier": "heavy",
   "timeout_ms": 600000,
   "reads": [
-    "tools/",
-    "go.work",
-    "go.work.sum",
     "!tools/**/*.md",
+    "!tools/*.json",
     "!tools/gate/checks/",
     "!tools/observatory/",
-    "!tools/*.json"
+    "go.work",
+    "go.work.sum",
+    "tools/"
   ],
   "tools": [
     "go",

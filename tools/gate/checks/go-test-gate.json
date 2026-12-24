@@ -10,12 +10,12 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".tillr.toml",
     "goldfish.json",
     "tools/gate/",
-    "tools/tillr/",
     "tools/go-test-durations.json",
     "tools/tillr-gate/",
-    ".tillr.toml"
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "tools/gate/"

@@ -9,11 +9,11 @@
   "tier": "heavy",
   "timeout_ms": 300000,
   "reads": [
-    "tools/",
     "!tools/**/*.md",
+    "!tools/*.json",
     "!tools/gate/checks/",
     "!tools/observatory/",
-    "!tools/*.json"
+    "tools/"
   ],
   "tools": [
     "go",

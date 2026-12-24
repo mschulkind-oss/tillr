@@ -1,11 +1,26 @@
 {
   "id": "format-test",
   "label": "Go format recipe regression suite",
-  "command": ["go", "test", "-count=1", "tests/format_test.go"],
+  "command": [
+    "go",
+    "test",
+    "-count=1",
+    "tests/format_test.go"
+  ],
   "scope": "tree",
   "remember": false,
   "tier": "heavy",
   "timeout_ms": 300000,
-  "reads": [".justfile", "tests/format_test.go", "tools/gate/", "tools/tillr/"],
-  "tools": ["just", "git", "gofmt", "go"]
+  "reads": [
+    ".justfile",
+    "tests/format_test.go",
+    "tools/gate/",
+    "tools/tillr/"
+  ],
+  "tools": [
+    "just",
+    "git",
+    "gofmt",
+    "go"
+  ]
 }

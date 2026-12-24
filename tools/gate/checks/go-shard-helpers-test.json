@@ -14,13 +14,13 @@
     "tools/statemap/",
     "tools/tillr-drain/",
     "tools/tillr-drain/cmd/cache-test/main.go",
-    "tools/tillr-loop/",
-    "tools/tillr-land/",
-    "tools/tillr-roll/",
-    "tools/tillr/",
+    "tools/tillr-gate/",
     "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
     "tools/tillr-run/",
-    "tools/tillr-gate/"
+    "tools/tillr/"
   ],
   "tools": [
     "python3",

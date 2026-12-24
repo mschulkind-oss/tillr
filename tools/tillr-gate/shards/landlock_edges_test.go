@@ -311,6 +311,23 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
+			name:        "tillr-drain repository settings test reads .tillr.toml",
+			importPath:  "github.com/mschulkind-oss/tillr-drain",
+			activeTests: []string{"TestRepositorySettingsLoadPackSyncRegenerator"},
+			wantRO: []string{
+				filepath.Join(repoRoot, ".tillr.toml"),
+			},
+		},
+		{
+			name:        "tillr-drain auditsched tests read code-audit fixtures",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/internal/auditsched",
+			activeTests: []string{"TestCodeAuditRewrittenTrunkReanchorsOnce"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/loops/code-audit.json"),
+				filepath.Join(repoRoot, "config/tillr/playbooks/code-audit.md"),
+			},
+		},
+		{
 			name:        "tillr-drain workflow check directory test reads config/tillr/charters",
 			importPath:  "github.com/mschulkind-oss/tillr-drain",
 			activeTests: []string{"TestWorkflowCheckDirectory"},
@@ -333,6 +350,17 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			activeTests: []string{"TestInitReportsDefinitionCharter", "TestCheckReportsActiveGitLeanCharter"},
 			wantRO: []string{
 				filepath.Join(repoRoot, "config/tillr/charters"),
+			},
+			denyRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
+			},
+		},
+		{
+			name:        "tillr-store drain-building tests read statemap",
+			importPath:  "github.com/mschulkind-oss/tillr-store",
+			activeTests: []string{"TestInitAloneSupportsEveryReadFace"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
 			},
 		},
 		{

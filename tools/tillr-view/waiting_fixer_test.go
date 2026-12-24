@@ -53,7 +53,7 @@ func TestWaitingFixerPackageBusyNamesActiveFixerAndFault(t *testing.T) {
 		item.SeedItem{
 			ItemID:    "fixer-main-active",
 			Title:     "fix trunk",
-			State:     "in-progress",
+			State:     "in-queue",
 			UpdatedAt: 1000,
 			Criteria:  []item.SeedCriterion{{CriterionID: "trunk-green", Text: "the full gate is green (red: go-test:tools/tillr-drain:./drain:TestA)", State: "not-done"}},
 		},

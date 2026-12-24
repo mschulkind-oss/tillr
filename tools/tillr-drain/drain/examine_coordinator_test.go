@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,27 +18,16 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// socketRuntimeDir returns a short directory for a case's notify socket and
-// sets TILLR_NOTIFY_DIR to it. A Unix socket path holds at most 108 bytes on
-// Linux, so it nests under the inherited TILLR_NOTIFY_DIR when that is short,
-// else under os.TempDir() when that is short, else under /tmp.
+// socketRuntimeDir returns an admitted test directory for a case's notify socket.
+// A Unix socket path holds at most 108 bytes on Linux, so use a relative path
+// when the testing directory itself is too long.
 func socketRuntimeDir(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("TILLR_NOTIFY_DIR")
-	if base == "" || len(base) > 40 {
-		base = os.TempDir()
+	dir := t.TempDir()
+	if len(filepath.Join(dir, strings.Repeat("0", 21))) > 108 {
+		t.Chdir(dir)
+		dir = "."
 	}
-	if len(base) > 40 {
-		base = "/tmp"
-	}
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "tn-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("TILLR_NOTIFY_DIR", dir)
 	return dir
 }

@@ -244,7 +244,10 @@ func TestWaitingIgnoresExcludedDecisionHistory(t *testing.T) {
 
 func TestWaitingAbsenceAndReadFailures(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`DELETE FROM items`)
+	// The generated item state machine deliberately forbids direct deletion.
+	// This fixture needs an empty snapshot, so suspend that invariant in this
+	// disposable store before clearing the seeded rows.
+	h.exec(`DROP TRIGGER items_sm_delete; DELETE FROM items`)
 	rows, err := readWaiting(context.Background(), h.store, nil)
 	if err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("empty store must answer []: %v, %v", rows, err)

@@ -17,7 +17,6 @@
     "tools/gate/repo-gate",
     "tools/gate/tree_common.go",
     "tools/statemap/",
-    "tools/tillr/",
     "tools/tillr-cli/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
@@ -30,6 +29,7 @@
     "tools/tillr-trace/",
     "tools/tillr-view/",
     "tools/tillr-watch/",
+    "tools/tillr/",
     "yolo-packs/statemap/",
     "yolo-packs/tillr/"
   ],

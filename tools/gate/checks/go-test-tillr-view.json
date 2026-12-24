@@ -10,22 +10,22 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".tillr.toml",
     "tools/gate/checks/go-test-tillr-view.json",
+    "tools/gate/disabled-tests.json",
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
-    "tools/tillr-cli/",
     "tools/statemap/",
+    "tools/tillr-cli/",
     "tools/tillr-drain/",
     "tools/tillr-gate/",
-    "tools/tillr-loop/",
     "tools/tillr-item/",
     "tools/tillr-land/",
+    "tools/tillr-loop/",
     "tools/tillr-roll/",
-    "tools/tillr-view/",
-    "tools/tillr/",
     "tools/tillr-run/",
-    ".tillr.toml",
-    "tools/gate/disabled-tests.json"
+    "tools/tillr-view/",
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "tools/tillr-view/"

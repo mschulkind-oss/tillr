@@ -10,9 +10,9 @@
   "budget_ms": 300,
   "reads": [
     "docs/",
-    "tools/gate/provenance.sh",
+    "tools/gate/checks/provenance.json",
     "tools/gate/provenance.awk",
-    "tools/gate/checks/provenance.json"
+    "tools/gate/provenance.sh"
   ],
   "tools": [
     "sh",

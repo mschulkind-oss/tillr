@@ -708,7 +708,7 @@ func whyLaneRoot(root, explicit, configured string, configuredSet bool) string {
 }
 
 func measureWhyWorktreesFromInputs(ctx context.Context, storePath, root, laneRoot string, inUse map[string]bool, agentLimit int, bounds settings.Worktrees) worktreebudget.Snapshot {
-	dirs, err := lanepool.ListLaneDirs(ctx, storePath, laneRoot)
+	dirs, err := lanepool.ReadLaneDirs(ctx, storePath, laneRoot)
 	laneIDs := make([]string, 0, len(dirs))
 	if err == nil {
 		for _, dir := range dirs {

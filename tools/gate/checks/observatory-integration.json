@@ -11,16 +11,16 @@
   "timeout_ms": 300000,
   "reads": [
     "tools/gate/checks/observatory-integration.json",
-    "tools/tillr-view/",
-    "tools/tillr/",
-    "tools/tillr-item/",
     "tools/statemap/",
     "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
     "tools/tillr-land/",
-    "tools/tillr-run/",
     "tools/tillr-loop/",
     "tools/tillr-roll/",
-    "tools/tillr-gate/"
+    "tools/tillr-run/",
+    "tools/tillr-view/",
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "tools/tillr-view/"

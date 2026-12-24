@@ -15,7 +15,6 @@
     "tools/gate/goldfish_cli_test.go",
     "tools/gate/goldfish_manifest_test.go",
     "tools/statemap/",
-    "tools/tillr/",
     "tools/tillr-bridge/",
     "tools/tillr-cli/",
     "tools/tillr-drain/",
@@ -28,7 +27,8 @@
     "tools/tillr-store/",
     "tools/tillr-trace/",
     "tools/tillr-view/",
-    "tools/tillr-watch/"
+    "tools/tillr-watch/",
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "goldfish.json",

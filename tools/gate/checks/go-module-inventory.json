@@ -9,9 +9,9 @@
   "tier": "heavy",
   "timeout_ms": 120000,
   "reads": [
-    "tools/",
     "tests/tillr-testmain_test.go",
-    "tests/tillr_scratch_test.go"
+    "tests/tillr_scratch_test.go",
+    "tools/"
   ],
   "tools": [
     "git",

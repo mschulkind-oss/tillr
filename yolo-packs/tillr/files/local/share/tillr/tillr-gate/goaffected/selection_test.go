@@ -996,7 +996,7 @@ func TestSelectionRules(t *testing.T) {
 	// selects exactly those pre-merge (their scoped tests) and drain after merge.
 	for p, want := range map[string][]string{
 		"config/tillr/deny-list.json":   {"github.com/mschulkind-oss/tillr-drain/internal/boundary"},
-		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate"},
+		"config/tillr/gate-policy.json": {"github.com/mschulkind-oss/tillr-gate", "github.com/mschulkind-oss/tillr-watch"},
 	} {
 		selCfg, err := goaffected.SelectAffectedPackages(root, []string{p}, nil, rootGraph, nil)
 		if err != nil {

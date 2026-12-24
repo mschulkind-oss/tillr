@@ -171,6 +171,26 @@ VALUES(?,?,?,?,0,0,?)`, laneID, itemID, path, state, at); err != nil {
 	return err
 }
 
+// ReadLaneDirs answers the current index without migrating or reclaiming it.
+// Read-only faces use this path so answering a query cannot change the store.
+func ReadLaneDirs(ctx context.Context, storePath, laneRoot string) ([]LaneDir, error) {
+	if storePath == "" {
+		return nil, fmt.Errorf("lane directory index needs a store")
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var out []LaneDir
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		out, err = listLaneDirs(ctx, r, laneRoot, false)
+		return err
+	})
+	return out, err
+}
+
 // ListLaneDirs returns only the indexed lanes that still exist on disk. ENOENT
 // deletes stale rows in the same pass and is treated as successful reclamation.
 func ListLaneDirs(ctx context.Context, storePath, laneRoot string) ([]LaneDir, error) {
@@ -181,15 +201,19 @@ func ListLaneDirs(ctx context.Context, storePath, laneRoot string) ([]LaneDir, e
 				return err
 			}
 			var err error
-			out, err = listLaneDirsTx(ctx, tx, laneRoot)
+			out, err = listLaneDirs(ctx, tx, laneRoot, true)
 			return err
 		})
 	})
 	return out, err
 }
 
-func listLaneDirsTx(ctx context.Context, tx *store.Tx, laneRoot string) ([]LaneDir, error) {
-	rows, err := tx.Query(`SELECT d.lane_id,d.item_id,d.path,COALESCE(i.state,d.state),d.preserved,d.cached_bytes,d.updated_at
+type laneDirQueryer interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func listLaneDirs(ctx context.Context, q laneDirQueryer, laneRoot string, reclaimStale bool) ([]LaneDir, error) {
+	rows, err := q.Query(`SELECT d.lane_id,d.item_id,d.path,COALESCE(i.state,d.state),d.preserved,d.cached_bytes,d.updated_at
 FROM lane_dirs d LEFT JOIN items i ON i.item_id=d.item_id
 ORDER BY d.lane_id`)
 	if err != nil {
@@ -237,9 +261,15 @@ ORDER BY d.lane_id`)
 		return nil, err
 	}
 	rows.Close()
-	for _, laneID := range stale {
-		if err := DeleteLaneDir(tx, laneID); err != nil {
-			return nil, err
+	if reclaimStale {
+		tx, ok := q.(*store.Tx)
+		if !ok {
+			return nil, fmt.Errorf("lane directory stale-row cleanup needs a write transaction")
+		}
+		for _, laneID := range stale {
+			if err := DeleteLaneDir(tx, laneID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, ctx.Err()

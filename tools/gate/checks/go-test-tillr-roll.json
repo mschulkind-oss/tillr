@@ -19,8 +19,8 @@
     "tools/gate/go-test-edges.json",
     "tools/go-test-durations.json",
     "tools/tillr-gate/",
-    "tools/tillr/",
-    "tools/tillr-roll/"
+    "tools/tillr-roll/",
+    "tools/tillr/"
   ],
   "lane_gate_selects": [
     "tools/tillr-roll/"

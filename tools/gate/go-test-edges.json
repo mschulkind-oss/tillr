@@ -104,6 +104,9 @@
       "github.com/mschulkind-oss/tillr-watch"
     ],
     "read_tests": {
+      ".tillr.toml": [
+        "TestRepositorySettingsLoadPackSyncRegenerator"
+      ],
       "config/tillr/backend-policy.json": [
         "TestPolicyFaceAcceptsEveryShippedPolicy",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
@@ -167,6 +170,7 @@
       ]
     },
     "reads": [
+      ".tillr.toml",
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
       "config/tillr/charters/",
@@ -246,6 +250,12 @@
   "github.com/mschulkind-oss/tillr-drain/heavyrun": {
     "reads": [
       "mise.toml"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr-drain/internal/auditsched": {
+    "reads": [
+      "config/tillr/loops/code-audit.json",
+      "config/tillr/playbooks/code-audit.md"
     ]
   },
   "github.com/mschulkind-oss/tillr-drain/internal/boundary": {
@@ -1628,10 +1638,19 @@
       "config/tillr/charters/": [
         "TestCheckReportsActiveGitLeanCharter",
         "TestInitReportsDefinitionCharter"
+      ],
+      "tools/statemap/": [
+        "TestAnOldCoreOnlyStoreStillOpensAndDrains",
+        "TestDefinitionLegacyDefault",
+        "TestInitAloneSupportsEveryReadFace",
+        "TestInitSchemaMatchesEveryOwner",
+        "TestInitSchemaMatchesEveryOwnerAndTheLoop",
+        "TestLoopRefusesUnsupportedRuntimeBeforeStartup"
       ]
     },
     "reads": [
-      "config/tillr/charters/"
+      "config/tillr/charters/",
+      "tools/statemap/"
     ]
   },
   "github.com/mschulkind-oss/tillr-trace": {
@@ -1925,6 +1944,9 @@
         "TestGitLeanCharterLintRejectsUnknownCharterOperand",
         "TestShippedRulesEvaluateCleanOnEmptyGitLeanStore",
         "TestShippedRulesLintCleanAgainstGitLeanCharter"
+      ],
+      "config/tillr/gate-policy.json": [
+        "TestConditionUnprobedOpenRule"
       ],
       "tools/tillr/examples/": [
         "TestDrainRepeatedItemConflictsRule",
