@@ -19,7 +19,7 @@ vantage:
 
 Tasks `ct0` through `ct6` are built. `active_item_work`, `active_item_pending_events`, `active_item_faults`, `heavy_proof_summary`, and `control_room_rollups` are maintained incrementally; state, filesystem, Git, watch, Observatory, and landing reads now use the designed bounded shapes. The final Principle Zero suite registers the migrated critical queries in the fast gate and compares deterministic work for `100` versus `100,000` historical rows in the heavy gate.
 
-All parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled and built. No planning actions remain.
+All code-build parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled and built, and [`D-CT2`](./constant-time-critical-paths.md#D-CT2) scopes graduation strictly to `docs/` without Go source edits. No planning actions remain.
 
 ## Ground truth on HEAD
 
