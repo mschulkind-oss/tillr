@@ -306,7 +306,7 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 		for parentID, st := range splits {
 			add(parentID)
 			for _, p := range st.Parts {
-				add(item.SplitPartID(parentID, p.Label))
+				add(item.StoredSplitPartID(parentID, p))
 			}
 		}
 	}
@@ -316,7 +316,7 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 			for parentID, st := range allSplits {
 				matched := false
 				for _, p := range st.Parts {
-					if item.SplitPartID(parentID, p.Label) == namedItem {
+					if item.StoredSplitPartID(parentID, p) == namedItem {
 						matched = true
 						break
 					}
@@ -324,7 +324,7 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 				if matched {
 					add(parentID)
 					for _, p := range st.Parts {
-						add(item.SplitPartID(parentID, p.Label))
+						add(item.StoredSplitPartID(parentID, p))
 					}
 				}
 			}
@@ -665,7 +665,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	var extraStateIDs []string
 	for parentID, st := range splits {
 		for _, p := range st.Parts {
-			id := item.SplitPartID(parentID, p.Label)
+			id := item.StoredSplitPartID(parentID, p)
 			splitPartIDs = append(splitPartIDs, id)
 			extraStateIDs = append(extraStateIDs, id)
 		}

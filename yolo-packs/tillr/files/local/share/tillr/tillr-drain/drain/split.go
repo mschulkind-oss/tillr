@@ -171,7 +171,7 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 				continue
 			}
 			sp.TotalParts++
-			partID := item.SplitPartID(row.ItemID, p.Label)
+			partID := item.StoredSplitPartID(row.ItemID, p)
 			req := p.Required != nil && *p.Required
 			if req {
 				sp.RequiredParts++

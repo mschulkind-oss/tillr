@@ -1855,7 +1855,7 @@ func validateSupersededStore(r *store.Reader, parent string, st State, sup *supe
 	ownItems := map[string]bool{parent: true}
 	if statement != nil {
 		for _, part := range statement.Parts {
-			ownItems[item.SplitPartID(parent, part.Label)] = true
+			ownItems[item.StoredSplitPartID(parent, part)] = true
 		}
 	}
 	for _, pointer := range evidence {

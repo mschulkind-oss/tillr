@@ -1136,17 +1136,14 @@ func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
 					return err
 				}
 				var st struct {
-					Parts []struct {
-						Label string `json:"label"`
-					} `json:"parts"`
+					Parts []splitPart `json:"parts"`
 				}
 				if err := json.Unmarshal([]byte(raw), &st); err != nil {
 					srows.Close()
 					return fmt.Errorf("decoding item_splits for %q: %w", parentID, err)
 				}
 				for _, p := range st.Parts {
-					sum := sha256.Sum256([]byte(parentID + "\x00" + p.Label))
-					splitPartSet[fmt.Sprintf("item-part-%x", sum)] = true
+					splitPartSet[splitPartID(parentID, p.Label, p)] = true
 				}
 			}
 			if err := srows.Err(); err != nil {

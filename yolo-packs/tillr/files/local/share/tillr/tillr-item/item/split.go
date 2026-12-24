@@ -229,7 +229,7 @@ func SplitPartContext(r *store.Reader, itemID string) (*SplitPartInfo, error) {
 			return nil, err
 		}
 		for _, p := range statement.Parts {
-			if storedSplitPartID(row.parentID, p) != itemID {
+			if StoredSplitPartID(row.parentID, p) != itemID {
 				continue
 			}
 			siblings := make(map[string]SplitSibling, len(statement.Parts)-1)
@@ -237,7 +237,7 @@ func SplitPartContext(r *store.Reader, itemID string) (*SplitPartInfo, error) {
 				if sib.Label == p.Label {
 					continue
 				}
-				sibID := storedSplitPartID(row.parentID, sib)
+				sibID := StoredSplitPartID(row.parentID, sib)
 				var state string
 				err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, sibID).Scan(&state)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -448,7 +448,9 @@ func SplitPartID(parent, label string) string {
 	return "item-part-" + splitKey(parent, label)
 }
 
-func storedSplitPartID(parent string, p SplitPart) string {
+// StoredSplitPartID returns the item ID the split statement records for p. A statement
+// filed before IDs were recorded has none, so its parts use the legacy SplitPartID.
+func StoredSplitPartID(parent string, p SplitPart) string {
 	if p.ItemID != "" {
 		return p.ItemID
 	}
@@ -471,21 +473,22 @@ func bindSplitPartIDs(parts []SplitPart, ids map[string]string) []SplitPart {
 	return out
 }
 
+// splitPartsEqual compares the stored form of two parts, ignoring their allocated IDs.
+// Comparing the JSON treats an empty list and an omitted one alike, as storing them does.
 func splitPartsEqual(a, b SplitPart) bool {
 	a.ItemID, b.ItemID = "", ""
-	return reflect.DeepEqual(a, b)
+	return sameJSON(a, b)
 }
 
 func splitStatementsEqual(a, b SplitStatement) bool {
-	if !reflect.DeepEqual(a.Donor, b.Donor) || !reflect.DeepEqual(a.Coverage, b.Coverage) || !reflect.DeepEqual(a.Failing, b.Failing) || len(a.Parts) != len(b.Parts) {
-		return false
-	}
-	for i := range a.Parts {
-		if !splitPartsEqual(a.Parts[i], b.Parts[i]) {
-			return false
-		}
-	}
-	return true
+	a.Parts, b.Parts = clearSplitPartIDs(a.Parts), clearSplitPartIDs(b.Parts)
+	return sameJSON(a, b)
+}
+
+func sameJSON(a, b any) bool {
+	rawA, errA := json.Marshal(a)
+	rawB, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(rawA, rawB)
 }
 
 func allocateSplitPartIDs(r *store.Reader, parent string, parts []SplitPart) (map[string]string, error) {
@@ -591,7 +594,7 @@ func validateSplitParts(parent string, parts []SplitPart, donor *SplitDonor, min
 		if *p.Required {
 			hasRequired = true
 		}
-		byLabel[p.Label], ids[p.Label] = p, storedSplitPartID(parent, p)
+		byLabel[p.Label], ids[p.Label] = p, StoredSplitPartID(parent, p)
 	}
 	if !hasRequired {
 		return nil, nil, Rejectionf("split-parts", parent, "a split needs at least one required part")
@@ -810,7 +813,7 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 		}
 		ids := make(map[string]string, len(filed.Parts))
 		for _, p := range filed.Parts {
-			ids[p.Label] = storedSplitPartID(parent, p)
+			ids[p.Label] = StoredSplitPartID(parent, p)
 		}
 		return ids, nil
 	}
@@ -932,7 +935,7 @@ func ReadSplit(r *store.Reader, parent string) (*SplitStatement, map[string]stri
 	}
 	ids := make(map[string]string, len(statement.Parts))
 	for _, p := range statement.Parts {
-		ids[p.Label] = storedSplitPartID(parent, p)
+		ids[p.Label] = StoredSplitPartID(parent, p)
 	}
 	return &statement, ids, nil
 }
@@ -1029,7 +1032,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 			if !splitPartsEqual(p, ep) {
 				return nil, Rejectionf("split-differs", parent, "part %q already exists in parent %q with different fields", p.Label, parent)
 			}
-			newIDs[p.Label] = storedSplitPartID(parent, ep)
+			newIDs[p.Label] = StoredSplitPartID(parent, ep)
 		}
 	}
 	if existingMatches == len(ext.Parts) {
@@ -1100,7 +1103,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		if len(ep.ReplacedBy) > 0 {
 			return nil, Rejectionf("split-replaces", parent, "replaced part %q has already been replaced", repLabel)
 		}
-		repID := storedSplitPartID(parent, ep)
+		repID := StoredSplitPartID(parent, ep)
 		var repState, closeReason string
 		if err := tx.QueryRow(`SELECT state, close_reason FROM items WHERE item_id=?`, repID).Scan(&repState, &closeReason); err != nil {
 			return nil, err
@@ -1129,7 +1132,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 		if replacesSet[cp.Label] {
 			cp.ReplacedBy = slices.Clone(newRequiredLabels)
 		} else if len(replacesSet) > 0 && len(cp.ReplacedBy) == 0 {
-			sibID := storedSplitPartID(parent, cp)
+			sibID := StoredSplitPartID(parent, cp)
 			sibPayload, _, err := readStoredItem(tx.Reader(), sibID)
 			if err != nil {
 				return nil, err
@@ -1243,7 +1246,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 			if replacesSet[ep.Label] || len(ep.ReplacedBy) > 0 {
 				continue
 			}
-			sibID := storedSplitPartID(parent, ep)
+			sibID := StoredSplitPartID(parent, ep)
 			sibPayload, _, err := readStoredItem(tx.Reader(), sibID)
 			if err != nil {
 				return nil, err
@@ -1324,7 +1327,7 @@ func SplitRequiredParts(r *store.Reader, parent string) ([]string, error) {
 	var required []string
 	for _, p := range statement.Parts {
 		if p.Required != nil && *p.Required && len(p.ReplacedBy) == 0 {
-			required = append(required, storedSplitPartID(parent, p))
+			required = append(required, StoredSplitPartID(parent, p))
 		}
 	}
 	slices.Sort(required)
@@ -1462,7 +1465,7 @@ func ReadSplitsForItems(r *store.Reader, itemIDs []string) (map[string]SplitStat
 				continue
 			}
 			for _, p := range st.Parts {
-				if want[storedSplitPartID(parentID, p)] {
+				if want[StoredSplitPartID(parentID, p)] {
 					out[parentID] = st
 					break
 				}
@@ -1477,7 +1480,7 @@ func SplitPartIndex(splits map[string]SplitStatement) map[string]SplitPartMember
 	out := make(map[string]SplitPartMembership)
 	for parentID, st := range splits {
 		for _, p := range st.Parts {
-			out[storedSplitPartID(parentID, p)] = SplitPartMembership{
+			out[StoredSplitPartID(parentID, p)] = SplitPartMembership{
 				ParentID: parentID,
 				Label:    p.Label,
 				Part:     p,

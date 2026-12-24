@@ -54,6 +54,7 @@ func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRo
 		var split struct {
 			Parts []struct {
 				Label      string   `json:"label"`
+				ItemID     string   `json:"item_id"`
 				Required   *bool    `json:"required"`
 				ReplacedBy []string `json:"replaced_by"`
 			} `json:"parts"`
@@ -66,7 +67,10 @@ func markSplitPartsLanded(rd watch.StateQuerier, parents map[string]watch.ItemRo
 			if part.Required == nil || !*part.Required || len(part.ReplacedBy) != 0 {
 				continue
 			}
-			id := fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parentID+"\x00"+part.Label)))
+			id := part.ItemID
+			if id == "" {
+				id = fmt.Sprintf("item-part-%x", sha256.Sum256([]byte(parentID+"\x00"+part.Label)))
+			}
 			partsByParent[parentID] = append(partsByParent[parentID], id)
 			partIDs[id] = struct{}{}
 		}

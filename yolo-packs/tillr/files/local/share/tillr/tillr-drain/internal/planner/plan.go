@@ -730,16 +730,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return storelog.ReadFailure(err)
 			}
 		}
-		var splitPartIDs []string
-		for parentID, st := range splits {
-			for _, p := range st.Parts {
-				partID := item.SplitPartID(parentID, p.Label)
-				if _, ok := states[partID]; !ok {
-					splitPartIDs = append(splitPartIDs, partID)
-				}
-			}
-		}
-		return readMissingItemStates(r, states, splitPartIDs)
+		return readSplitPartStates(r, states, splits)
 	}); err != nil {
 		return nil, err
 	}
@@ -7561,6 +7552,18 @@ func hydrateItemRows(r *store.Reader, items []ItemRow, itemIDs []string) ([]Item
 		}
 	}
 	return items, nil
+}
+
+// readSplitPartStates adds the states of split parts not already in states, such as
+// finished parts that the open-item read leaves out.
+func readSplitPartStates(r *store.Reader, states map[string]string, splits map[string]item.SplitStatement) error {
+	var partIDs []string
+	for parentID, st := range splits {
+		for _, p := range st.Parts {
+			partIDs = append(partIDs, item.StoredSplitPartID(parentID, p))
+		}
+	}
+	return readMissingItemStates(r, states, partIDs)
 }
 
 func readMissingItemStates(r *store.Reader, states map[string]string, candidateIDs []string) error {
