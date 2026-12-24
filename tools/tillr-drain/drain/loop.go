@@ -3164,6 +3164,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
+		if isConflictAnswerNode(decision, "check") && decision.RetryCandidate != nil && decision.RetryCandidate.Available {
+			// A read-only check retry keeps the already committed answer as its checkout.
+			// Base and head are equal here by design: the preceding answer, not this check,
+			// is the writer whose candidate must survive the retry.
+			spec.KeptHeadSHA = decision.RetryCandidate.HeadSHA
+			spec.KeptItemBaseSHA = decision.RetryCandidate.BaseSHA
+			spec.ConflictAnswerOnTrunk = false
+			spec.Continue = false
+			spec.WorktreePrepared = false
+		}
 		if err := l.stageNodeSession(ctx, &decision, &spec); err != nil {
 			if holdErr := failStage("stage node session", err); holdErr != nil {
 				return nil, holdErr

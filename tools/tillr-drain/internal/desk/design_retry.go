@@ -108,6 +108,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		}
 	}
 	operatorCleared := false
+	resumeConflictCheck := false
 	circuitHeld := false
 	if c.Status == "raised" || c.Status == "answered" {
 		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{req.ItemID})
@@ -164,6 +165,10 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		}
 		if held {
 			operatorCleared = true
+			resumeConflictCheck, err = conflictCheckRetry(r, c, req.RunID)
+			if err != nil {
+				return nil, err
+			}
 			break
 		}
 		waits := "the design seat's next dispatch"
@@ -207,15 +212,17 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		}
 	}
 	retry := runhistory.Retry{
-		RetryID:          "retry-design-" + req.ItemID + "-" + req.RunID,
-		ItemID:           req.ItemID,
-		SupersedesRunID:  req.RunID,
-		RequestedBy:      req.By,
-		Reason:           req.Why,
-		RequestedAt:      at,
-		ReraisesConflict: c.ConflictID,
+		RetryID:         "retry-design-" + req.ItemID + "-" + req.RunID,
+		ItemID:          req.ItemID,
+		SupersedesRunID: req.RunID,
+		RequestedBy:     req.By,
+		Reason:          req.Why,
+		RequestedAt:     at,
 	}
-	if c.Status != "answered" {
+	if !resumeConflictCheck {
+		retry.ReraisesConflict = c.ConflictID
+	}
+	if c.Status != "answered" && !resumeConflictCheck {
 		c.Text += "\n\n" + req.By + " raised the conflict again after design run " + req.RunID + " (tillr drain retry): " + req.Why + ". The design seat gets one more design run; the owner decides again only if it objects naming the owner."
 		c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
 		if err := item.RecordConflict(tx, c, at); err != nil {
@@ -231,6 +238,33 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, drainmodel.Internalf("recording the design retry for %q: %v", req.ItemID, err)
 	}
 	return &retry, nil
+}
+
+// conflictCheckRetry reports a retry that can resume the check node of a conflict-answer
+// workflow. The answer node passed in the same workflow attempt, and the conflict still waits
+// on this exact check run, so clearing its obstacle must not raise a request for a new answer.
+func conflictCheckRetry(r *store.Reader, c item.Conflict, runID string) (bool, error) {
+	if c.Status != "awaiting" || c.WaitingOn != "design" || c.DesignRunID != runID || c.TriageVersion != "" {
+		return false, nil
+	}
+	var attempt int
+	var nodeID, outcome string
+	err := r.QueryRow(`SELECT attempt,node_id,outcome FROM node_runs WHERE run_id=?`, runID).Scan(&attempt, &nodeID, &outcome)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if nodeID != "check" || outcome != "blocked" {
+		return false, nil
+	}
+	var answerPassed bool
+	err = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id=? AND attempt=? AND node_id='answer' AND outcome='passed')`, c.ItemID, attempt).Scan(&answerPassed)
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	return answerPassed, nil
 }
 
 // operatorHoldOnDesignRun answers whether the item's active obstacle hold is an operator hold on

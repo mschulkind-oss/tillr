@@ -139,7 +139,13 @@ func retryCandidate(p *planner, itemID, runID string) *RetryCandidate {
 	if held && c.BaseSHA == "" {
 		c.BaseSHA = hold.BaseSHA
 	}
-	if c.BaseSHA != "" && c.HeadSHA != "" && c.BaseSHA != c.HeadSHA {
+	readOnlyConflictCheck := false
+	if d := p.InputDecision(runID); held && d.Workflow != nil && d.Workflow.Name == "conflict-answer" &&
+		d.NodeIndex > 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		stage := d.Workflow.Stages[d.NodeIndex]
+		readOnlyConflictCheck = stage.ID == "check" && stage.Access == "read_only"
+	}
+	if c.BaseSHA != "" && c.HeadSHA != "" && (c.BaseSHA != c.HeadSHA || readOnlyConflictCheck) {
 		catFileCommit := func(sha string) error {
 			if _, ferr, handled := boundaryPkg.RevParseFast(p.DocumentRoot, "cat-file", "-e", sha+"^{commit}"); handled {
 				return ferr

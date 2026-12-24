@@ -2506,6 +2506,24 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						// The blocked item's own workflow_selections row stays untouched:
 						// the conflict's workflow rides the decision, not the selection.
 						w, resumeNode, reused, conflictWorkflow = cw, 0, nil, true
+						originRunID := ""
+						if retry := p.retryFor(item.ItemID); retry != nil {
+							originRunID = retry.SupersedesRunID
+						} else if decision.BlockConflict != nil && decision.BlockConflict.Status == "awaiting" {
+							originRunID = decision.BlockConflict.DesignRunID
+						}
+						origin := p.inputDecision(originRunID)
+						if origin.Workflow != nil && origin.Workflow.Name == "conflict-answer" &&
+							origin.NodeIndex > 0 && origin.NodeIndex < len(origin.Workflow.Stages) && origin.AnswerRunID != "" {
+							// A check-run obstacle retries the audit of the committed answer;
+							// it is not an authorization to ask design for a new answer.
+							w, resumeNode = origin.Workflow, origin.NodeIndex
+							decision.AnswerRunID = origin.AnswerRunID
+							decision.RetryCandidate = withRetryOrigin(p.operatorRetryCandidate(item.ItemID, originRunID), RetryOriginOperator)
+							if decision.RetryCandidate != nil && decision.RetryCandidate.Available {
+								decision.NodeBaseSHA = decision.RetryCandidate.HeadSHA
+							}
+						}
 					}
 				}
 				if decision.RunRequest != nil && decision.Returned != nil && decision.Returned.WorkerSession != nil && w != nil && !retainedGraph {
@@ -2566,7 +2584,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					if conflictWorkflow && decision.BlockConflict != nil && ((decision.BlockConflict.ObjectorHeadSHA != "" && decision.NodeIndex == 0 && decision.DesignContinuationHead == "") || conflictAnswerSkipsObjectorHead(decision)) {
 						decision.ConflictAnswerOnTrunk = true
 					}
-					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {
+					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && decision.NodeIndex == 0 {
 						if decision.DesignContinuationHead != "" {
 							decision.NodeBaseSHA = decision.DesignContinuationHead
 						} else if conflictAnswerSkipsObjectorHead(decision) || decision.BlockConflict.TriageVersion != "" {

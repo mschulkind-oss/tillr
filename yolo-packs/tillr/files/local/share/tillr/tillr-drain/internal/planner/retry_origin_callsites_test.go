@@ -63,13 +63,13 @@ func TestRetryCandidateCallSitesStampOrigin(t *testing.T) {
 	for _, s := range wrapped {
 		counts[s]++
 	}
-	if got := counts[site{"operatorRetryCandidate", "RetryOriginOperator"}]; got != 3 {
-		t.Errorf("operatorRetryCandidate stamped RetryOriginOperator at %d sites, want 3", got)
+	if got := counts[site{"operatorRetryCandidate", "RetryOriginOperator"}]; got != 4 {
+		t.Errorf("operatorRetryCandidate stamped RetryOriginOperator at %d sites, want 4", got)
 	}
 	if got := counts[site{"retryCandidate", "RetryOriginAutomatic"}]; got != 1 {
 		t.Errorf("retryCandidate stamped RetryOriginAutomatic at %d sites, want 1", got)
 	}
-	if len(wrapped) != 4 {
-		t.Errorf("stamped retry candidate sites = %d, want 4 (%v)", len(wrapped), wrapped)
+	if len(wrapped) != 5 {
+		t.Errorf("stamped retry candidate sites = %d, want 5 (%v)", len(wrapped), wrapped)
 	}
 }
