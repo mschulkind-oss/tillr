@@ -202,3 +202,63 @@ func TestMainExitCodes(t *testing.T) {
 		t.Fatalf("Main(sync --extra) = %d, want 2", code)
 	}
 }
+
+// TestModuleFilesIsPerModuleUnion pins ModuleFiles to the union of one `git ls-tree` per
+// mirrored module, and checks that no path leaks in from a sibling module whose name
+// starts with the same prefix (tools/tillr must not pick up tools/tillr-drain).
+func TestModuleFilesIsPerModuleUnion(t *testing.T) {
+	repo := repoRootForTest(t)
+	modules := append(append([]string(nil), MirroredModules...), "tillr-loop")
+	want := make(map[string]bool)
+	for _, m := range modules {
+		out, err := exec.Command("git", "-C", repo, "ls-tree", "-r", "--name-only", "HEAD", "--", "tools/"+m).Output()
+		if err != nil {
+			t.Fatalf("git ls-tree for %s: %v", m, err)
+		}
+		for _, p := range splitLines(string(out)) {
+			if p != "" {
+				want[p] = true
+			}
+		}
+	}
+	got, err := ModuleFiles(repo, "HEAD")
+	if err != nil {
+		t.Fatalf("ModuleFiles: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ModuleFiles has %d paths, per-module union has %d", len(got), len(want))
+	}
+	for p := range want {
+		if !got[p] {
+			t.Fatalf("ModuleFiles misses %s", p)
+		}
+	}
+	for p := range got {
+		if !want[p] {
+			t.Fatalf("ModuleFiles has extra path %s", p)
+		}
+		owned := false
+		for _, m := range modules {
+			if strings.HasPrefix(p, "tools/"+m+"/") {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			t.Fatalf("path %s is not under a mirrored module directory", p)
+		}
+	}
+}
+
+func repoRootForTest(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("git", "-C", wd, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Skipf("not inside a git checkout: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}

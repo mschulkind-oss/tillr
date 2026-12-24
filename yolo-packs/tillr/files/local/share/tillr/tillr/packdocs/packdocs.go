@@ -324,16 +324,22 @@ func SnapshotEntries(snapshot SnapshotData) []SnapshotEntry {
 
 // ModuleFiles returns every tracked file of a module the pack mirrors at commit, which a delivered document may link to.
 func ModuleFiles(repoRoot, commit string) (map[string]bool, error) {
+	// One git process for every module: spawning one `ls-tree` per module serialized about
+	// two dozen process starts on the gate's critical path. Git pathspecs match whole path
+	// components, so tools/tillr does not pick up tools/tillr-drain.
+	modules := append(append([]string(nil), MirroredModules...), packmirror.LoopModule)
+	args := []string{"ls-tree", "-r", "--name-only", commit, "--"}
+	for _, module := range modules {
+		args = append(args, "tools/"+module)
+	}
+	out, err := runGit(repoRoot, args...)
+	if err != nil {
+		return nil, err
+	}
 	files := make(map[string]bool)
-	for _, module := range append(append([]string(nil), MirroredModules...), packmirror.LoopModule) {
-		out, err := runGit(repoRoot, "ls-tree", "-r", "--name-only", commit, "--", "tools/"+module)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range splitLines(out) {
-			if p != "" {
-				files[p] = true
-			}
+	for _, p := range splitLines(out) {
+		if p != "" {
+			files[p] = true
 		}
 	}
 	return files, nil
