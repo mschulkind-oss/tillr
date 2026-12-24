@@ -183,11 +183,12 @@ func parseBacktestStreamJSON(raw []byte) backtestStream {
 			continue
 		}
 		var ev struct {
-			Type         string  `json:"type"`
-			Result       string  `json:"result"`
-			IsError      bool    `json:"is_error"`
-			CostUSD      float64 `json:"cost_usd"`
-			TotalCostUSD float64 `json:"total_cost_usd"`
+			Type         string          `json:"type"`
+			Event        string          `json:"event"`
+			Result       json.RawMessage `json:"result"`
+			IsError      bool            `json:"is_error"`
+			CostUSD      float64         `json:"cost_usd"`
+			TotalCostUSD float64         `json:"total_cost_usd"`
 			Message      *struct {
 				Role    string `json:"role"`
 				Model   string `json:"model"`
@@ -199,6 +200,7 @@ func parseBacktestStreamJSON(raw []byte) backtestStream {
 			Usage *struct {
 				InputTokens  int64 `json:"input_tokens"`
 				OutputTokens int64 `json:"output_tokens"`
+				TotalTokens  int64 `json:"total_tokens"`
 			} `json:"usage"`
 		}
 		if json.Unmarshal(line, &ev) != nil {
@@ -218,12 +220,52 @@ func parseBacktestStreamJSON(raw []byte) backtestStream {
 				s.finalText = strings.Join(parts, "\n")
 			}
 		}
-		if ev.Type == "result" {
-			if ev.Result != "" {
-				s.finalText = ev.Result
+		if ev.Type == "result" || ev.Event == "result" {
+			var resultText string
+			if len(ev.Result) > 0 && ev.Result[0] == '"' {
+				_ = json.Unmarshal(ev.Result, &resultText)
+			} else if len(ev.Result) > 0 && ev.Result[0] == '{' {
+				var agyRes struct {
+					Status       string  `json:"status"`
+					Response     string  `json:"response"`
+					Error        string  `json:"error"`
+					CostUSD      float64 `json:"cost_usd"`
+					TotalCostUSD float64 `json:"total_cost_usd"`
+					Usage        *struct {
+						InputTokens  int64 `json:"input_tokens"`
+						OutputTokens int64 `json:"output_tokens"`
+						TotalTokens  int64 `json:"total_tokens"`
+					} `json:"usage"`
+				}
+				if json.Unmarshal(ev.Result, &agyRes) == nil {
+					if agyRes.Response != "" {
+						resultText = agyRes.Response
+					}
+					if agyRes.Status != "" && !strings.EqualFold(agyRes.Status, "SUCCESS") {
+						s.Error = agyRes.Error
+						if s.Error == "" {
+							s.Error = "stream-json result status=" + agyRes.Status
+						}
+					}
+					if agyRes.TotalCostUSD > 0 {
+						s.CostUSD = agyRes.TotalCostUSD
+					} else if agyRes.CostUSD > 0 {
+						s.CostUSD = agyRes.CostUSD
+					}
+					if agyRes.Usage != nil {
+						if agyRes.Usage.TotalTokens > 0 {
+							s.Tokens = agyRes.Usage.TotalTokens
+						} else {
+							s.Tokens = agyRes.Usage.InputTokens + agyRes.Usage.OutputTokens
+						}
+					}
+				}
+			}
+			if resultText != "" {
+				s.finalText = resultText
 			}
 			if ev.IsError {
-				s.Error = ev.Result
+				s.Error = resultText
 				if s.Error == "" {
 					s.Error = "stream-json result is_error=true"
 				}
@@ -234,7 +276,11 @@ func parseBacktestStreamJSON(raw []byte) backtestStream {
 				s.CostUSD = ev.CostUSD
 			}
 			if ev.Usage != nil {
-				s.Tokens = ev.Usage.InputTokens + ev.Usage.OutputTokens
+				if ev.Usage.TotalTokens > 0 {
+					s.Tokens = ev.Usage.TotalTokens
+				} else {
+					s.Tokens = ev.Usage.InputTokens + ev.Usage.OutputTokens
+				}
 			}
 		}
 	}
