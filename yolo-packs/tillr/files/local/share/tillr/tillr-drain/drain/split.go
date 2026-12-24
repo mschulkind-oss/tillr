@@ -1692,6 +1692,11 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 		if writeErr != nil {
 			return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, writeErr.Error(), at, result)
 		}
+		if !l.nonLanding && lane != "" && newHead != "" && newHead != oldHead {
+			if err := l.pinLane(ctx, lane, request.ItemID, request.RunID, newHead); err != nil {
+				return laneOutcome{err: err}
+			}
+		}
 		restored := pendingWork{
 			Decision: Decision{
 				ItemID:      request.ItemID,
@@ -1705,15 +1710,6 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 			Candidate: decision.LeftUndoneCandidate,
 		}
 		if am.Statement.RequiresCandidateChange && restored.Decision.Workflow != nil && len(restored.Decision.Workflow.Stages) > 0 {
-			if !l.nonLanding && lane != "" && newHead != "" && newHead != oldHead {
-				pinRunID := request.RunID
-				if decision.LeftUndoneCandidate != nil && decision.LeftUndoneCandidate.RunID != "" {
-					pinRunID = decision.LeftUndoneCandidate.RunID
-				}
-				if err := l.pinLane(ctx, lane, request.ItemID, pinRunID, newHead); err != nil {
-					return laneOutcome{err: err}
-				}
-			}
 			stage := restored.Decision.Workflow.Stages[0]
 			restored.Decision.Action = ActionDispatch
 			restored.Decision.Reason = "workflow-next-node"
@@ -1781,17 +1777,31 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 			restored.Decision.RunRequest.NodeID = stage.ID
 			stampDecisionRequest(restored.Decision, restored.Decision.RunRequest)
 			identifyDecision(&restored.Decision)
-		} else if restored.Candidate != nil {
-			cand := *restored.Candidate
-			if newHead != "" && newHead != cand.HeadSHA {
-				cand.HeadSHA = newHead
-				if err := l.pinLane(ctx, lane, cand.ItemID, cand.RunID, cand.HeadSHA); err != nil {
-					return laneOutcome{err: err}
-				}
+		} else if newHead != "" && newHead != oldHead {
+			cand := Candidate{
+				ItemID:   request.ItemID,
+				LaneID:   lane,
+				RunID:    request.RunID,
+				Worktree: l.laneTarget(lane),
+				BaseSHA:  l.settleBase(lane, decision.LeftUndoneNodeBase),
+				HeadSHA:  newHead,
 			}
-			restored.Candidate = &cand
-			restored.Decision.RunRequest = cand.Request
-			restored.Decision.Seat = cand.Seat
+			if restored.Candidate != nil {
+				cand = *restored.Candidate
+				cand.HeadSHA = newHead
+				restored.Candidate = &cand
+			}
+			restored.Decision.LeftUndoneCandidate = &cand
+			restored.Decision.NodeBaseSHA = newHead
+			if cand.Request != nil {
+				restored.Decision.RunRequest = cand.Request
+			}
+			if cand.Seat != "" {
+				restored.Decision.Seat = cand.Seat
+			}
+		} else if restored.Candidate != nil {
+			restored.Decision.RunRequest = restored.Candidate.Request
+			restored.Decision.Seat = restored.Candidate.Seat
 		}
 		if restored.Decision.RunRequest == nil {
 			restored.Decision.RunRequest = &run.Request{

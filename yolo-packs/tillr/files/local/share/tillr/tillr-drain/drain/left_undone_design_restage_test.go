@@ -33,18 +33,21 @@ func shippedWorkflow(t *testing.T, name string) *Workflow {
 }
 
 // TestLeftUndoneDesignCommitSurvivesBuildRestage reproduces a build run that files left_undone
-// (other-seat) on a filed request, a design run that commits a docs/design edit and returns
-// requires_candidate_change=true, and the build restage that follows. The restage must start from
-// the design commit: resetting to trunk would drop it and send the item back to design.
+// (other-seat) on a filed request, then a design run that commits its amended receipt. The next
+// workflow stage must retain that commit even when dispatch did not record a pending candidate and
+// the amendment does not request a candidate change.
 func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name      string
-		workflow  string
-		workNode  int // build stage that filed left_undone
-		judgeNode int // evaluator stage that follows the build stage
+		name                    string
+		workflow                string
+		workNode                int // build stage that filed left_undone
+		judgeNode               int // evaluator stage that follows the build stage
+		keptCandidate           bool
+		requiresCandidateChange bool
 	}{
-		{name: "planned-build", workflow: "planned-build@v1", workNode: 1, judgeNode: 2},
+		{name: "planned-build", workflow: "planned-build@v1", workNode: 1, judgeNode: 2, keptCandidate: true, requiresCandidateChange: true},
+		{name: "receipt-without-kept-candidate", workflow: "planned-build@v1", workNode: 1, judgeNode: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commitFile := func(t *testing.T, l *Loop, relPath, content string) string {
@@ -73,6 +76,9 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 			base := runGit(t, f.root, "rev-parse", TrunkRef)
 			head := commitFile(t, l, "work.txt", "partial work\n")
 			workRunID := attemptRunID(itemID, 1) + "-n1"
+			if err := writeRunPin(ctx, l.git, f.root, workRunID, head, true); err != nil {
+				t.Fatalf("pin original build head: %v", err)
+			}
 			req := run.Request{ItemID: itemID, RunID: workRunID, LaneID: "lane-1", Backend: "builder"}
 			cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: workRunID, Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head, Request: &req, Seat: "build"}
 			dec := Decision{ItemID: itemID, LaneID: "lane-1", Attempt: 1, Action: ActionDispatch, Seat: "build", RunRequest: &req, Workflow: wf, NodeIndex: tc.judgeNode, NodeBaseSHA: base}
@@ -91,7 +97,11 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 				}); err != nil {
 					return err
 				}
-				return appendEffect(tx, dispatchStartedKind, workRunID, pendingWork{Decision: dec, Ready: true, Candidate: &cand}, l.cfg.Now())
+				work := pendingWork{Decision: dec, Ready: true}
+				if tc.keptCandidate {
+					work.Candidate = &cand
+				}
+				return appendEffect(tx, dispatchStartedKind, workRunID, work, l.cfg.Now())
 			})
 			d := decisionFor(t, l, itemID).decision
 			if d.Action != ActionDispatch || d.Seat != "design" || d.Reason != ReasonLeftUndoneDesign {
@@ -108,7 +118,7 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 				"design_sections":           []string{"docs/design/spec.md#spec"},
 				"scope":                     []string{"update docs/design/spec.md"},
 				"criteria":                  map[string]any{"c5": map[string]any{"action": "keep"}, "c6": map[string]any{"action": "keep"}},
-				"requires_candidate_change": true,
+				"requires_candidate_change": tc.requiresCandidateChange,
 			})
 			if err := os.WriteFile(filepath.Join(durableDir, amendmentStatementFile), stmt, 0o644); err != nil {
 				t.Fatal(err)
@@ -120,6 +130,12 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 			var res LoopResult
 			if out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &res); out.err != nil {
 				t.Fatalf("settleLeftUndoneRun error = %v", out.err)
+			}
+			if got := runGit(t, f.root, "rev-parse", pinRef(workRunID)); got != head {
+				t.Fatalf("original build run pin moved from %s to %s", head, got)
+			}
+			if got := runGit(t, f.root, "rev-parse", pinRef(d.RunRequest.RunID)); got != newHead {
+				t.Fatalf("design run pin = %s, want its receipt commit %s", got, newHead)
 			}
 			dNext := decisionFor(t, l, itemID).decision
 			if dNext.Action != ActionDispatch || dNext.NodeBaseSHA != newHead {
@@ -137,6 +153,9 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(l.lanePath("lane-1"), "docs", "design", "spec.md")); err != nil {
 				t.Fatalf("design commit dropped from restaged worktree: %v", err)
+			}
+			if !tc.requiresCandidateChange {
+				return
 			}
 
 			// The restaged plan node is read-only and commits nothing; advancing past it
