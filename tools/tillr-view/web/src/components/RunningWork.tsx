@@ -51,9 +51,7 @@ function formatSpend(row: RunningWorkRow): string {
 function livenessText(row: RunningWorkRow, now: number): string {
   if (row.log_grew_at_ms !== null && row.log_grew_at_ms !== undefined) {
     const age = Math.max(0, now - row.log_grew_at_ms);
-    if (age >= 60_000) {
-      return `quiet ${durationText(age)}`;
-    }
+    if (age >= 60_000) return `quiet ${durationText(age)}`;
     return `log grew ${durationText(age)} ago`;
   }
   return "no log yet";
@@ -93,6 +91,7 @@ export function RunningWork({
                   <th>Backend</th>
                   <th>Elapsed</th>
                   <th>Liveness</th>
+                  <th>Progress</th>
                   <th>Latest action</th>
                   <th>Spend</th>
                 </tr>
@@ -113,6 +112,7 @@ export function RunningWork({
                     <td>{row.backend || "—"}</td>
                     <td>{row.started_at_ms > 0 ? durationText(Math.max(0, now - row.started_at_ms)) : "—"}</td>
                     <td>{livenessText(row, now)}</td>
+                    <td><code className="running-work__progress">{row.progress_cell || "—"}</code></td>
                     <td>{row.latest_action?.text || "—"}</td>
                     <td>{formatSpend(row)}</td>
                   </tr>

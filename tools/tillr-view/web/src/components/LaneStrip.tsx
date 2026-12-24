@@ -26,6 +26,7 @@ function LaneItemRow({ row, now, draining = false }: { row: LaneRow; now: number
   return <li data-state={row.state}>
     <div><EntityLink kind="lane" id={row.lane_id} state={row.state === "running" ? "moving" : "not known"} /> · {row.lane_id.startsWith("express-") ? "express · " : ""}{row.state}{row.running_nodes ? ` · ${row.running_nodes} nodes running` : ""}
       {row.state_since_ms !== null ? <span title="Elapsed since the recorded state began"> · ~{age(now - row.state_since_ms)}</span> : " · since —"}
+      {row.progress_cell ? <code className="lane-strip__progress"> · {row.progress_cell}</code> : null}
       {quiet ? <strong className="lane-strip__quiet"> · quiet {age(now - row.log_grew_at_ms!)}</strong> : null}
       {note ? <span className="lane-strip__draining"> · {note}</span> : null}</div>
     {row.state === "idle" && row.held_item_id ? <div className="lane-strip__derived">holding <EntityLink kind="item" id={row.held_item_id} />{row.held_reason ? ` · ${row.held_reason}` : ""}</div> : null}

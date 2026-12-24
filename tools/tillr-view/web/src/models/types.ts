@@ -482,6 +482,12 @@ export interface LaneHistoryRun {
 }
 export interface LaneNode { node_id: string; run_id: string; attempt: number; seat?: string; state: "running" | "passed" | "failed" | "skipped" }
 export interface ProgressClaim { run_id: string; criterion_id: string }
+export interface ProgressClock {
+  current_request_at: string | null;
+  last_request_at: string | null;
+  last_progress_at: string | null;
+  phase: string;
+}
 export interface ChildSession { run_id: string; session_id: string; role: string; started_at_ms: number | null; ended_at_ms: number | null; turn_count: number | null; end_clock?: string; transcript: string }
 export interface ChildrenRecord { recorded: boolean; sessions: ChildSession[]; note?: string }
 export interface LaneRow {
@@ -509,6 +515,8 @@ export interface LaneRow {
   seat_source?: "run" | "dispatch" | "item" | "none";
   last_step: string; last_step_at_ms: number | null; log_grew_at_ms: number | null;
   latest_action: { kind: "action" | "liveness" | "unrecorded"; text: string; at_ms: number | null; clock: string };
+  progress_clock?: ProgressClock;
+  progress_cell?: string;
   note?: string;
 }
 
@@ -803,6 +811,8 @@ export interface RunningWorkRow {
   lease_no_expiry?: boolean;
   log_grew_at_ms?: number | null;
   latest_action: { kind: string; text: string };
+  progress_clock?: ProgressClock;
+  progress_cell?: string;
   spend: LiveSpend;
 }
 

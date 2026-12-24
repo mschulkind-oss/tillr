@@ -50,9 +50,11 @@ type statuslineLane struct {
 	Step string `json:"step,omitempty"`
 	// Activity is the worker's current state from the log tail: tool, streaming,
 	// thinking, or waiting. Tool and ToolTarget name its latest tool call.
-	Activity   string `json:"activity,omitempty"`
-	Tool       string `json:"tool,omitempty"`
-	ToolTarget string `json:"tool_target,omitempty"`
+	Activity      string         `json:"activity,omitempty"`
+	Tool          string         `json:"tool,omitempty"`
+	ToolTarget    string         `json:"tool_target,omitempty"`
+	ProgressClock *progressClock `json:"progress_clock,omitempty"`
+	ProgressCell  string         `json:"progress_cell,omitempty"`
 }
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
@@ -439,6 +441,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 				Step:      run.Node,
 			}
 			if run.LogPath != "" {
+				lane.ProgressClock, lane.ProgressCell = projectProgressClock(run.LogPath, now)
 				if fi, err := os.Stat(run.LogPath); err == nil {
 					age := now.Sub(fi.ModTime()).Milliseconds()
 					if age < 0 {

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/forwardprogress"
 )
 
 // SettledSampleInterval and SettledIdleSamples define the completed-session rule:
@@ -72,6 +74,9 @@ type settledMonitor struct {
 	stall           *toolCallStall
 	// recorder records when the run shows work, for the drain's committed-run clock.
 	recorder *activityRecorder
+	// progress is deliberately independent from the settlement/watchdog revisions: it
+	// advances only on native model, request, and tool stream events.
+	progress *forwardprogress.Clock
 	// walled says the run has a finite wall, which then bounds a quiet bash call.
 	walled bool
 	// openBash holds the ids of bash tool calls that started and have not ended.
@@ -172,6 +177,7 @@ func (m *settledMonitor) observe() error {
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
+		m.observeNativeProgress(line)
 		if isClaudeBackend(m.backend) {
 			// Claude Code's settlement is its final `result`. It stays alive after one when
 			// a plugin or background task can still prompt it; a prompt opens a new turn,
@@ -237,6 +243,20 @@ func (m *settledMonitor) observe() error {
 		}
 	}
 	return nil
+}
+
+// observeNativeProgress publishes the stream's four bounded forward-progress fields.
+// Heartbeats, log writes, CPU, and file status changes never enter this snapshot.
+func (m *settledMonitor) observeNativeProgress(line []byte) {
+	if m.progress == nil {
+		m.progress = forwardprogress.NewClock()
+		if snapshot, ok, err := forwardprogress.LoadSidecar(m.log); err == nil && ok {
+			m.progress = forwardprogress.FromSnapshot(snapshot)
+		}
+	}
+	if m.progress.ObserveAt(line, time.Now().UTC()) {
+		_ = forwardprogress.WriteSidecar(m.log, m.progress.Snapshot())
+	}
 }
 
 // unsettle drops the settlement evidence when the session starts another turn.

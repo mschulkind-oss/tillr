@@ -54,13 +54,15 @@ type laneRow struct {
 	Attempt    int    `json:"attempt"`
 	// Work is the item's work beside Attempt, which numbers allocations and so is not
 	// a count of work done (item_progress.go).
-	Work         itemProgress `json:"work"`
-	Outcome      string       `json:"outcome"`
-	LastStep     string       `json:"last_step"`
-	LastStepAtMS *int64       `json:"last_step_at_ms"`
-	LatestAction laneAction   `json:"latest_action"`
-	LogGrewAtMS  *int64       `json:"log_grew_at_ms"`
-	Note         string       `json:"note,omitempty"`
+	Work          itemProgress   `json:"work"`
+	Outcome       string         `json:"outcome"`
+	LastStep      string         `json:"last_step"`
+	LastStepAtMS  *int64         `json:"last_step_at_ms"`
+	LatestAction  laneAction     `json:"latest_action"`
+	LogGrewAtMS   *int64         `json:"log_grew_at_ms"`
+	ProgressClock *progressClock `json:"progress_clock,omitempty"`
+	ProgressCell  string         `json:"progress_cell,omitempty"`
+	Note          string         `json:"note,omitempty"`
 	// Condition is the lane's standing staging refusal, when the drain took it out of
 	// rotation (drain.lane-refused with no later drain.lane-restored). It is omitted for a
 	// lane in rotation.
@@ -324,7 +326,11 @@ func printLaneRow(w io.Writer, row laneRow) error {
 	if row.LastStepAtMS != nil {
 		step = row.LastStep + " @ " + time.UnixMilli(*row.LastStepAtMS).UTC().Format(time.RFC3339Nano)
 	}
-	if _, err := fmt.Fprintf(w, "%s · %s since %s · %s · %s · %s · attempt %d · %s · %s · last finished %s · %s (%s, %s) @ %s\n", row.LaneID, row.State, since, row.ItemID, row.Seat, row.Backend, row.Attempt, row.RunID, row.Outcome, step, action, row.LatestAction.Kind, row.LatestAction.Clock, at); err != nil {
+	progress := ""
+	if row.ProgressCell != "" {
+		progress = " · " + row.ProgressCell
+	}
+	if _, err := fmt.Fprintf(w, "%s · %s since %s%s · %s · %s · %s · attempt %d · %s · %s · last finished %s · %s (%s, %s) @ %s\n", row.LaneID, row.State, since, progress, row.ItemID, row.Seat, row.Backend, row.Attempt, row.RunID, row.Outcome, step, action, row.LatestAction.Kind, row.LatestAction.Clock, at); err != nil {
 		return err
 	}
 	if row.GroupNote != "" {
@@ -895,8 +901,10 @@ func applyLaneRowFiles(rows []laneRow, loop, lanes string, now time.Time, stats 
 			continue
 		}
 		row.Pipeline, row.PipelineNote = readLanePipeline(filepath.Join(loop, row.RunID, "pipeline.jsonl"), stats)
+		logPath := runLogPath(lanes, row.LaneID, row.RunID)
+		row.ProgressClock, row.ProgressCell = projectProgressClock(logPath, now)
 		var note string
-		row.LatestAction, note, row.LogGrewAtMS = readLaneActionCounted(runLogPath(lanes, row.LaneID, row.RunID), row.Backend, stats)
+		row.LatestAction, note, row.LogGrewAtMS = readLaneActionCounted(logPath, row.Backend, stats)
 		if note != "" {
 			if row.Note != "" {
 				row.Note += "; "

@@ -41,24 +41,26 @@ type runningWorkSummary struct {
 }
 
 type runningWorkRow struct {
-	RunID         string     `json:"run_id"`
-	ItemID        string     `json:"item_id"`
-	ItemTitle     string     `json:"item_title,omitempty"`
-	Place         int        `json:"place,omitempty"`
-	NodeID        string     `json:"node_id,omitempty"`
-	NodeKind      string     `json:"node_kind"`
-	Seat          string     `json:"seat,omitempty"`
-	SeatSource    string     `json:"seat_source,omitempty"`
-	Backend       string     `json:"backend,omitempty"`
-	Express       bool       `json:"express"`
-	LaneID        string     `json:"lane_id,omitempty"`
-	StartedAtMS   int64      `json:"started_at_ms"`
-	StateSinceMS  int64      `json:"state_since_ms"`
-	LeasedUntilMS *int64     `json:"leased_until_ms,omitempty"`
-	LeaseNoExpiry bool       `json:"lease_no_expiry,omitempty"`
-	LogGrewAtMS   *int64     `json:"log_grew_at_ms,omitempty"`
-	LatestAction  laneAction `json:"latest_action"`
-	Spend         liveSpend  `json:"spend"`
+	RunID         string         `json:"run_id"`
+	ItemID        string         `json:"item_id"`
+	ItemTitle     string         `json:"item_title,omitempty"`
+	Place         int            `json:"place,omitempty"`
+	NodeID        string         `json:"node_id,omitempty"`
+	NodeKind      string         `json:"node_kind"`
+	Seat          string         `json:"seat,omitempty"`
+	SeatSource    string         `json:"seat_source,omitempty"`
+	Backend       string         `json:"backend,omitempty"`
+	Express       bool           `json:"express"`
+	LaneID        string         `json:"lane_id,omitempty"`
+	StartedAtMS   int64          `json:"started_at_ms"`
+	StateSinceMS  int64          `json:"state_since_ms"`
+	LeasedUntilMS *int64         `json:"leased_until_ms,omitempty"`
+	LeaseNoExpiry bool           `json:"lease_no_expiry,omitempty"`
+	LogGrewAtMS   *int64         `json:"log_grew_at_ms,omitempty"`
+	LatestAction  laneAction     `json:"latest_action"`
+	ProgressClock *progressClock `json:"progress_clock,omitempty"`
+	ProgressCell  string         `json:"progress_cell,omitempty"`
+	Spend         liveSpend      `json:"spend"`
 }
 
 type runningWorkPayload struct {
@@ -517,6 +519,7 @@ func fillRunningWorkFS(payload *runningWorkPayload, root, laneRoot string, inUse
 		row := &payload.Rows[i]
 		logPath := runLogPath(laneRoot, row.LaneID, row.RunID)
 		action, _, grewAt := readLaneActionCounted(logPath, row.Backend, nil)
+		row.ProgressClock, row.ProgressCell = projectProgressClock(logPath, now)
 		action = withLogAge(action, row.RunID, grewAt, now)
 		row.LogGrewAtMS = grewAt
 		row.LatestAction = action
