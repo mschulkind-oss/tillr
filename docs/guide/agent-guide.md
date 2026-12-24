@@ -69,6 +69,8 @@ $ tillr drain stop --root <repo>
 $ tillr drain workflow check <workflow-file-or-dir>
 ```
 
+To split, replace or continue an item held by the retry circuit breaker, follow [Unblock, split or replace a held item](./recut-held-items.md).
+
 ### Gate and landing (`tillr gate`, `tillr land`)
 
 ```console

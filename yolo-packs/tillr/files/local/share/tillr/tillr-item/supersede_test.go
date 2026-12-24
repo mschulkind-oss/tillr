@@ -91,3 +91,24 @@ func TestSupersedeCLI(t *testing.T) {
 		t.Fatalf("unexpected supersession record: %+v", c.Supersessions[0])
 	}
 }
+
+// TestSupersedeHelpSaysItReplacesACriterionNotAnItem pins the pointer an operator needs
+// when re-cutting an item: supersede never retires the item itself (TILLR-357).
+func TestSupersedeHelpSaysItReplacesACriterionNotAnItem(t *testing.T) {
+	code, out := run(t, "supersede", "--help")
+	if code != 0 {
+		t.Fatalf("supersede --help exited %d, want 0: %s", code, out)
+	}
+	for _, want := range []string{
+		"Usage: tillr-item supersede",
+		"replaces one frozen criterion",
+		"does not retire the item",
+		"tillr-item close",
+		"tillr-item state",
+		"-criterion",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("supersede --help missing %q:\n%s", want, out)
+		}
+	}
+}

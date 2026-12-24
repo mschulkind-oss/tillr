@@ -37,7 +37,7 @@ func tillrItemSchema() discovery.Schema {
 			{Name: "edit", Group: "Items", Short: "Run the edit face", Usage: "tillr-item edit --store PATH [flags]", Example: "tillr-item edit --help"},
 			{Name: "close", Group: "Items", Short: "Run the close face", Usage: "tillr-item close [<id>] --store PATH [flags]", Example: "tillr-item close --help"},
 			{Name: "reopen", Group: "Items", Short: "Run the reopen face", Usage: "tillr-item reopen [<id>] --store PATH [flags]", Example: "tillr-item reopen --help"},
-			{Name: "supersede", Group: "Items", Short: "Run the supersede face", Usage: "tillr-item supersede [<id>] --store PATH [flags]", Example: "tillr-item supersede --help"},
+			{Name: "supersede", Group: "Items", Short: "Replace one frozen criterion of an item", Usage: "tillr-item supersede [<id>] --store PATH [flags]", Example: "tillr-item supersede --help"},
 			{Name: "class", Group: "Items", Short: "Run the class face", Usage: "tillr-item class [<id>] --store PATH [flags]", Example: "tillr-item class --help"},
 			{Name: "decision", Group: "Items", Short: "Run the decision face", Usage: "tillr-item decision --store PATH [flags]", Example: "tillr-item decision --help"},
 			{Name: "mail", Group: "Items", Short: "Run the mail face", Usage: "tillr-item mail --store PATH [flags]", Example: "tillr-item mail --help"},

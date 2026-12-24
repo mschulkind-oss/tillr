@@ -560,6 +560,8 @@ A landed item leaves three durable traces:
   runnable worked example.
 - **For agents:** [Agent operating guide](./guide/agent-guide.md) - exact `tillr` commands,
   exit codes, and the rules an agent operating `tillr` must follow.
+- **When an item is held:** [Unblock, split or replace a held item](./guide/recut-held-items.md) - what to do after
+  the retry circuit breaker trips or a split is declined.
 - **Design and implementation status:** [tillr designs: what is built, what is designed, and what is still open](./tillr/design-status.md) - the index of every design and reference document and whether each piece is built today.
 - **Reference documents:**
   - [Authority, not approval](./reference/authority-not-approval.md) - which decisions belong to the whale, which belong to the owner, and why a judge never judges its own work.

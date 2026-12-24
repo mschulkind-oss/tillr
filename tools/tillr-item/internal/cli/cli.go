@@ -798,6 +798,14 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 // supersedeFace replaces a frozen criterion's text with standing replacement text and reason.
 func supersedeFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("supersede")
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintf(out, "Usage: tillr-item supersede --store <db> --item <id> --criterion <cid> --text <text> --reason <text> --by <who>\n\n")
+		fmt.Fprintf(out, "This replaces one frozen criterion of an item with new text. It does not retire the item.\n")
+		fmt.Fprintf(out, "To retire an item you split or replaced, first move its dependents to the new items, then use\n")
+		fmt.Fprintf(out, "tillr-item close, or tillr-item state --state resolved-elsewhere --resolves-via <pointer>.\n\n")
+		fs.PrintDefaults()
+	}
 	path := fs.String("store", "", "the store to write")
 	id := fs.String("item", "", "the item whose criterion is superseded (or positional <id>)")
 	criterionID := fs.String("criterion", "", "the criterion id to supersede")
