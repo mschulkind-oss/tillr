@@ -53,9 +53,9 @@ const (
 	// RefusalLeftUndoneNotRequest means a non-filed-request (such as a sync-plan or
 	// document-declared item) submitted left_undone, which is only supported on filed requests.
 	RefusalLeftUndoneNotRequest = "left-undone-not-a-request"
-	// RefusalLeftUndoneInvalid means a parked land(left_undone=[...]) named an entry the
-	// validator rejected (a standard criterion, an unknown criterion, or a quote not found in
-	// the saved words). The worker is returned to fix that entry; it is not a node-output fault.
+	// RefusalLeftUndoneInvalid means a report or parked land(left_undone=[...]) named an
+	// entry the validator rejected. The worker is returned to fix that entry; it is not a
+	// node-output fault.
 	RefusalLeftUndoneInvalid = "left-undone-invalid"
 	// RefusalReverted is the ending a reverted landing's run is given.
 	RefusalReverted = "reverted"

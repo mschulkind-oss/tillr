@@ -75,7 +75,7 @@ func returnedBrief(e ReturnedEnding) string {
 	case RefusalLeftUndoneNotRequest:
 		b.WriteString("It submitted `left_undone`, which is only supported on filed requests and not on document-declared or sync-plan items. Your partial commit is preserved on this branch: either finish the remaining criteria on this commit or call `obstacle` with `kind: \"definition\"` naming the criteria and evidence so the design seat can update the document.")
 	case RefusalLeftUndoneInvalid:
-		b.WriteString("It called `land` with a `left_undone` entry the validator rejected: a standard criterion_id, an unknown criterion_id, or a quote not found byte for byte in the saved words. Your partial commit is preserved on this branch. Call `land` again with `left_undone` naming a filer criterion_id from the request, or a verbatim quote copied from the saved words.")
+		b.WriteString("It submitted a `left_undone` entry the validator rejected. Name a filer criterion_id from the request, or a verbatim quote copied from the saved words, use a closed reason (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`), and provide non-empty evidence. Your partial commit is preserved on this branch; submit the corrected list through the ending used by the brief.")
 	case RefusalNoOp:
 		b.WriteString("It ended without committing anything, so there was no candidate to judge.")
 	case RefusalFence:

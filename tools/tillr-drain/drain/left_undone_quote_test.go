@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestLeftUndoneQuoteRepromptNamesFailingQuoteAndSavedWords(t *testing.T) {
@@ -82,8 +83,55 @@ func TestLeftUndoneQuoteMismatchRepromptsOnceThenRefuses(t *testing.T) {
 	if err != nil || !handled {
 		t.Fatalf("second settle = (%v, %v), want (true, nil)", handled, err)
 	}
-	if res.RefusedSteps[RefusalNodeOutput] != 1 {
-		t.Fatalf("second settle RefusedSteps = %+v, want one %s refusal", res.RefusedSteps, RefusalNodeOutput)
+	if res.RefusedSteps[RefusalLeftUndoneInvalid] != 1 || res.RefusedSteps[RefusalNodeOutput] != 0 {
+		t.Fatalf("second settle RefusedSteps = %+v, want one %s refusal and no %s", res.RefusedSteps, RefusalLeftUndoneInvalid, RefusalNodeOutput)
+	}
+}
+
+func TestSplitPartFreeTextLeftUndoneReasonReturnsInvalidRefusal(t *testing.T) {
+	ctx := context.Background()
+	f, l, parent := splitFixture(t)
+	wf := &Workflow{
+		Name:    "single-worker",
+		Version: 1,
+		Stages:  []WorkflowStage{{ID: "work", Kind: "agent", Seat: "build", Access: "write"}},
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wt := l.lanePath("lane-1")
+	if err := os.WriteFile(filepath.Join(wt, "work.txt"), []byte("partial work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, wt, "add", "work.txt")
+	runGit(t, wt, "commit", "-m", "partial work")
+	runID := "run-free-text-left-undone-reason"
+	req := run.Request{ItemID: parent, RunID: runID, LaneID: "lane-1", Backend: "builder", NodeID: "work"}
+	stamp := l.cfg.Now().Format(time.RFC3339)
+	rec := run.Record{RunID: runID, ItemID: parent, LaneID: "lane-1", Backend: "builder", State: run.StateExited, ExitCode: intPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit}
+	dec := Decision{
+		ItemID: parent, LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+		Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, Attempt: 1, RunRequest: &req,
+	}
+	log := "RESULT: done\nLEFT-UNDONE: [{\"quote\":\"Keep this whitespace.\",\"reason\":\"The request omits the deployment policy.\",\"evidence\":\"needs a design decision\"}]\n"
+
+	var res LoopResult
+	handled, err := l.settleNodeFormat(ctx, dec, rec, log, base, &res, false, nil)
+	if err != nil || !handled {
+		t.Fatalf("settle = (%v, %v), want (true, nil)", handled, err)
+	}
+	if res.RefusedSteps[RefusalLeftUndoneInvalid] != 1 || res.RefusedSteps[RefusalNodeOutput] != 0 {
+		t.Fatalf("RefusedSteps = %+v, want one %s refusal and no %s", res.RefusedSteps, RefusalLeftUndoneInvalid, RefusalNodeOutput)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		hold, err := commandNodeHold(r, parent)
+		if err != nil {
+			return err
+		}
+		if hold != "" {
+			t.Fatalf("commandNodeHold = %q, want no dead-end hold", hold)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

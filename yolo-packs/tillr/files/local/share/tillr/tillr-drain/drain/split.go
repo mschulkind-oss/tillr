@@ -1982,9 +1982,15 @@ func (l *Loop) refuseLeftUndoneDesignRun(ctx context.Context, decision Decision,
 }
 
 func leftUndoneRecordRefusal(err error) (string, string) {
-	if rej, ok := item.RejectionOf(err); ok && rej.Rule == "not-a-request" {
-		return RefusalLeftUndoneNotRequest, fmt.Sprintf(
-			"%s; left_undone is only supported on filed requests, not document-declared or sync-plan items — either finish the remaining criteria on this partial commit or report obstacle(kind: \"definition\") naming the criteria and evidence",
+	if rej, ok := item.RejectionOf(err); ok {
+		if rej.Rule == "not-a-request" {
+			return RefusalLeftUndoneNotRequest, fmt.Sprintf(
+				"%s; left_undone is only supported on filed requests, not document-declared or sync-plan items — either finish the remaining criteria on this partial commit or report obstacle(kind: \"definition\") naming the criteria and evidence",
+				err.Error(),
+			)
+		}
+		return RefusalLeftUndoneInvalid, fmt.Sprintf(
+			"%s; correct the rejected LEFT-UNDONE entry and submit it again; reason must be one of other-seat, tree-does-not-establish, tree-contradicts, ruling-forbids",
 			err.Error(),
 		)
 	}
@@ -2002,7 +2008,10 @@ func parkedLeftUndoneRefusal(ctx context.Context, storePath, itemID string, entr
 		return RefusalNodeOutput, err.Error(), nil
 	}
 	step, detail := leftUndoneRecordRefusal(err)
-	if step != RefusalNodeOutput {
+	if step == RefusalLeftUndoneNotRequest {
+		return step, detail, nil
+	}
+	if step == RefusalNodeOutput {
 		return step, detail, nil
 	}
 	guidance := "name a filer criterion_id from the request, or a verbatim quote copied from the saved words, and call land again"
