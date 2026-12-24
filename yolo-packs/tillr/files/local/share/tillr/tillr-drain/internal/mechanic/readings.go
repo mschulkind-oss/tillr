@@ -85,7 +85,7 @@ func (e rec) str(key string) string {
 }
 
 // resetsEpoch reports whether e starts a new convergence epoch for item id.
-func resetsEpoch(e rec, id string) bool {
+func resetsEpoch(e rec, id string, conflictStatuses map[string]string) bool {
 	switch e.kind {
 	case "item.add", "item.wait-released":
 		return e.objID == id
@@ -101,7 +101,13 @@ func resetsEpoch(e rec, id string) bool {
 	case "item.split-answer":
 		return e.objID == id && e.str("status") == "split"
 	case "item.conflict":
-		return e.objID == id && e.str("status") == "answered"
+		if e.objID != id || e.str("status") != "answered" {
+			return false
+		}
+		// A stage claim closes an answered conflict before launching. If staging
+		// refuses, old drains restored that same row as answered; this is rollback,
+		// not a new design answer and must not start a fresh convergence epoch.
+		return conflictStatuses[e.str("conflict_id")] != "closed"
 	case "drain.stale-base":
 		return e.str("item_id") == id
 	}
@@ -197,6 +203,7 @@ func ComputeWith(r *store.Reader, itemID string, m settings.MechanicSettings, tr
 		_ = json.Unmarshal(pending, &e.payload)
 		recs = append(recs, e)
 	}
+	conflictStatuses := map[string]string{}
 	for _, e := range recs {
 		if e.kind == refusalKind {
 			// A refusal names its item in the payload; a run-keyed object_id is not the item.
@@ -213,8 +220,13 @@ func ComputeWith(r *store.Reader, itemID string, m settings.MechanicSettings, tr
 			}
 			continue
 		}
-		if resetsEpoch(e, itemID) {
+		if resetsEpoch(e, itemID, conflictStatuses) {
 			reset(Anchor{Kind: e.kind, Seq: e.seq})
+		}
+		if e.kind == "item.conflict" && e.objID == itemID {
+			if id := e.str("conflict_id"); id != "" {
+				conflictStatuses[id] = e.str("status")
+			}
 		}
 	}
 	out.NonConvergingRefusals.Threshold = m.NonConvergingRefusals

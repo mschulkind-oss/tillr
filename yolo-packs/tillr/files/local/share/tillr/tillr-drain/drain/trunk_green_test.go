@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -373,8 +375,10 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 
 	d := Decision{
 		Action:         ActionDispatch,
+		Reason:         ReasonConflictAnswered,
 		ItemID:         c.ItemID,
 		LaneID:         c.LaneID,
+		ConflictID:     "conflict-" + c.ItemID,
 		Workflow:       wf,
 		NodeIndex:      1,
 		NodeBaseSHA:    p1Head,
@@ -389,6 +393,32 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 			Command:    []string{"true"},
 		},
 	}
+
+	// Reproduce a claimed conflict-answered dispatch: answered, closed by the
+	// drain.started claim, then a stage_prepare rebase conflict. Two earlier
+	// verdicts make a false epoch reset visible in the mechanic reading.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().UTC()
+		conflict := item.Conflict{
+			ConflictID: "conflict-" + c.ItemID, ItemID: c.ItemID, RunID: c.RunID,
+			Status: "answered", WaitingOn: "build", ObjectorHeadSHA: p1Head,
+			LastTakeInSHA: oldBase, AnswerHead: targetSHA, DesignBranchHeadSHA: p1Head,
+			Text: "resolve the trunk conflict",
+		}
+		if err := item.RecordConflict(tx, conflict, at); err != nil {
+			return err
+		}
+		for _, runID := range []string{"prior-1", "prior-2"} {
+			if err := appendEffect(tx, RefusalKind, runID, refusalPayload{Step: RefusalGate, ItemID: c.ItemID, Detail: "prior verdict"}, at); err != nil {
+				return err
+			}
+		}
+		conflict.Status = "closed"
+		if err := item.RecordConflict(tx, conflict, at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d}, at)
+	})
 
 	staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
 	if err != nil {
@@ -412,6 +442,16 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 	if conflicts == 0 {
 		t.Fatalf("no conflict refusal recorded for %s:\n%s", c.RunID, report.String())
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		if got := conflicts[c.ItemID]; got.Status != "closed" || got.ObjectorHeadSHA != p1Head {
+			t.Fatalf("stage conflict reopened the answered row: %+v", got)
+		}
+		return nil
+	})
 	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
 		t.Fatalf("conflict return left ItemBaseSHAFile at %s, want %s", got, targetSHA)
 	}
@@ -434,11 +474,24 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 		if err := appendEffect(tx, examinationDoneKind, c.RunID, struct{}{}, at); err != nil {
 			return err
 		}
+		// Simulate a pre-fix store that already contains the stale closed->answered
+		// rollback. Planner and mechanic recovery must still converge.
 		return item.RecordConflict(tx, item.Conflict{
 			ConflictID: "conflict-" + c.ItemID, ItemID: c.ItemID, RunID: c.RunID,
 			Status: "answered", WaitingOn: "build", ObjectorHeadSHA: p1Head,
-			DesignBranchHeadSHA: p1Head, Text: "resolve the trunk conflict",
+			LastTakeInSHA: oldBase, AnswerHead: targetSHA, DesignBranchHeadSHA: p1Head,
+			Text: "resolve the trunk conflict",
 		}, l.cfg.Now().UTC())
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		readings, err := mechanic.Compute(r, c.ItemID, settings.DefaultMechanicSettings(), mechanic.Trunk{})
+		if err != nil {
+			return err
+		}
+		if readings.NonConvergingRefusals.Reading != 3 {
+			t.Fatalf("legacy reopened conflict reset the mechanic epoch: readings=%+v", readings)
+		}
+		return nil
 	})
 	runGit(t, f.root, "worktree", "remove", "--force", target)
 	l.cfg.Stage = &LaneStager{

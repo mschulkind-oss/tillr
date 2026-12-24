@@ -3101,7 +3101,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			decision.DesignContinuationHead == "" && decision.NodeBaseSHA == decision.BlockConflict.ObjectorHeadSHA &&
 			(decision.BlockConflict.TriageVersion != "" || conflictAnswerSkipsObjectorHead(decision)) {
 			decision.NodeBaseSHA = ""
-		} else if decision.ConflictID != "" && decision.BlockConflict == nil && l.cfg.Store != "" {
+		} else if decision.ConflictID != "" && decision.BlockConflict == nil && !decision.ConflictAnswerOnTrunk && l.cfg.Store != "" {
 			if conflict, ok, err := l.conflictForItem(ctx, request.ItemID); err != nil {
 				if holdErr := failStage("read answered conflict", err); holdErr != nil {
 					return nil, holdErr

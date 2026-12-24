@@ -100,6 +100,35 @@ var planDefinitionCalls atomic.Pointer[atomic.Int64]
 // outside any ReadTx.
 var planItemsHook atomic.Pointer[func()]
 
+// readRebaseConflictObjectors identifies answered conflicts whose retained objector
+// head has already failed a rebase. The history outlives a later closed->answered
+// rollback, so these records must not repin the same base on a subsequent plan.
+func readRebaseConflictObjectors(r *store.Reader, conflicts map[string]item.Conflict) (map[string]bool, error) {
+	out := map[string]bool{}
+	for itemID, conflict := range conflicts {
+		if conflict.ObjectorHeadSHA == "" || conflict.ConflictID == "" {
+			continue
+		}
+		var seen bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events refusal
+ WHERE refusal.kind=? AND refusal.object_type='run' AND json_valid(refusal.payload)
+   AND json_extract(refusal.payload,'$.item_id')=?
+   AND json_extract(refusal.payload,'$.step')=?
+   AND json_extract(refusal.payload,'$.rebase_node_base_sha')=?
+   AND refusal.seq > (SELECT COALESCE(MIN(conflict.seq),0) FROM events conflict
+       WHERE conflict.kind=? AND conflict.object_type='item' AND conflict.object_id=?
+         AND json_valid(conflict.payload) AND json_extract(conflict.payload,'$.conflict_id')=?))`,
+			storelog.RefusalKind, itemID, runhistory.RefusalConflict, conflict.ObjectorHeadSHA,
+			item.ConflictKind, itemID, conflict.ConflictID).Scan(&seen); err != nil {
+			return nil, err
+		}
+		if seen {
+			out[itemID] = true
+		}
+	}
+	return out, nil
+}
+
 func planDefinition(r *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
 	tick.Profile.begin()
 	defer tick.Profile.finish()
@@ -582,6 +611,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var deskOwners map[string]string
 	var conflicts map[string]item.Conflict
 	var rawConflicts map[string]item.Conflict
+	var rebaseConflictObjectors map[string]bool
 	var supersededPostGate map[string]bool
 	var splitCalls, noSplitCalls map[string]item.SplitCall
 	var amendedSplitCalls map[string]amendment.AmendedSplitCall
@@ -649,6 +679,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		rawConflicts = conflicts
 		conflicts, supersededPostGate, err = filterSupersededPostGateConflicts(r, conflicts)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		rebaseConflictObjectors, err = readRebaseConflictObjectors(r, conflicts)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1181,32 +1215,33 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			owners[lane] = owner
 		}
 		p := &planner{
-			Definition:          &def,
-			charterSyncError:    charterSyncError,
-			commentHolds:        commentHolds,
-			needsHelpReady:      needsHelpReady,
-			DocumentRoot:        root,
-			Conflicts:           conflicts,
-			splitCalls:          splitCalls,
-			NoSplitCalls:        noSplitCalls,
-			amendedSplitCalls:   amendedSplitCalls,
-			rewriteCalls:        rewriteCalls,
-			answeredRewriteRuns: answeredRewriteRuns,
-			FilingReads:         filingReads,
-			FiledRequests:       filedRequests,
-			FiledRequestWords:   filedRequestWords,
-			WorkflowHasPlan:     map[string]bool{},
-			pendingLeftUndone:   pendingLeftUndone,
-			repeatedUnfixed:     repeatedUnfixed,
-			circuitBreakers:     circuitBreakers,
-			auxiliaryAttempts:   auxiliaryAttempts,
-			splitStatements:     splits,
-			SplitParts:          splitParts,
-			Shut:                shut,
-			quotaShut:           quotaShut,
-			reopenSlots:         maps.Clone(tick.ReopenGate),
-			forks:               append([]plannedFork(nil), forks...),
-			Tick:                tick, Policy: policy, Held: lanes, unlaunchedLanes: unlaunchedLanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
+			Definition:              &def,
+			charterSyncError:        charterSyncError,
+			commentHolds:            commentHolds,
+			needsHelpReady:          needsHelpReady,
+			DocumentRoot:            root,
+			Conflicts:               conflicts,
+			rebaseConflictObjectors: rebaseConflictObjectors,
+			splitCalls:              splitCalls,
+			NoSplitCalls:            noSplitCalls,
+			amendedSplitCalls:       amendedSplitCalls,
+			rewriteCalls:            rewriteCalls,
+			answeredRewriteRuns:     answeredRewriteRuns,
+			FilingReads:             filingReads,
+			FiledRequests:           filedRequests,
+			FiledRequestWords:       filedRequestWords,
+			WorkflowHasPlan:         map[string]bool{},
+			pendingLeftUndone:       pendingLeftUndone,
+			repeatedUnfixed:         repeatedUnfixed,
+			circuitBreakers:         circuitBreakers,
+			auxiliaryAttempts:       auxiliaryAttempts,
+			splitStatements:         splits,
+			SplitParts:              splitParts,
+			Shut:                    shut,
+			quotaShut:               quotaShut,
+			reopenSlots:             maps.Clone(tick.ReopenGate),
+			forks:                   append([]plannedFork(nil), forks...),
+			Tick:                    tick, Policy: policy, Held: lanes, unlaunchedLanes: unlaunchedLanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
 			Priors: attemptPriors, Retries: retries, Classes: classes, Latest: latest, LatestFinished: latestFinished,
 			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits, conditionMeta: conditionMeta, conditionConfigs: conditionConfigs,
 			waits: waits, MaskedWorkers: maskedWorkers,
@@ -2611,6 +2646,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							decision.NodeBaseSHA = decision.Returned.WorkerSession.HeadSHA
 						}
 					}
+					// A historical stage_prepare conflict supersedes the objector head even
+					// when a later legacy rollback row reopened the conflict as answered.
+					if p.rebaseConflictObjectors[item.ItemID] {
+						decision.NodeBaseSHA = ""
+						decision.ConflictAnswerOnTrunk = true
+					}
 					oldRunID := decision.RunRequest.RunID
 					request := *decision.RunRequest
 					request.RunID += "-n" + strconv.Itoa(resumeNode+1)
@@ -2867,35 +2908,36 @@ type Planner struct {
 	Shut     map[string]bool
 	// quotaShut leaves out backends closed by an infrastructure ending: a retry
 	// the owner authorized is the one dispatch that may go to one.
-	quotaShut            map[string]bool
-	reopenSlots          map[string]int
-	infrastructureClosed map[string]policyPkg.BackendOutcome
-	Conflicts            map[string]item.Conflict
-	splitCalls           map[string]item.SplitCall
-	NoSplitCalls         map[string]item.SplitCall
-	amendedSplitCalls    map[string]amendment.AmendedSplitCall
-	rewriteCalls         map[string]item.RewriteCall
-	answeredRewriteRuns  map[string]bool
-	FilingReads          map[string]item.FilingRead
-	FiledRequests        map[string]bool
-	FiledRequestWords    map[string]string
-	WorkflowHasPlan      map[string]bool
-	pendingLeftUndone    map[string][]item.LeftUndoneEntry
-	repeatedUnfixed      map[string]VerifyRepeatedUnfixed
-	circuitBreakers      map[string]runhistory.CircuitBreakerState
-	auxiliaryAttempts    map[string]map[string]int
-	splitStatements      map[string]item.SplitStatement
-	SplitParts           map[string]item.SplitPartMembership
-	inputs               map[string]*runhistory.RunInputs
-	InputDecisions       map[string]Decision
-	InputDecisionsLoaded map[string]bool
-	InputDecisionReader  *store.Reader
-	readTx               func(func(*store.Reader) error) error
-	Works                map[string]*PendingWork
-	DesignHistory        map[string]*PendingWork
-	Tick                 Pass
-	Policy               *policyPkg.Policy
-	Held                 map[string]bool
+	quotaShut               map[string]bool
+	reopenSlots             map[string]int
+	infrastructureClosed    map[string]policyPkg.BackendOutcome
+	Conflicts               map[string]item.Conflict
+	rebaseConflictObjectors map[string]bool
+	splitCalls              map[string]item.SplitCall
+	NoSplitCalls            map[string]item.SplitCall
+	amendedSplitCalls       map[string]amendment.AmendedSplitCall
+	rewriteCalls            map[string]item.RewriteCall
+	answeredRewriteRuns     map[string]bool
+	FilingReads             map[string]item.FilingRead
+	FiledRequests           map[string]bool
+	FiledRequestWords       map[string]string
+	WorkflowHasPlan         map[string]bool
+	pendingLeftUndone       map[string][]item.LeftUndoneEntry
+	repeatedUnfixed         map[string]VerifyRepeatedUnfixed
+	circuitBreakers         map[string]runhistory.CircuitBreakerState
+	auxiliaryAttempts       map[string]map[string]int
+	splitStatements         map[string]item.SplitStatement
+	SplitParts              map[string]item.SplitPartMembership
+	inputs                  map[string]*runhistory.RunInputs
+	InputDecisions          map[string]Decision
+	InputDecisionsLoaded    map[string]bool
+	InputDecisionReader     *store.Reader
+	readTx                  func(func(*store.Reader) error) error
+	Works                   map[string]*PendingWork
+	DesignHistory           map[string]*PendingWork
+	Tick                    Pass
+	Policy                  *policyPkg.Policy
+	Held                    map[string]bool
 	// unlaunchedLanes are held lanes whose lease is an unlaunched stage-failed claim; they
 	// occupy no pool berth (see documentDeskCount).
 	unlaunchedLanes map[string]bool

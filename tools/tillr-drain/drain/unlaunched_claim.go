@@ -107,6 +107,10 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 }
 
 func retractClaimEffects(tx *store.Tx, d Decision, at time.Time) error {
+	return retractClaimEffectsMode(tx, d, at, true)
+}
+
+func retractClaimEffectsMode(tx *store.Tx, d Decision, at time.Time, undoConflict bool) error {
 	runID := d.RunRequest.RunID
 	for _, node := range parallelNodes(d) {
 		id := node.RunRequest.RunID
@@ -149,8 +153,18 @@ func retractClaimEffects(tx *store.Tx, d Decision, at time.Time) error {
 	if _, err := run.ReleaseLaneAnyRun(tx, d.LaneID, []string{runID, d.RunRequest.ReadOnlyGroup}, false, false, at); err != nil {
 		return err
 	}
+	if !undoConflict {
+		return nil
+	}
 	_, err := undoClaimedConflict(tx, d, at)
 	return err
+}
+
+// retractConflictClaimEffects removes a conflicted unlaunched claim but leaves the
+// answered conflict closed. The new refusal supersedes that answer; reopening it
+// would restore a stale objector head and reset the mechanic convergence epoch.
+func retractConflictClaimEffects(tx *store.Tx, d Decision, at time.Time) error {
+	return retractClaimEffectsMode(tx, d, at, d.ConflictID == "")
 }
 
 // retireConflictedSuccessor ends the unlaunched continuation in the same transaction
@@ -170,7 +184,7 @@ func retireConflictedSuccessor(tx *store.Tx, d *Decision, at time.Time) error {
 	}{RefusalConflict}, at); err != nil {
 		return err
 	}
-	return retractClaimEffects(tx, *d, at)
+	return retractConflictClaimEffects(tx, *d, at)
 }
 
 func unlaunchedClaimDisposition(r *store.Reader, runID string) (int64, bool, error) {

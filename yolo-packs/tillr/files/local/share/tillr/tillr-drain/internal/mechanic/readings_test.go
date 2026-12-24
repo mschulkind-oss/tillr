@@ -101,6 +101,24 @@ func TestReadingsCountVerdictsOnly(t *testing.T) {
 	}
 }
 
+func TestClosedConflictRollbackDoesNotResetEpoch(t *testing.T) {
+	t.Parallel()
+	got := compute(t, "a", []ev{
+		{"item.conflict", "item", "a", map[string]any{"conflict_id": "c1", "status": "answered", "objector_head_sha": "stale"}},
+		refusal("r1", "conflict"),
+		refusal("r2", "conflict"),
+		{"item.conflict", "item", "a", map[string]any{"conflict_id": "c1", "status": "closed", "objector_head_sha": "stale"}},
+		{"item.conflict", "item", "a", map[string]any{"conflict_id": "c1", "status": "answered", "objector_head_sha": "stale"}},
+		refusal("r3", "conflict"),
+	})
+	if got.NonConvergingRefusals.Reading != 3 || got.NonConvergingRefusals.Held {
+		t.Fatalf("rollback pinned the refusal count: %+v", got.NonConvergingRefusals)
+	}
+	if got.EpochAnchor.Kind != "item.conflict" || got.EpochAnchor.Seq != 1 {
+		t.Fatalf("rollback changed the convergence anchor: %+v", got.EpochAnchor)
+	}
+}
+
 func TestReadingsResetOnEpochEvents(t *testing.T) {
 	t.Parallel()
 	resets := map[string]ev{
