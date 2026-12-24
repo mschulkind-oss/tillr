@@ -59,6 +59,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}'`)
 	}
 
 	workDir := t.TempDir()
+	scratchDir := filepath.Join(workDir, "scratch")
 	promptFile := filepath.Join(workDir, "prompt.md")
 	if err := os.WriteFile(promptFile, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,6 +80,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}'`)
 			Worktree:     workDir,
 			PromptFile:   promptFile,
 			ArtifactFile: filepath.Join(workDir, tc.harness+".jsonl"),
+			ScratchDir:   scratchDir,
 		})
 		if out.Status != "ok" || out.Verdict != tc.verdict || out.Tokens != tc.tokens {
 			t.Fatalf("%s: got %+v", tc.harness, out)
@@ -92,6 +94,15 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}'`)
 			format := slices.Index(args, "--output-format")
 			if format < 0 || format+1 >= len(args) || args[format+1] != "stream-json" || !slices.Contains(args, "--verbose") {
 				t.Fatalf("Claude argv must include --output-format stream-json and --verbose; got %q", args)
+			}
+			for _, flag := range []string{"--strict-mcp-config", "--dangerously-skip-permissions"} {
+				if !slices.Contains(args, flag) {
+					t.Fatalf("Claude argv lacks %s: %q", flag, args)
+				}
+			}
+			addDir := slices.Index(args, "--add-dir")
+			if addDir < 0 || addDir+3 >= len(args) || args[addDir+1] != workDir || args[addDir+2] != scratchDir || args[addDir+3] != "--" {
+				t.Fatalf("Claude argv must add replay checkout %q and scratch %q, then end options with --; got %q", workDir, scratchDir, args)
 			}
 		}
 		if tc.harness == "agy" && !strings.Contains("ok", out.Status) {

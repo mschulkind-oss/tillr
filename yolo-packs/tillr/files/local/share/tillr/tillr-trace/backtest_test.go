@@ -1026,3 +1026,84 @@ func TestBacktestPlanBriefCarriesReadOnlyReminder(t *testing.T) {
 		t.Fatalf("build brief = %q, want the build ending note appended", build)
 	}
 }
+
+func TestBacktestStagesReplayInputsAndVerdictPathsInScratch(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	repo := filepath.Join(dir, "repo")
+	runDir := filepath.Join(repo, ".tillr", "loop", "run-verify")
+	if err := os.MkdirAll(filepath.Join(runDir, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conflict := filepath.Join(runDir, "conflict.json")
+	statement := filepath.Join(runDir, "statement.md")
+	verdict := filepath.Join(runDir, "artifacts", "verdict")
+	if err := os.WriteFile(conflict, []byte("{\"kind\":\"conflict\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statement, []byte("blocked item statement\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	scratchRoot := filepath.Join(dir, "work", "scratch", "cell")
+	prompt := "Read " + conflict + " and " + statement + "; write " + verdict + ".\n"
+	rewritten, err := stageBacktestReplayInputs(repo, prompt, scratchRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputDir := filepath.Join(scratchRoot, "inputs")
+	for _, name := range []string{"conflict.json", "statement.md"} {
+		path := filepath.Join(inputDir, name)
+		if !strings.Contains(rewritten, path) {
+			t.Fatalf("rewritten prompt lacks staged %s: %s", name, rewritten)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o444 {
+			t.Fatalf("staged %s mode = %o, want 0444", name, info.Mode().Perm())
+		}
+	}
+	if strings.Contains(rewritten, conflict) || strings.Contains(rewritten, statement) {
+		t.Fatalf("rewritten input prompt still names a live staged input: %s", rewritten)
+	}
+
+	brief := frameBacktestBrief(BacktestCase{Seat: "verify", Prompt: rewritten}, "/isolated/worktree", filepath.Join(scratchRoot, "artifacts"))
+	wantVerdict := filepath.Join(scratchRoot, "artifacts", "verdict")
+	if !strings.Contains(brief, wantVerdict) || strings.Contains(brief, runDir) {
+		t.Fatalf("verdict path was not isolated: %s", brief)
+	}
+}
+
+type observingBacktestRunner struct {
+	t    *testing.T
+	head string
+}
+
+func (r *observingBacktestRunner) RunCase(_ context.Context, job BacktestJob) BacktestOutcome {
+	r.t.Helper()
+	r.head = backtestTestGit(r.t, job.Worktree, "rev-parse", "HEAD")
+	return BacktestOutcome{Status: "ok", Verdict: "PASS"}
+}
+
+func TestBacktestCellChecksOutJudgedCandidateCommit(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	repo := filepath.Join(dir, "repo")
+	base := initBacktestRepo(t, repo)
+	candidate := commitBacktestFile(t, repo, "candidate.txt")
+	runner := &observingBacktestRunner{t: t}
+	cell := runBacktestCell(BacktestOpts{
+		Repo: repo, WorkRoot: filepath.Join(dir, "work"), Timeout: time.Minute,
+		SourceHome: filepath.Join(dir, "home"),
+	}, runner, BacktestCase{
+		Index: 1, RunID: "run-verify", Seat: "verify", BaseSHA: base,
+		CheckoutSHAs: []string{base, candidate}, JudgedSHA: candidate,
+		Prompt: "verify candidate",
+	}, BacktestCandidate{Label: "fixture"})
+	if cell.Error != "" {
+		t.Fatal(cell.Error)
+	}
+	if runner.head != candidate {
+		t.Fatalf("replay HEAD = %s, want judged candidate %s (base %s)", runner.head, candidate, base)
+	}
+}

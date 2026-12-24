@@ -14,8 +14,9 @@ import (
 
 // Backtest isolation and capture (TILLR-300). A replayed case must not see the
 // live repository's run refs or its .tillr/ state, and must not be pointed at a
-// live lane worktree. Each cell therefore gets a standalone shallow checkout of
-// its base_sha, and the prompt names that checkout instead of the lane path.
+// live lane worktree. Each cell therefore gets a standalone checkout of its
+// historical replay commit, and the prompt names that checkout instead of the
+// lane path.
 // After the cell, the checkout's commit state, its diff against base_sha and the
 // objective check commands in its tool stream are recorded on the cell.
 
@@ -27,6 +28,11 @@ var backtestLanePath = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/(?:lane
 // /repo/.tillr/loop/<run-id>/artifacts. A replayed brief that writes there would
 // write into the live store.
 var backtestLoopArtifacts = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/loop/[^/\\s`'\"()<>]+/artifacts\\b")
+
+// backtestReplayInput matches read-only workflow inputs staged by the drain in a
+// loop run directory or an older lane scratch directory. Only these known
+// inputs are copied into the isolated replay; other scratch paths remain outputs.
+var backtestReplayInput = regexp.MustCompile("(?:/[^\\s`'\"()<>]*)?\\.tillr/(?:loop/[^/\\s`'\"()<>]+|lanes/[^/\\s`'\"()<>]+/scratch/[^/\\s`'\"()<>]+)/(?:conflict\\.json|statement\\.md)\\b")
 
 // backtestReviewProtocolNote is appended to a replayed review brief. It states
 // which footer each review verdict must end with, because a rejection that ends
@@ -66,7 +72,7 @@ func backtestBuildSeatEnv(seat, progressFile string) []string {
 // backtestReadOnlyTools is the pi --tools allowlist for read-only seats: no edit or write.
 const backtestReadOnlyTools = "read,grep,find,ls,bash"
 
-// backtestReadOnlySeat reports whether a seat is read-only in production (review or plan).
+// backtestReadOnlySeat reports whether a seat is restricted to read tools in replay.
 func backtestReadOnlySeat(seat string) bool {
 	return strings.EqualFold(seat, "review") || strings.EqualFold(seat, "plan")
 }
@@ -113,6 +119,52 @@ func frameBacktestBrief(c BacktestCase, worktree, scratch string) string {
 	return brief
 }
 
+// stageBacktestReplayInputs copies the historical conflict/statement inputs
+// named by prompt into a per-cell read-only input directory and rewrites the
+// prompt to those copies. A candidate harness therefore never needs access to a
+// live lane or .tillr/loop path.
+func stageBacktestReplayInputs(repo, prompt, scratchRoot string) (string, error) {
+	matches := backtestReplayInput.FindAllString(prompt, -1)
+	if len(matches) == 0 {
+		return prompt, nil
+	}
+	inputDir := filepath.Join(scratchRoot, "inputs")
+	if err := os.MkdirAll(inputDir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(inputDir, 0o755); err != nil {
+		return "", err
+	}
+	seen := map[string]bool{}
+	rewritten := prompt
+	for _, rawPath := range matches {
+		if seen[rawPath] {
+			continue
+		}
+		seen[rawPath] = true
+		source := rawPath
+		if !filepath.IsAbs(source) {
+			source = filepath.Join(repo, source)
+		}
+		body, err := os.ReadFile(source)
+		if err != nil {
+			return "", fmt.Errorf("stage replay input %s: %w", rawPath, err)
+		}
+		dest := filepath.Join(inputDir, filepath.Base(rawPath))
+		if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.WriteFile(dest, body, 0o444); err != nil {
+			return "", err
+		}
+		rewritten = strings.ReplaceAll(rewritten, rawPath, dest)
+	}
+	if err := os.Chmod(inputDir, 0o555); err != nil {
+		return "", err
+	}
+	return rewritten, nil
+}
+
 // backtestGit runs git in dir with the hermetic environment of evalGitEnv, and
 // returns its stdout. The stderr is part of the error.
 func backtestGit(dir string, args ...string) ([]byte, error) {
@@ -137,8 +189,9 @@ func backtestGit(dir string, args ...string) ([]byte, error) {
 }
 
 // backtestCheckoutAdd makes work a standalone full checkout of shas[0], detached.
-// The first commit is the case's base_sha; the rest are commits the brief cites.
-// Every listed commit is fetched with its history, so each one resolves inside
+// shas[0] is the historical replay commit (base for builders, candidate for
+// reviewers/verifiers); the rest keep other cited commits resolvable. Every
+// listed commit is fetched with its history, so each one resolves inside
 // the checkout. The checkout has its own object store and ref namespace, so
 // refs/tillr/runs/* and the repository's branches are not visible from it, and
 // .tillr/ is removed if shas[0] tracks it. The returned cleanup removes work.

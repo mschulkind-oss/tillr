@@ -59,8 +59,23 @@ func (r MultiHarnessRunner) runClaude(ctx context.Context, job BacktestJob) Back
 	if job.Candidate.Effort != "" {
 		args = append(args, "--effort", job.Candidate.Effort)
 	}
-	args = append(args, string(promptBytes))
-	return runHarnessCLI(ctx, r.binFor("claude"), args, job, nil, parseBacktestStreamJSON)
+	// A headless cell cannot answer permission prompts. Bypass them in the
+	// isolated replay and explicitly name its checkout and scratch directories.
+	args = append(args, "--strict-mcp-config", "--dangerously-skip-permissions")
+	var allowedDirs []string
+	if job.Worktree != "" {
+		allowedDirs = append(allowedDirs, job.Worktree)
+	}
+	if job.ScratchDir != "" {
+		allowedDirs = append(allowedDirs, job.ScratchDir)
+	}
+	if len(allowedDirs) > 0 {
+		args = append(args, "--add-dir")
+		args = append(args, allowedDirs...)
+	}
+	// --add-dir is variadic, so terminate option parsing before the prompt.
+	args = append(args, "--", string(promptBytes))
+	return runHarnessCLI(ctx, r.binFor("claude"), args, job, []string{"YOLO_NO_LAUNCH_FLAGS=1"}, parseBacktestStreamJSON)
 }
 
 func (r MultiHarnessRunner) runCodex(ctx context.Context, job BacktestJob) BacktestOutcome {

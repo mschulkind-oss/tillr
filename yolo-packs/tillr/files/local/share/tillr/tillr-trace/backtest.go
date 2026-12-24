@@ -17,7 +17,8 @@ import (
 
 // Node-level backtesting (TILLR-226). `backtest` replays the recorded brief of
 // completed workflow nodes against candidate models in detached worktrees at
-// each run's base_sha, and scores each candidate against the recorded verdict.
+// the historical replay commit (the candidate for review/verify), and scores
+// each candidate against the recorded verdict.
 // It is operator-invoked. It opens the store read-only, never writes the
 // checkout, and writes only under --work-root and the operator's --out paths.
 
@@ -219,7 +220,10 @@ type BacktestCase struct {
 	BaseSHA string
 	// CheckoutSHAs are the commits the case's checkout must hold: BaseSHA first,
 	// then each commit the brief cites that resolves in the repository.
-	CheckoutSHAs    []string
+	CheckoutSHAs []string
+	// JudgedSHA is the historical candidate commit named by a review or verify
+	// brief. The replay checkout starts at it instead of at BaseSHA.
+	JudgedSHA       string
 	Prompt          string
 	BaselineVerdict string
 	BaselineModel   string
@@ -397,10 +401,16 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 		}
 		shas, err := backtestCheckoutSHAs(o.Repo, c.BaseSHA, c.Prompt)
 		if err != nil {
+			if backtestJudgesCandidate(c) && !strings.HasPrefix(err.Error(), "base ") {
+				return nil, skipped, fmt.Errorf("%s (%s): judged candidate commit unavailable: %w", r.RunID, r.ItemID, err)
+			}
 			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "referenced base commit unavailable"})
 			continue
 		}
-		if o.Seat == "review" && backtestReviewDiffEmpty(o.Repo, c.BaseSHA, c.Prompt) {
+		if backtestJudgesCandidate(c) {
+			c.JudgedSHA = backtestJudgedCommit(c.BaseSHA, shas)
+		}
+		if backtestJudgesCandidate(c) && backtestReviewDiffEmpty(o.Repo, c.BaseSHA, c.Prompt) {
 			skipped = append(skipped, BacktestSkip{RunID: r.RunID, ItemID: r.ItemID, Reason: "no candidate diff to review"})
 			continue
 		}
@@ -430,19 +440,10 @@ func selectBacktestCohort(o BacktestOpts) ([]BacktestCase, []BacktestSkip, error
 	return chosen, skipped, nil
 }
 
-// backtestLaneScratchPath matches a lane scratch path a brief names, absolute or
-// repo-relative. The leading group takes the directory above `.tillr`, so an
-// absolute path keeps its root. A character a brief quotes or closes a path with
-// ends the match.
-var backtestLaneScratchPath = regexp.MustCompile("[^\\s\x60\"'<>)]*\\.tillr/lanes/[^\\s\x60\"'<>)]+/scratch/[^\\s\x60\"'<>)]+")
-
-// backtestMissingConflictInput reports whether a brief names a lane scratch
-// conflict.json that is absent on disk. Only conflict.json counts: it is the
-// read input conflict-answer briefs name. Other scratch paths, such as report.md
-// or proposal.json, are outputs the run creates and are not checked. A relative
-// path resolves against repo.
+// backtestMissingConflictInput reports whether a brief's staged conflict input
+// is absent. Loop-run and older lane-scratch paths are both historical forms.
 func backtestMissingConflictInput(repo, brief string) bool {
-	for _, m := range backtestLaneScratchPath.FindAllString(brief, -1) {
+	for _, m := range backtestReplayInput.FindAllString(brief, -1) {
 		if filepath.Base(m) != "conflict.json" {
 			continue
 		}
@@ -455,6 +456,22 @@ func backtestMissingConflictInput(repo, brief string) bool {
 		}
 	}
 	return false
+}
+
+func backtestJudgesCandidate(c BacktestCase) bool {
+	seat := strings.ToLower(strings.TrimSpace(c.Seat))
+	node := strings.ToLower(strings.TrimSpace(c.Node))
+	return seat == "review" || seat == "verify" || node == "review" || node == "verify"
+}
+
+func backtestJudgedCommit(base string, shas []string) string {
+	base = strings.TrimSpace(base)
+	for i := len(shas) - 1; i >= 1; i-- {
+		if strings.TrimSpace(shas[i]) != base {
+			return shas[i]
+		}
+	}
+	return ""
 }
 
 func stringSet(values []string) map[string]bool {
@@ -572,8 +589,8 @@ type BacktestOutcome struct {
 }
 
 // BacktestJob is what a runner receives: the case, the candidate, a detached
-// worktree at the case's base_sha, the prompt file, the artifact path, and the
-// isolated temp-HOME + environment.
+// worktree at the historical replay commit, the prompt file, the artifact path,
+// and the isolated temp-HOME + scratch environment.
 type BacktestJob struct {
 	Case         BacktestCase
 	Candidate    BacktestCandidate
@@ -581,6 +598,7 @@ type BacktestJob struct {
 	PromptFile   string
 	ArtifactFile string
 	HomeDir      string
+	ScratchDir   string
 	Env          []string
 }
 
@@ -771,7 +789,16 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
 		return fail(err)
 	}
-	cleanup, err := backtestCheckoutAdd(o.Repo, work, c.CheckoutSHAs...)
+	checkoutSHAs := append([]string(nil), c.CheckoutSHAs...)
+	if c.JudgedSHA != "" {
+		checkoutSHAs = []string{c.JudgedSHA}
+		for _, sha := range c.CheckoutSHAs {
+			if sha != c.JudgedSHA {
+				checkoutSHAs = append(checkoutSHAs, sha)
+			}
+		}
+	}
+	cleanup, err := backtestCheckoutAdd(o.Repo, work, checkoutSHAs...)
 	if err != nil {
 		return fail(err)
 	}
@@ -779,13 +806,19 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	promptFile := filepath.Join(o.WorkRoot, "prompts", stem+".md")
 	artifact := filepath.Join(o.WorkRoot, "artifacts", stem+".jsonl")
 	diffFile := filepath.Join(o.WorkRoot, "artifacts", stem+".diff")
-	scratch := filepath.Join(o.WorkRoot, "scratch", stem, "artifacts")
-	for _, dir := range []string{filepath.Dir(promptFile), filepath.Dir(artifact), scratch} {
+	scratchRoot := filepath.Join(o.WorkRoot, "scratch", stem)
+	artifactsDir := filepath.Join(scratchRoot, "artifacts")
+	for _, dir := range []string{filepath.Dir(promptFile), filepath.Dir(artifact), artifactsDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fail(err)
 		}
 	}
-	if err := os.WriteFile(promptFile, []byte(frameBacktestBrief(c, work, scratch)), 0o644); err != nil {
+	brief, err := stageBacktestReplayInputs(o.Repo, c.Prompt, scratchRoot)
+	if err != nil {
+		return fail(err)
+	}
+	c.Prompt = brief
+	if err := os.WriteFile(promptFile, []byte(frameBacktestBrief(c, work, artifactsDir)), 0o644); err != nil {
 		return fail(err)
 	}
 	runHome := filepath.Join(o.WorkRoot, "homes", stem)
@@ -805,12 +838,12 @@ func runBacktestCell(o BacktestOpts, runner BacktestRunner, c BacktestCase, cand
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
 	gateOn := strings.EqualFold(strings.TrimSpace(o.Gate), "tillr-gate")
-	progressFile := filepath.Join(filepath.Dir(scratch), "progress.txt")
+	progressFile := filepath.Join(scratchRoot, "progress.txt")
 	jobEnv := append(append([]string(nil), homeEnv...), backtestBuildSeatEnv(c.Seat, progressFile)...)
 	cell.Artifact = artifact
 	cell.Outcome = runner.RunCase(ctx, BacktestJob{
 		Case: c, Candidate: cand, Worktree: work, PromptFile: promptFile, ArtifactFile: artifact,
-		HomeDir: runHome, Env: jobEnv,
+		HomeDir: runHome, ScratchDir: scratchRoot, Env: jobEnv,
 	})
 	if acctProvider, err := resolveAccountingProvider(o.AccountingMode, nil); err == nil {
 		tel, telErr := acctProvider.SummarizeRun(ctx, accountingRequest{

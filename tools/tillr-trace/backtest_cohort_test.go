@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,6 +80,53 @@ func TestBacktestCohortKeepsReviewWithCandidateDiff(t *testing.T) {
 	}
 	if len(cases) != 1 || cases[0].RunID != "run-c" || len(skipped) != 0 {
 		t.Fatalf("cases = %+v skipped = %+v, want run-c kept", cases, skipped)
+	}
+}
+
+// Verify cases start at the commit their historical prompt judged, not at the
+// base_sha used to compute the candidate diff.
+func TestBacktestCohortBindsVerifyToJudgedCandidate(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	repo := filepath.Join(dir, "repo")
+	candidate := commitBacktestFile(t, repo, "feature.txt")
+	if err := os.WriteFile(filepath.Join(loop, "run-c", "brief.md"), []byte("verify "+base+" candidate "+candidate+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE runs SET seat='verify', node='verify' WHERE run_id='run-c'`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cases, skipped, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "verify", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 1 || len(skipped) != 0 {
+		t.Fatalf("cases = %+v skipped = %+v", cases, skipped)
+	}
+	if cases[0].JudgedSHA != candidate || cases[0].CheckoutSHAs[0] != base {
+		t.Fatalf("verify binding = judged %q checkout %v, want candidate %q after base %q", cases[0].JudgedSHA, cases[0].CheckoutSHAs, candidate, base)
+	}
+}
+
+func TestBacktestCohortFailsWhenJudgedCandidateIsUnavailable(t *testing.T) {
+	dir := backtestFixtureDir(t)
+	store, loop, base := backtestFixture(t, dir)
+	missing := "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+	if err := os.WriteFile(filepath.Join(loop, "run-c", "brief.md"), []byte("review "+base+" candidate "+missing+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := selectBacktestCohort(BacktestOpts{StorePath: store, LoopDir: loop, Seat: "review", Repo: filepath.Join(dir, "repo"), DryRun: true})
+	if err == nil || !strings.Contains(err.Error(), "judged candidate commit unavailable") || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("unavailable candidate error = %v", err)
 	}
 }
 
