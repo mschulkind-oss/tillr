@@ -342,17 +342,26 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 			s.stmt.Body = s.body
 		}
 	}()
+	declared := fileDeclaredNames(file)
 	for _, fn := range extracted {
 		ast.Inspect(fn, func(n ast.Node) bool {
 			ifStmt, ok := n.(*ast.IfStmt)
-			if !ok || ifStmt.Init != nil || ifStmt.Else != nil {
+			if !ok || ifStmt.Else != nil {
 				return true
 			}
-			name := envGuardName(ifStmt.Cond)
-			if name == "" || name == "RUN_OUTPUT_HELPER" || name == "TILLR_HELPER_KILL" {
+			name := ""
+			if ifStmt.Init == nil {
+				name = envGuardName(ifStmt.Cond)
+			}
+			if name == "RUN_OUTPUT_HELPER" || name == "TILLR_HELPER_KILL" {
 				return true
 			}
-			if !blockUsesExternal(ifStmt.Body, externalLocals) {
+			// A guard either compares one Getenv value directly, or binds a Getenv value in its
+			// init statement. Both are helper dispatch when they call code the probe cannot carry.
+			if name == "" && !(ifStmt.Init != nil && containsGetenv(ifStmt.Init)) {
+				return true
+			}
+			if !blockUsesExternal(ifStmt.Body, externalLocals) && !blockCallsForeign(ifStmt.Body, declared) {
 				return true
 			}
 			saved = append(saved, savedBody{stmt: ifStmt, body: ifStmt.Body})
@@ -374,6 +383,8 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 
 	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities, usesCleanupTemplates, usesSiblingBinaries bool
 	usedSelectors := map[string]bool{}
+	usedIdents := map[string]bool{}
+	var extractedConsts []*ast.GenDecl
 	for _, fn := range extracted {
 		ast.Inspect(fn, func(n ast.Node) bool {
 			switch node := n.(type) {
@@ -382,6 +393,7 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 					usedSelectors[id.Name] = true
 				}
 			case *ast.Ident:
+				usedIdents[node.Name] = true
 				switch node.Name {
 				case "charterTemplateDir":
 					usesCharterTemplateDir = true
@@ -395,6 +407,23 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 			}
 			return true
 		})
+	}
+
+	// Same-file constants used by the extracted functions travel with them.
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		used := false
+		for _, spec := range gen.Specs {
+			for _, id := range spec.(*ast.ValueSpec).Names {
+				used = used || usedIdents[id.Name]
+			}
+		}
+		if used {
+			extractedConsts = append(extractedConsts, gen)
+		}
 	}
 
 	lazyBins := testbinVars(file)
@@ -507,6 +536,14 @@ func (*suite) Run() int {
 }
 func Run() { TestMain(&suite{}) }
 `)
+	for _, gen := range extractedConsts {
+		var body bytes.Buffer
+		if err := printer.Fprint(&body, fset, gen); err != nil {
+			t.Fatal(err)
+		}
+		source.WriteString(body.String())
+		source.WriteString("\n")
+	}
 	for _, fn := range extracted {
 		var body bytes.Buffer
 		if err := printer.Fprint(&body, fset, fn); err != nil {
@@ -516,6 +553,74 @@ func Run() { TestMain(&suite{}) }
 		source.WriteString("\n")
 	}
 	return source.String(), usesExec, hasExternalImport
+}
+
+// fileDeclaredNames returns the top-level names the test file declares or imports.
+func fileDeclaredNames(file *ast.File) map[string]bool {
+	declared := map[string]bool{}
+	for _, imp := range file.Imports {
+		declared[importLocalName(imp)] = true
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				declared[d.Name.Name] = true
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch sp := spec.(type) {
+				case *ast.ValueSpec:
+					for _, id := range sp.Names {
+						declared[id.Name] = true
+					}
+				case *ast.TypeSpec:
+					declared[sp.Name.Name] = true
+				}
+			}
+		}
+	}
+	return declared
+}
+
+var probeBuiltinFuncs = map[string]bool{
+	"append": true, "cap": true, "clear": true, "close": true, "complex": true, "copy": true,
+	"delete": true, "imag": true, "len": true, "make": true, "max": true, "min": true, "new": true,
+	"panic": true, "print": true, "println": true, "real": true, "recover": true,
+	"bool": true, "byte": true, "error": true, "float32": true, "float64": true, "int": true,
+	"int8": true, "int16": true, "int32": true, "int64": true, "rune": true, "string": true,
+	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+	"any": true,
+}
+
+// blockCallsForeign reports whether a block calls a function the probe does not carry,
+// such as a package-level helper defined in another source file of the package.
+func blockCallsForeign(block *ast.BlockStmt, declared map[string]bool) bool {
+	foreign := false
+	ast.Inspect(block, func(n ast.Node) bool {
+		if foreign {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && !declared[id.Name] && !probeBuiltinFuncs[id.Name] {
+				foreign = true
+			}
+		}
+		return true
+	})
+	return foreign
+}
+
+// containsGetenv reports whether a statement reads the environment through os.Getenv.
+func containsGetenv(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && osCall(call, "Getenv") {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func buildProbeBinary(workDir, outPath, target string) error {
