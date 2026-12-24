@@ -308,7 +308,6 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		out.RunningLanes = running.Lanes.Ordinary.Leased
 		// Express lanes run outside the ordinary limit: they get their own counts.
 		out.ExpressRunningLanes = running.Lanes.Express.Leased
-		out.ExpressTargetLanes = running.Lanes.Express.Total
 		if maxLanes > 0 && len(running.Active) > 0 {
 			n := len(running.Active)
 			if n > maxLanes {
@@ -330,6 +329,15 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			out.TargetLanes = *limit
 		} else {
 			out.TargetLanes = running.Lanes.Total
+		}
+		expressLimit, err := readRunningExpressLimit(r, session)
+		if err != nil {
+			return err
+		}
+		if expressLimit != nil {
+			out.ExpressTargetLanes = *expressLimit
+		} else {
+			out.ExpressTargetLanes = running.Lanes.Express.Total
 		}
 
 		activeItems := make(map[string]bool, len(running.Active))

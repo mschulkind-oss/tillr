@@ -292,10 +292,9 @@ func runningFace(args []string) (record.Envelope, int) {
 	return record.Envelope{}, record.ExitOK
 }
 
-// readRunning reads the store and the loop's records into one payload. The store read is
-// one transaction, so the lanes, the runs and the allocations describe the same moment;
-// the loop result is a file beside the store, and the stale test joins it to that same
-// transaction's event head.
+// readRunningExpressLimit resolves the saved express target independently of the live
+// express lease count. Both running and statusline use it so an idle configured pool still
+// retains its target capacity in the footer.
 func readRunningExpressLimit(r *store.Reader, session *loopSession) (*int, error) {
 	var exists bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_runtime_config')`).Scan(&exists); err != nil {
@@ -326,6 +325,8 @@ func readRunningExpressLimit(r *store.Reader, session *loopSession) (*int, error
 	return nil, nil
 }
 
+// readRunning reads the store and the loop's records into one payload. The store read is
+// one transaction, so the lanes, the runs and the allocations describe the same moment.
 func readRunning(ctx context.Context, storePath, loopDir, laneRoot string, now time.Time) (runningPayload, error) {
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {

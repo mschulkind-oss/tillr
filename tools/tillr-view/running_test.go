@@ -79,6 +79,32 @@ func TestRunningCapacityIsReportedByRole(t *testing.T) {
 	}
 }
 
+func TestStatuslineUsesConfiguredExpressTargetWhileIdle(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT OR REPLACE INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES('express_lanes','2','operator',?,'owner')`, h.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := readStatusline(context.Background(), h.store, h.loopDir, h.laneRoot, "", h.now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.ExpressRunningLanes != 0 || status.ExpressTargetLanes != 2 {
+		t.Fatalf("statusline express capacity = %d/%d, want 0/2", status.ExpressRunningLanes, status.ExpressTargetLanes)
+	}
+	if !strings.Contains(status.Text, "0/2 express") {
+		t.Fatalf("statusline text does not retain the saved express target: %q", status.Text)
+	}
+}
+
 func TestRunningSeparatesExaminationsFromWorkerCapacityAndStatusline(t *testing.T) {
 	h := newRunningHarness(t)
 	db, err := sql.Open("sqlite", "file:"+h.store+"?_pragma=busy_timeout(5000)")

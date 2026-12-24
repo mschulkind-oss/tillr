@@ -19,6 +19,8 @@ export const WIDGET_KEY = "tillr-status";
 export const TILLR_PI_STATUS_HOST_SYMBOL = Symbol.for("tillr.pi-status.v1");
 export const LOWER_PANEL_PRIORITY = 30;
 export const POLL_INTERVAL_MS = 3_000;
+export const DISCOVERY_INITIAL_INTERVAL_MS = 3_000;
+export const DISCOVERY_MAX_INTERVAL_MS = 15_000;
 export const TICK_INTERVAL_MS = 1_000;
 export const QUIET_AFTER_MS = 30_000;
 export const STALLED_AFTER_MS = 60_000;
@@ -158,10 +160,43 @@ export interface RegisterTillrStatusDeps {
 	checkExists?: (path: string) => boolean;
 	fetchStatusline?: (storePath: string, cwd: string) => Promise<FetchStatuslineResult>;
 	intervalMs?: number;
+	discoveryIntervalMs?: number;
+	discoveryMaxIntervalMs?: number;
 	now?: () => number;
 	env?: Record<string, string | undefined>;
 	hostTarget?: Record<symbol, unknown>;
 }
+
+export function decideSessionMode(input: {
+	disposed: boolean;
+	enabled: boolean;
+	hasUI: boolean;
+	storeExists: boolean;
+}): "inactive" | "discovering" | "polling" {
+	if (input.disposed || !input.enabled || !input.hasUI) return "inactive";
+	return input.storeExists ? "polling" : "discovering";
+}
+
+export function nextDiscoveryDelayMs(
+	absentProbes: number,
+	initialMs: number,
+	maxMs: number,
+): number {
+	const safeInitial =
+		Number.isFinite(initialMs) && initialMs > 0
+			? Math.max(1, Math.floor(initialMs))
+			: DISCOVERY_INITIAL_INTERVAL_MS;
+	const safeMax =
+		Number.isFinite(maxMs) && maxMs > 0
+			? Math.max(safeInitial, Math.floor(maxMs))
+			: Math.max(safeInitial, DISCOVERY_MAX_INTERVAL_MS);
+	const safeCount =
+		Number.isFinite(absentProbes) && absentProbes > 0
+			? Math.min(Math.floor(absentProbes), 16)
+			: 0;
+	return Math.min(safeMax, safeInitial * 2 ** safeCount);
+}
+
 
 export function visibleWidth(text: string): number {
 	return [...text.replace(ANSI_SGR_RE, "")].length;
@@ -519,22 +554,33 @@ export function formatStatuslineWidget(
 	return lines;
 }
 
-export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusDeps = {}): void {
+export function registerTillrStatus(
+	pi: ExtensionAPI,
+	deps: RegisterTillrStatusDeps = {},
+): void {
 	const env = deps.env ?? process.env;
 	if (env.TILLR_RUN_ID || env.PI_SUBAGENT_CHILD) return;
 
 	const checkExists = deps.checkExists ?? existsSync;
 	const fetch = deps.fetchStatusline ?? fetchStatusline;
 	const intervalMs = deps.intervalMs ?? POLL_INTERVAL_MS;
+	const discoveryIntervalMs =
+		deps.discoveryIntervalMs ?? DISCOVERY_INITIAL_INTERVAL_MS;
+	const discoveryMaxIntervalMs =
+		deps.discoveryMaxIntervalMs ?? DISCOVERY_MAX_INTERVAL_MS;
 	const now = deps.now ?? Date.now;
-	const hostTarget = deps.hostTarget ?? (globalThis as unknown as Record<symbol, unknown>);
+	const hostTarget =
+		deps.hostTarget ?? (globalThis as unknown as Record<symbol, unknown>);
 
 	let enabled = true;
 	let disposed = false;
 	let generation = 0;
-	let inFlight = false;
+	let mode: "inactive" | "discovering" | "polling" = "inactive";
+	let inFlightGen: number | null = null;
+	let absentProbes = 0;
 	let widgetMounted = false;
-	let timer: ReturnType<typeof setInterval> | null = null;
+	let discoveryTimer: ReturnType<typeof setTimeout> | null = null;
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
 	let tickTimer: ReturnType<typeof setInterval> | null = null;
 	let lastCtx: ExtensionContext | null = null;
 	let widgetTui: { requestRender?: () => void } | null = null;
@@ -549,30 +595,30 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	let footerHooks: TillrFooterHook[] = [];
 	let inspectorHooks: TillrInspectorHook[] = [];
 
+	const safeCheckExists = (path: string): boolean => {
+		try {
+			return checkExists(path);
+		} catch {
+			return false;
+		}
+	};
+
 	const stopTick = () => {
-		if (tickTimer) {
+		if (tickTimer !== null) {
 			clearInterval(tickTimer);
 			tickTimer = null;
 		}
 	};
 
-	// Re-render once a second so elapsed and activity ages count up between polls.
-	const syncTick = () => {
-		const active = widgetMounted && !disposed && enabled && (latestPayload?.lanes?.length ?? 0) > 0;
-		if (!active) {
-			stopTick();
-			return;
-		}
-		if (tickTimer) return;
-		tickTimer = setInterval(() => widgetTui?.requestRender?.(), TICK_INTERVAL_MS);
-		(tickTimer as unknown as { unref?: () => void }).unref?.();
-	};
-
-	const stopTimer = () => {
+	const stopAllTimers = () => {
 		stopTick();
-		if (timer) {
-			clearInterval(timer);
-			timer = null;
+		if (discoveryTimer !== null) {
+			clearTimeout(discoveryTimer);
+			discoveryTimer = null;
+		}
+		if (pollTimer !== null) {
+			clearInterval(pollTimer);
+			pollTimer = null;
 		}
 	};
 
@@ -581,7 +627,10 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			return {
 				status: "slow_probe",
 				consecutiveFailures,
-				lastSuccessAgeMs: lastSuccessAtMs != null ? Math.max(0, now() - lastSuccessAtMs) : undefined,
+				lastSuccessAgeMs:
+					lastSuccessAtMs != null
+						? Math.max(0, now() - lastSuccessAtMs)
+						: undefined,
 				error: lastPollError,
 			};
 		}
@@ -630,7 +679,9 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			width,
 			theme,
 			currentHealth(),
-			lastSuccessAtMs != null ? { nowMs: now(), receivedAtMs: lastSuccessAtMs } : undefined,
+			lastSuccessAtMs != null
+				? { nowMs: now(), receivedAtMs: lastSuccessAtMs }
+				: undefined,
 		);
 		if (footerHooks.length > 0 && latestSnapshot) {
 			for (const hook of footerHooks) {
@@ -641,9 +692,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 						theme,
 						defaultLines,
 					});
-					if (Array.isArray(overridden)) {
-						return overridden;
-					}
+					if (Array.isArray(overridden)) return overridden;
 				} catch {
 					// Isolate downstream footer hook errors.
 				}
@@ -677,28 +726,73 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		syncTick();
 	};
 
+	function scheduleTick(): void {
+		const active =
+			widgetMounted &&
+			!disposed &&
+			enabled &&
+			mode === "polling" &&
+			lastCtx?.hasUI &&
+			(latestPayload?.lanes?.length ?? 0) > 0;
+		if (!active) {
+			stopTick();
+			return;
+		}
+		if (tickTimer !== null) return;
+		const gen = generation;
+		let handle: ReturnType<typeof setInterval>;
+		handle = setInterval(() => {
+			if (tickTimer !== handle || gen !== generation) return;
+			if (disposed || !enabled || mode !== "polling" || !widgetMounted) return;
+			widgetTui?.requestRender?.();
+		}, TICK_INTERVAL_MS);
+		tickTimer = handle;
+		(tickTimer as unknown as { unref?: () => void }).unref?.();
+	}
+
+	function syncTick(): void {
+		scheduleTick();
+	}
+
+	const enterInactive = () => {
+		stopAllTimers();
+		mode = "inactive";
+	};
+
+	let scheduleDiscovery: () => void;
+	let enterDiscovering: (ctx: ExtensionContext, publishAbsent: boolean) => void;
+	let enterPolling: (ctx: ExtensionContext, refreshNow: boolean) => void;
+
 	const refresh = async (ctx: ExtensionContext, force = false) => {
-		if (disposed || !enabled || !ctx.hasUI || inFlight) return;
+		if (disposed || !enabled || !ctx.hasUI || lastCtx !== ctx) return;
+		const storePath = join(ctx.cwd, ".tillr", "state.db");
+		if (!safeCheckExists(storePath)) {
+			if (mode !== "discovering") enterDiscovering(ctx, true);
+			return;
+		}
+		if (mode !== "polling") enterPolling(ctx, false);
+		if (inFlightGen === generation) return;
 		if (!force && nextAllowedPollAtMs > 0 && now() < nextAllowedPollAtMs) {
 			publishSnapshot(ctx);
 			renderWidget(ctx);
 			return;
 		}
 		const gen = generation;
-		const storePath = join(ctx.cwd, ".tillr", "state.db");
-		if (!checkExists(storePath)) {
-			latestPayload = null;
-			consecutiveFailures = 0;
-			nextAllowedPollAtMs = 0;
-			lastPollError = undefined;
-			publishSnapshot(ctx);
-			renderWidget(ctx);
-			return;
-		}
-		inFlight = true;
+		inFlightGen = gen;
 		try {
 			const res = await fetch(storePath, ctx.cwd);
-			if (disposed || gen !== generation) return;
+			if (
+				disposed ||
+				!enabled ||
+				gen !== generation ||
+				lastCtx !== ctx ||
+				!ctx.hasUI
+			)
+				return;
+			if (!safeCheckExists(storePath)) {
+				enterDiscovering(ctx, true);
+				return;
+			}
 			if (res.payload) {
 				latestPayload = res.payload;
 				lastSuccessAtMs = now();
@@ -706,48 +800,175 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 				nextAllowedPollAtMs = 0;
 				lastPollError = undefined;
 			} else if (res.missingBinary) {
-				// `tillr-view` is not installed on PATH: degrade silently and back off.
 				latestPayload = null;
 				consecutiveFailures++;
 				lastPollError = res.error ?? "tillr-view not found";
 				nextAllowedPollAtMs = now() + FAILURE_BACKOFF_CAP_MS;
-			} else if (latestPayload && lastSuccessAtMs != null && now() - lastSuccessAtMs < SLOW_PROBE_MAX_AGE_MS) {
+			} else if (
+				latestPayload &&
+				lastSuccessAtMs != null &&
+				now() - lastSuccessAtMs < SLOW_PROBE_MAX_AGE_MS
+			) {
 				consecutiveFailures++;
 				lastPollError = res.error ?? "poll failed";
-				const backoffMs = Math.min(FAILURE_BACKOFF_CAP_MS, intervalMs * Math.pow(2, consecutiveFailures));
+				const backoffMs = Math.min(
+					FAILURE_BACKOFF_CAP_MS,
+					intervalMs * 2 ** consecutiveFailures,
+				);
 				nextAllowedPollAtMs = now() + backoffMs;
 			} else {
 				latestPayload = null;
 				consecutiveFailures++;
 				lastPollError = res.error ?? "poll failed";
-				const backoffMs = Math.min(FAILURE_BACKOFF_CAP_MS, intervalMs * Math.pow(2, consecutiveFailures));
+				const backoffMs = Math.min(
+					FAILURE_BACKOFF_CAP_MS,
+					intervalMs * 2 ** consecutiveFailures,
+				);
 				nextAllowedPollAtMs = now() + backoffMs;
 			}
 			publishSnapshot(ctx);
 			renderWidget(ctx);
 		} finally {
-			inFlight = false;
+			if (inFlightGen === gen) inFlightGen = null;
 		}
 	};
 
+	scheduleDiscovery = () => {
+		if (
+			mode !== "discovering" ||
+			disposed ||
+			!enabled ||
+			!lastCtx?.hasUI ||
+			discoveryTimer !== null
+		)
+			return;
+		const gen = generation;
+		const delay = nextDiscoveryDelayMs(
+			absentProbes,
+			discoveryIntervalMs,
+			discoveryMaxIntervalMs,
+		);
+		let handle: ReturnType<typeof setTimeout>;
+		handle = setTimeout(() => {
+			if (discoveryTimer !== handle || gen !== generation) return;
+			discoveryTimer = null;
+			if (disposed || !enabled || mode !== "discovering" || !lastCtx?.hasUI)
+				return;
+			const storePath = join(lastCtx.cwd, ".tillr", "state.db");
+			if (!safeCheckExists(storePath)) {
+				absentProbes++;
+				scheduleDiscovery();
+				return;
+			}
+			absentProbes = 0;
+			enterPolling(lastCtx, true);
+		}, delay);
+		discoveryTimer = handle;
+		(discoveryTimer as unknown as { unref?: () => void }).unref?.();
+	};
+
+	enterDiscovering = (ctx, publishAbsent) => {
+		stopAllTimers();
+		unmountWidget(ctx);
+		mode = "discovering";
+		absentProbes = 0;
+		latestPayload = null;
+		lastSuccessAtMs = undefined;
+		consecutiveFailures = 0;
+		nextAllowedPollAtMs = 0;
+		lastPollError = undefined;
+		if (publishAbsent) publishSnapshot(ctx);
+		scheduleDiscovery();
+	};
+
+	enterPolling = (ctx, refreshNow) => {
+		if (discoveryTimer !== null) {
+			clearTimeout(discoveryTimer);
+			discoveryTimer = null;
+		}
+		if (pollTimer !== null) clearInterval(pollTimer);
+		mode = "polling";
+		absentProbes = 0;
+		const gen = generation;
+		let handle: ReturnType<typeof setInterval>;
+		handle = setInterval(() => {
+			if (pollTimer !== handle || gen !== generation) return;
+			if (disposed || !enabled || mode !== "polling" || !lastCtx?.hasUI) return;
+			void refresh(lastCtx).catch(() => {});
+		}, intervalMs);
+		pollTimer = handle;
+		(pollTimer as unknown as { unref?: () => void }).unref?.();
+		if (refreshNow) void refresh(ctx, true).catch(() => {});
+	};
+
+	const resetSessionState = () => {
+		latestPayload = null;
+		latestSnapshot = null;
+		lastSuccessAtMs = undefined;
+		consecutiveFailures = 0;
+		nextAllowedPollAtMs = 0;
+		lastPollError = undefined;
+		absentProbes = 0;
+	};
+
 	const startPolling = (ctx: ExtensionContext) => {
-		stopTimer();
+		const prevCtx = lastCtx;
+		stopAllTimers();
+		if (prevCtx && prevCtx !== ctx) unmountWidget(prevCtx);
 		disposed = false;
 		generation++;
+		resetSessionState();
 		lastCtx = ctx;
-		if (!ctx.hasUI) return;
-		const storePath = join(ctx.cwd, ".tillr", "state.db");
-		if (!checkExists(storePath)) {
-			latestPayload = null;
-			publishSnapshot(ctx);
-			renderWidget(ctx);
+		const storeExists = ctx.hasUI
+			? safeCheckExists(join(ctx.cwd, ".tillr", "state.db"))
+			: false;
+		const nextMode = decideSessionMode({
+			disposed,
+			enabled,
+			hasUI: ctx.hasUI,
+			storeExists,
+		});
+		if (nextMode === "inactive") {
+			enterInactive();
+			if (ctx.hasUI && !enabled) {
+				publishSnapshot(ctx);
+				renderWidget(ctx);
+			}
 			return;
 		}
-		void refresh(ctx, true).catch(() => {});
-		timer = setInterval(() => {
-			if (!disposed && lastCtx) void refresh(lastCtx).catch(() => {});
-		}, intervalMs);
-		timer.unref?.();
+		if (nextMode === "discovering") {
+			enterDiscovering(ctx, true);
+			return;
+		}
+		enterPolling(ctx, true);
+	};
+
+	const prepareCommandContext = (ctx: ExtensionContext): boolean => {
+		if (disposed || !ctx.hasUI) return false;
+		if (lastCtx !== ctx) {
+			const prevCtx = lastCtx;
+			stopAllTimers();
+			if (prevCtx) unmountWidget(prevCtx);
+			generation++;
+			resetSessionState();
+			lastCtx = ctx;
+		}
+		return true;
+	};
+
+	const synchronizeLifecycle = (ctx: ExtensionContext) => {
+		const storeExists = safeCheckExists(join(ctx.cwd, ".tillr", "state.db"));
+		const nextMode = decideSessionMode({
+			disposed,
+			enabled,
+			hasUI: ctx.hasUI,
+			storeExists,
+		});
+		if (nextMode === "inactive") enterInactive();
+		else if (nextMode === "discovering" && mode !== "discovering")
+			enterDiscovering(ctx, true);
+		else if (nextMode === "polling" && mode !== "polling")
+			enterPolling(ctx, false);
 	};
 
 	const host: TillrPiStatusHost = {
@@ -771,6 +992,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 		async refresh() {
 			if (lastCtx && !disposed) {
 				nextAllowedPollAtMs = 0;
+				synchronizeLifecycle(lastCtx);
 				await refresh(lastCtx, true);
 			}
 			return latestSnapshot;
@@ -779,20 +1001,17 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 			footerHooks = [...footerHooks.filter((h) => h.id !== hook.id), hook].sort(
 				(a, b) => (b.priority ?? 0) - (a.priority ?? 0),
 			);
-			if (lastCtx && !disposed) {
-				renderWidget(lastCtx);
-			}
+			if (lastCtx && !disposed) renderWidget(lastCtx);
 			return () => {
 				footerHooks = footerHooks.filter((h) => h !== hook);
-				if (lastCtx && !disposed) {
-					renderWidget(lastCtx);
-				}
+				if (lastCtx && !disposed) renderWidget(lastCtx);
 			};
 		},
 		registerInspectorHook(hook) {
-			inspectorHooks = [...inspectorHooks.filter((h) => h.id !== hook.id), hook].sort(
-				(a, b) => (b.priority ?? 0) - (a.priority ?? 0),
-			);
+			inspectorHooks = [
+				...inspectorHooks.filter((h) => h.id !== hook.id),
+				hook,
+			].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
 			return () => {
 				inspectorHooks = inspectorHooks.filter((h) => h !== hook);
 			};
@@ -823,7 +1042,7 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	pi.on("session_shutdown", () => {
 		disposed = true;
 		generation++;
-		stopTimer();
+		enterInactive();
 		latestPayload = null;
 		latestSnapshot = null;
 		listeners.clear();
@@ -838,44 +1057,74 @@ export function registerTillrStatus(pi: ExtensionAPI, deps: RegisterTillrStatusD
 	});
 
 	pi.registerCommand("tillr-status", {
-		description: "Control live tillr statusline widget (on | off | refresh | inspect)",
+		description:
+			"Control live tillr statusline widget (on | off | refresh | inspect)",
 		handler: async (args, ctx) => {
 			const trimmed = (args ?? "").trim();
 			const arg = trimmed.toLowerCase();
 			if (arg === "off") {
+				if (disposed) return;
 				enabled = false;
-				stopTimer();
+				generation++;
+				enterInactive();
 				publishSnapshot(ctx);
 				renderWidget(ctx);
-				ctx.ui.notify("tillr status widget hidden", "info");
+				if (ctx.hasUI) ctx.ui.notify("tillr status widget hidden", "info");
 				return;
 			}
 			if (arg === "on") {
+				if (disposed) return;
 				enabled = true;
 				nextAllowedPollAtMs = 0;
 				startPolling(ctx);
-				ctx.ui.notify("tillr status widget enabled", "info");
+				if (ctx.hasUI) ctx.ui.notify("tillr status widget enabled", "info");
 				return;
 			}
 			if (arg === "inspect" || arg.startsWith("inspect ")) {
+				if (!enabled || !prepareCommandContext(ctx)) return;
 				const inspectArgs = trimmed.slice("inspect".length).trim() || undefined;
-				if (!latestSnapshot) {
-					await refresh(ctx, true);
-				}
+				synchronizeLifecycle(ctx);
+				const cmdGen = generation;
+				if (!latestSnapshot) await refresh(ctx, true);
+				if (
+					disposed ||
+					!enabled ||
+					cmdGen !== generation ||
+					lastCtx !== ctx ||
+					!ctx.hasUI
+				)
+					return;
 				const opened = await host.openInspector(inspectArgs);
-				if (!opened) {
+				if (
+					disposed ||
+					!enabled ||
+					cmdGen !== generation ||
+					lastCtx !== ctx ||
+					!ctx.hasUI
+				)
+					return;
+				if (!opened)
 					ctx.ui.notify("no tillr inspector hook registered", "info");
-				}
 				return;
 			}
+			if (!prepareCommandContext(ctx)) return;
 			enabled = true;
 			nextAllowedPollAtMs = 0;
+			synchronizeLifecycle(ctx);
+			const cmdGen = generation;
 			await refresh(ctx, true);
-			if (latestPayload) {
-				ctx.ui.notify(latestPayload.text, "info");
-			} else {
-				ctx.ui.notify("tillr status unavailable", "info");
-			}
+			if (
+				disposed ||
+				!enabled ||
+				cmdGen !== generation ||
+				lastCtx !== ctx ||
+				!ctx.hasUI
+			)
+				return;
+			ctx.ui.notify(
+				latestPayload ? latestPayload.text : "tillr status unavailable",
+				"info",
+			);
 		},
 	});
 }

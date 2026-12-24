@@ -5,9 +5,13 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 import {
+	DISCOVERY_INITIAL_INTERVAL_MS,
+	DISCOVERY_MAX_INTERVAL_MS,
 	TILLR_PI_STATUS_HOST_SYMBOL,
 	WIDGET_KEY,
+	decideSessionMode,
 	formatStatuslineWidget,
+	nextDiscoveryDelayMs,
 	getTillrPiStatusHost,
 	parseStatuslineOutput,
 	registerTillrStatus,
@@ -346,6 +350,31 @@ test("truncateToWidth respects visible terminal width and closes ANSI sequences"
 	assert.ok(truncated.endsWith("\x1b[0m"));
 });
 
+test("discovery decisions and bounded backoff are pure and deterministic", () => {
+	for (const disposed of [false, true]) {
+		for (const enabled of [false, true]) {
+			for (const hasUI of [false, true]) {
+				for (const storeExists of [false, true]) {
+					const mode = decideSessionMode({ disposed, enabled, hasUI, storeExists });
+					const expected = disposed || !enabled || !hasUI
+						? "inactive"
+						: storeExists ? "polling" : "discovering";
+					assert.equal(mode, expected);
+				}
+			}
+		}
+	}
+
+	assert.equal(DISCOVERY_INITIAL_INTERVAL_MS, 3_000);
+	assert.equal(DISCOVERY_MAX_INTERVAL_MS, 15_000);
+	assert.deepEqual(
+		[0, 1, 2, 3, 100].map((count) => nextDiscoveryDelayMs(count, 3_000, 15_000)),
+		[3_000, 6_000, 12_000, 15_000, 15_000],
+	);
+	assert.equal(nextDiscoveryDelayMs(1, 4, 3), 4);
+	assert.equal(nextDiscoveryDelayMs(0, Number.NaN, 0), 3_000);
+});
+
 test("registerTillrStatus is inert inside tillr/subagent child workers", () => {
 	const pi1 = makeFakePi();
 	registerTillrStatus(pi1, { env: { TILLR_RUN_ID: "run-1" } });
@@ -373,6 +402,217 @@ test("registerTillrStatus does not spawn when .tillr/state.db is absent", async 
 	await new Promise((r) => setTimeout(r, 10));
 	assert.equal(fetches, 0);
 	assert.equal(ctx.widgetCalls.length, 0);
+});
+
+test("registerTillrStatus quietly discovers a store created during the session", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const pi = makeFakePi();
+	const hostTarget = {};
+	let exists = false;
+	let fetches = 0;
+	registerTillrStatus(pi, {
+		env: {},
+		hostTarget,
+		checkExists: () => exists,
+		discoveryIntervalMs: 3_000,
+		discoveryMaxIntervalMs: 15_000,
+		intervalMs: 3_000,
+		fetchStatusline: async () => {
+			fetches++;
+			return { payload: SAMPLE_ACTIVE_PAYLOAD };
+		},
+	});
+	const received = [];
+	getTillrPiStatusHost(hostTarget).subscribe((snapshot) => received.push(snapshot));
+	const ctx = makeFakeCtx();
+	pi.handlers.get("session_start")({}, ctx);
+
+	assert.equal(received.length, 1, "absent entry publishes once");
+	assert.equal(received[0].payload, null);
+	t.mock.timers.tick(3_000);
+	t.mock.timers.tick(6_000);
+	assert.equal(fetches, 0);
+	assert.equal(received.length, 1, "continued absence stays quiet");
+	assert.equal(ctx.widgetCalls.length, 0);
+
+	exists = true;
+	t.mock.timers.tick(12_000);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(fetches, 1);
+	assert.equal(ctx.widgetCalls.at(-1).mounted, true);
+	assert.equal(received.at(-1).payload, SAMPLE_ACTIVE_PAYLOAD);
+
+	pi.handlers.get("session_shutdown")({}, ctx);
+});
+
+test("registerTillrStatus recovers when a store disappears and returns", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const pi = makeFakePi();
+	const hostTarget = {};
+	let exists = true;
+	let fetches = 0;
+	registerTillrStatus(pi, {
+		env: {},
+		hostTarget,
+		checkExists: () => exists,
+		discoveryIntervalMs: 3_000,
+		discoveryMaxIntervalMs: 15_000,
+		intervalMs: 10,
+		fetchStatusline: async () => {
+			fetches++;
+			return { payload: SAMPLE_ACTIVE_PAYLOAD };
+		},
+	});
+	const received = [];
+	getTillrPiStatusHost(hostTarget).subscribe((snapshot) => received.push(snapshot));
+	const ctx = makeFakeCtx();
+	pi.handlers.get("session_start")({}, ctx);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(fetches, 1);
+
+	exists = false;
+	t.mock.timers.tick(10);
+	await Promise.resolve();
+	assert.equal(fetches, 1, "absent poll does not spawn a status process");
+	assert.equal(ctx.widgetCalls.at(-1).mounted, false);
+	assert.equal(received.length, 2, "absence publishes one transition snapshot");
+	t.mock.timers.tick(3_000);
+	t.mock.timers.tick(6_000);
+	assert.equal(received.length, 2, "repeat probes remain quiet");
+
+	exists = true;
+	t.mock.timers.tick(12_000);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(fetches, 2);
+	assert.equal(ctx.widgetCalls.at(-1).mounted, true);
+	assert.equal(received.at(-1).payload, SAMPLE_ACTIVE_PAYLOAD);
+
+	pi.handlers.get("session_shutdown")({}, ctx);
+});
+
+test("disable and shutdown stop absent-store discovery until re-enabled", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+	const pi = makeFakePi();
+	let exists = false;
+	let probes = 0;
+	let fetches = 0;
+	registerTillrStatus(pi, {
+		env: {},
+		checkExists: () => {
+			probes++;
+			return exists;
+		},
+		discoveryIntervalMs: 3_000,
+		intervalMs: 60_000,
+		fetchStatusline: async () => {
+			fetches++;
+			return { payload: SAMPLE_ACTIVE_PAYLOAD };
+		},
+	});
+	const ctx = makeFakeCtx();
+	pi.handlers.get("session_start")({}, ctx);
+	const initialProbes = probes;
+	const cmd = pi.commands.get("tillr-status");
+	await cmd.handler("off", ctx);
+
+	exists = true;
+	t.mock.timers.tick(60_000);
+	assert.equal(probes, initialProbes);
+	assert.equal(fetches, 0);
+	assert.equal(ctx.widgetCalls.length, 0);
+
+	await cmd.handler("on", ctx);
+	t.mock.timers.tick(3_000);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(fetches, 1, "re-enable discovers a store already present");
+
+	await cmd.handler("off", ctx);
+	exists = false;
+	await cmd.handler("on", ctx);
+	pi.handlers.get("session_shutdown")({}, ctx);
+	const atShutdown = probes;
+	t.mock.timers.tick(60_000);
+	assert.equal(probes, atShutdown, "shutdown leaves no discovery callback active");
+});
+
+test("a pending manual refresh cannot notify a superseded session", async () => {
+	const pi = makeFakePi();
+	let calls = 0;
+	let resolveManual;
+	const manual = new Promise((resolve) => {
+		resolveManual = resolve;
+	});
+	registerTillrStatus(pi, {
+		env: {},
+		intervalMs: 60_000,
+		checkExists: () => true,
+		fetchStatusline: async (_storePath, cwd) => {
+			calls++;
+			if (calls === 2) return manual;
+			return { payload: { ...SAMPLE_ACTIVE_PAYLOAD, text: `status for ${cwd}` } };
+		},
+	});
+	const ctxA = makeFakeCtx({ cwd: "/repo-a" });
+	pi.handlers.get("session_start")({}, ctxA);
+	await Promise.resolve();
+	await Promise.resolve();
+
+	const pending = pi.commands.get("tillr-status").handler("refresh", ctxA);
+	const ctxB = makeFakeCtx({ cwd: "/repo-b" });
+	pi.handlers.get("session_switch")({}, ctxB);
+	await Promise.resolve();
+	await Promise.resolve();
+	resolveManual({ payload: { ...SAMPLE_ACTIVE_PAYLOAD, text: "late A" } });
+	await pending;
+
+	assert.equal(ctxA.notifications.length, 0);
+	assert.equal(ctxA.widgetCalls.at(-1).mounted, false, "the old session is unmounted");
+	assert.equal(getTillrPiStatusHost().getSnapshot().cwd, "/repo-b");
+	pi.handlers.get("session_shutdown")({}, ctxB);
+});
+
+test("a pending manual refresh stays silent after disable or shutdown", async (t) => {
+	for (const trigger of ["off", "shutdown"]) {
+		await t.test(trigger, async () => {
+			const pi = makeFakePi();
+			let calls = 0;
+			let resolveManual;
+			const manual = new Promise((resolve) => {
+				resolveManual = resolve;
+			});
+			registerTillrStatus(pi, {
+				env: {},
+				intervalMs: 60_000,
+				checkExists: () => true,
+				fetchStatusline: async () => {
+					calls++;
+					return calls === 2 ? manual : { payload: SAMPLE_ACTIVE_PAYLOAD };
+				},
+			});
+			const ctx = makeFakeCtx();
+			pi.handlers.get("session_start")({}, ctx);
+			await Promise.resolve();
+			await Promise.resolve();
+			const command = pi.commands.get("tillr-status");
+			const pending = command.handler("refresh", ctx);
+
+			if (trigger === "off") await command.handler("off", ctx);
+			else pi.handlers.get("session_shutdown")({}, ctx);
+			resolveManual({ payload: { ...SAMPLE_ACTIVE_PAYLOAD, text: "late result" } });
+			await pending;
+
+			if (trigger === "off") {
+				assert.deepEqual(ctx.notifications.map((n) => n.msg), ["tillr status widget hidden"]);
+				pi.handlers.get("session_shutdown")({}, ctx);
+			} else {
+				assert.equal(ctx.notifications.length, 0);
+			}
+		});
+	}
 });
 
 test("registerTillrStatus mounts widget on valid statusline payload and unmounts on shutdown", async () => {
