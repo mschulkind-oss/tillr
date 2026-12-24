@@ -1,0 +1,120 @@
+machine run_recovery
+  package runrecovery
+  rationale:
+    Derives one ended run's recovery disposition from durable planner and
+    repeating-call facts. The router owns hold and fresh-attempt selection;
+    runs, retries, breaker arithmetic, and the decision envelope remain the
+    authoritative facts.
+
+state run_ended initial
+  rationale: One call-local evaluation of an ended run or repeating-call settlement.
+
+state retry_breaker_held human_wait held
+  owner whale
+  rationale: The attempt breaker is tripped and requires operator intervention.
+
+state run_link_missing_held human_wait held
+  owner drain
+  rationale: The run link is missing, unfinished, or lacks a terminal outcome.
+
+state run_unjudged_held human_wait held
+  owner whale
+  rationale: A non-interrupted ended run requires acknowledgement before retry.
+
+state repeating_call_held human_wait held
+  owner drain
+  rationale: The model exhausted the one fresh-session recovery attempt or already recovered in-session.
+
+state fresh_attempt terminal
+  rationale: A fresh session may start outside this router call.
+
+state generation_cleared terminal
+  rationale: Normal planning or an explicit recovery may resume outside this router call.
+
+event evaluate_breaker
+  input { BreakerTripped bool, BreakerReason string }
+  output { Action string, Reason string }
+
+event evaluate_run
+  input { MissingRun bool, MissingFinish bool, NoOutcome bool, Unjudged bool, Interrupted bool, Detail string }
+  output { Action string, Reason string }
+
+event evaluate_repeating
+  input { RecordedRoute string }
+  output { Action string, Reason string }
+
+event settle_repeating
+  input { RepeatingCallCount int, Recovered bool, Ended bool, Backend string }
+  output { Action string, Reason string, Route string, NextBackend string }
+
+event recover
+  input { ItemID string }
+  output { Action string, Reason string }
+
+subsystem planner_disposition
+  rationale: Selects the four planner hold sinks and their terminal recovery handoffs.
+
+  from run_ended on evaluate_breaker -> retry_breaker_held
+    guard  BreakerIsTripped
+    effect HoldBreaker
+    actor  drain
+
+  from run_ended on evaluate_breaker -> generation_cleared
+    guard  BreakerIsClear
+    effect ClearBreaker
+    actor  drain
+
+  from run_ended on evaluate_run -> run_link_missing_held
+    guard  RunLinkIsMissing
+    effect HoldMissingRun
+    actor  drain
+
+  from run_ended on evaluate_run -> run_unjudged_held
+    guard  RunRequiresUnjudgedAcknowledgement
+    effect HoldUnjudgedRun
+    actor  drain
+
+  from run_ended on evaluate_run -> generation_cleared
+    guard  InterruptedRunCanRecover
+    effect RecoverInterruptedRun
+    actor  drain
+
+  from run_ended on evaluate_repeating -> fresh_attempt
+    guard  RecordedFreshAttempt
+    effect ContinueFreshAttempt
+    actor  drain
+
+  from run_ended on evaluate_repeating -> repeating_call_held
+    guard  RecordedRepeatingHold
+    effect HoldRecordedRepeatingCall
+    actor  drain
+
+  from run_ended on settle_repeating -> fresh_attempt
+    guard   MayStartFreshAttempt
+    bounded RepeatingCallCount max=1 escalate=repeating_call_held escalate_effect=HoldExhaustedRepeatingCall
+    effect  StartFreshAttempt
+    actor   drain
+
+  from run_ended on settle_repeating -> repeating_call_held
+    guard  RepeatingCallMustHold
+    effect HoldRepeatingCall
+    actor  drain
+
+subsystem held_recovery
+  rationale: Every held state has an explicit release to a new generation.
+
+  from retry_breaker_held on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor  operator
+
+  from run_link_missing_held on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor  operator
+
+  from run_unjudged_held on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor  operator
+
+  from repeating_call_held on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor  operator

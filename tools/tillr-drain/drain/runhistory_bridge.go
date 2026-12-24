@@ -272,7 +272,7 @@ func repeatedEnding(chain []chainEnding, latest chainEnding) (string, bool) {
 	return runhistory.RepeatedEnding(chain, latest)
 }
 
-func repeatingRoute(prior *RepeatedCall, backend string, recovered bool) (string, string, []string) {
+func repeatingRoute(prior *RepeatedCall, backend string, recovered bool) (string, string, []string, error) {
 	return runhistory.RepeatingRoute(prior, backend, recovered)
 }
 func readRepeatedCalls(r *store.Reader) (map[string]RepeatedCall, error) {

@@ -109,16 +109,23 @@ func TestARepeatingCallRouteReadsOnlyTheChain(t *testing.T) {
 		"legacy chain after recovery":     {&RepeatedCall{Backends: []string{"a", "b"}}, true, "c", repeatRouteHold, "", "a,b,c"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			route, next, chain := repeatingRoute(tc.prior, tc.backend, tc.recovered)
+			route, next, chain, err := repeatingRoute(tc.prior, tc.backend, tc.recovered)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if route != tc.route || next != tc.next || strings.Join(chain, ",") != tc.chain {
 				t.Fatalf("route %s next %q chain %v, want %s %q %s", route, next, chain, tc.route, tc.next, tc.chain)
 			}
 		})
 	}
-	if route, _, _ := repeatingRoute(&RepeatedCall{Backends: []string{"a"}}, "a", false); route != repeatRouteHold {
+	if route, _, _, err := repeatingRoute(&RepeatedCall{Backends: []string{"a"}}, "a", false); err != nil {
+		t.Fatal(err)
+	} else if route != repeatRouteHold {
 		t.Fatalf("a fresh session repeating does not hold: %s", route)
 	}
-	if route, _, _ := repeatingRoute(nil, "a", true); route != repeatRouteHold {
+	if route, _, _, err := repeatingRoute(nil, "a", true); err != nil {
+		t.Fatal(err)
+	} else if route != repeatRouteHold {
 		t.Fatalf("in-run recovery does not hold: %s", route)
 	}
 }

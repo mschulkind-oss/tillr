@@ -1,12 +1,14 @@
 package runhistory
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -52,17 +54,31 @@ func init() {
 // RepeatingRoute answers the route for a run that ended for a repeating call on backend,
 // given the RepeatedCall its own dispatch answered (nil when it answered none) and whether
 // the run already recovered from a loop in-run.
-func RepeatingRoute(prior *RepeatedCall, backend string, recovered bool) (route, next string, chain []string) {
+func RepeatingRoute(prior *RepeatedCall, backend string, recovered bool) (route, next string, chain []string, err error) {
+	count := 0
 	if prior != nil {
 		chain = append(chain, prior.Backends...)
+		count = 1
 	}
 	if len(chain) == 0 || chain[len(chain)-1] != backend {
 		chain = append(chain, backend)
 	}
-	if prior == nil && !recovered {
-		return RepeatActionFreshAttempt, backend, chain
+	res, err := runrecovery.Step(context.Background(), runrecovery.StateRunEnded, runrecovery.EventSettleRepeating, runrecovery.SettleRepeatingInput{
+		RepeatingCallCount: count,
+		Recovered:          recovered,
+		Backend:            backend,
+	}, runrecovery.DefaultHandlers{})
+	if err != nil {
+		return "", "", chain, fmt.Errorf("routing repeating call: %w", err)
 	}
-	return RepeatActionHold, "", chain
+	out, ok := res.Output.(runrecovery.SettleRepeatingOutput)
+	if !ok {
+		return "", "", chain, fmt.Errorf("routing repeating call: output type %T", res.Output)
+	}
+	if out.Route != RepeatActionFreshAttempt && out.Route != RepeatActionHold {
+		return "", "", chain, fmt.Errorf("routing repeating call: unknown route %q", out.Route)
+	}
+	return out.Route, out.NextBackend, chain, nil
 }
 
 func (rc RepeatedCall) CallLabel() string {

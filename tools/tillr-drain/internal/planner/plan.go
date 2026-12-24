@@ -40,6 +40,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -1261,10 +1262,15 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				WorkBoundaryFailed: work.BoundaryFailed,
 				WorkRunID:          work.Decision.RunRequest.RunID,
 			}, holdlifecycle.DefaultHandlers{})
-			if stepErr == nil {
-				if out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput); ok && out.WorkSuperseded {
-					supersededWork[it.ItemID] = true
-				}
+			if stepErr != nil {
+				return nil, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", it.ItemID, stepErr)
+			}
+			out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput)
+			if !ok {
+				return nil, fmt.Errorf("planning %s: evaluating fault lifecycle returned output type %T", it.ItemID, res.Output)
+			}
+			if out.WorkSuperseded {
+				supersededWork[it.ItemID] = true
 			}
 		}
 		if len(supersededWork) > 0 {
@@ -1695,11 +1701,15 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					in.WorkRunID = work.Decision.RunRequest.RunID
 				}
 			}
-			if res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{}); stepErr == nil {
-				if out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput); ok {
-					planEval = out
-				}
+			res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+			if stepErr != nil {
+				return nil, nil, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", item.ItemID, stepErr)
 			}
+			out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput)
+			if !ok {
+				return nil, nil, fmt.Errorf("planning %s: evaluating fault lifecycle returned output type %T", item.ItemID, res.Output)
+			}
+			planEval = out
 		}
 		faultSuperseded := faulted && planEval.FaultSuperseded
 		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && docintake.HoldEnabled(def, fault.Reason)
@@ -2095,6 +2105,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 		} else if lc := lifecycleFor(def, item.Kind); item.State == lc.Ready && p.notDue(item) {
 			decision = p.decide(item, edges[item.ItemID])
+			if p.runRecoveryErr != nil {
+				return nil, nil, p.runRecoveryErr
+			}
 			identifyDecision(&decision)
 		} else if ownerOwed {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
@@ -2442,6 +2455,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: docintake.ReasonWorkflowInvalid + ": " + strings.SplitN(loadErr.Error(), "\n", 2)[0], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			} else {
 				decision = p.decide(routed, edges[item.ItemID])
+				if p.runRecoveryErr != nil {
+					return nil, nil, p.runRecoveryErr
+				}
 				conflictWorkflow := false
 				if c := decision.BlockConflict; c != nil && c.WaitingOn == "design" && c.TriageVersion == "" && policyPkg.IsDispatchAction((decision).Action) && decision.RunRequest != nil && decision.RunRequest.Backend != "command" {
 					cw, cwErr := conflictDesignWorkflow(root, tick.WorkflowDefaults, policy)
@@ -2823,6 +2839,7 @@ type Planner struct {
 	activeByBackend       map[string]int
 	activeBySeat          map[string]int
 	activeRuns            map[string]ActiveRun
+	runRecoveryErr        error
 	lastCapHold           string
 	lastCapDeferred       string
 	plannedNewWorktrees   int
@@ -3410,7 +3427,14 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
 		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item.ItemID) {
 			cb := p.circuitBreakers[item.ItemID]
-			decision.Action, decision.Reason = drainmodel.ActionHold, cb.Reason()
+			routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
+				BreakerTripped: cb.Tripped,
+				BreakerReason:  cb.Reason(),
+			})
+			if !ok {
+				return decision
+			}
+			decision.Action, decision.Reason = routed.Action, routed.Reason
 			decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
 			decision.SupersedesRunID = p.Latest[item.ItemID]
 			if p.LatestFinished[item.ItemID] != "" {
@@ -3510,8 +3534,22 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	if priors := p.Priors[item.ItemID]; !waitReleased && retry == nil && !interrupted && len(priors) > 0 && priors[len(priors)-1].Class == policyPkg.AttemptRepeating {
 		repeated = priors[len(priors)-1].Repeated
 	}
-	if repeated != nil && repeated.Route != runhistory.RepeatActionHold {
-		attempt.backend = repeated.Backend
+	var repeatedDisposition runRecoveryDisposition
+	if repeated != nil {
+		var ok bool
+		repeatedDisposition, ok = p.routeRunRecovery(item.ItemID, runrecovery.EventEvaluateRepeating, runrecovery.EvaluateRepeatingInput{
+			RecordedRoute: repeated.Route,
+		})
+		if !ok {
+			return decision
+		}
+		if repeatedDisposition.action != drainmodel.ActionHold && repeatedDisposition.action != runhistory.RepeatActionFreshAttempt {
+			p.runRecoveryErr = fmt.Errorf("planning %s: run-recovery evaluate_repeating returned action %q", item.ItemID, repeatedDisposition.action)
+			return decision
+		}
+		if repeatedDisposition.action == runhistory.RepeatActionFreshAttempt {
+			attempt.backend = repeated.Backend
+		}
 	}
 	// An operator's retry still repairs the latest verifier or judge refusal's
 	// candidate, so its findings outlive the retry that otherwise clears the ending.
@@ -3619,14 +3657,21 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = drainmodel.ActionHold, retry.Refusal
 		decision.RetryID = retry.retryID
 		decision.SupersedesRunID = retry.SupersedesRunID
-	case repeated != nil && repeated.Route == runhistory.RepeatActionHold:
+	case repeated != nil && repeatedDisposition.action == drainmodel.ActionHold:
 		// Every backend this chain could reach repeated one identical call: the
 		// operator is the mover (holdrules "repeating-call").
-		decision.Action, decision.Reason = drainmodel.ActionHold, runhistory.ReasonRepeatingCall
+		decision.Action, decision.Reason = repeatedDisposition.action, repeatedDisposition.reason
 		decision.SupersedesRunID = repeated.RunID
 	case retry == nil && p.circuitBreakerTripped(item.ItemID):
 		cb := p.circuitBreakers[item.ItemID]
-		decision.Action, decision.Reason = drainmodel.ActionHold, cb.Reason()
+		routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
+			BreakerTripped: cb.Tripped,
+			BreakerReason:  cb.Reason(),
+		})
+		if !ok {
+			return decision
+		}
+		decision.Action, decision.Reason = routed.Action, routed.Reason
 		decision.SupersedesRunID = p.Latest[item.ItemID]
 		if p.LatestFinished[item.ItemID] != "" {
 			decision.SupersedesRunID = p.LatestFinished[item.ItemID]
@@ -4910,7 +4955,10 @@ func (p *planner) mayBeARetry(itemID string) bool {
 func (p *planner) retryHoldReason(itemID string) string {
 	latest := p.Latest[itemID]
 	if latest == "" {
-		return drainmodel.ReasonRunLinkMissing + ": no run record names the item, though its history says it ran"
+		return p.runRecoveryReason(itemID, runrecovery.EvaluateRunInput{
+			MissingRun: true,
+			Detail:     drainmodel.ReasonRunLinkMissing + ": no run record names the item, though its history says it ran",
+		})
 	}
 	if reason := p.History.judgeHolds[latest]; reason != "" {
 		return reason
@@ -4972,7 +5020,14 @@ func (p *planner) retryHoldReason(itemID string) string {
 		return drainmodel.ReasonGateFailed
 	}
 	if p.Classes[latest] == policyPkg.AttemptUnjudged {
-		return drainmodel.ReasonRunUnjudged
+		interrupted := false
+		if priors := p.Priors[itemID]; len(priors) > 0 {
+			interrupted = priors[len(priors)-1].Class == policyPkg.AttemptInterrupted
+		}
+		return p.runRecoveryReason(itemID, runrecovery.EvaluateRunInput{
+			Unjudged:    true,
+			Interrupted: interrupted,
+		})
 	}
 	return p.unclassifiedRunReason(itemID, latest)
 }
@@ -5011,10 +5066,16 @@ func (p *planner) unclassifiedRunReason(itemID, latest string) string {
 		}
 	}
 	if found == nil {
-		return drainmodel.ReasonRunLinkMissing + ": latest run " + latest + " has no run row"
+		return p.runRecoveryReason(itemID, runrecovery.EvaluateRunInput{
+			MissingRun: true,
+			Detail:     drainmodel.ReasonRunLinkMissing + ": latest run " + latest + " has no run row",
+		})
 	}
 	if !found.Finished {
-		return fmt.Sprintf("%s: run %s has no finish record (state %s)", drainmodel.ReasonRunLinkMissing, latest, found.State)
+		return p.runRecoveryReason(itemID, runrecovery.EvaluateRunInput{
+			MissingFinish: true,
+			Detail:        fmt.Sprintf("%s: run %s has no finish record (state %s)", drainmodel.ReasonRunLinkMissing, latest, found.State),
+		})
 	}
 	detail := found.State
 	if found.EndCause != "" {
@@ -5023,7 +5084,10 @@ func (p *planner) unclassifiedRunReason(itemID, latest string) string {
 	if found.Node != "" {
 		detail += ", node " + found.Node + " " + found.NodeOutcome
 	}
-	return fmt.Sprintf("%s: latest run %s (%s) recorded no refusal or landing", drainmodel.ReasonRunLinkMissing, latest, detail)
+	return p.runRecoveryReason(itemID, runrecovery.EvaluateRunInput{
+		NoOutcome: true,
+		Detail:    fmt.Sprintf("%s: latest run %s (%s) recorded no refusal or landing", drainmodel.ReasonRunLinkMissing, latest, detail),
+	})
 }
 
 // returnedEnding answers the item's latest run's ending when it goes back to the item's

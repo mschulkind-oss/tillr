@@ -10,7 +10,7 @@ import (
 )
 
 // newRepeatedCall is the record of one repeating-call ending and its route.
-func newRepeatedCall(d Decision, rec run.Record) RepeatedCall {
+func newRepeatedCall(d Decision, rec run.Record) (RepeatedCall, error) {
 	rc := RepeatedCall{RunID: rec.RunID, ItemID: d.ItemID, Backend: rec.Backend}
 	if rec.RepeatingCall != nil {
 		rc.Tool, rc.Args, rc.ArgsDigest, rc.Streak = rec.RepeatingCall.Tool, rec.RepeatingCall.Args, rec.RepeatingCall.ArgsDigest, rec.RepeatingCall.Streak
@@ -21,8 +21,12 @@ func newRepeatedCall(d Decision, rec run.Record) RepeatedCall {
 	}
 	recovered := (rec.LoopRecovery != nil && rec.LoopRecovery.Count > 0) ||
 		(rec.RepeatingCall != nil && rec.RepeatingCall.Action == "ended")
-	rc.Route, rc.NextBackend, rc.Backends = repeatingRoute(d.RepeatedCall, rec.Backend, recovered)
-	return rc
+	var err error
+	rc.Route, rc.NextBackend, rc.Backends, err = repeatingRoute(d.RepeatedCall, rec.Backend, recovered)
+	if err != nil {
+		return RepeatedCall{}, err
+	}
+	return rc, nil
 }
 
 // recordRepeatedCall appends the ending's event. It does no I/O beyond the store.
@@ -42,7 +46,10 @@ func (l *Loop) recordRepeatedCall(ctx context.Context, rc RepeatedCall) error {
 // and pinning the run's work exactly as an interrupted run's is. The next pass's planner
 // acts on the recorded route (planner.repeatedDecision).
 func (l *Loop) settleRepeatingCall(ctx context.Context, d Decision, rec run.Record, lane string) laneOutcome {
-	rc := newRepeatedCall(d, rec)
+	rc, err := newRepeatedCall(d, rec)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
 	if err := l.recordRepeatedCall(ctx, rc); err != nil {
 		return laneOutcome{err: err}
 	}
@@ -57,7 +64,10 @@ func (l *Loop) settleRepeatingCall(ctx context.Context, d Decision, rec run.Reco
 // model that loops is not machinery that failed.
 func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string, rec run.Record) error {
 	policy := l.currentPolicy()
-	rc := newRepeatedCall(d, rec)
+	rc, err := newRepeatedCall(d, rec)
+	if err != nil {
+		return err
+	}
 	var head string
 	if !l.nonLanding {
 		var err error
