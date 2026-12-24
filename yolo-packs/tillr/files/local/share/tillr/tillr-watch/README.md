@@ -79,8 +79,9 @@ completionPolicy: "wake"
 
 On wake, read the notices, then start the printed `re-arm:` command the same way. Do
 not add `--timeout` to it: the `re-arm:` line never carries `--timeout`, so a watcher
-stays indefinite across re-arms. Omitting `--timeout` blocks indefinitely; use
-`--timeout` only for a bounded probe.
+stays indefinite across re-arms. Omitting `--timeout` blocks indefinitely. The flag
+remains available for compatibility with bounded scripts and probes only; never use it
+for a standing watcher.
 
 ## Claude Code
 

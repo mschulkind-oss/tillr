@@ -21,7 +21,8 @@ var commandHelpOptions = map[string]string{
   --no-shipped-rules`,
 	"wait": `  --store PATH | --state PATH
   --owner ID
-  --timeout DUR | --follow
+  --follow                       preferred: keep a streaming watcher attached
+  --timeout DUR                  bounded probes only; omit for standing watchers
   --seen-through SEQ
   --fallback-poll DUR
   --unsettled-remind-after DUR
@@ -131,8 +132,9 @@ var commandHelpNotes = map[string]string{
 	"wait": `Notes:
   Omitting --timeout blocks indefinitely until a notice arrives. That is the
   default for a persistent watcher: start it once and re-arm with the printed
-  re-arm: command. The re-arm: line never carries --timeout.
-  Use --timeout only for a bounded probe (exit 1 means quiet, nothing pending).
+  re-arm: command. The re-arm: line never carries --timeout, even after a bounded probe.
+  Use --timeout only for a bounded probe. It remains available for compatibility with
+  bounded scripts (exit 1 means quiet, nothing pending); do not use it for a standing watcher.
   --follow stays attached and never exits on its own; it cannot be combined with --timeout.
 
 `,

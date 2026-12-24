@@ -40,7 +40,8 @@ Examples:
   tillr-watch ack ALERT_ID --store .tillr/state.db --by whale --note "looking"
 
 Omitting --timeout blocks indefinitely on wait until a notice arrives; that is the
-persistent watcher. Use --timeout only for a bounded probe (exit 1 means quiet).
+persistent watcher. Use --timeout only for a bounded probe; it remains for compatibility
+with bounded scripts (exit 1 means quiet), not standing watchers.
 
 Run tillr-watch <command> --help for one command's flags; see tools/tillr-watch/README.md
 for recipes.
@@ -50,7 +51,7 @@ All command forms:
   tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled [--include-resolved]] [--recent DUR] [--json]
   tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch subscribe (--store PATH | --state PATH) --consumer ID [--once] [--timeout DUR] [--fallback-poll DUR] [--no-notify]
-  tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-reminders] [--no-notify] [--seen-through SEQ]
+  tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-reminders] [--no-notify] [--seen-through SEQ] [--timeout DUR]
   tillr watch seen (--store PATH | --state PATH) --through SEQ [--owner ID]
   tillr watch ack ID (--store PATH | --state PATH) --by ACTOR [--note TEXT]
   tillr watch investigate ID (--store PATH | --state PATH) --by ACTOR --cause TEXT --evidence TEXT
