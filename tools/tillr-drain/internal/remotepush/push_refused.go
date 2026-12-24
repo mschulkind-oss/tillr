@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 
@@ -52,8 +51,10 @@ func NFFRefusalDetail(detail string) *PushStateError {
 // when the porcelain status for the ref says the remote moved. Server declines,
 // hook failures and transport failures do not trigger replay.
 func PushCommand(ctx context.Context, root string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"push", "--porcelain"}, args...)...)
-	cmd.Dir = root
+	// Resolve Git from the inherited push environment, not the drain process's
+	// PATH. A broker can provide git (or git-remote-*) through launch-scoped PATH
+	// entries that are only present in heavy.GitEnv(ctx).
+	cmd := heavy.GitCommandContext(ctx, root, append([]string{"push", "--porcelain"}, args...)...)
 	subprocenv.Git(nil, "").WithMergeRaw(heavy.GitEnv(ctx)...).WithMergeRaw("LC_ALL=C").Apply(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

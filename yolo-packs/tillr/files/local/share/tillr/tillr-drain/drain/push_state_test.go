@@ -415,6 +415,39 @@ func TestRecordPushStatePersistsNFFDetailAndRawFailure(t *testing.T) {
 	}
 }
 
+func TestClassifyPushFailureDiagnosesMissingBrokerLaunchEnv(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "")
+	failure := errors.New("fetching origin main: ssh: connect to host github.com port 22: Host key verification failed")
+
+	l := &Loop{}
+	kind, state := l.classifyPushFailure(context.Background(), failure)
+	if kind != pushKindFailed || state == nil || state.Escalated != "operator" {
+		t.Fatalf("missing broker env classification = (%q, %+v)", kind, state)
+	}
+	for _, want := range []string{"GIT_CONFIG_COUNT is unset", "inherited PATH", "GIT_CONFIG_KEY_*", "Do not disable SSH host-key checking"} {
+		if !strings.Contains(state.Detail, want) {
+			t.Fatalf("missing broker diagnostic %q: %q", want, state.Detail)
+		}
+	}
+
+	l.cfg.ChildEnv = []string{
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=core.sshCommand",
+		"GIT_CONFIG_VALUE_0=broker-ssh-value-must-not-leak",
+		"GIT_CONFIG_KEY_1=http.userAgent",
+		"GIT_CONFIG_VALUE_1=another-value-must-not-leak",
+	}
+	_, configured := l.classifyPushFailure(context.Background(), failure)
+	if configured == nil || !strings.Contains(configured.Detail, "GIT_CONFIG_COUNT=2") {
+		t.Fatalf("configured broker diagnostic lost count: %+v", configured)
+	}
+	for _, secret := range []string{"broker-ssh-value-must-not-leak", "another-value-must-not-leak"} {
+		if strings.Contains(configured.Detail, secret) {
+			t.Fatalf("configured broker diagnostic leaked %q: %q", secret, configured.Detail)
+		}
+	}
+}
+
 func TestClassifyPushFailureNFFAndDirtyWorktree(t *testing.T) {
 	l := &Loop{}
 	ctx := context.Background()

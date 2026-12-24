@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 // A local pre-push rejection emits no status for the ref, just like a transport
@@ -21,6 +22,9 @@ import (
 func (l *Loop) classifyPushFailure(ctx context.Context, failure error) (string, *pushStateError) {
 	if failure == nil {
 		return pushKindFailed, nil
+	}
+	if detail := gitBrokerLaunchDiagnostic(failure.Error(), l.cfg.ChildEnv); detail != failure.Error() {
+		return pushKindFailed, &pushStateError{Kind: pushKindFailed, Detail: detail, Escalated: "operator"}
 	}
 	var state *pushStateError
 	if errors.As(failure, &state) {
@@ -37,6 +41,30 @@ func (l *Loop) classifyPushFailure(ctx context.Context, failure error) (string, 
 		return pushKindNFF, nffDetail(failure.Error())
 	}
 	return pushKindFailed, nil
+}
+
+// gitBrokerLaunchDiagnostic makes a missing broker configuration visible when
+// raw SSH reports a host-key failure. It reports only configuration presence,
+// never credential or Git configuration values.
+func gitBrokerLaunchDiagnostic(detail string, extraEnv []string) string {
+	lower := strings.ToLower(detail)
+	if !strings.Contains(lower, "host key verification failed") &&
+		!strings.Contains(lower, "no matching host key type found") &&
+		!strings.Contains(lower, "no ed25519 host key is known") {
+		return detail
+	}
+	count := "unset"
+	for _, entry := range subprocenv.Git(nil, "").WithMergeRaw(extraEnv...).Build() {
+		if value, ok := strings.CutPrefix(entry, "GIT_CONFIG_COUNT="); ok && value != "" && value != "0" {
+			count = value
+			break
+		}
+	}
+	status := "GIT_CONFIG_COUNT is unset"
+	if count != "unset" {
+		status = "GIT_CONFIG_COUNT=" + count
+	}
+	return detail + "\ngit-broker launch-env diagnostic: " + status + "; Git reached raw SSH. For a broker-routed remote this is a launch-environment mismatch. Restart the drain from the launch environment where broker-backed Git succeeds, and verify its inherited PATH plus GIT_CONFIG_COUNT/GIT_CONFIG_KEY_*/GIT_CONFIG_VALUE_* entries. Do not disable SSH host-key checking."
 }
 
 func (l *Loop) patchMoveHeld(ctx context.Context) bool {

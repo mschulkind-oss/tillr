@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -189,6 +191,47 @@ func TestOpenRemoteSyncStagesAndReadConflict(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("ReadTx: %v", err)
+	}
+}
+
+func TestPushCommandUsesInheritedBrokerGitAndConfigEnv(t *testing.T) {
+	dir := t.TempDir()
+	remote := filepath.Join(dir, "remote.git")
+	runGitTest(t, dir, "init", "--bare", remote)
+	work := filepath.Join(dir, "work")
+	runGitTest(t, dir, "init", "-b", "main", work)
+	runGitTest(t, work, "config", "user.name", "Test")
+	runGitTest(t, work, "config", "user.email", "test@example.com")
+	runGitTest(t, work, "commit", "--allow-empty", "-m", "init")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "broker-bin")
+	if err := os.Mkdir(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "broker-git-env")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n%%s\\n%%s\\n' \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_KEY_0\" \"$GIT_CONFIG_VALUE_0\" > %q\nexec %q \"$@\"\n", marker, realGit)
+	if err := os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := heavy.WithGitEnv(context.Background(), []string{
+		"PATH=" + shim + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=http.userAgent",
+		"GIT_CONFIG_VALUE_0=tillr-test-broker",
+	})
+	if err := PushCommand(ctx, work, "--", remote, "HEAD:refs/heads/main"); err != nil {
+		t.Fatalf("PushCommand: %v", err)
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("broker Git wrapper did not run: %v", err)
+	}
+	if got, want := string(raw), "1\nhttp.userAgent\ntillr-test-broker\n"; got != want {
+		t.Fatalf("broker Git environment = %q, want %q", got, want)
 	}
 }
 
