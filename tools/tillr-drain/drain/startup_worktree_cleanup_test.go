@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -319,5 +320,49 @@ func TestStartupWorktreeSelfCleanupScansBothLanesAndItems(t *testing.T) {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("expected protected worktree %s to remain: %v", kept, err)
 		}
+	}
+}
+
+func TestStartupWorktreeSelfCleanupSweepsUnindexedOrphansAndTerminalScratch(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	// Run ReconcileLaneDirs once so the one-time lane_dirs_backfill marker is set.
+	if err := lanepool.ReconcileLaneDirs(ctx, f.storePath, f.laneRoot); err != nil {
+		t.Fatalf("ReconcileLaneDirs: %v", err)
+	}
+
+	// Create an unindexed NOT_IN_DB orphan directory after backfill with both worktree/ and scratch/.
+	orphanDir := filepath.Join(f.laneRoot, "item-unindexed-orphan")
+	orphanWT := filepath.Join(orphanDir, WorktreeDir)
+	orphanScratch := filepath.Join(orphanDir, "scratch", "run-1")
+	writeCollectFile(t, filepath.Join(orphanWT, "orphan.txt"), "orphan\n")
+	writeCollectFile(t, filepath.Join(orphanScratch, "build.log"), "heavy scratch\n")
+
+	// Create a landed item with scratch/ and an in-queue item with scratch/.
+	wtLanded, _ := stageStartupCleanupWorktree(t, f, "item-landed-scratch", "", StateLanded, "run-ls", run.StateExited, false)
+	landedScratch := filepath.Join(f.laneRoot, "item-landed-scratch", "scratch", "run-ls")
+	writeCollectFile(t, filepath.Join(landedScratch, "temp.log"), "temp\n")
+
+	wtQueued, _ := stageStartupCleanupWorktree(t, f, "item-queued-scratch", "tillr/qs", StateInQueue, "run-qs", run.StateExited, false)
+	queuedScratch := filepath.Join(f.laneRoot, "item-queued-scratch", "scratch", "run-qs")
+	writeCollectFile(t, filepath.Join(queuedScratch, "keep.log"), "keep\n")
+
+	stats, err := l.startupWorktreeSelfCleanup(ctx)
+	if err != nil {
+		t.Fatalf("startupWorktreeSelfCleanup: %v", err)
+	}
+	if stats.RemovedTerminal != 2 || stats.RemovedCleanIdle != 1 {
+		t.Fatalf("stats = %+v, want RemovedTerminal=2 RemovedCleanIdle=1", stats)
+	}
+
+	for _, gone := range []string{orphanWT, filepath.Join(orphanDir, "scratch"), wtLanded, filepath.Join(f.laneRoot, "item-landed-scratch", "scratch"), wtQueued} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be removed, stat err=%v", gone, err)
+		}
+	}
+	if _, err := os.Stat(queuedScratch); err != nil {
+		t.Errorf("expected in-queue scratch %s to be preserved: %v", queuedScratch, err)
 	}
 }

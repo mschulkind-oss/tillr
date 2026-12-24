@@ -57,14 +57,10 @@ func (s Snapshot) DiskBoundHolding() bool {
 	return s.DiskBudgetBytes > 0 && s.TotalBytes >= s.DiskBudgetBytes
 }
 
-// DefaultSkipDepDirs names heavy dependency trees skipped via filepath.SkipDir
-// during worktreebudget walks so GC ticks never descend into hundreds of
-// thousands of preserved dependency files.
-var defaultSkipDepDirs = map[string]bool{
-	"node_modules": true,
-	".venv":        true,
-	"target":       true,
-}
+// defaultSkipDepDirs is empty by default so worktree disk-budget accounting
+// measures real target/, node_modules/, .venv/, and scratch/ bytes unless
+// explicitly excluded via preservePaths.
+var defaultSkipDepDirs = map[string]bool{}
 
 type skipMatcher struct {
 	names    map[string]bool
@@ -113,9 +109,9 @@ func (m skipMatcher) shouldSkip(root, path string, name string) bool {
 }
 
 // MeasureLaneRoot walks <laneRoot>/* and measures worktree, scratch+durable,
-// top-level item-*/*.log, and dot-directory bytes, skipping standard heavy
-// dependency directories (node_modules, .venv, target) and any declared
-// preservePaths via filepath.SkipDir.
+// top-level item-*/*.log, and dot-directory bytes (including target/,
+// node_modules/, .venv/, and scratch/), skipping only declared preservePaths
+// via filepath.SkipDir.
 // Missing directories or files that vanish mid-walk do not fail the measurement.
 func MeasureLaneRoot(laneRoot string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
 	snap, _, err := measureLaneRootWithCounts(laneRoot, nil, inUse, preservePaths)

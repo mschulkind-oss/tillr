@@ -236,23 +236,23 @@ func TestMeasureLaneRootSkipsHeavyDepDirsAndPreservePaths(t *testing.T) {
 		}
 	}
 
-	// Without extra preservePaths: node_modules, .venv, target (including nested web/node_modules) are skipped,
-	// while custom-cache and frontend/dist are counted.
+	// Without extra preservePaths: target, node_modules, and .venv are counted
+	// alongside custom-cache and frontend/dist.
 	snapDefault, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-js": true})
 	if err != nil {
 		t.Fatalf("MeasureLaneRoot default: %v", err)
 	}
-	if snapDefault.WorktreeBytes != 128+100000 {
-		t.Fatalf("default WorktreeBytes = %d, want %d (only index.ts + custom-cache + frontend/dist)", snapDefault.WorktreeBytes, 128+100000)
+	if snapDefault.WorktreeBytes != 128+300000 {
+		t.Fatalf("default WorktreeBytes = %d, want %d (index.ts + all 6 dirs)", snapDefault.WorktreeBytes, 128+300000)
 	}
 
-	// With configured preservePaths: custom-cache and frontend/dist are also skipped.
+	// With configured preservePaths: custom-cache and frontend/dist are skipped.
 	snapCustom, err := MeasureLaneRoot(laneRoot, map[string]bool{"item-js": true}, "custom-cache", "frontend/dist")
 	if err != nil {
 		t.Fatalf("MeasureLaneRoot custom: %v", err)
 	}
-	if snapCustom.WorktreeBytes != 128 {
-		t.Fatalf("custom WorktreeBytes = %d, want 128 (all dep & preserve dirs skipped)", snapCustom.WorktreeBytes)
+	if snapCustom.WorktreeBytes != 128+200000 {
+		t.Fatalf("custom WorktreeBytes = %d, want %d (preservePaths skipped)", snapCustom.WorktreeBytes, 128+200000)
 	}
 }
 

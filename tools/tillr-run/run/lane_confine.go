@@ -21,6 +21,8 @@ var sharedCacheEnvVars = []string{
 	"npm_config_cache",
 	"PNPM_STORE_DIR",
 	"CARGO_HOME",
+	"CARGO_TARGET_DIR",
+	"SCCACHE_DIR",
 	"GOCACHE",
 	"GOMODCACHE",
 }

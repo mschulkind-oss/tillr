@@ -2518,18 +2518,40 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 	defer l.endedLaneMu.Unlock()
 
 	type candidate struct {
-		itemID   string
-		laneDir  string
-		worktree string
+		itemID     string
+		laneDir    string
+		worktree   string
+		hasWT      bool
+		hasScratch bool
 	}
 	var candidates []candidate
+	seenDirs := map[string]bool{}
 	addCandidate := func(itemID, laneDir string) {
-		wt := filepath.Join(laneDir, WorktreeDir)
-		if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
-			candidates = append(candidates, candidate{itemID: itemID, laneDir: laneDir, worktree: wt})
-		} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
-			candidates = append(candidates, candidate{itemID: itemID, laneDir: laneDir, worktree: wt})
+		cleanDir := filepath.Clean(laneDir)
+		if seenDirs[cleanDir] {
+			return
 		}
+		wt := filepath.Join(laneDir, WorktreeDir)
+		hasWT := false
+		if info, statErr := os.Stat(wt); statErr == nil && info.IsDir() {
+			hasWT = true
+		} else if linfo, lerr := os.Lstat(wt); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+			hasWT = true
+		}
+		scratchPath := filepath.Join(laneDir, "scratch")
+		_, scratchErr := os.Stat(scratchPath)
+		hasScratch := scratchErr == nil
+		if !hasWT && !hasScratch {
+			return
+		}
+		seenDirs[cleanDir] = true
+		candidates = append(candidates, candidate{
+			itemID:     itemID,
+			laneDir:    laneDir,
+			worktree:   wt,
+			hasWT:      hasWT,
+			hasScratch: hasScratch,
+		})
 	}
 	indexed, err := lanepool.ListLaneDirs(ctx, l.cfg.Store, l.cfg.LaneRoot)
 	if err != nil {
@@ -2540,12 +2562,19 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			addCandidate(entry.ItemID, entry.Path)
 		}
 	}
-	// Extra roots retain their separate retention semantics; the configured
-	// historical lane root is never enumerated here.
-	for _, laneRoot := range lanepool.CollectLaneRoots(l.cfg.Root, "") {
-		if filepath.Clean(laneRoot) == filepath.Clean(l.cfg.LaneRoot) {
+	// Enumerate l.cfg.LaneRoot as well as extra roots once at startup so
+	// NOT_IN_DB orphan directories are swept even after one-time backfill.
+	scanRoots := append([]string{l.cfg.LaneRoot}, lanepool.CollectLaneRoots(l.cfg.Root, "")...)
+	seenRoots := map[string]bool{}
+	for _, laneRoot := range scanRoots {
+		if laneRoot == "" {
 			continue
 		}
+		cleanRoot := filepath.Clean(laneRoot)
+		if seenRoots[cleanRoot] {
+			continue
+		}
+		seenRoots[cleanRoot] = true
 		entries, err := os.ReadDir(laneRoot)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -2794,13 +2823,28 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			continue
 		}
 		if terminalItems[c.itemID] {
-			rmErr := l.removeStartupWorktree(ctx, c.worktree)
-			unlockStage()
-			if rmErr != nil {
-				sweepErr = errors.Join(sweepErr, fmt.Errorf("remove terminal worktree %s: %w", c.itemID, rmErr))
-				continue
+			if c.hasWT {
+				rmErr := l.removeStartupWorktree(ctx, c.worktree)
+				if rmErr != nil {
+					unlockStage()
+					sweepErr = errors.Join(sweepErr, fmt.Errorf("remove terminal worktree %s: %w", c.itemID, rmErr))
+					continue
+				}
+				stats.RemovedTerminal++
 			}
-			stats.RemovedTerminal++
+			if c.hasScratch {
+				scratchPath := filepath.Join(c.laneDir, "scratch")
+				if presErr := preserveLaneScratchFiles(l.cfg.Root, scratchPath); presErr != nil {
+					sweepErr = errors.Join(sweepErr, fmt.Errorf("preserve terminal scratch %s: %w", c.itemID, presErr))
+				} else if rmErr := l.removeEndedDir(scratchPath); rmErr != nil {
+					sweepErr = errors.Join(sweepErr, fmt.Errorf("remove terminal scratch %s: %w", c.itemID, rmErr))
+				}
+			}
+			unlockStage()
+			continue
+		}
+		if !c.hasWT {
+			unlockStage()
 			continue
 		}
 		status, statusErr := l.git(ctx, c.worktree, "--no-optional-locks", "status", "--porcelain")
