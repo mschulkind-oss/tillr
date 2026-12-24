@@ -2527,7 +2527,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							decision.Returned.WorkerSession.NodeBaseSHA = ac.Call.DonorSHA
 						}
 					}
-					if conflictWorkflow && decision.BlockConflict != nil && (objectorHeadStale(decision.BlockConflict) || (e != nil && e.Cause == runhistory.RefusalConflict) || p.History.Refusals[p.Latest[item.ItemID]] == runhistory.RefusalConflict) {
+					if conflictWorkflow && decision.BlockConflict != nil && (objectorHeadStale(decision.BlockConflict) || (e != nil && e.Cause == runhistory.RefusalConflict) || p.History.Refusals[p.Latest[item.ItemID]] == runhistory.RefusalConflict || priorConflictDesignEndedOnTrunk(p, item.ItemID, decision.BlockConflict, e)) {
 						decision.ConflictAnswerOnTrunk = true
 					}
 					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {
@@ -2716,6 +2716,30 @@ func plannerDocumentKey(root, doc string) string {
 		doc = filepath.Join(root, doc)
 	}
 	return filepath.Clean(doc)
+}
+
+// priorConflictDesignEndedOnTrunk reports a conflict-design answer that must be
+// restaged on current trunk after its latest design run hit an OBSTACLE: trunk.
+// The original worker run is deliberately excluded: its ending describes the
+// conflict being answered, not the answer run's stale-base obstacle.
+func priorConflictDesignEndedOnTrunk(p *Planner, itemID string, c *item.Conflict, returned *ReturnedEnding) bool {
+	if c == nil {
+		return false
+	}
+	latest := p.Latest[itemID]
+	if latest == "" || latest == c.RunID {
+		return false
+	}
+	trunkObstacle := func(cause, detail string) bool {
+		return cause == runhistory.RefusalNoOp && strings.Contains(detail, "OBSTACLE: trunk")
+	}
+	if returned != nil && (returned.RunID == "" || returned.RunID == latest) && trunkObstacle(returned.Cause, returned.Detail) {
+		return true
+	}
+	if ending := p.History.Endings[latest]; trunkObstacle(ending.Step, ending.Detail) {
+		return true
+	}
+	return p.History.ObstacleEndings[latest].Kind == "trunk"
 }
 
 type preloadedWorkflow struct {

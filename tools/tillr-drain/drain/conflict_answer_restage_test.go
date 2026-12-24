@@ -101,6 +101,86 @@ func TestConflictAnswerRestageAfterTrunkObstacleDoesNotRestoreStaleObjectorWork(
 	}
 }
 
+func TestFreshConflictAnswerRejectsObjectorWhoseTakeInBaseIsOffTrunk(t *testing.T) {
+	ctx := context.Background()
+	f, l := conflictAnswerFixture(t, true)
+	oldTip := runGit(t, f.root, "rev-parse", TrunkRef)
+	lane := l.lanePath("lane-1")
+
+	// Build an objector on a recorded take-in base which trunk has since moved past
+	// without containing that base.
+	runGit(t, lane, "checkout", "-q", "--detach", oldTip)
+	writeForkFile(t, filepath.Join(lane, "off-trunk-base.txt"), "old branch base\n")
+	runGit(t, lane, "add", "off-trunk-base.txt")
+	runGit(t, lane, "commit", "-qm", "branch: off-trunk base")
+	lastTakeIn := runGit(t, lane, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(lane, "build.txt"), "objector build work\n")
+	runGit(t, lane, "add", "build.txt")
+	runGit(t, lane, "commit", "-qm", "branch: objector build work")
+	objectorHead := runGit(t, lane, "rev-parse", "HEAD")
+
+	writeForkFile(t, filepath.Join(f.root, "trunk-only.txt"), "current trunk\n")
+	runGit(t, f.root, "add", "trunk-only.txt")
+	runGit(t, f.root, "commit", "-qm", "main: advance independently")
+	mainSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	stale, err := l.freshAnswerObjectorStale(ctx, Decision{
+		ItemID: "item-a",
+		BlockConflict: &item.Conflict{
+			ObjectorHeadSHA: objectorHead,
+			LastTakeInSHA:   lastTakeIn,
+		},
+	}, mainSHA)
+	if err != nil {
+		t.Fatalf("freshAnswerObjectorStale: %v", err)
+	}
+	if !stale {
+		t.Fatal("off-trunk LastTakeInSHA did not invalidate the objector head")
+	}
+
+	wf := &Workflow{
+		Name: "conflict-answer", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "answer", Kind: "agent", Seat: "design", Access: "write"},
+			{ID: "check", Kind: "agent", Seat: "review", Access: "read_only"},
+		},
+	}
+	d := Decision{
+		Action: ActionDispatch, ItemID: "item-a", LaneID: "lane-1", Workflow: wf,
+		NodeIndex: 0, NodeBaseSHA: objectorHead, Attempt: 2, Reason: ReasonConflictDesign,
+		ConflictID: "conflict-item-a",
+		BlockConflict: &item.Conflict{
+			ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a1-n1",
+			Text: "needs design clarification", Status: "raised", WaitingOn: "design", ObjectorHeadSHA: objectorHead,
+			LastTakeInSHA: lastTakeIn,
+		},
+		RunRequest: &run.Request{
+			RunID: "run-item-a-a2-n1", ItemID: "item-a", LaneID: "lane-1",
+			Backend: "fixture", WorkingDir: WorktreeDir, Command: []string{"true"},
+		},
+	}
+	l.cfg.Lanes = []string{"lane-1"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-a'`); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, *d.BlockConflict, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: mainSHA}, l.cfg.Now())
+	})
+	staged, err := l.stageDispatches(ctx, []Decision{d}, mainSHA, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stageDispatches = (%d, %v), want one decision", len(staged), err)
+	}
+	if !staged[0].ConflictAnswerOnTrunk {
+		t.Fatal("staged decision did not enter trunk mode")
+	}
+	if got := runGit(t, lane, "rev-parse", "HEAD"); got != mainSHA {
+		t.Fatalf("lane HEAD = %s, want current trunk %s", got, mainSHA)
+	}
+}
+
 // A conflict whose objector made no commit records ObjectorHeadSHA == LastTakeInSHA, the
 // trunk tip the objection was raised on. When the design document then moves on trunk,
 // the conflict-answer@v1 retry must plan and stage on the current trunk tip, keep check's

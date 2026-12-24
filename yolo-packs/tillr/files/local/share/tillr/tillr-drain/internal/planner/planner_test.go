@@ -15,6 +15,7 @@ import (
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -22,6 +23,62 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestPriorConflictDesignEndedOnTrunk(t *testing.T) {
+	const itemID = "item-a"
+	const objectorRun = "run-item-a-a1-n1"
+	const designRun = "run-item-a-a2-n1"
+	conflict := &item.Conflict{ItemID: itemID, RunID: objectorRun}
+
+	for _, tc := range []struct {
+		name     string
+		returned *ReturnedEnding
+		history  runHistory
+		latest   string
+		want     bool
+	}{
+		{
+			name:     "current returned ending",
+			returned: &ReturnedEnding{RunID: designRun, Cause: runhistory.RefusalNoOp, Detail: "OBSTACLE: trunk\nRESULT: blocked"},
+			latest:   designRun,
+			want:     true,
+		},
+		{
+			name: "recorded refusal ending after cleared hold",
+			history: runHistory{Endings: map[string]RefusalPayload{
+				designRun: {Step: runhistory.RefusalNoOp, Detail: "OBSTACLE: trunk\nRESULT: blocked"},
+			}},
+			latest: designRun,
+			want:   true,
+		},
+		{
+			name: "recorded obstacle ending after retry",
+			history: runHistory{ObstacleEndings: map[string]obstacles.Hold{
+				designRun: {Kind: "trunk"},
+			}},
+			latest: designRun,
+			want:   true,
+		},
+		{
+			name: "unrelated no-op detail",
+			history: runHistory{Endings: map[string]RefusalPayload{
+				designRun: {Step: runhistory.RefusalNoOp, Detail: "RESULT: no_change"},
+			}},
+			latest: designRun,
+		},
+		{
+			name:   "original objector ending",
+			latest: objectorRun,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Planner{Latest: map[string]string{itemID: tc.latest}, History: tc.history}
+			if got := priorConflictDesignEndedOnTrunk(p, itemID, conflict, tc.returned); got != tc.want {
+				t.Fatalf("priorConflictDesignEndedOnTrunk = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestPassValidationAndPlansItem(t *testing.T) {
 	t.Parallel()

@@ -8144,10 +8144,19 @@ func (l *Loop) freshAnswerObjectorStale(ctx context.Context, d Decision, mainSHA
 	if onTrunk {
 		return true, nil
 	}
+	donorBase := d.BlockConflict.LastTakeInSHA
+	if donorBase != "" && donorBase != mainSHA {
+		onTrunk, err := containsCommit(ctx, l.cfg.Root, donorBase, mainSHA)
+		if err != nil {
+			return false, fmt.Errorf("objector head %s of %s has donor base %s: checking it on trunk: %w", head, d.ItemID, donorBase, err)
+		}
+		if !onTrunk {
+			return true, nil
+		}
+	}
 	if l.cfg.Store == "" {
 		return false, nil
 	}
-	donorBase := d.BlockConflict.LastTakeInSHA
 	if donorBase == "" {
 		mb, mbErr := l.git(ctx, l.cfg.Root, "merge-base", head, mainSHA)
 		if mbErr != nil {
