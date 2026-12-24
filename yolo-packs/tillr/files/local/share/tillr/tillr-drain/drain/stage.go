@@ -43,6 +43,13 @@ import (
 // beside the brief because every adapter resolves its inputs relative to the brief, and
 // `run-pi` reads exactly this name there.
 
+func compactRouteHandoff(handoff string) string {
+	if handoff == "" {
+		return ""
+	}
+	return "\n## Compact route handoff\n" + handoff + "\n"
+}
+
 // StageSpec is one dispatch as the stager reads it: the request's identity, the values the
 // brief's header carries, and the commit the worktree is pinned to.
 type StageSpec struct {
@@ -1169,6 +1176,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			brief += splitPartCarvingBrief(splitInfo)
 			brief += splitGapsBrief(gaps)
 		}
+		brief += compactRouteHandoff(spec.SessionHandoff)
 		if ideaWords != nil {
 			// Append only after all node instructions and brief rewrites. Preflight
 			// excludes exactly these bytes through EOF from template checks, never
@@ -1195,9 +1203,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			// The same byte-counted suffix as an idea's words, last, for the same reason.
 			brief += requestWordsSuffix(requestWords)
 		}
-	}
-	if spec.SessionHandoff != "" {
-		brief += "\n## Compact route handoff\n" + spec.SessionHandoff + "\n"
 	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
 	// is resumed from, and a lane with no session id is a run whose transcript nothing can

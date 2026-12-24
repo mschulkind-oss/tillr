@@ -56,6 +56,77 @@ func probePreflight(t *testing.T, brief string) error {
 	return nil
 }
 
+// A cross-route handoff is operational context, not part of the filed request's saved
+// words. It must be rendered before the EOF-counted suffix so run-claude can accept a brief
+// staged after a route change.
+func TestCrossRouteHandoffPrecedesSavedWordsForRunClaude(t *testing.T) {
+	f, l := generatedFixture(t)
+	id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"})
+	d := planFor(t, l, id)
+	if d.Action != ActionDispatch {
+		t.Fatalf("request not dispatched: %+v", d)
+	}
+
+	handoff := "Compact handoff from the prior github-copilot/gemini-4-neon route: continue node answer from run run-prior-a2-n1."
+	s := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+	spec := StageSpec{
+		ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Backend: "claude",
+		WorkingDir: WorktreeDir, BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef),
+		SessionHandoff: handoff,
+	}
+	if err := s.Stage(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	laneDir := filepath.Join(f.laneRoot, d.LaneID)
+	brief := filepath.Join(laneDir, BriefFile)
+	raw, err := os.ReadFile(brief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := requestWordsSuffix([]byte(requestWords))
+	if !strings.HasSuffix(string(raw), saved) {
+		t.Fatalf("cross-route brief does not end with byte-counted saved words:\n%s", raw)
+	}
+	handoffAt := strings.Index(string(raw), "## Compact route handoff")
+	wordsAt := strings.Index(string(raw), "## Saved request words")
+	if handoffAt < 0 || wordsAt < 0 || handoffAt > wordsAt {
+		t.Fatalf("handoff is not before saved request words: handoff=%d words=%d\n%s", handoffAt, wordsAt, raw)
+	}
+
+	binDir := t.TempDir()
+	capture := filepath.Join(binDir, "prompt.txt")
+	claude := filepath.Join(binDir, "claude")
+	if err := os.WriteFile(claude, []byte("#!/bin/sh\ncat > \"$CLAUDE_PROMPT_CAPTURE\"\nprintf '{\"type\":\"result\",\"subtype\":\"success\"}\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "claude", "run-claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(laneDir, WorktreeDir)
+	cmd := exec.Command(adapter,
+		"--backend", "claude", "--model", "mock", "--effort", "low",
+		"--brief", brief, "--target", target, "--timeout", "0",
+	)
+	cmd.Dir = target
+	cmd.Env = append(os.Environ(),
+		"PATH="+binDir+":"+os.Getenv("PATH"),
+		"CLAUDE_PROMPT_CAPTURE="+capture,
+		"TILLR_NON_LANDING=1",
+		"TILLR_RUN_EXEC_ID=test-cross-route",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run-claude refused the staged cross-route brief: %v\n%s", err, out)
+	}
+	prompt, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(prompt) != string(raw) {
+		t.Fatal("run-claude did not pass the byte-identical staged brief to its harness")
+	}
+}
+
 // In a document-fed store a filed request has no block and is not sent to triage for one:
 // the planner dispatches it on its own seat, and staging writes a brief whose task is the
 // request's, whose fence is exactly the filed paths, and which ends with the words verbatim

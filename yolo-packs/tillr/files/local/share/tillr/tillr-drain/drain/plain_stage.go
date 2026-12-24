@@ -202,9 +202,7 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if err != nil {
 		return err
 	}
-	if spec.SessionHandoff != "" {
-		brief += "\n## Compact route handoff\n" + spec.SessionHandoff + "\n"
-	}
+	brief += compactRouteHandoff(spec.SessionHandoff)
 	sessionID, err := sessionIDFor(spec.SessionID)
 	if err != nil {
 		return err
