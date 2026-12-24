@@ -109,6 +109,39 @@ func findActiveInboundLink(r *store.Reader, bridgeName, externalID string) (acti
 	return link, true, nil
 }
 
+func findBracketedOpenRequest(r *store.Reader, externalID string) (string, bool, error) {
+	prefix := "[" + externalID + "]"
+	rows, err := r.Query(`
+		SELECT item_id FROM items
+		WHERE (title = ? OR substr(title, 1, length(?)) = ?)
+		  AND state NOT IN ('landed', 'resolved-elsewhere', 'closed', 'abandoned', 'deleted')
+		ORDER BY item_id
+		LIMIT 2`, prefix, prefix+" ", prefix+" ")
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	var itemIDs []string
+	for rows.Next() {
+		var itemID string
+		if err := rows.Scan(&itemID); err != nil {
+			return "", false, err
+		}
+		itemIDs = append(itemIDs, itemID)
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
+	switch len(itemIDs) {
+	case 0:
+		return "", false, nil
+	case 1:
+		return itemIDs[0], true, nil
+	default:
+		return "", false, fmt.Errorf("multiple open items have bracketed title prefix %q: %s", prefix, strings.Join(itemIDs, ", "))
+	}
+}
+
 func lookupLandedSHA(r *store.Reader, itemID string) string {
 	var sha string
 	err := r.QueryRow(
@@ -365,59 +398,73 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 			return err
 		}
 
-		// Layer 2 & Item creation via the chosen door.
-		var env recordEnvelopeID
-		switch door {
-		case DoorRequest:
-			filing := item.RequestFiling{
-				Words:        words,
-				Title:        title,
-				Seat:         "build",
-				IntakeSource: item.IntakeSourceRequest,
-				Workflow:     item.SingleWorkerWorkflow,
-				DenyList:     denyList,
-				Criteria:     extraCriteria,
-				FiledBy:      actor,
-				DedupKey:     fmt.Sprintf("bridge:%s:%s", e.bridge.Name, t.ExternalID),
-				Destination:  item.Destination{To: "last"},
-				At:           now,
-				By:           actor,
-				Via:          "tillr-bridge",
+		// Layer 2 & Item creation via the chosen door. A request title bracketed with
+		// the external ID is an explicit cutover marker: attach it instead of filing a duplicate.
+		itemID := ""
+		deduplicated := false
+		if door == DoorRequest {
+			var found bool
+			var err error
+			itemID, found, err = findBracketedOpenRequest(tx.Reader(), t.ExternalID)
+			if err != nil {
+				return err
 			}
-			rec, ferr := item.FileRequest(ctx, tx, filing)
-			if ferr != nil {
-				return ferr
-			}
-			env.ID = rec.ID
-			env.Payload = rec.Payload
-		case DoorIdea:
-			rec, ierr := item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, cfg.Intake, denyList, item.Destination{To: "last"}, now, actor, "tillr-bridge")
-			if ierr != nil {
-				return ierr
-			}
-			env.ID = rec.ID
-			env.Payload = rec.Payload
-		default:
-			return fmt.Errorf("intake: unsupported resolved door %q", door)
+			deduplicated = found
 		}
-
-		var afterItems int
-		if err := tx.Reader().QueryRow(`SELECT count(*) FROM items`).Scan(&afterItems); err != nil {
-			return err
-		}
-
-		var payload struct {
-			ItemID       string `json:"item_id"`
-			Deduplicated bool   `json:"deduplicated"`
-		}
-		if err := json.Unmarshal(env.Payload, &payload); err != nil {
-			return fmt.Errorf("intake: decode %q result payload: %w", door, err)
-		}
-		itemID := payload.ItemID
 		if itemID == "" {
-			return fmt.Errorf("intake: door %q returned empty item_id", door)
+			var env recordEnvelopeID
+			switch door {
+			case DoorRequest:
+				filing := item.RequestFiling{
+					Words:        words,
+					Title:        title,
+					Seat:         "build",
+					IntakeSource: item.IntakeSourceRequest,
+					Workflow:     item.SingleWorkerWorkflow,
+					DenyList:     denyList,
+					Criteria:     extraCriteria,
+					FiledBy:      actor,
+					DedupKey:     fmt.Sprintf("bridge:%s:%s", e.bridge.Name, t.ExternalID),
+					Destination:  item.Destination{To: "last"},
+					At:           now,
+					By:           actor,
+					Via:          "tillr-bridge",
+				}
+				rec, ferr := item.FileRequest(ctx, tx, filing)
+				if ferr != nil {
+					return ferr
+				}
+				env.ID = rec.ID
+				env.Payload = rec.Payload
+			case DoorIdea:
+				rec, ierr := item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, cfg.Intake, denyList, item.Destination{To: "last"}, now, actor, "tillr-bridge")
+				if ierr != nil {
+					return ierr
+				}
+				env.ID = rec.ID
+				env.Payload = rec.Payload
+			default:
+				return fmt.Errorf("intake: unsupported resolved door %q", door)
+			}
+
+			var afterItems int
+			if err := tx.Reader().QueryRow(`SELECT count(*) FROM items`).Scan(&afterItems); err != nil {
+				return err
+			}
+
+			var payload struct {
+				ItemID       string `json:"item_id"`
+				Deduplicated bool   `json:"deduplicated"`
+			}
+			if err := json.Unmarshal(env.Payload, &payload); err != nil {
+				return fmt.Errorf("intake: decode %q result payload: %w", door, err)
+			}
+			itemID = payload.ItemID
+			if itemID == "" {
+				return fmt.Errorf("intake: door %q returned empty item_id", door)
+			}
+			deduplicated = payload.Deduplicated || afterItems <= beforeItems
 		}
-		deduplicated := payload.Deduplicated || afterItems <= beforeItems
 
 		// Check if this item was deduplicated by Layer 2 (dedup_key / words_hash) and already has a link.
 

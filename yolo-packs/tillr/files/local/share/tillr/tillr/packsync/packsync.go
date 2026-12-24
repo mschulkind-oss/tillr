@@ -50,6 +50,7 @@ func buildProgramModules() map[string]string {
 			m[mod] = mod
 		}
 	}
+	m["tillr-bridge-flapboard"] = "tillr-bridge"
 	return m
 }
 
@@ -58,7 +59,7 @@ var BuildOutputRe = regexp.MustCompile(`(?:^|/)__pycache__/|\.pyc$`)
 
 var (
 	launcherHeaderRe  = regexp.MustCompile(`^# \S+ -- the launcher the tillr pack`)
-	launcherAssignRe  = regexp.MustCompile(`^(bin|mod)=`)
+	launcherAssignRe  = regexp.MustCompile(`^(bin|mod|pkg)=`)
 	declaredProgramRe = regexp.MustCompile(`"kind":\s*"program",\s*"bin":\s*"([^"]+)"`)
 )
 
@@ -1073,7 +1074,7 @@ func LauncherBody(text string) string {
 		if launcherHeaderRe.MatchString(line) || launcherAssignRe.MatchString(line) {
 			continue
 		}
-		kept = append(kept, line)
+		kept = append(kept, strings.ReplaceAll(line, `"${pkg:-.}"`, `.`))
 	}
 	return strings.Join(kept, "\n")
 }
@@ -1113,6 +1114,9 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 		}
 		if !strings.Contains(text, "\nmod="+module+"\n") {
 			return fmt.Errorf("%s does not set `mod=%s`: %s is built from module %s", p, module, binName, module)
+		}
+		if binName == "tillr-bridge-flapboard" && !strings.Contains(text, "\npkg=./adapters/flapboard\n") {
+			return fmt.Errorf("%s does not set the Flapboard adapter package", p)
 		}
 		execBit, err := executable(p)
 		if err != nil || !execBit {
@@ -1168,6 +1172,9 @@ type packProgramDeclaration struct {
 
 // ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
 func ExpectedProgramBuild(bin, module string) string {
+	if bin == "tillr-bridge-flapboard" {
+		return "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
+	}
 	if module == "tillr-view" {
 		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/%s .", module, bin)
 	}

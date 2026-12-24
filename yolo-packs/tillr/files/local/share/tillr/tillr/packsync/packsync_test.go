@@ -80,7 +80,7 @@ func TestCaseProgramDeclarations(t *testing.T) {
 	if err := CaseProgramDeclarations(root, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `ok   the pack declares all 13 programs`) {
+	if !strings.Contains(out.String(), `ok   the pack declares all 14 programs`) {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 }

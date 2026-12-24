@@ -509,6 +509,92 @@ func TestIngestTicket3LayerDedupAndReopen(t *testing.T) {
 	}
 }
 
+func TestIngestTicketLinksExistingBracketedRequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, st := setupUnitTestRepoAndStore(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	denyList, err := item.ReadDenyList(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var existingID string
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		rec, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:        []byte("already filed before bridge cutover"),
+			Title:        "[YOLO-JAIL-9] Preserve the existing request",
+			Seat:         "build",
+			IntakeSource: item.IntakeSourceRequest,
+			Workflow:     item.SingleWorkerWorkflow,
+			DenyList:     denyList,
+			FiledBy:      "project:yolo-jail/agent",
+			DedupKey:     "cutover:YOLO-JAIL-9",
+			Destination:  item.Destination{To: "last"},
+			At:           now,
+			By:           "project:yolo-jail/agent",
+			Via:          "cutover",
+		})
+		if err != nil {
+			return err
+		}
+		var payload struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(rec.Payload, &payload); err != nil {
+			return err
+		}
+		existingID = payload.ItemID
+		return nil
+	}); err != nil {
+		t.Fatalf("prefile bracketed request: %v", err)
+	}
+
+	eng, err := New(Options{
+		RepoRoot: repo,
+		Store:    st,
+		Bridge:   unitBridge("flapboard"),
+		Client:   &stubClient{},
+		Now:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := eng.ingestTicket(ctx, contract.ExternalTicket{
+		ExternalID: "YOLO-JAIL-9",
+		Title:      "Preserve the existing request",
+		Body:       "This ticket predates the bridge.",
+		Kind:       "bug",
+		Status:     "open",
+		Reporter:   "reporter",
+	}, nil, "", "", "cutover-cursor")
+	if err != nil {
+		t.Fatalf("ingestTicket: %v", err)
+	}
+	if out.Created || !out.Deduplicated || out.ItemID != existingID {
+		t.Fatalf("cutover result = %+v, want existing item %s", out, existingID)
+	}
+
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var items, links, pending int
+		if err := r.QueryRow(`SELECT count(*) FROM items`).Scan(&items); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM external_ticket_links WHERE item_id = ? AND bridge_name = 'flapboard' AND external_id = 'YOLO-JAIL-9' AND active = 1`, existingID).Scan(&links); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM external_ticket_outbox WHERE item_id = ? AND bridge_name = 'flapboard' AND external_id = 'YOLO-JAIL-9' AND state = 'pending'`, existingID).Scan(&pending); err != nil {
+			return err
+		}
+		if items != 1 || links != 1 || pending != 1 {
+			t.Fatalf("cutover rows: items=%d links=%d pending=%d, want 1/1/1", items, links, pending)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIngestTicketTriageDoorDecline(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

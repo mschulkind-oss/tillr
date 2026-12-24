@@ -1,5 +1,5 @@
-// Package installprefix assembles the standard tillr <prefix> tree: the twelve compiled
-// programs under <prefix>/bin and their read-only sidecar files under <prefix>/share/tillr.
+// Package installprefix assembles the standard tillr <prefix> tree: the compiled programs
+// under <prefix>/bin and their read-only sidecar files under <prefix>/share/tillr.
 // One builder serves `just install` and any later release archive, so the two never diverge.
 package installprefix
 
@@ -24,28 +24,31 @@ import (
 	"github.com/mschulkind-oss/tillr/packmirror"
 )
 
-// Program is one compiled executable: the Go module under tools/ that builds it and the
-// name it takes in <prefix>/bin.
+// Program is one compiled executable: the Go module and optional package under tools/ that
+// build it, and the name it takes in <prefix>/bin.
 type Program struct {
 	Name   string
 	Module string
+	Pkg    string
 }
 
-// Programs lists the twelve executables, in install order. The dispatcher named tillr is
-// built from the tillr-cli module; the shared tillr module is a library, not a program.
+// Programs lists the executables in install order. The dispatcher named tillr is built from
+// the tillr-cli module; the shared tillr module is a library, not a program. Pkg defaults to
+// the module root.
 var Programs = []Program{
-	{"tillr", "tillr-cli"},
-	{"tillr-bridge", "tillr-bridge"},
-	{"tillr-drain", "tillr-drain"},
-	{"tillr-gate", "tillr-gate"},
-	{"tillr-item", "tillr-item"},
-	{"tillr-land", "tillr-land"},
-	{"tillr-loop", "tillr-loop"},
-	{"tillr-run", "tillr-run"},
-	{"tillr-store", "tillr-store"},
-	{"tillr-trace", "tillr-trace"},
-	{"tillr-view", "tillr-view"},
-	{"tillr-watch", "tillr-watch"},
+	{"tillr", "tillr-cli", ""},
+	{"tillr-bridge", "tillr-bridge", ""},
+	{"tillr-bridge-flapboard", "tillr-bridge", "./adapters/flapboard"},
+	{"tillr-drain", "tillr-drain", ""},
+	{"tillr-gate", "tillr-gate", ""},
+	{"tillr-item", "tillr-item", ""},
+	{"tillr-land", "tillr-land", ""},
+	{"tillr-loop", "tillr-loop", ""},
+	{"tillr-run", "tillr-run", ""},
+	{"tillr-store", "tillr-store", ""},
+	{"tillr-trace", "tillr-trace", ""},
+	{"tillr-view", "tillr-view", ""},
+	{"tillr-watch", "tillr-watch", ""},
 }
 
 const (
@@ -263,7 +266,11 @@ func build(root string, program Program, revision, output, goos, goarch string, 
 	if strip {
 		ldflags = "-s -w " + ldflags
 	}
-	args = append(args, "-ldflags", ldflags, "-o", output, ".")
+	pkg := program.Pkg
+	if pkg == "" {
+		pkg = "."
+	}
+	args = append(args, "-ldflags", ldflags, "-o", output, pkg)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = moduleDir
 	cmd.Env = buildEnv(goos, goarch)

@@ -4,6 +4,7 @@
 `ticket.adapter.*` CLI/JSON contract (`capabilities`, `list`, `watch`, `get`,
 `update`, `file`).
 
+The setup guide is [Set up the Flapboard ticket bridge](https://github.com/mschulkind-oss/tillr/blob/main/docs/guide/external-ticket-bridge.md).
 The design is [External ticket bridge](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/external-ticket-bridge.md)
 (`D-ETB2`, `D-ETB9`).
 

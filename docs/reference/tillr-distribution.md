@@ -1,5 +1,5 @@
 ---
-title: "Distribution: one source-built pack with eleven PATH binaries"
+title: "Distribution: one source-built pack with fourteen PATH binaries"
 status: accepted
 stage: CURRENT
 verified: 2026-11-25
@@ -9,35 +9,36 @@ covers:
   - tools/tillr/packsync/
   - tools/tillr/tillrdocs/
 tags: [tillr, pack, distribution, documentation, reference]
-summary: "tillr is distributed through one pack in a source-plus-launcher pattern: the module source is mirrored into the pack, eleven program entries on PATH each build and cache one binary from that source, and documentation is split into three layers where --help alone owns flags."
+summary: "tillr is distributed through one pack in a source-plus-launcher pattern: the module source is mirrored into the pack, fourteen program entries on PATH each build and cache one binary from that source, and documentation is split into three layers where --help alone owns flags."
 ---
 
-# Distribution: one source-built pack with eleven `PATH` binaries
+# Distribution: one source-built pack with fourteen `PATH` binaries
 
 **Status:** Verified 2026-11-25 against the tree. UNMEASURED here: the checks that hold it true are [`tools/tillr/packsync`](../../tools/tillr/packsync) (the mirror and the launchers) and [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs) (the documentation split).
 
-`tillr` is distributed through one pack, [`yolo-packs/tillr`](../../yolo-packs/tillr/pack.json), in a **source-plus-launcher** pattern: the module source is mirrored into the pack, eleven `program` entries on `PATH` each build and cache one binary from that source, and documentation is split into three layers where `--help` alone owns flags.
+`tillr` is distributed through one pack, [`yolo-packs/tillr`](../../yolo-packs/tillr/pack.json), in a **source-plus-launcher** pattern: the module source is mirrored into the pack, fourteen `program` entries on `PATH` each build and cache one binary from that source, and documentation is split into three layers where `--help` alone owns flags.
 
 | Component | Lives in |
 | :--- | :--- |
-| Pack declaration: eleven `program` launchers, one `files` tree, the skills | [`yolo-packs/tillr`](../../yolo-packs/tillr/pack.json) |
+| Pack declaration: fourteen `program` launchers, one `files` tree, the skills | [`yolo-packs/tillr`](../../yolo-packs/tillr/pack.json) |
 | Module source and its mirror | [`tools/`](../../tools), copied by `just pack-sync` to `yolo-packs/tillr/files/` |
 | Mirror and launcher check | [`tools/tillr/packsync`](../../tools/tillr/packsync) |
 | Documentation split check | [`tools/tillr/tillrdocs`](../../tools/tillr/tillrdocs) |
 | Loop composition skill | [`tillr-operating`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md) |
 
-**Cost.** The module source exists twice: under [`tools/`](../../tools) and, mirrored by `just pack-sync`, under [`yolo-packs/`](../../yolo-packs). Eleven `program` entries put eleven launchers in `~/.local/bin/`.
+**Cost.** The module source exists twice: under [`tools/`](../../tools) and, mirrored by `just pack-sync`, under [`yolo-packs/`](../../yolo-packs). Fourteen `program` entries put fourteen launchers in `~/.local/bin/`.
 
 ---
 
 ## Pack programs on `PATH`
 
-One pack at `yolo-packs/tillr` named `tillr` declares **eleven `program` contributions** (the umbrella dispatcher `tillr`, nine standalone `tillr-<noun>` binaries, and the `tillr-loop` Git-landing hook program), **one `files` contribution**, and **one `skills` contribution**.
+One pack at `yolo-packs/tillr` named `tillr` declares **fourteen `program` contributions**: the umbrella dispatcher, ticket bridge runtime and Flapboard adapter, standalone `tillr-<noun>` binaries, the Git-landing hook, and `statemap`. It also declares **one `files` contribution** and **one `skills` contribution**.
 
 | Module directory | Binary on `PATH` |
 | :--- | :--- |
 | [`tools/tillr`](../../tools/tillr) | *(none: the record, store and event library the binaries import)* |
 | [`tools/tillr-cli`](../../tools/tillr-cli) | `tillr` |
+| [`tools/tillr-bridge`](../../tools/tillr-bridge) | `tillr-bridge`, `tillr-bridge-flapboard` |
 | [`tools/tillr-drain`](../../tools/tillr-drain) | `tillr-drain` |
 | [`tools/tillr-gate`](../../tools/tillr-gate) | `tillr-gate` |
 | [`tools/tillr-item`](../../tools/tillr-item) | `tillr-item` |
@@ -49,6 +50,7 @@ One pack at `yolo-packs/tillr` named `tillr` declares **eleven `program` contrib
 | [`tools/tillr-trace`](../../tools/tillr-trace) | `tillr-trace` |
 | [`tools/tillr-view`](../../tools/tillr-view) | `tillr-view` |
 | [`tools/tillr-watch`](../../tools/tillr-watch) | `tillr-watch` |
+| [`tools/statemap`](../../tools/statemap) | `statemap` |
 
 Each binary's `--help` owns its face list; this document does not enumerate faces.
 
@@ -65,7 +67,7 @@ Three constraints require separate `program` declarations rather than a single `
 The pack delivers source as `files`, and each `program` is a launcher that builds and caches its binary.
 
 - **Source delivery (`files`):** `just pack-sync` copies the module directories named in `Modules` of [`tools/tillr/packsync/packsync.go`](../../tools/tillr/packsync/packsync.go) into the pack's `files/local/share/tillr/<module>/`, which `yolo` renders to `~/.local/share/tillr/<module>/`. That test guards the copy against drift. [`tools/tillr`](../../tools/tillr) is part of the tree because the binary modules resolve the shared library through relative `replace` paths in `go.mod`.
-- **Launcher mechanics (`program`):** The launchers share one body that differs in two assignments: the binary's name and its module (`tillr` builds from `tillr-cli`; `tillr-<noun>` builds from the module of the same name). The launcher never changes its own working directory (`go build` runs in a subshell) and ends with `exec`, so a store named relative to the caller's directory resolves in the caller's repository.
+- **Launcher mechanics (`program`):** The launchers share one body that differs in the binary name, source module, and optional package within that module. The Flapboard adapter builds `./adapters/flapboard` from `tools/tillr-bridge`. The launcher never changes its own working directory (`go build` runs in a subshell) and ends with `exec`, so a store named relative to the caller's directory resolves in the caller's repository.
 - **Warm cache fast path:** A `current-<bin>-<root-hash>` symlink under `${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin/` names the last build. On each call the launcher checks whether any non-test `.go`, `go.mod` or `go.sum` file anywhere under the source root is newer than the symlink. When nothing is newer it `exec`s the cached binary with no `go` invocation.
 - **A source change mid-session:** When a file under the source root becomes newer, the next call hashes every non-test `.go`, `go.mod` and `go.sum` file of the whole tree into a digest, builds `<bin>-<digest>` with `CGO_ENABLED=0` to a temporary name, moves it into place (or drops it when a concurrent caller won the race), repoints the symlink, and `exec`s it. In-flight processes keep the binary they loaded.
 - **A machine with no Go toolchain:**

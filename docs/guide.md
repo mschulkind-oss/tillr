@@ -98,13 +98,15 @@ First, inspect what the pack claims before selecting it. From a local clone of `
 
 ```console
 $ yolo pack lint yolo-packs/tillr
-✓ pack ok - 2123 file(s) stage
+✓ pack ok - 5633 file(s) stage
 delivers:
-  skills         skills/ → every agent (declared broadcast)  (contributes[12])
-declares 14 claim(s):
-  executables    22 files  ...
+  skills         skills/ → every agent (declared broadcast)  (contributes[16])
+declares 18 claim(s):
+  executables    64 files  ...
   files          .local/share/tillr  read-only tree
   program        tillr  pack tree: programs/tillr
+  program        tillr-bridge  pack tree: programs/tillr-bridge
+  program        tillr-bridge-flapboard  pack tree: programs/tillr-bridge-flapboard
   program        tillr-drain  pack tree: programs/tillr-drain
   program        tillr-gate  pack tree: programs/tillr-gate
   program        tillr-item  pack tree: programs/tillr-item
@@ -115,6 +117,7 @@ declares 14 claim(s):
   program        tillr-trace  pack tree: programs/tillr-trace
   program        tillr-view  pack tree: programs/tillr-view
   program        tillr-watch  pack tree: programs/tillr-watch
+  program        statemap  pack tree: programs/statemap
   skills         → every agent  from skills/ - merged (workspace < built-in < packs < your local pack)
 ```
 
@@ -159,17 +162,19 @@ On the host:
 
 *(Not verified in this jail: `yolo host apply --assert` and `yolo stop && yolo -- bash` are host-only commands. Their syntax was checked against `yolo host --help` and `yolo stop --help` inside this jail.)*
 
-### Proving all eleven programs are on `PATH`
+### Proving the programs are on `PATH`
 
-The pack puts **eleven** source-built launchers on `PATH` (`~/.local/bin/`): `tillr`, `tillr-drain`, `tillr-gate`, `tillr-item`, `tillr-land`, `tillr-loop`, `tillr-run`, `tillr-store`, `tillr-trace`, `tillr-view`, and `tillr-watch`. A **source-built launcher** compiles its Go binary from `~/.local/share/tillr/<module>/` on first call for a given source digest and caches it under `${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin/`; subsequent calls run the cached binary without invoking Go (see [Distribution: one source-built pack with eleven PATH binaries](./reference/tillr-distribution.md)).
+The pack puts fourteen source-built launchers on `PATH` (`~/.local/bin/`): `tillr`, `tillr-bridge`, `tillr-bridge-flapboard`, `tillr-drain`, `tillr-gate`, `tillr-item`, `tillr-land`, `tillr-loop`, `tillr-run`, `tillr-store`, `tillr-trace`, `tillr-view`, `tillr-watch`, and `statemap`. A **source-built launcher** compiles its Go binary from `~/.local/share/tillr/<module>/` on first call for a given source digest and caches it under `${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin/`; subsequent calls run the cached binary without invoking Go (see [Distribution: one source-built pack with fourteen PATH binaries](./reference/tillr-distribution.md)).
 
-Inside the relaunched jail, confirm that all eleven programs resolve on `PATH` and answer `--help`:
+Inside the relaunched jail, confirm that all fourteen programs resolve on `PATH` and answer `--help`:
 
 ```console
-$ for bin in tillr tillr-drain tillr-gate tillr-item tillr-land tillr-loop tillr-run tillr-store tillr-trace tillr-view tillr-watch; do
-    printf '%-12s %s\n' "$bin" "$("$bin" --help 2>&1 | head -n 1)"
+$ for bin in tillr tillr-bridge tillr-bridge-flapboard tillr-drain tillr-gate tillr-item tillr-land tillr-loop tillr-run tillr-store tillr-trace tillr-view tillr-watch statemap; do
+    printf '%-26s %s\n' "$bin" "$("$bin" --help 2>&1 | head -n 1)"
   done
-tillr        tillr: store, item, land, drain, run, gate, view, watch, trace, notify, doctor
+tillr                     tillr: store, item, land, drain, run, gate, view, watch, trace, notify, doctor
+tillr-bridge              tillr-bridge: doctor | test-adapter | sync | watch | origin-watch
+tillr-bridge-flapboard    usage: tillr-bridge-flapboard <capabilities|list|watch|get|update|file>
 tillr-drain  tillr-drain: probe-backend, workflow, why, workers, policy, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, sweep-refs, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop
 tillr-gate   tillr-gate: change, checks, classify, enable, plan, run, shadow
 tillr-item   tillr-item: apply, rank, dep, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict or judge
@@ -180,9 +185,10 @@ tillr-store  tillr-store: init, charter (`definition` alias), seed, check, recov
 tillr-trace  usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
 tillr-view   tillr-view: status, events, heavy-misses, waiting, alarms, passes, lanes, running, run, trace, serve, restart or perf-log
 tillr-watch  Usage:
+statemap     usage: statemap [check|export|gen|lint]
 ```
 
-*(Observed in this jail on 2026-11-25. In this verification jail, `tillr-loop` and `tillr-trace` were served from the repository's `PATH`-prepended build because the host's rendered pack predated those two launchers; on a freshly applied pack all eleven resolve from `~/.local/bin/`.)*
+For Flapboard bridge setup and health checks, follow [Set up the Flapboard ticket bridge](./guide/external-ticket-bridge.md).
 
 ### Skills delivered by the pack - and skills not in the pack yet
 

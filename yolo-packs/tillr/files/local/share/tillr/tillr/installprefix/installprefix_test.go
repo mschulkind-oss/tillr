@@ -18,6 +18,18 @@ import (
 // tools/gate/go-test-edges.json.
 var _ = os.Getenv("TILLR_GATE_EDGE_INPUTS")
 
+func TestProgramsIncludeFlapboardBridgeAdapter(t *testing.T) {
+	for _, program := range installprefix.Programs {
+		if program.Name == "tillr-bridge-flapboard" {
+			if program.Module != "tillr-bridge" || program.Pkg != "./adapters/flapboard" {
+				t.Fatalf("Flapboard adapter program = %+v", program)
+			}
+			return
+		}
+	}
+	t.Fatal("install program list does not include tillr-bridge-flapboard")
+}
+
 func TestExpandPrefix(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

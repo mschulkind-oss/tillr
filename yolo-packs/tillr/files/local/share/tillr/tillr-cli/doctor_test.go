@@ -587,6 +587,31 @@ func TestDoctorOmitsGatePolicyWarningWhenConfigured(t *testing.T) {
 	}
 }
 
+func TestDoctorTicketBridgeHealth(t *testing.T) {
+	root := buildDoctorFixture(t)
+	cfg := []byte("[lanes]\nexpress = 1\n\n[[tickets.bridge]]\nname = \"flapboard\"\nadapter = [\"tillr-bridge-flapboard\"]\n")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	bridgeBin := filepath.Join(binDir, "tillr-bridge")
+	if err := os.WriteFile(bridgeBin, []byte("#!/bin/sh\nprintf '%s\\n' '{\"bridges\":[{\"name\":\"flapboard\",\"healthy\":true}],\"healthy\":true}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := runWrapper(t, binDir, "", "doctor", "--root", root)
+	if code != 0 || !strings.Contains(stdout, "ok   tickets-bridge: 1 bridge(s) healthy") {
+		t.Fatalf("healthy doctor exit=%d\n%s", code, stdout)
+	}
+
+	if err := os.WriteFile(bridgeBin, []byte("#!/bin/sh\nprintf '%s\\n' '{\"bridges\":[{\"name\":\"flapboard\",\"healthy\":false,\"error\":\"adapter missing\"}],\"healthy\":false}'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ = runWrapper(t, binDir, "", "doctor", "--root", root)
+	if code == 0 || !strings.Contains(stdout, "FAIL tickets-bridge: flapboard: adapter missing") {
+		t.Fatalf("unhealthy doctor exit=%d\n%s", code, stdout)
+	}
+}
+
 func TestDoctorHelpAndUsage(t *testing.T) {
 	t.Parallel()
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--help")

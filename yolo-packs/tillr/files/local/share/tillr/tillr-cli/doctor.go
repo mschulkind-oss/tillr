@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	// Match tillr-watch's producer registry so watch.LoadRules recognizes
 	// shipped drain/item/run/land/gate event kinds.
@@ -23,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/setupcheck"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 	"github.com/mschulkind-oss/tillr/workflow"
@@ -98,6 +100,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		checkDoctorWatchRules(rulesDir),
 		checkDoctorGateChecks(checksDir),
 	}
+	if settingsRes.ok && cfg.Tickets.Enabled() {
+		results = append(results, checkDoctorTicketBridges(root))
+	}
 
 	allOK := true
 	for _, r := range results {
@@ -123,6 +128,55 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return record.ExitNegative
 	}
 	return record.ExitOK
+}
+
+func checkDoctorTicketBridges(root string) doctorCheckResult {
+	bridgeBin, err := siblings.Resolve("", os.Args[0], "tillr-bridge", exec.LookPath)
+	if err != nil {
+		return doctorCheckResult{name: "tickets-bridge", detail: err.Error(), fix: "install tillr-bridge on PATH or beside the tillr binary"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bridgeBin, "doctor", "--repo", root, "--json")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, runErr := cmd.Output()
+	var report struct {
+		Bridges []struct {
+			Name    string `json:"name"`
+			Healthy bool   `json:"healthy"`
+			Error   string `json:"error"`
+		} `json:"bridges"`
+		Healthy bool `json:"healthy"`
+	}
+	decodeErr := json.Unmarshal(stdout, &report)
+	if ctx.Err() != nil {
+		return doctorCheckResult{name: "tickets-bridge", detail: "tillr-bridge doctor timed out", fix: "run tillr-bridge doctor --json"}
+	}
+	if decodeErr != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = "invalid tillr-bridge doctor JSON"
+		}
+		return doctorCheckResult{name: "tickets-bridge", detail: detail, fix: "run tillr-bridge doctor --json"}
+	}
+	if runErr != nil || !report.Healthy {
+		var failures []string
+		for _, bridge := range report.Bridges {
+			if bridge.Healthy {
+				continue
+			}
+			if bridge.Error == "" {
+				bridge.Error = "unhealthy"
+			}
+			failures = append(failures, bridge.Name+": "+bridge.Error)
+		}
+		if len(failures) == 0 {
+			failures = append(failures, "unhealthy")
+		}
+		return doctorCheckResult{name: "tickets-bridge", detail: strings.Join(failures, "; "), fix: "run tillr-bridge doctor --json"}
+	}
+	return doctorCheckResult{name: "tickets-bridge", ok: true, detail: fmt.Sprintf("%d bridge(s) healthy", len(report.Bridges))}
 }
 
 func doctorRolledBinaryCheck(root string) string {
