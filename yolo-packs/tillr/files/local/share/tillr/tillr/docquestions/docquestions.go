@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
@@ -872,6 +873,199 @@ func isExcluded(rel string, isDir bool, excludes []string) bool {
 		}
 	}
 	return false
+}
+
+// FileQuestions is a bounded QuestionSource: it reads only the documents requested
+// by the planner and their explicitly referenced dependencies. It never walks the tree.
+type FileQuestions struct {
+	Root string
+
+	mu        sync.Mutex
+	config    bool
+	stages    map[string]string
+	excludes  []string
+	configErr error
+	docs      map[string]fileQuestionRead
+}
+
+type fileQuestionRead struct {
+	present bool
+	info    DocumentInfo
+	err     error
+}
+
+// NewFileQuestions returns a question source that parses requested files on demand.
+func NewFileQuestions(root string) *FileQuestions {
+	return &FileQuestions{Root: root, docs: map[string]fileQuestionRead{}}
+}
+
+func (f *FileQuestions) RootDir() string {
+	if f == nil {
+		return ""
+	}
+	return f.Root
+}
+
+func (f *FileQuestions) read(p string) (DocumentInfo, bool, error) {
+	if f == nil || p == "" {
+		return DocumentInfo{}, false, nil
+	}
+	key, err := f.relKey(p)
+	if err != nil {
+		return DocumentInfo{}, false, err
+	}
+	key = cleanDocumentPath(key)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if cached, ok := f.docs[key]; ok {
+		return cached.info, cached.present, cached.err
+	}
+	if !f.config {
+		f.stages, f.excludes, f.configErr = readVantageConfig(f.Root)
+		f.stages = normalizeStages(f.stages)
+		f.config = true
+	}
+	if f.configErr != nil {
+		f.docs[key] = fileQuestionRead{err: f.configErr}
+		return DocumentInfo{}, false, f.configErr
+	}
+	if isExcluded(key, false, f.excludes) {
+		f.docs[key] = fileQuestionRead{}
+		return DocumentInfo{}, false, nil
+	}
+	resolved := p
+	if !filepath.IsAbs(resolved) {
+		resolved = filepath.Join(f.Root, filepath.FromSlash(key))
+	}
+	raw, err := os.ReadFile(resolved)
+	if errors.Is(err, fs.ErrNotExist) {
+		f.docs[key] = fileQuestionRead{}
+		return DocumentInfo{}, false, nil
+	}
+	if err != nil {
+		f.docs[key] = fileQuestionRead{err: err}
+		return DocumentInfo{}, false, err
+	}
+	info := ParseDocument(key, raw, f.stages)
+	f.docs[key] = fileQuestionRead{present: true, info: info}
+	return info, true, nil
+}
+
+func (f *FileQuestions) relKey(p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		return filepath.ToSlash(p), nil
+	}
+	rootAbs, err := filepath.Abs(f.Root)
+	if err != nil {
+		return "", fmt.Errorf("resolving question document root: %w", err)
+	}
+	rel, err := filepath.Rel(rootAbs, p)
+	if err != nil {
+		return "", fmt.Errorf("resolving question document: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("question document %s is outside root %s", p, f.Root)
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// Document answers one requested document without indexing unrelated files.
+func (f *FileQuestions) Document(p string) (DocumentQuestions, error) {
+	info, present, err := f.read(p)
+	if err != nil || !present {
+		return DocumentQuestions{}, err
+	}
+	return DocumentQuestions{Present: true, Questions: info.Questions, LedgerIDs: info.LedgerIDs, AnchorIDs: info.AnchorIDs}, nil
+}
+
+// DocumentPresence answers presence through the same bounded, cached file read.
+func (f *FileQuestions) DocumentPresence(p string) (DocumentQuestions, error) {
+	_, present, err := f.read(p)
+	return DocumentQuestions{Present: present}, err
+}
+
+func (f *FileQuestions) DependsOn(p string) ([]Dependency, error) {
+	info, _, err := f.read(p)
+	if err != nil {
+		return nil, err
+	}
+	return append([]Dependency(nil), info.DependsOn...), nil
+}
+
+func (f *FileQuestions) StageRole(p string) (string, error) {
+	info, _, err := f.read(p)
+	return info.StageRole, err
+}
+
+func (f *FileQuestions) Done(p string) (bool, error) {
+	role, err := f.StageRole(p)
+	return role == StageRoleDone, err
+}
+
+func (f *FileQuestions) Status(p string) (string, error) {
+	info, _, err := f.read(p)
+	return info.Status, err
+}
+
+func (f *FileQuestions) PlanningActions(p string) (string, error) {
+	info, _, err := f.read(p)
+	return info.PlanningActions, err
+}
+
+// DesignUnansweredQuestions reads this design and only the documents named by a
+// question-fragment dependency, preserving Index semantics without a tree walk.
+func (f *FileQuestions) DesignUnansweredQuestions(p string) ([]Question, error) {
+	info, present, err := f.read(p)
+	if err != nil || !present {
+		return nil, err
+	}
+	key := cleanDocumentPath(info.Path)
+	type questionKey struct{ doc, id string }
+	seen := map[questionKey]bool{}
+	var out []Question
+	for _, q := range info.Questions {
+		if q.State == QuestionAnswered {
+			continue
+		}
+		q.SourceDoc = key
+		k := questionKey{key, strings.ToUpper(q.ID)}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, q)
+		}
+	}
+	for _, dep := range info.DependsOn {
+		frag := strings.TrimSpace(dep.Fragment)
+		if frag == "" {
+			continue
+		}
+		target := cleanDocumentPath(dep.Target)
+		if target == "" || target == "." {
+			target = key
+		}
+		dependency, depPresent, depErr := f.read(target)
+		if depErr != nil {
+			return nil, depErr
+		}
+		if !depPresent {
+			continue
+		}
+		for _, q := range dependency.Questions {
+			if !strings.EqualFold(q.ID, frag) {
+				continue
+			}
+			if q.State != QuestionAnswered {
+				q.SourceDoc = target
+				k := questionKey{target, strings.ToUpper(q.ID)}
+				if !seen[k] {
+					seen[k] = true
+					out = append(out, q)
+				}
+			}
+			break
+		}
+	}
+	return out, nil
 }
 
 // TreeQuestions is a lazy QuestionSource backed by ReadTree (no subprocesses).

@@ -313,6 +313,8 @@ type WhyAnswer struct {
 	// QuestionsIndex is set exactly when question holds were read from an index saved at an older
 	// trunk commit; its Stale flag is the machine form of QuestionsIndexLine.
 	QuestionsIndex *QuestionsIndexStatus `json:"questions_index,omitempty"`
+	// OmittedDetails explicitly names optional read work the bounded why path skipped.
+	OmittedDetails []string `json:"omitted_details,omitempty"`
 	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
 	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
 	NoOrderedWork         *noorderedwork.Status          `json:"no_ordered_work,omitempty"`

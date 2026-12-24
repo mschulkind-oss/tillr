@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -110,8 +112,10 @@ func whyFace(args []string) int {
 		return fail(err)
 	}
 	defName := ""
+	usesDocumentPrereqs := false
 	if decl, derr := definition.ForStore(ctx, s); derr == nil {
 		defName = decl.Name
+		usesDocumentPrereqs = decl.Parsed.Completes == "landing" && slices.Contains(decl.Parsed.Prerequisites, definition.PrerequisiteDesignDocument)
 	}
 	restoreCharter := setupcheck.RegisterCharterOverride(*root, setupcheck.CharterOverride{
 		CharterRef:      *charterFlag,
@@ -120,6 +124,7 @@ func whyFace(args []string) int {
 	})
 	defer restoreCharter()
 	questions := whyQuestionSource(ctx, *root, *questionsCmd)
+	fullQuestionDetail := *questionsIndex != "" || *questionsCmd != ""
 	var questionsIndexStatus *drain.QuestionsIndexStatus
 	if *questionsIndex != "" {
 		if *questionsCmd != "" {
@@ -137,14 +142,9 @@ func whyFace(args []string) int {
 		questions = vantage.Preloaded(*root, vantage.ParseIndex(raw, "--questions-index "+*questionsIndex))
 	} else if *questionsCmd == "" {
 		if sha, ok := revParseTrunk(ctx, *root, repositorySettings.TrunkBranch()); ok {
-			if preloaded, savedSHA, _, ok := drain.LoadSavedQuestionsIndexAny(*root, nil, false); ok {
+			if preloaded, savedSHA, _, ok := drain.LoadSavedQuestionsIndexAny(*root, nil, false); ok && savedSHA == sha {
 				questions = preloaded
-				questionsIndexStatus = &drain.QuestionsIndexStatus{SavedTrunk: savedSHA, Trunk: sha, Stale: savedSHA != sha}
-				if savedSHA != sha {
-					// A stale saved index may still call a since-settled document open; the live
-					// tree (pure Go, no subprocess) answers hold classification instead.
-					tick.LiveQuestions = docquestions.NewTreeQuestions(*root)
-				}
+				questionsIndexStatus = &drain.QuestionsIndexStatus{SavedTrunk: savedSHA, Trunk: sha}
 			}
 		}
 	}
@@ -178,10 +178,12 @@ func whyFace(args []string) int {
 		}
 		if *root != "" {
 			wtInUse, wtAgentLimit = readWhyWorktreeInputs(r, tick.AvailableLanes)
-			var err error
-			docPrereqInputs, err = drain.ReadWhyDocPrereqInputs(r)
-			if err != nil {
-				return err
+			if fullQuestionDetail {
+				var err error
+				docPrereqInputs, err = drain.ReadWhyDocPrereqInputs(r)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -193,14 +195,24 @@ func whyFace(args []string) int {
 		tick.LaneRoot = whyRoot
 		wtSnap := measureWhyWorktreesFromInputs(ctx, *path, *root, whyRoot, wtInUse, wtAgentLimit, repositorySettings.Worktrees)
 		tick.WorktreeSnapshot = &wtSnap
-		if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {
-			return fail(err)
+		if fullQuestionDetail {
+			if err := drain.PopulateWhyDocPrereqs(*root, &tick, docPrereqInputs); err != nil {
+				return fail(err)
+			}
+		} else if usesDocumentPrereqs {
+			// A read-only why must not turn every invocation into a tracked-tree document
+			// sync. Mark optional prerequisite detail unavailable so the planner fails
+			// open for why only; dispatch continues to use its loop-maintained cache.
+			tick.DocPrereqs = &bgactors.DocPrereqsCache{Valid: true}
 		}
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
 		answer, err = drain.WhyForItem(r, tick, policy, questions, itemID)
 		if err == nil {
+			if !fullQuestionDetail && usesDocumentPrereqs && *root != "" {
+				answer.OmittedDetails = []string{"document-sharing prerequisites (bounded default; use --questions-index or --questions-cmd for full optional detail)"}
+			}
 			answer.LanesSource = lanesSource
 			answer.ProcessPriority = livePriority
 			if stop, serr := unrelatedstop.Find(ctx, r); serr != nil {
@@ -257,15 +269,19 @@ func whyFace(args []string) int {
 						LoopRestartLine    string                        `json:"loop_restart_line,omitempty"`
 						QuestionsIndexLine string                        `json:"questions_index_line,omitempty"`
 						QuestionsIndex     *drain.QuestionsIndexStatus   `json:"questions_index,omitempty"`
+						OmittedDetails     []string                      `json:"omitted_details,omitempty"`
 						ProcessPriority    *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
 						Cutoff             *heavy.CutoffState            `json:"cutoff,omitempty"`
 						drain.WhyRow
-					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.ProcessPriority, answer.Cutoff, row}
+					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.OmittedDetails, answer.ProcessPriority, answer.Cutoff, row}
 				}
 				if err := enc.Encode(report); err != nil {
 					return fail(drain.Externalf("writing why: %v", err))
 				}
 				if !*asJSON {
+					for _, detail := range answer.OmittedDetails {
+						fmt.Printf("detail omitted: %s\n", detail)
+					}
 					if row.UnblockCommand != "" {
 						fmt.Printf("unblock: %s\n", row.UnblockCommand)
 					}
@@ -399,6 +415,14 @@ func whyFace(args []string) int {
 		if err == nil && answer.DispatchStopLine != "" {
 			_, err = fmt.Fprintln(os.Stdout, answer.DispatchStopLine)
 		}
+		if err == nil {
+			for _, detail := range answer.OmittedDetails {
+				_, err = fmt.Fprintf(os.Stdout, "detail omitted: %s\n", detail)
+				if err != nil {
+					break
+				}
+			}
+		}
 		if err == nil && len(answer.SkippedRoadmapEntries) > 0 {
 			_, err = fmt.Fprintf(os.Stdout, "skipped roadmap entries: %d\n", len(answer.SkippedRoadmapEntries))
 			for _, entry := range answer.SkippedRoadmapEntries {
@@ -460,7 +484,7 @@ func whyQuestionSource(ctx context.Context, root, command string) drain.Question
 	if fields := commandFields(command); len(fields) > 0 {
 		return &drain.VantageQuestions{Root: root, Command: fields, Context: ctx}
 	}
-	return docquestions.NewTreeQuestions(root)
+	return docquestions.NewFileQuestions(root)
 }
 
 // whyTrunk reads the trunk's proof and answers it only when the trunk is unproved. A root

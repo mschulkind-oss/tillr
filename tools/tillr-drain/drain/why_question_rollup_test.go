@@ -88,6 +88,84 @@ func rollupWhy(t *testing.T, itemID string, tasks map[string]string, states map[
 	return row
 }
 
+func TestWhyBoundedDefaultKeepsCurrentQuestionMoverAndReason(t *testing.T) {
+	root := fixtureRepo(t)
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := `---
+stage: DESIGN
+---
+# D
+
+## Open Questions
+
+1. 💬 **OQ-1: Which bounded path?**
+
+   <!-- vantage: question id=OQ-1 -->
+`
+	if err := os.WriteFile(filepath.Join(root, "docs/d.md"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The bounded path must not fan out into unrelated Markdown while answering either
+	// one item or the queue-wide report. A broken symlink makes any full queue read fail.
+	if err := os.Symlink("missing.md", filepath.Join(root, "docs/unrelated.md")); err != nil {
+		t.Fatal(err)
+	}
+	storePath := fixture(t, itemRecordWithDoc("item-d", "in-queue", "docs/d.md"))
+	setPlannerDefinition(t, storePath, questionGatedDefinition(t))
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_question_waits(item_id, ref_key, doc_path, question_id, reason, source) VALUES('item-d', 'docs/d.md#OQ-1', 'docs/d.md', 'OQ-1', 'needs the path', 'plan')`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := invoke(t, "why", "item-d", "--json", "--store", storePath, "--root", root,
+		"--policy", policy(t, "/bin/true"), "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("bounded why exited %d: %s", code, out)
+	}
+	var row map[string]any
+	if err := json.Unmarshal(out, &row); err != nil {
+		t.Fatalf("decode bounded why: %v\n%s", err, out)
+	}
+	if row["reason"] != "question-open" {
+		t.Fatalf("reason = %v, want question-open", row["reason"])
+	}
+	if row["mover"] != "owner; answer docs/d.md#OQ-1" {
+		t.Fatalf("mover = %v", row["mover"])
+	}
+	omitted, ok := row["omitted_details"].([]any)
+	if !ok || len(omitted) != 1 || !strings.Contains(omitted[0].(string), "document-sharing prerequisites") {
+		t.Fatalf("omitted_details = %#v", row["omitted_details"])
+	}
+
+	code, out = invoke(t, "why", "--json", "--store", storePath, "--root", root,
+		"--policy", policy(t, "/bin/true"), "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("bounded queue-wide why exited %d: %s", code, out)
+	}
+	var report map[string]any
+	if err := json.Unmarshal(out, &report); err != nil {
+		t.Fatalf("decode queue-wide bounded why: %v\n%s", err, out)
+	}
+	rows, ok := report["rows"].([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatalf("queue rows = %#v", report["rows"])
+	}
+	queueRow := rows[0].(map[string]any)
+	if queueRow["reason"] != "question-open" || queueRow["mover"] != "owner; answer docs/d.md#OQ-1" {
+		t.Fatalf("queue row lost binding reason/mover: %#v", queueRow)
+	}
+}
+
 func TestWhyNamesEveryQuestionATaskWaitsOnWithTitleAndReason(t *testing.T) {
 	t.Parallel()
 	tasks := map[string]string{"item-d-t0": "landed", "item-d-t1": "in-queue", "item-d-t2": "in-queue", "item-d-t3": "in-queue"}
