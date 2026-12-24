@@ -8015,7 +8015,17 @@ func (l *Loop) resetLaneToRegistryLocked(ctx context.Context, lane, revision str
 	if _, err := l.git(ctx, path, "reset", "--hard", revision); err != nil {
 		return err
 	}
-	return l.cleanNewlyUntrackedIgnored(ctx, path, candidateIgnored)
+	if err := l.cleanNewlyUntrackedIgnored(ctx, path, candidateIgnored); err != nil {
+		return err
+	}
+	if isPoolLaneName(lane) {
+		// Pool lanes stay registered as warm worktrees. Releasing one must not leave
+		// its reusable item branch checked out, because staging that branch in a
+		// different worktree would otherwise fail as lane-branch-held.
+		_, err := l.git(ctx, path, "checkout", "--detach", "--force", revision)
+		return err
+	}
+	return nil
 }
 
 // ignoreVerdictBatch bounds the paths one check-ignore call names, so a candidate's build

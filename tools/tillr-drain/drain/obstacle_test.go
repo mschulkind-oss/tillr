@@ -51,6 +51,18 @@ func TestAWorkerEndsWithItsCommitOrACompleteObstacle(t *testing.T) {
 	}
 }
 
+func TestParseObstacleRecoversMissingNewlineBeforeObstacle(t *testing.T) {
+	t.Parallel()
+	report := "RESULT: blockedOBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: collided with the current design\n"
+	o := parseObstacle(report)
+	if o.Kind != ObstacleDefinition || o.Problem != "" {
+		t.Fatalf("parsed obstacle = %+v, problem %q", o, o.Problem)
+	}
+	if got := o.Field("EVIDENCE"); got != "collided with the current design" {
+		t.Fatalf("evidence = %q", got)
+	}
+}
+
 func TestAnObstacleFieldRunsToTheNextField(t *testing.T) {
 	t.Parallel()
 	o := parseObstacle("OBSTACLE: tooling\nCOMMAND: go test ./...\nEVIDENCE:\npanic: timed out\nTestX (10m0s)\nPATHS: a.go, b.go\nRESULT: blocked")

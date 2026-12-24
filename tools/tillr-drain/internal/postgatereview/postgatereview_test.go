@@ -536,7 +536,7 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		}
 	})
 
-	t.Run("repeated design-doc-tradeoffs stops for the owner at the same or another place", func(t *testing.T) {
+	t.Run("repeated design-doc-tradeoffs stops only at the same place", func(t *testing.T) {
 		v1 := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 3")
 		r1 := DecideWithOptions(verdicts(v1), nil, "", DecideOptions{})
 		if r1.Action != ActionReturn {
@@ -548,8 +548,8 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		}
 		v2Diff := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 5")
 		r2Diff := DecideWithOptions(verdicts(v2Diff), r1.Keys, "fixed section 3", DecideOptions{})
-		if r2Diff.Action != ActionOwnerStop || len(r2Diff.Repeats) != 1 {
-			t.Fatalf("different place route = %+v, want ActionOwnerStop on one repeat", r2Diff)
+		if r2Diff.Action != ActionReturn || len(r2Diff.Repeats) != 0 {
+			t.Fatalf("different place route = %+v, want ActionReturn without a repeat", r2Diff)
 		}
 		// A different file is not a repeat.
 		v2File := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", "docs/design/other.md", "Section 3")
@@ -562,15 +562,15 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		f1 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-tradeoffs", File: doc, Place: "Section 3"}
 		f2 := reviewcheck.ComplianceFinding{Policy: "design-document-style", Heading: "design-doc-status", File: doc, Place: "Header"}
 		prior := []string{reviewcheck.ComplianceKey([]reviewcheck.ComplianceFinding{f1, f2})}
-		// f2 was fixed, f1 moved and a new finding appeared: the key set differs entirely.
+		// f2 was fixed, f1 moved and a new finding appeared: neither finding repeats.
 		v := proseComplianceVerdict("design-document-style", "design-doc-tradeoffs", doc, "Section 7")
 		n := proseComplianceVerdict("design-document-style", "design-doc-new", doc, "Section 1")
 		v.Objections = append(v.Objections, n.Objections...)
 		v.Key = reviewcheck.ComplianceKeyFromObjections(v.Objections)
 		for i := 0; i < 3; i++ { // the same input routes the same way every time
 			r := DecideWithOptions(verdicts(v), prior, "fixed", DecideOptions{})
-			if r.Action != ActionOwnerStop || len(r.Repeats) != 1 {
-				t.Fatalf("route %d = %+v, want ActionOwnerStop on one repeat", i, r)
+			if r.Action != ActionReturn || len(r.Repeats) != 0 {
+				t.Fatalf("route %d = %+v, want ActionReturn without a repeat", i, r)
 			}
 		}
 	})
@@ -586,13 +586,13 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 		if rBug.Action != ActionReturn || rBug.DesignerFirst || len(rBug.Batches) != 1 || rBug.Batches[0].Actor != reviewcheck.ActorWorker {
 			t.Fatalf("bug route = %+v, want worker ActionReturn", rBug)
 		}
-		// Beside a repeated prose finding the same run stops for the owner.
+		// A prose finding at a new place and a new worker finding are both returned.
 		r2 := DecideWithOptions(verdicts(v2Prose, v2Bug), r1.Keys, "edited doc", DecideOptions{})
-		if r2.Action != ActionOwnerStop || len(r2.Repeats) != 1 {
-			t.Fatalf("route = %+v, want ActionOwnerStop on the repeated prose finding", r2)
+		if r2.Action != ActionReturn || len(r2.Repeats) != 0 {
+			t.Fatalf("route = %+v, want ActionReturn for findings at new places", r2)
 		}
 
-		// Mixed compliance verdict: a repeated prose-only finding stops for the owner.
+		// A mixed compliance verdict with a moved prose-only finding still returns.
 		mixed := Verdict{
 			Reader: "compliance",
 			Seat:   reviewcheck.ReaderCompliance,
@@ -614,8 +614,8 @@ func TestDecideProseOnlyComplianceCap(t *testing.T) {
 			},
 		}
 		rMixed := DecideWithOptions(verdicts(mixed), r1.Keys, "edited doc", DecideOptions{})
-		if rMixed.Action != ActionOwnerStop || len(rMixed.Repeats) != 1 {
-			t.Fatalf("mixed route = %+v, want ActionOwnerStop on the repeated prose finding", rMixed)
+		if rMixed.Action != ActionReturn || len(rMixed.Repeats) != 0 {
+			t.Fatalf("mixed route = %+v, want ActionReturn without a repeat", rMixed)
 		}
 	})
 

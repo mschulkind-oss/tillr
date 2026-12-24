@@ -69,9 +69,9 @@ func Decide(res RunResult, prior []string, writerResponse string) Route {
 
 // DecideWithOptions routes a reader run with candidate-level context. Prose-only
 // compliance objections on a design document already landed on trunk degrade to advisory
-// in a build/implementation phase. Otherwise a compliance objection repeating a prior
-// (policy, heading, file), wherever it sits in the file and whatever else changed, is an
-// identical repeat and stops for the owner (OQ-DR2). Nothing counts rounds or attempts
+// in a build/implementation phase. Otherwise a compliance objection repeating the same
+// prior (policy, heading, file, place) is an identical repeat and stops for the owner
+// (OQ-DR2). A finding that moved is repaired normally. Nothing counts rounds or attempts
 // (OQ-PT6).
 func DecideWithOptions(res RunResult, prior []string, writerResponse string, opts DecideOptions) Route {
 	if len(res.Unreadable) > 0 {

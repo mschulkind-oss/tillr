@@ -318,6 +318,19 @@ func fieldLine(line string) (string, string, bool) {
 // every following line up to the next field, the `RESULT:` footer, or the end. A legacy
 // `RESULT: trunk-broken` footer reads as the trunk kind, so its fields are what decides.
 func ParseObstacle(report string) Obstacle {
+	lines := make([]string, 0, strings.Count(report, "\n")+1)
+	for _, raw := range strings.Split(report, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, policy.ReportFooter) {
+			tail := line[len(policy.ReportFooter):]
+			if at := strings.Index(tail, ObstacleField+":"); at > 0 {
+				lines = append(lines, line[:len(policy.ReportFooter)+at], tail[at:])
+				continue
+			}
+		}
+		lines = append(lines, raw)
+	}
+
 	o := Obstacle{Fields: map[string]string{}}
 	current := ""
 	var value []string
@@ -327,7 +340,7 @@ func ParseObstacle(report string) Obstacle {
 		}
 		current, value = "", nil
 	}
-	for _, line := range strings.Split(report, "\n") {
+	for _, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), policy.ReportFooter) {
 			flush()
 			continue

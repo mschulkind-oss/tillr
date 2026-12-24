@@ -110,6 +110,34 @@ func TestPinnedCandidateOnALaneWithUncommittedFilesLeavesTheLoopRunning(t *testi
 	}
 }
 
+func TestResetDetachesReleasedPoolLaneBranch(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	lane := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
+	branch := LaneBranch(f.laneRoot, "lane-1")
+	if got := runGit(t, lane, "symbolic-ref", "--short", "HEAD"); got != branch {
+		t.Fatalf("fixture branch = %q, want %q", got, branch)
+	}
+
+	if err := l.resetLane(context.Background(), "lane-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runGitOutput(lane, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		t.Fatalf("released pool lane still holds branch %q", strings.TrimSpace(got))
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/heads/"+branch); got != runGit(t, lane, "rev-parse", "HEAD") {
+		t.Fatalf("detached lane moved its branch: branch=%s head=%s", got, runGit(t, lane, "rev-parse", "HEAD"))
+	}
+	other := filepath.Join(t.TempDir(), "other-worktree")
+	runGit(t, f.root, "worktree", "add", "--force", "-B", branch, other, "HEAD")
+	if holder, err := branchHolder(context.Background(), f.root, branch, lane); err != nil {
+		t.Fatal(err)
+	} else if holder != other {
+		t.Fatalf("branch holder = %q, want reusable worktree %q", holder, other)
+	}
+	runGit(t, f.root, "worktree", "remove", "--force", other)
+}
+
 // The clear must not delete what the snapshot could not see. A run that adds a pattern to a
 // tracked ignore file hides a new file from preservation; clearing after the reset restored
 // the trunk's ignore rules would delete that file with no saved copy. The clear runs first,
