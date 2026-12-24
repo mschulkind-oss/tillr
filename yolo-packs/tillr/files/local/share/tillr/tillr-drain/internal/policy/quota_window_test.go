@@ -63,6 +63,23 @@ func extractClaudeRateLimitedReport(t *testing.T, backend, streamPath, reportPat
 	}
 }
 
+func TestRefusedWindowAcceptsClaudePlainTextFiveHourQuota(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	streamPath := filepath.Join(tmpDir, "stream.txt")
+	reportPath := filepath.Join(tmpDir, "report.md")
+	if err := os.WriteFile(streamPath, []byte("You've hit your 5-hour limit · resets 11am (America/New_York)\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	extractClaudeRateLimitedReport(t, "claude-build", streamPath, reportPath)
+	exit := 1
+	rec := run.Record{State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
+	kind, fraction, reset, ok := RefusedWindow(rec)
+	if !ok || kind != "five_hour" || fraction != 1 || !reset.After(time.Now().Add(-time.Minute)) {
+		t.Fatalf("RefusedWindow = (%q, %v, %v, %v), want future five_hour refusal", kind, fraction, reset, ok)
+	}
+}
+
 func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 	t.Parallel()
 	fixture := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "testdata", "rate-limited.jsonl")

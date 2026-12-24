@@ -468,6 +468,102 @@ func claudeWindow(info map[string]any) *WindowInfo {
 	return w
 }
 
+var claudeNow = time.Now
+
+// claudePlainQuotaWindow recognizes the terminal quota line emitted by Claude Code
+// itself. Older CLIs can print this instead of a rate_limit_event and still exit 1.
+func claudePlainQuotaWindow(streamText string, now time.Time) (*WindowInfo, string, int) {
+	for _, line := range strings.Split(streamText, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		lower := strings.ToLower(strings.ReplaceAll(line, "’", "'"))
+		if !strings.Contains(lower, "you've hit your ") || !strings.Contains(lower, " limit") {
+			continue
+		}
+		kind := ""
+		switch {
+		case strings.Contains(lower, "5-hour limit"):
+			kind = "five_hour"
+		case strings.Contains(lower, "weekly limit"), strings.Contains(lower, "7-day limit"), strings.Contains(lower, "seven-day limit"):
+			kind = "seven_day"
+		default:
+			continue
+		}
+		one := 1.0
+		return &WindowInfo{
+			RateLimitType: kind,
+			Status:        "rejected",
+			Utilization:   &one,
+			ResetsAt:      claudePlainQuotaReset(line, now),
+		}, line, 1
+	}
+	return nil, "", 0
+}
+
+func claudePlainQuotaReset(line string, now time.Time) any {
+	lower := strings.ToLower(line)
+	idx := strings.Index(lower, "reset")
+	if idx < 0 {
+		return nil
+	}
+	rest := strings.TrimSpace(line[idx+len("reset"):])
+	if strings.HasPrefix(strings.ToLower(rest), "s ") {
+		rest = strings.TrimSpace(rest[2:])
+	}
+	zone := ""
+	if open := strings.LastIndex(rest, "("); open >= 0 && strings.HasSuffix(rest, ")") {
+		zone = strings.TrimSpace(rest[open+1 : len(rest)-1])
+		rest = strings.TrimSpace(rest[:open])
+	}
+	if zone == "" {
+		return nil
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil
+	}
+	localNow := now.In(loc)
+	clock := rest
+	weekday := -1
+	for day := time.Sunday; day <= time.Saturday; day++ {
+		prefix := day.String()
+		if strings.HasPrefix(strings.ToLower(clock), strings.ToLower(prefix)) {
+			weekday = int(day)
+			clock = strings.TrimSpace(clock[len(prefix):])
+			clock = strings.TrimSpace(strings.TrimPrefix(strings.ToLower(clock), "at"))
+			break
+		}
+	}
+	clock = strings.Trim(strings.TrimSpace(clock), ",.")
+	var hour, minute int
+	parsed := false
+	for _, layout := range []string{"3:04pm", "3pm", "15:04"} {
+		if value, err := time.ParseInLocation(layout, strings.ToLower(clock), loc); err == nil {
+			hour, minute, parsed = value.Hour(), value.Minute(), true
+			break
+		}
+	}
+	if !parsed {
+		return nil
+	}
+	candidate := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), hour, minute, 0, 0, loc)
+	if weekday >= 0 {
+		for int(candidate.Weekday()) != weekday {
+			candidate = candidate.AddDate(0, 0, 1)
+		}
+	}
+	if !candidate.After(localNow) {
+		if weekday >= 0 {
+			candidate = candidate.AddDate(0, 0, 7)
+		} else {
+			candidate = candidate.AddDate(0, 0, 1)
+		}
+	}
+	return float64(candidate.Unix())
+}
+
 type claudeTurn struct {
 	tokens  int64
 	partial bool
@@ -551,6 +647,10 @@ func claudeSegmentUsage(seg claudeSegment) (*int64, bool, *float64) {
 
 func ClaudeDialect(streamText string) DialectResult {
 	records, unparseable := Records(streamText)
+	plainWindow, plainText, parsedPlain := claudePlainQuotaWindow(streamText, claudeNow())
+	if parsedPlain > 0 && unparseable >= parsedPlain {
+		unparseable -= parsedPlain
+	}
 	var pieces []string
 	var segments []claudeSegment
 	cur := newClaudeSegment("")
@@ -680,6 +780,9 @@ func ClaudeDialect(streamText string) DialectResult {
 	if len(segments) > 0 {
 		window = segments[len(segments)-1].window
 	}
+	if plainWindow != nil && (window == nil || plainWindow.ResetsAt != nil) {
+		window = plainWindow
+	}
 
 	var tokens *int64
 	if sawTokens {
@@ -710,6 +813,9 @@ func ClaudeDialect(streamText string) DialectResult {
 		partial := strings.Join(pieces, "")
 		if FooterResult(partial) == "" {
 			text = partial
+		}
+		if text == "" && plainText != "" {
+			text = plainText
 		}
 	}
 

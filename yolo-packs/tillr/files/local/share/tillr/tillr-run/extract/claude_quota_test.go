@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClaudeDialectQuotaPausePreservesTurnCostAndAddsContinuation(t *testing.T) {
@@ -54,6 +55,61 @@ func TestClaudeDialectQuotaPausePreservesTurnCostAndAddsContinuation(t *testing.
 	if combined.Window != nil {
 		t.Fatalf("combined window = %+v, want nil after successful continuation", combined.Window)
 	}
+}
+
+func TestClaudeDialectPlainTextFiveHourQuotaRefusal(t *testing.T) {
+	oldNow := claudeNow
+	claudeNow = func() time.Time { return time.Date(2026, 12, 24, 12, 43, 0, 0, time.UTC) }
+	t.Cleanup(func() { claudeNow = oldNow })
+
+	const stream = `You've hit your 5-hour limit · resets 11am (America/New_York)`
+	res := ClaudeDialect(stream)
+	if res.Unparseable != 0 {
+		t.Fatalf("Unparseable = %d, want recognized quota line", res.Unparseable)
+	}
+	if res.Text != stream {
+		t.Fatalf("Text = %q, want %q", res.Text, stream)
+	}
+	if res.Window == nil || res.Window.RateLimitType != "five_hour" || res.Window.Status != "rejected" || res.Window.Utilization == nil || *res.Window.Utilization != 1 {
+		t.Fatalf("Window = %+v, want spent five_hour refusal", res.Window)
+	}
+	if reset, ok := res.Window.ResetsAt.(float64); !ok || int64(reset) != time.Date(2026, 12, 24, 11, 0, 0, 0, mustLocation(t, "America/New_York")).Unix() {
+		t.Fatalf("ResetsAt = %#v, want 11am America/New_York", res.Window.ResetsAt)
+	}
+
+	report, result := Render(RenderInput{Backend: "claude-build", ExitCode: "1", StreamLines: 1, Unparseable: res.Unparseable, Text: res.Text, Window: res.Window})
+	if result != "" {
+		t.Fatalf("unexpected footer result %q", result)
+	}
+	for _, want := range []string{"rate limit kind: five_hour\n", "fraction: 1\n", "status: rejected\n", "result: missing\n"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report missing %q:\n%s", want, report)
+		}
+	}
+}
+
+func TestClaudeDialectPlainTextWeeklyQuotaRefusal(t *testing.T) {
+	oldNow := claudeNow
+	claudeNow = func() time.Time { return time.Date(2026, 12, 23, 17, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { claudeNow = oldNow })
+
+	res := ClaudeDialect(`You've hit your weekly limit · resets Friday 11am (America/New_York)`)
+	if res.Window == nil || res.Window.RateLimitType != "seven_day" {
+		t.Fatalf("Window = %+v, want seven_day refusal", res.Window)
+	}
+	want := time.Date(2026, 12, 25, 11, 0, 0, 0, mustLocation(t, "America/New_York")).Unix()
+	if reset, ok := res.Window.ResetsAt.(float64); !ok || int64(reset) != want {
+		t.Fatalf("ResetsAt = %#v, want %d", res.Window.ResetsAt, want)
+	}
+}
+
+func mustLocation(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
 }
 
 func TestClaudeDialectPausedWithoutUsageLeavesCostUnknown(t *testing.T) {

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // EndingRecordFile is the structured adapter ending record written in the run's
@@ -81,6 +83,9 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 			}
 		}
 	}
+	if se := statedEndingFromQuotaReport(in.ReportBody); se != nil {
+		return se
+	}
 	if in.ProviderError != "" || in.EndCause == EndProviderError || in.EndCause == EndAdapterFault {
 		ev := strings.TrimSpace(in.ProviderError)
 		if ev == "" {
@@ -133,6 +138,39 @@ func normalizeStatedEnding(se StatedEnding) *StatedEnding {
 		}
 	}
 	return &se
+}
+
+// statedEndingFromQuotaReport turns the pinned extractor header into a structured
+// provider-window ending. Without this, a plain-text Claude refusal has no RESULT
+// footer and is recorded as a silent exit even though its quota reset is known.
+func statedEndingFromQuotaReport(report string) *StatedEnding {
+	header, _, delimited := strings.Cut(report, "\n---\n")
+	if !delimited || !strings.HasPrefix(header, "# run report\n") {
+		return nil
+	}
+	values := map[string]string{}
+	for _, line := range strings.Split(header, "\n") {
+		key, value, ok := strings.Cut(line, ": ")
+		if ok {
+			values[key] = strings.TrimSpace(value)
+		}
+	}
+	kind := values["rate limit kind"]
+	fraction := values["fraction"]
+	reset := values["reset"]
+	if kind == "" || kind == "unknown" || fraction == "" || fraction == "unknown" || values["status"] != "rejected" || reset == "" || reset == "unknown" {
+		return nil
+	}
+	seconds, err := strconv.ParseInt(reset, 10, 64)
+	if err != nil || seconds <= 0 {
+		return nil
+	}
+	return &StatedEnding{
+		Cause:    "backend-closed",
+		Evidence: kind + " quota exhausted",
+		Source:   "quota:report",
+		ReopenAt: time.Unix(seconds, 0).UTC().Format(time.RFC3339),
+	}
 }
 
 func statedEndingFromOffer(offerPath string) *StatedEnding {

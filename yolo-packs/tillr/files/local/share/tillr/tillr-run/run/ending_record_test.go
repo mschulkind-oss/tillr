@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestResolveStatedEndingRecognizesQuotaReport(t *testing.T) {
+	t.Parallel()
+	exit := 1
+	report := "# run report\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: 1798178400\n---\nYou've hit your 5-hour limit · resets 11am (America/New_York)\n"
+	got := ResolveStatedEnding(StatedEndingInput{
+		Backend: "claude-build", State: StateExited, ExitCode: &exit, ReportBody: report,
+	})
+	if got == nil || got.Cause != "backend-closed" || got.Source != "quota:report" || got.ReopenAt == "" {
+		t.Fatalf("ResolveStatedEnding = %+v, want structured quota ending", got)
+	}
+}
+
 func TestResolveStatedEnding(t *testing.T) {
 	exit0 := 0
 	exit1 := 1
