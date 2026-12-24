@@ -289,6 +289,19 @@ func TestReadLandedAttemptsAndPostLandingAttemptFor(t *testing.T) {
 		}, now.Add(2*time.Minute)); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-a', 'item a', 'in-queue', 1000)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO split_calls
+			(item_id, caller, run_id, signals, status, design_run_id, created_at)
+			VALUES ('item-a', 'verifier', 'run-item-a-a3-n1', '[]', 'no-split', 'run-item-a-a4-n1', ?)`, now.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, AuxiliaryAttemptKind, "item-c", map[string]any{
+			"family": "split-call", "run_id": "run-item-c-a3-n1", "outcome": "failure",
+		}, now); err != nil {
+			return err
+		}
 		objB := "item-b"
 		if _, err := tx.Append(event.Event{
 			Kind:       "land.landing",
@@ -305,9 +318,14 @@ func TestReadLandedAttemptsAndPostLandingAttemptFor(t *testing.T) {
 	}
 
 	var landed map[string]int
+	var splitCallAttempts map[string]map[int]bool
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
 		landed, err = readLandedAttemptsForItems(r, []string{"item-a", "item-b", "item-c"})
+		if err != nil {
+			return err
+		}
+		splitCallAttempts, err = readSplitCallDesignAttempts(r, []string{"item-a", "item-b", "item-c"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -316,17 +334,20 @@ func TestReadLandedAttemptsAndPostLandingAttemptFor(t *testing.T) {
 		t.Fatalf("landed = %+v, want item-a=2 item-b=4 item-c=0", landed)
 	}
 
-	p := &planner{LandedAttempts: landed}
+	if !splitCallAttempts["item-a"][4] || !splitCallAttempts["item-c"][3] {
+		t.Fatalf("split-call attempts = %+v, want item-a:4 and item-c:3", splitCallAttempts)
+	}
+	p := &planner{LandedAttempts: landed, SplitCallAttempts: splitCallAttempts}
 	if got := p.PostLandingAttemptFor("item-a", 3); got != 1 {
 		t.Fatalf("item-a attempt 3 post-landing = %d, want 1", got)
 	}
-	if got := p.PostLandingAttemptFor("item-a", 7); got != 5 {
-		t.Fatalf("item-a attempt 7 post-landing = %d, want 5", got)
+	if got := p.PostLandingAttemptFor("item-a", 7); got != 4 {
+		t.Fatalf("item-a attempt 7 post-landing = %d, want 4", got)
 	}
 	if got := p.PostLandingAttemptFor("item-b", 5); got != 1 {
 		t.Fatalf("item-b attempt 5 post-landing = %d, want 1", got)
 	}
-	if got := p.PostLandingAttemptFor("item-c", 5); got != 5 {
-		t.Fatalf("item-c attempt 5 post-landing = %d, want 5", got)
+	if got := p.PostLandingAttemptFor("item-c", 5); got != 4 {
+		t.Fatalf("item-c attempt 5 post-landing = %d, want 4", got)
 	}
 }

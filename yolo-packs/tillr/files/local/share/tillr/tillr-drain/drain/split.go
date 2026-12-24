@@ -392,9 +392,9 @@ func verifierSplitAnswerCovers(r *store.Reader, candidate Candidate, sig item.Sp
 	return false, nil
 }
 
-// verifierSplitSignalCovered applies the signal rule of D-CAD5: an S12 answer covers any
-// later S12 or S1 that stays within the answered trigger, and an S1 answer covers only
-// non-growing S1 readings. An S12 answer never covers an S1 breach it did not see.
+// verifierSplitSignalCovered applies the signal rule of D-CAD5: an S12 answer covers
+// later S12, while an S1 answer covers S1 growth below the material re-trigger boundary.
+// An S12 answer never covers an S1 breach it did not see.
 func verifierSplitSignalCovered(call item.SplitCall, sig item.SplitSignal) bool {
 	for _, previous := range call.Signals {
 		switch sig.Signal {
@@ -403,12 +403,22 @@ func verifierSplitSignalCovered(call item.SplitCall, sig item.SplitSignal) bool 
 				return true
 			}
 		case item.SplitSignalS1:
-			if previous.Signal == item.SplitSignalS1 && sig.Files <= previous.Files && sig.AddedLines <= previous.AddedLines {
+			if previous.Signal == item.SplitSignalS1 && !materialS1LineGrowth(previous, sig) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+const s1NoSplitMaterialLineGrowth = 1000
+
+func materialS1LineGrowth(previous, current item.SplitSignal) bool {
+	growth := current.AddedLines - previous.AddedLines
+	if growth <= 0 {
+		return false
+	}
+	return growth >= s1NoSplitMaterialLineGrowth || growth >= previous.AddedLines/2+previous.AddedLines%2
 }
 
 // subsetOf reports whether every key in want is present in have.

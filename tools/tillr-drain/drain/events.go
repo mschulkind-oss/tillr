@@ -538,10 +538,10 @@ func (l *Loop) annotateRefusalAttempts(ctx context.Context, candidate Candidate,
 		}
 		payload.PostLandingAttempt = candidate.Request.PostLandingAttempt
 	}
-	if payload.PostLandingAttempt == 0 {
+	if payload.PostLandingAttempt == 0 && candidate.SplitCall == nil {
 		payload.PostLandingAttempt = payload.Attempt
 	}
-	if l.cfg.Store == "" {
+	if candidate.SplitCall != nil || l.cfg.Store == "" {
 		return nil
 	}
 	s, err := store.OpenRead(ctx, l.cfg.Store)

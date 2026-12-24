@@ -278,11 +278,11 @@ func TestSplitCallLifecycleAndNoSplitS1Tracking(t *testing.T) {
 		}{
 			{"equal", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 500}, true},
 			{"smaller", SplitSignal{Signal: SplitSignalS1, Files: 28, AddedLines: 400}, true},
-			{"minor-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 31, AddedLines: 500}, true},
-			{"minor-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 509}, true},
-			{"at-hysteresis-boundary", SplitSignal{Signal: SplitSignalS1, Files: 33, AddedLines: 600}, true},
-			{"substantial-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 34, AddedLines: 500}, false},
-			{"substantial-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 601}, false},
+			{"file-count-growth-within-answer", SplitSignal{Signal: SplitSignalS1, Files: 34, AddedLines: 500}, true},
+			{"minor-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 749}, true},
+			{"just-below-fifty-percent", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 749}, true},
+			{"at-fifty-percent", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 750}, false},
+			{"at-thousand-lines", SplitSignal{Signal: SplitSignalS1, Files: 30, AddedLines: 1500}, false},
 		} {
 			got, err := S1AnsweredNoSplit(r, itemID, tc.sig)
 			if err != nil {
@@ -342,9 +342,10 @@ func TestS1AnsweredNoSplitHysteresis(t *testing.T) {
 			want bool
 		}{
 			{"small-line-bugfix", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1483}, true},
-			{"minor-file-and-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 10, AddedLines: 1621}, true},
-			{"substantial-file-growth", SplitSignal{Signal: SplitSignalS1, Files: 11, AddedLines: 1474}, false},
-			{"substantial-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1622}, false},
+			{"material-file-count-only-change", SplitSignal{Signal: SplitSignalS1, Files: 15, AddedLines: 1474}, true},
+			{"same-generation-review-growth", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1740}, true},
+			{"fifty-percent-growth", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 2211}, false},
+			{"thousand-line-growth", SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 2474}, false},
 		} {
 			got, err := S1AnsweredNoSplit(r, itemID, tc.sig)
 			if err != nil {
@@ -353,6 +354,24 @@ func TestS1AnsweredNoSplitHysteresis(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("%s: S1AnsweredNoSplit = %v, want %v", tc.name, got, tc.want)
 			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET generation=generation+1 WHERE item_id=?`, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		covered, err := S1AnsweredNoSplit(r, itemID, SplitSignal{Signal: SplitSignalS1, Files: 8, AddedLines: 1474})
+		if err != nil {
+			return err
+		}
+		if covered {
+			t.Fatal("no-split answer covered a new item generation")
 		}
 		return nil
 	}); err != nil {

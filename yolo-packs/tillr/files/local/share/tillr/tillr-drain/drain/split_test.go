@@ -941,6 +941,12 @@ func TestVerifierSplitAnswerCarriesForwardAcrossAdvancingRevisions(t *testing.T)
 				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
 			{name: "S1 non-growing advance", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
 				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: true},
+			{name: "S1 review growth below material boundary", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: true},
+			{name: "S1 fifty percent growth", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
+			{name: "S1 thousand line growth", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
+				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
 			{name: "S1 donor growth", sig: s1, donor: []string{"a.go"}, failure: []string{"gate:x"},
 				cand: Candidate{BaseSHA: "base-2", HeadSHA: "head-2"}, covered: false},
 		} {
@@ -951,12 +957,19 @@ func TestVerifierSplitAnswerCarriesForwardAcrossAdvancingRevisions(t *testing.T)
 				size := candidateSize{Files: 2, AddedLines: 40, FileLimit: 5, AddedLineLimit: 200}
 				if tc.sig.Signal == item.SplitSignalS1 {
 					size = candidateSize{Files: 8, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
-					if tc.name == "S1 donor growth" {
-						size = candidateSize{Files: 9, AddedLines: 300, FileLimit: 5, AddedLineLimit: 200}
+					switch tc.name {
+					case "S1 review growth below material boundary":
+						size.AddedLines = 400
+					case "S1 fifty percent growth":
+						size.AddedLines = 450
+					case "S1 thousand line growth":
+						size.AddedLines = 1300
+					case "S1 donor growth":
+						size.Files = 9
 					}
 				}
 				donor := tc.donor
-				if tc.name == "S12 new donor path" {
+				if tc.name == "S12 new donor path" || tc.name == "S1 donor growth" {
 					donor = []string{"a.go", "b.go"}
 				}
 				failure := tc.failure

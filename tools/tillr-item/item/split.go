@@ -1576,19 +1576,22 @@ func CurrentSplitScopeDigest(r *store.Reader, itemID string) (string, error) {
 	return splitScopeDigest(r, itemID, amendmentID)
 }
 
-// splitScopeDigest digests (edit_revision, amendment, landing cycle count) of an item.
+// splitScopeDigest digests (item generation, edit_revision, amendment, landing cycle count).
 func splitScopeDigest(r *store.Reader, itemID, amendmentID string) (string, error) {
 	rev, err := CurrentEditRevision(r, itemID)
 	if err != nil {
 		return "", err
 	}
-	var landings int64
+	var generation, landings int64
+	if err := r.QueryRow(`SELECT generation FROM items WHERE item_id=?`, itemID).Scan(&generation); err != nil {
+		return "", Internalf("reading generation of %s: %v", itemID, err)
+	}
 	if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='land.landing' AND json_valid(payload)
 		AND json_extract(payload,'$.result')='landed'
 		AND COALESCE(NULLIF(json_extract(payload,'$.item_id'),''), CASE WHEN object_type='item' THEN object_id ELSE '' END)=?`, itemID).Scan(&landings); err != nil {
 		return "", Internalf("counting landings of %s: %v", itemID, err)
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "edit_revision=%d\namendment=%s\nlandings=%d\n", rev, amendmentID, landings))
+	sum := sha256.Sum256(fmt.Appendf(nil, "generation=%d\nedit_revision=%d\namendment=%s\nlandings=%d\n", generation, rev, amendmentID, landings))
 	return fmt.Sprintf("%x", sum[:]), nil
 }
 
@@ -1800,21 +1803,26 @@ func RecordSplitRejection(ctx context.Context, tx *store.Tx, itemID, designRunID
 	return err
 }
 
-const (
-	s1NoSplitMinFileMargin = 2
-	s1NoSplitMinLineMargin = 100
-	s1NoSplitGrowthDivisor = 10 // 10%
-)
+const s1NoSplitMaterialLineGrowth = 1000
 
+// s1WithinNoSplitHysteresis carries a no-split answer forward unless the
+// candidate has grown by at least 50% or 1,000 added lines. File-count growth
+// is bounded separately by the answered donor path set in verifier routing.
 func s1WithinNoSplitHysteresis(prev, sig SplitSignal) bool {
-	fileMargin := max(s1NoSplitMinFileMargin, prev.Files/s1NoSplitGrowthDivisor)
-	lineMargin := max(s1NoSplitMinLineMargin, prev.AddedLines/s1NoSplitGrowthDivisor)
-	return sig.Files <= prev.Files+fileMargin && sig.AddedLines <= prev.AddedLines+lineMargin
+	growth := sig.AddedLines - prev.AddedLines
+	if growth <= 0 {
+		return true
+	}
+	return growth < s1NoSplitMaterialLineGrowth && growth < prev.AddedLines/2+prev.AddedLines%2
 }
 
 func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, error) {
+	scope, err := CurrentSplitScopeDigest(r, itemID)
+	if err != nil {
+		return false, err
+	}
 	rows, err := r.Query(
-		`SELECT signals FROM split_calls WHERE item_id=? AND status=?`,
+		`SELECT signals, scope_digest FROM split_calls WHERE item_id=? AND status=?`,
 		itemID, SplitCallStatusNoSplit,
 	)
 	if err != nil {
@@ -1823,8 +1831,12 @@ func S1AnsweredNoSplit(r *store.Reader, itemID string, sig SplitSignal) (bool, e
 	defer rows.Close()
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		var answeredScope string
+		if err := rows.Scan(&raw, &answeredScope); err != nil {
 			return false, err
+		}
+		if answeredScope != scope {
+			continue
 		}
 		var signals []SplitSignal
 		if err := json.Unmarshal(raw, &signals); err != nil {

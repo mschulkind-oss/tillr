@@ -177,6 +177,9 @@ func TestSplitCallPlanningRoutesToDesignSeatAndHoldsWhenUnavailable(t *testing.T
 	if d.RunRequest == nil || d.RunRequest.Backend != "designer" {
 		t.Fatalf("unexpected RunRequest: %+v", d.RunRequest)
 	}
+	if d.RunRequest.PostLandingAttempt != 0 {
+		t.Fatalf("split-call design request post_landing_attempt = %d, want omitted", d.RunRequest.PostLandingAttempt)
+	}
 }
 
 func TestSplitCallDesignBriefIncludesRequiredContextAndAnswerContract(t *testing.T) {

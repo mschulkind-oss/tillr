@@ -1414,6 +1414,15 @@ func TestRefusalAttemptAnnotationResetsOnChangedEnding(t *testing.T) {
 	if changed.ConsecutiveRefusalAttempts != 1 {
 		t.Fatalf("changed ending streak = %d, want 1", changed.ConsecutiveRefusalAttempts)
 	}
+	split := refusalPayload{ItemID: "item-a", Step: RefusalGate, Detail: "same failure", Evidence: "same-evidence"}
+	candidate.SplitCall = &item.SplitCall{}
+	candidate.Request = &run.Request{RunID: "run-item-a-a6-n1", Attempt: 6}
+	if err := l.annotateRefusalAttempts(context.Background(), candidate, &split); err != nil {
+		t.Fatal(err)
+	}
+	if split.PostLandingAttempt != 0 || split.ConsecutiveRefusalAttempts != 1 {
+		t.Fatalf("split-call refusal annotation counted as build attempt: %+v", split)
+	}
 }
 
 func TestConflictAnswerConditionWaitAddedDuringCheckHoldsRedispatch(t *testing.T) {

@@ -763,6 +763,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var finishedTerminalCounts map[string]int
 	var nodeMaxByItem map[string]int
 	var landedAttempts map[string]int
+	var splitCallAttempts map[string]map[int]bool
 	if err := readTx(func(r *store.Reader) error {
 		for i := range items {
 			row := items[i]
@@ -815,6 +816,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return storelog.ReadFailure(err)
 		}
 		landedAttempts, err = readLandedAttemptsForItems(r, openItemIDs)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		splitCallAttempts, err = readSplitCallDesignAttempts(r, openItemIDs)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1225,7 +1230,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			dispatchScopeActive:     dispatchScopeActive,
 			dispatchIntakeSources:   dispatchScopeSet,
 			admittedByDispatchScope: admittedByDispatchScope,
-			DesignHistory:           designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, nodeCounts: nodeCounts, requests: requests,
+			DesignHistory:           designHistory, inputs: inputs, InputDecisions: inputDecisions, InputDecisionsLoaded: inputDecisionsLoaded, InputDecisionReader: singleReader, readTx: readTx, Works: works, Attempts: attempts, LandedAttempts: landedAttempts, SplitCallAttempts: splitCallAttempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 			depgraphEvalCache: map[string]depgraph.Result{},
 			backendHoldCache:  map[string]cachedBackendHold{},
@@ -2638,7 +2643,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		if reason := p.cycleWinnerReason[item.ItemID]; reason != "" {
 			decision.CycleResolution = reason
 		}
-		if decision.Attempt > 0 && decision.PostLandingAttempt == 0 {
+		if decision.Attempt > 0 && decision.PostLandingAttempt == 0 && decision.SplitCall == nil {
 			decision.PostLandingAttempt = p.postLandingAttemptFor(item.ItemID, decision.Attempt)
 		}
 		if decision.RunRequest != nil {
@@ -2831,6 +2836,8 @@ type Planner struct {
 	DocumentRoot   string
 	Attempts       map[string]int
 	LandedAttempts map[string]int
+	// SplitCallAttempts records design split-call ordinals that do not represent a build attempt.
+	SplitCallAttempts map[string]map[int]bool
 	// nodeCounts is each item's highest attempt backed by a node run, which an operator retry reuses.
 	nodeCounts map[string]int
 	// requests holds the ids of filed requests, which have no item block.
@@ -6105,13 +6112,89 @@ func (p *planner) postLandingAttemptFor(id string, attempt int) int {
 		return 0
 	}
 	landed := p.LandedAttempts[id]
-	if landed <= 0 {
-		return attempt
+	result := attempt
+	if landed > 0 {
+		if attempt <= landed {
+			return 1
+		}
+		result = attempt - landed
 	}
-	if attempt <= landed {
+	for ordinal := range p.SplitCallAttempts[id] {
+		if ordinal > landed && ordinal < attempt {
+			result--
+		}
+	}
+	if result < 1 {
 		return 1
 	}
-	return attempt - landed
+	return result
+}
+
+func readSplitCallDesignAttempts(r *store.Reader, itemIDs []string) (map[string]map[int]bool, error) {
+	out := map[string]map[int]bool{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := min(start+chunk, len(itemIDs))
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := r.Query(`SELECT item_id, design_run_id FROM split_calls
+			WHERE item_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+`)
+			AND design_run_id <> ''`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var itemID, runID string
+			if err := rows.Scan(&itemID, &runID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if attempt := drainmodel.AttemptFromRunID(itemID, runID); attempt > 0 {
+				if out[itemID] == nil {
+					out[itemID] = map[int]bool{}
+				}
+				out[itemID][attempt] = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	rows, err := r.Query(`SELECT object_id, json_extract(payload,'$.run_id') FROM events
+		WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.family')='split-call'
+		AND COALESCE(json_extract(payload,'$.run_id'),'') <> ''`, AuxiliaryAttemptKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	want := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		want[id] = true
+	}
+	for rows.Next() {
+		var itemID, runID string
+		if err := rows.Scan(&itemID, &runID); err != nil {
+			return nil, err
+		}
+		if !want[itemID] {
+			continue
+		}
+		if attempt := drainmodel.AttemptFromRunID(itemID, runID); attempt > 0 {
+			if out[itemID] == nil {
+				out[itemID] = map[int]bool{}
+			}
+			out[itemID][attempt] = true
+		}
+	}
+	return out, rows.Err()
 }
 
 func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {

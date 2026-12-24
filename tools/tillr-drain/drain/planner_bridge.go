@@ -115,12 +115,18 @@ type (
 	verdictComparison     = internalplanner.VerdictComparison
 )
 
+const AuxiliaryAttemptKind = internalplanner.AuxiliaryAttemptKind
+
 var (
 	pendingHistoryKinds = internalplanner.PendingHistoryKinds
 	pendingFolds        = &internalplanner.PendingFolds
 	planDefinitionCalls = internalplanner.PlanDefinitionCalls
 	planItemsHook       = internalplanner.PlanItemsHook
 )
+
+func readSplitCallDesignAttempts(r *store.Reader, itemIDs []string) (map[string]map[int]bool, error) {
+	return internalplanner.ReadSplitCallDesignAttempts(r, itemIDs)
+}
 
 func newPendingHistoryState() *pendingHistoryState { return internalplanner.NewPendingHistoryState() }
 func readPending(r *store.Reader) (map[string]*pendingWork, error) {

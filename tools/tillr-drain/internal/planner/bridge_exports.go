@@ -136,6 +136,9 @@ func ReadEdges(r *store.Reader) (map[string][]ItemEdge, error) { return readEdge
 func ReadLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
 	return readLandedAttemptsForItems(r, itemIDs)
 }
+func ReadSplitCallDesignAttempts(r *store.Reader, itemIDs []string) (map[string]map[int]bool, error) {
+	return readSplitCallDesignAttempts(r, itemIDs)
+}
 
 func (p *Planner) FreeLaneForItem(itemID string, express bool) (string, bool) {
 	return p.freeLaneForItem(itemID, express)
