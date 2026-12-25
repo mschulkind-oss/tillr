@@ -921,9 +921,13 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					if c.Mover != "" {
 						actor = c.Mover
 					}
-					action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc)
+					action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc, item.WaitingSource)
 					row.Class, row.Mover = "needs you", actor+"; "+action
 					row.Why += missing
+					if boundaryNoSplitHold(item.WaitingSource) && item.WaitingReason != "" {
+						// The stored hold names the boundary wait; a later conflict must not replace its reason.
+						row.Why = strings.TrimPrefix(item.WaitingSource, "conflict:") + ": " + item.WaitingReason
+					}
 				}
 			}
 		}
@@ -944,7 +948,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					}
 					row.Class, row.Mover = "needs you", actor+"; resolve the recorded hold"
 					if c.ConflictID != "" {
-						action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc)
+						action, missing := ownerConflictAction(c, item.ItemID, item.DesignDoc, item.WaitingSource)
 						row.Mover = actor + "; " + action
 						row.Why += missing
 					}

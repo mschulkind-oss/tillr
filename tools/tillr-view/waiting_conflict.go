@@ -49,11 +49,17 @@ type waitingConflict struct {
 // change its design seat would not split. The remedy is the item's fence, not a document.
 const noSplitConflictPrefix = "boundary-no-split-"
 
+// boundaryNoSplitHold reports whether the item's stored hold is a boundary-no-split wait,
+// even when a later conflict event has since recorded a different conflict on the item.
+func boundaryNoSplitHold(waitSource string) bool {
+	return strings.HasPrefix(waitSource, "conflict:"+noSplitConflictPrefix)
+}
+
 // ownerConflictAction names the owner's next move on a conflict, and the note to add to
 // the reason when neither the conflict nor the item names a document. A conflict without
 // a body reference is not enough to say that no document exists.
-func ownerConflictAction(c waitingConflict, itemID, designDoc string) (action, missing string) {
-	if strings.HasPrefix(c.ConflictID, noSplitConflictPrefix) {
+func ownerConflictAction(c waitingConflict, itemID, designDoc, waitSource string) (action, missing string) {
+	if strings.HasPrefix(c.ConflictID, noSplitConflictPrefix) || boundaryNoSplitHold(waitSource) {
 		return "widen the item's allowed_paths (or its document's tillr:item directive) to cover the whole change, then retry; tillr drain why --item " + itemID + " names the command", ""
 	}
 	if c.BodyRef == "" && designDoc == "" {

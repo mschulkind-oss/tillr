@@ -86,9 +86,11 @@ type storeItem struct {
 	RoadmapMilestone string
 	Waiter           string
 	WaitingReason    string
-	Express          bool
-	Finished         bool
-	HasFinding       bool
+	// WaitingSource is the stored hold's source, such as conflict:boundary-no-split-<run>.
+	WaitingSource string
+	Express       bool
+	Finished      bool
+	HasFinding    bool
 }
 
 // storeCriterion is one row of item_criteria.
@@ -497,6 +499,7 @@ func enrichSnapshotItems(r *store.Reader, items []storeItem) ([]storeItem, error
 		}
 		for i := range items {
 			items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
+			items[i].WaitingSource = waiting[items[i].ItemID].Source
 		}
 	}
 	express, err := readExpressItemSetFor(r, ids)
@@ -609,6 +612,7 @@ func readItems(r *store.Reader) ([]storeItem, error) {
 	}
 	for i := range items {
 		items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
+		items[i].WaitingSource = waiting[items[i].ItemID].Source
 		items[i].Express = express[items[i].ItemID]
 	}
 	return items, nil
@@ -932,6 +936,7 @@ func enrichOpenItems(r *store.Reader, items []storeItem, finished map[string]boo
 		}
 		for i := range items {
 			items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
+			items[i].WaitingSource = waiting[items[i].ItemID].Source
 		}
 	}
 	return items, nil
@@ -1329,7 +1334,7 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 			return storeItem{}, false, err
 		}
 		if w != nil {
-			it.Waiter, it.WaitingReason = w.Waiter, w.Reason
+			it.Waiter, it.WaitingReason, it.WaitingSource = w.Waiter, w.Reason, w.Source
 		}
 	}
 	one := []storeItem{it}
