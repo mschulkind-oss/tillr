@@ -1014,9 +1014,18 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 Reduce review cost and bank verified progress without admitting the later platform backlog.
 
 1. **Deliver the [partial-delivery and forward-progress ratchets](design/partial-delivery-and-forward-progress-ratchets.md).** Cover the ratchet binary roll cache, partial judge landing, bounded re-review, early split with banking, breaker progress banking, non-test heavy-red forward fixes, per-check pass banking, selective donor carry-over, offer-check wall pause, and failed-checks-first re-gating. Complete the remaining decisions at [`OQ-PFR1`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) through [`OQ-PFR7`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7).
-2. **Add the zero-cost front door for `conflict-answer` `check`.** Put a deterministic path and symbol linter in front of the expensive [check seat](reference/tillr-conflict-answer-check.md).
-3. **Drop the unused `open` step from `scouted-design`.** Remove the expensive step in [designer scouts](design/tillr-designer-scouts.md) ahead of the unified Context DAG and Designer Context pass.
-4. **Make split decisions cheap and early.** Complete lean-charter consolidation on `git-lean`, move `split-call` to the cheap `plan` seat, and let workers end `work` nodes early with a split.
+2. [Judge-accepted incremental landing (`ACCEPT-PARTIAL`, `D-JL42`)](design/accept-partial-landing.md)
+   ([build plan](design/accept-partial-landing-plan.md)): implements Mechanism 2 on the owner's
+   2026-12-18 ruling — adds the `accept-partial` judge outcome, `remaining` list, and
+   `request_partial_followups` transactional single-follow-up filing in `tools/tillr-item`
+   (`ap1`), then wires drain gate/landing routing, form-rejection resume, and judge brief updates
+   in `tools/tillr-drain` with unit tests and `yolo-packs/tillr` mirror sync (`ap2`, zero
+   open-question waits; up-front plan-seat sizing before attempt 1 is deferred to its own
+   `sizing` follow-up to be evaluated against
+   [proportionate ceremony](design/proportionate-ceremony-and-drain-velocity.md)).
+3. **Add the zero-cost front door for `conflict-answer` `check`.** Put a deterministic path and symbol linter in front of the expensive [check seat](reference/tillr-conflict-answer-check.md).
+4. **Drop the unused `open` step from `scouted-design`.** Remove the expensive step in [designer scouts](design/tillr-designer-scouts.md) ahead of the unified Context DAG and Designer Context pass.
+5. **Make split decisions cheap and early.** Complete lean-charter consolidation on `git-lean`, move `split-call` to the cheap `plan` seat, and let workers end `work` nodes early with a split.
 
 ### Tier 1–2: Fast tests, caching, and drain decomposition
 
