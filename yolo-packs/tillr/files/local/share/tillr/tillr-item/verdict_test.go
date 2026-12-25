@@ -48,7 +48,7 @@ func agentVerdict(t *testing.T) verdictInput {
 	return verdictInput{
 		ItemID: "item_042", CriterionID: "c1", CriterionHash: hashOf(frozenText),
 		Verdict: "done", ClaimClass: "verification-only", Reason: "the committed path exists and the check is green",
-		Evidence: []string{"commit:0f1e2d", "gate-verdict-7"}, EvaluatedHead: judgeGit(t, "HEAD"), EvaluatedTree: judgeGit(t, "HEAD^{tree}"),
+		Evidence: []string{"commit:0f1e2d", "gate-verdict-7"}, EvaluatedHead: judgeCandidate(t).head, EvaluatedTree: judgeCandidate(t).tree,
 		Workflow: "review@v1", EvaluatorNode: "verify", GraphSHA256: hashOf(selectedGraph),
 		ActorKind: "agent", Actor: "lane-7", JudgedActor: "lane-3",
 	}
@@ -109,8 +109,12 @@ func recordVerdict(t *testing.T, db string, v verdictInput) (int, []byte) {
 // recordVerdictAt records a verdict at an injected clock. Workflow authority has no expiry.
 func recordVerdictAt(t *testing.T, db string, v verdictInput, now string) (int, []byte) {
 	t.Helper()
-	return run(t, "verdict", "record", "--store", db, "--input",
-		input(t, envelope(t, "item.verdict", "verdict-rec", v)), "--now", now)
+	args := []string{"verdict", "record", "--store", db, "--input",
+		input(t, envelope(t, "item.verdict", "verdict-rec", v)), "--now", now}
+	if v.ActorKind == "agent" {
+		return runWithJudgeCandidate(t, args...)
+	}
+	return run(t, args...)
 }
 
 // assertRefused asserts one face's answer is a negative decision under the named rule,
@@ -303,7 +307,7 @@ func TestVerdictRecordFlagsUsePersistedBinding(t *testing.T) {
 	v.GraphSHA256 = ""
 	v.EvaluatedHead = ""
 	v.EvaluatedTree = ""
-	c, o := run(t, "verdict", "record", "--store", db, "--input", input(t, envelope(t, "item.verdict", "flags", v)), "--now", issuedAt, "--workflow", "review@v1", "--evaluator-node", "verify", "--graph-sha256", hashOf(selectedGraph), "--head", judgeGit(t, "HEAD"))
+	c, o := runWithJudgeCandidate(t, "verdict", "record", "--store", db, "--input", input(t, envelope(t, "item.verdict", "flags", v)), "--now", issuedAt, "--workflow", "review@v1", "--evaluator-node", "verify", "--graph-sha256", hashOf(selectedGraph), "--head", judgeCandidate(t).head)
 	if c != 0 {
 		t.Fatalf("flags: %d %s", c, o)
 	}
@@ -363,7 +367,7 @@ func TestEvaluatorAuthorityDoesNotExpire(t *testing.T) {
 		if _, exists := payload["grant_id"]; exists {
 			t.Fatal("new verdict retained a grant")
 		}
-		if payload["workflow"] != "review@v1" || payload["evaluator_node"] != "verify" || payload["graph_sha256"] != hashOf(selectedGraph) || payload["evaluated_tree"] != judgeGit(t, "HEAD^{tree}") {
+		if payload["workflow"] != "review@v1" || payload["evaluator_node"] != "verify" || payload["graph_sha256"] != hashOf(selectedGraph) || payload["evaluated_tree"] != judgeCandidate(t).tree {
 			t.Fatalf("missing provenance: %v", payload)
 		}
 	}

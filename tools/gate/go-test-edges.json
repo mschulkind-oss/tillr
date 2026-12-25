@@ -291,6 +291,98 @@
       "config/tillr/workflows/conflict-answer@v1.json"
     ]
   },
+  "github.com/mschulkind-oss/tillr-drain/internal/domainpolicy": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-drain/internal/alertrouting/alert-triage.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/internal/candland/candidate-landing.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/internal/checkloop/check-round.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/internal/lanelease/lane-lease.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/schema/backend-closure-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-drain/schema/trunk-proof-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-item/item/hold-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-item/item/item-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-land/schema/candidate-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-land/schema/landing-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-roll/roll/roll-lifecycle.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-run/run/lane-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr-run/run/run-store.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr/heavy/heavy-proof.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ],
+      "tools/tillr/watch/watch-episode.sm": [
+        "TestMigratedHoldPolicyRejectsBrokenContracts",
+        "TestMigratedHoldsBindGeneratedStatesAndExecutableHandlers"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/internal/alertrouting/alert-triage.sm",
+      "tools/tillr-drain/internal/candland/candidate-landing.sm",
+      "tools/tillr-drain/internal/checkloop/check-round.sm",
+      "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+      "tools/tillr-drain/internal/lanelease/lane-lease.sm",
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
+      "tools/tillr-drain/schema/backend-closure-store.sm",
+      "tools/tillr-drain/schema/trunk-proof-store.sm",
+      "tools/tillr-item/item/hold-store.sm",
+      "tools/tillr-item/item/item-store.sm",
+      "tools/tillr-land/schema/candidate-store.sm",
+      "tools/tillr-land/schema/landing-store.sm",
+      "tools/tillr-roll/roll/roll-lifecycle.sm",
+      "tools/tillr-run/run/lane-store.sm",
+      "tools/tillr-run/run/run-store.sm",
+      "tools/tillr/heavy/heavy-proof.sm",
+      "tools/tillr/watch/watch-episode.sm"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-drain/internal/flowgraph": {
     "reads": [
       "tools/tillr-drain/drain/testdata/workflow-check/"
@@ -1969,7 +2061,22 @@
         "TestShippedRulesLintCleanAgainstGitLeanCharter"
       ],
       "config/tillr/gate-policy.json": [
-        "TestConditionUnprobedOpenRule"
+        "TestConditionUnprobedOpenRule",
+        "TestDrainCheckpointNotRestartedRule",
+        "TestDrainEndedWorkLargeRule",
+        "TestDrainEndedWorkSavedRule",
+        "TestDrainLaneKeptRule",
+        "TestDrainProcessCPUHighRule",
+        "TestDrainRestartUnansweredRuleGroupsByRole",
+        "TestDrainTrunkFixerProvedQueuedRule",
+        "TestDrainWorktreeBudgetOvershootRule",
+        "TestGateDrainStallsRule",
+        "TestLandRepeatedSquashConflictsRule",
+        "TestRunCannotEndRulesLint",
+        "TestRunScratchProcessLiveRule",
+        "TestShippedRuleReceiversMatchAlertTriageDesign",
+        "TestTrunkProofLagRuleLint",
+        "TestWatchLintRealRepo"
       ],
       "tools/tillr/examples/": [
         "TestDrainRepeatedItemConflictsRule",
@@ -2319,6 +2426,7 @@
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "github.com/mschulkind-oss/tillr-trace": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
@@ -2347,14 +2455,17 @@
     ],
     "read_tests": {
       "config/tillr/backend-policy.json": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "config/tillr/seats.json": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "config/tillr/workflows/": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
@@ -2363,26 +2474,32 @@
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "tools/tillr-run/backends/": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "tools/tillr-run/shims/": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "tools/tillr-trace/bash-shim.sh": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "tools/tillr-view/": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "yolo-packs/tillr/skills/tillr-designs/SKILL.md": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ],
       "yolo-packs/tillr/skills/tillr-operating/SKILL.md": [
+        "TestArchiveBuildAndCrossCompile",
         "TestFailedBuildInstallsNothing",
         "TestInstalledPrefixRunsOutsideTheCheckout"
       ]

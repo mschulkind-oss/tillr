@@ -285,7 +285,7 @@ if [ ! -x "$built" ]; then
 				elif [ "$standalone_test_env_lint" -eq 1 ]; then
 					CGO_ENABLED=0 GOFLAGS=-trimpath go build -tags test_env_lint_standalone -o "$tmp" test_env_lint.go test_env_lint_standalone.go
 				else
-					CGO_ENABLED=0 GOFLAGS=-trimpath go build -o "$tmp" .
+					CGO_ENABLED=0 GOFLAGS=-trimpath go build -buildvcs=false -o "$tmp" .
 				fi
 			) || exit 1
 			if [ -x "$built" ]; then

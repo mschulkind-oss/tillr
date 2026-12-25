@@ -3,6 +3,7 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,24 +63,61 @@ func clearGitRepoEnv(env []string) []string {
 	return kept
 }
 
-// judgeGitCache holds each resolved ref: the checkout does not move while the suite runs,
-// and a rev-parse per fixture and per face call was a process spawn each.
-var judgeGitCache sync.Map
+type judgeCandidateRepo struct {
+	root, head, tree string
+}
 
-func judgeGit(t *testing.T, ref string) string {
-	t.Helper()
-	if v, ok := judgeGitCache.Load(ref); ok {
-		return v.(string)
-	}
-	cmd := exec.Command("git", "rev-parse", ref)
-	cmd.Env = clearGitRepoEnv(os.Environ())
-	out, err := cmd.CombinedOutput()
+// Use a private candidate: a shared clone may store its objects outside the test's sandbox.
+var openJudgeCandidate = sync.OnceValues(func() (judgeCandidateRepo, error) {
+	root, err := os.MkdirTemp(scratchRoot(), "judge-candidate-")
 	if err != nil {
-		t.Fatalf("git: %v: %s", err, out)
+		return judgeCandidateRepo{}, err
 	}
-	sha := strings.TrimSpace(string(out))
-	judgeGitCache.Store(ref, sha)
-	return sha
+	repo := judgeCandidateRepo{root: root}
+	for _, args := range [][]string{
+		{"init", "--object-format=sha1", "-q"},
+		{"-c", "user.name=Test Judge", "-c", "user.email=judge@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "candidate"},
+		{"rev-parse", "--verify", "HEAD"},
+		{"rev-parse", "--verify", "HEAD^{tree}"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = clearGitRepoEnv(os.Environ())
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			_ = os.RemoveAll(root)
+			return judgeCandidateRepo{}, fmt.Errorf("git %v: %w: %s", args, err, out)
+		}
+		if args[0] == "rev-parse" {
+			if args[2] == "HEAD" {
+				repo.head = strings.TrimSpace(string(out))
+			} else {
+				repo.tree = strings.TrimSpace(string(out))
+			}
+		}
+	}
+	judgeCandidateRoot = root
+	return repo, nil
+})
+
+var judgeCandidateRoot string
+
+func judgeCandidate(t *testing.T) judgeCandidateRepo {
+	t.Helper()
+	repo, err := openJudgeCandidate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func runWithJudgeCandidate(t *testing.T, args ...string) (int, []byte) {
+	t.Helper()
+	root := judgeCandidate(t).root
+	return runWithIO(t, "", map[string]string{
+		"GIT_DIR":       filepath.Join(root, ".git"),
+		"GIT_WORK_TREE": root,
+	}, false, args...)
 }
 
 func judgeFixture(t *testing.T) (string, map[string]any) {
@@ -100,7 +138,8 @@ func judgeSharedFixture(t *testing.T) (string, func() map[string]any) {
 		t.Fatalf("apply: %d %s", code, out)
 	}
 	selectEvaluator(t, db, selectedGraph)
-	head, tree := judgeGit(t, "HEAD"), judgeGit(t, "HEAD^{tree}")
+	candidate := judgeCandidate(t)
+	head, tree := candidate.head, candidate.tree
 	return db, func() map[string]any {
 		entries := []any{}
 		for _, c := range p.Criteria {
@@ -116,8 +155,8 @@ func judgeRun(t *testing.T, db string, file map[string]any, extra ...string) (in
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"judge", "--store", db, "--item", "item_042", "--input", input(t, string(raw)), "--head", judgeGit(t, "HEAD"), "--actor", "review:run-judge:session-judge:route", "--judged-actor", "write:run-writer:session-writer:route", "--workflow", "review@v1", "--evaluator-node", "verify", "--graph-sha256", hashOf(selectedGraph), "--now", issuedAt}
-	return run(t, append(args, extra...)...)
+	args := []string{"judge", "--store", db, "--item", "item_042", "--input", input(t, string(raw)), "--head", judgeCandidate(t).head, "--actor", "review:run-judge:session-judge:route", "--judged-actor", "write:run-writer:session-writer:route", "--workflow", "review@v1", "--evaluator-node", "verify", "--graph-sha256", hashOf(selectedGraph), "--now", issuedAt}
+	return runWithJudgeCandidate(t, append(args, extra...)...)
 }
 
 func TestJudgeIntakeRefusalsAreAtomic(t *testing.T) {
@@ -169,7 +208,7 @@ func TestJudgeIntakeRefusalsAreAtomic(t *testing.T) {
 
 func TestJudgeIntakeRecordsAllAndLandedEvidence(t *testing.T) {
 	db, file := judgeFixture(t)
-	code, out := judgeRun(t, db, file, "--landed", judgeGit(t, "HEAD"))
+	code, out := judgeRun(t, db, file, "--landed", judgeCandidate(t).head)
 	if code != 0 || strings.TrimSpace(string(out)) != "pass" {
 		t.Fatalf("judge: %d %s", code, out)
 	}
@@ -188,7 +227,7 @@ func TestJudgeIntakeRecordsAllAndLandedEvidence(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &v); err != nil {
 			t.Fatal(err)
 		}
-		if v.Actor != "review:run-judge:session-judge:route" || v.JudgedActor != "write:run-writer:session-writer:route" || v.EvaluatedHead != judgeGit(t, "HEAD") || len(v.Landed) != 1 || v.Landed[0] != judgeGit(t, "HEAD") || len(v.Evidence) != 2 || !strings.Contains(strings.Join(v.Evidence, " "), "commit:"+judgeGit(t, "HEAD")) {
+		if v.Actor != "review:run-judge:session-judge:route" || v.JudgedActor != "write:run-writer:session-writer:route" || v.EvaluatedHead != judgeCandidate(t).head || len(v.Landed) != 1 || v.Landed[0] != judgeCandidate(t).head || len(v.Evidence) != 2 || !strings.Contains(strings.Join(v.Evidence, " "), "commit:"+judgeCandidate(t).head) {
 			t.Fatalf("bad provenance: %+v", v)
 		}
 	}

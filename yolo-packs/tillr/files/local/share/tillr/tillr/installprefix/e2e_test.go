@@ -28,7 +28,7 @@ func TestInstalledPrefixRunsOutsideTheCheckout(t *testing.T) {
 	cellar := filepath.Join(base, "Cellar", "tillr", "0.0.0-test")
 	linkBin := filepath.Join(base, "homebrew", "bin")
 
-	if err := installprefix.Install(installprefix.Options{Root: root, Prefix: cellar}); err != nil {
+	if err := installprefix.Install(installprefix.Options{Root: root, Prefix: cellar, DisableVCSStamp: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(linkBin, 0o755); err != nil {

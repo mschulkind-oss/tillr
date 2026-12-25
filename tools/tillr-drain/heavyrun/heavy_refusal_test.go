@@ -77,18 +77,10 @@ func TestSuiteGuardFailsAProofAimedAtTheRealRepository(t *testing.T) {
 	if CommonGuard == nil {
 		t.Skip("not inside a repository")
 	}
-	t.Setenv("GIT_CEILING_DIRECTORIES", "")
-	// Durable scratch may be a separate mount below the guarded repository.
-	t.Setenv("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
-	// A scratch directory inside an enclosing repository resolves to that repository, as does cwd.
-	targets := []string{"."}
-	if dir := scratchUnderDurable(t); len(realCommonDirs(dir)) > 0 {
-		targets = append(targets, dir)
-	}
-	for _, target := range targets {
-		if _, err := HeavyDirectory(context.Background(), target); err == nil || !strings.Contains(err.Error(), "real repository") {
-			t.Fatalf("guard did not fire for %s: %v", target, err)
-		}
+	// The nested-clone fixture below covers discovery from scratch without relying
+	// on whether the actual scratch directory has a readable checkout above it.
+	if _, err := HeavyDirectory(context.Background(), "."); err == nil || !strings.Contains(err.Error(), "real repository") {
+		t.Fatalf("guard did not fire for the test checkout: %v", err)
 	}
 }
 

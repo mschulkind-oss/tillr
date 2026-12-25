@@ -99,7 +99,7 @@ func TestReconcileFlagsContradictoryTuples(t *testing.T) {
 		"INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, release_after_attempt, created_at, updated_at) VALUES ('h1','held-new','active','gate-stall','operator',2,1,1)",
 	)
 	read(t, path, func(r *store.Reader) {
-		fs, err := statepartition.ReconcileSnapshot(r)
+		snapshot, err := statepartition.ReadSnapshotForItems(r, []string{"blocked-run", "paused-lease", "landed-bare", "open-final", "held-new"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,6 +107,7 @@ func TestReconcileFlagsContradictoryTuples(t *testing.T) {
 			"blocked-run": statepartition.FaultBlockedRunning, "paused-lease": statepartition.FaultBlockedLeased,
 			"landed-bare": statepartition.FaultLandedNoReceipt, "open-final": statepartition.FaultFinalReceiptOpen, "held-new": statepartition.FaultHoldViolatedByRun,
 		}
+		fs := statepartition.Reconcile(snapshot)
 		got := kinds(fs)
 		for id, k := range want {
 			if got[id] != k {
@@ -182,7 +183,7 @@ func TestPartitionPlacesEveryItemInOneBucket(t *testing.T) {
 		"ready": statepartition.BucketReady, "waits": statepartition.BucketNotReady, "fresh": statepartition.BucketNotReady, "bad": statepartition.BucketInvalid,
 	}
 	read(t, path, func(r *store.Reader) {
-		p, err := statepartition.PartitionSnapshot(r)
+		p, err := statepartition.PartitionSnapshotForItems(r, []string{"terminal", "active", "settling", "held", "ready", "waits", "fresh", "bad"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -692,7 +693,7 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			blast, err := statepartition.AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshotForItems(r, []string{parentID, "item-dependent", "item-bare-landed"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -713,7 +714,7 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 			}
 
 			for name, snap := range map[string]func() (statepartition.Partition, error){
-				"full": func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) },
+				"active": func() (statepartition.Partition, error) { return statepartition.PartitionSnapshot(r) },
 				"scoped": func() (statepartition.Partition, error) {
 					return statepartition.PartitionSnapshotForItems(r, []string{parentID, "item-dependent"})
 				},
@@ -722,8 +723,12 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := p.Of(parentID); got != statepartition.BucketTerminal {
-					t.Errorf("%s: parent bucket = %q, want %q (faults=%+v)", name, got, statepartition.BucketTerminal, p.Faults)
+				wantParent := statepartition.BucketTerminal
+				if name == "active" {
+					wantParent = "" // The active sweep does not place finished blockers.
+				}
+				if got := p.Of(parentID); got != wantParent {
+					t.Errorf("%s: parent bucket = %q, want %q (faults=%+v)", name, got, wantParent, p.Faults)
 				}
 				if got := p.Of("item-dependent"); got != statepartition.BucketReady {
 					t.Errorf("%s: dependent bucket = %q, want %q (faults=%+v)", name, got, statepartition.BucketReady, p.Faults)
@@ -749,7 +754,7 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			blast, err := statepartition.AssessSnapshot(r)
+			blast, err := statepartition.AssessSnapshotForItems(r, []string{parentID, "item-dependent"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -775,11 +780,11 @@ func TestReconcileSplitParentLandedWithoutReceipt(t *testing.T) {
 		)
 
 		read(t, path, func(r *store.Reader) {
-			fs, err := statepartition.ReconcileSnapshot(r)
+			snapshot, err := statepartition.ReadSnapshotForItems(r, []string{parentID, part1})
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := kinds(fs)
+			got := kinds(statepartition.Reconcile(snapshot))
 			if got[parentID] != statepartition.FaultLandedNoReceipt || got[part1] != statepartition.FaultLandedNoReceipt {
 				t.Fatalf("got faults %v, want %s for both %s and %s", got, statepartition.FaultLandedNoReceipt, parentID, part1)
 			}

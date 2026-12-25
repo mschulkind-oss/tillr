@@ -78,12 +78,13 @@ func TestArchiveBuildAndCrossCompile(t *testing.T) {
 	root := checkoutRoot(t)
 	tarball := filepath.Join(t.TempDir(), "dist", "tillr_0.1.0_linux_arm64.tar.gz")
 	err := installprefix.Install(installprefix.Options{
-		Root:     root,
-		Tarball:  tarball,
-		GOOS:     "linux",
-		GOARCH:   "arm64",
-		Strip:    true,
-		Programs: []installprefix.Program{{Name: "tillr-trace", Module: "tillr-trace"}},
+		Root:            root,
+		Tarball:         tarball,
+		DisableVCSStamp: true,
+		GOOS:            "linux",
+		GOARCH:          "arm64",
+		Strip:           true,
+		Programs:        []installprefix.Program{{Name: "tillr-trace", Module: "tillr-trace"}},
 	})
 	if err != nil {
 		t.Fatalf("Install(Tarball): %v", err)

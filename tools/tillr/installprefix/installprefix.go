@@ -77,6 +77,8 @@ type Options struct {
 	Strip bool
 	// RequireObservatory fails if tools/tillr-view/web/dist/index.html is absent.
 	RequireObservatory bool
+	// DisableVCSStamp omits Git metadata when the checkout history is unavailable.
+	DisableVCSStamp bool
 	// Programs overrides the executables to build; nil builds all of Programs.
 	Programs []Program
 	// Stdout receives progress lines; nil discards them.
@@ -159,7 +161,7 @@ func Install(opts Options) error {
 	if err := os.MkdirAll(binStage, 0o755); err != nil {
 		return err
 	}
-	if err := buildAll(root, programs, revision, binStage, opts.GOOS, opts.GOARCH, strip, opts.RequireObservatory, out); err != nil {
+	if err := buildAll(root, programs, revision, binStage, opts.GOOS, opts.GOARCH, strip, opts.RequireObservatory, opts.DisableVCSStamp, out); err != nil {
 		return err
 	}
 
@@ -206,7 +208,7 @@ func Install(opts Options) error {
 	return nil
 }
 
-func buildAll(root string, programs []Program, revision, binStage, goos, goarch string, strip, requireObservatory bool, out io.Writer) error {
+func buildAll(root string, programs []Program, revision, binStage, goos, goarch string, strip, requireObservatory, disableVCSStamp bool, out io.Writer) error {
 	if len(programs) == 0 {
 		return nil
 	}
@@ -232,7 +234,7 @@ func buildAll(root string, programs []Program, revision, binStage, goos, goarch 
 			for idx := range jobs {
 				var buf bytes.Buffer
 				p := programs[idx]
-				err := build(root, p, revision, filepath.Join(binStage, p.Name), goos, goarch, strip, requireObservatory, &buf)
+				err := build(root, p, revision, filepath.Join(binStage, p.Name), goos, goarch, strip, requireObservatory, disableVCSStamp, &buf)
 				results[idx] = buildResult{log: buf.String(), err: err}
 			}
 		}()
@@ -249,9 +251,9 @@ func buildAll(root string, programs []Program, revision, binStage, goos, goarch 
 	return nil
 }
 
-func build(root string, program Program, revision, output, goos, goarch string, strip, requireObservatory bool, out io.Writer) error {
+func build(root string, program Program, revision, output, goos, goarch string, strip, requireObservatory, disableVCSStamp bool, out io.Writer) error {
 	moduleDir := filepath.Join(root, "tools", program.Module)
-	args := []string{"build", "-buildvcs=true", "-trimpath"}
+	args := []string{"build", fmt.Sprintf("-buildvcs=%t", !disableVCSStamp), "-trimpath"}
 	if program.Module == "tillr-view" {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(viewDistIndexRel))); err == nil {
 			args = append(args, "-tags", "observatory")

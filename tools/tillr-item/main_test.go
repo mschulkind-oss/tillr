@@ -53,6 +53,11 @@ func runTests(m *testing.M) int {
 	_ = os.Unsetenv("TILLR_ITEM_ID")
 	defer binBuilder.Cleanup()
 	defer func() {
+		if judgeCandidateRoot != "" {
+			_ = os.RemoveAll(judgeCandidateRoot)
+		}
+	}()
+	defer func() {
 		if charterTemplateDir != "" {
 			_ = os.RemoveAll(charterTemplateDir)
 		}
