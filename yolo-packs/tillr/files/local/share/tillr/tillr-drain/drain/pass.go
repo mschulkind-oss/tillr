@@ -4029,7 +4029,12 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	}
 	detail := c.step + ": " + c.outcome.err.Error()
 	ctx := context.Background()
-	if l.holdItemFault(ctx, Candidate{ItemID: c.itemID, RunID: c.id, LaneID: c.laneID}, reason, detail) == nil {
+	err := l.holdItemFault(ctx, Candidate{ItemID: c.itemID, RunID: c.id, LaneID: c.laneID}, reason, detail)
+	if err == nil {
+		return true
+	}
+	// A finished item settles as terminal: it takes no settle-failed hold, runless or not.
+	if asItemTerminal(err) != nil {
 		return true
 	}
 	// A terminal item's run is not judged, so its fault is recorded without the run.

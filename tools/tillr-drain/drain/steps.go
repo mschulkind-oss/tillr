@@ -3,7 +3,6 @@ package drain
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1858,12 +1857,14 @@ func (s *ProcessSteps) refuseFinishedItemMove(ctx context.Context, itemID, state
 	}
 	defer s2.Close()
 	return s2.ReadTx(ctx, func(r *store.Reader) error {
-		var current string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&current); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
+		closed, current, err := itemClosedInStore(r, itemID)
+		if err != nil {
 			return err
+		}
+		// A closed item is refused even for a same-state write: the subprocess would take
+		// that write as no move and report success for an item that is finished.
+		if closed {
+			return &itemTerminalError{ItemID: itemID, State: current, Step: "item-state " + state}
 		}
 		if current == state {
 			return nil
@@ -1915,13 +1916,42 @@ func (s *ProcessSteps) itemState(ctx context.Context, itemID, runID, state strin
 				Reason string `json:"reason"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(out, &rejection) == nil && rejection.Kind == item.RejectionKind && rejection.Payload.Rule == ReasonCriteriaUnjudged {
-			return &completionFault{ReasonCriteriaUnjudged, rejection.Payload.Reason}
+		if json.Unmarshal(out, &rejection) == nil && rejection.Kind == item.RejectionKind {
+			switch rejection.Payload.Rule {
+			case ReasonCriteriaUnjudged:
+				return &completionFault{ReasonCriteriaUnjudged, rejection.Payload.Reason}
+			case "closed-use-reopen", "state-terminal":
+				// The item went terminal after the preflight read and before this write. It is
+				// the item's terminal state, not an external failure to hold as settle-failed.
+				return &itemTerminalError{ItemID: itemID, State: s.storedItemState(ctx, itemID), Step: "item-state " + state}
+			}
 		}
 		return Externalf("%s state %s %s: %v: %s %s",
 			s.ItemBin, itemID, state, err, stderr.String(), strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// storedItemState reads an item's current state for a terminal answer. It answers "" when the
+// store cannot be read: the answer is terminal either way, and only its message is affected.
+func (s *ProcessSteps) storedItemState(ctx context.Context, itemID string) string {
+	if s.Store == "" {
+		return ""
+	}
+	s2, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return ""
+	}
+	defer s2.Close()
+	var state string
+	if err := s2.ReadTx(ctx, func(r *store.Reader) error {
+		_, current, err := itemClosedInStore(r, itemID)
+		state = current
+		return err
+	}); err != nil {
+		return ""
+	}
+	return state
 }
 
 // exitCode reads a span's exit status: -1 when the program could not be started, which is the
