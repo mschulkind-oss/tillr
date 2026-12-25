@@ -1046,13 +1046,16 @@ person who did not need to be asked.
   `item-state landed`, leaving mirrored `item-design-*` items immediately dispatchable in
   `state=in-queue`, `seat=plan`.
 
-- [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor](design/detached-gate-abs-paths.md)
-  ([build plan](design/detached-gate-abs-paths-plan.md)): normalizes `--root` and resolved
-  `--store` in `loopFace` (`tools/tillr-drain/main.go`) and normalizes `gateDir`, `specPath`,
-  non-empty `detachedGateSpec` path fields, and `s.Root`-derived gate output environment paths with
-  `filepath.Abs` in `startOrAttachDetachedGate` (`tools/tillr-drain/drain/steps.go`) before
-  spawning `--tillr-gate-supervisor` with `cmd.Dir = candidate.Worktree` (`dga1`, zero
-  open-question waits).
+- [Normalize relative `--root`, `--store`, and spec paths with `filepath.Abs` for the detached gate supervisor](reference/detached-gate-abs-paths.md):
+  built on `main` (`8a7b07fc`, `bca98a87` under designer's decisions
+  [`D-DGA1`](reference/detached-gate-abs-paths.md#D-DGA1)–[`D-DGA3`](reference/detached-gate-abs-paths.md#D-DGA3),
+  which the owner may overturn) and graduated to `CURRENT`. Normalizes `--root`, resolved
+  `--store`, and non-empty `--lane-root` with `filepath.Abs` in `loopFace`
+  (`tools/tillr-drain/main.go`) and defensively normalizes `s.Root`, `s.Store`,
+  `candidate.Worktree`, `gateDir`, `specPath`, `cmd.Dir`, non-empty `detachedGateSpec` path
+  fields, and `s.Root`-derived gate output environment paths in `startOrAttachDetachedGate`
+  (`tools/tillr-drain/drain/steps.go`) before spawning `--tillr-gate-supervisor` inside
+  `candidate.Worktree`.
 
 - [Trunk-proof quarantine commit anti-cascade guard](reference/trunk-proof-quarantine-cascade.md):
   built on `main` (`d116175c` under designer's decisions
