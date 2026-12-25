@@ -190,3 +190,183 @@ func TestToolCallStallDetectorCycles(t *testing.T) {
 		}
 	})
 }
+
+const pollCommand = "wharf job wait p1-cen5 --timeout 100s 2>&1 | tail -1; wharf job logs p1-cen5 -n 2 2>&1 | tail -2 | cut -c1-250"
+
+// claudePollLine is a Claude assistant line that calls Bash with command.
+func claudePollLine(id, command string) []byte {
+	return []byte(fmt.Sprintf(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":%q}}]}}`, id, command))
+}
+
+// claudeResultLine is the user line Claude writes when a tool call finishes.
+func claudeResultLine(id, content string, isError bool) []byte {
+	return []byte(fmt.Sprintf(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%q,"is_error":%t}]}}`, id, content, isError))
+}
+
+// claudeFeed sends one Claude Bash call and its result and returns the first stall either raises.
+func claudeFeed(d *toolCallStallDetector, id, command, content string, isError bool) *toolCallStall {
+	if got := d.observeLine(claudePollLine(id, command)); got != nil {
+		return got
+	}
+	return d.observeLine(claudeResultLine(id, content, isError))
+}
+
+func TestToolCallStallDetectorChangedOutput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("advancing quick polls do not stall", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(0)
+		for i := 1; i <= 3*DefaultToolCallStallThreshold; i++ {
+			if got := claudeFeed(d, fmt.Sprintf("b%d", i), pollCommand, fmt.Sprintf("elapsed=%ds", i*10), false); got != nil {
+				t.Fatalf("advancing poll %d stalled: %+v", i, got)
+			}
+		}
+	})
+
+	t.Run("identical results stall at the threshold", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(0)
+		for i := 1; i <= DefaultToolCallStallThreshold; i++ {
+			got := claudeFeed(d, fmt.Sprintf("b%d", i), pollCommand, "elapsed=1430s", false)
+			if i < DefaultToolCallStallThreshold {
+				if got != nil {
+					t.Fatalf("unchanged poll %d stalled early: %+v", i, got)
+				}
+				continue
+			}
+			if got == nil || got.Shape != "identical" || got.Streak != DefaultToolCallStallThreshold || got.Tool != "Bash" {
+				t.Fatalf("expected identical stall on poll %d, got %+v", i, got)
+			}
+		}
+	})
+
+	t.Run("advancing then stopped stalls after a threshold of unchanged polls", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(0)
+		// Polls 1-3 advance; polls 4 onward repeat poll 3's output. The last change clears
+		// the count, so the stall comes on the threshold'th unchanged poll after it.
+		stalledAt := 3 + DefaultToolCallStallThreshold
+		for i := 1; i <= stalledAt; i++ {
+			content := fmt.Sprintf("elapsed=%ds", min(i, 3)*100)
+			got := claudeFeed(d, fmt.Sprintf("b%d", i), pollCommand, content, false)
+			if i < stalledAt {
+				if got != nil {
+					t.Fatalf("poll %d stalled before the unchanged run was long enough: %+v", i, got)
+				}
+				continue
+			}
+			if got == nil || got.Shape != "identical" || got.Streak != DefaultToolCallStallThreshold {
+				t.Fatalf("expected stall on poll %d, got %+v", i, got)
+			}
+		}
+	})
+
+	t.Run("period-2 cycle with one member advancing does not stall", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(DefaultToolCallStallThreshold)
+		const other = "wharf job logs p1-cen5"
+		for i := 1; i <= 2*DefaultToolCallStallThreshold; i++ {
+			if got := claudeFeed(d, fmt.Sprintf("a%d", i), pollCommand, fmt.Sprintf("elapsed=%ds", i), false); got != nil {
+				t.Fatalf("advancing member of cycle stalled at round %d: %+v", i, got)
+			}
+			if got := claudeFeed(d, fmt.Sprintf("o%d", i), other, "steady", false); got != nil {
+				t.Fatalf("steady member stalled alongside advancing member at round %d: %+v", i, got)
+			}
+		}
+	})
+
+	t.Run("period-2 cycle with neither member changing stalls", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(DefaultToolCallStallThreshold)
+		const other = "wharf job logs p1-cen5"
+		var got *toolCallStall
+		for i := 1; i <= DefaultToolCallStallThreshold/2; i++ {
+			if got = claudeFeed(d, fmt.Sprintf("a%d", i), pollCommand, "steady", false); got != nil && i < DefaultToolCallStallThreshold/2 {
+				t.Fatalf("cycle stalled early at round %d: %+v", i, got)
+			}
+			if got != nil {
+				break
+			}
+			got = claudeFeed(d, fmt.Sprintf("o%d", i), other, "steady", false)
+			if got != nil {
+				break
+			}
+		}
+		if got == nil || got.Shape != "cycle" || got.Period != 2 || got.Streak != DefaultToolCallStallThreshold {
+			t.Fatalf("expected period-2 cycle stall with unchanged results, got %+v", got)
+		}
+	})
+
+	t.Run("subagent results do not clear the parent count", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(0)
+		for i := 1; i <= DefaultToolCallStallThreshold; i++ {
+			got := claudeFeed(d, fmt.Sprintf("p%d", i), pollCommand, "steady", false)
+			if i < DefaultToolCallStallThreshold {
+				if got != nil {
+					t.Fatalf("parent poll %d stalled early: %+v", i, got)
+				}
+			} else if got == nil || got.Streak != DefaultToolCallStallThreshold {
+				t.Fatalf("expected parent stall on poll %d, got %+v", i, got)
+			}
+			// A subagent's call and result, which the detector never counted, change every time.
+			sub := fmt.Sprintf(`{"type":"assistant","parent_tool_use_id":"p%d","message":{"role":"assistant","content":[{"type":"tool_use","id":"s%d","name":"Bash","input":{"command":"ls"}}]}}`, i, i)
+			if d.observeLine([]byte(sub)) != nil {
+				t.Fatalf("subagent call counted on poll %d", i)
+			}
+			if d.observeLine(claudeResultLine(fmt.Sprintf("s%d", i), fmt.Sprintf("listing %d", i), false)) != nil {
+				t.Fatalf("subagent result stalled the parent on poll %d", i)
+			}
+		}
+	})
+
+	t.Run("a changed error flag with the same content clears the count", func(t *testing.T) {
+		t.Parallel()
+		d := newToolCallStallDetector(0)
+		// Polls 1-5 succeed, poll 6 and onward fail with the same text. Only the flag
+		// changes at poll 6, so the stall comes at poll 14, not at poll 8.
+		stalledAt := 5 + 1 + DefaultToolCallStallThreshold
+		for i := 1; i <= stalledAt; i++ {
+			got := claudeFeed(d, fmt.Sprintf("e%d", i), pollCommand, "same text", i >= 6)
+			if i < stalledAt {
+				if got != nil {
+					t.Fatalf("poll %d stalled before the error flag run was long enough: %+v", i, got)
+				}
+				continue
+			}
+			if got == nil || got.Streak != DefaultToolCallStallThreshold {
+				t.Fatalf("expected stall on poll %d, got %+v", i, got)
+			}
+		}
+	})
+
+	t.Run("pi tool_execution_end output paired by toolCallId", func(t *testing.T) {
+		t.Parallel()
+		for _, changing := range []bool{true, false} {
+			d := newToolCallStallDetector(0)
+			var got *toolCallStall
+			for i := 1; i <= DefaultToolCallStallThreshold; i++ {
+				start := fmt.Sprintf(`{"type":"tool_execution_start","toolCallId":"x%d","toolName":"bash","args":{"command":%q}}`, i, pollCommand)
+				text := "steady"
+				if changing {
+					text = fmt.Sprintf("elapsed=%ds", i)
+				}
+				end := fmt.Sprintf(`{"type":"tool_execution_end","toolCallId":"x%d","toolName":"bash","result":{"content":[{"type":"text","text":%q}]},"isError":false}`, i, text)
+				if got = d.observeLine([]byte(start)); got != nil {
+					break
+				}
+				got = d.observeLine([]byte(end))
+				if got != nil {
+					break
+				}
+			}
+			if changing && got != nil {
+				t.Fatalf("advancing pi output stalled: %+v", got)
+			}
+			if !changing && (got == nil || got.Streak != DefaultToolCallStallThreshold) {
+				t.Fatalf("expected stall for unchanged pi output, got %+v", got)
+			}
+		}
+	})
+}

@@ -1,6 +1,8 @@
 package run
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"strings"
 	"time"
@@ -31,6 +33,12 @@ type toolCallStallDetector struct {
 	seenIDs    map[string]struct{}
 	history    []toolCallEntry
 	bashStarts map[string]time.Time
+	// callSigs maps the ID of each counted call to its signature until that call's
+	// result arrives, so a result can be attributed to the call it answers.
+	callSigs map[string]string
+	// results holds, per signature, the digest of the last result seen for it. It
+	// survives a cleared history (D-WO7).
+	results map[string][sha256.Size]byte
 }
 
 func newToolCallStallDetector(threshold int) *toolCallStallDetector {
@@ -43,6 +51,28 @@ func newToolCallStallDetector(threshold int) *toolCallStallDetector {
 	return &toolCallStallDetector{
 		threshold: threshold,
 		seenIDs:   make(map[string]struct{}),
+		callSigs:  make(map[string]string),
+		results:   make(map[string][sha256.Size]byte),
+	}
+}
+
+// observeResults applies D-WO7 to each result the line carries. A result is read only
+// when it answers a call this detector counted; a result for any other ID, such as a
+// subagent's, is ignored. The first result for a signature clears nothing. A later
+// result whose digest differs from the signature's last one clears the counted history.
+func (d *toolCallStallDetector) observeResults(line []byte) {
+	for _, r := range extractToolResults(line) {
+		sig, counted := d.callSigs[r.callID]
+		if !counted {
+			continue
+		}
+		delete(d.callSigs, r.callID)
+		digest := resultDigest(r.content, r.isError)
+		prev, seen := d.results[sig]
+		d.results[sig] = digest
+		if seen && prev != digest {
+			d.history = nil
+		}
 	}
 }
 
@@ -77,6 +107,7 @@ func (d *toolCallStallDetector) observeLine(line []byte) *toolCallStall {
 	if d == nil {
 		return nil
 	}
+	d.observeResults(line)
 	calls := extractNormalizedToolCalls(line)
 	for _, call := range calls {
 		if call.id != "" {
@@ -90,12 +121,16 @@ func (d *toolCallStallDetector) observeLine(line []byte) *toolCallStall {
 		if name == "" {
 			name = "unnamed tool"
 		}
+		sig := name + "\x00" + digest
 		d.history = append(d.history, toolCallEntry{
 			tool:       name,
 			args:       quoted,
 			argsDigest: digest,
-			sig:        name + "\x00" + digest,
+			sig:        sig,
 		})
+		if call.id != "" {
+			d.callSigs[call.id] = sig
+		}
 		if stall := d.detect(); stall != nil {
 			return stall
 		}
@@ -184,6 +219,77 @@ func hasDistinctSignatures(entries []toolCallEntry) bool {
 		}
 	}
 	return false
+}
+
+// rawToolResult is one finished call's output as a stream line carries it: the ID of the
+// call it answers, the raw result content, and the error flag. Content is absent when the
+// line carries no output.
+type rawToolResult struct {
+	callID  string
+	content json.RawMessage
+	isError bool
+}
+
+// extractToolResults reads Claude's tool_result blocks in user lines and Pi's
+// tool_execution_end output. Other lines carry no result.
+func extractToolResults(line []byte) []rawToolResult {
+	var e struct {
+		Type       string          `json:"type"`
+		ToolCallID string          `json:"toolCallId"`
+		Result     json.RawMessage `json:"result"`
+		IsError    bool            `json:"isError"`
+		Message    *struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &e) != nil {
+		return nil
+	}
+	switch e.Type {
+	case "tool_execution_end":
+		if e.ToolCallID == "" || len(bytesTrimSpace(e.Result)) == 0 {
+			return nil
+		}
+		return []rawToolResult{{callID: e.ToolCallID, content: e.Result, isError: e.IsError}}
+	case "user":
+		if e.Message == nil {
+			return nil
+		}
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
+			IsError   bool            `json:"is_error"`
+		}
+		if json.Unmarshal(e.Message.Content, &blocks) != nil {
+			return nil
+		}
+		var out []rawToolResult
+		for _, b := range blocks {
+			if b.Type != "tool_result" || b.ToolUseID == "" || len(bytesTrimSpace(b.Content)) == 0 {
+				continue
+			}
+			out = append(out, rawToolResult{callID: b.ToolUseID, content: b.Content, isError: b.IsError})
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// resultDigest fingerprints a result's content, compacted so that formatting alone does
+// not count as a change, together with its error flag.
+func resultDigest(content json.RawMessage, isError bool) [sha256.Size]byte {
+	var buf bytes.Buffer
+	if isError {
+		buf.WriteByte(1)
+	} else {
+		buf.WriteByte(0)
+	}
+	if json.Compact(&buf, content) != nil {
+		buf.Write(content)
+	}
+	return sha256.Sum256(buf.Bytes())
 }
 
 type rawNormalizedToolCall struct {
