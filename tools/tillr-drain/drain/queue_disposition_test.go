@@ -84,7 +84,7 @@ VALUES (1,'{"input_seq":0,"complete":true,"items":{}}')`)
 	assertCurrentAfter(laneReleasedKind)
 }
 
-func TestPublishQueueDispositionDoesNotAdvanceStalePlan(t *testing.T) {
+func TestPublishQueueDispositionRetainsActualInputDuringConcurrentEvents(t *testing.T) {
 	f, l := passFixture(t)
 	appendEvent := func(kind string) int64 {
 		t.Helper()
@@ -109,25 +109,31 @@ func TestPublishQueueDispositionDoesNotAdvanceStalePlan(t *testing.T) {
 		}
 		return seq
 	}
-	p := queueDispositionFromPlans(nil, appendEvent("item.add"))
-	telemetry := appendEvent("run.offer-check")
-	if published, err := l.publishQueueDisposition(t.Context(), p); err != nil || !published || storedSeq() != telemetry {
-		t.Fatalf("telemetry race did not publish at frontier %d: published=%t err=%v", telemetry, published, err)
-	}
-	appendEvent("item.update")
-	if published, err := l.publishQueueDisposition(t.Context(), p); err != nil || published || storedSeq() != telemetry {
-		t.Fatalf("item mutation advanced stale plan: published=%t err=%v", published, err)
-	}
-	latest := appendEvent("item.conflict")
-	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
+	initial := queueDispositionFromDecisions(nil, appendEvent("item.add"), l.cfg.Now())
+	if err := l.publishQueueDisposition(t.Context(), initial); err != nil {
 		t.Fatal(err)
 	}
-	if got := storedSeq(); got < latest {
-		t.Fatalf("fresh pass with identical classifications stored frontier %d before item conflict %d", got, latest)
+	p := queueDispositionFromDecisions(nil, appendEvent("run.allocate"), l.cfg.Now())
+	appendEvent("drain.lane-released")
+	appendEvent("run.finish")
+	if err := l.publishQueueDisposition(t.Context(), p); err != nil || storedSeq() != p.InputSeq {
+		t.Fatalf("lifecycle race did not retain plan input %d: got %d, err=%v", p.InputSeq, storedSeq(), err)
+	}
+	if err := l.publishQueueDisposition(t.Context(), initial); err != nil || storedSeq() != p.InputSeq {
+		t.Fatalf("older snapshot overwrote newer input %d: got %d, err=%v", p.InputSeq, storedSeq(), err)
+	}
+	if err := l.readStore(t.Context(), func(r *store.Reader) error {
+		_, seq, err := readiness.ReadQueueDisposition(r, nil)
+		if seq != nil {
+			t.Errorf("historical publication was certified as current: %d", *seq)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestLoopPassReplansQueueDispositionWhenItemChangesDuringPlanning(t *testing.T) {
+func TestLoopPassRefreshesQueueDispositionWhenItemChangesDuringPlanning(t *testing.T) {
 	f, l := passFixture(t)
 	var changed int64
 	hook := func(time.Duration) {
@@ -178,5 +184,42 @@ VALUES (1,'{"input_seq":0,"complete":false,"items":{}}')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRefreshQueueDispositionDoesNotRetryUnderSustainedChurn(t *testing.T) {
+	var readsWithoutChurn int
+	for _, churn := range []bool{false, true} {
+		f, l := passFixture(t)
+		reads := 0
+		hook := func(time.Duration) {
+			reads++
+			if churn {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1,'item.update','item','item-other','{}')`)
+					return err
+				})
+			}
+		}
+		readPassPlansReadFinished.Store(&hook)
+		err := l.refreshQueueDisposition(t.Context())
+		readPassPlansReadFinished.Store(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !churn {
+			readsWithoutChurn = reads
+		} else if reads != readsWithoutChurn || reads == 0 {
+			t.Fatalf("refresh read %d times under churn, want %d as without churn", reads, readsWithoutChurn)
+		}
+		if err := l.readStore(t.Context(), func(r *store.Reader) error {
+			_, seq, age, err := readiness.ReadQueueDispositionAt(r, nil, l.cfg.Now())
+			if seq == nil || (age != 0) != churn {
+				t.Errorf("churn=%t: stored snapshot cursor=%v age=%v", churn, seq, age)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

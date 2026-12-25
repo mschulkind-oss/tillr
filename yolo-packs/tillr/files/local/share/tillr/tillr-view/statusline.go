@@ -86,6 +86,8 @@ type statuslinePayload struct {
 	Profile             *profileSummary       `json:"profile,omitempty"`
 	GatePolicy          *gatePolicySummary    `json:"gate_policy,omitempty"`
 	Lanes               []statuslineLane      `json:"lanes"`
+
+	QueueLastPlanned *statuslineLastPlannedQueue `json:"queue_last_planned,omitempty"`
 }
 
 type statuslineStarvation struct {
@@ -373,7 +375,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 			out.PastCutoff = out.Queued - *admittedQueued
 		}
 		out.Blocked = blocked
-		if err := readStatuslineQueueHolds(r, queue, &out); err != nil {
+		if err := readStatuslineQueueHolds(r, queue, now, &out); err != nil {
 			return err
 		}
 
@@ -669,6 +671,10 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 }
 
 func statuslineQueuedCount(p statuslinePayload) string {
+	if last := p.QueueLastPlanned; last != nil {
+		return fmt.Sprintf("%d queued (last planned %s ago: %d ready, %d held)", p.Queued,
+			formatCompactAge(time.Duration(last.AgeMS)*time.Millisecond), last.Runnable, last.Held)
+	}
 	ready := p.RunnableQueued
 	held := p.HeldQueued
 	if p.QueueInputSeq == nil && p.Queued > 0 {

@@ -1328,7 +1328,7 @@ func (l *Loop) passPlansGeneration(ctx context.Context, at time.Time, generation
 }
 
 func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
-	return l.passPlansModeWithHousekeeping(ctx, at, generation, true, nil)
+	return l.passPlansModeWithHousekeeping(ctx, at, generation, true, nil, false)
 }
 
 // reportActorPlanningPass writes the planning-pass end marker that the restart test
@@ -1342,7 +1342,7 @@ func reportActorPlanningPass() {
 		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "(*Loop).passPlansModeWithHousekeeping.func1")
 }
 
-func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool, disposition *readiness.QueueDisposition) ([]plannedApplication, []LaneLease, error) {
+func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool, disposition *readiness.QueueDisposition, dispositionOnly bool) ([]plannedApplication, []LaneLease, error) {
 	if len(l.cfg.ChildEnv) > 0 {
 		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
 	}
@@ -1363,7 +1363,11 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		}
 		var plans []plannedApplication
 		var leases []LaneLease
-		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap, disposition); err != nil {
+		planOut, leaseOut := &plans, &leases
+		if dispositionOnly {
+			planOut, leaseOut = nil, nil
+		}
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, planOut, leaseOut, wtSnap, disposition); err != nil {
 			return nil, nil, err
 		}
 		reportActorPlanningPass()
@@ -1429,7 +1433,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 			l.reportf("loop: consumed %d recorded node answer(s) without an operator retry\n", consumed)
 		}
 	}
-	if !l.isRestartReplaced() {
+	if !dispositionOnly && !l.isRestartReplaced() {
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := migrateLegacyHolds(tx, l.cfg.Root, at)
 			return err
@@ -1452,7 +1456,11 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if l.cfg.ItemWorktrees && !l.nonLanding {
 			wtSnap = l.cachedWorktreeSnapshot()
 		}
-		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap, disposition); err != nil {
+		planOut, leaseOut := &plans, &leases
+		if dispositionOnly {
+			planOut, leaseOut = nil, nil
+		}
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, planOut, leaseOut, wtSnap, disposition); err != nil {
 			return nil, nil, err
 		}
 		if !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
@@ -1682,7 +1690,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	var plannedWaits map[string]item.WaitingOn
 	tick.ObserveQueue = func(r *store.Reader, waits map[string]item.WaitingOn) error {
 		plannedWaits = waits
-		if onlyItem == "" {
+		if onlyItem == "" && plans != nil {
 			return l.recordPlanStoreRows(r, docsGen)
 		}
 		return nil
@@ -1700,6 +1708,30 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
 			needContentVersions = true
 		}
+	}
+	overlayLocalHolds := func() error {
+		for i := range decisions {
+			reason, held, err := holds.heldFor(decisions[i].ItemID)
+			if err != nil {
+				return err
+			}
+			if held && holdEnabled(declaredDef, reason) {
+				decisions[i].Action, decisions[i].Reason, decisions[i].From, decisions[i].To = ActionHold, reason, "held", ""
+				decisions[i].LaneID, decisions[i].RunRequest = "", nil
+				decisions[i].BreakerGeneration = nil
+				identifyDecision(&decisions[i])
+			}
+		}
+		return nil
+	}
+	// A projection has no application fences to build. Use the holds from
+	// the planner input, and leave validation against concurrent writes to readers.
+	if plans == nil {
+		if err := overlayLocalHolds(); err != nil {
+			return err
+		}
+		*disposition = queueDispositionFromDecisions(decisions, queueInputSeq, at)
+		return nil
 	}
 	var folds versionFolds
 	var expressByID, finishedByID, declinedByID map[string]bool
@@ -1770,17 +1802,10 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 				return err
 			}
 		}
+		if err := overlayLocalHolds(); err != nil {
+			return err
+		}
 		for i := range decisions {
-			reason, held, err := holds.heldFor(decisions[i].ItemID)
-			if err != nil {
-				return err
-			}
-			if held && holdEnabled(declaredDef, reason) {
-				decisions[i].Action, decisions[i].Reason, decisions[i].From, decisions[i].To = ActionHold, reason, "held", ""
-				decisions[i].LaneID, decisions[i].RunRequest = "", nil
-				decisions[i].BreakerGeneration = nil
-				identifyDecision(&decisions[i])
-			}
 			versions[i], err = inputVersionFrom(r, decisions[i], folds)
 			if err != nil {
 				return err
@@ -1804,6 +1829,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err := readTx(postPlanRead); err != nil {
 			return err
 		}
+	}
+	if disposition != nil {
+		*disposition = queueDispositionFromDecisions(decisions, queueInputSeq, at)
 	}
 	heldExpressSoFar := map[string]heldExpressItem{}
 	for i, d := range decisions {
@@ -1878,9 +1906,6 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
-	}
-	if disposition != nil {
-		*disposition = queueDispositionFromPlans(*plans, queueInputSeq)
 	}
 	return nil
 }
@@ -4295,23 +4320,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		l.endedLanes.planCollectionMu.Lock()
 		defer l.endedLanes.planCollectionMu.Unlock()
 		defer endPlan()
-		for attempt := 0; ; attempt++ {
-			var disposition readiness.QueueDisposition
-			plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass && attempt == 0, &disposition)
-			if err != nil {
-				return nil, nil, err
-			}
-			l.protectPlannedWorktrees(protectedWorktrees, plans)
-			// Publish each full pass, including empty queues and in-pass replans.
-			if !disposition.Complete {
-				return plans, leases, nil
-			}
-			published, err := l.publishQueueDisposition(ctx, disposition)
-			if published || err != nil || attempt != 0 {
-				return plans, leases, err
-			}
-			// Re-read after an input change, but do not spin under sustained churn.
+		var disposition readiness.QueueDisposition
+		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition, false)
+		if err != nil {
+			return nil, nil, err
 		}
+		l.protectPlannedWorktrees(protectedWorktrees, plans)
+		return plans, leases, l.publishQueueDisposition(ctx, disposition)
 	}
 	plans, leases, err := plan(ctx, at, &timing.TickID)
 	if err != nil {

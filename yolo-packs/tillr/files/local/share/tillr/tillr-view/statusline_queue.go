@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
@@ -22,8 +23,15 @@ type statuslineQueueHold struct {
 	Count  int    `json:"count"`
 }
 
-// readStatuslineQueueHolds trusts only a current, complete planner projection.
-func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, out *statuslinePayload) error {
+type statuslineLastPlannedQueue struct {
+	InputSeq int64 `json:"input_seq"`
+	AgeMS    int64 `json:"age_ms"`
+	Runnable int   `json:"runnable"`
+	Held     int   `json:"held"`
+}
+
+// Keep historical counts separate from the current queue partition.
+func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now time.Time, out *statuslinePayload) error {
 	if len(queue) == 0 {
 		return nil
 	}
@@ -31,9 +39,13 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, out 
 	for i, it := range queue {
 		ids[i] = it.ItemID
 	}
-	summary, seq, err := readiness.ReadQueueDisposition(r, ids)
+	summary, seq, age, err := readiness.ReadQueueDispositionAt(r, ids, now)
 	if err != nil || seq == nil {
 		return err
+	}
+	if age != 0 {
+		out.QueueLastPlanned = &statuslineLastPlannedQueue{InputSeq: *seq, AgeMS: age.Milliseconds(), Runnable: summary.Runnable, Held: summary.Held}
+		return nil
 	}
 	out.QueueInputSeq = seq
 	out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held

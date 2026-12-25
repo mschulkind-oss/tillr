@@ -47,7 +47,7 @@ func seedStatuslineDisposition(t *testing.T, storePath string, complete bool, re
 		if err != nil {
 			return err
 		}
-		p := readiness.QueueDisposition{Complete: complete, InputSeq: seq, Items: map[string]readiness.QueueDispositionItem{}}
+		p := readiness.QueueDisposition{Complete: complete, InputSeq: seq, ReadAtMS: statuslineQueueNow.Add(-time.Minute).UnixMilli(), Items: map[string]readiness.QueueDispositionItem{}}
 		for id, reason := range reasons {
 			action := "hold"
 			if reason == "" {
@@ -293,5 +293,14 @@ func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	check()
+	// A complete recent plan is visible only as historical after a material change.
+	p := statuslineBoth(t, path)
+	last := p.QueueLastPlanned
+	if last == nil || last.Runnable != 2 || last.Held != 0 || last.AgeMS != 60000 ||
+		p.QueueInputSeq != nil || p.RunnableQueued != 0 || p.HeldQueued != 0 ||
+		!strings.Contains(p.Text, "2 queued (last planned 1m ago: 2 ready, 0 held)") {
+		t.Fatalf("recent historical queue was not labeled separately: %+v", p)
+	}
+	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_set(payload,'$.read_at_ms',1)`)
+	check() // Even a complete snapshot is unavailable once it is old.
 }

@@ -50,7 +50,7 @@ func TestDeadPIDRunningRowUnderCurrentLiveLoopReapedAndFreesAgentLimit(t *testin
 
 	// Before reaping, the dead-PID run holds no ordinary pool berth, so item-b is
 	// not held on agent-limit; it waits only for the still-leased lane (no-lane).
-	beforePlans, _, err := l.passPlansModeWithHousekeeping(context.Background(), l.cfg.Now(), nil, false, nil)
+	beforePlans, _, err := l.passPlansModeWithHousekeeping(context.Background(), l.cfg.Now(), nil, false, nil, false)
 	if err != nil {
 		t.Fatalf("passPlansModeWithHousekeeping before reap: %v", err)
 	}

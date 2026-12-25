@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr/store"
@@ -14,6 +15,7 @@ import (
 // A missing item entry is unknown, never implicitly runnable.
 type QueueDisposition struct {
 	InputSeq int64                           `json:"input_seq"`
+	ReadAtMS int64                           `json:"read_at_ms,omitempty"`
 	Complete bool                            `json:"complete"`
 	Items    map[string]QueueDispositionItem `json:"items"`
 }
@@ -67,38 +69,61 @@ func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
 // ReadQueueDisposition returns a partition only if the full pass is still current
 // and has an explicit classification for every queued candidate on this read.
 func ReadQueueDisposition(r *store.Reader, ids []string) (QueueSummary, *int64, error) {
+	summary, seq, _, err := ReadQueueDispositionAt(r, ids, time.Time{})
+	return summary, seq, err
+}
+
+// ReadQueueDispositionAt also permits a recent historical partition for the given
+// candidates. A nonzero returned age means it is not current. A zero clock
+// requests only strictly current data, with no age check.
+func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (QueueSummary, *int64, time.Duration, error) {
+	const maxAge = 5 * time.Minute
 	var raw string
 	err := r.QueryRow(`SELECT payload FROM queue_disposition WHERE singleton=1`).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) || IsMissingTable(err) {
-		return QueueSummary{}, nil, nil
+		return QueueSummary{}, nil, 0, nil
 	}
 	if err != nil {
-		return QueueSummary{}, nil, err
+		return QueueSummary{}, nil, 0, err
 	}
 	var p QueueDisposition
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return QueueSummary{}, nil, err
+		return QueueSummary{}, nil, 0, err
 	}
 	if !p.Complete {
-		return QueueSummary{}, nil, nil
+		return QueueSummary{}, nil, 0, nil
 	}
 	current, err := QueueDispositionCurrent(r, p.InputSeq)
-	if !current || err != nil {
-		return QueueSummary{}, nil, err
+	if err != nil {
+		return QueueSummary{}, nil, 0, err
+	}
+	var age time.Duration
+	if !now.IsZero() && p.ReadAtMS != 0 {
+		age = now.Sub(time.UnixMilli(p.ReadAtMS))
+		if age < 0 || age > maxAge {
+			return QueueSummary{}, nil, 0, nil
+		}
+	}
+	if current {
+		age = 0
+	} else if now.IsZero() || p.ReadAtMS == 0 {
+		return QueueSummary{}, nil, 0, nil
+	} else if age == 0 {
+		age = time.Nanosecond // A race in the same millisecond is still historical.
 	}
 	out := QueueSummary{Total: len(ids)}
 	counts := map[QueueHoldSummary]int{}
 	for _, id := range ids {
 		it, ok := p.Items[id]
 		if !ok {
-			return QueueSummary{}, nil, nil
+			return QueueSummary{}, nil, 0, nil
 		}
 		if it.Runnable {
 			out.Runnable++
 			continue
 		}
 		if it.Hold.Reason == "" {
-			return QueueSummary{}, nil, nil
+			return QueueSummary{}, nil, 0, nil
 		}
 		out.Held++
 		counts[it.Hold]++
@@ -120,5 +145,5 @@ func ReadQueueDisposition(r *store.Reader, ids []string) (QueueSummary, *int64, 
 		}
 		return a.Kind < b.Kind
 	})
-	return out, &p.InputSeq, nil
+	return out, &p.InputSeq, age, nil
 }
