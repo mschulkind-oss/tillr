@@ -218,6 +218,8 @@ type Steps interface {
 // LoopConfig is one loop's parameters: where it works, what it may dispatch, and how it
 // spends.
 type LoopConfig struct {
+	// ContextDAG enables context briefs, cache updates and compaction for this loop.
+	ContextDAG bool
 	// GetEnv reads the environment variables the loop consults in process (TILLR_RUN_BIN for
 	// designer compaction); nil reads the process environment.
 	GetEnv func(string) string

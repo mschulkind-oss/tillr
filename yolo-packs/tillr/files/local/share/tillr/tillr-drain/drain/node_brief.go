@@ -405,7 +405,7 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 	}
 	b.WriteString("\n## Scope and boundaries\n\nRead only: change no file in the target, create no commits, do not run tests or diagnose, do not search past sessions, and never grep, search, or read `.tillr/` (such as `.tillr/state.db`, `.tillr/items/`, `.tillr/loop/`, or `.tillr/lanes/`) — all needed item context is already in this brief; inspect only repository source files. Write only the declared output file in the output directory above.\n\n")
 	b.WriteString("## Seats\n\nThis step runs on the `classify` seat (read-only).\n\n")
-	if s.Root != "" {
+	if s.ContextDAG && s.Root != "" {
 		routeBody := v["TASK"]
 		if requestWords != nil {
 			routeBody = string(requestWords)
@@ -815,7 +815,7 @@ func scoutReportBody(report string) string {
 // drainCompactionRequests runs one bounded compaction pass for queued requests when the scout
 // seat is mapped. It never fails the pass: missing configuration skips cleanly.
 func (l *Loop) drainCompactionRequests(ctx context.Context) {
-	if l.cfg.Root == "" || l.cfg.Policy == nil {
+	if !l.cfg.ContextDAG || l.cfg.Root == "" || l.cfg.Policy == nil {
 		return
 	}
 	if l.cfg.CompactionScout == nil && (l.cfg.Steps == nil || l.cfg.LaneRoot == "") {
@@ -840,7 +840,7 @@ func (l *Loop) drainCompactionRequests(ctx context.Context) {
 // startCompactionStep runs one compaction drain in the background, single-flight, so a pass
 // never waits on a scout run.
 func (l *Loop) startCompactionStep(ctx context.Context) {
-	if !l.actors.CompactionActive.CompareAndSwap(false, true) {
+	if !l.cfg.ContextDAG || !l.actors.CompactionActive.CompareAndSwap(false, true) {
 		return
 	}
 	go func() {

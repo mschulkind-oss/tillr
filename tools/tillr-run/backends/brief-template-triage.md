@@ -57,7 +57,7 @@ These are seats tillr runs as nodes; a worker cannot start one.
 ## Method
 
 1. Read the episode metadata, timeline bundle, and correlation context above.
-2. Start from the Alert Evidence Bundle at the end of this brief (episode, store excerpt, failing log tail, attempts, recent trunk commits, matched topic digest). Inspect further (`tillr drain why`, `tillr item show`, logs, or read-only `git` / store inspection) only for evidence the bundle does not contain, to establish the exact cause.
+2. Start from the Alert Evidence Bundle at the end of this brief (episode, store excerpt, failing log tail, attempts, recent trunk commits, matched topic digest if enabled). Inspect further (`tillr drain why`, `tillr item show`, logs, or read-only `git` / store inspection) only for evidence the bundle does not contain, to establish the exact cause.
 3. Search open and recently landed items for an existing item owning the exact same cause (matching failing check, conflicting paths, fault reason/step, or adapter error - never title similarity alone).
 4. If the cause and item match are clear:
    - Link the existing item (`linked`), or

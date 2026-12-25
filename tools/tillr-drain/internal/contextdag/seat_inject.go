@@ -59,6 +59,7 @@ func ClassifyContextSection(ctx context.Context, input RouteInput, baseSHA strin
 
 // AlertEvidenceInput names one alert episode for the deterministic Alert Evidence Bundle.
 type AlertEvidenceInput struct {
+	SkipContextDAG bool
 	RepoRoot       string
 	BaseSHA        string
 	StorePath      string
@@ -78,13 +79,18 @@ func BuildAlertEvidenceBundle(ctx context.Context, in AlertEvidenceInput) string
 	var b strings.Builder
 	b.WriteString("## Alert Evidence Bundle\n\n")
 	b.WriteString("Deterministic, precomputed evidence for this episode. Use it to reach a decision without broad store or log archaeology.\n\n")
-	b.WriteString(ExpansionGuidance("triage"))
-	b.WriteString("\n")
+	if !in.SkipContextDAG {
+		b.WriteString(ExpansionGuidance("triage"))
+		b.WriteString("\n")
+	}
 	if strings.TrimSpace(in.EpisodeMetadata) != "" {
 		b.WriteString("### Episode\n\n" + strings.TrimSpace(in.EpisodeMetadata) + "\n\n")
 	}
 	b.WriteString(alertStoreExcerpt(ctx, in))
 	b.WriteString(recentTrunkCommits(ctx, in.RepoRoot))
+	if in.SkipContextDAG {
+		return boundedEvidence(b.String(), evidenceMaxBytes)
+	}
 	body := in.EpisodeMetadata
 	if vars := strings.TrimSpace(in.VariablesJSON); vars != "" && !strings.Contains(body, vars) {
 		body += "\n" + vars

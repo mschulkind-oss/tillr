@@ -285,7 +285,7 @@ func (l *Loop) reloadReviewRules(ctx context.Context, tip string) {
 // reloadSettingsOnLanding re-reads .tillr.toml when a trunk landing changed it.
 // Settings consulted per pass, run or landing (roll, push, land.regenerators, comments, workflows.default,
 // sync.roadmaps, candidate_size, prose, intake) take effect immediately. Startup-only
-// settings (trunk.branch, lanes.express) stay at their running values and raise a
+// settings (trunk.branch, lanes.express, context_dag) stay at their running values and raise a
 // settings-drift alarm until the loop restarts or a later landing matches them.
 func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	if l.cfg.Root == "" || tip == "" {
@@ -339,6 +339,10 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	}
 
 	var diffNames, diffDetails []string
+	if next.ContextDAG != l.cfg.ContextDAG {
+		diffNames = append(diffNames, "context_dag")
+		diffDetails = append(diffDetails, fmt.Sprintf("context_dag (running %t, file %t)", l.cfg.ContextDAG, next.ContextDAG))
+	}
 	runningTrunk := l.trunkRef()
 	if next.TrunkBranch() != runningTrunk {
 		diffNames = append(diffNames, "trunk.branch")

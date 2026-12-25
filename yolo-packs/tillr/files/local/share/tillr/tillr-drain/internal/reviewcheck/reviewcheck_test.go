@@ -521,11 +521,13 @@ func TestExpansionBriefsIncludeFactCheckRulingsAndQueryGuidance(t *testing.T) {
 		VerdictPath:     "verdict.json",
 		FactCheckReport: fc,
 		RulingsRoadmap:  rr,
+		ContextDAG:      true,
 	})
 	landBrief := LandingBrief(LandingInput{
 		ChangedPaths:    []string{"tools/a.go"},
 		FactCheckReport: fc,
 		RulingsRoadmap:  rr,
+		ContextDAG:      true,
 	})
 	planBrief := PlanBrief(PlanInput{
 		PlanPath:        "docs/design/x-plan.md",
@@ -533,12 +535,14 @@ func TestExpansionBriefsIncludeFactCheckRulingsAndQueryGuidance(t *testing.T) {
 		VerdictPath:     "verdict.json",
 		FactCheckReport: fc,
 		RulingsRoadmap:  rr,
+		ContextDAG:      true,
 	})
 	auditBrief := AuditBrief(AuditInput{
 		DocPath:         "docs/design/x.md",
 		VerdictPath:     "verdict.json",
 		FactCheckReport: fc,
 		RulingsRoadmap:  rr,
+		ContextDAG:      true,
 	})
 
 	for name, brief := range map[string]string{

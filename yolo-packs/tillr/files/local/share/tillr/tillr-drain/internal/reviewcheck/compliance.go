@@ -37,6 +37,7 @@ type ComplianceInput struct {
 	VerdictPath     string
 	FactCheckReport string
 	RulingsRoadmap  string
+	ContextDAG      bool
 }
 
 const complianceInstructions = `You are the compliance officer for a change before it lands. You did not write
@@ -87,7 +88,7 @@ func ComplianceBrief(in ComplianceInput) string {
 			fmt.Fprintf(&b, "\n#### %s\n\n%s\n", r.ID, strings.TrimSpace(r.Text))
 		}
 	}
-	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap, in.ContextDAG)
 	b.WriteString("\n## Changed files\n")
 	remaining := ComplianceMaxTotalBytes
 	for _, f := range in.Files {
@@ -122,11 +123,14 @@ func ComplianceBrief(in ComplianceInput) string {
 	return b.String()
 }
 
-func appendContextPreflight(b *strings.Builder, factCheckReport, rulingsRoadmap string) {
+func appendContextPreflight(b *strings.Builder, factCheckReport, rulingsRoadmap string, contextDAG bool) {
 	if s := strings.TrimSpace(factCheckReport); s != "" {
 		b.WriteString("\n## Fact-Check Preflight\n\n")
 		b.WriteString(s)
 		b.WriteByte('\n')
+	}
+	if !contextDAG {
+		return
 	}
 	if s := strings.TrimSpace(rulingsRoadmap); s != "" {
 		b.WriteString("\n## Rulings & Roadmap Digest (`docs:rulings-roadmap`)\n\n")

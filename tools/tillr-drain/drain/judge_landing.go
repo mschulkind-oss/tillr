@@ -1295,16 +1295,21 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 	if cacheRoot == "" {
 		cacheRoot = fcRoot
 	}
-	rulingsSnapshot, _ := contextdag.LoadOrBuildRulingsRoadmap(ctx, cacheRoot, cacheRoot, c.BaseSHA)
+	var rulingsRoadmap string
+	if l.cfg.ContextDAG {
+		snapshot, _ := contextdag.LoadOrBuildRulingsRoadmap(ctx, cacheRoot, cacheRoot, c.BaseSHA)
+		rulingsRoadmap = snapshot.Body
+	}
 	fcReport, _ := contextdag.BuildFactCheckReport(ctx, contextdag.FactCheckInput{
-		RepoRoot:       fcRoot,
-		CacheRoot:      cacheRoot,
-		BaseSHA:        c.BaseSHA,
-		HeadSHA:        c.HeadSHA,
-		ChangedPaths:   changed,
-		CandidateTexts: candidateTexts,
-		CandidateDiff:  candidateDiff,
-		RulingsRoadmap: rulingsSnapshot.Body,
+		RepoRoot:           fcRoot,
+		CacheRoot:          cacheRoot,
+		BaseSHA:            c.BaseSHA,
+		HeadSHA:            c.HeadSHA,
+		ChangedPaths:       changed,
+		CandidateTexts:     candidateTexts,
+		CandidateDiff:      candidateDiff,
+		RulingsRoadmap:     rulingsRoadmap,
+		SkipRulingsRoadmap: !l.cfg.ContextDAG,
 	})
 	fingerprint := postgatereview.FingerprintContext{
 		BaseSHA:       c.BaseSHA,
@@ -1321,7 +1326,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 	// The item's stored topics, design doc and title route the seats' linked context, as the
 	// stage brief routes it. A candidate with no stored item routes by its touched paths alone.
 	var itemRoute contextdag.RouteInput
-	if c.ItemID != "" && l.cfg.Store != "" {
+	if l.cfg.ContextDAG && c.ItemID != "" && l.cfg.Store != "" {
 		if recorded, err := readStagedItem(ctx, l.cfg.Store, cacheRoot, c.ItemID); err == nil {
 			itemRoute = contextdag.RouteInput{Title: recorded.Title, ExplicitTags: recorded.Topics, SourceDoc: recorded.DesignDoc}
 		}
@@ -1329,6 +1334,9 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 	// seatFacts appends the seat's linked design/topic digest to the fact-check preflight.
 	seatFactsMemo := make(map[string]string)
 	seatFacts := func(seat string) string {
+		if !l.cfg.ContextDAG {
+			return fcReport.Rendered
+		}
 		if memo, ok := seatFactsMemo[seat]; ok {
 			return memo
 		}
@@ -1351,7 +1359,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			Policies:        cls.Rulebooks,
 			VerdictPath:     postGateVerdictToken,
 			FactCheckReport: seatFacts("compliance"),
-			RulingsRoadmap:  fcReport.RulingsRoadmap,
+			RulingsRoadmap:  fcReport.RulingsRoadmap, ContextDAG: l.cfg.ContextDAG,
 		}
 		seen := map[string]bool{}
 		for _, m := range cls.Rulebooks {
@@ -1380,11 +1388,11 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			return nil, err
 		}
 		in := reviewcheck.LandingInput{
-			BriefInput:         brief,
-			ProgramChanged:     cls.Landing.ProgramChanged,
-			ChangedPaths:       changed,
-			FactCheckReport:    seatFacts("review"),
-			RulingsRoadmap:     fcReport.RulingsRoadmap,
+			BriefInput:      brief,
+			ProgramChanged:  cls.Landing.ProgramChanged,
+			ChangedPaths:    changed,
+			FactCheckReport: seatFacts("review"),
+			RulingsRoadmap:  fcReport.RulingsRoadmap, ContextDAG: l.cfg.ContextDAG,
 			RequestWordsSuffix: reqSuffix,
 		}
 		readers = append(readers, postgatereview.LandingReader(in, fingerprint))
@@ -1400,7 +1408,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 			readers = append(readers, postgatereview.PlanReader(reviewcheck.PlanInput{
 				PlanPath: p, PlanText: after[p], TopicPath: topic, TopicText: topicText,
 				OpenQuestions: openQuestionIDs(topicText), VerdictPath: postGateVerdictToken,
-				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap,
+				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap, ContextDAG: l.cfg.ContextDAG,
 			}, fingerprint))
 		}
 	}
@@ -1408,7 +1416,7 @@ func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules
 		for _, p := range cls.DesignAudit.Files {
 			in := reviewcheck.AuditInput{
 				DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken,
-				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap,
+				FactCheckReport: reviewFacts, RulingsRoadmap: fcReport.RulingsRoadmap, ContextDAG: l.cfg.ContextDAG,
 			}
 			readers = append(readers, postgatereview.AuditReader(in, fingerprint))
 		}

@@ -28,6 +28,9 @@ func TestContextCommandStatusShowAndCompact(t *testing.T) {
 	git("init", "-q")
 	git("config", "user.name", "Test")
 	git("config", "user.email", "test@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("context_dag = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("fixture\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -221,10 +224,26 @@ func initContextCommandRepo(t *testing.T) string {
 	runGit("init", "-q")
 	runGit("config", "user.name", "Test")
 	runGit("config", "user.email", "test@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("context_dag = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("fixture\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit("add", ".")
 	runGit("commit", "-qm", "fixture")
 	return root
+}
+
+func TestContextDAGCommandsDisabledByDefault(t *testing.T) {
+	root := t.TempDir()
+	for _, command := range [][]string{{"status"}, {"show", "topic-overview"}, {"query", "topic-overview"}, {"compact"}} {
+		t.Run(command[0], func(t *testing.T) {
+			args := append(append([]string{"context"}, command...), "--root", root)
+			var output, stderr bytes.Buffer
+			if code := dispatchWithWriters(args, &output, &stderr); code != record.ExitUsage || output.Len() != 0 || !strings.Contains(stderr.String(), "set context_dag = true in .tillr.toml") {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, output.String(), stderr.String())
+			}
+		})
+	}
 }

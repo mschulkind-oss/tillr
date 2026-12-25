@@ -28,6 +28,7 @@ type LandingInput struct {
 	// FactCheckReport and RulingsRoadmap carry deterministic preflight context.
 	FactCheckReport string
 	RulingsRoadmap  string
+	ContextDAG      bool
 	// RequestWordsSuffix, when non-empty, appends the byte-counted saved request words
 	// section at the very end of the brief.
 	RequestWordsSuffix string
@@ -49,7 +50,7 @@ func LandingBrief(in LandingInput) string {
 	b.WriteString(diffreview.Brief(in.BriefInput))
 	b.WriteString(exemptRule)
 	b.WriteByte('\n')
-	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap, in.ContextDAG)
 	if in.RequestWordsSuffix != "" {
 		b.WriteString(in.RequestWordsSuffix)
 	}

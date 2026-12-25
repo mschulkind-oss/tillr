@@ -205,6 +205,7 @@ const (
 // and push.what "none" disable actions; empty remote/ref mean the trunk's
 // configured upstream. A nil Comments disables automatic review intake.
 type Settings struct {
+	ContextDAG           bool
 	BreakerTillrBugRoute string
 	root                 string
 	Trunk                Trunk
@@ -674,6 +675,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, refuseValue(table, tables[table], `"escalate-whale" or "file-item"`)
 			}
 			s.BreakerTillrBugRoute = route
+			continue
+		}
+		if table == "context_dag" {
+			enabled, ok := tables[table].(bool)
+			if !ok {
+				return Settings{}, refuse(table, "a boolean")
+			}
+			s.ContextDAG = enabled
 			continue
 		}
 		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" && table != "land" {

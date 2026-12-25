@@ -30,7 +30,7 @@ func seedSeatTopicDigest(t *testing.T, repoRoot, baseSHA, marker string, route c
 	t.Fatalf("route did not select a topic digest: %+v", route)
 }
 
-func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *testing.T) {
+func TestPostGateReviewBriefsGateContextDAGWithoutSkippingFactChecks(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-pc6-review")
 
@@ -67,9 +67,6 @@ func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *
 		DesignAudit:   reviewrules.Trigger{Triggered: true, Files: []string{"docs/design/x.md"}},
 	}
 	const topicMarker = "cached review topic digest marker"
-	seedSeatTopicDigest(t, f.root, baseSHA, topicMarker, contextdag.RouteInput{
-		TouchedPaths: []string{"docs/design/x-plan.md"},
-	})
 	cand := reviewrules.Candidate{
 		HeadSHA: headSHA,
 		Files: []reviewrules.FileChange{
@@ -78,12 +75,41 @@ func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *
 		},
 	}
 
-	readers, err := l.postGateReaders(ctx, Candidate{
+	candidate := Candidate{
 		ItemID:   "item-pc6-review",
 		Worktree: candidateRoot,
 		BaseSHA:  baseSHA,
 		HeadSHA:  headSHA,
-	}, cls, cand)
+	}
+	t.Run("off by default", func(t *testing.T) {
+		readers, err := l.postGateReaders(ctx, candidate, cls, cand)
+		if err != nil || len(readers) != 4 {
+			t.Fatalf("postGateReaders: got %d readers, want 4; err=%v", len(readers), err)
+		}
+		for _, r := range readers {
+			for _, want := range []string{"## Fact-Check Preflight", "Paths checked:"} {
+				if !strings.Contains(r.Brief, want) {
+					t.Errorf("reader %s missing %q", r.Name, want)
+				}
+			}
+			for _, unwanted := range []string{"Rulings & Roadmap Digest", "Linked context digests", "tillr-drain context query"} {
+				if strings.Contains(r.Brief, unwanted) {
+					t.Errorf("reader %s contains %q with context DAG off", r.Name, unwanted)
+				}
+			}
+		}
+		for _, root := range []string{f.root, candidateRoot} {
+			if _, err := os.Stat(filepath.Join(root, contextdag.DefaultCacheDir)); !os.IsNotExist(err) {
+				t.Errorf("post-gate readers touched the disabled cache in %s: %v", root, err)
+			}
+		}
+	})
+
+	l.cfg.ContextDAG = true
+	seedSeatTopicDigest(t, f.root, baseSHA, topicMarker, contextdag.RouteInput{
+		TouchedPaths: []string{"docs/design/x-plan.md"},
+	})
+	readers, err := l.postGateReaders(ctx, candidate, cls, cand)
 	if err != nil {
 		t.Fatalf("postGateReaders: %v", err)
 	}
@@ -115,6 +141,7 @@ func TestPostGateReviewBriefsInjectCachedTopicDigestWithoutDirtyingCandidate(t *
 func TestPostGateReviewBriefsCarryItemTopicDigest(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-pc10-topic")
+	l.cfg.ContextDAG = true
 
 	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
 		t.Fatal(err)
@@ -174,6 +201,7 @@ func TestPostGateReviewBriefsCarryItemTopicDigest(t *testing.T) {
 func TestScoutToDesignAndPlanBriefSliceInjection(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-pc6-scout")
+	l.cfg.ContextDAG = true
 	l.cfg.ItemWorktrees = true
 
 	writeBlock(t, f.root, "item-pc6-scout", "Design item body")
@@ -194,7 +222,7 @@ func TestScoutToDesignAndPlanBriefSliceInjection(t *testing.T) {
 	scoutReport := "## Findings\n- Verified `tools/tillr-drain/drain/target.go:1-2` defining `TargetFunc`.\n"
 	l.persistScoutSlice("item-pc6-scout", "run-scout-99", baseSHA, scoutReport)
 
-	stager := &LaneStager{
+	stager := &LaneStager{ContextDAG: true,
 		Root:     f.root,
 		Store:    f.storePath,
 		LaneRoot: f.laneRoot,

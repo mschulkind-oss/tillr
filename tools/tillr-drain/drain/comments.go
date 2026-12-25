@@ -1035,7 +1035,7 @@ func (l *Loop) readRunReport(rec run.Record) string {
 }
 
 func (l *Loop) persistScoutSlice(itemID, runID, baseSHA, report string) {
-	if l.cfg.Root == "" || strings.TrimSpace(itemID) == "" || strings.TrimSpace(report) == "" {
+	if !l.cfg.ContextDAG || l.cfg.Root == "" || strings.TrimSpace(itemID) == "" || strings.TrimSpace(report) == "" {
 		return
 	}
 	slice := contextdag.ExtractScoutSlice(itemID, runID, baseSHA, report)

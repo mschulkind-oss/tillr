@@ -25,6 +25,7 @@ type PlanInput struct {
 	VerdictPath     string
 	FactCheckReport string
 	RulingsRoadmap  string
+	ContextDAG      bool
 }
 
 const planInstructions = `You are checking a companion implementation plan that has become ready to dispatch
@@ -59,7 +60,7 @@ func PlanBrief(in PlanInput) string {
 		fmt.Fprintf(&b, "- %s\n", q)
 	}
 	fmt.Fprintf(&b, "\n## Plan\n\n```text\n%s\n```\n\n## Topic\n\n```text\n%s\n```\n", strings.TrimRight(in.PlanText, "\n"), strings.TrimRight(in.TopicText, "\n"))
-	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap, in.ContextDAG)
 	return b.String()
 }
 
@@ -167,6 +168,7 @@ type AuditInput struct {
 	VerdictPath     string
 	FactCheckReport string
 	RulingsRoadmap  string
+	ContextDAG      bool
 }
 
 const auditInstructions = `You are auditing the facts of a live design document before the owner reads it.
@@ -201,7 +203,7 @@ func AuditBrief(in AuditInput) string {
 		fmt.Fprintf(&b, "- %s\n", l)
 	}
 	fmt.Fprintf(&b, "\n## Document\n\n```text\n%s\n```\n", strings.TrimRight(in.DocText, "\n"))
-	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap)
+	appendContextPreflight(&b, in.FactCheckReport, in.RulingsRoadmap, in.ContextDAG)
 	return b.String()
 }
 

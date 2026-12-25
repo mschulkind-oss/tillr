@@ -28,7 +28,7 @@ func TestExpansionBriefClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.
 			t.Fatalf("classify dispatch MaxTurns = %v, want 45", d.RunRequest)
 		}
 		node := d.Workflow.Stages[d.NodeIndex]
-		s := &LaneStager{
+		s := &LaneStager{ContextDAG: true,
 			Root:     f.root,
 			Store:    f.storePath,
 			LaneRoot: f.laneRoot,
@@ -234,7 +234,7 @@ func TestClassifyBriefRoutesCachedTopicsFromWordsAndItemMetadata(t *testing.T) {
 	seedSeatTopicDigest(t, f.root, baseSHA, "cached source topic marker", contextdag.RouteInput{SourceDoc: "docs/design/source.md"})
 	seedSeatTopicDigest(t, f.root, baseSHA, "cached touched topic marker", contextdag.RouteInput{TouchedPaths: []string{"docs/design/touched.md"}})
 
-	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
+	stager := &LaneStager{ContextDAG: true, Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
 	values := briefValues{
 		{Placeholder: "ITEM_ID", Text: "item-context"}, {Placeholder: "TITLE", Text: "Context routing"},
 		{Placeholder: "TASK", Text: "fallback task"}, {Placeholder: "RUN_ID", Text: "run-context"},
@@ -368,7 +368,7 @@ func TestClassifyNoDecisionOutcome(t *testing.T) {
 func TestClassifyBriefInjectsPrecomputedBundleAndNoDecisionHandling(t *testing.T) {
 	f, _ := generatedFixture(t)
 	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
-	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
+	stager := &LaneStager{ContextDAG: true, Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot}
 	values := briefValues{
 		{Placeholder: "ITEM_ID", Text: "item-bundle"}, {Placeholder: "TITLE", Text: "Bundle routing"},
 		{Placeholder: "TASK", Text: "fallback task"}, {Placeholder: "RUN_ID", Text: "run-bundle"},

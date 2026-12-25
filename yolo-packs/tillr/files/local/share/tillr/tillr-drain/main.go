@@ -2122,6 +2122,7 @@ func loopFace(args []string) int {
 	stager := &drain.LaneStager{
 		Root: *root, LaneRoot: *laneRoot, Store: *path, Template: *briefTemplate, Now: at,
 		TrunkRef:   repositorySettings.TrunkBranch(),
+		ContextDAG: repositorySettings.ContextDAG,
 		CharterDir: resolvedCharter.CharterDir,
 		Questions: func(ctx context.Context) drain.QuestionSource {
 			if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
@@ -2180,7 +2181,7 @@ func loopFace(args []string) int {
 		DefaultNodeTimeoutMS: int(defaultNodeTimeout.Milliseconds()),
 		CandidateSizeLimits:  &repositorySettings.CandidateSize,
 		Restart:              restartConfig(), PostLanding: repositorySettings,
-		TrunkBranch: repositorySettings.TrunkBranch(),
+		TrunkBranch: repositorySettings.TrunkBranch(), ContextDAG: repositorySettings.ContextDAG,
 	})
 	if err != nil {
 		return failStartup(err)

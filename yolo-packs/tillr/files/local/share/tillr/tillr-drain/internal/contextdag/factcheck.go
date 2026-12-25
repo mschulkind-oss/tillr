@@ -30,6 +30,7 @@ type FactCheckInput struct {
 	CandidateDiff         string
 	MaxDiffBytes          int // optional; defaults to DefaultMaxFactCheckDiffBytes (32 KiB)
 	RulingsRoadmap        string
+	SkipRulingsRoadmap    bool
 	AlwaysCheckPackMirror bool
 	PackMirrorCheck       func(ctx context.Context, repoRoot string) (ok bool, summary string)
 }
@@ -118,7 +119,7 @@ func BuildFactCheckReport(ctx context.Context, in FactCheckInput) (FactCheckRepo
 
 	// 4. docs:rulings-roadmap digest.
 	out.RulingsRoadmap = strings.TrimSpace(in.RulingsRoadmap)
-	if out.RulingsRoadmap == "" && in.RepoRoot != "" {
+	if !in.SkipRulingsRoadmap && out.RulingsRoadmap == "" && in.RepoRoot != "" {
 		cacheRoot := in.CacheRoot
 		if cacheRoot == "" {
 			cacheRoot = in.RepoRoot

@@ -38,7 +38,7 @@ func TestScoutReportBodyUnwrapsRunReportAndStripsFooter(t *testing.T) {
 
 func TestDrainCompactionRequestsSkipsWhenScoutUnmapped(t *testing.T) {
 	root := t.TempDir()
-	l := &Loop{cfg: LoopConfig{Root: root, LaneRoot: t.TempDir(), Policy: &Policy{Seats: map[string]string{}}}}
+	l := &Loop{cfg: LoopConfig{ContextDAG: true, Root: root, LaneRoot: t.TempDir(), Policy: &Policy{Seats: map[string]string{}}}}
 	scout := &stubCompactionScout{body: "x"}
 	l.cfg.CompactionScout = scout
 	l.drainCompactionRequests(context.Background())
@@ -55,7 +55,7 @@ func TestDrainCompactionRequestsDrainsQueueWithStubbedScout(t *testing.T) {
 		t.Fatal(err)
 	}
 	scout := &stubCompactionScout{err: errors.New("scout down")}
-	l := &Loop{cfg: LoopConfig{Root: root, LaneRoot: t.TempDir(), Policy: &Policy{Seats: map[string]string{"scout": "fixture"}}, CompactionScout: scout}}
+	l := &Loop{cfg: LoopConfig{ContextDAG: true, Root: root, LaneRoot: t.TempDir(), Policy: &Policy{Seats: map[string]string{"scout": "fixture"}}, CompactionScout: scout}}
 	l.drainCompactionRequests(context.Background())
 	if scout.calls == 0 {
 		t.Fatal("stubbed scout was not invoked for a queued request")
@@ -66,7 +66,7 @@ func TestDrainCompactionRequestsDrainsQueueWithStubbedScout(t *testing.T) {
 }
 
 func TestCompactionStepIsSingleFlight(t *testing.T) {
-	l := &Loop{}
+	l := &Loop{cfg: LoopConfig{ContextDAG: true}}
 	l.actors.CompactionActive.Store(true)
 	l.startCompactionStep(context.Background())
 	if !l.actors.CompactionActive.Load() {
@@ -260,5 +260,48 @@ func TestCompactionScoutRunnerSurfacesSideDutyFailures(t *testing.T) {
 				t.Fatalf("RunScout err = %v, want one containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestContextDAGDefaultSkipsClassifyQueueAndCompactionScout(t *testing.T) {
+	f, _ := generatedFixture(t)
+	head := runGit(t, f.root, "rev-parse", TrunkRef)
+	store := contextdag.NewStore(f.root)
+	stager := &LaneStager{Root: f.root, Store: f.storePath}
+	values := briefValues{{Placeholder: "BASE_SHA", Text: head}}
+	spec := StageSpec{RunID: "run-context-off", Node: &WorkflowStage{
+		ID: "classify", Seat: "classify", Access: "read", Prompt: "Classify delivery.",
+	}}
+	recorded := stagedItem{Title: "A test item", Topics: []string{"docs:design-pair:compaction-fixture"}}
+	brief, err := stager.classifyBrief(spec, recorded, values, nil, nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(brief, "## Precomputed context") {
+		t.Fatal("default classify brief included context DAG content")
+	}
+	if pending, err := store.PendingCompactions(); err != nil || len(pending) != 0 {
+		t.Fatalf("default classify brief queued compactions: %+v, err=%v", pending, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, contextdag.DefaultCacheDir)); !os.IsNotExist(err) {
+		t.Fatalf("default classify brief touched the context cache: %v", err)
+	}
+
+	// A request persisted by an earlier enabled loop must survive without taking a scout seat.
+	req, err := store.EnqueueCompaction(contextdag.CompactionRequest{
+		NodeID: "topic-overview", Params: map[string]string{"topic": "ops"}, ParamsHash: "h",
+		HeadSHA: head, Question: "What changed in ops?", MaxBytes: 4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scout := &stubCompactionScout{body: "should not run"}
+	l := &Loop{cfg: LoopConfig{Root: f.root, Policy: &Policy{Seats: map[string]string{"scout": "fixture"}}, CompactionScout: scout}}
+	l.drainCompactionRequests(t.Context())
+	if scout.calls != 0 {
+		t.Fatalf("default loop called the scout %d times", scout.calls)
+	}
+	if pending, err := store.PendingCompactions(); err != nil || len(pending) != 1 || pending[0].Path != req.Path || !pending[0].RequestedAt.Equal(req.RequestedAt) {
+		t.Fatalf("default loop changed the existing request: %+v, err=%v", pending, err)
 	}
 }

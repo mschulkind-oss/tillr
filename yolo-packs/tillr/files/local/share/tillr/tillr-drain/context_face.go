@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 const contextUsage = `Usage: tillr-drain context <status|show|query|compact> [flags]
@@ -72,6 +73,17 @@ func contextHelp(fs *flag.FlagSet, err error, stdout io.Writer) bool {
 	return true
 }
 
+func requireContextDAG(root string) error {
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return drain.Usagef("%v", err)
+	}
+	if !cfg.ContextDAG {
+		return drain.Usagef("context DAG is disabled; set context_dag = true in .tillr.toml to enable it")
+	}
+	return nil
+}
+
 func contextStatusFace(args []string, stdout, stderr io.Writer) int {
 	fs, root, asJSON := contextFlags("status", "tillr-drain context status [flags]", "List cached Context DAG nodes, their HEAD lag, bytes, and resolution counts.", "tillr-drain context status --root /path/to/repo --json")
 	if err := fs.Parse(interspersedContextArgs(args)); err != nil {
@@ -82,6 +94,9 @@ func contextStatusFace(args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() != 0 {
 		return failTo(stderr, drain.Usagef("context status takes no arguments"))
+	}
+	if err := requireContextDAG(*root); err != nil {
+		return failTo(stderr, err)
 	}
 	ctx := context.Background()
 	head, err := contextdag.HeadSHA(ctx, *root)
@@ -123,6 +138,9 @@ func contextShowFace(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() != 1 {
 		return failTo(stderr, drain.Usagef("context show needs <node_id>"))
 	}
+	if err := requireContextDAG(*root); err != nil {
+		return failTo(stderr, err)
+	}
 	ctx := context.Background()
 	head, err := contextdag.HeadSHA(ctx, *root)
 	if err != nil {
@@ -155,6 +173,9 @@ func contextQueryFace(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() != 1 {
 		return failTo(stderr, drain.Usagef("context query needs <node_id>"))
 	}
+	if err := requireContextDAG(*root); err != nil {
+		return failTo(stderr, err)
+	}
 	ctx := context.Background()
 	head, err := contextdag.HeadSHA(ctx, *root)
 	if err != nil {
@@ -186,6 +207,9 @@ func contextCompactFace(args []string, stdout, stderr io.Writer) int {
 	}
 	if fs.NArg() > 1 {
 		return failTo(stderr, drain.Usagef("context compact accepts at most one <node_id>"))
+	}
+	if err := requireContextDAG(*root); err != nil {
+		return failTo(stderr, err)
 	}
 	ctx := context.Background()
 	head, err := contextdag.HeadSHA(ctx, *root)

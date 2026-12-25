@@ -1351,8 +1351,10 @@ func (l *Loop) stageTriageBrief(
 				}
 			}
 		}
-		if topics, topicErr := alertroute.AlertTopics(rd, ep.SubjectKey, ep.RuleID); topicErr == nil {
-			alertTopics = topics
+		if l.cfg.ContextDAG {
+			if topics, topicErr := alertroute.AlertTopics(rd, ep.SubjectKey, ep.RuleID); topicErr == nil {
+				alertTopics = topics
+			}
 		}
 		if ciCtx := hostedCITriageContext(rd, l.ciSettings(), ep.RuleID, ep.SubjectKey, ep.AlertID, storePath); ciCtx != "" {
 			if corrCtx == "(none)" {
@@ -1372,9 +1374,12 @@ func (l *Loop) stageTriageBrief(
 	)
 
 	timeoutText := wallWords(timeoutMS)
-	trunkHead, _ := l.revParse(ctx, repoRoot, "HEAD")
+	var trunkHead string
+	if l.cfg.ContextDAG {
+		trunkHead, _ = l.revParse(ctx, repoRoot, "HEAD")
+	}
 	evidence := contextdag.BuildAlertEvidenceBundle(ctx, contextdag.AlertEvidenceInput{
-		RepoRoot: repoRoot, BaseSHA: trunkHead, StorePath: storePath, AlertID: ep.AlertID,
+		RepoRoot: repoRoot, BaseSHA: trunkHead, StorePath: storePath, AlertID: ep.AlertID, SkipContextDAG: !l.cfg.ContextDAG,
 		SubjectKey: ep.SubjectKey, TrackingItemID: ep.TrackingItemID, VariablesJSON: ep.VariablesJSON, EpisodeMetadata: epMeta, ExplicitTags: alertTopics,
 	})
 

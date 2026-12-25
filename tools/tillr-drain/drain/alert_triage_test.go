@@ -616,6 +616,7 @@ func TestExpansionBriefAlertTriageIncludesEvidenceBundleContext(t *testing.T) {
 	rules := triageTestRules()
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-evidence", triageTestBaseNow.Add(time.Second))
 	l := setupTriageLoop(t, f, &triageSteps{}, rules)
+	l.cfg.ContextDAG = true
 	s := openWritableFixture(t, f.storePath)
 	defer s.Close()
 	var ep watch.EligibleTriageEpisode

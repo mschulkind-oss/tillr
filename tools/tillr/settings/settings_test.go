@@ -50,6 +50,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
 	specimen := `breaker_tillr_bug_route = "file-item"
+context_dag = true
 [roll]
 paths = ["tools/tillr*/", "config/tillr/"]
 command = "just tillr-roll --no-request"
@@ -70,6 +71,7 @@ added_line_limit = 900
 		t.Fatal(err)
 	}
 	want = settings.Settings{
+		ContextDAG:           true,
 		BreakerTillrBugRoute: settings.BreakerTillrBugFileItem,
 		Trunk:                settings.Trunk{Branch: settings.DefaultTrunkBranch},
 		Roll:                 settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
@@ -787,5 +789,24 @@ func TestWorkingMethodsSettledDefaults(t *testing.T) {
 	}
 	if got.WorkingMethods != want {
 		t.Fatalf("settings.Read(empty).WorkingMethods = %+v, want %+v", got.WorkingMethods, want)
+	}
+}
+
+func TestContextDAGSettingRequiresBoolean(t *testing.T) {
+	for _, value := range []string{"false", `"true"`} {
+		t.Run(value, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("context_dag = "+value+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := settings.Read(root)
+			if value == "false" {
+				if err != nil || cfg.ContextDAG {
+					t.Fatalf("context_dag = false: enabled=%t err=%v", cfg.ContextDAG, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "context_dag: expected a boolean") {
+				t.Fatalf("context_dag = %s: expected a boolean error, got %v", value, err)
+			}
+		})
 	}
 }

@@ -211,6 +211,7 @@ type Stager interface {
 // never from a ref it resolves itself, so a trunk that moves mid-tick cannot become a run's
 // base (design §1: what a step reads is resolved once and handed to it explicitly).
 type LaneStager struct {
+	ContextDAG bool
 	// Root is the repository the lane worktree is a worktree of.
 	Root string
 	// LaneRoot is where the lane directories live.
@@ -1128,7 +1129,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				}
 			}
 		}
-		if s.Root != "" {
+		if s.ContextDAG && s.Root != "" {
 			bundle := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
 				RepoRoot: s.Root, Title: recorded.Title, Body: recorded.Task + "\n" + string(requestWords),
 				ExplicitTags: recorded.Topics, TouchedPaths: recorded.AllowedPaths, SourceDoc: recorded.DesignDoc,
@@ -1138,7 +1139,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				brief += "\n## Precomputed context\n\n" + bundle.Rendered + "\n"
 			}
 		}
-		if (seat == "design" || seat == "plan") && s.Root != "" {
+		if s.ContextDAG && (seat == "design" || seat == "plan") && s.Root != "" {
 			if scoutSlice, _, sErr := contextdag.LoadScoutSliceForBrief(ctx, contextdag.NewStore(s.Root), spec.ItemID, baseSHA); sErr == nil && scoutSlice != "" {
 				brief += "\n" + scoutSlice
 			}
@@ -1252,7 +1253,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	files := []stagedFile{
 		{BriefFile, brief},
-		{"context-metrics.json", mustJSON(contextdag.RunMetricsFromBrief(brief)) + "\n"},
 		{FenceFile, fence},
 		{AccessFile, stagedAccess + "\n"},
 		{BaseSHAFile, baseSHA + "\n"},
@@ -1261,6 +1261,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		{SessionIDFile, sessionID + "\n"},
 		{endingCapabilityFile, capability + "\n"},
 		{braceLiteralsFile, strconv.Itoa(braceLiteralCount(brief)) + "\n"},
+	}
+	if s.ContextDAG {
+		files = append(files, stagedFile{"context-metrics.json", mustJSON(contextdag.RunMetricsFromBrief(brief)) + "\n"})
 	}
 	// A design run (and a read-only plan run) may spawn only read-only scouts, pinned
 	// to the scout seat's route; the adapters read this file and enforce it at spawn.

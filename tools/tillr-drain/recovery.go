@@ -159,10 +159,11 @@ func recoveryFace(face string, args []string) int {
 				*template = resolved
 			}
 		}
+		stager.ContextDAG = repositorySettings.ContextDAG
 		stager.Template = *template
 		questions = commandFields(*questionsCmd)
 	}
-	loop, err := drain.NewLoop(drain.LoopConfig{Root: *root, Store: *path, LaneRoot: *laneRoot, Lanes: []string{"recovery"}, ItemWorktrees: true, Policy: policy, Steps: steps, Stage: stager, QuestionsCmd: questions, Now: time.Now, Report: os.Stderr})
+	loop, err := drain.NewLoop(drain.LoopConfig{Root: *root, Store: *path, LaneRoot: *laneRoot, Lanes: []string{"recovery"}, ItemWorktrees: true, Policy: policy, Steps: steps, Stage: stager, QuestionsCmd: questions, Now: time.Now, Report: os.Stderr, ContextDAG: stager.ContextDAG})
 	if err != nil {
 		return fail(err)
 	}
