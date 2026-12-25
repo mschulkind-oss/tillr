@@ -1,5 +1,5 @@
 ---
-title: "The gate — declared checks, judged before the merge and proved after it"
+title: "The gate - declared checks, judged before the merge and proved after it"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -30,7 +30,7 @@ vantage:
 
 # The gate
 
-> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/gate.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-12-03 against commit `3e35c17dc7d5`. On 2026-11-25 the owner ruled
 [`OQ-GR4`](#OQ-GR4) (Option B), [`OQ-GR5`](#OQ-GR5) (Option A), [`OQ-GR6`](#OQ-GR6)
@@ -92,7 +92,7 @@ to the gate is tested against), and [the escalation ladder](https://github.com/m
 
 ## A check is one declaration file
 
-A check is one JSON object in a file directly under the repository's configured `[gate] checks_dir` directory in `.tillr.toml` — [`tools/gate/checks/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/) by default and in this repository ([`D-UC23`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml)). Only filenames
+A check is one JSON object in a file directly under the repository's configured `[gate] checks_dir` directory in `.tillr.toml` - [`tools/gate/checks/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/) by default and in this repository ([`D-UC23`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml)). Only filenames
 ending in `.json` are declarations; programs and tests sit beside them. Adding a check adds
 files and edits no shared list. The loader refuses an unknown field, validates every file
 before anything is planned, and never emits a partial plan: a bad declaration names its file
@@ -173,9 +173,9 @@ The rest of the suite decides the proof, and the proved commit counts as green e
 to hold publishing until the list is empty. The listed test itself is still reported as
 `disabled`, never as `pass`, and never blocks an unrelated candidate or holds `refs/tillr/green`.
 
-- **Tracked list, not store markers.** Disabled selectors — leaf Go test selectors
+- **Tracked list, not store markers.** Disabled selectors - leaf Go test selectors
   (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
-  outside subtests; [`OQ-TPF2`](#OQ-TPF2) option A) and whole check ids — live in the
+  outside subtests; [`OQ-TPF2`](#OQ-TPF2) option A) and whole check ids - live in the
   repository's tracked JSON file set by `[gate] disabled_tests` in `.tillr.toml`
   ([`tools/gate/disabled-tests.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/disabled-tests.json) here;
   `"yes, absolutely the disalbed test lives in the repo. as little as possible should 'only live in the store'"`).
@@ -438,12 +438,12 @@ may still revise) are:
 
 - **Why `go-affected` selection is amended rather than splitting `drain` (`D-GR54`).** Across
   the tillr Go modules (`39` Go test packages, `3,894` top-level `Test*` functions excluding
-  `TestEdgeInputs`), `38` packages (`1,809` tests — including all `14` other Go test packages
+  `TestEdgeInputs`), `38` packages (`1,809` tests - including all `14` other Go test packages
   in `tools/tillr-drain` summing `126` tests across root `tools/tillr-drain` and leaf
   subpackages, plus `24` packages across `tools/tillr`, `tools/tillr-gate` and sibling modules)
   sit outside `github.com/mschulkind-oss/tillr-drain/drain`. Inside
   [`tools/tillr-drain/drain`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/) (`574` `*_test.go` files, `2,090`
-  `Test*` functions), `535` files (`2,041` tests, `3,674.67 s` — `97.7%` of its tests and
+  `Test*` functions), `535` files (`2,041` tests, `3,674.67 s` - `97.7%` of its tests and
   `99.95%` of its recorded duration) are subprocess, Git, SQLite or server integration tests
   and only `32` files (`49` tests, `1.83 s`) are pure in-memory unit tests; `436` of those
   `535` integration files (`1,687` tests, `2,901.94 s`, including four of the five slowest
@@ -598,7 +598,7 @@ check is Python-only.
 `go` blocks any landing touching `tools/tillr-gate/` or `tools/tillr/` (`go-build` declares
 `"go"` in `tools` and `go-affected` invokes `go`), and `go-affected` runs affected Go
 packages before the merge. Under [`OQ-GR6`](#OQ-GR6) (Option A, ruled by the owner on
-2026-11-25 — `"GR4. B. GR5. A. your choice if ti changes. not high stakes. GR6. A. GR7. B"` —
+2026-11-25 - `"GR4. B. GR5. A. your choice if ti changes. not high stakes. GR6. A. GR7. B"` -
 and built),
 [`tools/gate/checks/gate-adapters-test.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/gate-adapters-test.json)
 and [`tools/gate/checks/change-checks-test.json`](https://github.com/mschulkind-oss/tillr/blob/main/tools/gate/checks/change-checks-test.json)
@@ -709,7 +709,7 @@ would.** No priority, shard-count, or single-test fix can bring the median under
    single gate in isolation, and longer whenever multiple gates run concurrently).
 
 The smallest change that would bring the median under 90 s is to stop running `tillr-drain/drain`'s
-~2,000 subprocess-heavy integration tests in pre-merge `go-affected` — either by moving those
+~2,000 subprocess-heavy integration tests in pre-merge `go-affected` - either by moving those
 integration tests into a separate package proven in the after-merge heavy tier (leaving fast unit
 tests in `drain`) or by amending [`D-GR38`](#D-GR38) and [`D-GR39`](#D-GR39) to prove
 `tillr-drain/drain` after the merge. Follow-up changes are separate requests:
@@ -768,10 +768,10 @@ blocker has landed waits, with the reason `trunk-unproved` (not `blocked`, becau
 blocker's work is finished and trunk proof is what is pending), until the pointer contains
 that landing; reading `"the previous item"` in [`D-GR24`](#D-GR24) as the item's blocker
 comes from an operator request of 2026-11-21 rather than the owner's words and may be
-overturned by the owner. On 2026-11-25 — after the operator told the owner that
+overturned by the owner. On 2026-11-25 - after the operator told the owner that
 [`OQ-GR5`](#OQ-GR5) may be partly moot because
 [`config/tillr/gate-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/gate-policy.json) now sets `lane_base`
-to `tip` ([`D-GR55`](#D-GR55)) — the owner ruled Option A in [`OQ-GR5`](#OQ-GR5)
+to `tip` ([`D-GR55`](#D-GR55)) - the owner ruled Option A in [`OQ-GR5`](#OQ-GR5)
 (`"GR4. B. GR5. A. your choice if ti changes. not high stakes. GR6. A. GR7. B"`): the five
 built cases in [`tools/tillr-drain/internal/lanepool/lane_base.go`](../../tillr-drain/internal/lanepool/lane_base.go)
 where `lane_base: green` differs from the literal words of [`D-GR24`](#D-GR24)
@@ -820,7 +820,7 @@ whenever `mode == "tip"`), each of the five [`D-GR25`](#D-GR25) cases reads as f
    lanes from trunk tip"` log line), while brief staging
    ([`tools/tillr-drain/drain/stage.go`](../../tillr-drain/drain/stage.go)) still reads
    `refs/tillr/green` directly (`heavyGreen`) to emit `unprovedBaseNotice` whenever the lane's
-   base differs from `refs/tillr/green` — reporting `"no proved green commit is recorded yet"`
+   base differs from `refs/tillr/green` - reporting `"no proved green commit is recorded yet"`
    before the first proof and naming the proved commit once one exists ([`D-GR55`](#D-GR55)).
 4. **Fork-branch blocker (`unprovedBlockersFromCommits` checking `refs/heads/patch/<fork>`):**
    Under `lane_base: green`, checks that `refs/heads/patch/<fork>` retains a fork blocker's
@@ -959,10 +959,10 @@ proof no longer calls `SearchFirstRed`, `FindFirstRed`, or `offerRevert`, so
 [`D-GR6`](#D-GR6)'s automatic revert on a red proof no longer fires on a failed test; whether
 to revert a landing on the trunk is the mechanic's decision.
 
-A failure that cannot be pinned to one test — a build error, a package panic or early exit,
+A failure that cannot be pinned to one test - a build error, a package panic or early exit,
 Go's test-timeout panic (`panic: test timed out after ...`), a runtime deadlock
 (`fatal error: all goroutines are asleep - deadlock!`), or a watchdog stall ([`D-GR31`](#D-GR31),
-[`D-GR16`](#D-GR16)) — disables nothing in that package, fails the check, leaves
+[`D-GR16`](#D-GR16)) - disables nothing in that package, fails the check, leaves
 `refs/tillr/green` unmoved, and files `fixer-main-<tip12>` against the tip through
 `HeavyRunner.Fix` (with the landings since the last proved commit). Landings are never held by
 a count of landings or elapsed time since the last green commit ([`OQ-GR1`](#OQ-GR1)).
@@ -1218,9 +1218,9 @@ Full answers and history live in [owner-rulings.md](https://github.com/mschulkin
 
 Designer and implementer decisions are split by topic across three files:
 
-- [decisions-checks-and-verdicts.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-checks-and-verdicts.md) — check declarations, budgets/watchdogs, result classification, remembered passes, disabled checks, and gate recovery.
-- [decisions-go-tests.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-go-tests.md) — Go test execution, `go-affected`, sharding, slot classes, and deferred proof.
-- [decisions-proof-and-drift.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-proof-and-drift.md) — after-merge proof, lane bases, trunk fixers, and upstream drift.
+- [decisions-checks-and-verdicts.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-checks-and-verdicts.md) - check declarations, budgets/watchdogs, result classification, remembered passes, disabled checks, and gate recovery.
+- [decisions-go-tests.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-go-tests.md) - Go test execution, `go-affected`, sharding, slot classes, and deferred proof.
+- [decisions-proof-and-drift.md](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate/decisions-proof-and-drift.md) - after-merge proof, lane bases, trunk fixers, and upstream drift.
 
 | ID | Topic | Moved to |
 | :--- | :--- | :--- |

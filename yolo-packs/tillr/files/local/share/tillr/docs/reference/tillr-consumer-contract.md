@@ -16,13 +16,13 @@ tags: [tillr, contract, consumer, reference]
 
 # tillr consumer contract
 
-> **Delivered copy.** This is `docs/reference/tillr-consumer-contract.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-consumer-contract.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-consumer-contract.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-consumer-contract.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-30 against the code named in `covers` and checked by
 [`tools/tillr/tillrdocs`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr/tillrdocs/).
 
 This reference defines the stable surface between tillr and any external consumer program. A
-consumer interacts with tillr solely through CLI commands and versioned JSON records — never
+consumer interacts with tillr solely through CLI commands and versioned JSON records - never
 through Go packages or direct SQLite queries. Every breaking or additive change to this surface
 adds a dated entry under [Changes](#changes) in the same commit.
 
@@ -75,15 +75,15 @@ from `--input` as either an add or an update and records `item.add` or `item.upd
 Store access is always explicit: no standalone face opens a live store on its own. The stable
 flags across the consumer-callable faces are:
 
-- `--store` — SQLite store path
-- `--input` — input JSON record path
-- `--now` — injected RFC 3339 timestamp
-- `--root` — repository or workspace root
-- `--item` — item identifier
-- `--lane-root` — directory holding leased run lanes
-- `--backends-dir` — directory holding backend adapters
-- `--since` — event sequence cursor
-- `--definition` — lifecycle definition (charter) file on `tillr-store init`
+- `--store` - SQLite store path
+- `--input` - input JSON record path
+- `--now` - injected RFC 3339 timestamp
+- `--root` - repository or workspace root
+- `--item` - item identifier
+- `--lane-root` - directory holding leased run lanes
+- `--backends-dir` - directory holding backend adapters
+- `--since` - event sequence cursor
+- `--charter` - charter file on `tillr-store init` (`--definition` is a retained alias)
 
 No face defines a format flag; JSON records are the default output.
 
@@ -216,3 +216,6 @@ These are not part of the consumer contract and may change without notice:
   records the runner's `runner_pid` / `runner_start` on `runs`; `tillr run status` reports stored
   `running` rows whose runner and marked worker processes are dead as `state: "interrupted"` and
   `end_cause: "interrupted"` without modifying the store.
+- **2026-12-23:** Added the additive `--charter` flag on `tillr-store init` and the `charter` face
+  (`store.charter` record, `store.charter.set` event). `--definition`, the `definition` face,
+  `store.definition`, `store.definition.set`, and `definition.json` remain accepted as aliases.

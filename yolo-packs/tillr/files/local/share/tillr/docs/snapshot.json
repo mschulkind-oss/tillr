@@ -1,63 +1,68 @@
 {
   "format": "tillr-pack-docs-1",
-  "commit": "08ff2da928d35341c13aa49a57ac4783e2df297e",
-  "date": "2026-12-20",
+  "commit": "dff5efbf7ee27373513892b4dc8737ded89189ef",
+  "date": "2026-12-25",
   "index": "docs/tillr/design-status.md",
   "jail_root": "~/.local/share/tillr",
   "documents": [
     {
       "source": "docs/tillr/design-status.md",
-      "blob": "706db74c9a7543d547aaf3353aa24add7e7b7bc2",
+      "blob": "0376bb306b4b042c898df7b6905ac8d25fe2c4d7",
       "delivered": "docs/tillr/design-status.md"
     },
     {
       "source": "tools/tillr-loop/README.md",
-      "blob": "24823a8729c2164729e9c4ee4492aedd3672afad",
+      "blob": "94fd336d435257f37665f18b3d18ef73e26daa52",
       "delivered": "tillr-loop/README.md"
     },
     {
       "source": "docs/reference/tillr-consumer-contract.md",
-      "blob": "600e94726830471324f064dfa692764d3bf7d110",
+      "blob": "f375055aa1dd0c3605aceeee13fb0cf87a85d7ab",
       "delivered": "docs/reference/tillr-consumer-contract.md"
     },
     {
       "source": "docs/reference/tillr-separable-parts.md",
-      "blob": "a47903fa0d90443e09751a89ab6797faf3efbc15",
+      "blob": "9e83ae92212704a178fbdc6a4be57dbf0be68545",
       "delivered": "docs/reference/tillr-separable-parts.md"
     },
     {
       "source": "docs/reference/gate.md",
-      "blob": "bda500d8e0369ef28dcd979c6c4752b72f4cd7c7",
+      "blob": "a7e06bba5ebc9c71f9cce8ab97e050b328f65945",
       "delivered": "docs/reference/gate.md"
     },
     {
       "source": "docs/reference/tillr-item-graphs.md",
-      "blob": "3cf54397ebe3412e99d7b74adba9dd3141afd259",
+      "blob": "78d2e30605b3185ec740ff6e52ca6ee0cab5b691",
       "delivered": "docs/reference/tillr-item-graphs.md"
     },
     {
       "source": "docs/reference/tillr-item-states.md",
-      "blob": "6fb724350324c8aa1f3494c0a17e57fe43e663f0",
+      "blob": "3cc3fd61ef1db5a02678113fe77917d62a63aeab",
       "delivered": "docs/reference/tillr-item-states.md"
     },
     {
       "source": "docs/reference/tillr-judge-and-lifecycle.md",
-      "blob": "bc2f8c9a8b33f8c8b0ad2e042db5d0b79d817f8b",
+      "blob": "1a6b1b9ee6b57d5a4664a1a832f4162830af9391",
       "delivered": "docs/reference/tillr-judge-and-lifecycle.md"
     },
     {
       "source": "docs/reference/criterion-repair.md",
-      "blob": "45997715fc48d0dbdb0da250050035e7c95c817c",
+      "blob": "40f78e4c4cf77e035f62f7ff3c7a30fc60cf6fa4",
       "delivered": "docs/reference/criterion-repair.md"
     },
     {
       "source": "docs/reference/tillr-queue-persistence.md",
-      "blob": "26cf0ec46d82dedab5b5bfa16d66abc713fa2c80",
+      "blob": "e07c82f79d62fbffcbb9ba3d217bf26039521427",
       "delivered": "docs/reference/tillr-queue-persistence.md"
     },
     {
+      "source": "docs/reference/tillr-convergence.md",
+      "blob": "f959b9703620400b9a4ce5c2b693be645154244b",
+      "delivered": "docs/reference/tillr-convergence.md"
+    },
+    {
       "source": "docs/reference/tillr-drain-successor.md",
-      "blob": "d62650ffaddc1215b61712339d303c7574ef37a7",
+      "blob": "99f892732519fe704676866bc5d70caadfcba234",
       "delivered": "docs/reference/tillr-drain-successor.md"
     },
     {
@@ -67,193 +72,188 @@
     },
     {
       "source": "docs/reference/tillr-restart.md",
-      "blob": "c6c53a240140b1f3fa5959edf73ed324588051e6",
+      "blob": "87fbb5386f457f4ae17201b4c3e6360e671e7fa6",
       "delivered": "docs/reference/tillr-restart.md"
     },
     {
       "source": "docs/reference/tillr-shared-path-serialization.md",
-      "blob": "24cae06f58288822c3185bf4661c6fa76d9161dd",
+      "blob": "c3d7c9979d629b460fcaf4d21ee137c356a45796",
       "delivered": "docs/reference/tillr-shared-path-serialization.md"
     },
     {
       "source": "docs/reference/tillr-store-contention.md",
-      "blob": "7f8168121b9e1e578a4c8b63156042f8bd07c55f",
+      "blob": "13a8e278f578e48d0edeb73baa4f00c512fd61d9",
       "delivered": "docs/reference/tillr-store-contention.md"
     },
     {
       "source": "docs/reference/tillr-designer-sessions.md",
-      "blob": "7d42ff10f6ff2ab4466d29526639bf5b0f22a495",
+      "blob": "51c0422e3231bfa7fed97ed53fd7614917fb95f9",
       "delivered": "docs/reference/tillr-designer-sessions.md"
     },
     {
       "source": "docs/reference/tillr-conflict-answer-check.md",
-      "blob": "337da50fa9e2272033acd79b2dc4ffd5b2489c0e",
+      "blob": "d0916c405b9c28dd637f4df0dd7cfc75d41f73af",
       "delivered": "docs/reference/tillr-conflict-answer-check.md"
     },
     {
       "source": "docs/reference/board-utilities.md",
-      "blob": "83e1190a29b11d6400bc41ea1e92108db1f41914",
+      "blob": "678dacea66d4e440d6828935ce2f9c8c7579d51c",
       "delivered": "docs/reference/board-utilities.md"
     },
     {
       "source": "docs/reference/tillr-claude-backend.md",
-      "blob": "cc108913896b937fd52de2f27c950642b4746a92",
+      "blob": "3a46d62c503fdb3699b1d4369dc6f278766e158f",
       "delivered": "docs/reference/tillr-claude-backend.md"
     },
     {
       "source": "docs/reference/tillr-landing-call.md",
-      "blob": "d341b890d1bedab3845d1deeb63ab6ea4338361a",
+      "blob": "9c368325c40c5e8736382468f3289b3908ca007e",
       "delivered": "docs/reference/tillr-landing-call.md"
     },
     {
       "source": "docs/reference/tillr-muse-backend.md",
-      "blob": "65f49700e734ef2031e3c4dfa8f43deadd8aa7d1",
+      "blob": "26210cef992aab360e7131eae1ef81e40ce196db",
       "delivered": "docs/reference/tillr-muse-backend.md"
     },
     {
       "source": "docs/reference/tillr-distribution.md",
-      "blob": "fa34a5d5861f4e002d73055b9f84635087d0d7bd",
+      "blob": "c37748ba184972e5cf58b8e2743de5c93b27b956",
       "delivered": "docs/reference/tillr-distribution.md"
     },
     {
       "source": "docs/reference/observatory-design.md",
-      "blob": "815e27b56d0dc724567896c87f1fcb94e03e5289",
+      "blob": "b2f8bf30c12c76fb4d643c6b14afdf3e5e747f5d",
       "delivered": "docs/reference/observatory-design.md"
     },
     {
       "source": "docs/reference/observatory-redesign.md",
-      "blob": "473ae6e076dceff0c0ff8d178574fa9b78c032a9",
+      "blob": "2b5954d848bb3efc17345e37bf262fd2687a2f0f",
       "delivered": "docs/reference/observatory-redesign.md"
     },
     {
       "source": "docs/reference/observatory-actions.md",
-      "blob": "7b456ab59efe00790fee6a7027efc92f1d97ad4d",
+      "blob": "71122348adecf4ad001efa006b9bee4679f03cf9",
       "delivered": "docs/reference/observatory-actions.md"
     },
     {
       "source": "docs/reference/tillr-watch-alert-workflow.md",
-      "blob": "de136f667fcd26abd438d3dc3ad7b61fdecc4310",
+      "blob": "4aa0ab7b8e728da180f99ccfb5dc5e3785ad7692",
       "delivered": "docs/reference/tillr-watch-alert-workflow.md"
     },
     {
       "source": "docs/reference/tillr-alert-triage-seat.md",
-      "blob": "56f17e231ce23476eb3fb58afb62ecc2c39092e0",
+      "blob": "be2dc6c655f950d6939038250624d6551c74530a",
       "delivered": "docs/reference/tillr-alert-triage-seat.md"
     },
     {
       "source": "docs/reference/whale-operating-model-and-alert-escalation.md",
-      "blob": "5c5f69bbb6a7f72511a74b7e3edb105e489edb11",
+      "blob": "0e14d5248b37d3a3baedb0f99d221ab18c7824b2",
       "delivered": "docs/reference/whale-operating-model-and-alert-escalation.md"
     },
     {
       "source": "docs/reference/composable-audit-loops.md",
-      "blob": "68e20783218eeba82d34d08ce748b2d11fc0844b",
+      "blob": "cef6e1712446a0000cebc908156a4bb7054e3d36",
       "delivered": "docs/reference/composable-audit-loops.md"
     },
     {
       "source": "docs/reference/skip-gate-on-objection-ending.md",
-      "blob": "1ab32abbfe2936091bcf9c5a54a0ce2e2cb04d9b",
+      "blob": "52b2ae2e2b0fd40d91a173f007fbbf71ddb62098",
       "delivered": "docs/reference/skip-gate-on-objection-ending.md"
     },
     {
       "source": "docs/reference/fast-gate-same-tool-proof-misses.md",
-      "blob": "5250ab16acc04cede4703fc8fbfc12d4b32bb45c",
+      "blob": "48aff2a199e0ca98ec64079fdd50513c79bd9c72",
       "delivered": "docs/reference/fast-gate-same-tool-proof-misses.md"
     },
     {
       "source": "docs/reference/gate-test-caching.md",
-      "blob": "37e32ad0f8d393012f04d6f862fa138d4b594ae9",
+      "blob": "a24448c52021e38829550f0ea506f6cfeb95a1b7",
       "delivered": "docs/reference/gate-test-caching.md"
     },
     {
       "source": "docs/reference/statemap.md",
-      "blob": "ebd347840ce05209c2d62b4cf4ad8f938ed25c2a",
+      "blob": "cb6b808a8dafff97ac5b29db53340e76de1af677",
       "delivered": "docs/reference/statemap.md"
     },
     {
       "source": "docs/reference/tillr-drain-package-decomposition.md",
-      "blob": "c4c9415295c5b5ed535a49eb09bd7c4a2eead1a6",
+      "blob": "fe1007b695751a00adce129aa5d249e5efda1bc9",
       "delivered": "docs/reference/tillr-drain-package-decomposition.md"
     },
     {
       "source": "docs/reference/tillr-trunk-conflict-cost.md",
-      "blob": "709607203eabc9cb15a457e0d80071ca9213e4f2",
+      "blob": "9a4b5da182d2d84f222ca025cd32564189baac05",
       "delivered": "docs/reference/tillr-trunk-conflict-cost.md"
     },
     {
       "source": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md",
-      "blob": "781e252c5d73dc9f95fc647d8f7a7b884501f78f",
+      "blob": "05b6765d2aa1eba073f66176dbd3830e38d3aa2f",
       "delivered": "docs/reference/trunk-fixer-scoping-pre-dispatch-and-briefing.md"
     },
     {
       "source": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md",
-      "blob": "08e7c6a291e618dbec89bfc819054a77d45cf00a",
+      "blob": "5c4e4ce225b07ce20f7e7d2ee84cd981279590c4",
       "delivered": "docs/reference/watch-exempt-sync-design-resolved-elsewhere.md"
     },
     {
       "source": "docs/design/tillr-core-and-git-landing.md",
-      "blob": "c834b2fbe5d01eaab6a61a0ce7157a03c65f09f6",
+      "blob": "7148c50af314b044c0feaeb914ed6430c92bf619",
       "delivered": "docs/design/tillr-core-and-git-landing.md"
     },
     {
       "source": "docs/design/landing-principles.md",
-      "blob": "d2b092d0364cdb34bf87da1e57d9b51eec4dd64c",
+      "blob": "6b9d560a6addebd337b2d1e03e420563298aaa73",
       "delivered": "docs/design/landing-principles.md"
     },
     {
-      "source": "docs/design/tillr-convergence.md",
-      "blob": "0104ae8d4cfb9be11719f3ac4886c2d176de0684",
-      "delivered": "docs/design/tillr-convergence.md"
-    },
-    {
       "source": "docs/design/tillr-intake-paths.md",
-      "blob": "39a5e231da663147008461dc6ccaca4289f7579a",
+      "blob": "1e98a4e0c5478be8f8355349fca435d68d7e96fb",
       "delivered": "docs/design/tillr-intake-paths.md"
     },
     {
       "source": "docs/design/tillr-idea-pipeline.md",
-      "blob": "8766c5130ef61aed696235319d7a7eb2f6284666",
+      "blob": "8a35c7c65ef4f79c563daa77664e0266e321b059",
       "delivered": "docs/design/tillr-idea-pipeline.md"
     },
     {
       "source": "docs/design/tillr-planning-node-model-tiering.md",
-      "blob": "8976b93fb9ae5db4e3d81d2af4c09347dc72e198",
+      "blob": "96ad8c05a2452f520445a833c6ab3414f80c2ca7",
       "delivered": "docs/design/tillr-planning-node-model-tiering.md"
     },
     {
       "source": "docs/reference/tillr-lane-shims.md",
-      "blob": "892e81f1cdbb5d214be10443352620ddf018cd4f",
+      "blob": "fd2f5efe99734d1b9e735264f00625d71423c4a3",
       "delivered": "docs/reference/tillr-lane-shims.md"
     },
     {
       "source": "docs/design/tillr-selfhosted-build.md",
-      "blob": "280375a912077ff4e3d8bd3129c9ecea927d5821",
+      "blob": "754b69f3d6c083a03312924cc0ae15237320f6f4",
       "delivered": "docs/design/tillr-selfhosted-build.md"
     },
     {
       "source": "docs/reference/tillr-read-face-timing.md",
-      "blob": "4947f21a86268972164212a74e40ede64b27707f",
+      "blob": "062ec3b207a615111a78b6fe1372a65f7e2c6dc4",
       "delivered": "docs/reference/tillr-read-face-timing.md"
     },
     {
       "source": "docs/design/session-recording.md",
-      "blob": "54a08348452f1d2cad7608c479418d4ed16f0777",
+      "blob": "b90ae134fa90704088876791b9a909145f1122aa",
       "delivered": "docs/design/session-recording.md"
     },
     {
       "source": "docs/design/tillr-goal-monitor.md",
-      "blob": "2c92b807e53e76f66b566b71010e24c9f38949cc",
+      "blob": "9c51a751f08a1d19e4382dc5dffd1b8ab22b9690",
       "delivered": "docs/design/tillr-goal-monitor.md"
     },
     {
       "source": "docs/design/tillr-autoqa.md",
-      "blob": "9df7088677648090856becc30fe1ce8ce456f519",
+      "blob": "e006f615a118a3c30f5abcc20263a369a079d92c",
       "delivered": "docs/design/tillr-autoqa.md"
     },
     {
-      "source": "docs/tillr/roadmap.md",
-      "blob": "8669bdc2aa743b004a49c4932f755921b4c211eb",
-      "delivered": "docs/tillr/roadmap.md"
+      "source": "docs/roadmap.md",
+      "blob": "9603d058b74ca2a8bfa80d2f22c0b2245bcd0881",
+      "delivered": "docs/roadmap.md"
     }
   ],
   "in_module_mirror": [

@@ -17,14 +17,14 @@ covers:
   - tools/tillr-run/native/fence.go
   - tools/tillr-view/waiting.go
 tags: [tillr, drain, dispatch, concurrency, landing, reference]
-summary: "How tillr-drain normalizes exact repository-relative write paths and 1-to-1 pack-mirror companions, resolves path claims across four sources, releases read-only prefix lanes and refreshes first-write bases to trunk tip, forbids do-it-now commits in read-only stages, mechanically pre-rebases ungated candidates only when trunk touched their files, and reclaims stranded same-owner examination claims and stale item-lane leases — while recording that pre-dispatch shared-path-held holds were removed in f2217ef5."
+summary: "How tillr-drain normalizes exact repository-relative write paths and 1-to-1 pack-mirror companions, resolves path claims across four sources, releases read-only prefix lanes and refreshes first-write bases to trunk tip, forbids do-it-now commits in read-only stages, mechanically pre-rebases ungated candidates only when trunk touched their files, and reclaims stranded same-owner examination claims and stale item-lane leases - while recording that pre-dispatch shared-path-held holds were removed in f2217ef5."
 vantage:
   status-chip: true
 ---
 
 # Shared-path serialization and path-aware candidate preparation
 
-> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-shared-path-serialization.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-shared-path-serialization.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `f4459250caf921c8e2955786fcc020d98ee36533`. Designer's decisions [`D-SPS1`](#D-SPS1)–[`D-SPS9`](#D-SPS9) are recorded in [Why it's this way](#why-its-this-way); the owner may overturn any of them.
 

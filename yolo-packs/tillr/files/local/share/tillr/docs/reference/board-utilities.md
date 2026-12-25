@@ -15,12 +15,12 @@ covers:
   - tools/tillr-gate/
   - tools/tillr-view/
 tags: [tillr, utilities, gate, testability, naming, boundary, reference]
-summary: "Seven utilities over one shared SQLite substrate — store, item, land, drain, run, gate, view — each its own Go module and binary, each runnable alone against a fixture store or record, and joined by versioned JSON records and an event log."
+summary: "Seven utilities over one shared SQLite substrate - store, item, land, drain, run, gate, view - each its own Go module and binary, each runnable alone against a fixture store or record, and joined by versioned JSON records and an event log."
 ---
 
 # tillr utilities: seven utilities over one shared substrate
 
-> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-01 against `fe64192683ca8fcdad4d39e94b571dc41c96d9f2`. UNMEASURED: the per-module fast-suite time budgets remain an acceptance bar and are not measured here.
 
@@ -58,13 +58,13 @@ G2 and G4 are two sides of one boundary: per-module gate selection is safe only 
 
 Terms of art used in this reference:
 
-- **Utility** *(coined here)* — a single-purpose program: one writer of one slice of state, shipped as its own binary, invoked as a command, exchanging versioned records.
-- **Module** — a Go module (`go.mod`) with its own test suite that the gate selects on.
-- **Substrate** *(coined here)* — the shared libraries under `tools/tillr`: the SQLite store opener and migration runner, the `Envelope` record package, the event-kind registry, and the config loader.
-- **Record** — the versioned JSON form (`record.Envelope`) in which one utility's output becomes another's input.
-- **Fixture store** *(coined here)* — a disposable, explicitly named SQLite store marked as a fixture at creation so seed import cannot touch a live store.
-- **Independent use** — running one utility's own binary to a useful result with no other utility's binary present.
-- **Conformance suite** — the always-selected test suite in `tools/tillr/conformance` that checks the record format, schema version, event-kind registry, and exit-code contract.
+- **Utility** *(coined here)* - a single-purpose program: one writer of one slice of state, shipped as its own binary, invoked as a command, exchanging versioned records.
+- **Module** - a Go module (`go.mod`) with its own test suite that the gate selects on.
+- **Substrate** *(coined here)* - the shared libraries under `tools/tillr`: the SQLite store opener and migration runner, the `Envelope` record package, the event-kind registry, and the config loader.
+- **Record** - the versioned JSON form (`record.Envelope`) in which one utility's output becomes another's input.
+- **Fixture store** *(coined here)* - a disposable, explicitly named SQLite store marked as a fixture at creation so seed import cannot touch a live store.
+- **Independent use** - running one utility's own binary to a useful result with no other utility's binary present.
+- **Conformance suite** - the always-selected test suite in `tools/tillr/conformance` that checks the record format, schema version, event-kind registry, and exit-code contract.
 
 ---
 
@@ -216,8 +216,8 @@ Verified at `fe64192683ca8fcdad4d39e94b571dc41c96d9f2`.
 | Record format version (`record.SupportedVersion`) | `1` | `tools/tillr/record/envelope.go` |
 | Store schema version (`store.SchemaVersion`) | `6` | `tools/tillr/store/schema.go` |
 | Run lease grace (`run.LeaseGraceMS`) | `300000` (5m) | `tools/tillr-run/run/lease.go` |
-| Core-loop test budget (acceptance bar, unmeasured) | `5s` | — |
-| Per-module fast-suite budget (acceptance bar, unmeasured) | `20–40s` | — |
+| Core-loop test budget (acceptance bar, unmeasured) | `5s` | - |
+| Per-module fast-suite budget (acceptance bar, unmeasured) | `20–40s` | - |
 | Conformance suite budget (acceptance bar, unmeasured) | Seconds | `tools/tillr/conformance` |
 
 ---
@@ -241,7 +241,7 @@ Rulings retained from the graduated design so maintainers do not undo them and e
 | D-UT11 | Independent use is an acceptance condition: every utility binary runs its standalone faces green against a fixture store or record with no other utility binary present. |
 | D-UT12 | Hybrid naming without ceremony: `tillr <noun>` is canonical, bare noun is valid in context, and utility nouns are independent identities. |
 | D-UT13 | Test wins come from both per-module selection and ownership-driven shrinkage of duplicated and whole-program tests. |
-| D-UT14 | Final gating remains serial — one candidate, one verdict bound to its tree; parallelism is spent on advisory preflight. |
+| D-UT14 | Final gating remains serial - one candidate, one verdict bound to its tree; parallelism is spent on advisory preflight. |
 | D-UT15 | No seam moves for a hypothetical second consumer; a work producer is a client of `item` and a reader of `events`, not an eighth utility. |
 | D-UT16 | Criterion state moves only on `item.verdict` naming the frozen text's hash; frozen text is append-only; `claim_class` defaults to `verification-only` and can only harden (`owner-only` judged only by a human). |
 | D-UT17 | A lane lease is set by `run exec` at claim for `timeout_ms + LeaseGraceMS` (300,000 ms) on the store host's clock; `timeout_ms: 0` sets `leased_until = NULL`; terminal record releases it, `drain once` reaps expired leases, `run release` is the standalone release face, and correction retries keep the item's lane and worktree under a new lease. |

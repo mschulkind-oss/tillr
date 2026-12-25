@@ -17,7 +17,7 @@ related:
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-> **Delivered copy.** This is `docs/reference/tillr-read-face-timing.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-read-face-timing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-read-face-timing.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-read-face-timing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both implementation slices are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
 
@@ -99,7 +99,7 @@ sequenceDiagram
 The loop starts one sampler goroutine, bound by six rules:
 
 1. **Outside the scheduling pass.** The sampler never runs inside a pass, never holds the loop lock or the restart lock, and never keeps a store transaction open while a subprocess runs ([`D-SN1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-scheduling-and-notifications.md#3-the-scheduling-pass-what-holds-the-lock-and-what-writes)).
-2. **Sibling binary, never `PATH`.** The executable for a face is resolved from the directory of the loop's own executable: itself for `drain.why`, the sibling `tillr-view` for a `view.*` face. There is no fallback to `PATH`; an unresolvable binary is a failed sample.
+2. **Sibling binary, never `PATH`.** The executable for a face is resolved from the directory of the loop's own executable: itself for `drain.why`, the sibling `tillr-view` for a `view.*` face. There is no fallback to `PATH`; an unresolvable binary is a failed sample. Under [`D-RT13`](tillr-restart.md#D-RT13) *(planned — not yet built on `HEAD`)*, default `drain.*` self-sampling on Linux executes `/proc/self/exe` (the running loop's own executable image, falling back to `os.Executable()` elsewhere) when no `Executable` hook is injected, so a still-running older loop during a staged schema upgrade does not invoke the newly replaced `live/tillr-drain` against an unmigrated store; sibling utilities continue resolving beside `os.Executable()`, since `StageSchemaRoll` leaves old companions in `live/` until `ActivateSchemaRoll`.
 3. **The same invocation a caller makes.** The default face list holds one entry, `drain.why`, run as:
 
    ```text
@@ -209,12 +209,12 @@ Guidance renders the subject and the event's `wall_ms`, `median12_wall_ms`, `wal
 
 | ID | Ruling | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="R-RFT1"></a>`R-RFT1` | Every fault worth knowing about gets an alert: when one is seen, an item is filed to add the alert. | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | — |
-| <a id="R-RFT2"></a>`R-RFT2` | Watch rules apply no automatic remedies ([OQ-TW2](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#OQ-TW2)). | 2026-11-21 | [§4.3](#43-the-rules-d-rft4) | — |
-| <a id="R-RFT3"></a>`R-RFT3` | Every alert gets an investigation and an action; rules are parameterized by variables so a silence is scoped; a noisy alert is fixed or disabled, not ignored ([D-TW64](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#D-TW64)). | 2026-11-22 | [§4.1](#41-why-a-guessed-threshold-fails-in-both-directions), [§4.3](#43-the-rules-d-rft4) | — |
-| <a id="R-RFT4"></a>`R-RFT4` | Budgets are targets with performance monitoring; high load never fails or caps work that would otherwise finish ([the gate reference](gate.md#why-its-this-way), [the momentum principle](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/momentum-principle.md)). | 2026-11-17, 2026-11-21 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
-| <a id="R-RFT5"></a>`R-RFT5` | No fallback that hides a failure ([the judge and lifecycle design](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)). | 2026-11-20 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory), [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | — |
-| <a id="R-RFT6"></a>`R-RFT6` | Separate utilities interact through explicit contracts ([the utility contracts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#1-the-ruling)). | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | — |
+| <a id="R-RFT1"></a>`R-RFT1` | Every fault worth knowing about gets an alert: when one is seen, an item is filed to add the alert. | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | - |
+| <a id="R-RFT2"></a>`R-RFT2` | Watch rules apply no automatic remedies ([OQ-TW2](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#OQ-TW2)). | 2026-11-21 | [§4.3](#43-the-rules-d-rft4) | - |
+| <a id="R-RFT3"></a>`R-RFT3` | Every alert gets an investigation and an action; rules are parameterized by variables so a silence is scoped; a noisy alert is fixed or disabled, not ignored ([D-TW64](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#D-TW64)). | 2026-11-22 | [§4.1](#41-why-a-guessed-threshold-fails-in-both-directions), [§4.3](#43-the-rules-d-rft4) | - |
+| <a id="R-RFT4"></a>`R-RFT4` | Budgets are targets with performance monitoring; high load never fails or caps work that would otherwise finish ([the gate reference](gate.md#why-its-this-way), [the momentum principle](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/momentum-principle.md)). | 2026-11-17, 2026-11-21 | [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | - |
+| <a id="R-RFT5"></a>`R-RFT5` | No fallback that hides a failure ([the judge and lifecycle design](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)). | 2026-11-20 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory), [§3.1](#31-execution-isolation-and-concurrency-d-rft2) | - |
+| <a id="R-RFT6"></a>`R-RFT6` | Separate utilities interact through explicit contracts ([the utility contracts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-utility-contracts.md#1-the-ruling)). | 2026-11-21 | [§2](#2-who-measures-and-why-not-the-face-itself-or-the-observatory) | - |
 
 ### The designer's decisions
 

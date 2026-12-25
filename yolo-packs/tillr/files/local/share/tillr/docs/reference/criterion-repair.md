@@ -45,7 +45,7 @@ vantage:
 
 # Repairing a frozen criterion
 
-> **Delivered copy.** This is `docs/reference/criterion-repair.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/criterion-repair.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/criterion-repair.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/criterion-repair.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-04 against `3eff27ed36a962c4b1dd227fdb25816d8da4da81` (built across `154bb082`, `c9d4e323`, `50999f3c`, and `d55be1cf`). Owner ruling [`OQ-CR7`](#OQ-CR7) and designer decisions / pre-`D-PR1` paraphrases [`OQ-CR1`](#OQ-CR1)–[`OQ-CR6`](#OQ-CR6) (open to owner overturn) are preserved in [Why it's this way](#5-why-its-this-way).
 
@@ -65,13 +65,13 @@ Once a verdict is recorded against an item's criterion, its text is frozen so a 
 
 - **Freeze:** the store's refusal (`criterion-frozen`) to edit a criterion's text in place once a criterion verdict has been recorded against it (`item_criteria.state != ''`).
 - **Criterion supersession:** an append-only record replacing a frozen criterion's whole text while preserving the prior text, its hash, the replacement text, its hash, the reason, and the actor. It is not an in-place edit, and it is distinct from the lander's *supersession* finding (that a change is already on the trunk).
-- **Design seat:** the seat authorized to answer definition questions — editing an item's criteria before any verdict, and superseding a frozen criterion after one ([`OQ-CR7`](#OQ-CR7)). It is neither the worker that builds the item nor the judge.
+- **Design seat:** the seat authorized to answer definition questions - editing an item's criteria before any verdict, and superseding a frozen criterion after one ([`OQ-CR7`](#OQ-CR7)). It is neither the worker that builds the item nor the judge.
 
 ---
 
 ## 1. The invariant the freeze protects
 
-> **P1. A criterion may become harder to satisfy, never easier — and no part of it may move once a result can be seen.**
+> **P1. A criterion may become harder to satisfy, never easier - and no part of it may move once a result can be seen.**
 
 Three mechanisms enforce `P1`, and criterion supersession operates inside all three:
 
@@ -95,7 +95,7 @@ Criterion supersession follows the `tillr item reopen` precedent: an append-only
 
 ### 2.2. `SupersedeCriterion` and `tillr item supersede`
 
-`SupersedeCriterion` in [`tools/tillr-item/item/supersede.go`](../../tillr-item/item/supersede.go) — exposed via `tillr item supersede --store <path> --item <id> --criterion <cid> --text <new-text> --reason <reason> --by <who> [--now <rfc3339>]` in [`tools/tillr-item/main.go`](../../tillr-item/main.go) — performs one atomic transaction:
+`SupersedeCriterion` in [`tools/tillr-item/item/supersede.go`](../../tillr-item/item/supersede.go) - exposed via `tillr item supersede --store <path> --item <id> --criterion <cid> --text <new-text> --reason <reason> --by <who> [--now <rfc3339>]` in [`tools/tillr-item/main.go`](../../tillr-item/main.go) - performs one atomic transaction:
 
 1. **Validates inputs and item state:** requires non-empty `--item`, `--criterion`, `--text` (`criterion-text`), `--reason` (`criterion-reason`), and `--by`; refuses claimed landings in progress; refuses closed items (`closed-use-reopen`, directing the caller to `tillr item reopen` first); refuses terminal items (`state-terminal`); refuses missing criteria (`criterion-missing`), unfrozen criteria where `state == ''` (`criterion-not-frozen`), and unchanged replacement text (`criterion-unchanged`).
 2. **Appends the supersession row:** computes `seq = COALESCE(MAX(seq), 0) + 1`, hashes both `prior_text` and `new_text` with `CriterionHash`, and inserts into `item_criterion_supersessions`.
@@ -111,7 +111,7 @@ Criterion supersession follows the `tillr item reopen` precedent: an append-only
 
 ## 3. Judge visibility, stale verdict invalidation, and defective routing
 
-Visibility — not a narrower owner-only permission — is the guard against an agent weakening a bar it wants retired ([`OQ-CR2`](#OQ-CR2), [`OQ-CR3`](#OQ-CR3), [`OQ-CR7`](#OQ-CR7)).
+Visibility - not a narrower owner-only permission - is the guard against an agent weakening a bar it wants retired ([`OQ-CR2`](#OQ-CR2), [`OQ-CR3`](#OQ-CR3), [`OQ-CR7`](#OQ-CR7)).
 
 ### 3.1. Judge brief display
 
@@ -136,7 +136,7 @@ Because every judge verdict carries `criterion_hash`, superseding a criterion wh
 
 ## 4. Observatory item page display
 
-[`tools/tillr-view/serveread.go`](../../tillr-view/serveread.go) reads `item_criterion_supersessions` (guarded via `sqlite_master` for older stores) and [`tools/tillr-view/serve.go`](../../tillr-view/serve.go) projects the ordered replacement history onto each `criterionView`. In the web UI, [`tools/tillr-view/web/src/models/types.ts`](../../tillr-view/web/src/models/types.ts) and [`tools/tillr-view/web/src/components/ItemDetailPane.tsx`](../../tillr-view/web/src/components/ItemDetailPane.tsx) display each criterion's standing text alongside its supersession history — showing replaced text, replacing text, reason, actor, and timestamp using *replaced* wording rather than *added* ([`OQ-CR2`](#OQ-CR2), [`OQ-CR3`](#OQ-CR3)).
+[`tools/tillr-view/serveread.go`](../../tillr-view/serveread.go) reads `item_criterion_supersessions` (guarded via `sqlite_master` for older stores) and [`tools/tillr-view/serve.go`](../../tillr-view/serve.go) projects the ordered replacement history onto each `criterionView`. In the web UI, [`tools/tillr-view/web/src/models/types.ts`](../../tillr-view/web/src/models/types.ts) and [`tools/tillr-view/web/src/components/ItemDetailPane.tsx`](../../tillr-view/web/src/components/ItemDetailPane.tsx) display each criterion's standing text alongside its supersession history - showing replaced text, replacing text, reason, actor, and timestamp using *replaced* wording rather than *added* ([`OQ-CR2`](#OQ-CR2), [`OQ-CR3`](#OQ-CR3)).
 
 ---
 
@@ -152,7 +152,7 @@ Because every judge verdict carries `criterion_hash`, superseding a criterion wh
 | <a id="OQ-CR4"></a>[`OQ-CR4`](#OQ-CR4) | **Designer's decision; the owner may overturn it.** The judge step gets no separate check of a criterion's premise. A judge reports an expired premise with the `blocked` or `defective` verdict it already has, and a worker with a `definition` obstacle. **Rejected:** a structural check that named files or checks still exist (misses quoted measurements that stop holding) and a new "premise moved" state (redundant with `blocked` with a waiter). | 2026-11-18, designer | [Section 3.3](#33-defective-judge-close-routing-and-expired-premises) | Yes |
 | <a id="OQ-CR5"></a>[`OQ-CR5`](#OQ-CR5) | **Designer paraphrase of 2026-11-17 owner choice (pre-`D-PR1`, verbatim words not recorded in `89c2de58`; designer's decision, the owner may overturn it).** An unsatisfiable criterion stays a judge finding (`defective`), with no new verdict value, and the repair is to reopen the item and then supersede the criterion, keeping the sequence legal and cheap. | 2026-11-17, designer paraphrase | [Section 3.3](#33-defective-judge-close-routing-and-expired-premises) | Yes (`defective` close + `item.Reopen` + `SupersedeCriterion` in `154bb082`, `50999f3c`) |
 | <a id="OQ-CR6"></a>[`OQ-CR6`](#OQ-CR6) | **Designer paraphrase of 2026-11-17 owner choice (pre-`D-PR1`, verbatim words not recorded in `89c2de58`; designer's decision, the owner may overturn it).** A supersession refuses a verdict in flight: the mismatch between the judged text and the current text rejects it and the item is judged again against the current text, because a verdict names the world it judged. | 2026-11-17, designer paraphrase | [Section 3.2](#32-in-flight-verdict-invalidation) | Yes (`CriterionHash` + `supersessionStale` / `criterionsupersession.VerdictStale` in [`judge.go`](../../tillr-drain/drain/judge.go) and [`supersession.go`](../../tillr-drain/internal/criterionsupersession/supersession.go) in `c9d4e323`) |
-| <a id="OQ-CR7"></a>[`OQ-CR7`](#OQ-CR7) | **Owner ruling:** The design seat replaces a criterion's text after a verdict has frozen it: when a judge finds a criterion `defective`, the loop sends the item to the design seat, which reopens it and writes the replacement and its reason, returning the item to the queue with both texts and the reason shown on its page and to the judge without asking the owner. Ruled on 2026-11-20 as a review comment: *"A — the design seat: it already rewrites a criterion before a verdict, it is neither the worker nor the judge, and your ruling of 2026-11-17 chose visibility over a narrower permission."* | 2026-11-20, owner | [Section 3.3](#33-defective-judge-close-routing-and-expired-premises) | Yes (`routeDefectiveToDesign` in [`judge.go`](../../tillr-drain/drain/judge.go) and `judge-defective` mover in [`holdrules.go`](../../tillr-drain/holdrules/holdrules.go) / [`hold-rules.json`](../../tillr-drain/contract/holds/hold-rules.json) in `50999f3c`) |
+| <a id="OQ-CR7"></a>[`OQ-CR7`](#OQ-CR7) | **Owner ruling:** The design seat replaces a criterion's text after a verdict has frozen it: when a judge finds a criterion `defective`, the loop sends the item to the design seat, which reopens it and writes the replacement and its reason, returning the item to the queue with both texts and the reason shown on its page and to the judge without asking the owner. Ruled on 2026-11-20 as a review comment: *"A - the design seat: it already rewrites a criterion before a verdict, it is neither the worker nor the judge, and your ruling of 2026-11-17 chose visibility over a narrower permission."* | 2026-11-20, owner | [Section 3.3](#33-defective-judge-close-routing-and-expired-premises) | Yes (`routeDefectiveToDesign` in [`judge.go`](../../tillr-drain/drain/judge.go) and `judge-defective` mover in [`holdrules.go`](../../tillr-drain/holdrules/holdrules.go) / [`hold-rules.json`](../../tillr-drain/contract/holds/hold-rules.json) in `50999f3c`) |
 
 ### 5.1. What must not change and rejected alternatives
 

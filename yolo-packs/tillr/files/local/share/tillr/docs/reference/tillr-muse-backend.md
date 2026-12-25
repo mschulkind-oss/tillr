@@ -34,13 +34,13 @@ vantage:
 
 # Backend adapters, brief staging, and the Muse backend
 
-> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-muse-backend.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-muse-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Source-verified 2026-11-24 against the tree.
 
 Tillr runs an agent harness (a command-line coding agent such as `pi` or `claude`) across a process-and-record boundary, not through an in-process Go interface. `tillr-drain` picks a backend from its policy file, stages an untracked `brief.md` and `fence.txt` in the lane directory, and emits a `run.request` whose `backend` field names the backend and whose `command[0]` is that backend's adapter program under [`tools/tillr-run/backends/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-run/backends/). `tillr-run exec` claims the lane, runs the adapter, captures its output, runs the adapter's `extract-report` helper to turn the harness's own stream into one nineteen-key `report.md`, and writes a terminal `run.record` that is materialized into the `runs` table.
 
-Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `command`, runs a workflow command node directly with no adapter. **The `muse` backend is declared and not dispatched to:** [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) lists it under `backends`, and neither `default_backend` nor any seat names it. It is in the roadmap's [icebox](../tillr/roadmap.md#icebox). The same is true of `agy` in that policy file.
+Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `command`, runs a workflow command node directly with no adapter. **The `muse` backend is declared and not dispatched to:** [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json) lists it under `backends`, and neither `default_backend` nor any seat names it. It is in the roadmap's [icebox](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/roadmap.md#icebox). The same is true of `agy` in that policy file.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -79,10 +79,10 @@ Four adapters ship: `pi`, `claude`, `agy`, and `muse`. A fifth backend name, `co
 
 Each adapter directory `tools/tillr-run/backends/<name>/` provides four files:
 
-- `run-<name>` — the POSIX shell wrapper the request names as `command[0]`.
-- `extract-report` — a helper `readSpend` runs after the child exits, with `--backend`, `--exit-code`, and `--out`, to write the report (dispatches to `tillr-run extract-report`).
-- `pause-kind` — one line read by `ReadPauseKind`: `stops-at-a-gap`, `stops-where-it-stands`, or `cannot-resume`.
-- `ending-capability` — one line read by `ReadEndingCapability`: `footer`, `call-suspends`, or `call-then-message`.
+- `run-<name>` - the POSIX shell wrapper the request names as `command[0]`.
+- `extract-report` - a helper `readSpend` runs after the child exits, with `--backend`, `--exit-code`, and `--out`, to write the report (dispatches to `tillr-run extract-report`).
+- `pause-kind` - one line read by `ReadPauseKind`: `stops-at-a-gap`, `stops-where-it-stands`, or `cannot-resume`.
+- `ending-capability` - one line read by `ReadEndingCapability`: `footer`, `call-suspends`, or `call-then-message`.
 
 Every `run-<name>` sources [`preflight.sh`](../../tillr-run/backends/preflight.sh). A preflight failure prints `run-<name>: refused: <reason>` on stderr and exits `2` before any model runs:
 
@@ -196,12 +196,12 @@ A failing test, an empty diff, an out-of-fence write, and a red gate are all **a
 
 [`policy.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-drain/drain/policy.go) loads the JSON document `policy_ref` names. The tracked default is [`config/tillr/backend-policy.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/backend-policy.json), with `backend-policy.*.json` variants beside it. Its keys:
 
-- `default_backend` — required; the backend for an item that asks for no seat.
-- `backends` — backend name to `run.Backend`. `Policy.Check` refuses an entry `Backend.Missing` rejects. No model id from a tracked policy may appear anywhere under `tools/tillr*` (`D-MM5`; the muse backend test scans for them).
-- `seats` — seat name to one backend, or to a list. A seat that lists more than one backend must give every entry a positive `share`, and may set `pick` to `in-order`, `round-robin`, or `random`.
-- `read_only_seats` and `seat_purposes` — which seats never write, and one sentence per seat for the brief.
-- `escalate` — seat name to the ordered backends a seat obstacle climbs through (`escalationNext`).
-- `overrides` — item id to backend, for that item's first dispatch (`D-MM8`). `checkOverrides` refuses a plan whose override names an item the store does not hold.
+- `default_backend` - required; the backend for an item that asks for no seat.
+- `backends` - backend name to `run.Backend`. `Policy.Check` refuses an entry `Backend.Missing` rejects. No model id from a tracked policy may appear anywhere under `tools/tillr*` (`D-MM5`; the muse backend test scans for them).
+- `seats` - seat name to one backend, or to a list. A seat that lists more than one backend must give every entry a positive `share`, and may set `pick` to `in-order`, `round-robin`, or `random`.
+- `read_only_seats` and `seat_purposes` - which seats never write, and one sentence per seat for the brief.
+- `escalate` - seat name to the ordered backends a seat obstacle climbs through (`escalationNext`).
+- `overrides` - item id to backend, for that item's first dispatch (`D-MM8`). `checkOverrides` refuses a plan whose override names an item the store does not hold.
 
 `firstBackend` resolves a first dispatch in order of specificity:
 
@@ -275,7 +275,7 @@ Each row is a decision a maintainer reading only the code could undo by accident
 | ID | Decision | Why it stays |
 | :--- | :--- | :--- |
 | D-MM1 | The adapter contract is a write boundary, not an allowlist of commands: any inspection or verification command may run inside the target, while writes outside the boundary and changes to the store are forbidden *(2026-11-11)* | An agent needs unrestricted read and test tools to diagnose code; confining where writes land protects the repository and the queue without limiting investigation. |
-| D-MM2 | The write boundary is enforced mechanically in layers — harness sandbox posture where one exists, plus before-and-after snapshots in the drain — and never by prompt text alone *(2026-11-11)* | A confused model can ignore an instruction; snapshots and the fence check detect an escape whether or not the harness cooperates. |
+| D-MM2 | The write boundary is enforced mechanically in layers - harness sandbox posture where one exists, plus before-and-after snapshots in the drain - and never by prompt text alone *(2026-11-11)* | A confused model can ignore an instruction; snapshots and the fence check detect an escape whether or not the harness cooperates. |
 | D-MM3 | The `tillr-run` boundary is a subprocess argv and two records (`run.request`, `run.record`), with no wire protocol and no warm daemon *(2026-11-11)* | Command nodes and four different agent command-line tools share one lease, timeout, and logging implementation. |
 | D-MM4 ([`OQ-MM1`](#why-its-this-way)) | `run.request`, `run.record`, and `runs` carry a required `backend` field, and `pi` and `agy` adapters ship beside `muse` *(owner ruling, 2026-11-12)* | Stdin and prompt-file delivery, a separate effort flag and an effort inside the model id, and a line stream and a single JSON object are all proven, so no one harness's assumptions harden into the runner. |
 | D-MM5 ([`OQ-MM2`](#why-its-this-way)) | No model vendor name appears under `tools/tillr*`; model ids come only from the tracked `config/tillr/backend-policy*.json`, and preflight refuses an empty `--model` *(owner ruling, 2026-11-12)* | The tillr tree stays vendor-neutral, the active model ids stay versioned in one place, and no adapter falls back to a weaker default. |

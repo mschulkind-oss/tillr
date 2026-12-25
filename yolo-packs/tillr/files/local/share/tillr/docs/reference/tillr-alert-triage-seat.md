@@ -1,5 +1,5 @@
 ---
-title: "Alert triage seat — in-tillr investigation, boundaries, and escalation"
+title: "Alert triage seat - in-tillr investigation, boundaries, and escalation"
 status: accepted
 stage: CURRENT
 verified: 2026-12-03
@@ -30,9 +30,9 @@ vantage:
   status-chip: true
 ---
 
-# Alert triage seat — in-tillr investigation, boundaries, and escalation
+# Alert triage seat - in-tillr investigation, boundaries, and escalation
 
-> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`.
 
@@ -201,7 +201,7 @@ Owner rulings (`R-AT1`–`R-AT7`, [`OQ-AT1`](#OQ-AT1)–[`OQ-AT3`](#OQ-AT3)) and
 | <a id="R-AT3"></a>**R-AT3** | **Owner ruling ([`OQ-TW4`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#OQ-TW4)).** Routing alerts to a seat inside `tillr` is designed from the record of foreground triage. | 2026-11-21 | Grounded the rule receiver split in observed foreground alert handling ([§2](#2-rule-receivers-and-liveness-routing)). |
 | <a id="R-AT4"></a>**R-AT4** | **Owner ruling ([`D-TW48`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#D-TW48)).** Leftover work holding a lane out of rotation is an alert for manual preservation and cleanup plus a filed root cause, never an automatic sweeper. | 2026-11-21 | Triage files or links the root cause and escalates manual cleanup rather than sweeping lanes. |
 | <a id="R-AT5"></a>**R-AT5** | **Owner ruling.** No silent fallbacks ([`tillr-judge-and-lifecycle.md`](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)), and alerts never cap, bench, or fail work ([`D-TW2`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md#D-TW2), [momentum principle](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/momentum-principle.md)). | 2026-11-20, 2026-11-21 | `escalate["triage"]` must be empty; failed or closed-backend triage escalates immediately. |
-| <a id="R-AT6"></a>**R-AT6** | **Owner ruling ([`R-AW1`](tillr-watch-alert-workflow.md#R-AW1)).** Every alert gets an investigation and settles through a parameterized silence, `fix-rule`, or `fix-fault`; there is no "known about, not filed" disposition. | 2026-11-22 | Every triage outcome requires a finding and either an item link or an upward escalation. |
+| <a id="R-AT6"></a>**R-AT6** | **Owner ruling ([`R-AW1`](tillr-watch-alert-workflow.md#R-AW1)).** Every alert gets an investigation and settles through a parameterized silence, `fix-rule`, or `fix-fault`; there is no "known about, not filed" disposition (operator settlement was later amended on 2026-12-07 in [`R-AW1`](tillr-watch-alert-workflow.md#R-AW1) to add `--outcome no-change`, while `record-triage` remains restricted to `filed`, `linked`, and `escalated`). | 2026-11-22 | Every triage outcome requires a finding and either an item link or an upward escalation. |
 | <a id="R-AT7"></a>**R-AT7** | **Owner ruling ([`R-AW4`](tillr-watch-alert-workflow.md#R-AW4), [`R-AW5`](tillr-watch-alert-workflow.md#R-AW5)).** Acknowledging covers one instance and never ignores later ones; continuing suppression is parameterized, linked to an open item, and lifted automatically once that item is in. | 2026-11-23 | New instances reopen as `untriaged`; triage never creates silences and escalates repeat floods at three reopens. |
 | <a id="OQ-AT1"></a>[`OQ-AT1`](#OQ-AT1) | **Owner ruling.** A dedicated `triage` seat on the `scout` tier, dispatched by `tillr-drain` outside the build lanes, with conservative upward escalation. | 2026-11-23 | Prevents triage from queuing behind long worker runs while keeping cost low ([§3](#3-seat-declaration-isolation-and-dispatch)). |
 | <a id="OQ-AT2"></a>[`OQ-AT2`](#OQ-AT2) | **Owner ruling.** No `expected` or evidence-only settlement: a benign event that fires an alert is settled by filing or linking a `fix-rule` item, or escalated when a silence is needed. | 2026-11-23 | `validateRecordTriageOptions` rejects `outcome == "expected"` ([§4.3](#43-structured-outcomes-tillr-watch-record-triage)). |

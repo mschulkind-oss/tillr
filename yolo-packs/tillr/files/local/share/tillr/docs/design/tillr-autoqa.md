@@ -23,9 +23,9 @@ vantage:
 
 # Standalone AutoQA on the Tillr Contracts
 
-> **Delivered copy.** This is `docs/design/tillr-autoqa.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-autoqa.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-autoqa.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-autoqa.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** Iceboxed by the owner: the design is parked on [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox), neither abandoned nor accepted, and nothing below is being built. No AutoQA code exists: `rg -il autoqa tools -g '*.go'` finds only the code and tests that refuse the retired store vocabulary. The owner has ruled on nothing in this document: every row of its [ledger](#decision-ledger) is a designer's decision.
+**Status:** Iceboxed by the owner: the design is parked on [the tillr roadmap's Icebox](../roadmap.md#icebox), neither abandoned nor accepted, and nothing below is being built. No AutoQA code exists: `rg -il autoqa tools -g '*.go'` finds only the code and tests that refuse the retired store vocabulary. The owner has ruled on nothing in this document: every row of its [ledger](#decision-ledger) is a designer's decision.
 
 > **In short.** Do not embed AutoQA inside `tillr` and do not write a second queue, runner, or UI beside `tillr`. Build AutoQA as a standalone, self-gated tool (`autoqa`) that runs its **own** isolated `tillr` store and lane pool, bangs cheap agents against read-only snapshots of a System Under Test (SUT), starting with `tillr` itself, and exports only deduplicated, deterministically reproducible, independently judged bugs under a hard false-positive governor.
 
@@ -76,10 +76,10 @@ Three things in tillr name AutoQA, and each is a coupling this design removes ([
 AutoQA obeys a strict one-way dependency rule (`D-AQ1`): **AutoQA knows how to invoke `tillr` binaries on `PATH`; `tools/tillr*` and `yolo-packs/tillr` contain zero imports, enums, prompts, flags, or tests mentioning AutoQA.**
 
 ```text
-yolo-packs/autoqa/                 (optional pack — never bundled into yolo-packs/tillr)
+yolo-packs/autoqa/                 (optional pack - never bundled into yolo-packs/tillr)
   pack.json                        (declares program `autoqa` + skill `autoqa-operating`)
   programs/autoqa/run              (digest-cached Go source launcher, same pattern as tillr)
-tools/autoqa/                      (own go.mod — ZERO `replace` links into ../tillr*)
+tools/autoqa/                      (own go.mod - ZERO `replace` links into ../tillr*)
   cmd/autoqa/                      (faces: init, seed, campaign, refill, dedup, export, status)
   workflows/                       (qa-probe@v1.json, qa-confirm@v1.json)
   targets/tillr/                   (first SUT target config + sandbox preparer)
@@ -150,8 +150,8 @@ Both workflows are static: AutoQA needs neither cycles nor graph proposals.
 
 Test ideas enter `<state_dir>/state.db` from two sources under **saturation hysteresis** *(coined here)*: a refill rule that bounds queue depth, lineage depth, and per-surface probe count relative to how much the SUT's code has moved (`D-AQ4`).
 
-- **Source A — the contract and diff seeder (`autoqa seed`):** Inspects SUT design docs, `--help` outputs, state schemas, and `git diff <last_tested_sha>..<sut_sha>`, and seeds concrete hypotheses ranked `a..m`, surfaces touched since `last_tested_sha` first.
-- **Source B — explorer side-proposals (`proposed_ideas[]`):** Adjacent edge cases noticed during `probe` runs, admitted at lower rank `n..z` only after four mechanical filters in `autoqa refill`:
+- **Source A - the contract and diff seeder (`autoqa seed`):** Inspects SUT design docs, `--help` outputs, state schemas, and `git diff <last_tested_sha>..<sut_sha>`, and seeds concrete hypotheses ranked `a..m`, surfaces touched since `last_tested_sha` first.
+- **Source B - explorer side-proposals (`proposed_ideas[]`):** Adjacent edge cases noticed during `probe` runs, admitted at lower rank `n..z` only after four mechanical filters in `autoqa refill`:
   1. **Watermark bounds:** Refill runs only when dispatchable `qa-probe@v1` items drop below `low_watermark = 2 * lanes`, and caps admissions at `high_watermark = 6 * lanes`.
   2. **Tuple dedup and source mix:** Normalizes `(sut_module, sut_face, perturbation_class, hypothesis_tokens)` against `autoqa.db` to drop near-duplicates, and caps explorer proposals at half of any refill batch and at `generation <= 2`.
   3. **Surface-saturation cooldown:** Once `(sut_module, sut_face)` accumulates `K = 15` consecutive `clean` probes at `<sut_sha>` with no confirmed bug, that surface enters **cooldown** until a new SUT commit modifies its watched paths.
@@ -174,13 +174,13 @@ An agent claiming "I found a bug" in prose has zero weight (`D-AQ5`). Cheap mode
 
 Concurrent cheap agents often trigger the same defect through different inputs. `autoqa.db` deduplicates at two points before touching the SUT's store (`D-AQ5`):
 
-- **Stage 1 — mechanical signature before confirmation (`sig_v1` in `verify_repro`):** Hashes `(sut_binary, sut_face, failure_kind, locus_key)` after stripping dynamic values, temp paths, timestamps, UUIDs, and commit SHAs. The locus key is:
+- **Stage 1 - mechanical signature before confirmation (`sig_v1` in `verify_repro`):** Hashes `(sut_binary, sut_face, failure_kind, locus_key)` after stripping dynamic values, temp paths, timestamps, UUIDs, and commit SHAs. The locus key is:
   - for a Go panic or crash, the top three in-repo stack frames (`pkg.Func` plus file basename, line numbers stripped);
   - for a structured `tillr` refusal or envelope defect, `(record.kind, payload.rule, exit_code)` or the normalized first stderr line;
   - for a store or view invariant mismatch, `(invariant_name, table_or_field)`.
 
   Concurrent hits sharing `sig_v1` collapse into **one** cluster before `qa-confirm@v1` spawns, keeping the shortest `repro.sh`.
-- **Stage 2 — locus and tombstone check after minimization (`autoqa export`):** `autoqa.db` keys the cluster by `(sut_module, implicated_symbol_or_rule)` alongside `sig_v1`, checks both active exports and **false-positive tombstones** (so a rejected non-bug is never re-filed at the same `<sut_sha>`), and queries the SUT store (`tillr view status`) to guarantee **at most one SUT item per root defect**.
+- **Stage 2 - locus and tombstone check after minimization (`autoqa export`):** `autoqa.db` keys the cluster by `(sut_module, implicated_symbol_or_rule)` alongside `sig_v1`, checks both active exports and **false-positive tombstones** (so a rejected non-bug is never re-filed at the same `<sut_sha>`), and queries the SUT store (`tillr view status`) to guarantee **at most one SUT item per root defect**.
 
 ### 4.3 Precision Accounting and the Throttling Ladder
 
@@ -217,10 +217,10 @@ Every AutoQA reference inside tillr gets a ruling (`D-AQ7`). The last column is 
 
 ### 5.2 Dogfood Rollout Against Tillr
 
-1. **Slice 1 — core cleanup:** Finish the rows of [§5.1](#51-artifact-disposition-ledger) that are not done.
-2. **Slice 2 — the standalone `autoqa` skeleton and its own gate (`tools/autoqa/`, `yolo-packs/autoqa/`):** `autoqa init`, `autoqa target prepare --sut tillr`, `autoqa-replay`, `sig_v1` deduplication in `autoqa.db`, the two workflows, and `tools/autoqa/registry.json`.
-3. **Slice 3 — a first bounded campaign against `tools/tillr*`:** Seed 25 contract hypotheses across the tillr binaries, run one 50-probe campaign against a pinned `<sut_sha>` snapshot, and review the exported `not-started` findings.
-4. **Slice 4 — precision graduation:** Once `20` judged findings sustain $P_{\text{export}} \ge 0.85$ ([OQ-AQ2](#OQ-AQ2)), enable `in-queue` filing at the back of the queue.
+1. **Slice 1 - core cleanup:** Finish the rows of [§5.1](#51-artifact-disposition-ledger) that are not done.
+2. **Slice 2 - the standalone `autoqa` skeleton and its own gate (`tools/autoqa/`, `yolo-packs/autoqa/`):** `autoqa init`, `autoqa target prepare --sut tillr`, `autoqa-replay`, `sig_v1` deduplication in `autoqa.db`, the two workflows, and `tools/autoqa/registry.json`.
+3. **Slice 3 - a first bounded campaign against `tools/tillr*`:** Seed 25 contract hypotheses across the tillr binaries, run one 50-probe campaign against a pinned `<sut_sha>` snapshot, and review the exported `not-started` findings.
+4. **Slice 4 - precision graduation:** Once `20` judged findings sustain $P_{\text{export}} \ge 0.85$ ([OQ-AQ2](#OQ-AQ2)), enable `in-queue` filing at the back of the queue.
 
 ---
 
@@ -234,41 +234,41 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| `D-AQ1` | Build AutoQA as a standalone CLI and optional pack (`yolo-packs/autoqa`) with zero Go `replace` imports, zero schema or enum couplings, and gate watches disjoint from `tools/tillr*` and `yolo-packs/tillr`. Reason: it lives, is gated and develops by itself, and moving it to its own repository changes no code ([OQ-AQ1](#decision-ledger)). | 2026-11-14, designer | [§2.1](#21-own-code-own-pack-own-gate-zero-reverse-dependencies) | — |
-| `D-AQ2` | Run AutoQA over its own private `tillr` store and `autoqa.db` ledger against read-only, digest-cached SUT snapshots, crossing into the SUT's `tillr` store solely through `item apply`, a `mechanical` or evaluator-bound `agent` `verdict record`, and `mail send`. Reason: reuses `tillr`'s queue, runner, and view without polluting the SUT's queue or tripping its take boundary. Whether a finding is filed by `item apply` or as a document block is [OQ-FQ8](#OQ-FQ8). | 2026-11-14, designer | [§2.2](#22-two-stores-and-sandboxed-sut-snapshots) | — |
-| `D-AQ3` | Split execution into two static `no_commit` workflows in AutoQA's store: `qa-probe@v1` (cheap fan-out, zero-token replay, `sig_v1` dedup) promoting novel reproducers by `derived_from` into `qa-confirm@v1` (minimization, three-of-three replay, `triage_judge`). Reason: no judge or minimizer spend on clean probes or on concurrent duplicates. The command-node, artifact, `no_commit` and evaluator contracts are built; `derived_from` and child creation from a `no_commit` workflow are not. | 2026-11-14, designer | [§3.1](#31-test-idea-items-and-the-two-workflow-funnel) | — |
-| `D-AQ4` | Govern queue refill by low and high watermarks (`2 * lanes` and `6 * lanes`), tuple dedup, explorer caps (half a batch, `generation <= 2`), per-surface saturation cooldown (`15` clean probes until SUT paths move), and explicit campaign ceilings. Reason: keeps explorer agents from turning the test-idea queue into an unbounded token sink ([OQ-AQ3](#decision-ledger)). | 2026-11-14, designer | [§3.2](#32-seeding-explorer-proposals-and-refill-throttling) | — |
-| `D-AQ5` | Require four gates for a confirmed bug: a regression-polarity `repro.sh`, three-of-three hermetic replay, two-stage signature and locus deduplication, and an independent `triage_judge` ruling; contradictions in a specification go to `mail send`. Reason: rejects prose-only claims, flaky failures, valid refusals, and duplicate hits before any item reaches the SUT's store. | 2026-11-14, designer | [§4.1](#41-four-gates-before-a-finding-is-a-confirmed-bug) | — |
-| `D-AQ6` | Track rolling precision $P_{\text{export}}$ in `autoqa.db` and enforce a three-rung throttle (`>= 0.80` normal; `0.60..0.80` or two false positives turn explorer refill off and force `not-started`; `< 0.60` or three false positives halt exports and the campaign). Reason: protects SUT build lanes and human attention from miscalibrated prompts ([OQ-AQ2](#OQ-AQ2)). | 2026-11-14, designer | [§4.3](#43-precision-accounting-and-the-throttling-ladder) | — |
+| `D-AQ1` | Build AutoQA as a standalone CLI and optional pack (`yolo-packs/autoqa`) with zero Go `replace` imports, zero schema or enum couplings, and gate watches disjoint from `tools/tillr*` and `yolo-packs/tillr`. Reason: it lives, is gated and develops by itself, and moving it to its own repository changes no code ([OQ-AQ1](#decision-ledger)). | 2026-11-14, designer | [§2.1](#21-own-code-own-pack-own-gate-zero-reverse-dependencies) | - |
+| `D-AQ2` | Run AutoQA over its own private `tillr` store and `autoqa.db` ledger against read-only, digest-cached SUT snapshots, crossing into the SUT's `tillr` store solely through `item apply`, a `mechanical` or evaluator-bound `agent` `verdict record`, and `mail send`. Reason: reuses `tillr`'s queue, runner, and view without polluting the SUT's queue or tripping its take boundary. Whether a finding is filed by `item apply` or as a document block is [OQ-FQ8](#OQ-FQ8). | 2026-11-14, designer | [§2.2](#22-two-stores-and-sandboxed-sut-snapshots) | - |
+| `D-AQ3` | Split execution into two static `no_commit` workflows in AutoQA's store: `qa-probe@v1` (cheap fan-out, zero-token replay, `sig_v1` dedup) promoting novel reproducers by `derived_from` into `qa-confirm@v1` (minimization, three-of-three replay, `triage_judge`). Reason: no judge or minimizer spend on clean probes or on concurrent duplicates. The command-node, artifact, `no_commit` and evaluator contracts are built; `derived_from` and child creation from a `no_commit` workflow are not. | 2026-11-14, designer | [§3.1](#31-test-idea-items-and-the-two-workflow-funnel) | - |
+| `D-AQ4` | Govern queue refill by low and high watermarks (`2 * lanes` and `6 * lanes`), tuple dedup, explorer caps (half a batch, `generation <= 2`), per-surface saturation cooldown (`15` clean probes until SUT paths move), and explicit campaign ceilings. Reason: keeps explorer agents from turning the test-idea queue into an unbounded token sink ([OQ-AQ3](#decision-ledger)). | 2026-11-14, designer | [§3.2](#32-seeding-explorer-proposals-and-refill-throttling) | - |
+| `D-AQ5` | Require four gates for a confirmed bug: a regression-polarity `repro.sh`, three-of-three hermetic replay, two-stage signature and locus deduplication, and an independent `triage_judge` ruling; contradictions in a specification go to `mail send`. Reason: rejects prose-only claims, flaky failures, valid refusals, and duplicate hits before any item reaches the SUT's store. | 2026-11-14, designer | [§4.1](#41-four-gates-before-a-finding-is-a-confirmed-bug) | - |
+| `D-AQ6` | Track rolling precision $P_{\text{export}}$ in `autoqa.db` and enforce a three-rung throttle (`>= 0.80` normal; `0.60..0.80` or two false positives turn explorer refill off and force `not-started`; `< 0.60` or three false positives halt exports and the campaign). Reason: protects SUT build lanes and human attention from miscalibrated prompts ([OQ-AQ2](#OQ-AQ2)). | 2026-11-14, designer | [§4.3](#43-precision-accounting-and-the-throttling-ladder) | - |
 | `D-AQ7` | Delete [autoqa-handoff.md](https://github.com/mschulkind-oss/tillr/blob/main/yolo-packs/tillr/tasks/autoqa-handoff.md), the proposed `tillr-autoqa` skill, and the README gap; keep the general-purpose seams in `tillr`; keep the store's AutoQA vocabulary retired. | 2026-11-14, designer | [§5.1](#51-artifact-disposition-ledger) | Partly: see [§5.1](#51-artifact-disposition-ledger) |
-| OQ-AQ1 | AutoQA starts in this repository, in its own tool and pack directories with no shared Go module, and moves out once testing tillr with it settles. **Rejected:** a separate repository from the first commit. Reason: tools here are built for one user but shaped so they could be shared. | 2026-11-15, designer | [§2.1](#21-own-code-own-pack-own-gate-zero-reverse-dependencies) | — |
-| OQ-AQ3 | A campaign is a bounded pass by default: it stops at its probe count, its time limit, or when the surfaces are saturated. Running continuously is an option a repository turns on. **Rejected:** a daemon that wakes on every trunk move by default. Reason: every tillr option that spends or publishes unasked is off by default ([the restart reference](../reference/tillr-restart.md#the-settings-file)). | 2026-11-15, designer | [§3.2](#32-seeding-explorer-proposals-and-refill-throttling) | — |
+| OQ-AQ1 | AutoQA starts in this repository, in its own tool and pack directories with no shared Go module, and moves out once testing tillr with it settles. **Rejected:** a separate repository from the first commit. Reason: tools here are built for one user but shaped so they could be shared. | 2026-11-15, designer | [§2.1](#21-own-code-own-pack-own-gate-zero-reverse-dependencies) | - |
+| OQ-AQ3 | A campaign is a bounded pass by default: it stops at its probe count, its time limit, or when the surfaces are saturated. Running continuously is an option a repository turns on. **Rejected:** a daemon that wakes on every trunk move by default. Reason: every tillr option that spends or publishes unasked is off by default ([the restart reference](../reference/tillr-restart.md#the-settings-file)). | 2026-11-15, designer | [§3.2](#32-seeding-explorer-proposals-and-refill-throttling) | - |
 
 ### 6.2 Open Questions
 
 1. 🔒 **OQ-AQ2: May AutoQA put a bug it has confirmed straight into the build queue, or must a person admit it first?**
 
-   <!-- vantage: question id=OQ-AQ2 blocked-on="the owner taking this design out of the Icebox" leaning="A — a person admits each finding until AutoQA's findings have proved accurate, because a wrong finding filed as admitted costs a build run and a full gate before anyone has looked at it." -->
+   <!-- vantage: question id=OQ-AQ2 blocked-on="the owner taking this design out of the Icebox" leaning="A - a person admits each finding until AutoQA's findings have proved accurate, because a wrong finding filed as admitted costs a build run and a full gate before anyone has looked at it." -->
 
-   Blocked on the owner picking this design up. No AutoQA code exists, and nothing can file a finding. It becomes a question to answer when the design leaves [the Icebox](../tillr/roadmap.md#icebox).
+   Blocked on the owner picking this design up. No AutoQA code exists, and nothing can file a finding. It becomes a question to answer when the design leaves [the Icebox](../roadmap.md#icebox).
 
    What it will ask: AutoQA confirms a bug in tillr and files an item for it in this repository's queue. Filed as admitted, the drain starts a build run on it unasked, and a wrong finding costs that run and a full gate. Filed as a draft, it waits until a person admits it with one command.
 
-   - **A — A person admits each finding at first.** You see confirmed bugs listed as drafts and admit the ones you believe. Once enough have proved real, new ones are admitted automatically at the back of the queue. The design's starting figure, a guess, is 20 judged findings of which 85% were real.
-   - **B — Admitted from the first finding.** Bugs are fixed with nobody in the loop from day one. If too many prove false, AutoQA falls back to filing drafts.
+   - **A - A person admits each finding at first.** You see confirmed bugs listed as drafts and admit the ones you believe. Once enough have proved real, new ones are admitted automatically at the back of the queue. The design's starting figure, a guess, is 20 judged findings of which 85% were real.
+   - **B - Admitted from the first finding.** Bugs are fixed with nobody in the loop from day one. If too many prove false, AutoQA falls back to filing drafts.
 
-   _Leaning:_ A — a person admits each finding until AutoQA's findings have proved accurate, because a wrong finding filed as admitted costs a build run and a full gate before anyone has looked at it.
+   _Leaning:_ A - a person admits each finding until AutoQA's findings have proved accurate, because a wrong finding filed as admitted costs a build run and a full gate before anyone has looked at it.
 
    **Answer:**
 
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 2. 🔒 **OQ-FQ7: Should work that finishes without a commit be able to file child items inside tillr?**
 
    Moved here when [the separable-parts reference](../reference/tillr-separable-parts.md) graduated to `docs/reference/`. A consumer's investigation (such as AutoQA's `verify_repro` stage in [§3.1](#31-test-idea-items-and-the-two-workflow-funnel)) finds that one reported finding is really two bugs. Its work never lands a commit, and tillr files child items only after a landing, so tillr cannot file the two bugs from that work. External consumers file them themselves with `tillr item apply`, and that works.
 
-   - **A — Yes.** tillr files the children when the work settles, the same single-writer moment a landing is.
-   - **B — No.** The consumer's own dispatcher files them.
+   - **A - Yes.** tillr files the children when the work settles, the same single-writer moment a landing is.
+   - **B - No.** The consumer's own dispatcher files them.
 
    <!-- vantage: question id=OQ-FQ7 blocked-on="the owner taking this design out of the Icebox" -->
 
@@ -276,23 +276,23 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
    **Answer:**
 
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 3. 🔒 **OQ-FQ8: How does a bug that tillr's own AutoQA confirms get into tillr's queue?**
 
    Moved here when [the separable-parts reference](../reference/tillr-separable-parts.md) graduated to `docs/reference/`. AutoQA files the bugs it confirms into the store of the system it tests, which for tillr is tillr's own queue ([§2.2](#22-two-stores-and-sandboxed-sut-snapshots), `D-AQ2`). It is not a general consumer's question: a consumer files only into stores of its own.
 
-   - **A — As a document block** that AutoQA writes and sync imports.
-   - **B — Through `tillr item apply`, with a store setting** that exempts such items from needing a block.
-   - **C — Through `tillr item apply`,** so the bug arrives without a block and triage writes one.
+   - **A - As a document block** that AutoQA writes and sync imports.
+   - **B - Through `tillr item apply`, with a store setting** that exempts such items from needing a block.
+   - **C - Through `tillr item apply`,** so the bug arrives without a block and triage writes one.
 
    <!-- vantage: question id=OQ-FQ8 blocked-on="the owner taking this design out of the Icebox" -->
 
-   Waits on this AutoQA design leaving [the Icebox](../tillr/roadmap.md#icebox).
+   Waits on this AutoQA design leaving [the Icebox](../roadmap.md#icebox).
 
    **Answer:**
 
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 ### 6.3 Amendments Owed
 
@@ -300,7 +300,7 @@ Every row is a designer's decision; the owner has ruled on none of them and may 
 
 ## Queue item
 
-This design is in [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox), and it keeps one item for
+This design is in [the tillr roadmap's Icebox](../roadmap.md#icebox), and it keeps one item for
 the work of cutting it into build items. The item is `not-started`: it has not been admitted to the
 queue, so the drain never dispatches it. Picking the design up means admitting the item; its first
 criterion then requires [OQ-AQ2](#OQ-AQ2) to be answered, which only the owner can do.
@@ -326,7 +326,7 @@ the parked design on its own.
 - **Ref:** [Decisions and open questions](#6-decisions-open-questions-and-amendments-owed)
   and [dogfood rollout](#52-dogfood-rollout-against-tillr).
 - **Where:** This document's frontmatter, decision ledger, and closing item blocks;
-  [the tillr roadmap](../tillr/roadmap.md).
+  [the tillr roadmap](../roadmap.md).
 - **Verify:** Check the four criteria below, including each build item's path fence,
   testable criteria, and `blocked_by` dependencies. Run `uvx vantage-check` on this
   document after settling the questions.
@@ -336,5 +336,5 @@ the parked design on its own.
 - **c1:** Every question in this document is answered and folded into its body and decision ledger, its frontmatter says `status: accepted` and `stage: DECIDED`, and `uvx vantage-check` on it reports nothing.
 - **c2:** The document ends with a build order of item blocks, each small enough for one run inside one path fence, each with criteria a test can check, and each naming the items it waits on in `blocked_by`.
 - **c3:** The first block proves the smallest end-to-end slice of the design and waits on nothing in this document.
-- **c4:** [The tillr roadmap](../tillr/roadmap.md) no longer lists this design as waiting on a ruling.
+- **c4:** [The tillr roadmap](../roadmap.md) no longer lists this design as waiting on a ruling.
 

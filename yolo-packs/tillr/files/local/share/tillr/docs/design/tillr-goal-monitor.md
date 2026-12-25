@@ -12,9 +12,9 @@ summary: "Parked. A goal is a recurring item whose criteria are a property of th
 
 # A goal monitor: a scheduled check-in that inspects the queue and files what it finds
 
-> **Delivered copy.** This is `docs/design/tillr-goal-monitor.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-goal-monitor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-goal-monitor.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-goal-monitor.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
-**Status:** Parked on [the tillr roadmap's Icebox](../tillr/roadmap.md#icebox) until there is a use for it. Nothing is built: `rg 'due_at|goal-checkin|graph.approved' tools config -g '!*.md'` returns nothing. Neither slice in [§10](#10-the-downstream-slices) is in the queue, and both questions are blocked. The [ledger](#11-decision-ledger)'s rows are the designer's decisions; the owner has ruled on none of them. This document states the decisions and the rules an implementer needs; it is short on purpose while the design is parked.
+**Status:** Parked on [the tillr roadmap's Icebox](../roadmap.md#icebox) until there is a use for it. Nothing is built: `rg 'due_at|goal-checkin|graph.approved' tools config -g '!*.md'` returns nothing. Neither slice in [§10](#10-the-downstream-slices) is in the queue, and both questions are blocked. The [ledger](#11-decision-ledger)'s rows are the designer's decisions; the owner has ruled on none of them. This document states the decisions and the rules an implementer needs; it is short on purpose while the design is parked.
 
 > **In short.** A monitor that inspects the queue on a schedule and decides whether to act is a composition, not a new mechanism: a goal is a recurring item, the clock is [`due_at`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/scheduled-tasks.md#21-the-two-columns), the execution is a [pre-approved item graph](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), and the decision is one agent node per check-in. The one new tracked file is `config/tillr/workflows/goal-checkin@v1.json`.
 
@@ -129,19 +129,19 @@ Every row is a designer's decision. None is the owner's ruling, the owner may ov
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| `D-GM1` | The monitor is a composition: a recurring item, a pre-approved graph, and one deciding agent node per check-in. No new record kind, no scheduler, no second dispatcher | 2026-11-14 | [§2](#2-what-this-composes) | — |
-| `D-GM2` | A goal is the item's frozen criteria; its metadata lives in `criteria[]`, the graph's `params`, `recur_interval_ms` and `due_at` | 2026-11-14 | [§3](#3-the-goal-is-the-items-frozen-criteria) | — |
-| `D-GM3` | The schedule is `due_at` plus `recur_interval_ms`; a missed check-in is an overdue item; failure never advances the schedule | 2026-11-14 | [§4](#4-the-clock-is-a-due-time-not-a-cron-job) | — |
-| `D-GM4` | The check-in is `goal-checkin@v1.json`: read-only command collectors, one read-only agent that decides, one command that files. No write node; `requires_candidate: no_commit` | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | — |
-| `D-GM5` | Actions deduplicate on an item id derived from a signature that excludes anything that moves on its own; a repeat files nothing and records `already-open` | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | — |
-| `D-GM6` | The template is guarded by two keys, the owner's `graph.approved` digest and the gate's template validation, and an item in flight pins its digest | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | — |
-| `D-GM7` | The anti-self-modification fence has four layers | 2026-11-14 | [§6](#6-the-anti-self-modification-fence) | — |
-| `D-GM8` | The monitor cannot repair the drain, the schedule or itself. The outside authority is the owner reading the queue, with three standing acts | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | — |
-| `D-GM9` | A missed check-in is visible through four mechanisms; a `no-op` with no cited evidence fails its criterion | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | — |
-| `D-GM10` | The outside authority is not needed when the monitor's store, root and drain are disjoint from the watched system's | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | — |
-| `D-GM11` | A not-due item is a wait, not a stop. The rule binds only the mode that exits when the queue is drained | 2026-11-14 | [§8](#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) | — |
-| `D-GM12` | `max_actions` bounds one check-in to 3 filings plus one bound-hit item; a silently truncating bound is refused | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | — |
-| `D-GM13` | The two slices land in the order clock, then check-in | 2026-11-14 | [§10](#10-the-downstream-slices) | — |
+| `D-GM1` | The monitor is a composition: a recurring item, a pre-approved graph, and one deciding agent node per check-in. No new record kind, no scheduler, no second dispatcher | 2026-11-14 | [§2](#2-what-this-composes) | - |
+| `D-GM2` | A goal is the item's frozen criteria; its metadata lives in `criteria[]`, the graph's `params`, `recur_interval_ms` and `due_at` | 2026-11-14 | [§3](#3-the-goal-is-the-items-frozen-criteria) | - |
+| `D-GM3` | The schedule is `due_at` plus `recur_interval_ms`; a missed check-in is an overdue item; failure never advances the schedule | 2026-11-14 | [§4](#4-the-clock-is-a-due-time-not-a-cron-job) | - |
+| `D-GM4` | The check-in is `goal-checkin@v1.json`: read-only command collectors, one read-only agent that decides, one command that files. No write node; `requires_candidate: no_commit` | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | - |
+| `D-GM5` | Actions deduplicate on an item id derived from a signature that excludes anything that moves on its own; a repeat files nothing and records `already-open` | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | - |
+| `D-GM6` | The template is guarded by two keys, the owner's `graph.approved` digest and the gate's template validation, and an item in flight pins its digest | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | - |
+| `D-GM7` | The anti-self-modification fence has four layers | 2026-11-14 | [§6](#6-the-anti-self-modification-fence) | - |
+| `D-GM8` | The monitor cannot repair the drain, the schedule or itself. The outside authority is the owner reading the queue, with three standing acts | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | - |
+| `D-GM9` | A missed check-in is visible through four mechanisms; a `no-op` with no cited evidence fails its criterion | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | - |
+| `D-GM10` | The outside authority is not needed when the monitor's store, root and drain are disjoint from the watched system's | 2026-11-14 | [§7](#7-the-bootstrap-problem-who-watches-the-monitor) | - |
+| `D-GM11` | A not-due item is a wait, not a stop. The rule binds only the mode that exits when the queue is drained | 2026-11-14 | [§8](#8-a-not-due-item-when-the-loop-is-told-to-exit-once-drained) | - |
+| `D-GM12` | `max_actions` bounds one check-in to 3 filings plus one bound-hit item; a silently truncating bound is refused | 2026-11-14 | [§5](#5-the-check-in-graph-and-its-two-keys) | - |
+| `D-GM13` | The two slices land in the order clock, then check-in | 2026-11-14 | [§10](#10-the-downstream-slices) | - |
 
 ## 12. Open questions
 
@@ -151,23 +151,23 @@ Both questions are blocked while the design is parked; neither is asked until it
 
    A use is a property you check today by looking: you open the queue screen and see whether something has drifted. The monitor would take that look on a schedule and file an item when the property fails. Which property comes first is undecided.
 
-   - **A — A dependency that has fallen behind its upstream's releases**, checked weekly.
-   - **B — The queue screen agreeing with the store**, checked daily.
-   - **C — Something else**, named when the need appears.
+   - **A - A dependency that has fallen behind its upstream's releases**, checked weekly.
+   - **B - The queue screen agreeing with the store**, checked daily.
+   - **C - Something else**, named when the need appears.
 
    <!-- vantage: question id=OQ-GM1 blocked-on="a-use-for-a-scheduled-check-in" -->
 
    Blocked until you have a use for a scheduled check-in. That use is the answer, so no leaning is offered.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_
 
 2. 🔒 **OQ-GM2: Should something outside the loop page you when a check-in is overdue?**
 
    The monitor cannot notice that it is not running. If the loop is down, a due check-in sits in the queue marked overdue, and you learn of it when you next open the queue screen. A timer on the host, outside the loop, could notice a check-in overdue by more than its interval and page you. It would be a change to the host, which only you can make.
 
-   - **A — No timer.** You look at the queue, where an overdue check-in is visible.
-   - **B — A host timer that only pages.** One more thing to install and keep alive on each machine. If it ever does more than page, it is a second scheduler.
+   - **A - No timer.** You look at the queue, where an overdue check-in is visible.
+   - **B - A host timer that only pages.** One more thing to install and keep alive on each machine. If it ever does more than page, it is a second scheduler.
 
    <!-- vantage: question id=OQ-GM2 blocked-on="a-check-in-has-run" leaning="No timer yet (A): a pager is worth building once a check-in has actually been missed, and building it first would make the monitor's liveness look solved before it has been observed once." -->
 
@@ -176,4 +176,4 @@ Both questions are blocked while the design is parked; neither is asked until it
    Blocked until the design is picked up and a check-in has run.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > _(empty - fill in when decided)_

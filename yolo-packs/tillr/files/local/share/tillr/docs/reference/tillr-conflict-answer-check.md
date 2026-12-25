@@ -27,7 +27,7 @@ vantage:
 
 # Conflict-answer check (`conflict-answer@v1`)
 
-> **Delivered copy.** This is `docs/reference/tillr-conflict-answer-check.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-conflict-answer-check.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-conflict-answer-check.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-conflict-answer-check.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `a966775da3f6289974714f27ca8a3e3689226995`.
 
@@ -43,7 +43,7 @@ Every committing `conflict-design` dispatch runs through the tracked two-stage w
 | Warm-session return and repeat detection | [`tools/tillr-drain/drain/design_continuation.go`](../../tillr-drain/drain/design_continuation.go) (`prepareDesignContinuation`), [`tools/tillr-drain/drain/design_repeat.go`](../../tillr-drain/drain/design_repeat.go) (`designEndingKey`, `designRepeatOf`, `routeDesignRepeat`) |
 | Post-gate review deduplication | [`tools/tillr-drain/drain/judge_landing.go`](../../tillr-drain/drain/judge_landing.go) (`conflictAnswerArtifacts`), [`tools/tillr-drain/internal/postgatereview/classify.go`](../../tillr-drain/internal/postgatereview/classify.go) |
 
-**Reads with:** [Item graphs](tillr-item-graphs.md) (workflow stage, edge, and output rules), [Drain README](../../tillr-drain/README.md) (shipped workflows and return routing), [Review rules](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md) ([`OQ-RJ4`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#decision-ledger) design fact-and-ledger audit and [`D-RJ6`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#D-RJ6) deduplication), [Landing diff review](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-diff-review.md) (the fresh reader, evidence key, and repeated objection), [Judge and lifecycle](tillr-judge-and-lifecycle.md) ([`D-JL9`](tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) and [`D-JL32`](tillr-judge-and-lifecycle.md#419-a-worker-returned-by-a-design-answer-starts-from-a-trunk-that-holds-the-answer-d-jl32)), and [Designer scouts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-designer-scouts.md) (in-session `scout` subagents during drafting).
+**Reads with:** [Conflict-answer `write_scope` base](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/conflict-answer-write-scope-base.md) (`NodeBaseSHA` binding and ancestor-safe diff/settlement bases), [Item graphs](tillr-item-graphs.md) (workflow stage, edge, and output rules), [Drain README](../../tillr-drain/README.md) (shipped workflows and return routing), [Review rules](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md) ([`OQ-RJ4`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#decision-ledger) design fact-and-ledger audit and [`D-RJ6`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-review-rules.md#D-RJ6) deduplication), [Landing diff review](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-diff-review.md) (the fresh reader, evidence key, and repeated objection), [Judge and lifecycle](tillr-judge-and-lifecycle.md) ([`D-JL9`](tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9) and [`D-JL32`](tillr-judge-and-lifecycle.md#419-a-worker-returned-by-a-design-answer-starts-from-a-trunk-that-holds-the-answer-d-jl32)), and [Designer scouts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-designer-scouts.md) (in-session `scout` subagents during drafting).
 
 ---
 
@@ -66,7 +66,7 @@ Node, seat, workflow, ending, evidence key, and identical repeat keep the meanin
 [`config/tillr/workflows/conflict-answer@v1.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/conflict-answer@v1.json) declares two stages, one edge, and a commit-required exit without an `evaluator_slot`:
 
 - **`answer`:** `kind: "agent"`, `seat: "design"`, `access: "write"`. Reads `conflict.json` and writes the specification update (or ends blocked without committing when naming `NEXT-ACTOR: owner` or `NEXT-ACTOR: build`).
-- **`check`:** `kind: "agent"`, `seat: "review"`, `access: "read_only"`, `outputs: {"verdict": "json"}`. Audits the committed diff against `conflict.json` and the live tree at `head_sha`, writing `artifacts/verdict` as strict JSON.
+- **`check`:** `kind: "agent"`, `seat: "review"`, `access: "read_only"`, `outputs: {"verdict": "json"}`. Audits the committed diff against `conflict.json` and the live tree at `head_sha`, writing its verdict as strict JSON to the absolute output path printed in the node instructions. The target worktree is read-only, so a relative `artifacts/verdict` path is refused.
 - **Edge and exit:** `answer -> check`; `exit` sets `requires_nodes: ["answer", "check"]` and `requires_candidate: "commit_required"`.
 
 ```mermaid
@@ -123,7 +123,7 @@ flowchart LR
 
 ### 3.3 Verdict artifact contract
 
-`check` writes `artifacts/verdict` in its run directory. Before settlement, `checkNodeOutputs` in [`tools/tillr-drain/drain/node_outputs.go`](../../tillr-drain/drain/node_outputs.go) verifies the declared JSON output exists, and `validateConflictCheckVerdict` in [`tools/tillr-drain/drain/workflow.go`](../../tillr-drain/drain/workflow.go) calls `ValidateVerdict` in [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tillr-drain/internal/conflictcheck/conflictcheck.go).
+`check` writes its verdict to the absolute path printed in the node instructions (the run directory's `verdict` output). Before settlement, `checkNodeOutputs` in [`tools/tillr-drain/drain/node_outputs.go`](../../tillr-drain/drain/node_outputs.go) verifies the declared JSON output exists, and `validateConflictCheckVerdict` in [`tools/tillr-drain/drain/workflow.go`](../../tillr-drain/drain/workflow.go) calls `ValidateVerdict` in [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tillr-drain/internal/conflictcheck/conflictcheck.go).
 
 Example contradiction verdict:
 
@@ -165,6 +165,7 @@ In `settleNode` ([`tools/tillr-drain/drain/workflow.go`](../../tillr-drain/drain
 - **Non-committing bypass:** When `answer` makes no commit (`head == base`) and ends `RESULT: blocked`, names `NEXT-ACTOR: owner` or `NEXT-ACTOR: build`, or omits an actor on an empty diff, `settleNode` delegates directly to `reportedBlock` ([`tools/tillr-drain/drain/blocked.go`](../../tillr-drain/drain/blocked.go)) and `settleDesignStatement` ([`tools/tillr-drain/drain/design_repeat.go`](../../tillr-drain/drain/design_repeat.go)) without dispatching `check`.
 - **Mechanical checks before `check`:** When `answer` commits `head_sha`, `settleNode` runs the conflict write-fence check (`blockConflictPaths` in [`tools/tillr-drain/drain/stage.go`](../../tillr-drain/drain/stage.go)), the item-block / forbidden-content guard, and the fast document checks before advancing. Any mechanical failure returns to `answer`'s warm session without spending a `review` run.
 - **Pinning `answer` for return:** On green, `settleNode` pins `refs/tillr/runs/<answer-run-id>` at `head_sha` and retains `answer`'s `Decision` (`LaneID`, session id, `RunRequest`) in `designHistory` across `nodeAdvancedKind` ([`tools/tillr-drain/drain/pass.go`](../../tillr-drain/drain/pass.go)).
+- **One orphan replay per node:** When an `answer` or `check` runner disappears, the drain may restart that node once in the same attempt. If that replacement is orphaned again, `pendingDecisionInternal` settles the pending node as `settle-failed` instead of producing another `-restart` run. Settlement preserves `answer`'s committed head, closes a stranded run, faults the node, files the routine drain defect, releases the lane, and leaves the conflict awaiting recovery. A healthy node advance clears the orphan marker before the next node starts.
 
 ### 4.2 `check` outcomes
 

@@ -1,5 +1,5 @@
 ---
-title: "Tillr observatory — linked entity pages, read faces, and truthfulness contract"
+title: "Tillr observatory - linked entity pages, read faces, and truthfulness contract"
 status: accepted
 stage: CURRENT
 verified: 2026-11-24
@@ -16,9 +16,9 @@ tags: [tillr, observatory, view, ui, reference]
 summary: "How the tillr observatory answers operator questions across linked entity pages, CLI faces, HTTP and WebSocket routes and trace exports: waiting classes, pass and lane projections, the single run span waterfall, usage without dollar prices, and explicit marks for missing or derived data."
 ---
 
-# Tillr observatory — linked entity pages, read faces, and truthfulness contract
+# Tillr observatory - linked entity pages, read faces, and truthfulness contract
 
-> **Delivered copy.** This is `docs/reference/observatory-redesign.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-redesign.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/observatory-redesign.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-redesign.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree for the route table, the navigation links, the
 CLI face list, the HTTP route list, the waiting classes and the
@@ -376,7 +376,7 @@ The observatory excludes:
 - **Authentication.** `tillr-view serve` defaults to loopback (`127.0.0.1:4318`) and checks loopback origins (including loopback host ports forwarded to `--addr 0.0.0.0:4318` in a yolo jail).
 - **In-app Markdown rendering.** Documents stay in Vantage; the item page shows frontmatter,
   question counts and a link.
-- **Dollar cost or burn-rate projections** ([Icebox](../tillr/roadmap.md#icebox)).
+- **Dollar cost or burn-rate projections** ([Icebox](../roadmap.md#icebox)).
 
 Not built:
 

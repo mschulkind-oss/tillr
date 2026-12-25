@@ -1,5 +1,5 @@
 ---
-title: "Item graphs — tracked workflows, node runs, and bounded refinement"
+title: "Item graphs - tracked workflows, node runs, and bounded refinement"
 status: accepted
 stage: CURRENT
 verified: 2026-11-20
@@ -40,17 +40,17 @@ tags: [tillr, graphs, workflows, drain, reference]
 summary: "How tillr expands versioned JSON workflows into finite, cycle-free item graphs of agent and command nodes, runs readers in parallel and writers serially on one lane, applies bounded mid-attempt graph proposals, evaluates or settles graph exits, and renders node runs and revisions in the observatory."
 ---
 
-# Item graphs — tracked workflows, node runs, and bounded refinement
+# Item graphs - tracked workflows, node runs, and bounded refinement
 
-> **Delivered copy.** This is `docs/reference/tillr-item-graphs.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-item-graphs.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-item-graphs.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-item-graphs.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-20.
 
 **An item carries no path list.** Expansion and dispatch need no list of paths for the item or for its writing pieces (owner ruling, 2026-11-19). A candidate is checked for a clean worktree and against the [common deny-list](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-vocabulary.md#51-the-work-and-its-statement) in [`config/tillr/deny-list.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/deny-list.json), which applies to every worker; a writing stage that declares an explicit `write_scope` is also held to that scope. Read-only access and serial writers are unchanged.
 
-An item in tillr represents one deliverable with one set of frozen criteria, and — for Git-landing definitions — one gate run and one squashed trunk commit. Inside an attempt, that item may execute as a finite, cycle-free **item graph** expanded from versioned JSON workflow files under [`config/tillr/workflows/`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/). Each executable node is one `tillr run exec` invocation — either an agent on a policy-mapped seat or a registered command — sharing the item's claimed lane and worktree. Ready read-only nodes run together up to `max_parallel`; writing nodes chain commits one at a time in stage order; and a designated planning stage may propose replacing a later, unstarted stage with another tracked workflow inside one atomic store transaction.
+An item in tillr represents one deliverable with one set of frozen criteria, and - for Git-landing definitions - one gate run and one squashed trunk commit. Inside an attempt, that item may execute as a finite, cycle-free **item graph** expanded from versioned JSON workflow files under [`config/tillr/workflows/`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/). Each executable node is one `tillr run exec` invocation - either an agent on a policy-mapped seat or a registered command - sharing the item's claimed lane and worktree. Ready read-only nodes run together up to `max_parallel`; writing nodes chain commits one at a time in stage order; and a designated planning stage may propose replacing a later, unstarted stage with another tracked workflow inside one atomic store transaction.
 
-In this repository, [`.tillr.toml`](https://github.com/mschulkind-oss/tillr/blob/main/.tillr.toml) currently sets no `[workflows.default]` table, so document-declared items without an explicit `workflow` attribute and `tillr item request` filings (`single-worker@v1` for `build`, `design`, and other seats) run as the implicit `single-worker@v1` worker, whereas `tillr item doc-triage` (`doc-triage@v1`) and explicit `workflow` blocks run multi-node graphs.
+In this repository, [`.tillr.toml`](https://github.com/mschulkind-oss/tillr/blob/main/.tillr.toml) sets `[workflows.default]` to `single-worker@v1` for `build` and `work-then-judge@v1` for `docs`, `tricky`, `plan`, and `design`. Items without an explicit `workflow` attribute take their seat's default, whereas `tillr item doc-triage` (`doc-triage@v1`) and explicit `workflow` blocks run multi-node graphs.
 
 | Component | Lives in |
 | :--- | :--- |
@@ -80,7 +80,7 @@ In this repository, [`.tillr.toml`](https://github.com/mschulkind-oss/tillr/blob
 | **Child session** | A sub-agent launched inside one agent run by the harness itself (such as Pi's `subagent` tool), recorded in `child_sessions`. Observed and displayed inside its parent run, never scheduled as a workflow node. |
 | **Evaluator slot** | The optional read-only node named by `exit.evaluator_slot` that evaluates the joined candidate through `judgeCandidate` and `item.RecordJudge` before the gate. |
 
-**Intra-item graph vs inter-item lineage.** Steps that converge on one deliverable — scouting, planning, piece-wise edits, command checks, and verification — belong in one item's graph (`D-IG2`). Work that produces separate deliverables with independent landings uses separate items linked by `blocked_by` or `from` (`tillr-item`).
+**Intra-item graph vs inter-item lineage.** Steps that converge on one deliverable - scouting, planning, piece-wise edits, command checks, and verification - belong in one item's graph (`D-IG2`). Work that produces separate deliverables with independent landings uses separate items linked by `blocked_by` or `from` (`tillr-item`).
 
 **Workflow nodes vs child sessions.** Use separate workflow nodes when steps need distinct seats, narrowed `write_scope` fences, producer-bound input files, registered commands, or independent evaluator review. When one worker only needs helper read-only searches inside its own context, harness child sessions avoid graph ceremony while still recording tokens and transcripts under the parent run (`D-IG11`, `D-IG12`).
 
@@ -100,6 +100,7 @@ Workflows reach an item from three places:
    - Generated repair items (`IsGeneratedRepair`) always take `single-worker@v1` with `source = "repair"`.
    - If `workflow_selections` already holds a row for `item_id` (`item.ReadWorkflowSelection`), that stored `workflow`, `source`, and expanded `graph` snapshot are reused so edits to tracked workflow files do not alter an already-selected item.
    - Otherwise `items.workflow` wins (`source = "block"`, binding `items.workflow_args` via `loadWorkflowWith`), followed by `WorkflowDefaults[item.Seat]` (`source = "default"`), and finally `single-worker@v1` (`source = "implicit"`).
+   - When a repository's `build` default is `work-then-judge@v1`, the planner still gives a routine item one worker (`routineAnchoredBuild` in `tools/tillr-drain/internal/planner/fast_path.go`). A routine item names `allowed_paths`, does not ask for an agent judge, and has no open design, dependency, conflict, split, rewrite, or fork-delivery question. The planner records it as `single-worker@v1` with `source = "implicit"`. Explicit workflows, other seats, and items already dispatched on the judged graph keep their judge.
 
 On the item's first claim, `recordWorkflowSelection` inserts `(item_id, workflow, source, graph)` into `workflow_selections` with `ON CONFLICT(item_id) DO NOTHING`.
 
@@ -150,7 +151,7 @@ When the proposal file is present under `<run-dir>/artifacts/<name>`, `settlePro
 3. **Allowlist, expansion, and scope:** `workflow` must appear in `stage.MayReplace[target]` (`proposal-workflow-not-allowed`), be tracked in Git (`proposal-workflow-untracked`), expand cleanly with `args` under the active policy (`proposal-argument-bounds`, `proposal-seat-unmapped`, `proposal-read-only-seat-writes`, `proposal-workflow-invalid`), and keep every inner writing stage inside the replaced stage's write scope (`proposal-scope-outside-fence`).
 4. **Boundary splice (`replaceProposalGraph`):** The replacement workflow must accept every boundary input of `target` (`proposal-input-promise`), export every boundary output via `exit.outputs` (`proposal-output-promise`), introduce no second `evaluator_slot` (`proposal-exit`), and keep the spliced graph cycle-free (`proposal-cycle`).
 
-Every proposal — accepted or refused — inserts one immutable row into `graph_revisions` (keyed by `proposing_run UNIQUE` and guarded by `BEFORE UPDATE` and `BEFORE DELETE` abort triggers). An **accepted** proposal records `rule = ""`, increments `Workflow.Revision`, updates `Sources` digests, appends a `drain.graph-changed` event with the updated `pendingWork`, and suffixes subsequent node run IDs in that attempt with `-g<revision>-<sha256(stage_id)[:8]>` (`workflowNodeRunID`). A **refused** proposal records the refusal `rule` and `detail` with `before_graph == after_graph`, emits no `drain.graph-changed` event, does not fail the proposing run, and leaves the unreplaced target stage intact to execute next.
+Every proposal - accepted or refused - inserts one immutable row into `graph_revisions` (keyed by `proposing_run UNIQUE` and guarded by `BEFORE UPDATE` and `BEFORE DELETE` abort triggers). An **accepted** proposal records `rule = ""`, increments `Workflow.Revision`, updates `Sources` digests, appends a `drain.graph-changed` event with the updated `pendingWork`, and suffixes subsequent node run IDs in that attempt with `-g<revision>-<sha256(stage_id)[:8]>` (`workflowNodeRunID`). A **refused** proposal records the refusal `rule` and `detail` with `before_graph == after_graph`, emits no `drain.graph-changed` event, does not fail the proposing run, and leaves the unreplaced target stage intact to execute next.
 
 ### The planner quick way
 

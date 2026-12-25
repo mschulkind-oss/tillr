@@ -39,12 +39,12 @@ summary: "What a drain records so a read-only server can show every item, stage 
 
 # Observatory truthfulness, provenance, and shared primitives
 
-> **Delivered copy.** This is `docs/reference/observatory-design.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-design.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/observatory-design.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/observatory-design.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 `tillr-view` serves the read-only truthfulness layer and shared UI primitives
 that every observatory page and CLI summary builds on. Its job is to make sure a
 human or agent inspecting the drain can tell an observed measurement from a
-derived clock, an unrecorded seam, a corrupt artifact, or a named absence —
+derived clock, an unrecorded seam, a corrupt artifact, or a named absence -
 without conflating missing data with zero, encoding state by colour alone, or
 drifting between CLI and HTTP counts.
 
@@ -90,7 +90,7 @@ observatory baseline).
 
 - **The board:** Without qualification in observatory and tillr documents, the observatory's queue surface served by `tillr-view serve` (the linked Home and Items pages in [observatory redesign](observatory-redesign.md)).
 - **The wire:** The JSON shapes returned by `/api/v1/*` and emitted over `/api/v1/ws`, defined by the Go structs in `tools/tillr-view/serve.go`, `serveobs.go`, `servews.go`, and `apierror.go` and mirrored in `tools/tillr-view/web/src/models/types.ts`.
-- **Truthful absence:** A field the store or filesystem did not record, rendered as a named reason (`not recorded`, `absent`, `unobserved seam`, `no description recorded`) rather than hidden, collapsed into `"—"`, or turned into `0`.
+- **Truthful absence:** A field the store or filesystem did not record, rendered as a named reason (`not recorded`, `absent`, `unobserved seam`, `no description recorded`) rather than hidden, collapsed into `"-"`, or turned into `0`.
 
 **Non-purposes:**
 
@@ -107,13 +107,13 @@ observatory baseline).
 Every read route and component in `tillr-view` enforces seven truthfulness invariants (`D-OBS3`, `D-OBS5`, `D-OBS12`):
 
 1. **Every derived or missing measurement carries an explicit provenance state.** `EpistemicBadge` (`web/src/components/EpistemicBadge.tsx`) renders seven distinct states mirrored from `tools/tillr-view/serveread.go` and `serveobs.go`:
-   - `observed` — directly recorded timestamp, exit code, hash, or verdict (`tone: ok`).
-   - `derived_clock` — duration or timestamp computed from an envelope clock, file `mtime`, or viewer wall clock (`tone: neutral`; durations and `file_mtime` timestamps also carry a leading `~` in `models/now.ts` and `InterToolExchangeView.tsx`).
-   - `unobserved_seam` — a causal step or claim the emitter did not record as verified (`tone: warn`).
-   - `unreadable` — a stored JSON column or on-disk artifact that failed to parse or verify (`tone: bad`; never HTTP `500` when the surrounding record is readable).
-   - `absent` — a file, claim list, or optional field that does not exist on disk (`tone: neutral`).
-   - `lane_copy` — an artifact read from the mutable lane worktree rather than the immutable loop archive (`tone: warn`), accompanied by `clobber_warning` in `PayloadInspectorDrawer.tsx`.
-   - `no_clock` — a recorded event or exchange carrying no timestamp (`tone: neutral`).
+   - `observed` - directly recorded timestamp, exit code, hash, or verdict (`tone: ok`).
+   - `derived_clock` - duration or timestamp computed from an envelope clock, file `mtime`, or viewer wall clock (`tone: neutral`; durations and `file_mtime` timestamps also carry a leading `~` in `models/now.ts` and `InterToolExchangeView.tsx`).
+   - `unobserved_seam` - a causal step or claim the emitter did not record as verified (`tone: warn`).
+   - `unreadable` - a stored JSON column or on-disk artifact that failed to parse or verify (`tone: bad`; never HTTP `500` when the surrounding record is readable).
+   - `absent` - a file, claim list, or optional field that does not exist on disk (`tone: neutral`).
+   - `lane_copy` - an artifact read from the mutable lane worktree rather than the immutable loop archive (`tone: warn`), accompanied by `clobber_warning` in `PayloadInspectorDrawer.tsx`.
+   - `no_clock` - a recorded event or exchange carrying no timestamp (`tone: neutral`).
 2. **Absence is named at the point it occurs.** Empty lists and unset fields state what is missing and why (`No runs recorded for this item`, `no description recorded`, `No claim was checked for this run`) instead of disappearing or rendering blank cells.
 3. **Worker progress reports are never presented as verdicts.** When a live or finished worker self-reports criterion progress before the judge runs, `ItemDetailPane.tsx` renders `~claimed` alongside `derived (worker report, not a verdict)` so self-reports cannot be mistaken for `met` verdicts.
 4. **Unverified claims render as amber warnings, never quiet passes.** `ClaimAuditBanner.tsx` marks a claim `claim--verified` only when `status === "verified"` and `epistemic_state === "observed"`; any `unverified` claim or `unobserved_seam` state renders `claim--unverified`, `disproved` renders `claim--disproved`, and an empty `claim_checks` slice renders an explicit `absent` notice.
@@ -239,8 +239,8 @@ Status is never conveyed by colour alone (`D-OBS7`). `StateGlyph` (`web/src/comp
   - `blocked` (`◆`, `blocked`)
   - `not_started` (`·`, `not started`)
   - `landed` (`✓`, `landed`)
-  - `resolved_elsewhere` (`—`, `resolved elsewhere`)
-  - `closed` (`—`, `closed`)
+  - `resolved_elsewhere` (`-`, `resolved elsewhere`)
+  - `closed` (`-`, `closed`)
   - unrecognized string fallback (`?`, raw string, `state-glyph--unknown`)
 - **Waiting classes (`CLASS_GLYPHS` in `StateGlyph.tsx`, used by `EntityLink` and the linked pages):** `moving` (`●`), `ready` (`◌`), `needs-you` (`◆`), `needs-a-cause` (`▲`), `waits-on-work` (`◌`), `waits-on-the-loop` (`◌`), `done` (`✓`).
 
@@ -266,7 +266,7 @@ Every non-2xx HTTP response from `tillr-view` writes `{error: {code, message}}` 
 `ItemDetailPane` (`web/src/components/ItemDetailPane.tsx`, mounted inside `ItemPage` on `/item/<id>`) renders an item's stored definition and run list from `GET /api/v1/items/{id}`:
 
 - **Header and metadata:** Item ID, `StateGlyph`, 1-based `place` (or `rank` fallback when terminal), `allowed_paths` fence (`none recorded` when empty), `waiting_on`, `resolves_via`, `close_reason` (`closed with no reason recorded` when `closed` has an empty reason), description (`no description recorded` when blank), and `body_ref` (`not recorded` when blank).
-- **Criteria:** Lists frozen `item_criteria` in ordinal order (`met`, `unmet`, or `~claimed` when `claimed_criteria` contains an unmet criterion ID), or states `No criteria recorded — this item can land without a criterion gate.`
+- **Criteria:** Lists frozen `item_criteria` in ordinal order (`met`, `unmet`, or `~claimed` when `claimed_criteria` contains an unmet criterion ID), or states `No criteria recorded - this item can land without a criterion gate.`
 - **Dependencies:** Lists `blocked_by` and `blocking` item IDs as navigable buttons, plus any `closed_blockers` warning.
 - **Runs:** Renders recorded runs newest-first with duration (`durationText` or ticking `liveElapsedText`), terminal reason, and gate exit code, or `No runs recorded for this item.`
 
@@ -298,11 +298,11 @@ Every non-2xx HTTP response from `tillr-view` writes `{error: {code, message}}` 
 - **Pre-upgrade baseline (`wsHandler` in `servews.go`):** Calls `detector.prime` *before* `wsUpgrader.Upgrade`. Because the browser refetches on `open`, priming first ensures no event landing between the client's open-refetch and the server's baseline is silently folded into "already seen." If priming fails, the server completes the upgrade and immediately sends a close frame carrying the truncated error reason so the browser surfaces the cause instead of an opaque handshake failure.
 - **Loopback origin gate (`wsOriginAllowed`):** Accepts empty `Origin` headers (non-browser clients), `localhost`, and any loopback IP (`ip.IsLoopback()`) on any port (covering Vite's dev proxy), refusing non-loopback origins.
 - **Resource prefixes (`changed` list in `invalidationFrame`):**
-  - `"snapshot"` — invalidates `queryKeys.snapshot` (`["snapshot"]`) and `["why"]`, plus `["waiting"]`, `["passes"]`, `["perf"]`, `["questions"]`, and `["designs"]` (`invalidateSnapshotReaders` in `socket.ts`), and triggers throttled `["lanes"]` invalidations.
-  - `"landings"` — invalidates `queryKeys.landings` (`["landings"]`).
-  - `"items:<id>"` — invalidates the `["items", id]` subtree (both item detail and document metadata).
-  - `"runs:<id>"` — invalidates the `["runs", id]` subtree (run summary, timeline, gate, transcript, exchanges, and artifacts), plus throttled `["lanes"]`.
-  - `"runlog:<id>"` — invalidates `["runs", id]` with `exact: true`, refreshing the run's completeness and log state without refetching exchanges, timeline, or open artifacts each time a growing log changes.
+  - `"snapshot"` - invalidates `queryKeys.snapshot` (`["snapshot"]`) and `["why"]`, plus `["waiting"]`, `["passes"]`, `["perf"]`, `["questions"]`, and `["designs"]` (`invalidateSnapshotReaders` in `socket.ts`), and triggers throttled `["lanes"]` invalidations.
+  - `"landings"` - invalidates `queryKeys.landings` (`["landings"]`).
+  - `"items:<id>"` - invalidates the `["items", id]` subtree (both item detail and document metadata).
+  - `"runs:<id>"` - invalidates the `["runs", id]` subtree (run summary, timeline, gate, transcript, exchanges, and artifacts), plus throttled `["lanes"]`.
+  - `"runlog:<id>"` - invalidates `["runs", id]` with `exact: true`, refreshing the run's completeness and log state without refetching exchanges, timeline, or open artifacts each time a growing log changes.
   - Unrecognized resource prefixes are ignored (`socket.ts`) so newer servers do not break older tabs.
 - **Pause control (`paused` in `useObservatorySocket`):** Pausing keeps the WebSocket open (`pausedRef.current = true`), drops incoming invalidation frames, and suspends fallback polling (`queries.ts`). Resuming flips `paused` to `false` and invalidates the entire React Query cache (`client.invalidateQueries()`) to catch up in one pass ([`OQ-OBD1`](#why-its-this-way)).
 - **Reconnect and fallback:** When disconnected and unpaused, `queries.ts` enables HTTP polling (`FALLBACK_POLL_MS`), while `socket.ts` reconnects with exponential backoff that resets only after a connection stays open past the stability threshold.
@@ -352,7 +352,7 @@ Each row preserves a decision (`D-OBS1`–`D-OBS13`) or settled question ([`OQ-O
 | D-OBS4 | Push resource-prefix invalidations over `/api/v1/ws` (with leaf `runlog:<id>` scoping) and refetch via standard HTTP `GET` routes | Avoids maintaining a second state-serialization model on the socket and keeps growing run logs from refetching exchanges and artifacts on every change. |
 | D-OBS5 | Return HTTP `200` with `epistemic_state: "unreadable"` for corrupt field/artifact payloads and typed kebab-case `{error: {code, message}}` for route refusals | Lets healthy sibling fields on an item or run still render while giving `RefusalState` a stable machine code for true route failures. |
 | D-OBS6 | Single-selection URL `#/item/<id>?run=<run_id>&tab=<tab>` *(superseded by per-entity hash URLs in `D-OR1` of [observatory redesign](observatory-redesign.md#why-its-this-way))* | Replaced by `#/item/<id>`, `#/run/<id>`, `#/lane/<id>`, `#/pass/<stamp>`, and `#/landing/<id>` so every entity has a first-class linkable URL. |
-| D-OBS7 | Encode every item state and waiting class three ways — colour, word, and symbol (`StateGlyph`) | Preserves legibility under colour-vision deficiency, monochrome copies, and dense table scans. |
+| D-OBS7 | Encode every item state and waiting class three ways - colour, word, and symbol (`StateGlyph`) | Preserves legibility under colour-vision deficiency, monochrome copies, and dense table scans. |
 | D-OBS8 | Follow OS `prefers-color-scheme` with semantic CSS custom properties (`tokens.css`) and tabular numerals *(re-styled in [observatory redesign](observatory-redesign.md#visual-tokens))* | Avoids maintaining a bespoke theme-persistence toggle while keeping contrast and numeric column alignment consistent across light and dark palettes. |
 | D-OBS9 | Minimal front-end dependency footprint (`react`, `react-dom`, `@tanstack/react-query`; `react-markdown` scoped to `TranscriptView.tsx`) | Avoids heavy UI/chart frameworks whose abstractions obscure missing-data states or bloat rebuilds during `just observatory`. |
 | D-OBS10 | `j` / `k` keyboard row stepping (`[`, `]`, `j`, `k`, `u` on the redesigned list pages; [`OQ-OR2`](observatory-redesign.md#why-its-this-way)) | Keeps sequential queue and pass inspection fast without pointer travel. |

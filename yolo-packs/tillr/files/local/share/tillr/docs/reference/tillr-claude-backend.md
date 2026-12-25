@@ -19,7 +19,7 @@ vantage:
 
 # The Claude Code backend: headless runs on a subscription, and waiting when its window is spent
 
-> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-claude-backend.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-claude-backend.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 against the tree. MEASURED: the adapter's defaults
 ([What a headless run loads](#what-a-headless-run-loads)), a dispatch and landing in a scratch
@@ -52,7 +52,7 @@ choice.
 an argument it does not know, as every adapter does.
 
 **Reads with:** [the backend adapter reference](tillr-muse-backend.md) (what a
-backend is and the report shape), [the convergence design](../design/tillr-convergence.md) (where
+backend is and the report shape), [seat profiles](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-seat-profiles.md) (where
 models are named), [the judge and lifecycle design](tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
 (why a refused run waits on its own backend), and
 [the adapter's README](../../tillr-run/backends/claude/README.md).
@@ -134,6 +134,9 @@ claude -p --output-format stream-json --verbose \
 - **`--strict-mcp-config` is always passed.** A run sees only the servers the adapter or its row
   names with `--mcp-config`. A worker with an account's mail, calendar and chat connectors is a
   worker that can act outside the repository, and nothing in a brief needs them.
+- **The `watchers` plugin is disabled** through `--settings`, because a watcher it arms keeps a
+  finished headless session alive. The [adapter README](../../tillr-run/backends/claude/README.md)
+  has the detail.
 - **`YOLO_NO_LAUNCH_FLAGS=1` is exported and the permission flag is passed by the adapter**, so
   the argument list is the same whether or not a launcher wraps `claude`.
 - **The lane markers are exported** exactly as `run-pi` exports them, along with the recording

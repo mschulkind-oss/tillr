@@ -1,5 +1,5 @@
 ---
-title: "Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory"
+title: "Queue persistence - tracked document sync, roadmap placement, reconciliation, and store inventory"
 status: accepted
 stage: CURRENT
 verified: 2026-11-20
@@ -15,7 +15,7 @@ covers:
   - tools/tillr-item/item/retire.go
   - tools/tillr-item/item/questions.go
   - tools/tillr-item/docshare/docshare.go
-  - tools/tillr-item/reconcile.go
+  - tools/tillr-item/internal/cli/reconcile.go
   - tools/tillr-store/inventory.go
   - tools/tillr/vantage/vantage.go
   - tools/tillr-drain/drain/sync.go
@@ -32,9 +32,9 @@ vantage:
   status-chip: true
 ---
 
-# Queue persistence — tracked document sync, roadmap placement, reconciliation, and store inventory
+# Queue persistence - tracked document sync, roadmap placement, reconciliation, and store inventory
 
-> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-queue-persistence.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-queue-persistence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-20. UNMEASURED: the blocks' tests are the evidence.
 
@@ -50,8 +50,8 @@ Two read-only companion faces expose what lies outside the synced item set: `til
 | Post-worker block retirement (`RetireItemBlock` and `Loop.retireDocumentBlock`) | [`tools/tillr-item/item/retire.go`](../../tillr-item/item/retire.go), [`tools/tillr-drain/drain/retire.go`](../../tillr-drain/drain/retire.go) |
 | Shared Vantage index reader and `tillr item show` question read-through | [`tools/tillr/vantage/vantage.go`](../../tillr/vantage/vantage.go), [`tools/tillr-item/item/questions.go`](../../tillr-item/item/questions.go), [`show.go`](../../tillr-item/item/show.go) |
 | Loop startup/trunk sync runner and `tillr-view status` residue consumer | [`tools/tillr-drain/drain/sync.go`](../../tillr-drain/drain/sync.go), [`loop.go`](../../tillr-drain/drain/loop.go), [`tools/tillr-view/status.go`](../../tillr-view/status.go) |
-| Read-only staged-document reconciliation (`tillr item reconcile`) | [`tools/tillr-item/reconcile.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-item/reconcile.go), [`tools/tillr-item/item/reconcile.go`](../../tillr-item/item/reconcile.go) |
-| Queue snapshot export and import (`tillr item export`, `tillr item import`) | [`tools/tillr-item/export.go`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-item/export.go), [`tools/tillr-item/item/export.go`](../../tillr-item/item/export.go) |
+| Read-only staged-document reconciliation (`tillr item reconcile`) | [`tools/tillr-item/internal/cli/reconcile.go`](../../tillr-item/internal/cli/reconcile.go), [`tools/tillr-item/item/reconcile.go`](../../tillr-item/item/reconcile.go) |
+| Queue snapshot export and import (`tillr item export`, `tillr item import`) | [`tools/tillr-item/internal/cli/export.go`](../../tillr-item/internal/cli/export.go), [`tools/tillr-item/item/export.go`](../../tillr-item/item/export.go) |
 | Read-only epoch storage and Git ref report (`tillr store inventory`) | [`tools/tillr-store/inventory.go`](../../tillr-store/inventory.go) |
 
 **Reads with:** [`tools/tillr-item/README.md`](../../tillr-item/README.md) and [`tools/tillr-store/README.md`](../../tillr-store/README.md) (module-level contracts and CLI faces), [observatory actions](observatory-actions.md) (`place`, `idea` intake, `from` chaining, and the `[order] record` rebuild file), [tillr item states](tillr-item-states.md) (the seven projected states and frozen criteria), [item graphs](tillr-item-graphs.md) (workflow references and store-declared requests), [the queue mirrors the designs](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md) (the unbuilt companion-plan replacement for hidden item comments, [`OQ-QM1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#OQ-QM1)), and [the decision-provenance review](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md) (owner rulings [`OQ-PR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR1), [`OQ-PR13`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR13), [`OQ-PR14`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR14) and open reviews [`OQ-PR9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR9)–[`OQ-PR11`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR11)).
@@ -121,7 +121,7 @@ only if all four clauses hold:
    conflict against a settled ruling.
 
 A qualifying block lives inside its accepted plan or design document when one exists, and
-otherwise inline on [the tillr roadmap](../tillr/roadmap.md). The rest get no block:
+otherwise inline on [the roadmap](../roadmap.md). The rest get no block:
 
 - **Owner rulings and host actions** live in Vantage question directives. A duplicate item block
   breaks `D-UT4` of [`board-utilities.md`](board-utilities.md#why-its-this-way) and
@@ -147,7 +147,7 @@ ledger row, never a dead item block.
 
 ### First-import interleaved placement
 
-`Sync` assigns `items.rank` only to ordered items that currently hold `rank == ""` — newly created items, unparked items, and unranked rows (`keyMissingOrder`) — and never overwrites a non-empty `items.rank` except when `[order] record` applies an explicit order file or a `from` insertion respaces an exhausted sparse-key gap (`sync_from.go`).
+`Sync` assigns `items.rank` only to ordered items that currently hold `rank == ""` - newly created items, unparked items, and unranked rows (`keyMissingOrder`) - and never overwrites a non-empty `items.rank` except when `[order] record` applies an explicit order file or a `from` insertion respaces an exhausted sparse-key gap (`sync_from.go`).
 
 `roadmapOrder` (`tools/tillr-item/item/sync_roadmap.go`) determines initial import order across roadmaps:
 
@@ -230,7 +230,7 @@ No commit names a tillr item, and nothing scans commit trailers (`D-RS3`).
 
 Open questions live only in Markdown documents (`D-UT4`). `tillr-drain`, `tillr-view`, and `tillr-item show` all read them through `vantage.VantageQuestions` (`tools/tillr/vantage/vantage.go`), which executes `uvx vantage-check index --format json` once per `QuestionSource` instance (with a 30-second default timeout when caller context carries no deadline) and caches the parsed document map (`questions`, `ledgerIds`, `stage`, `status`, `roadmaps`, and document `links`).
 
-Every query for a `design_doc` returns one of three explicit `QuestionsState` values — never conflating a missing file or broken index tool with zero open questions:
+Every query for a `design_doc` returns one of three explicit `QuestionsState` values - never conflating a missing file or broken index tool with zero open questions:
 
 | `QuestionsState` | Condition | Planner (`drain/plan.go`) and observatory (`tillr-view`) behavior |
 | :--- | :--- | :--- |
@@ -244,7 +244,7 @@ When `Loop.syncDocuments` advances to a new trunk commit, `Loop.settleOwnerAnswe
 
 ## Document reconciliation (`tillr item reconcile`)
 
-`tillr item reconcile` (`tools/tillr-item/reconcile.go`, `tools/tillr-item/item/reconcile.go`) is a **read-only** diagnostic over every document in `uvx vantage-check index --format json` joined against `.tillr/state.db` (`OpenRead`, or an empty read when `--store` does not exist yet). As amended by `D-QP11`, `reconcile` writes nothing to `.tillr/state.db` or `docs/`: it partitions `index.documents` in deterministic path order and prints either a human text report or a JSON `item.reconcile` envelope (`--json`). *(Retirement, unbuilt:* `D-QM15` in [`tillr-queue-mirrors-designs.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#decision-ledger) retires `reconcile` once roadmap mirroring replaces manual item blocks.)*
+`tillr item reconcile` (`tools/tillr-item/internal/cli/reconcile.go`, `tools/tillr-item/item/reconcile.go`) is a **read-only** diagnostic over every document in `uvx vantage-check index --format json` joined against `.tillr/state.db` (`OpenRead`, or an empty read when `--store` does not exist yet). As amended by `D-QP11`, `reconcile` writes nothing to `.tillr/state.db` or `docs/`: it partitions `index.documents` in deterministic path order and prints either a human text report or a JSON `item.reconcile` envelope (`--json`). *(Retirement, unbuilt:* `D-QM15` in [`tillr-queue-mirrors-designs.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#decision-ledger) retires `reconcile` once roadmap mirroring replaces manual item blocks.)*
 
 | Outcome | Condition on `index.documents` + `.tillr/state.db` | What `reconcile` reports |
 | :--- | :--- | :--- |
@@ -331,12 +331,12 @@ Each row is an owner ruling or a designer's decision ([`OQ-QP1`](#why-its-this-w
 | D-RS3 | No commit names an item: the lander stamps no trailer, `landed` is private state, and the shared landing receipt is the deleted block. **Rejected:** trailers for a cold rebuild. The owner's [`OQ-PR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR1) rules the same for commit messages. *(designer's decision)* | Built ([landing receipts](#landing-receipts-without-commit-trailers)). |
 | D-RS4 | `tillr item sync` reads item blocks and reports the `unshared_open` and `stale_doc_blocks` residue counters. **Rejected:** hand-edited blocks with no sync reader. *(designer's decision)* | Built ([sync residue](#read-scope-per-file-savepoints-and-criterion-freeze)). |
 | D-RS5 | The order is private unless the repository sets `order.record`; active runs, leases, spend, local `decisions`, `landed` rows and unpromoted draft slices stay private to `.tillr/`. **Rejected:** committed `.tillr/` snapshots, and one repository-wide rank order. *(designer's decision)* | In force ([what stays private](#what-stays-private-d-rs5)). |
-| D-QP1 | Keep no committed JSON queue file and no `tillr item seed` *(designer's decision, 2026-11-14; settled in [`OQ-TC1`](../design/tillr-convergence.md#decision-ledger); under review in [`OQ-PR10`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR10))* | Built (`tillr-item seed` exits `2`). A committed queue file causes multi-lane JSON merge conflicts and dual-source drift; work without a design enters via `tillr-item request` or `idea`. |
+| D-QP1 | Keep no committed JSON queue file and no `tillr item seed` *(designer's decision, 2026-11-14; settled in [`OQ-TC1`](tillr-convergence.md#OQ-TC1); under review in [`OQ-PR10`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR10))* | Built (`tillr-item seed` exits `2`). A committed queue file causes multi-lane JSON merge conflicts and dual-source drift; work without a design enters via `tillr-item request` or `idea`. |
 | D-QP2 | Keep `drain.Plan` a fast read over `.tillr/state.db` and project tracked `docs/**/*.md` into `.tillr/state.db` via `tillr item sync` at startup, after trunk advances, and on demand, sharing one `vantage-check index` reader across drain, view, and `item show` *(designer's decision, 2026-11-14; trailer scan dropped by `D-RS3` / [`OQ-PR1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR1); block source governed by [`OQ-QM1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#OQ-QM1))* | Built (`sync.go`, `sync_residue.go`, `tools/tillr/vantage/vantage.go`, `tools/tillr-view/status.go`). Keeps planner passes pure and fast while making committed documents the shared queue definition. |
 | D-QP3 | Declare child build items in tracked Markdown synced after landing rather than applying untracked `.tillr/loop/<run_id>/derived-items.json` manifests *(designer's decision, 2026-11-14, superseding `D-IP6` in [`tillr-idea-pipeline.md`](../design/tillr-idea-pipeline.md#61-settled-decisions); moving to `<topic>-plan.md` under [`OQ-QM1`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#OQ-QM1))* | Built (`sync_from.go`, [`observatory-actions.md`](observatory-actions.md#idea-intake-and-the-design-turn)). Ensures child items enter the queue only when their parent commit lands on `main`. |
 | D-QP4 | Bound the uncommitted intake bootstrap gap between saving raw idea words and landing the initial design commit *(designer's decision, 2026-11-14)* | **Not built as specified.** `tillr-item idea` saves `<store-dir>/intake/<id>.txt`, instructs stub-on-ambiguity, and `tillr-view` marks the Item page `not yet in the tree`, whereas the proposed `uncommitted intake: N` header badge, `15m`/`45m` `bootstrap-overdue` escalation, and `retire-epoch` lock are not built. |
 | D-QP5 | Route off-spine documents under `## Icebox` / `## Exploration` as parked (`not-started`) and require every `blocked` item to name a waiter and reason *(designer's decision, 2026-11-14; waiter rule built via `D-JL8`; **amended for scoped sync by `D-QP13`**; **parking state overturned for future build by owner 2026-11-18 in `D-QM2` of [`tillr-queue-mirrors-designs.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#decision-ledger)**; `Exploration` switch under review in [`OQ-PR9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR9))* | Built (`sync.go`, `sync_parking_test.go`). `not-started` parking applies on unscoped whole syncs while scoped `roadmaps` syncs skip parked blocks and list them in `skipped_blocks` (`D-QP13`); once [`tillr-queue-mirrors-designs.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md) is built, Icebox designs and tasks will load as `blocked` (`reason: icebox`). |
-| D-QP6 | Withdrawn: no `--shadow` dual read of a JSON queue file beside the documents *(designer's decision, 2026-11-14; replaced by [`OQ-TC1`](../design/tillr-convergence.md#decision-ledger))* | Not built. Tracked documents are the only definitions `tillr item sync` reads. |
+| D-QP6 | Withdrawn: no `--shadow` dual read of a JSON queue file beside the documents *(designer's decision, 2026-11-14; replaced by [`OQ-TC1`](tillr-convergence.md#OQ-TC1))* | Not built. Tracked documents are the only definitions `tillr item sync` reads. |
 | D-QP7 | Treat `.tillr/` as an epoch-scoped execution record rather than a permanent Git archive, deferring `tillr store retire-epoch`, byte ceilings, and ref pruning until after `tillr store inventory` review *(designer's decision, 2026-11-14, constrained by [`OQ-QP3`](#why-its-this-way))* | `tillr store inventory` is built (`tools/tillr-store/inventory.go`); `tillr store retire-epoch`, byte caps, and automatic ref pruning are not built. |
 | D-QP8 | Provide `tillr item reconcile` to partition `vantage-check index` documents into `unstaged`, `evergreen`, `built`, `unfiled-blocks`, `needs-blocks`, and fourth-case holds (`question-open`, `needs-design`, `unruled`) *(designer's decision, 2026-11-15, amended to read-only by `D-QP11`; under review in [`OQ-PR9`](https://github.com/mschulkind-oss/tillr/blob/main/docs/tillr/decision-provenance-review.md#OQ-PR9); **queued for retirement by `D-QM15` in [`tillr-queue-mirrors-designs.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-queue-mirrors-designs.md#decision-ledger)**)* | Built as a read-only CLI report (`tools/tillr-item/item/reconcile.go`). Surfaces accepted designs lacking item blocks and built designs awaiting reference graduation without mutating the store. |
 | D-QP9 | Implement [`OQ-QP1`](#why-its-this-way) with sparse lexicographic `items.rank` keys assigned on first import (and once for pre-existing unranked ordered rows), interleaving roadmaps one entry at a time and supporting `--roadmap` / `[sync] roadmaps` *(designer's decision, 2026-11-16; **scoped read and import filter amended by `D-QP13`**)* | Built (`sync_roadmap.go`, `sync_scope.go`, `place.go`). Avoids rank-band collisions and preserves every existing rank key; `D-QP13` extends `[sync] roadmaps` to `tillr-item sync` CLI fallback, limits scoped imports to unparked selected-roadmap entries, and inventories skipped blocks across `docs/**/*.md`. |

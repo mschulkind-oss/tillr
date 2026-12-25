@@ -1,6 +1,6 @@
 # tillr-loop
 
-> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `tools/tillr-loop/README.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-loop/README.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 `tillr-loop` is the Git-landing definition's **hook program**: one executable that
 answers judgments the core cannot make, following the
@@ -48,11 +48,12 @@ out in the caller's working directory. All three faces run declarations from
 |---|---|
 | `rolling` | every heavy whole-tree declaration: `tillr-gate checks --heavy-tree --base HEAD --head HEAD --worktree . --checks <checks_dir> --logs <logs>` |
 | `replay`, `fixer-gate`, naming a heavy declaration | the same command with `--only <check>` |
+| `fixer-gate`, naming a heavy change declaration | `tillr-gate checks --only <check>` with the candidate `--base` and `--head` |
 | `replay`, `fixer-gate`, naming a fast whole-tree declaration | `tillr-gate tree-check --only <check> --base HEAD --head HEAD --runner <tillr-gate> --checks <checks_dir>` |
 
-A name that is not a whole-tree declaration is refused with exit 4 and runs nothing: a
-change check compares two commits, so it has no verdict on a single revision. A missing
-`tillr-gate` on PATH is exit 4 too.
+Whole-tree replay skips change checks because they need two commits. Fixer-gate refuses a
+heavy change check without a distinct base and head. Unsupported names and a missing
+`tillr-gate` both return exit 4.
 
 Each face replaces itself with the judge, so the judge keeps the caller's working
 directory, environment (including `TILLR_GATE_SPANS_OUT`) and process id, and its exit
@@ -132,8 +133,8 @@ editable. An ordinary refused landing is held as `land-refused`, while a squash 
 returns to the producer session that last wrote the conflicting paths, uncounted, through policy rule row 11.
 Recorded `not-done` criteria remain unchanged. See [the landing refusal contract](../docs/reference/tillr-judge-and-lifecycle.md#prevent-a-failed-landing-from-freezing-the-items-criteria).
 
-The loop appends the candidate to whatever program string it is given — one flag per
-field, `--item --lane --run --worktree --base --head --root` — and then the flags each
+The loop appends the candidate to whatever program string it is given - one flag per
+field, `--item --lane --run --worktree --base --head --root` - and then the flags each
 step's branches add: `--observed-trunk`, `--base-ref` and `--message-from` on the land
 step, `--store` and `--verdict pass` on the verdict step after a landing. `--verdict fail` is a usage error naming that contract, not a way to grade
 an unsuccessful attempt. Every flag in the string above is the adapter's own and the
@@ -204,17 +205,17 @@ cannot be made). Never 0 and never 1: a candidate nobody judged is not a candida
 failed, and a wrapper that turned a broken judge into a pass is how a loop's gate quietly
 becomes `true`.
 
-- **No root** — no `--root` and a working directory that is not a checkout.
-- **A plan that cannot be made** (gate) — a gate with no registry would pass everything,
+- **No root** - no `--root` and a working directory that is not a checkout.
+- **A plan that cannot be made** (gate) - a gate with no registry would pass everything,
   so with none named (`--registry`, else `$TILLR_LOOP_REGISTRY`) the plan reads the
   candidate's `[gate] checks_dir` declarations from `.tillr.toml` (default `tools/gate/checks`). A `tillr-gate change` or `plan` that
   fails is exit 4: no verdict, never a pass, and the drain gates the same candidate again.
-- **A revision check that cannot judge** (fixer-gate, replay) — a head that is not checked
+- **A revision check that cannot judge** (fixer-gate, replay) - a head that is not checked
   out, or a name that is not a whole-tree declaration: exit 4.
-- **No gate verdict** (land) — a landing against no verdict record.
-- **Detached root** (land) — no branch to land onto, and `--base-ref` was not named.
-- **No criteria** (verdict) — an item whose store holds no criterion retires nothing.
-- **A missing or non-runnable program** — `tillr-gate`, `tillr-land`, `tillr-item` or `git`
+- **No gate verdict** (land) - a landing against no verdict record.
+- **Detached root** (land) - no branch to land onto, and `--base-ref` was not named.
+- **No criteria** (verdict) - an item whose store holds no criterion retires nothing.
+- **A missing or non-runnable program** - `tillr-gate`, `tillr-land`, `tillr-item` or `git`
   not on PATH: exit 4.
 
 ## The self-check
@@ -246,8 +247,8 @@ hands `tillr-gate change` and that the adapter writes no change record of its ow
 argv the gate hands `tillr-gate run` (the `--gate`/`--gate-arg` program and `--logs`) and
 the program's own argv as the stand-in gate executes it, the `--registry` the plan reads
 (the candidate's declarations directory when none is named), the commands the revision
-checks run, and that the self-check names the composed argv — including the derived
-verdict path, the registry and the candidate head — while invoking no stub at all. No test
+checks run, and that the self-check names the composed argv - including the derived
+verdict path, the registry and the candidate head - while invoking no stub at all. No test
 runs a real gate, a real store or a model.
 
 [drain-argv.json](drain-argv.json) is every argument list `tillr drain loop` sends these faces, one per

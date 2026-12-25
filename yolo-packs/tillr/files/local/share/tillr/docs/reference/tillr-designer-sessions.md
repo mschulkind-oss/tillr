@@ -29,7 +29,7 @@ related:
 
 # Designer Sessions and Review Comments
 
-> **Delivered copy.** This is `docs/reference/tillr-designer-sessions.md` from this repository at commit `08ff2da928` (2026-12-20), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-designer-sessions.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-designer-sessions.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-11-24 by reading the code named in `covers`.
 UNMEASURED: whether a resumed session answers a comment better than a new one
@@ -50,7 +50,7 @@ canonical post-save reply receipts).
 
 Review comments left in Vantage (the Markdown viewer whose review API tillr
 reads) on a tracked design document become a generated `design`-seat item. That item
-runs in a lane directory reserved for the document — its **desk** — and resumes
+runs in a lane directory reserved for the document - its **desk** - and resumes
 the harness session that last worked on that document. No agent process stays
 alive between turns: the session persists as its harness transcript file in the
 desk's durable directory, and the desk's worktree exists only while a run needs
@@ -80,17 +80,17 @@ Vantage review API ──► automatic intake / `tillr item comments take`
 
 ## Terms and ownership
 
-- **Last designer** — the one recorded harness session per document that most
+- **Last designer** - the one recorded harness session per document that most
   recently completed a run at that document's desk, including a failed first
   design run. Stored in the `last_designers` table with the session id,
   backend, model route, desk, last request time, context size, cache lifetime
   and transcript path. Not the session that first wrote the document.
-- **Desk** (`desk-<doc>`) — a lane outside the numbered and express pools,
+- **Desk** (`desk-<doc>`) - a lane outside the numbered and express pools,
   reserved for one document. Its directory and its `durable/` subdirectory
   persist across runs, so the harness finds the transcript at the same
   working-directory path; its `worktree` exists only during a run or while a
   candidate is retained.
-- **Comment batch** — one sitting of pending review comments on one document,
+- **Comment batch** - one sitting of pending review comments on one document,
   captured atomically with its `item-comments-<doc>-<N>` item. A comment
   already taken at the same turn count is never taken twice.
 
@@ -209,8 +209,8 @@ switches the backend inside the claim, the choice is made again.
   answering rules, and a `What moved:` section. A new session is told to read
   the document, and is given the previous transcript's path as optional
   reading when there was one. A resumed session is told the document is
-  unchanged, or is shown the diff since the blob it last saw, or — when that
-  diff is long ([Current values](#current-values)) — is told to read the
+  unchanged, or is shown the diff since the blob it last saw, or - when that
+  diff is long ([Current values](#current-values)) - is told to read the
   document again. A compacted session is told its earlier conversation was
   summarized.
 - **One fallback on a dead resume** (`D-CD10`). If a resumed run exits nonzero
@@ -227,8 +227,8 @@ switches the backend inside the claim, the choice is made again.
 A session is warm only for the provider's prompt-cache retention reported on
 its run stream (`D-CD5`). No background keep-alive request runs.
 
-- **Recording.** After any run at a document desk settles — including a writing
-  run that failed before creating the document — the loop records the last
+- **Recording.** After any run at a document desk settles - including a writing
+  run that failed before creating the document - the loop records the last
   designer from the run's log: session id and transcript, the time and context
   size of the last assistant turn, the cache lifetime the provider reported,
   and the document's blob id on the lane's head. A cache lifetime the provider
@@ -360,7 +360,7 @@ The owner confirmed `D-CD1`–`D-CD11` in
 | `D-CD4` | The drain delivers replies only after landing, and only once the served checkout matches the landed blob; the agent turn never delivers | Vantage renders from the served checkout; an earlier reply shows stale prose or leaks a reply from a refused run. |
 | `D-CD5` | A session is warm only for the cache lifetime its stream reported; nothing extends it | Whether paying to extend the cache is ever worth it is unmeasured. |
 | `D-CD6` | Compaction runs at the next dispatch after expiry, never on a timer | Compaction after expiry reads uncached tokens either way; a timer pays for sessions that never get another comment. |
-| `D-CD7` | An expired session is resumed — compacted above the threshold, as-is below it — and not replaced | A new session is cheaper on the first expired comment ([measured](#what-a-turn-costs-measured)) but loses the trade-offs and owner remarks only the session holds. |
+| `D-CD7` | An expired session is resumed - compacted above the threshold, as-is below it - and not replaced | A new session is cheaper on the first expired comment ([measured](#what-a-turn-costs-measured)) but loses the trade-offs and owner remarks only the session holds. |
 | `D-CD8` | One last-designer row per document is kept until the document is deleted or its stage is done | A transcript is small; evicting by time or count discards context to save negligible space. |
 | `D-CD9` | Automatic intake waits for a quiet window per document and takes nothing while a comment box is open | One review pass becomes one turn and one commit, and the reviewer is not raced mid-sentence. |
 | `D-CD10` | A non-resumable adapter, a changed route, a missing transcript, and a resume that produced no model output each fall back once to a new session | It matches the drain's general session-recovery rule and never duplicates edits from a run that got partway. |
