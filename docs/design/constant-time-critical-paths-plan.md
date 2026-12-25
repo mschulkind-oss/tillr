@@ -23,6 +23,8 @@ All code-build parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ
 
 [`D-CT3`](./constant-time-critical-paths.md#D-CT3) (2026-12-25) later changed how the `ct6` scale test samples wall time. The filed request that reported the flaky test carries that change, so this plan adds no task for it. The work is in `tools/tillr/store/critical_path_guard_test.go` and its synchronized mirror under `yolo-packs/`; the gate registrations do not change.
 
+[`D-CT4`](./constant-time-critical-paths.md#D-CT4) (2026-12-25) bounds the remaining history-sized reads behind the end-of-pass readiness refresh. The filed request that reported the slow refresh carries that change, so this plan adds no task for it either. The work is in `tools/tillr-drain/` (the loop's hold snapshot, the planner's reads of owed live checks, diagnoses and replacements, and the refresh's phase timing) and its synchronized mirror under `yolo-packs/`. It extends a test that the `constant-time-drain-scale` check already runs, so the gate registrations do not change.
+
 ## Ground truth on HEAD
 
 - Planner pending, fault, and readiness reads use the materialized projections, and the store rebuild command has deterministic database-local watermarks.
