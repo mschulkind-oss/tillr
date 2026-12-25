@@ -151,6 +151,8 @@ type StageSpec struct {
 	RepeatedCall *RepeatedCall
 	// UnreadFooter is the unread RESULT footer word that caused this step to restart.
 	UnreadFooter string
+	// ClassifyRetry is the reason a read-only classify node restarts once (see classifyRetryNotice).
+	ClassifyRetry string
 	// TrunkRedNotice carries open trunk-fixer notices when staging a non-fixer run
 	// while the trunk is red (OQ-GP7), so the worker does not spend its run on a failure
 	// it did not cause.
@@ -782,6 +784,12 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 			earlier += "The earlier run stopped: " + reason + "."
 		}
+	}
+	if spec.ClassifyRetry != "" {
+		if earlier != "" {
+			earlier += "\n\n"
+		}
+		earlier += classifyRetryNotice(s.Root, spec.RunID, spec.ClassifyRetry)
 	}
 	if spec.preservedConflict != nil {
 		earlier += spec.preservedConflict.Brief()

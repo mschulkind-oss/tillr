@@ -311,6 +311,12 @@ type Decision struct {
 	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
 	// report: a second unreadable ending takes the report-missing refusal, not a restart.
 	UnreadReportRestart bool `json:"unread_report_restart,omitempty"`
+	// ClassifyRetried marks the one restart a read-only classify node gets after a declared-output
+	// write fault or an invalid obstacle; a repeat settles as an infrastructure fault for whale.
+	ClassifyRetried bool `json:"classify_retried,omitempty"`
+	// ClassifyRetry is the reason the classify restart is retried: "output-write", or
+	// "invalid-obstacle: <problem>". It becomes a notice in the restarted node's brief.
+	ClassifyRetry string `json:"classify_retry,omitempty"`
 	// OrphanedRestart marks the one orphan replay allowed for a conflict-answer node.
 	OrphanedRestart bool `json:"orphaned_restart,omitempty"`
 	// OrphanedRepeat routes a consecutive orphan of that replay into fault settlement.

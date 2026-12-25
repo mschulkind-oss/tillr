@@ -3071,6 +3071,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			Returned:        decision.Returned, RepeatedCall: decision.RepeatedCall,
 			RetryCandidate:        decision.RetryCandidate,
 			UnreadFooter:          decision.UnreadFooter,
+			ClassifyRetry:         decision.ClassifyRetry,
 			AllowsNoChange:        l.allowsNoChangeDecision(decision),
 			ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(decision),
 		}

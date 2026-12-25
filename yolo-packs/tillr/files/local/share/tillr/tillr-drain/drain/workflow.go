@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -424,6 +425,8 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.WorkflowRestart = false
 	next.UnreadFooter = ""
 	next.UnreadReportRestart = false
+	next.ClassifyRetried = false
+	next.ClassifyRetry = ""
 	next.OrphanedRestart = false
 	next.OrphanedRepeat = false
 	next.NodeInfraFailures = 0
@@ -862,6 +865,108 @@ func (l *Loop) settleNode(ctx context.Context, d Decision, rec run.Record, log, 
 	return l.settleNodeFormat(ctx, d, rec, log, base, result, offered, nil)
 }
 
+// classifyOutputFaultNode is the read-only classify seat only. boundary.ClassificationNode also
+// matches read-only plan-seat stages that declare a delivery output; those keep their existing
+// blocked routing.
+func classifyOutputFaultNode(stage WorkflowStage) bool {
+	return classificationNode(stage) && stage.Seat == "classify"
+}
+
+// Reasons a classify restart carries into its brief (Decision.ClassifyRetry).
+const (
+	classifyRetryOutputWrite   = "output-write"
+	classifyRetryInvalidPrefix = "invalid-obstacle: "
+)
+
+// probeOutputDirWritable creates the directory and a temporary file inside it, then removes the
+// file, so a read-only or unwritable output directory is caught before a retry.
+func probeOutputDirWritable(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".write-probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Remove(name)
+}
+
+// classifyDeliveryWritten answers whether the classify node left its declared delivery file.
+func classifyDeliveryWritten(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, boundary.DeliveryOutput))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// settleClassifyFault settles a blocked classify node that names a declared-output write
+// failure, or an invalid obstacle, as a mechanical runtime fault (D-COR2). A verified-writable
+// output directory gets one restart with a notice; a failed probe or a repeat holds the item for
+// whale as an infrastructure repeat. It never records an owner obstacle. A valid obstacle that is
+// not an output fault, with a delivery file or a writable directory, keeps its existing routing.
+func (l *Loop) settleClassifyFault(ctx context.Context, d Decision, base string, rec run.Record, log string, result *LoopResult) (bool, error) {
+	if classifyDecisionAttempt(d, rec, log) == AttemptInfrastructure {
+		return false, nil
+	}
+	dir := nodeOutputsDir(l.cfg.Root, rec.RunID)
+	obs := parseObstacle(log)
+	writeFault := triage.IsClassifyOutputWrite(obs)
+	malformed := !writeFault && obs.Problem != ""
+	if !writeFault && !malformed && classifyDeliveryWritten(dir) {
+		return false, nil
+	}
+	probeErr := probeOutputDirWritable(dir)
+	if !writeFault && !malformed && probeErr == nil {
+		return false, nil
+	}
+	if probeErr == nil && !d.ClassifyRetried {
+		d.ClassifyRetried = true
+		d.ClassifyRetry = classifyRetryOutputWrite
+		preserve := "classify output write fault"
+		if !writeFault {
+			d.ClassifyRetry = classifyRetryInvalidPrefix + obs.Problem
+			preserve = "classify obstacle invalid"
+		}
+		d.UnreadFooter = ""
+		d.UnreadReportRestart = false
+		return true, l.restartWorkflowNode(ctx, d, base, rec, "restart", preserve)
+	}
+	detail := "classify output write fault repeated after one verified retry"
+	switch {
+	case probeErr != nil:
+		detail = "classify output directory is not writable: " + probeErr.Error()
+	case !writeFault:
+		detail = "classify report malformed after one restart: " + obs.Problem
+	}
+	if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+		return true, err
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID}, ReasonInfrastructureRepeat, detail); err != nil {
+		return true, err
+	}
+	if stop := l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), ReasonInfrastructureRepeat); stop != "" {
+		return true, retainedAfter(d.LaneID, stop)
+	}
+	return true, l.markExamined(ctx, d)
+}
+
+// classifyRetryNotice is the one-time restart notice for a classify node. It names the restarted
+// run's own output directory and delivery file, so the scout writes where the directory was
+// verified writable.
+func classifyRetryNotice(root, runID, reason string) string {
+	if reason == classifyRetryOutputWrite {
+		dir := nodeOutputsDir(root, runID)
+		return "The earlier classify run could not write its declared delivery file. Its output directory was verified writable by a create-and-remove probe, so this is a mechanical fault and this run gets one retry. Write the declared delivery file at `" +
+			filepath.Join(dir, boundary.DeliveryOutput) + "` (this run's TILLR_OUTPUTS_DIR is `" + dir + "`)."
+	}
+	problem := strings.TrimPrefix(reason, classifyRetryInvalidPrefix)
+	return "The earlier classify run ended with an invalid obstacle: " + problem + ". The obstacle kinds are closed: " + triage.ClosedKindsText() +
+		". Any other kind is rejected. This is the one restart for an invalid obstacle."
+}
+
 func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record, log, base string, result *LoopResult, offered bool, formatResumePrompt *string) (bool, error) {
 	if evaluatorNode(d) {
 		return l.settleEvaluator(ctx, d, rec, base, result)
@@ -1150,6 +1255,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
 			return true, l.refuseReportMissing(ctx, d, rec, target, base, nodeBase, head, result)
+		}
+	}
+	if classifyOutputFaultNode(stage) && footer == "blocked" {
+		if handled, err := l.settleClassifyFault(ctx, d, base, rec, log, result); handled || err != nil {
+			return true, err
 		}
 	}
 	if stage.Kind == "agent" {
