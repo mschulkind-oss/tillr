@@ -1,5 +1,7 @@
 package spec
 
+import "strings"
+
 // StorageConfig declares SQLite persistence metadata for a storage-mode state machine.
 type StorageConfig struct {
 	Line             int
@@ -25,6 +27,7 @@ type Machine struct {
 	Errors      []ErrorClass
 	Subsystems  []Subsystem
 	Transitions []Transition
+	Actors      []ActorDecl
 }
 
 // ErrorClass declares a machine-scoped error and its escalation metadata.
@@ -53,6 +56,59 @@ const (
 	StateHumanWait StateKind = "human_wait"
 )
 
+// StateRole says what a state means for recovery. It is not the state's owner.
+type StateRole string
+
+const (
+	RoleOperational   StateRole = "operational"
+	RoleFault         StateRole = "fault"
+	RoleOwnerDecision StateRole = "owner-decision"
+	RoleIdle          StateRole = "idle"
+	RoleProjection    StateRole = "projection"
+	RoleStorageView   StateRole = "storage-view"
+)
+
+// ParseRole reports whether s names a known state role.
+func ParseRole(s string) (StateRole, bool) {
+	switch r := StateRole(s); r {
+	case RoleOperational, RoleFault, RoleOwnerDecision, RoleIdle, RoleProjection, RoleStorageView:
+		return r, true
+	}
+	return "", false
+}
+
+// Trigger says what makes a transition fire. It is not the event name.
+type Trigger string
+
+const (
+	TriggerAutomatic   Trigger = "automatic"
+	TriggerManual      Trigger = "manual"
+	TriggerShutdown    Trigger = "shutdown"
+	TriggerObservation Trigger = "observation"
+)
+
+// ParseTrigger reports whether s names a known transition trigger.
+func ParseTrigger(s string) (Trigger, bool) {
+	switch t := Trigger(s); t {
+	case TriggerAutomatic, TriggerManual, TriggerShutdown, TriggerObservation:
+		return t, true
+	}
+	return "", false
+}
+
+// Admission outcomes for the two transitions of one investigation admission.
+const (
+	AdmissionCommitted = "committed"
+	AdmissionFailed    = "failed"
+)
+
+// ActorDecl maps an actor name, or a `prefix:*` pattern, to a trigger.
+type ActorDecl struct {
+	Line    int
+	Name    string
+	Trigger Trigger
+}
+
 // State declares a node in the transition graph.
 type State struct {
 	Line        int
@@ -66,6 +122,7 @@ type State struct {
 	Owner       string
 	Timeout     string
 	Escalate    string
+	Role        StateRole
 	Rationale   string
 }
 
@@ -115,8 +172,36 @@ type Transition struct {
 	Bounded   *BoundedSpec
 	Effect    string
 	Actor     string
+	Trigger   Trigger
+	Admission string
 	Code      string
 	Rationale string
+}
+
+// TriggerOf returns the trigger that fires tr: its own trigger line when it has
+// one, otherwise the mapping of its actor. An exact actor line wins over a
+// `prefix:*` pattern. It returns "" when neither applies.
+func (m *Machine) TriggerOf(tr Transition) Trigger {
+	if tr.Trigger != "" {
+		return tr.Trigger
+	}
+	if tr.Actor == "" {
+		return ""
+	}
+	for _, a := range m.Actors {
+		if a.Name == tr.Actor {
+			return a.Trigger
+		}
+	}
+	var best Trigger
+	bestLen := -1
+	for _, a := range m.Actors {
+		prefix, wild := strings.CutSuffix(a.Name, "*")
+		if wild && strings.HasPrefix(tr.Actor, prefix) && len(prefix) > bestLen {
+			best, bestLen = a.Trigger, len(prefix)
+		}
+	}
+	return best
 }
 
 // StateByName looks up a state declaration by name.

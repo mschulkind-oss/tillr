@@ -343,6 +343,9 @@ func CheckWithOptions(m *spec.Machine, opts Options) Result {
 	}
 
 	checkLiveness(m, opts, stateMap, stateOrder, eventMap, initials, adj, effectEvent, add)
+	if opts.Liveness && len(m.Actors) > 0 {
+		checkAutomaticRecovery(m, stateMap, stateOrder, add)
+	}
 
 	sort.Slice(diags, func(i, j int) bool {
 		if diags[i].Line != diags[j].Line {

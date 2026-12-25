@@ -65,6 +65,7 @@ A `.sm` file has four top-level stanza kinds:
    - `initial` - entry state (at least one required),
    - `terminal` - end state (must have out-degree 0; any outgoing transition from a `terminal` state is a static error),
    - `wait owner=<actor> timeout=<duration> escalate=<state>` - wait state with explicit owner and bounded timeout target, or `human_wait owner=<actor>` for genuine human-authority waits (e.g., `owner_decision`),
+   - `role=<name>` (optional) - what the state means for recovery: `operational`, `fault`, `owner-decision`, `idle`, `projection` or `storage-view`. A **role** *(coined in [design section 8.2](../design/statemap-liveness.md#82-state-roles))* is not the state's owner. A non-terminal `held` or `human_wait` state in a router must name one,
    - optional `rationale:` prose block.
 3. **Events (`event`):** event identifier plus typed `input { field type, ... }` and `output { field type, ... }` field lists (using Go scalar/slice types such as `string`, `int`, `bool`, `[]string`).
 4. **Transitions (`on`):** directed edge inside a `subsystem <name>` block (optional grouping for Markdown sections and Mermaid subgraphs):
@@ -74,7 +75,11 @@ A `.sm` file has four top-level stanza kinds:
    - `effect <EffectName>` (optional; generates a method on `Handlers`),
    - `actor <actor_name>` (next actor / handler ID),
    - `code <symbol_anchor>` (source symbol reference for Markdown export, never a bare line number),
-   - `rationale:` inline prose explaining the routing contract.
+   - `rationale:` inline prose explaining the routing contract,
+   - `trigger <automatic|manual|shutdown|observation>` (optional) - what makes the edge fire. A **trigger** *(coined in [design section 8.3](../design/statemap-liveness.md#83-transition-triggers))* overrides the trigger of the transition's actor,
+   - `admission <committed|failed>` (optional) - one half of an **admission** *(coined in [design section 8.4](../design/statemap-liveness.md#84-admission-edges))*: filing, or joining, an investigation item for a fault. The `committed` edge needs a `failed` self-loop on the same state and event.
+
+5. **Actors (`actor`):** a top-level stanza, `actor <name> trigger=<trigger>`, that maps each actor name to a trigger. A `prefix:*` line such as `actor seat:* trigger=automatic` maps every actor with that prefix. An exact line wins over a pattern. A transition with no actor line for its actor needs its own `trigger` line.
 
 ### Concrete example (derived from [`drain-transitions.md`](drain-transitions.md))
 
@@ -138,6 +143,16 @@ Statically validates `<spec>` and fails with exit code `1` and deterministic `<f
 | `SM003` | **Unguarded / unbounded self-loop** | Any transition with `next_state == from` lacks both `witness <expr>` and `bounded <counter> max=<N> escalate=<state>`, or names a `bounded` escalation target that does not exist or equals `from`. |
 | `SM004` | **Non-terminal end state / terminal escape** | Any state with out-degree `0` is not marked `terminal`, **or** any state marked `terminal` has an outgoing transition (preventing terminal hijacks). |
 | `SM005` | **Reachability and symbol integrity** | Any state is unreachable from `initial` states; any transition references an undeclared state or event; multiple transitions share `(from, on)` without distinct `guard` names; or duplicate state/event/guard/effect names exist. |
+
+`SM011` to `SM013` run only with `--liveness`, and only on a router that has at least one `actor` stanza. Their rules are in [design section 8.5](../design/statemap-liveness.md#85-three-rules). An **automatic graph** *(coined there)* holds the edges whose trigger is `automatic`, the timeout edges of `wait` states, and the bounded escalations of those edges. It leaves out failed admissions.
+
+| Rule ID | Defect class | Exact static check |
+| :--- | :--- | :--- |
+| `SM011` | **Bad declaration** | A role, actor mapping, trigger or admission breaks its rules: an actor with no mapping, a held or `human_wait` state with no role, `idle` on a held state, `owner-decision` off a `human_wait owner=owner` state, a `projection` with a non-`observation` edge into it, a terminal state with a role, an admission that is not automatic, a `failed` admission that is not a self-loop or has no `committed` partner, or a third transition on an admission's event. |
+| `SM012` | **Fault with no automatic way out** | A `fault` state has no assured exit, or none of its assured exits leads to recovery in the automatic graph. An assured exit is an automatic, unguarded edge to another state, alone on its event; the timeout edge of a `wait` state; or a complete admission pair. Recovery is an `idle` state, a terminal state that is not `held`, or a committed admission. The message says which case applies: only manual exits, only shutdown exits, only self-loops, a conditional retry without fallback, or an admission with no `failed` partner. |
+| `SM013` | **Closed automatic cycle** | An `operational` state cannot reach a goal (a `terminal`, `idle` or `owner-decision` state) through the automatic graph. The message lists the closed set of states it can reach. |
+
+Declaring the roles and triggers is optional for a spec with no `actor` stanza; such a spec is not checked by these rules.
 
 ### 3.2 `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]`
 

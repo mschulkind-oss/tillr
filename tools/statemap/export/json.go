@@ -24,6 +24,13 @@ type JSONMachine struct {
 	Events        []JSONEvent      `json:"events"`
 	Subsystems    []JSONSubsystem  `json:"subsystems,omitempty"`
 	Transitions   []JSONTransition `json:"transitions"`
+	Actors        []JSONActor      `json:"actors,omitempty"`
+}
+
+// JSONActor maps an actor name, or a prefix:* family, to its trigger.
+type JSONActor struct {
+	Name    string `json:"name"`
+	Trigger string `json:"trigger"`
 }
 
 // JSONStorage represents storage-mode persistence metadata.
@@ -53,6 +60,7 @@ type JSONState struct {
 	Terminal    bool   `json:"terminal,omitempty"`
 	Reclaimable bool   `json:"reclaimable,omitempty"`
 	Kind        string `json:"kind"`
+	Role        string `json:"role,omitempty"`
 	Owner       string `json:"owner,omitempty"`
 	Timeout     string `json:"timeout,omitempty"`
 	Escalate    string `json:"escalate,omitempty"`
@@ -91,6 +99,8 @@ type JSONTransition struct {
 	Bounded   *JSONBounded `json:"bounded,omitempty"`
 	Effect    string       `json:"effect,omitempty"`
 	Actor     string       `json:"actor,omitempty"`
+	Trigger   string       `json:"trigger,omitempty"`
+	Admission string       `json:"admission,omitempty"`
 	Code      string       `json:"code,omitempty"`
 	Rationale string       `json:"rationale,omitempty"`
 }
@@ -136,6 +146,10 @@ func RenderJSON(m *spec.Machine) ([]byte, error) {
 		}
 	}
 
+	for _, a := range m.Actors {
+		doc.Actors = append(doc.Actors, JSONActor{Name: a.Name, Trigger: string(a.Trigger)})
+	}
+
 	for _, st := range m.States {
 		kind := string(st.Kind)
 		if kind == "" {
@@ -147,6 +161,7 @@ func RenderJSON(m *spec.Machine) ([]byte, error) {
 			Terminal:    st.Terminal,
 			Reclaimable: st.Reclaimable,
 			Kind:        kind,
+			Role:        string(st.Role),
 			Owner:       st.Owner,
 			Timeout:     st.Timeout,
 			Escalate:    st.Escalate,
@@ -183,6 +198,8 @@ func RenderJSON(m *spec.Machine) ([]byte, error) {
 			Witness:   tr.Witness,
 			Effect:    tr.Effect,
 			Actor:     tr.Actor,
+			Trigger:   string(m.TriggerOf(tr)),
+			Admission: tr.Admission,
 			Code:      tr.Code,
 			Rationale: tr.Rationale,
 		}

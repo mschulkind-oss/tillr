@@ -120,7 +120,26 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 			} else if tr.Bounded != nil {
 				label += fmt.Sprintf(" / %s < %d", tr.Bounded.Counter, tr.Bounded.Max)
 			}
+			if tr.Admission != "" {
+				label += " / admission: " + tr.Admission
+			}
+			if t := m.TriggerOf(tr); t != "" {
+				label += " (" + string(t) + ")"
+			}
 			return strings.ReplaceAll(label, "\n", " ")
+		},
+		"actorCell": func(tr spec.Transition) string {
+			cell := "—"
+			if tr.Actor != "" {
+				cell = "`" + escapeCell(tr.Actor) + "`"
+			}
+			if t := m.TriggerOf(tr); t != "" {
+				cell += ", " + string(t)
+			}
+			if tr.Admission != "" {
+				cell += ", admission `" + escapeCell(tr.Admission) + "`"
+			}
+			return cell
 		},
 		"stateAnnotations": stateAnnotations,
 		"stateFlags": func(st spec.State) string {
@@ -133,6 +152,9 @@ func RenderMarkdown(m *spec.Machine, opts Options) ([]byte, error) {
 			}
 			if st.Kind != "" && st.Kind != spec.StateNormal {
 				flags = append(flags, string(st.Kind))
+			}
+			if st.Role != "" {
+				flags = append(flags, "role="+string(st.Role))
 			}
 			if annotations := stateAnnotations(st); annotations != "" {
 				flags = append(flags, annotations)
@@ -295,6 +317,16 @@ stateDiagram-v2
 {{- range .States }}
 | ` + "`{{ .Name }}`" + ` | {{ stateFlags . }} | {{ orDash .Owner }} | {{- if .Timeout }} ` + "`{{ .Timeout }}`" + ` -> ` + "`{{ .Escalate }}`" + ` {{- else }} — {{- end }} | {{ orDash .Rationale }} |
 {{- end }}
+{{- if .Actors }}
+
+## Actors
+
+| Actor | Trigger |
+| :--- | :--- |
+{{- range .Actors }}
+| {{ codeSpan .Name }} | {{ .Trigger }} |
+{{- end }}
+{{- end }}
 
 {{- if .Errors }}
 
@@ -321,7 +353,7 @@ stateDiagram-v2
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 {{- range .Transitions }}
-| ` + "`{{ .From }}`" + ` | {{ triggerCell .Event }}{{ with .OnError }} on_error {{ codeSpan . }}{{ end }} | {{ codeSpan .Guard }} | {{ progressCell . }} | {{ effectCell . }} | ` + "`{{ .To }}`" + ` | {{ codeSpan .Actor }} | {{ codeSpan .Code }} |
+| ` + "`{{ .From }}`" + ` | {{ triggerCell .Event }}{{ with .OnError }} on_error {{ codeSpan . }}{{ end }} | {{ codeSpan .Guard }} | {{ progressCell . }} | {{ effectCell . }} | ` + "`{{ .To }}`" + ` | {{ actorCell . }} | {{ codeSpan .Code }} |
 {{- end }}
 {{- if hasTransitionRationale .Transitions }}
 

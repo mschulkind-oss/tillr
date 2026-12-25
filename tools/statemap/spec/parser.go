@@ -154,6 +154,10 @@ func (p *parser) parse() error {
 			if err := p.parseSubsystem(ln); err != nil {
 				return err
 			}
+		case "actor":
+			if err := p.parseActor(ln); err != nil {
+				return err
+			}
 		case "from":
 			tr, err := p.parseTransition(ln, "", 0)
 			if err != nil {
@@ -414,10 +418,49 @@ func applyStateAttr(st *State, tok string) error {
 		st.Timeout = v
 	case "escalate":
 		st.Escalate = v
+	case "role":
+		role, known := ParseRole(v)
+		if !known {
+			return fmt.Errorf("unknown state role %q", v)
+		}
+		if st.Role != "" {
+			return fmt.Errorf("repeated state role %q", tok)
+		}
+		st.Role = role
 	default:
 		return fmt.Errorf("unknown state attribute %q", tok)
 	}
 	return nil
+}
+
+// parseActor reads a top-level `actor <name> trigger=<trigger>` line.
+func (p *parser) parseActor(header rawLine) error {
+	fields := strings.Fields(header.trimmed)
+	if len(fields) != 3 || !strings.HasPrefix(fields[2], "trigger=") {
+		return p.errf(header.num, "actor requires a name and trigger=<automatic|manual|shutdown|observation>")
+	}
+	name := fields[1]
+	if !validActorName(name) {
+		return p.errf(header.num, "invalid actor name %q (use a name, or prefix:* for a family)", name)
+	}
+	trig, ok := ParseTrigger(strings.TrimPrefix(fields[2], "trigger="))
+	if !ok {
+		return p.errf(header.num, "unknown trigger %q", strings.TrimPrefix(fields[2], "trigger="))
+	}
+	p.m.Actors = append(p.m.Actors, ActorDecl{Line: header.num, Name: name, Trigger: trig})
+	p.idx++
+	return nil
+}
+
+func validActorName(s string) bool {
+	base, wild := strings.CutSuffix(s, ":*")
+	if !wild {
+		base = s
+		if strings.Contains(base, "*") {
+			return false
+		}
+	}
+	return base != "" && !strings.ContainsAny(base, "=*")
 }
 
 func (p *parser) parseEvent(header rawLine) error {
@@ -680,6 +723,25 @@ func (p *parser) parseTransition(header rawLine, subsystem string, headerIndent 
 				return Transition{}, p.errf(ln.num, "effect requires a single identifier")
 			}
 			tr.Effect = rest
+			p.idx++
+		case "trigger":
+			trig, known := ParseTrigger(rest)
+			if !known {
+				return Transition{}, p.errf(ln.num, "unknown trigger %q", rest)
+			}
+			if tr.Trigger != "" {
+				return Transition{}, p.errf(ln.num, "repeated trigger line")
+			}
+			tr.Trigger = trig
+			p.idx++
+		case "admission":
+			if rest != AdmissionCommitted && rest != AdmissionFailed {
+				return Transition{}, p.errf(ln.num, "admission must be %q or %q, not %q", AdmissionCommitted, AdmissionFailed, rest)
+			}
+			if tr.Admission != "" {
+				return Transition{}, p.errf(ln.num, "repeated admission line")
+			}
+			tr.Admission = rest
 			p.idx++
 		case "actor", "next_actor":
 			if rest == "" {
