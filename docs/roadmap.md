@@ -196,6 +196,14 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
    dropping unpinned siblings) that caused intermittent `TestScenarioPieces/claude` partial
    landings under concurrent scenario load (`pws1`, zero open-question waits).
 
+### 5-Whys structural prevention
+
+1. [Verify the replacement programs before `keep --restart` stops the loop](design/keep-restart-build-verification.md)
+   ([build plan](design/keep-restart-build-verification-plan.md)): `tillr-drain keep --restart`
+   already builds before it stops anything. The remaining work pins that with a failed-build test
+   and corrects the documented order (`krb1`), then checks the staged programs before they are
+   installed and refuses the restart when the build is interrupted (`krb2`). No open questions.
+
 #### Reliability campaign cases (Milestone 2)
 
 | Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
