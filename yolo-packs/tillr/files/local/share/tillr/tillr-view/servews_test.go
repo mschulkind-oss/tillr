@@ -729,18 +729,25 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 	}
 }
 
-// notifyRuntimeDir uses a short prefix under the admitted temp directory:
-// t.TempDir includes the full test name, which can overflow AF_UNIX sun_path.
+// notifyRuntimeDir uses the gate's short, writable notify directory when set:
+// the per-shard TMPDIR can already be too long for an AF_UNIX socket path.
 func notifyRuntimeDir(t *testing.T) {
 	t.Helper()
-	dir, err := os.MkdirTemp(os.TempDir(), "tn-")
+	base := os.Getenv("TILLR_NOTIFY_DIR")
+	if base == "" {
+		base = os.TempDir()
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "tn-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("TILLR_NOTIFY_DIR", dir)
 	if path, err := notify.SocketPath(filepath.Join(dir, "state.db")); err != nil || len(path) >= 108 {
-		t.Fatalf("notify socket path %q does not fit AF_UNIX (use a shorter TMPDIR): %v", path, err)
+		t.Fatalf("notify socket path %q does not fit AF_UNIX (use a shorter TILLR_NOTIFY_DIR or TMPDIR): %v", path, err)
 	}
 }
 
