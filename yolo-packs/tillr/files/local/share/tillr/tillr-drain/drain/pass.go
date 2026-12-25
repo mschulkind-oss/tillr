@@ -2993,14 +2993,14 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			if !isCommandDecision(d) {
-				if capHold, capWaiting, err := l.checkAtomicBackendSeatCaps(tx.Reader(), at, works, designHistory, expressByIDFromRows(items), d); err != nil {
+				if capReason, capHold, capWaiting, err := l.checkAtomicBackendSeatCaps(tx.Reader(), at, works, designHistory, expressByIDFromRows(items), d); err != nil {
 					return err
 				} else if capHold != "" {
 					waitingOn := capHold
 					if capWaiting != "" {
 						waitingOn += ": " + capWaiting
 					}
-					return decline(ReasonAgentLimit, waitingOn)
+					return decline(capReason, waitingOn)
 				}
 			}
 			if p.start != nil && p.start.holdReason != "" {
@@ -4145,7 +4145,7 @@ func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
 		if p.decision.Action != ActionHold {
 			return false
 		}
-		if p.decision.Reason == ReasonNoLane || p.decision.Reason == ReasonAgentLimit {
+		if p.decision.Reason == ReasonNoLane || IsAgentCapacityReason(p.decision.Reason) {
 			waitingOnBerth = true
 		}
 	}
@@ -4811,7 +4811,7 @@ plans:
 				return l.waitForTrigger(ctx, leases, at, result)
 			}
 		}
-		if hold.RunRequest != nil && (hold.Reason == ReasonRunLive || hold.Reason == ReasonGateReplay || hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit) {
+		if hold.RunRequest != nil && (hold.Reason == ReasonRunLive || hold.Reason == ReasonGateReplay || hold.Reason == ReasonNoLane || IsAgentCapacityReason(hold.Reason)) {
 			// A replacement has no local completion channel for surviving runs.
 			// Their durable claims are still work, not foreign leased lanes.
 			return l.waitForTrigger(ctx, leases, at, result)

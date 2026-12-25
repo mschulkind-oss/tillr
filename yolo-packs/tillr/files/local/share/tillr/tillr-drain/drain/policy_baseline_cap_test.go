@@ -43,7 +43,7 @@ func TestPolicyBaselineBackendCapHoldsAdHocAndAtomicClaims(t *testing.T) {
 	var capHold string
 	if err := r.ReadTx(ctx, func(rd *store.Reader) error {
 		var cErr error
-		capHold, _, cErr = l.checkAtomicBackendSeatCaps(rd, time.Now(), nil, nil, nil, claim)
+		_, capHold, _, cErr = l.checkAtomicBackendSeatCaps(rd, time.Now(), nil, nil, nil, claim)
 		return cErr
 	}); err != nil {
 		t.Fatal(err)

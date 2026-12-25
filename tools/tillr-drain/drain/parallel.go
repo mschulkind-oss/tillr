@@ -168,6 +168,10 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		return nil
 	}
 	group := d.RunRequest.RunID
+	room, err := l.parallelCapRoom(tx.Reader(), *d, works, byRun, expressByID)
+	if err != nil {
+		return err
+	}
 	usedBySeat := map[string]map[string]int{}
 	if primaryStage.CopiesOf != "" {
 		rows, qErr := tx.Query(`SELECT n.node_id, COALESCE(n.seat,''), rn.backend FROM node_runs n JOIN runs rn ON rn.run_id=n.run_id WHERE n.item_id=? AND n.attempt=?`, d.ItemID, d.Attempt)
@@ -254,6 +258,21 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		}
 		node.RunRequest.CorrelationID = d.RunRequest.CorrelationID
 		stampDecisionRequest(node, node.RunRequest)
+		if i != d.NodeIndex && room != nil {
+			// A child the backend or seat cap has no room for is left out of this group. Its
+			// node stays ready, so a later pass starts it once an active run finishes.
+			seat := node.RunRequest.Seat
+			if seat == "" {
+				seat = node.Seat
+			}
+			if seat == "" {
+				seat = d.Seat
+			}
+			if !room.Fits(node.RunRequest.Backend, seat) {
+				continue
+			}
+			room.Claim(node.RunRequest.Backend, seat)
+		}
 		if i == d.NodeIndex {
 			d.RunRequest = node.RunRequest
 		} else {

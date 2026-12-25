@@ -158,6 +158,7 @@ func (p *Planner) InputDecision(runID string) Decision { return p.inputDecision(
 func (p *Planner) Lands() bool                         { return p.lands() }
 func (p *Planner) LastCapHold() string                 { return p.lastCapHold }
 func (p *Planner) LastCapDeferred() string             { return p.lastCapDeferred }
+func (p *Planner) CapHoldReason() string               { return p.capHoldReason() }
 func (p *Planner) NextAttempt(id string) int           { return p.nextAttempt(id) }
 func (p *Planner) OrdinaryAgentSlotOpen(express, isCommand bool, runKey string) bool {
 	return p.ordinaryAgentSlotOpen(express, isCommand, runKey)

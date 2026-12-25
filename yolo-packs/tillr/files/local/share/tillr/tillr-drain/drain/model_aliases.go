@@ -197,6 +197,9 @@ func ItemContentf(itemID, field, format string, args ...any) error {
 
 func IsItemContent(err error) bool { return drainmodel.IsItemContent(err) }
 
+// IsAgentCapacityReason reports whether a hold reason waits for a running agent to finish.
+func IsAgentCapacityReason(reason string) bool { return drainmodel.IsAgentCapacityReason(reason) }
+
 func ExitCode(err error) int { return drainmodel.ExitCode(err) }
 
 func runItemSlug(itemID string) string { return drainmodel.RunItemSlug(itemID) }

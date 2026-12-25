@@ -148,7 +148,7 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 		activeMechanicAgents:  map[string]string{},
 		mechanicMaxConcurrent: 1,
 		backendCaps:           map[string]int{"agy-build": 2, "agy-designer": 1},
-		seatCaps:              map[string]int{"design": 1, "build": 0},
+		seatCaps:              map[string]int{"design": 1},
 		activeByBackend:       map[string]int{"agy-build": 1},
 		activeBySeat:          map[string]int{"build": 1},
 		activeRuns: map[string]ActiveRun{
@@ -164,7 +164,7 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 		t.Fatalf("lastCapHold = %q, want ordinary pool cap (1/1)", p.lastCapHold)
 	}
 
-	// Express bonus slot is still open above ordinary_lanes (0/1), and agy-build is 1/2, build seat is 0 (uncapped).
+	// Express bonus slot is still open above ordinary_lanes (0/1), and agy-build is 1/2, build seat has no cap.
 	if !p.agentSlotOpenFor(true, false, false, "run-exp-1", "agy-build", "build") {
 		t.Fatalf("express bonus slot should be open above ordinary_lanes; hold=%q", p.lastCapHold)
 	}
@@ -326,8 +326,8 @@ func TestPlanUnboundedExpressCountsLiveLeaseTowardBackendAndSeatCaps(t *testing.
 	}
 
 	got := byItem["item-queued"]
-	if got.Action != drainmodel.ActionHold || got.Reason != drainmodel.ReasonAgentLimit {
-		t.Fatalf("item-queued = %+v, want hold/%s when unbounded express lease fills backend cap", got, drainmodel.ReasonAgentLimit)
+	if got.Action != drainmodel.ActionHold || got.Reason != drainmodel.ReasonBackendCapped {
+		t.Fatalf("item-queued = %+v, want hold/%s when unbounded express lease fills backend cap", got, drainmodel.ReasonBackendCapped)
 	}
 	if got.CapHold != "backend cap agy-build (1/1)" {
 		t.Fatalf("item-queued CapHold = %q, want backend cap agy-build (1/1)", got.CapHold)

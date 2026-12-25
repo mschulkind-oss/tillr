@@ -100,8 +100,13 @@ func TestDrainDispatchDeclinedRule(t *testing.T) {
 	decline("item-b", "agent-limit", now.Add(-4*time.Minute))
 	decline("item-b", "lane-1 is still finishing previous run", now.Add(-3*time.Minute))
 	decline("item-b", "lane-1 is still finishing previous run", now.Add(-1*time.Minute))
+	// Cap holds are capacity waits too: three backend-, seat- or work-capped declines on
+	// item-capped stay quiet, as agent-limit does.
+	decline("item-capped", "backend-capped", now.Add(-5*time.Minute))
+	decline("item-capped", "seat-capped", now.Add(-4*time.Minute))
+	decline("item-capped", "work-capped", now.Add(-3*time.Minute))
 	if notices := pending(); len(notices) != 0 {
-		t.Fatalf("agent-limit declines or two non-agent-limit declines in ten minutes should stay quiet, got %+v", notices)
+		t.Fatalf("agent-limit and cap-capped declines or two non-agent-limit declines in ten minutes should stay quiet, got %+v", notices)
 	}
 
 	// The third decline in ten minutes for item-a opens one foreground alert for item-a.

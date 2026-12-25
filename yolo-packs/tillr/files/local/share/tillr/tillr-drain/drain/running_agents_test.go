@@ -1619,7 +1619,7 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 			t.Fatalf("tryAcquireAdHocCapSlot(second) = (%v, %q, %v), want (false, cap hold, nil)", okSecond, holdSecond, err)
 		}
 
-		// Atomic claim for item-a must decline with ReasonAgentLimit while triage-1 holds the backend cap.
+		// Atomic claim for item-a must decline with ReasonBackendCapped while triage-1 holds the backend cap.
 		tip := runGit(t, f.root, "rev-parse", TrunkRef)
 		gen := ""
 		before := eventCount(t, f.storePath)
@@ -1627,11 +1627,11 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		if err != nil || applied || work != nil {
 			t.Fatalf("applyPlanRecorded under backend cap = (applied=%v, work=%+v, err=%v), want (false, nil, nil)", applied, work, err)
 		}
-		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonAgentLimit)
+		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonBackendCapped)
 
 		// Release triage-1 and test SeatCaps[seat] = 1 with a post-gate review run on the same seat.
 		l.releaseAdHocCapSlot("triage-1")
-		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.BackendCaps, map[string]any{backend: 0}, "owner", at, false); err != nil {
+		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.BackendCaps, map[string]any{backend: nil}, "owner", at, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := runtimeconfig.Set(context.Background(), f.storePath, runtimeconfig.SeatCaps, map[string]any{seat: 1}, "owner", at, false); err != nil {
@@ -1648,7 +1648,7 @@ func TestRunningAgentsBackendSeatCapsAndExpressBonus(t *testing.T) {
 		if err != nil || applied || work != nil {
 			t.Fatalf("applyPlanRecorded under seat cap = (applied=%v, work=%+v, err=%v), want (false, nil, nil)", applied, work, err)
 		}
-		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonAgentLimit)
+		assertOnlyDispatchDecline(t, f.storePath, before, target.decision, ReasonSeatCapped)
 	})
 }
 

@@ -771,8 +771,8 @@ func TestWhySurfacesBindingCapReason(t *testing.T) {
 		t.Fatalf("why text output missing binding backend cap:\n%s", out)
 	}
 
-	// Switch to seat_caps["classify"] = 1 (clearing backend cap to 0): single-worker@v1 starts on the classify seat.
-	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.BackendCaps, map[string]any{"fixture": 0}, "owner", time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC), false); err != nil {
+	// Switch to seat_caps["classify"] = 1 (clearing the backend cap to null): single-worker@v1 starts on the classify seat.
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.BackendCaps, map[string]any{"fixture": nil}, "owner", time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.SeatCaps, map[string]any{"classify": 1}, "owner", time.Date(2026, 12, 8, 12, 1, 0, 0, time.UTC), false); err != nil {
@@ -786,8 +786,8 @@ func TestWhySurfacesBindingCapReason(t *testing.T) {
 		t.Fatalf("why text output missing binding seat cap:\n%s", out)
 	}
 
-	// Clear seat cap to 0 and offer 1 lane so the binding cap is the ordinary pool cap.
-	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.SeatCaps, map[string]any{"classify": 0}, "owner", time.Date(2026, 12, 8, 12, 2, 0, 0, time.UTC), false); err != nil {
+	// Clear the seat cap (stored null: no cap) and offer 1 lane so the binding cap is the ordinary pool cap.
+	if _, err := runtimeconfig.Set(ctx, path, runtimeconfig.SeatCaps, map[string]any{"classify": nil}, "owner", time.Date(2026, 12, 8, 12, 2, 0, 0, time.UTC), false); err != nil {
 		t.Fatal(err)
 	}
 	code, out = invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1")

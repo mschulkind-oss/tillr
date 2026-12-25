@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/prepausecompact"
@@ -470,9 +471,11 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 			if err != nil {
 				return err
 			}
-			backendCaps, seatCaps := resolved.PositiveBackendSeatCaps()
-			needBackend := backend != "" && backendCaps[backend] > 0
-			needSeat := seat != "" && seatCaps[seat] > 0
+			backendCaps, seatCaps := resolved.EnforcedBackendSeatCaps()
+			_, backendCapped := backendCaps[backend]
+			_, seatCapped := seatCaps[seat]
+			needBackend := backend != "" && backendCapped
+			needSeat := seat != "" && seatCapped
 			if !needBackend && !needSeat {
 				return nil
 			}
@@ -573,18 +576,18 @@ func (l *Loop) waitAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemI
 // checkAtomicBackendSeatCaps enforces backend_caps and seat_caps inside the
 // atomic claim transaction for all non-command dispatches and retries (ordinary,
 // express, conflict resolution, rewrite calls, comment desks, and mechanic runs).
-func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, designHistory map[string]*pendingWork, expressByID map[string]bool, d Decision) (capHold, waitingOn string, err error) {
+func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, designHistory map[string]*pendingWork, expressByID map[string]bool, d Decision) (reason, capHold, waitingOn string, err error) {
 	resolved, err := runtimeconfig.ResolveCapsFromReader(r, internalplanner.CapBaselines(l.currentPolicy()))
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	backendCaps, seatCaps := resolved.PositiveBackendSeatCaps()
+	backendCaps, seatCaps := resolved.EnforcedBackendSeatCaps()
 	if len(backendCaps) == 0 && len(seatCaps) == 0 {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	snap, err := collectOccupancySnapshot(r, at, works, designHistory, expressByID, l.cfg.ItemWorktrees, l.extraActiveRuns())
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	nodes := parallelNodes(d)
 	neededByBackend := map[string]int{}
@@ -596,7 +599,7 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 		if len(nodes) > 1 && node.RunRequest != nil {
 			rec, err := terminalRecord(r, node.RunRequest.RunID)
 			if err != nil {
-				return "", "", err
+				return "", "", "", err
 			}
 			if rec != nil {
 				continue
@@ -632,7 +635,7 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 	}
 	sort.Strings(backends)
 	for _, b := range backends {
-		if cap := backendCaps[b]; cap > 0 && snap.ByBackend[b]+neededByBackend[b] > cap {
+		if cap, capped := backendCaps[b]; capped && snap.ByBackend[b]+neededByBackend[b] > cap {
 			var runs []string
 			for _, ar := range snap.Runs {
 				if ar.Backend == b {
@@ -640,7 +643,7 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 				}
 			}
 			sort.Strings(runs)
-			return fmt.Sprintf("backend cap %s (%d/%d)", b, snap.ByBackend[b], cap), strings.Join(runs, ", "), nil
+			return drainmodel.ReasonBackendCapped, fmt.Sprintf("backend cap %s (%d/%d)", b, snap.ByBackend[b], cap), strings.Join(runs, ", "), nil
 		}
 	}
 	seats := make([]string, 0, len(neededBySeat))
@@ -649,7 +652,7 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 	}
 	sort.Strings(seats)
 	for _, s := range seats {
-		if cap := seatCaps[s]; cap > 0 && snap.BySeat[s]+neededBySeat[s] > cap {
+		if cap, capped := seatCaps[s]; capped && snap.BySeat[s]+neededBySeat[s] > cap {
 			var runs []string
 			for _, ar := range snap.Runs {
 				if ar.Seat == s {
@@ -657,10 +660,44 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 				}
 			}
 			sort.Strings(runs)
-			return fmt.Sprintf("seat cap %s (%d/%d)", s, snap.BySeat[s], cap), strings.Join(runs, ", "), nil
+			return drainmodel.ReasonSeatCapped, fmt.Sprintf("seat cap %s (%d/%d)", s, snap.BySeat[s], cap), strings.Join(runs, ", "), nil
 		}
 	}
-	return "", "", nil
+	return "", "", "", nil
+}
+
+// parallelCapRoom starts the cap count a parallel group draws from: the active runs, then the
+// primary run of d if it is not already active. It returns nil when no cap is enforced.
+func (l *Loop) parallelCapRoom(r *store.Reader, d Decision, works, designHistory map[string]*pendingWork, expressByID map[string]bool) (*internalplanner.CapRoom, error) {
+	resolved, err := runtimeconfig.ResolveCapsFromReader(r, internalplanner.CapBaselines(l.currentPolicy()))
+	if err != nil {
+		return nil, err
+	}
+	backendCaps, seatCaps := resolved.EnforcedBackendSeatCaps()
+	if len(backendCaps) == 0 && len(seatCaps) == 0 {
+		return nil, nil
+	}
+	if works == nil {
+		works, designHistory, err = readPendingHistory(r)
+		if err != nil {
+			return nil, err
+		}
+	}
+	snap, err := collectOccupancySnapshot(r, l.cfg.Now().UTC(), works, designHistory, expressByID, l.cfg.ItemWorktrees, l.extraActiveRuns())
+	if err != nil {
+		return nil, err
+	}
+	room := internalplanner.NewCapRoom(snap, backendCaps, seatCaps)
+	if d.RunRequest != nil {
+		if _, active := snap.Runs[d.RunRequest.RunID]; !active {
+			seat := d.RunRequest.Seat
+			if seat == "" {
+				seat = d.Seat
+			}
+			room.Claim(d.RunRequest.Backend, seat)
+		}
+	}
+	return room, nil
 }
 
 func decisionProbeBackends(d Decision) []string {

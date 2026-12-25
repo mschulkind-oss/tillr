@@ -265,19 +265,17 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 	return changed, err
 }
 
-// PositiveBackendSeatCaps returns the backend and seat caps that hold new claims at the
-// enforcement checks: zero and no-cap keys are dropped, so a zero still reads as uncapped
-// there until a later part makes zero a pause. Work caps are not enforced yet.
-func (c ResolvedCaps) PositiveBackendSeatCaps() (backend, seat map[string]int) {
-	return positiveCaps(c.Backend.Caps), positiveCaps(c.Seat.Caps)
+// EnforcedBackendSeatCaps returns the backend and seat caps that hold new claims at the
+// enforcement checks: every key with a cap, zero included, so a zero pauses its key. A key
+// with no cap (absent or a stored null) is not in either map. Work caps are not enforced yet.
+func (c ResolvedCaps) EnforcedBackendSeatCaps() (backend, seat map[string]int) {
+	return copyCaps(c.Backend.Caps), copyCaps(c.Seat.Caps)
 }
 
-func positiveCaps(caps map[string]int) map[string]int {
+func copyCaps(caps map[string]int) map[string]int {
 	out := make(map[string]int, len(caps))
 	for k, v := range caps {
-		if v > 0 {
-			out[k] = v
-		}
+		out[k] = v
 	}
 	return out
 }

@@ -106,7 +106,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	}
 	runID := drainmodel.AttemptRunID(row.ItemID, d.Attempt)
 	if !p.agentSlotOpenFor(row.Express, true, false, runID, backend, item.SeatMechanic) {
-		d.Reason, d.DeferredBy, d.CapHold = drainmodel.ReasonAgentLimit, p.agentSlotDeferredBy(true), p.lastCapHold
+		d.Reason, d.DeferredBy, d.CapHold = p.capHoldReason(), p.agentSlotDeferredBy(true), p.lastCapHold
 		return d
 	}
 	if reached, mover := p.worktreeBoundReached(row.ItemID); reached {

@@ -1033,7 +1033,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		backendCaps, seatCaps = resolved.PositiveBackendSeatCaps()
+		backendCaps, seatCaps = resolved.EnforcedBackendSeatCaps()
 		if tick.BackendCaps != nil {
 			backendCaps = tick.BackendCaps
 		}
@@ -2140,7 +2140,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonWorktreeBound, ""
 						decision.DeferredBy = wtMover
 					} else if limitFull {
-						decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, drainmodel.ReasonAgentLimit, ""
+						decision.Action, decision.Reason, decision.To = drainmodel.ActionHold, p.capHoldReason(), ""
 						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 						decision.CapHold = p.lastCapHold
 					} else {
@@ -2177,7 +2177,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				if !p.judgeAgentSlotOpen(isCommand, runKey, decBackend, decSeat) {
 					decision.From, decision.To = "candidate", ""
 					if isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "" {
-						decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+						decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
 						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 						decision.CapHold = p.lastCapHold
 					} else {
@@ -3094,9 +3094,12 @@ type Planner struct {
 	runRecoveryErr        error
 	lastCapHold           string
 	lastCapDeferred       string
-	plannedNewWorktrees   int
-	pausedBlocked         map[string]bool
-	pausedReserved        map[string]string
+	// lastCapReason names which cap produced lastCapHold: backend-capped or seat-capped.
+	// Empty means a lane or pool count held the claim, so agent-limit applies.
+	lastCapReason       string
+	plannedNewWorktrees int
+	pausedBlocked       map[string]bool
+	pausedReserved      map[string]string
 	// laneShort records that some item asked this plan for a free lane and got none.
 	LaneShort bool
 	// forks includes live leases and unfinished examinations, then adds this plan's
@@ -3180,7 +3183,7 @@ func mayMaskPendingWorker(d Decision) bool {
 	if d.Reason == drainmodel.ReasonRunLive {
 		return true
 	}
-	return (d.Reason == drainmodel.ReasonNoLane || d.Reason == drainmodel.ReasonAgentLimit) && d.From == "running" && d.WorkflowRestart && evaluatorNode(d)
+	return (d.Reason == drainmodel.ReasonNoLane || drainmodel.IsAgentCapacityReason(d.Reason)) && d.From == "running" && d.WorkflowRestart && evaluatorNode(d)
 }
 
 func (p *planner) namedWaitDecision(id string, wait item.WaitingOn) Decision {
@@ -4062,7 +4065,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			lane, ok = ownJudgeLane, slotOpen && ownLaneFree
 			if !ok {
 				if ownLaneFree && limitFull {
-					decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+					decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
 					decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 					decision.CapHold = p.lastCapHold
 				} else {
@@ -4081,7 +4084,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		if doc := deskDocument(item, p.Tick.Comments); doc != "" {
 			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey) {
-				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+				decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
 				decision.DeferredBy = p.lastCapDeferred
 				decision.CapHold = p.lastCapHold
 				break
@@ -4119,7 +4122,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		if !ok {
 			if limitFull {
-				decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonAgentLimit
+				decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
 				decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 				decision.CapHold = p.lastCapHold
 			} else {
@@ -4328,7 +4331,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 func identifyDecision(decision *Decision) {
 	// A resource deferral does not move an otherwise queued item into held.
 	// Pending runs and candidates retain their independently derived positions.
-	if decision.Action == drainmodel.ActionHold && decision.From == "held" && (decision.Reason == drainmodel.ReasonNoLane || decision.Reason == drainmodel.ReasonAgentLimit || decision.Reason == drainmodel.ReasonExclusiveBusy || decision.Reason == drainmodel.ReasonExclusiveActive || decision.Reason == drainmodel.ReasonExclusiveWaiting || decision.Reason == drainmodel.ReasonWorktreeBound || decision.Reason == drainmodel.ReasonForkHeld || decision.Reason == drainmodel.ReasonPathHeld || decision.Reason == drainmodel.ReasonFixerPackageBusy || decision.Reason == drainmodel.ReasonDeskCapacity || decision.Reason == drainmodel.ReasonDocumentDeskBusy) {
+	if decision.Action == drainmodel.ActionHold && decision.From == "held" && (decision.Reason == drainmodel.ReasonNoLane || drainmodel.IsAgentCapacityReason(decision.Reason) || decision.Reason == drainmodel.ReasonExclusiveBusy || decision.Reason == drainmodel.ReasonExclusiveActive || decision.Reason == drainmodel.ReasonExclusiveWaiting || decision.Reason == drainmodel.ReasonWorktreeBound || decision.Reason == drainmodel.ReasonForkHeld || decision.Reason == drainmodel.ReasonPathHeld || decision.Reason == drainmodel.ReasonFixerPackageBusy || decision.Reason == drainmodel.ReasonDeskCapacity || decision.Reason == drainmodel.ReasonDocumentDeskBusy) {
 		decision.From = "queued"
 	}
 	decision.Position, decision.Transition = decision.From, decision.Action
@@ -5695,14 +5698,18 @@ func (p *planner) capCheckOpen(backend, seat, runKey string) bool {
 			return true
 		}
 	}
-	if cap := p.backendCaps[backend]; backend != "" && cap > 0 && p.activeByBackend[backend] >= cap {
+	// A zero cap is a pause: any key present in the map is capped, so a zero holds every
+	// new claim on it while its active runs finish.
+	if cap, capped := p.backendCaps[backend]; backend != "" && capped && p.activeByBackend[backend] >= cap {
 		p.lastCapHold = fmt.Sprintf("backend cap %s (%d/%d)", backend, p.activeByBackend[backend], cap)
 		p.lastCapDeferred = p.deferredRunsForBackend(backend)
+		p.lastCapReason = drainmodel.ReasonBackendCapped
 		return false
 	}
-	if cap := p.seatCaps[seat]; seat != "" && cap > 0 && p.activeBySeat[seat] >= cap {
+	if cap, capped := p.seatCaps[seat]; seat != "" && capped && p.activeBySeat[seat] >= cap {
 		p.lastCapHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, p.activeBySeat[seat], cap)
 		p.lastCapDeferred = p.deferredRunsForSeat(seat)
+		p.lastCapReason = drainmodel.ReasonSeatCapped
 		return false
 	}
 	return true
@@ -5751,8 +5758,18 @@ func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, 
 	return p.agentSlotOpenForLane(express, isMechanic, isCommand, runKey, backend, seat, "")
 }
 
+// capHoldReason is the reason for the hold just recorded: the cap that refused the claim, or
+// agent-limit when a lane or pool count did.
+func (p *planner) capHoldReason() string {
+	if p.lastCapReason != "" {
+		return p.lastCapReason
+	}
+	return drainmodel.ReasonAgentLimit
+}
+
 func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runKey, backend, seat, lane string) bool {
 	p.lastCapHold = ""
+	p.lastCapReason = ""
 	p.lastCapDeferred = ""
 	var poolOpen bool
 	if isMechanic {
@@ -5764,6 +5781,7 @@ func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runK
 			poolOpen = true
 			p.LaneShort = laneShort
 			p.lastCapHold = ""
+			p.lastCapReason = ""
 		}
 	}
 	if !poolOpen {
@@ -6004,6 +6022,7 @@ func (p *planner) activeOrdinaryJudges() int {
 
 func (p *planner) judgeAgentSlotOpen(isCommand bool, runKey, backend, seat string) bool {
 	p.lastCapHold = ""
+	p.lastCapReason = ""
 	p.lastCapDeferred = ""
 	if isCommand {
 		return true

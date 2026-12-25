@@ -150,7 +150,7 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		hold := func() {
 			d.Reason = ReasonNoLane
 			if !slotOpen && (p.LastCapHold() != "" || (p.Tick.ItemWorktrees && p.RunningAgentLimit > 0)) {
-				d.Reason = ReasonAgentLimit
+				d.Reason = p.CapHoldReason()
 				d.CapHold = p.LastCapHold()
 				if deferred := p.LastCapDeferred(); deferred != "" {
 					d.DeferredBy = deferred
