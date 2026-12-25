@@ -284,6 +284,10 @@ func runStageFaultInjectionTest(t *testing.T) {
 
 	var result LoopResult
 	stop, err := l.pass(context.Background(), &result)
+	l.workers.Wait()
+	if completionStop, completionErr := l.drainCompletions(context.Background(), &result); err == nil && stop == "" {
+		stop, err = completionStop, completionErr
+	}
 	assertIsolatedItemFaultAndSecondItemStarted(t, f, l, steps, stop, err, result, ReasonStageFailed)
 }
 
@@ -400,6 +404,10 @@ func runRecordFaultInjectionTest(t *testing.T) {
 
 	var result LoopResult
 	stop, err := l.pass(context.Background(), &result)
+	l.workers.Wait()
+	if completionStop, completionErr := l.drainCompletions(context.Background(), &result); err == nil && stop == "" {
+		stop, err = completionStop, completionErr
+	}
 	assertIsolatedItemFaultAndSecondItemStarted(t, f, l, steps, stop, err, result, ReasonStageFailed)
 }
 

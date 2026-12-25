@@ -454,7 +454,7 @@ func TestWhyReusesFreshSavedQuestionsIndex(t *testing.T) {
 	}
 }
 
-func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
+func TestWhyIgnoresStaleSavedQuestionsIndex(t *testing.T) {
 	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	if err := os.WriteFile(filepath.Join(root, ".vantage.toml"), []byte("[planning.stages]\nDESIGN = \"design\"\n"), 0o644); err != nil {
@@ -494,8 +494,8 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 		t.Fatalf("SaveQuestionsIndex: %v", err)
 	}
 
-	// Advance main so the saved index at sha1 is older than the trunk tip.
-	if err := os.WriteFile(filepath.Join(root, "docs/design/open.md"), []byte("# updated\n"), 0o644); err != nil {
+	// Advance main without changing the question-bearing document.
+	if err := os.WriteFile(filepath.Join(root, "unrelated.md"), []byte("# Unrelated\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git("add", ".")
@@ -526,7 +526,7 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 		return 0, out
 	}
 
-	code, out := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1", "--json")
+	code, out := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1,lane-2", "--json")
 	if code != 0 {
 		t.Fatalf("why json with stale saved index: exit %d: %s", code, out)
 	}
@@ -540,14 +540,14 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 	if len(answer.Rows) != 2 {
 		t.Fatalf("expected 2 rows, got %+v", answer.Rows)
 	}
-	if answer.Rows[0].Reason != drain.ReasonReady || answer.Rows[1].Reason != drain.ReasonQuestionOpen || answer.Rows[1].Mover != "owner; answer docs/design/open.md#OQ-1" {
-		t.Fatalf("unexpected rows from stale saved index: %+v", answer.Rows)
+	if answer.Rows[0].Reason != drain.ReasonReady || answer.Rows[1].ItemID != "question" || answer.Rows[1].Reason != drain.ReasonReady {
+		t.Fatalf("stale index should not hold the item: %+v", answer.Rows)
 	}
-	if !strings.Contains(answer.QuestionsIndexLine, "older trunk commit") || !strings.Contains(answer.QuestionsIndexLine, sha1) {
-		t.Fatalf("QuestionsIndexLine = %q, want mention of older trunk commit and %s", answer.QuestionsIndexLine, sha1)
+	if answer.QuestionsIndex != nil || answer.QuestionsIndexLine != "" {
+		t.Fatalf("unexpected status for an unused index: %+v %q", answer.QuestionsIndex, answer.QuestionsIndexLine)
 	}
 
-	code, textOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1")
+	code, textOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1,lane-2")
 	if code != 0 {
 		t.Fatalf("why text with stale saved index: exit %d: %s", code, textOut)
 	}
@@ -555,19 +555,19 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 		t.Fatalf("why text started an index subprocess (%v)", err)
 	}
 	text := string(textOut)
-	if !strings.Contains(text, "older trunk commit") || !strings.Contains(text, sha1) {
-		t.Fatalf("text output did not state older trunk commit %s:\n%s", sha1, text)
+	if strings.Contains(text, sha1) || strings.Contains(text, "OQ-1") {
+		t.Fatalf("text output included stale index data:\n%s", text)
 	}
 
-	code, detailOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1", "question")
+	code, detailOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1,lane-2", "question")
 	if code != 0 {
 		t.Fatalf("why detail text with stale saved index: exit %d: %s", code, detailOut)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("why detail text started an index subprocess (%v)", err)
 	}
-	if !strings.Contains(string(detailOut), "older trunk commit") || !strings.Contains(string(detailOut), sha1) {
-		t.Fatalf("detail text output did not state older trunk commit %s:\n%s", sha1, detailOut)
+	if strings.Contains(string(detailOut), sha1) || strings.Contains(string(detailOut), "OQ-1") {
+		t.Fatalf("detail output included stale index data:\n%s", detailOut)
 	}
 }
 

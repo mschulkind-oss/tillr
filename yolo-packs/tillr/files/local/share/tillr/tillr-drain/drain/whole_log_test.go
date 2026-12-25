@@ -104,7 +104,8 @@ func TestEveryFoldReadsTheKindsItSelects(t *testing.T) {
 			}
 		}
 	}
-	checked := 0
+	var packages [][]*ast.File
+	var definitions []*ast.File
 	for _, dir := range dirs {
 		pkgs, err := parser.ParseDir(fset, dir, func(info fs.FileInfo) bool { return !strings.HasSuffix(info.Name(), "_test.go") }, 0)
 		if err != nil {
@@ -115,11 +116,16 @@ func TestEveryFoldReadsTheKindsItSelects(t *testing.T) {
 			for _, file := range pkg.Files {
 				pkgFiles = append(pkgFiles, file)
 			}
-			n, mismatches := checkFoldKindSelections(fset, pkgFiles)
-			checked += n
-			for _, msg := range mismatches {
-				t.Error(msg)
-			}
+			packages = append(packages, pkgFiles)
+			definitions = append(definitions, pkgFiles...)
+		}
+	}
+	checked := 0
+	for _, pkgFiles := range packages {
+		n, mismatches := checkFoldKindSelections(fset, pkgFiles, definitions)
+		checked += n
+		for _, msg := range mismatches {
+			t.Error(msg)
 		}
 	}
 	if checked < 10 {
@@ -127,31 +133,53 @@ func TestEveryFoldReadsTheKindsItSelects(t *testing.T) {
 	}
 }
 
-func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []string) {
+func checkFoldKindSelections(fset *token.FileSet, files, definitions []*ast.File) (int, []string) {
 	source := func(e ast.Expr) string {
 		var b strings.Builder
 		_ = printer.Fprint(&b, fset, e)
 		return b.String()
 	}
-	lists := map[string][]ast.Expr{} // package-level []string vars
+	pkg := files[0].Name.Name
+	values := map[string]ast.Expr{}
+	for _, file := range definitions {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				if value, ok := spec.(*ast.ValueSpec); ok && len(value.Names) == 1 && len(value.Values) == 1 {
+					values[file.Name.Name+"."+value.Names[0].Name] = value.Values[0]
+				}
+			}
+		}
+	}
+	resolve := func(e ast.Expr) ast.Expr {
+		scope := pkg
+		seen := map[string]bool{}
+		for {
+			var key string
+			switch e := e.(type) {
+			case *ast.Ident:
+				key = scope + "." + e.Name
+			case *ast.SelectorExpr:
+				key = source(e)
+			default:
+				return e
+			}
+			if seen[key] || values[key] == nil {
+				return e
+			}
+			seen[key] = true
+			scope, _, _ = strings.Cut(key, ".")
+			e = values[key]
+		}
+	}
 	funcs := map[string]*ast.FuncDecl{}
 	for _, file := range files {
 		for _, decl := range file.Decls {
-			switch decl := decl.(type) {
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					value, ok := spec.(*ast.ValueSpec)
-					if !ok || len(value.Values) != 1 {
-						continue
-					}
-					if lit, ok := value.Values[0].(*ast.CompositeLit); ok && len(value.Names) == 1 {
-						lists[value.Names[0].Name] = lit.Elts
-					}
-				}
-			case *ast.FuncDecl:
-				if decl.Recv == nil && decl.Body != nil {
-					funcs[decl.Name.Name] = decl
-				}
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				funcs[fn.Name.Name] = fn
 			}
 		}
 	}
@@ -195,16 +223,16 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 				if isEventKind(n.Tag) {
 					for _, stmt := range n.Body.List {
 						for _, kind := range stmt.(*ast.CaseClause).List {
-							read[source(kind)] = true
+							read[source(resolve(kind))] = true
 						}
 					}
 				}
 			case *ast.BinaryExpr:
 				if n.Op == token.EQL || n.Op == token.NEQ {
 					if isEventKind(n.X) {
-						read[source(n.Y)] = true
+						read[source(resolve(n.Y))] = true
 					} else if isEventKind(n.Y) {
-						read[source(n.X)] = true
+						read[source(resolve(n.X))] = true
 					}
 				}
 			}
@@ -249,7 +277,11 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 			return
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
+			expr, ok := n.(ast.Expr)
+			if !ok {
+				return true
+			}
+			lit, ok := resolve(expr).(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}
@@ -274,9 +306,16 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 			}
 			selected, read := map[string]bool{}, map[string]bool{}
 			eventVars := map[string]bool{}
+			returnedSelections := map[*ast.CallExpr]bool{}
 			selects := false
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch n := n.(type) {
+				case *ast.ReturnStmt:
+					for _, result := range n.Results {
+						if call, ok := isEventSelectCall(result); ok {
+							returnedSelections[call] = true
+						}
+					}
 				case *ast.AssignStmt:
 					for i, rhs := range n.Rhs {
 						if _, ok := isEventSelectCall(rhs); ok {
@@ -293,25 +332,31 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 					}
 				case *ast.CallExpr:
 					if _, ok := isEventSelectCall(n); ok {
+						// A reader returning the query result unchanged does not fold it.
+						if returnedSelections[n] {
+							return false
+						}
 						selects = true
 						for _, arg := range n.Args[1:] {
 							if lit, ok := arg.(*ast.CompositeLit); ok {
 								for _, elt := range lit.Elts {
 									if kv, ok := elt.(*ast.KeyValueExpr); ok && source(kv.Key) == "Kinds" {
 										for _, kind := range kv.Value.(*ast.CompositeLit).Elts {
-											selected[source(kind)] = true
+											selected[source(resolve(kind))] = true
 										}
 									}
 								}
 								continue
 							}
-							if id, ok := arg.(*ast.Ident); ok && n.Ellipsis.IsValid() {
-								for _, kind := range lists[id.Name] {
-									selected[source(kind)] = true
+							if n.Ellipsis.IsValid() {
+								if list, ok := resolve(arg).(*ast.CompositeLit); ok {
+									for _, kind := range list.Elts {
+										selected[source(resolve(kind))] = true
+									}
+									continue
 								}
-								continue
 							}
-							selected[source(arg)] = true
+							selected[source(resolve(arg))] = true
 						}
 					} else if id, ok := n.Fun.(*ast.Ident); ok {
 						if callee := funcs[id.Name]; callee != nil {
@@ -326,6 +371,19 @@ func checkFoldKindSelections(fset *token.FileSet, files []*ast.File) (int, []str
 			}
 			checked++
 			collectReadKinds(fn.Body, read)
+			// A loop consuming a single-kind selection need not switch on e.Kind.
+			if len(selected) == 1 && len(read) == 0 {
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if loop, ok := n.(*ast.RangeStmt); ok && loop.Value != nil {
+						if id, ok := loop.X.(*ast.Ident); ok && eventVars[id.Name] {
+							for kind := range selected {
+								read[kind] = true
+							}
+						}
+					}
+					return true
+				})
+			}
 			visited := map[string]bool{fn.Name.Name: true}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
@@ -372,7 +430,7 @@ func TestEveryFoldReadsTheKindsItSelectsFollowsFoldHelpers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return checkFoldKindSelections(fset, []*ast.File{file})
+		return checkFoldKindSelections(fset, []*ast.File{file}, []*ast.File{file})
 	}
 
 	t.Run("matching helper passes and unrelated helper is ignored", func(t *testing.T) {
@@ -392,6 +450,25 @@ func foldA(r reader, events []event) {
 func unrelated(r reader) {
 	for _, e := range other {
 		if e.Kind == KindC {
+		}
+	}
+}
+`)
+		if checked != 1 || len(mismatches) != 0 {
+			t.Fatalf("got checked=%d mismatches=%v, want 1 and none", checked, mismatches)
+		}
+	})
+
+	t.Run("selection resolves aliases and compares event values", func(t *testing.T) {
+		checked, mismatches := checkSrc(`package sample
+const KindA = "sample.a"
+var projectedKinds = []string{"sample.a", "sample.b"}
+var selectedKinds = projectedKinds
+func read(r reader) {
+	events, _ := r.EventsOfKind(0, selectedKinds...)
+	for _, e := range events {
+		switch e.Kind {
+		case KindA, "sample.b":
 		}
 	}
 }

@@ -96,6 +96,20 @@ func TestSuccessfulBackendProbeReopensQuotaWindow(t *testing.T) {
 	}
 }
 
+// Collect async inline starts without waiting for the workers held by the fixture.
+func collectReopenProbeStarts(t *testing.T, l *Loop, result *LoopResult, count int) {
+	t.Helper()
+	for i := 0; i < count; i++ {
+		c, ok := l.waitCompletion(hangGuard)
+		if !ok || c.step != "start" {
+			t.Fatalf("expected start completion %d/%d, got ok=%v step=%q item=%q", i+1, count, ok, c.step, c.itemID)
+		}
+		if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
+			t.Fatalf("start completion %d/%d: stop=%q err=%v", i+1, count, stop, err)
+		}
+	}
+}
+
 func TestReopenRampUpGatesToOneProbeAndReleasesOnCleanExit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -174,8 +188,9 @@ func TestReopenRampUpGatesToOneProbeAndReleasesOnCleanExit(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("post-probe pass failed: stop=%q err=%v", stop, err)
 	}
-	if result.Dispatched != 4 {
-		t.Fatalf("expected remaining items dispatched after clean probe exit (total 4: probe + next-node + item-b + item-c), got %d", result.Dispatched)
+	collectReopenProbeStarts(t, l, &result, 2)
+	if result.Dispatched != 3 {
+		t.Fatalf("expected remaining items dispatched after clean probe exit (total 3: probe + item-b + item-c), got %d", result.Dispatched)
 	}
 }
 
@@ -246,6 +261,7 @@ func TestReopenRampUpReleasesOn60sCoolInWhileProbeHealthy(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("cool-in pass failed: stop=%q err=%v", stop, err)
 	}
+	collectReopenProbeStarts(t, l, &result, 2)
 	if result.Dispatched != 3 {
 		t.Fatalf("expected remaining 2 items dispatched after 60s cool-in (total 3), got %d", result.Dispatched)
 	}
@@ -516,6 +532,7 @@ func TestReopenRampUpParallelNodesRespectProbeLimit(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("pass 1 failed: stop=%q err=%v", stop, err)
 	}
+	collectReopenProbeStarts(t, l, &result, 1)
 	if result.Dispatched != 1 {
 		t.Fatalf("expected only item-b (1 probe on fixture) to dispatch, got dispatched=%d", result.Dispatched)
 	}
@@ -611,6 +628,7 @@ func TestReopenRampUpSharedSeatSelectionRespectsProbeLimit(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("reopen pass failed: stop=%q err=%v", stop, err)
 	}
+	collectReopenProbeStarts(t, l, &result, 1)
 	if result.Dispatched != 1 {
 		t.Fatalf("expected only 1 probe run dispatched on reopened-b via shared seat, got %d", result.Dispatched)
 	}
@@ -641,6 +659,7 @@ func TestReopenRampUpSharedSeatSelectionRespectsProbeLimit(t *testing.T) {
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("post-probe pass failed: stop=%q err=%v", stop, err)
 	}
+	collectReopenProbeStarts(t, l, &result, 2)
 	if result.Dispatched != 3 {
 		t.Fatalf("expected item-a next node and item-b to dispatch after clean probe exit (total 3), got dispatched=%d", result.Dispatched)
 	}

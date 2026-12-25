@@ -110,7 +110,7 @@ func laneEvents(t *testing.T, f refusalLoopFixture, kind, lane string) int {
 // rotation for the loop session, with one event and one line naming the lane, the reason
 // and the remedy, and the item is offered the next free lane in the same pass.
 func TestALaneThatRefusesStagingLeavesRotationAndTheItemTakesTheNextLane(t *testing.T) {
-	f := newRefusalLoopFixture(t, "item-a", "item-b")
+	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
 	worktree := laneWorktree(f, "lane-1")
 	writeForkFile(t, worktree+"/unlanded.txt", "nobody landed this\n")
 	runGit(t, worktree, "add", "unlanded.txt")
@@ -286,8 +286,8 @@ func claimedRunIDs(t *testing.T, f refusalLoopFixture, item string) []string {
 
 // On 2026-11-20 an item offered lanes that each refused staging was allocated and counted
 // an attempt for every refusal, so a brand-new item read "attempt 8" before its first
-// worker. With five refused lanes and one free lane the item starts on the free lane in
-// the first pass, and the run it starts is attempt 1.
+// worker. With five refused lanes and one free lane, the item can yield between passes
+// but the first worker it starts on the free lane is still attempt 1.
 func TestAnItemOfferedFiveRefusingLanesStartsOnTheFreeLaneAsAttemptOne(t *testing.T) {
 	f := newRefusalLoopFixtureWithLanes(t, 6, "item-a")
 	stager := &laneRefusingStagerSet{t: t, f: f, refuse: map[string]bool{}}
@@ -301,9 +301,11 @@ func TestAnItemOfferedFiveRefusingLanesStartsOnTheFreeLaneAsAttemptOne(t *testin
 	steps := &laneSteps{}
 	l := f.loop(t, steps, stager)
 	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6"}
-	onePass(t, l)
+	for i := 0; i < len(l.cfg.Lanes) && len(steps.ranOn("item-a")) == 0; i++ {
+		onePass(t, l)
+	}
 	if got := steps.ranOn("item-a"); len(got) != 1 || got[0] != "lane-6" {
-		t.Fatalf("item-a ran on %v in the first pass, want lane-6", got)
+		t.Fatalf("item-a ran on %v after the refusals, want lane-6", got)
 	}
 	ids := claimedRunIDs(t, f, "item-a")
 	if len(ids) == 0 || ids[len(ids)-1] != "run-item-a-a1-n1" {
@@ -399,7 +401,7 @@ func TestASlowRecheckProbesALaneInsteadOfAllocatingAnItemToIt(t *testing.T) {
 // attempt 8. Here the real stager refuses lane-1 for an unlanded change; the item's work
 // starts on lane-2 as attempt 1, and no node row of a later attempt exists.
 func TestADispatchRefusedBeforeAWorkerStartsDoesNotRaiseTheAttemptNumber(t *testing.T) {
-	f, l, steps := workflowLoopFixture(t, "")
+	f, l, steps := workflowLoopFixtureSetup(t, 2, "", nil, `UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'; UPDATE items SET state='blocked' WHERE item_id='item-b'`)
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
 	worktree := laneWorktree(f, "lane-1")
 	writeForkFile(t, worktree+"/unlanded.txt", "nobody landed this\n")

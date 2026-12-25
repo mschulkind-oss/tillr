@@ -1229,7 +1229,7 @@ func TestSplitClosingDefectiveRequiredPartReplacedByDesign(t *testing.T) {
 	}
 
 	// Verify replacement took closed part's place in parent's required parts, coverage, and sibling's dependencies.
-	firstV2ID := item.SplitPartID(parent, "first-v2")
+	const firstV2ID = "item-part-first-part-corrected"
 	s, err := store.Open(ctx, f.storePath, false)
 	if err != nil {
 		t.Fatal(err)

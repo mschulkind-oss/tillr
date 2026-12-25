@@ -89,6 +89,10 @@ func TestACancelledNodeClaimIsRetractedAndTheNodeIsOfferedAgain(t *testing.T) {
 // lane-owned refusal sends the claim back, and the re-plan runs the node.
 func TestARefusedNodeClaimIsOfferedAgainInTheSamePass(t *testing.T) {
 	f, l, steps := restartGraphFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-b'`)
+		return err
+	})
 	result := &LoopResult{}
 	graphPass(t, l, result)
 	graphPass(t, l, result)
