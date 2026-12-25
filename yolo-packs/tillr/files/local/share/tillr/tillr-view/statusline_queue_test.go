@@ -271,7 +271,7 @@ func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
 	check := func() {
 		t.Helper()
 		p := statuslineBoth(t, path)
-		if p.QueueInputSeq != nil || p.Queued != 2 || queueSegment(p.Text) != "" || !strings.Contains(p.Text, "2 queued (readiness unavailable)") {
+		if p.QueueInputSeq != nil || p.QueueLastPlanned != nil || p.Queued != 2 || queueSegment(p.Text) != "" || !strings.Contains(p.Text, "2 queued (readiness unavailable)") {
 			t.Fatalf("unexpected queue: %+v", p)
 		}
 	}
@@ -296,11 +296,23 @@ func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
 	// A complete recent plan is visible only as historical after a material change.
 	p := statuslineBoth(t, path)
 	last := p.QueueLastPlanned
-	if last == nil || last.Runnable != 2 || last.Held != 0 || last.AgeMS != 60000 ||
+	if last == nil || last.Covered != 2 || last.Runnable != 2 || last.Held != 0 || last.AgeMS != 60000 ||
 		p.QueueInputSeq != nil || p.RunnableQueued != 0 || p.HeldQueued != 0 ||
 		!strings.Contains(p.Text, "2 queued (last planned 1m ago: 2 ready, 0 held)") {
 		t.Fatalf("recent historical queue was not labeled separately: %+v", p)
 	}
-	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_set(payload,'$.read_at_ms',1)`)
+	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_remove(payload,'$.items.b')`)
+	p = statuslineBoth(t, path)
+	last = p.QueueLastPlanned
+	if last == nil || last.Covered != 1 || last.Runnable != 1 || last.Held != 0 || last.AgeMS != 60000 ||
+		p.Queued != 2 || p.QueueInputSeq != nil || p.RunnableQueued != 0 || p.HeldQueued != 0 ||
+		!strings.Contains(p.Text, "2 queued (last planned 1m ago, 1 covered: 1 ready, 0 held)") {
+		t.Fatalf("partial historical coverage was not labeled: %+v", p)
+	}
+	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_remove(payload,'$.items.a')`)
+	check() // A recent historical snapshot must cover at least one candidate.
+	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_set(payload,'$.complete',json('false'),'$.items.a',json('{"runnable":true}'))`)
+	check() // An incomplete historical snapshot is unavailable even with matches.
+	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_set(payload,'$.complete',json('true'),'$.read_at_ms',1)`)
 	check() // Even a complete snapshot is unavailable once it is old.
 }

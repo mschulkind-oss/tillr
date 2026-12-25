@@ -672,8 +672,13 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 
 func statuslineQueuedCount(p statuslinePayload) string {
 	if last := p.QueueLastPlanned; last != nil {
-		return fmt.Sprintf("%d queued (last planned %s ago: %d ready, %d held)", p.Queued,
-			formatCompactAge(time.Duration(last.AgeMS)*time.Millisecond), last.Runnable, last.Held)
+		age := formatCompactAge(time.Duration(last.AgeMS) * time.Millisecond)
+		coverage := ""
+		if last.Covered < p.Queued {
+			coverage = fmt.Sprintf(", %d covered", last.Covered)
+		}
+		return fmt.Sprintf("%d queued (last planned %s ago%s: %d ready, %d held)", p.Queued,
+			age, coverage, last.Runnable, last.Held)
 	}
 	ready := p.RunnableQueued
 	held := p.HeldQueued

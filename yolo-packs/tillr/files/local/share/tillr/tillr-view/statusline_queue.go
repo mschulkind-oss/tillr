@@ -26,6 +26,7 @@ type statuslineQueueHold struct {
 type statuslineLastPlannedQueue struct {
 	InputSeq int64 `json:"input_seq"`
 	AgeMS    int64 `json:"age_ms"`
+	Covered  int   `json:"covered"`
 	Runnable int   `json:"runnable"`
 	Held     int   `json:"held"`
 }
@@ -44,7 +45,7 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now 
 		return err
 	}
 	if age != 0 {
-		out.QueueLastPlanned = &statuslineLastPlannedQueue{InputSeq: *seq, AgeMS: age.Milliseconds(), Runnable: summary.Runnable, Held: summary.Held}
+		out.QueueLastPlanned = &statuslineLastPlannedQueue{InputSeq: *seq, AgeMS: age.Milliseconds(), Covered: summary.Total, Runnable: summary.Runnable, Held: summary.Held}
 		return nil
 	}
 	out.QueueInputSeq = seq

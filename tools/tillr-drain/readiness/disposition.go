@@ -73,9 +73,10 @@ func ReadQueueDisposition(r *store.Reader, ids []string) (QueueSummary, *int64, 
 	return summary, seq, err
 }
 
-// ReadQueueDispositionAt also permits a recent historical partition for the given
-// candidates. A nonzero returned age means it is not current. A zero clock
-// requests only strictly current data, with no age check.
+// ReadQueueDispositionAt also permits a recent historical partition of the
+// classified candidates, with Total counting only those covered. A nonzero age
+// means it is not current. A zero clock requests strictly current data, with no
+// age check.
 func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (QueueSummary, *int64, time.Duration, error) {
 	const maxAge = 5 * time.Minute
 	var raw string
@@ -111,22 +112,26 @@ func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (Queue
 	} else if age == 0 {
 		age = time.Nanosecond // A race in the same millisecond is still historical.
 	}
-	out := QueueSummary{Total: len(ids)}
+	var out QueueSummary
 	counts := map[QueueHoldSummary]int{}
 	for _, id := range ids {
 		it, ok := p.Items[id]
-		if !ok {
-			return QueueSummary{}, nil, 0, nil
+		if !ok || (!it.Runnable && it.Hold.Reason == "") {
+			if current {
+				return QueueSummary{}, nil, 0, nil
+			}
+			continue
 		}
+		out.Total++
 		if it.Runnable {
 			out.Runnable++
 			continue
 		}
-		if it.Hold.Reason == "" {
-			return QueueSummary{}, nil, 0, nil
-		}
 		out.Held++
 		counts[it.Hold]++
+	}
+	if !current && out.Total == 0 {
+		return QueueSummary{}, nil, 0, nil
 	}
 	for h, n := range counts {
 		h.Count = n
