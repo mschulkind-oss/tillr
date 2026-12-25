@@ -1187,6 +1187,59 @@ func TestFileSingleScopedFixer_BlockedFixerNonAbsorptionVsExactRepeat(t *testing
 	}
 }
 
+func TestFileSingleScopedFixer_DoesNotAttachToActiveItemFaultHold(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	checks := []string{"go-affected"}
+	tip1 := runGit(t, f.root, "rev-parse", TrunkRef)
+	faultedID, err := l.routeTrunkFixer(ctx, tip1, checks, GateOutcome{}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return l.holdItemFaultTx(tx, Candidate{ItemID: faultedID}, ReasonStaleBase, "restage base did not advance")
+	})
+	if got := fixerState(t, f, faultedID); got != StateInQueue {
+		t.Fatalf("fault-held fixer state = %q, want %q", got, StateInQueue)
+	}
+
+	gate := GateOutcome{RepairDetail: "new failure evidence"}
+	repeatID, err := l.routeTrunkFixer(ctx, tip1, checks, gate, "", "")
+	if err != nil || repeatID != faultedID {
+		t.Fatalf("repeat of fault-held tip routed to (%q, %v), want (%q, nil)", repeatID, err, faultedID)
+	}
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "new red tip")
+	tip2 := runGit(t, f.root, "rev-parse", TrunkRef)
+	newID, err := l.routeTrunkFixer(ctx, tip2, checks, gate, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := TrunkFixerID(tip2); newID != want {
+		t.Fatalf("newer tip routed to %q, want new fixer %q (not fault-held %q)", newID, want, faultedID)
+	}
+	if got := fixerState(t, f, newID); got != StateInQueue {
+		t.Fatalf("new fixer state = %q, want %q", got, StateInQueue)
+	}
+
+	repeatID, err = l.routeTrunkFixer(ctx, tip2, checks, gate, "", "")
+	if err != nil || repeatID != newID {
+		t.Fatalf("repeat of newer tip routed to (%q, %v), want (%q, nil)", repeatID, err, newID)
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var text string
+		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, faultedID).Scan(&text); err != nil {
+			return err
+		}
+		if strings.Contains(text, gate.RepairDetail) {
+			t.Fatalf("fault-held fixer received new failure evidence: %q", text)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeedActiveFixers_ExcludesBlockedAndFaultedFixers(t *testing.T) {
 	f, l := oqgp7Fixture(t)
 	ctx := context.Background()

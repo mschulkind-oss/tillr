@@ -1765,8 +1765,27 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		if err != nil {
 			return err
 		}
-		// Check identity outlives a red tip. Reuse an unresolved repair, preserving
-		// its blocked/owner state, and retain the newly observed tip as evidence.
+		// Check identity outlives a red tip, but an active item fault can prevent
+		// even an in-queue fixer from running. Read only active holds in this write
+		// transaction so a faulted fixer is neither updated nor merged away.
+		holdRows, err := tx.Query(`SELECT item_id FROM holds INDEXED BY holds_active WHERE state='active' AND cause=?`, item.HoldCauseItemFault)
+		if err != nil {
+			return err
+		}
+		faultHeld := make(map[string]bool)
+		for holdRows.Next() {
+			var id string
+			if err := holdRows.Scan(&id); err != nil {
+				holdRows.Close()
+				return err
+			}
+			faultHeld[id] = true
+		}
+		holdRows.Close()
+		if err := holdRows.Err(); err != nil {
+			return err
+		}
+
 		rows, err := tx.Query(`SELECT i.item_id,i.state,i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE (i.item_id LIKE 'fixer-main-%' OR i.item_id LIKE 'repair-disabled-%') AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
 		if err != nil {
 			return err
@@ -1776,6 +1795,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		}
 		var matches []openFixerMatch
 		var selfFallback *openFixerMatch
+		var heldExactRepeat openFixerMatch
 		for rows.Next() {
 			var id, state, paths, text string
 			if err := rows.Scan(&id, &state, &paths, &text); err != nil {
@@ -1788,7 +1808,13 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if supersededOpen[id] {
 				continue
 			}
-			if state == StateBlocked && !blockedFixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
+			if faultHeld[id] {
+				if heldExactRepeat.id == "" && fixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) {
+					heldExactRepeat = openFixerMatch{id: id, state: state}
+				}
+				continue
+			}
+			if state == StateBlocked && !fixerExactRepeat(id, fixerID, text, redSHA, incomingChecks) && !l.unresolvedReplayFixerOverlap(ctx, id, redSHA, text, incomingChecks) {
 				continue
 			}
 			if (id == fixerID && len(scopeChecks) == 0) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
@@ -1826,7 +1852,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			}
 			return matches[0], true
 		}
-		chosen, hasMatch := pickMatch()
+		chosen, _ := pickMatch()
 		attached, oldFence, oldText := chosen.id, chosen.fence, chosen.text
 		if IsTrunkFixer(waitingCandidate) && attached != "" && attached != waitingCandidate {
 			cycle, err := fixerWaitReaches(tx.Reader(), attached, waitingCandidate)
@@ -1834,10 +1860,14 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 				return err
 			}
 			if cycle {
-				attached = waitingCandidate
-				matches = nil
-				if err := tx.QueryRow(`SELECT i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, attached).Scan(&oldFence, &oldText); err != nil {
-					return err
+				if faultHeld[waitingCandidate] {
+					attached = ""
+				} else {
+					attached = waitingCandidate
+					matches = nil
+					if err := tx.QueryRow(`SELECT i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, attached).Scan(&oldFence, &oldText); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -1921,7 +1951,12 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			attachedExisting = true
 			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "kept_candidate": false}, l.cfg.Now())
 		}
-		_ = hasMatch
+		// Deduplicate an exact repeat without appending evidence to the held item.
+		if heldExactRepeat.id != "" {
+			fixerID = heldExactRepeat.id
+			alreadyExistsState = heldExactRepeat.state
+			return nil
+		}
 		var state string
 		scanErr := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, fixerID).Scan(&state)
 		switch {
@@ -2062,7 +2097,7 @@ func (l *Loop) unresolvedReplayFixerOverlap(ctx context.Context, id, redSHA, tex
 	return oldErr != nil || newErr != nil || old == "" || new == ""
 }
 
-func blockedFixerExactRepeat(id, fixerID, text, redSHA string, incoming []string) bool {
+func fixerExactRepeat(id, fixerID, text, redSHA string, incoming []string) bool {
 	if IsTrunkFixer(id) {
 		fixerSHA := TrunkFixerSHA(id)
 		redPrefix := TrunkFixerSHA(TrunkFixerID(redSHA))
