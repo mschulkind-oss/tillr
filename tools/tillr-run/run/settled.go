@@ -123,6 +123,10 @@ func (m *settledMonitor) observeFault() bool {
 // observe reads only this execution's new stream, never the preceding resumed segment.
 // Only a top-level event is evidence of settlement, not a quoted event in model text.
 func (m *settledMonitor) observe() error {
+	return m.observeAt(time.Now())
+}
+
+func (m *settledMonitor) observeAt(observedAt time.Time) error {
 	f, err := os.Open(m.log)
 	if err != nil {
 		return err
@@ -237,6 +241,7 @@ func (m *settledMonitor) observe() error {
 			m.unsettle()
 		}
 		if m.stallDetector != nil && m.stall == nil {
+			m.stallDetector.noteToolExecution(e.Type, e.Tool, e.ToolCallID, observedAt)
 			if stall := m.stallDetector.observeLine(line); stall != nil {
 				m.stall = stall
 				if m.repeating == nil {

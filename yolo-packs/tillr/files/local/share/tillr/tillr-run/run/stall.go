@@ -3,6 +3,7 @@ package run
 import (
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // DefaultToolCallStallThreshold is the default number of consecutive identical
@@ -26,9 +27,10 @@ type toolCallEntry struct {
 }
 
 type toolCallStallDetector struct {
-	threshold int
-	seenIDs   map[string]struct{}
-	history   []toolCallEntry
+	threshold  int
+	seenIDs    map[string]struct{}
+	history    []toolCallEntry
+	bashStarts map[string]time.Time
 }
 
 func newToolCallStallDetector(threshold int) *toolCallStallDetector {
@@ -41,6 +43,33 @@ func newToolCallStallDetector(threshold int) *toolCallStallDetector {
 	return &toolCallStallDetector{
 		threshold: threshold,
 		seenIDs:   make(map[string]struct{}),
+	}
+}
+
+// A completed, long-running shell call breaks a rapid-repeat streak. Match execution
+// events rather than assistant messages, whose tool calls may not have started yet.
+func (d *toolCallStallDetector) noteToolExecution(event, tool, callID string, at time.Time) {
+	const longShellCall = time.Minute
+	switch event {
+	case "tool_execution_start":
+		if callID == "" || !strings.EqualFold(tool, "bash") {
+			return
+		}
+		if d.bashStarts == nil {
+			d.bashStarts = make(map[string]time.Time)
+		}
+		if _, seen := d.bashStarts[callID]; !seen {
+			d.bashStarts[callID] = at
+		}
+	case "tool_execution_end":
+		if started, ok := d.bashStarts[callID]; ok {
+			delete(d.bashStarts, callID)
+			if at.Sub(started) >= longShellCall {
+				d.history = nil
+			}
+		}
+	case "agent_start", "agent_end", "agent_settled":
+		clear(d.bashStarts)
 	}
 }
 

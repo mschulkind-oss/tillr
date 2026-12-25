@@ -2,7 +2,10 @@ package run
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestToolCallStallDetectorIdenticalAcrossHarnesses(t *testing.T) {
@@ -93,6 +96,56 @@ func TestToolCallStallDetectorIdenticalAcrossHarnesses(t *testing.T) {
 			t.Fatalf("expected nil detector for negative threshold, got %+v", d)
 		}
 	})
+}
+
+func TestToolCallStallDetectorWharfJobWait(t *testing.T) {
+	t.Parallel()
+	const command = "wharf job wait p1-cen5 --timeout 100s 2>&1 | tail -1; wharf job logs p1-cen5 -n 2 2>&1 | tail -2 | cut -c1-250"
+	for _, tc := range []struct {
+		name      string
+		duration  time.Duration
+		wantStall bool
+	}{
+		{name: "blocking waits", duration: 100 * time.Second},
+		{name: "rapid returns", duration: time.Second, wantStall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log := filepath.Join(t.TempDir(), "run.log")
+			f, err := os.Create(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			m := settledMonitor{log: log, stallDetector: newToolCallStallDetector(0)}
+			at := time.Unix(0, 0)
+			emit := func(format string, args ...any) {
+				t.Helper()
+				if _, err := fmt.Fprintf(f, format+"\n", args...); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.observeAt(at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 1; i <= DefaultToolCallStallThreshold; i++ {
+				emit(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"wait-%d","name":"bash","arguments":{"command":%q}}]}}`, i, command)
+				emit(`{"type":"tool_execution_start","toolCallId":"wait-%d","toolName":"bash","args":{"command":%q}}`, i, command)
+				at = at.Add(tc.duration)
+				emit(`{"type":"tool_execution_end","toolCallId":"wait-%d","toolName":"bash"}`, i)
+				if m.stall != nil && i < DefaultToolCallStallThreshold {
+					t.Fatalf("stall on call %d: %+v", i, m.stall)
+				}
+			}
+			if tc.wantStall {
+				if m.stall == nil || m.stall.Shape != "identical" || m.stall.Streak != DefaultToolCallStallThreshold {
+					t.Fatalf("expected identical-call stall, got %+v", m.stall)
+				}
+			} else if m.stall != nil {
+				t.Fatalf("blocking waits triggered a stall: %+v", m.stall)
+			}
+		})
+	}
 }
 
 func TestToolCallStallDetectorCycles(t *testing.T) {
