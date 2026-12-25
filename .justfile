@@ -152,14 +152,15 @@ format *args:
 hooks-install *args:
     @bin/hooks-install {{args}}
 
-# Install the tracked commit identity hook for this worktree and linked worktrees.
+# Install the tracked commit identity and pre-push hooks for this worktree and linked worktrees.
 install-hooks:
     @git config core.hooksPath .githooks
     @printf 'install-hooks: git core.hooksPath=.githooks\n'
 
-# Fast local test for .githooks/commit-msg.
+# Fast local tests for the hooks in .githooks/.
 test-hooks:
     @.githooks/test_commit-msg.sh
+    @.githooks/test_pre-push.sh
 
 # Mirror the tillr pack's copy of every `tools/tillr*` module into
 # yolo-packs/tillr/files/local/share/tillr/<module>. The copy is committed because the

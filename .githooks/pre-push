@@ -1,0 +1,50 @@
+#!/bin/sh
+# tillr-hook: pre-push -- run affected Go tests before updating main.
+set -eu
+
+check_main() (
+  base=$1
+  head=$2
+  case "$base" in
+    *[!0]*) ;;
+    *) base=$(git hash-object -t tree --stdin) ;; # A new main has no remote base.
+  esac
+
+  scratch=$(mktemp -d "${TMPDIR:-${YOLO_DURABLE_DIR:-/tmp}}/tillr-pre-push.XXXXXXXX")
+  candidate="$scratch/candidate"
+  cleanup() {
+    if [ -d "$candidate" ]; then
+      git worktree remove --force "$candidate" || return
+    fi
+    rmdir "$scratch"
+  }
+  trap cleanup 0
+  trap 'exit 1' HUP INT TERM
+
+  # --head selects tests; the runner needs the full checkout under --root.
+  if ! git -c core.hooksPath=/dev/null -c core.sparseCheckout=false worktree add --quiet --detach "$candidate" "$head"; then
+    printf 'pre-push: refused: could not check out %s for go-affected --landlock. Fix the Git error above, then retry.\n' "$head" >&2
+    exit 1
+  fi
+  git_env=$(git rev-parse --local-env-vars)
+  if ! (
+    # Git may have exported variables that still point at the original worktree.
+    for name in $git_env; do unset "$name"; done
+    cd "$candidate" || exit 1
+    if command -v tillr-gate >/dev/null 2>&1; then
+      exec tillr-gate go-affected --root "$PWD" --base "$base" --head "$head" --shared-verdicts --landlock
+    else
+      exec go run -C tools/tillr-gate . go-affected --root "$PWD" --base "$base" --head "$head" --shared-verdicts --landlock
+    fi
+  ); then
+    printf 'pre-push: refused: go-affected --landlock did not pass for refs/heads/main. Fix the failure above (fetch the remote if the base is missing), then retry.\n' >&2
+    exit 1
+  fi
+)
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  case "$local_sha" in
+    *[!0]*) check_main "$remote_sha" "$local_sha" </dev/null ;;
+  esac
+done
