@@ -62,18 +62,26 @@ func countSelfZombies(t *testing.T) []int {
 	return zombies
 }
 
-func TestSubreaperReapsOrphanGrandchildWhileDirectCmdWaitKeepsExitCode(t *testing.T) {
+func runIsolatedSubreaperTest(t *testing.T) bool {
+	t.Helper()
 	// PR_SET_CHILD_SUBREAPER and the final zombie census are process-wide.
 	// Another test's child can be awaiting cmd.Wait even when all ours are gone.
-	if os.Getenv("GO_WANT_ISOLATED_SUBREAPER") != "1" {
-		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSubreaperReapsOrphanGrandchildWhileDirectCmdWaitKeepsExitCode$")
-		cmd.Env = append(os.Environ(), "GO_WANT_ISOLATED_SUBREAPER=1")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("isolated subreaper: %v", err)
-		}
+	if os.Getenv("GO_WANT_ISOLATED_SUBREAPER") == t.Name() {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), "GO_WANT_ISOLATED_SUBREAPER="+t.Name())
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("isolated subreaper: %v", err)
+	}
+	return false
+}
+
+func TestSubreaperReapsOrphanGrandchildWhileDirectCmdWaitKeepsExitCode(t *testing.T) {
+	if !runIsolatedSubreaperTest(t) {
 		return
 	}
 	if err := setChildSubreaper(); err != nil {
@@ -208,6 +216,9 @@ exit 19
 }
 
 func TestSubreaperReapsOrphanGrandchildrenDuringExec(t *testing.T) {
+	if !runIsolatedSubreaperTest(t) {
+		return
+	}
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
 	if err != nil {
