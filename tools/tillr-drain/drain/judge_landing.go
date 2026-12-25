@@ -422,22 +422,17 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 			return out, err
 		}
 	}
-	out.lockStart = time.Now()
-	claimCtx, unlock, err := l.lockRestartMechanical(ctx)
-	out.lockEnd = time.Now()
+	// The store opens, the pre-claim read, and the dirty-path inspection all run before the
+	// barrier. The claim WriteTx below re-checks eligibility under restartMechanical (D-SN2).
+	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
-		return out, err
-	}
-	s, err := store.Open(claimCtx, l.cfg.Store, true)
-	if err != nil {
-		unlock()
 		return out, err
 	}
 	defer s.Close()
 
 	var preDirtyHold *dirtyHold
 	var preEligible bool
-	if err := s.ReadTx(claimCtx, func(r *store.Reader) error {
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		works, _, err := readPendingHistory(r)
 		if err != nil {
 			return err
@@ -449,23 +444,26 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		}
 		return nil
 	}); err != nil {
-		unlock()
 		return out, err
 	}
 	if !preEligible {
-		unlock()
 		return out, nil
 	}
 	if preDirtyHold != nil {
-		paths, err := preDirtyHold.Paths(claimCtx)
+		paths, err := preDirtyHold.Paths(ctx)
 		if err != nil {
-			unlock()
 			return out, err
 		}
 		if len(paths) > 0 {
-			unlock()
 			return out, nil
 		}
+	}
+
+	out.lockStart = time.Now()
+	claimCtx, unlock, err := l.lockRestartMechanical(ctx)
+	out.lockEnd = time.Now()
+	if err != nil {
+		return out, err
 	}
 
 	out.claimStart = time.Now()

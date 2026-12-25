@@ -485,14 +485,7 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 }
 
 func (l *Loop) cancelStagingIfNotReplaced(ctx context.Context, d Decision) error {
-	l.restartMechanical.RLock()
-	replaced := l.isRestartReplaced()
-	var retractErr error
-	if !replaced {
-		retractErr = l.cancelStaging(context.WithoutCancel(ctx), d)
-	}
-	l.restartMechanical.RUnlock()
-	return retractErr
+	return l.retractStagingClaim(context.WithoutCancel(ctx), d, true)
 }
 
 // setRequestBrief sets or replaces --brief on an adapter argv, inserting before
@@ -649,11 +642,11 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 	if l.cfg.Store == "" || d.RunRequest == nil || d.RunRequest.RunID == "" {
 		return true, nil
 	}
-	l.restartMechanical.RLock()
-	defer l.restartMechanical.RUnlock()
 	if l.isRestartReplaced() {
 		return false, errRestartPending
 	}
+	// Opening the store and reading staged session bindings happen before the barrier; each
+	// WriteTx attempt below is the only work admitted under restartMechanical (D-SN2).
 	s, err := store.Open(ctx, l.cfg.Store, true, l.sessionOptions...)
 	if err != nil {
 		return false, err
@@ -667,51 +660,53 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 	retryDelays := []time.Duration{100 * time.Millisecond, 250 * time.Millisecond}
 	for attempt := 0; ; attempt++ {
 		committed := false
-		err = s.WriteTx(ctx, func(tx *store.Tx) error {
-			works, err := readPending(tx.Reader())
-			if err != nil {
-				return err
-			}
-			work := works[d.ItemID]
-			if !isWorkStageEligible(work) || work.Decision.RunRequest.RunID != d.RunRequest.RunID {
-				return nil
-			}
-			faults, err := ReadItemFaults(tx.Reader())
-			if err != nil {
-				return err
-			}
-			if _, faulted := faults[d.ItemID]; faulted {
-				return nil
-			}
-			exists, err := decisionRunRecordsExist(tx.Reader(), d)
-			if err != nil {
-				return err
-			}
-			if exists {
-				return nil
-			}
-			payload := dispatchStaged{
-				RunID:        d.RunRequest.RunID,
-				ItemID:       d.ItemID,
-				LaneID:       d.LaneID,
-				WorktreePath: l.laneTarget(d.LaneID),
-				BaseSHA:      base,
-				RequestPath:  requestPath,
-				Decision:     d,
-			}
-			if err := appendEffect(tx, dispatchStagedKind, d.RunRequest.RunID, payload, at.UTC()); err != nil {
-				return err
-			}
-			if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
-				return err
-			}
-			for _, binding := range bindings {
-				if err := flowgraph.WriteNodeSession(tx, binding); err != nil {
+		err = l.withRestartCommit(ctx, func(txCtx context.Context) error {
+			return s.WriteTx(txCtx, func(tx *store.Tx) error {
+				works, err := readPending(tx.Reader())
+				if err != nil {
 					return err
 				}
-			}
-			committed = true
-			return nil
+				work := works[d.ItemID]
+				if !isWorkStageEligible(work) || work.Decision.RunRequest.RunID != d.RunRequest.RunID {
+					return nil
+				}
+				faults, err := ReadItemFaults(tx.Reader())
+				if err != nil {
+					return err
+				}
+				if _, faulted := faults[d.ItemID]; faulted {
+					return nil
+				}
+				exists, err := decisionRunRecordsExist(tx.Reader(), d)
+				if err != nil {
+					return err
+				}
+				if exists {
+					return nil
+				}
+				payload := dispatchStaged{
+					RunID:        d.RunRequest.RunID,
+					ItemID:       d.ItemID,
+					LaneID:       d.LaneID,
+					WorktreePath: l.laneTarget(d.LaneID),
+					BaseSHA:      base,
+					RequestPath:  requestPath,
+					Decision:     d,
+				}
+				if err := appendEffect(tx, dispatchStagedKind, d.RunRequest.RunID, payload, at.UTC()); err != nil {
+					return err
+				}
+				if err := ticketbridge.EnqueueInProgress(tx, l.cfg.Root, d.ItemID, at); err != nil {
+					return err
+				}
+				for _, binding := range bindings {
+					if err := flowgraph.WriteNodeSession(tx, binding); err != nil {
+						return err
+					}
+				}
+				committed = true
+				return nil
+			})
 		})
 		if err == nil || !store.IsBusy(err) || ctx.Err() != nil || attempt >= len(retryDelays) {
 			return committed, err

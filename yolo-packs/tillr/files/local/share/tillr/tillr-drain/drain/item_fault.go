@@ -743,16 +743,33 @@ func (l *Loop) gateFault(ctx context.Context, c Candidate, detail string) error 
 // the pending work and left the item held as run-link-missing (2026-11-19, a build's
 // offered commit refused by the lane that held it). Any other claim is examined, as before.
 func (l *Loop) cancelStaging(ctx context.Context, d Decision) error {
+	return l.retractStagingClaim(ctx, d, false)
+}
+
+// retractStagingClaim opens the store outside restartMechanical and runs the retraction as one
+// WriteTx. When guarded, that WriteTx is admitted only while the loop is not replaced (D-SN2); a
+// replaced loop retracts nothing and leaves the claim for its successor to settle.
+func (l *Loop) retractStagingClaim(ctx context.Context, d Decision, guarded bool) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
 	var at time.Time
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		at = l.cfg.Now().UTC()
-		return retractClaim(tx, d, at, true)
-	})
+	write := func(wctx context.Context) error {
+		return s.WriteTx(wctx, func(tx *store.Tx) error {
+			at = l.cfg.Now().UTC()
+			return retractClaim(tx, d, at, true)
+		})
+	}
+	if guarded {
+		err = l.withRestartCommit(ctx, write)
+		if errors.Is(err, errRestartPending) {
+			return nil
+		}
+	} else {
+		err = write(ctx)
+	}
 	if err == nil {
 		l.signalPassWake()
 	}

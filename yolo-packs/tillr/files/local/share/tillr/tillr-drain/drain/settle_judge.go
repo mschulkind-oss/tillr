@@ -729,18 +729,18 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 			return out, err
 		}
 	}
+	// The store opens before the barrier; only the claim WriteTx below runs under it (D-SN2).
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return out, err
+	}
+	defer s.Close()
 	out.lockStart = time.Now()
 	claimCtx, unlock, err := l.lockRestartMechanical(ctx)
 	out.lockEnd = time.Now()
 	if err != nil {
 		return out, err
 	}
-	s, err := store.Open(claimCtx, l.cfg.Store, true)
-	if err != nil {
-		unlock()
-		return out, err
-	}
-	defer s.Close()
 
 	gates := l.gateCount()
 	out.claimStart = time.Now()

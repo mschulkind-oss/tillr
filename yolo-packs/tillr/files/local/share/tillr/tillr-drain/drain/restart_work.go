@@ -289,6 +289,16 @@ func (l *Loop) restartWaitState() (uint64, <-chan struct{}) {
 	return gen, ch
 }
 
+// restartArmedInMemory reports whether a pending restart has already been observed and
+// armed (markRestartPending) without reading the store, so it is safe under restartMechanical.
+func (l *Loop) restartArmedInMemory() bool {
+	if l.cfg.Restart == nil || l.restartActionDeferred() {
+		return false
+	}
+	_, waitCh := l.restartWaitState()
+	return waitCh != nil
+}
+
 func (l *Loop) armRestartPending(gen uint64) (<-chan struct{}, bool) {
 	l.restartGateMu.Lock()
 	defer l.restartGateMu.Unlock()
@@ -419,14 +429,11 @@ func (h *restartMechanicalHold) acquireContext(ctx context.Context) error {
 				h.release()
 				continue
 			}
-		} else if !h.settling {
-			if pending, err := h.loop.buildRestartPending(ctx); err != nil {
-				h.release()
-				return err
-			} else if pending {
-				h.release()
-				return errRestartPending
-			}
+		} else if !h.settling && h.loop.restartArmedInMemory() {
+			// A pending restart the replacer has already armed refuses new holds. The store is
+			// not read under the barrier; the store check before acquire covers filed requests.
+			h.release()
+			return errRestartPending
 		}
 		return nil
 	}

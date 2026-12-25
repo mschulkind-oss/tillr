@@ -412,7 +412,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				out.Busy = true
 			} else {
 				runner.Lock = hold
-				if l.beginHeavyProof(heavyCtx) {
+				if l.heavyProofMayStart(heavyCtx) && l.admitHeavyProofNow(heavyCtx) {
 					out, err = runner.RunAttempt(heavyCtx, requested)
 					hold.Close()
 				} else {
@@ -542,32 +542,36 @@ func (l *Loop) restartStopsNextHeavyProof(ctx context.Context) (bool, error) {
 	}
 }
 
-// Admission and exec cannot cross: the writer checks heavyProofActive after
-// excluding this short reader, not after waiting for the running proof.
-func (l *Loop) beginHeavyProof(ctx context.Context) bool {
+// heavyProofMayStart runs the store-backed admission checks before heavy-proof setup.
+// It holds no restart barrier, so slow store reads never delay a replacement. A stale
+// answer is harmless: admitHeavyProofStart repeats the in-memory check before any start.
+func (l *Loop) heavyProofMayStart(ctx context.Context) bool {
 	if stop, err := l.restartStopsNextHeavyProof(ctx); err != nil || stop {
 		return false
 	}
-	if l.anyExclusiveItemActive(ctx) {
+	return !l.anyExclusiveItemActive(ctx)
+}
+
+// admitHeavyProofStart takes a short restartMechanical hold that covers only an
+// in-memory restart check. On success it returns with the hold still taken; the caller
+// releases it immediately after its one admitted start (cmd.Start). Replacement that
+// is already armed or completed refuses admission, so a stale proof cannot start.
+func (l *Loop) admitHeavyProofStart(ctx context.Context) (func(), error) {
+	_, unlock, err := l.lockRestartMechanical(ctx)
+	if err != nil {
+		return func() {}, err
+	}
+	return unlock, nil
+}
+
+// admitHeavyProofNow reports whether an in-process proof may begin at this boundary,
+// holding the barrier only for the admission test itself.
+func (l *Loop) admitHeavyProofNow(ctx context.Context) bool {
+	unlock, err := l.admitHeavyProofStart(ctx)
+	if err != nil {
 		return false
 	}
-	l.restartMechanical.RLock()
-	defer l.restartMechanical.RUnlock()
-	if l.restartReplaced.Load() {
-		return false
-	}
-	if !l.restartActionDeferred() {
-		if _, waitCh := l.restartWaitState(); waitCh != nil {
-			return false
-		}
-		if l.cfg.Restart != nil {
-			if pending, err := l.restarterPendingWith(ctx, nil); err != nil || pending {
-				return false
-			}
-		}
-	}
-	l.heavyState.Mu.Lock()
-	defer l.heavyState.Mu.Unlock()
+	unlock()
 	return true
 }
 
@@ -1203,7 +1207,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 	if f, ok := heavyrun.ReadHeavyProofFace(dir); ok && heavyrun.HeavyProofRunning(f) {
 		return detachedHeavyHandle{dir: dir, face: f}, true, nil
 	}
-	if !l.beginHeavyProof(ctx) {
+	if !l.heavyProofMayStart(ctx) {
 		return detachedHeavyHandle{}, false, errRestartPending
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -1291,10 +1295,20 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		}
 	}
 	cmd.ExtraFiles = []*os.File{readyW}
-	if err := cmd.Start(); err != nil {
+	// The barrier covers only this admitted cmd.Start: a restart armed before it refuses
+	// the start, and an admitted start completes before any replacement can take the barrier.
+	unlockStart, admitErr := l.admitHeavyProofStart(ctx)
+	if admitErr != nil {
 		_ = readyW.Close()
 		_ = readyR.Close()
-		return detachedHeavyHandle{}, false, Externalf("starting heavy proof supervisor: %v", err)
+		return detachedHeavyHandle{}, false, admitErr
+	}
+	startErr := cmd.Start()
+	unlockStart()
+	if startErr != nil {
+		_ = readyW.Close()
+		_ = readyR.Close()
+		return detachedHeavyHandle{}, false, Externalf("starting heavy proof supervisor: %v", startErr)
 	}
 	_ = readyW.Close()
 	go func() { _ = cmd.Wait() }()

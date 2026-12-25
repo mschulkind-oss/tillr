@@ -571,8 +571,8 @@ func TestPendingRestartDoesNotWaitOnActiveTrunkProof(t *testing.T) {
 		defer releaseGate()
 
 		h.request(t, 1)
-		if h.l.beginHeavyProof(ctx) {
-			t.Fatal("beginHeavyProof started a new trunk proof while a restart was pending behind a running gate")
+		if h.l.heavyProofMayStart(ctx) {
+			t.Fatal("heavyProofMayStart admitted a new trunk proof while a restart was pending behind a running gate")
 		}
 	})
 }
