@@ -49,6 +49,9 @@ type waitTestHooks struct {
 	disableReexec bool
 	// onRelayProgress runs before a relay wake is queued; its bool marks a reconnect.
 	onRelayProgress func(bool, notify.Frame)
+	// recheck, when non-nil, replaces the foreground missed-hint recheck period.
+	// Zero disables it, so a test controls every wake it observes.
+	recheck *time.Duration
 }
 
 type waitOptions struct {
@@ -84,10 +87,14 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	var onCoalesce func() func()
 	var onRelayProgress func(bool, notify.Frame)
 	var onBusy func(error)
+	recheck := foregroundRecheck(opts.owner)
 	if opts.hooks != nil {
 		onCoalesce = opts.hooks.onCoalesce
 		onRelayProgress = opts.hooks.onRelayProgress
 		onBusy = opts.hooks.onBusy
+		if opts.hooks.recheck != nil {
+			recheck = *opts.hooks.recheck
+		}
 	}
 	pollInterval := opts.fallbackPoll
 	if opts.unsettledRemindAfter > 0 && (pollInterval <= 0 || opts.unsettledRemindAfter < pollInterval) {
@@ -111,7 +118,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			minNotifyInterval: defaultMinNotifyInterval,
 			onCoalesce:        onCoalesce,
 			onRelayProgress:   onRelayProgress,
-			recheck:           foregroundRecheck(opts.owner),
+			recheck:           recheck,
 		})
 		if err != nil {
 			return record.ExitExternal, err

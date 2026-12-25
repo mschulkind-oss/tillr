@@ -140,8 +140,13 @@ func TestWatchWaitWakesOnRelayedFrameAndFallback(t *testing.T) {
 			deadline := make(chan time.Time)
 			idle := make(chan struct{}, 1)
 			frameRead := make(chan struct{}, 1)
+			// The missed-hint recheck would wake wait on the raw WAL write
+			// whenever its period expired inside the negative window below,
+			// so the test disables it and only the relayed frame can wake wait.
+			noRecheck := time.Duration(0)
 			hooks := &waitTestHooks{
 				deadline: deadline,
+				recheck:  &noRecheck,
 				onIdle: func(bool) {
 					select {
 					case idle <- struct{}{}:
