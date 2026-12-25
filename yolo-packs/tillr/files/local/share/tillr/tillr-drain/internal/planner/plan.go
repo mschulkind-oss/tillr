@@ -7323,10 +7323,10 @@ func readPlanningItemStates(r *store.Reader) (map[string]planningItemState, erro
 		}
 		return rows.Err()
 	}
-	if err := collect(`SELECT item_id, state, ` + findingCol + `, 0 FROM items INDEXED BY items_active WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`); err != nil {
+	if err := collect(`SELECT item_id, state, ` + findingCol + `, 0 FROM items WHERE state NOT IN ('landed', 'closed', 'resolved-elsewhere')`); err != nil {
 		return nil, err
 	}
-	if err := collect(`SELECT item_id, state, ` + findingCol + `, 1 FROM items INDEXED BY items_plannable_terminal WHERE state IN ('landed', 'closed', 'resolved-elsewhere') AND (recur_interval_ms IS NOT NULL OR trunk_repair != 0)`); err != nil {
+	if err := collect(`SELECT item_id, state, ` + findingCol + `, 1 FROM items WHERE state IN ('landed', 'closed', 'resolved-elsewhere') AND (recur_interval_ms IS NOT NULL OR trunk_repair != 0)`); err != nil {
 		return nil, err
 	}
 	if hasRuns, err := runhistory.TableExists(r, "runs"); err != nil {
@@ -7336,7 +7336,7 @@ func readPlanningItemStates(r *store.Reader) (map[string]planningItemState, erro
 		qualifiedFindingCol = strings.ReplaceAll(qualifiedFindingCol, "state = 'closed'", "i.state = 'closed'")
 		qualifiedFindingCol = strings.ReplaceAll(qualifiedFindingCol, "COALESCE(close_reason", "COALESCE(i.close_reason")
 		query := `WITH live_runs AS (
-			SELECT item_id FROM runs INDEXED BY runs_plannable_terminal
+			SELECT item_id FROM runs
 			WHERE state IN ('` + run.StateRunning + `','` + run.StatePaused + `','` + run.StateInterrupted + `')
 		) SELECT i.item_id, i.state, ` + qualifiedFindingCol + `, 1
 			FROM live_runs ru JOIN items i ON i.item_id = ru.item_id
