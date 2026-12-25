@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 func TestReadDisabledFailuresBoundsPerTestAndPerCheckOutput(t *testing.T) {
@@ -124,5 +126,27 @@ func TestDecodeHeavyVerdictPreservesCPU(t *testing.T) {
 	}
 	if checks[1].CheckID != "go-vet" || checks[1].CPUTimeMS != 210 || checks[1].CPUSource != "cgroup v2 cpu.stat" {
 		t.Fatalf("checks[1] = %+v", checks[1])
+	}
+}
+
+func TestCheckScopeDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	checks := filepath.Join(dir, filepath.FromSlash(settings.DefaultChecksDir))
+	if err := os.MkdirAll(checks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for id, scope := range map[string]string{"suite-a": "tree", "suite-b": "change"} {
+		raw := `{"id":"` + id + `","scope":"` + scope + `","tier":"heavy","reads":["pkg/"]}`
+		if err := os.WriteFile(filepath.Join(checks, id+".json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := CheckScopeDeclarations(dir)
+	want := []CheckScopeDeclaration{
+		{ID: "suite-a", Scope: "tree", Tier: "heavy", Reads: []string{"pkg/"}},
+		{ID: "suite-b", Scope: "change", Tier: "heavy", Reads: []string{"pkg/"}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("CheckScopeDeclarations = %+v, %v; want %+v", got, err, want)
 	}
 }

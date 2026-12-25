@@ -147,6 +147,25 @@ type checkDeclaration struct {
 	Remember               *bool
 }
 
+// CheckScopeDeclaration is the scheduling view of one check declaration.
+type CheckScopeDeclaration struct {
+	ID, Scope, Tier string
+	Reads           []string
+}
+
+// CheckScopeDeclarations returns the ID, scope, tier and reads of every check declaration.
+func CheckScopeDeclarations(dir string) ([]CheckScopeDeclaration, error) {
+	decls, err := readCheckDeclarations(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CheckScopeDeclaration, 0, len(decls))
+	for _, d := range decls {
+		out = append(out, CheckScopeDeclaration{ID: d.ID, Scope: d.Scope, Tier: d.Tier, Reads: d.Reads})
+	}
+	return out, nil
+}
+
 // readCheckDeclarations decodes every .json check declaration under the checks directory.
 func readCheckDeclarations(dir string) ([]checkDeclaration, error) {
 	configured, err := settings.ReadChecksDir(dir)
