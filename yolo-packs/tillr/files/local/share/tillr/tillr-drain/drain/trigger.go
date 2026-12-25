@@ -23,9 +23,10 @@ import (
 const DefaultFallbackPollInterval = 15 * time.Second
 
 // BackendWindowIdleHeartbeat is the lightweight reconciliation cadence while
-// every eligible backend is held until a known reset. Store, ref, profile and
-// reset deadlines wake the foreground wait sooner; this timer does not fan out
-// worktree/coordinator scans when the idle fingerprint is unchanged.
+// every eligible backend is blocked by a quota window or infrastructure close.
+// Store, ref, profile and reset deadlines wake the foreground wait sooner;
+// this timer does not fan out worktree/coordinator scans when the idle
+// fingerprint is unchanged.
 const BackendWindowIdleHeartbeat = time.Minute
 
 const (

@@ -38,7 +38,7 @@ type idlePlanState struct {
 	greenSHA      string
 	docsGen       int64
 	lanes         []string
-	policy        *Policy
+	policies      []*Policy
 	held          map[string]string
 	nextExpiry    time.Time
 	backendWait   bool
@@ -256,12 +256,13 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	maxFinishedAt int64,
 	hasDesignDocs bool,
 	windows map[string]time.Time,
+	closed map[string]bool,
 	rollingWatermark string,
 	rollingLastRunAt time.Time,
 	err error,
 ) {
 	if l.cfg.Store == "" {
-		return 0, false, nil, 0, 0, 0, false, nil, "", time.Time{}, errors.New("store: a store path is required")
+		return 0, false, nil, 0, 0, 0, false, nil, nil, "", time.Time{}, errors.New("store: a store path is required")
 	}
 	l.idleWait.fpMu.Lock()
 	defer l.idleWait.fpMu.Unlock()
@@ -278,7 +279,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	if l.idleWait.fpReader == nil {
 		s, openErr := store.OpenRead(ctx, l.cfg.Store)
 		if openErr != nil {
-			return 0, false, nil, 0, 0, 0, false, nil, "", time.Time{}, openErr
+			return 0, false, nil, 0, 0, 0, false, nil, nil, "", time.Time{}, openErr
 		}
 		l.idleWait.fpReader = s
 		l.idleWait.fpStorePath = l.cfg.Store
@@ -346,6 +347,10 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			if qErr != nil {
 				return qErr
 			}
+			closed, qErr = readInfrastructureClosed(r)
+			if qErr != nil {
+				return qErr
+			}
 			var lastRunMS int64
 			qErr = r.QueryRow(`SELECT watermark_sha, last_run_at FROM rolling_state WHERE id = 1`).Scan(&rollingWatermark, &lastRunMS)
 			if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
@@ -369,7 +374,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 		l.idleWait.fpStorePath = ""
 		l.idleWait.fpHasDataVersion = false
 	}
-	return latestSeq, nonTelemetryEvent, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, rollingWatermark, rollingLastRunAt, err
+	return latestSeq, nonTelemetryEvent, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err
 }
 
 func (l *Loop) readIdleRefs(ctx context.Context) (trunkSHA, greenSHA string, ok bool) {
@@ -466,7 +471,7 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.heavyInFlight() || l.infrastructureStreak() > 0 || l.hasStageFaults() {
 		return nil
 	}
-	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
+	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
 	if err != nil {
 		return nil
 	}
@@ -498,7 +503,8 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		return nil
 	}
 
-	backendReset, backendWait := eligibleBackendWindowReset(l.currentPolicy(), windows, at)
+	policies, _ := l.allPolicies()
+	backendReset, backendWait := eligibleBackendIdleReset(policies, windows, closed, at)
 	var nextExpiry time.Time
 	if backendWait {
 		nextExpiry = backendReset
@@ -552,55 +558,70 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		greenSHA:      greenSHA,
 		docsGen:       docsGen,
 		lanes:         slices.Clone(l.lanes()),
-		policy:        l.currentPolicy(),
+		policies:      policies,
 		held:          l.heldReasonsSnapshot(),
 		nextExpiry:    nextExpiry,
 		backendWait:   backendWait && sawBackendHold,
 	}
 }
 
-// eligibleBackendWindowReset answers when every backend the profile can
-// currently select next has a quota reset. Unreferenced configured backends
-// cannot shorten or widen this wait: they are not dispatch candidates. Policies
-// with no seat or override references fall back to the complete backend map.
-func eligibleBackendWindowReset(p *Policy, windows map[string]time.Time, at time.Time) (time.Time, bool) {
-	if p == nil {
-		return time.Time{}, false
-	}
-	eligible := make(map[string]bool)
-	add := func(name string) {
-		if name = strings.TrimSpace(name); name != "" {
-			eligible[name] = true
-		}
-	}
-	add(p.DefaultBackend)
-	for _, name := range p.Seats {
-		add(name)
-	}
-	for seat := range p.SeatLists {
-		for _, name := range p.SeatList(seat) {
-			add(name)
-		}
-	}
-	for _, name := range p.Overrides {
-		add(name)
-	}
-	if len(eligible) == 0 {
-		for name := range p.Backends {
-			add(name)
-		}
-	}
-	if len(eligible) == 0 {
+// eligibleBackendIdleReset answers when every backend every configured profile
+// can dispatch is unavailable. A profile may be blocked by a mix of quota
+// windows and infrastructure closures; either kind prevents dispatch, while
+// only windows contribute a reset deadline. Unreferenced configured backends
+// cannot shorten or widen this wait. Policies with no seat or override
+// references fall back to their complete backend map.
+func eligibleBackendIdleReset(policies []*Policy, windows map[string]time.Time, closed map[string]bool, at time.Time) (time.Time, bool) {
+	if len(policies) == 0 {
 		return time.Time{}, false
 	}
 	var earliest time.Time
-	for name := range eligible {
-		reset, ok := windows[name]
-		if !ok || !reset.After(at) {
+	for _, p := range policies {
+		if p == nil {
+			continue
+		}
+		eligible := make(map[string]bool)
+		add := func(name string) {
+			if name = strings.TrimSpace(name); name != "" {
+				eligible[name] = true
+			}
+		}
+		add(p.DefaultBackend)
+		for _, name := range p.Seats {
+			add(name)
+		}
+		for seat := range p.SeatLists {
+			for _, name := range p.SeatList(seat) {
+				add(name)
+			}
+		}
+		for _, name := range p.Overrides {
+			add(name)
+		}
+		if len(eligible) == 0 {
+			for name := range p.Backends {
+				add(name)
+			}
+		}
+		if len(eligible) == 0 {
 			return time.Time{}, false
 		}
-		if earliest.IsZero() || reset.Before(earliest) {
-			earliest = reset
+		profileBlocked := true
+		for name := range eligible {
+			if reset, ok := windows[name]; ok && reset.After(at) {
+				if earliest.IsZero() || reset.Before(earliest) {
+					earliest = reset
+				}
+				continue
+			}
+			if closed[name] {
+				continue
+			}
+			profileBlocked = false
+			break
+		}
+		if !profileBlocked {
+			return time.Time{}, false
 		}
 	}
 	return earliest, true
@@ -622,7 +643,8 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	if !idle.nextExpiry.IsZero() && !at.Before(idle.nextExpiry) {
 		return false
 	}
-	if l.currentPolicy() != idle.policy || !slices.Equal(l.lanes(), idle.lanes) {
+	policies, _ := l.allPolicies()
+	if !slices.Equal(policies, idle.policies) || !slices.Equal(l.lanes(), idle.lanes) {
 		return false
 	}
 	if !maps.Equal(l.heldReasonsSnapshot(), idle.held) {
@@ -637,7 +659,7 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 	l.idleWait.snapMu.RLock()
 	eventSeq := idle.eventSeq
 	l.idleWait.snapMu.RUnlock()
-	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
+	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
 	if err != nil || nonTelemetry {
 		return false
 	}
@@ -722,7 +744,7 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 			return false
 		}
 	}
-	latestSeq, nonTelemetry, states, curLeased, curRuns, curMaxFin, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
+	latestSeq, nonTelemetry, states, curLeased, curRuns, curMaxFin, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
 	if err != nil || nonTelemetry {
 		return false
 	}
