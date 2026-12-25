@@ -1209,8 +1209,8 @@ func acquittedItemWorktreeFixture(t *testing.T, withRetirement bool) (refusalLoo
 	t.Helper()
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
+	// Keep the fixture's ordinary capacity; the request still runs in its item worktree.
 	l.cfg.ItemWorktrees = true
-	l.cfg.Lanes = nil
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err

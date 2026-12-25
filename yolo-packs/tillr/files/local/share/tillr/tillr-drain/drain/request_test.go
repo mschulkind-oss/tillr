@@ -30,11 +30,21 @@ func fileFixtureRequest(t *testing.T, f refusalLoopFixture, seat, workflow strin
 
 func fileFixtureRequestWith(t *testing.T, f refusalLoopFixture, words, seat, workflow string, paths []string, ordinary bool) string {
 	t.Helper()
+	return fileFixtureRequestWithLaneFlags(t, f, words, seat, workflow, paths, false, ordinary)
+}
+
+func fileFixtureExpressRequest(t *testing.T, f refusalLoopFixture, words, seat, workflow string, paths []string) string {
+	t.Helper()
+	return fileFixtureRequestWithLaneFlags(t, f, words, seat, workflow, paths, true, false)
+}
+
+func fileFixtureRequestWithLaneFlags(t *testing.T, f refusalLoopFixture, words, seat, workflow string, paths []string, express, ordinary bool) string {
+	t.Helper()
 	var id string
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
 			Words: []byte(words), Title: "Remove the index cache", Seat: seat, Workflow: workflow, Paths: paths,
-			Ordinary: ordinary, Destination: item.Destination{To: "first"}, At: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), By: "owner", Via: "cli",
+			Express: express, Ordinary: ordinary, Destination: item.Destination{To: "first"}, At: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC), By: "owner", Via: "cli",
 		})
 		id = env.ID
 		return err
@@ -399,7 +409,7 @@ func TestTheJudgeOfARequestReadsItsWords(t *testing.T) {
 }
 
 func TestRequestExpressAndOrdinaryLaneAllocation(t *testing.T) {
-	// Case 1: default filed request takes express-1 when ordinary lanes are busy.
+	// Case 1: only the opt-in express request can dispatch when ordinary lanes are busy.
 	f, l := passFixture(t, "item-one", "item-two")
 	l.cfg.Lanes = []string{"lane-1", "lane-2", "express-1"}
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
@@ -421,19 +431,20 @@ func TestRequestExpressAndOrdinaryLaneAllocation(t *testing.T) {
 		}
 		return nil
 	})
-	expressID := fileFixtureRequestWith(t, f, "Express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
-	ordinaryID := fileFixtureRequestWith(t, f, "Ordinary request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/other.md"}, true)
+	expressID := fileFixtureExpressRequest(t, f, "Express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"})
+	ordinaryID := fileFixtureRequestWith(t, f, "Ordinary request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/other.md"}, false)
+	planned := make(map[string]Decision)
 	for _, p := range mustPlan(t, l) {
-		d := p.decision
-		if d.ItemID == expressID && (d.Action != ActionDispatch || d.LaneID != "express-1") {
-			t.Fatalf("default request did not take express-1: %+v", d)
-		}
-		if d.ItemID == ordinaryID && d.Action != ActionHold {
-			t.Fatalf("ordinary request used express lane or dispatched while ordinary lanes busy: %+v", d)
-		}
+		planned[p.decision.ItemID] = p.decision
+	}
+	if d := planned[expressID]; d.Action != ActionDispatch || d.LaneID != "express-1" {
+		t.Fatalf("opt-in express request did not take express-1: %+v", d)
+	}
+	if d := planned[ordinaryID]; d.Action != ActionHold || d.Reason != ReasonAgentLimit || d.LaneID != "" {
+		t.Fatalf("default request did not wait for ordinary capacity: %+v", d)
 	}
 
-	// Case 2: default filed request falls back to an ordinary lane when express-1 is busy.
+	// Case 2: an express request falls back to an ordinary lane when express-1 is busy.
 	f2, l2 := passFixture(t, "item-busy")
 	l2.cfg.Lanes = []string{"lane-1", "express-1"}
 	l2.cfg.Policy.Seats = map[string]string{"build": "fixture"}
@@ -449,13 +460,13 @@ func TestRequestExpressAndOrdinaryLaneAllocation(t *testing.T) {
 		_, err = tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq,runner_pid,runner_start) VALUES(?,?,?,'fixture','running',1,0,'[]',0,?,?)`, req.RunID, "item-busy", "express-1", os.Getpid(), start)
 		return err
 	})
-	fallbackID := fileFixtureRequestWith(t, f2, "Fallback request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"}, false)
+	fallbackID := fileFixtureExpressRequest(t, f2, "Fallback request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"})
 	found := false
 	for _, p := range mustPlan(t, l2) {
 		if p.decision.ItemID == fallbackID {
 			found = true
 			if p.decision.Action != ActionDispatch || p.decision.LaneID != "lane-1" {
-				t.Fatalf("default request did not fall back to lane-1: %+v", p.decision)
+				t.Fatalf("express request did not fall back to lane-1: %+v", p.decision)
 			}
 		}
 	}

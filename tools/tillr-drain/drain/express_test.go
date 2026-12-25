@@ -291,11 +291,11 @@ func TestExpressReservedLaneQueueOrderAheadOfReturnedSession(t *testing.T) {
 	// Occupy lane-1 with ordinary item-a so express-1 and express-2 are the only free lanes.
 	leaseRunningFixtureItem(t, f, l, "item-a", "lane-1")
 
-	runningID := fileFixtureRequestWith(t, f, "Already running express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"}, false)
+	runningID := fileFixtureExpressRequest(t, f, "Already running express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"})
 	leaseRunningFixtureItem(t, f, l, runningID, "express-2")
 
 	// Older express item further back in the queue ran on express-1 and returned with its session there.
-	backID := fileFixtureRequestWith(t, f, "Older express request further back.\n", "build", item.SingleWorkerWorkflow, []string{"candidate.txt"}, false)
+	backID := fileFixtureExpressRequest(t, f, "Older express request further back.\n", "build", item.SingleWorkerWorkflow, []string{"candidate.txt"})
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := item.Place(context.Background(), tx, backID, item.Destination{To: "last"}, l.cfg.Now(), "owner", "cli")
 		return err
@@ -323,7 +323,7 @@ func TestExpressReservedLaneQueueOrderAheadOfReturnedSession(t *testing.T) {
 	}
 
 	// File a new express request at the front while express-1 is the one free reserved lane.
-	frontID := fileFixtureRequestWith(t, f, "New express request at the front.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"}, false)
+	frontID := fileFixtureExpressRequest(t, f, "New express request at the front.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"})
 
 	decisions := map[string]Decision{}
 	for _, p := range mustPlan(t, l) {
@@ -425,10 +425,10 @@ func TestExpressReservedLaneQueueOrderAheadOfDesignContinuation(t *testing.T) {
 	}
 	ordinaryID := fileFixtureRequestWith(t, f, "Busy ordinary request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/ord.md"}, true)
 	leaseRunningFixtureItem(t, f, l, ordinaryID, "lane-1")
-	runningID := fileFixtureRequestWith(t, f, "Running express item.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"}, false)
+	runningID := fileFixtureExpressRequest(t, f, "Running express item.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"})
 	leaseRunningFixtureItem(t, f, l, runningID, "express-2")
 
-	frontID := fileFixtureRequestWith(t, f, "Front express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"}, false)
+	frontID := fileFixtureExpressRequest(t, f, "Front express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"})
 
 	var frontPlan plannedApplication
 	decisions := map[string]Decision{}
@@ -480,7 +480,7 @@ func TestExpressDispatchPassesDesignWaitingForOrdinaryLane(t *testing.T) {
 	}
 	ordinary := fileFixtureRequestWith(t, f, "Busy ordinary request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/ord.md"}, true)
 	leaseRunningFixtureItem(t, f, l, ordinary, "lane-1")
-	back := fileFixtureRequestWith(t, f, "Express request behind the design wait.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"}, false)
+	back := fileFixtureExpressRequest(t, f, "Express request behind the design wait.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"})
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := item.Place(context.Background(), tx, back, item.Destination{To: "last"}, l.cfg.Now(), "owner", "cli")
 		return err
@@ -517,8 +517,8 @@ func TestExpressDispatchDeclineNamesTheWaitInLogAndWhy(t *testing.T) {
 	if err := l.stageLandingLanes(ctx); err != nil {
 		t.Fatal(err)
 	}
-	back := fileFixtureRequestWith(t, f, "Later express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"}, false)
-	front := fileFixtureRequestWith(t, f, "Earlier express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"}, false)
+	back := fileFixtureExpressRequest(t, f, "Later express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"})
+	front := fileFixtureExpressRequest(t, f, "Earlier express request.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"})
 	var frontPlan, backPlan plannedApplication
 	for _, p := range mustPlan(t, l) {
 		switch p.decision.ItemID {
@@ -572,11 +572,11 @@ func TestExpressReservedLaneStalePlanYieldsToFrontRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	leaseRunningFixtureItem(t, f, l, "item-ordinary", "lane-1")
-	runningID := fileFixtureRequestWith(t, f, "Already running express item.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"}, false)
+	runningID := fileFixtureExpressRequest(t, f, "Already running express item.\n", "build", item.SingleWorkerWorkflow, []string{"docs/running.md"})
 	leaseRunningFixtureItem(t, f, l, runningID, "express-2")
 
 	// Plan when only backID is waiting so backID is planned onto the one free reserved lane (express-1).
-	backID := fileFixtureRequestWith(t, f, "Older express request at the back.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"}, false)
+	backID := fileFixtureExpressRequest(t, f, "Older express request at the back.\n", "build", item.SingleWorkerWorkflow, []string{"docs/back.md"})
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := item.Place(context.Background(), tx, backID, item.Destination{To: "last"}, l.cfg.Now(), "owner", "cli")
 		return err
@@ -592,7 +592,7 @@ func TestExpressReservedLaneStalePlanYieldsToFrontRequest(t *testing.T) {
 	}
 
 	// Before staleBack is applied, a new express request arrives at the front of the queue.
-	frontID := fileFixtureRequestWith(t, f, "Just-filed express request at the front.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"}, false)
+	frontID := fileFixtureExpressRequest(t, f, "Just-filed express request at the front.\n", "build", item.SingleWorkerWorkflow, []string{"docs/front.md"})
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 
 	ok, _, err := l.applyPlan(context.Background(), staleBack, base, l.cfg.Now())
