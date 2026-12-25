@@ -87,10 +87,16 @@ func explainCriticalQuery(r *store.Reader, tc criticalQuery) (string, error) {
 const principleZeroSmallHistory = 100
 const principleZeroLargeHistory = 100_000
 
+// principleZeroWallRounds is how many interleaved rounds sample wall time; see
+// docs/design/constant-time-critical-paths.md#wall-time-sampling (D-CT3).
+const principleZeroWallRounds = 20
+
+// principleZeroWallFloor is the lowest wall-time bound the scale guard allows.
+const principleZeroWallFloor = 5 * time.Millisecond
+
 type scaleObservation struct {
-	outputs []string
-	rows    int64
-	elapsed time.Duration
+	rows    int64           // largest rows read plus entries stat'd in any round
+	samples []time.Duration // one wall-time sample per round
 }
 
 func TestPrincipleZeroScaleInvariance(t *testing.T) {
@@ -100,20 +106,78 @@ func TestPrincipleZeroScaleInvariance(t *testing.T) {
 	large, _, largeRoot := newCriticalPathFixture(t, principleZeroLargeHistory)
 	defer large.Close()
 
-	smallObserved := observeCriticalPaths(t, ctx, small, smallRoot)
-	largeObserved := observeCriticalPaths(t, ctx, large, largeRoot)
-	for i, path := range criticalPathNames() {
-		if !reflect.DeepEqual(smallObserved[i].outputs, largeObserved[i].outputs) {
-			t.Fatalf("%s output changed with historical scale:\nsmall: %q\nlarge: %q", path, smallObserved[i].outputs, largeObserved[i].outputs)
+	smallOps := criticalPathOperations(smallRoot)
+	largeOps := criticalPathOperations(largeRoot)
+	smallObserved := make([]scaleObservation, len(smallOps))
+	largeObserved := make([]scaleObservation, len(largeOps))
+	// Every round runs all paths on both stores and always runs to the end, so no
+	// failure cuts the sampling short or triggers a second measurement.
+	for range principleZeroWallRounds {
+		for i := range smallOps {
+			smallOut := observeCriticalPath(t, ctx, smallOps[i], small, &smallObserved[i])
+			largeOut := observeCriticalPath(t, ctx, largeOps[i], large, &largeObserved[i])
+			if !reflect.DeepEqual(smallOut, largeOut) {
+				t.Errorf("%s output changed with historical scale:\nsmall: %q\nlarge: %q", smallOps[i].name, smallOut, largeOut)
+			}
 		}
+	}
+	for i, op := range smallOps {
 		if largeObserved[i].rows > 2*smallObserved[i].rows {
-			t.Errorf("%s rows read grew by more than 2x: small=%d large=%d", path, smallObserved[i].rows, largeObserved[i].rows)
+			t.Errorf("%s rows read grew by more than 2x: small=%d large=%d", op.name, smallObserved[i].rows, largeObserved[i].rows)
 		}
-		allowed := max(2*smallObserved[i].elapsed, 5*time.Millisecond)
-		if largeObserved[i].elapsed > allowed {
-			t.Errorf("%s median elapsed grew beyond the 2x/5ms floor: small=%s large=%s allowed=%s", path, smallObserved[i].elapsed, largeObserved[i].elapsed, allowed)
+		if !wallTimeWithinBound(smallObserved[i].samples, largeObserved[i].samples) {
+			t.Errorf("%s fastest elapsed grew beyond the 2x/5ms floor: small=%s large=%s allowed=%s", op.name, fastestSample(smallObserved[i].samples), fastestSample(largeObserved[i].samples), wallTimeAllowed(smallObserved[i].samples))
 		}
-		t.Logf("%s: rows small=%d large=%d; median small=%s large=%s", path, smallObserved[i].rows, largeObserved[i].rows, smallObserved[i].elapsed, largeObserved[i].elapsed)
+		t.Logf("%s: rows small=%d large=%d; fastest small=%s large=%s", op.name, smallObserved[i].rows, largeObserved[i].rows, fastestSample(smallObserved[i].samples), fastestSample(largeObserved[i].samples))
+	}
+}
+
+// fastestSample returns the shortest sample, or zero for an empty list.
+func fastestSample(samples []time.Duration) time.Duration {
+	if len(samples) == 0 {
+		return 0
+	}
+	return slices.Min(samples)
+}
+
+// wallTimeAllowed is the largest fastest-large sample that passes: the greater of 2x the
+// fastest small sample and the 5 ms floor.
+func wallTimeAllowed(small []time.Duration) time.Duration {
+	return max(2*fastestSample(small), principleZeroWallFloor)
+}
+
+// wallTimeWithinBound reports whether the fastest large-store sample stays within the
+// bound. Load can only add time to a run, so the fastest sample is the closest reading of
+// what the query costs. Empty lists fail rather than pass vacuously.
+func wallTimeWithinBound(small, large []time.Duration) bool {
+	if len(small) == 0 || len(large) == 0 {
+		return false
+	}
+	return fastestSample(large) <= wallTimeAllowed(small)
+}
+
+// TestWallTimeWithinBoundFixedDurations covers the wall-time comparison without a clock.
+func TestWallTimeWithinBoundFixedDurations(t *testing.T) {
+	ms := time.Millisecond
+	us := time.Microsecond
+	small := []time.Duration{84 * us, 90 * us, 300 * us, 85 * us}
+	undisturbed := []time.Duration{9 * ms, 12 * ms, 4 * ms, 9300 * us}
+	if !wallTimeWithinBound(small, undisturbed) {
+		t.Errorf("one undisturbed large sample among slow ones should pass: small=%v large=%v", small, undisturbed)
+	}
+	slow := []time.Duration{9275946 * time.Nanosecond, 10 * ms, 11 * ms, 9 * ms}
+	if wallTimeWithinBound(small, slow) {
+		t.Errorf("a large list slow throughout should fail: small=%v large=%v", small, slow)
+	}
+	smallSlow := []time.Duration{3 * ms, 4 * ms}
+	if !wallTimeWithinBound(smallSlow, []time.Duration{5500 * us, 9 * ms}) {
+		t.Errorf("fastest large under 2x fastest small should pass: small=%v", smallSlow)
+	}
+	if wallTimeWithinBound(smallSlow, []time.Duration{7 * ms, 8 * ms}) {
+		t.Errorf("fastest large over 2x fastest small should fail: small=%v", smallSlow)
+	}
+	if wallTimeWithinBound(nil, undisturbed) || wallTimeWithinBound(small, nil) {
+		t.Errorf("an empty sample list must fail, not pass vacuously")
 	}
 }
 
@@ -136,40 +200,21 @@ func BenchmarkPrincipleZeroScaleInvariance(b *testing.B) {
 	}
 }
 
-func criticalPathNames() []string {
-	return []string{"planner", "reconciliation", "lane filesystem", "watch", "Observatory", "landing proof"}
-}
-
-func observeCriticalPaths(t *testing.T, ctx context.Context, s *store.Store, root string) []scaleObservation {
+// observeCriticalPath runs one path once, records its wall time and its largest row count
+// in obs, and returns its output for comparison with the other store.
+func observeCriticalPath(t *testing.T, ctx context.Context, op criticalPathOperation, s *store.Store, obs *scaleObservation) []string {
 	t.Helper()
-	ops := criticalPathOperations(root)
-	observations := make([]scaleObservation, len(ops))
-	for i, op := range ops {
-		var durations []time.Duration
-		for run := range 3 {
-			started := time.Now()
-			before := store.SQLRowsRead()
-			out, entries, err := op.run(ctx, s)
-			durations = append(durations, time.Since(started))
-			if err != nil {
-				t.Fatalf("%s run %d: %v", op.name, run, err)
-			}
-			observations[i].outputs = append(observations[i].outputs, out...)
-			rows := store.SQLRowsRead() - before
-			observations[i].rows = max(observations[i].rows, rows+int64(entries))
-		}
-		// All medians execute equivalent active state; retain one canonical output.
-		width := len(observations[i].outputs) / 3
-		for run := 1; run < 3; run++ {
-			if !reflect.DeepEqual(observations[i].outputs[:width], observations[i].outputs[run*width:(run+1)*width]) {
-				t.Fatalf("%s output differed between repetitions", op.name)
-			}
-		}
-		observations[i].outputs = observations[i].outputs[:width]
-		slices.Sort(durations)
-		observations[i].elapsed = durations[1]
+	started := time.Now()
+	before := store.SQLRowsRead()
+	out, entries, err := op.run(ctx, s)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("%s: %v", op.name, err)
 	}
-	return observations
+	rows := store.SQLRowsRead() - before
+	obs.rows = max(obs.rows, rows+int64(entries))
+	obs.samples = append(obs.samples, elapsed)
+	return out
 }
 
 type criticalPathOperation struct {
