@@ -2153,10 +2153,28 @@ func loopFace(args []string) int {
 		n := expressDefault
 		expressDefaultPtr = &n
 	}
+	resolveLowerPolicy := func() (drain.LowerPolicySelection, error) {
+		ref, names, _, source, detail, _, err := resolvePolicyAndProfileOptionsWithStore(*root, "", false, map[string]bool{}, "", "", "", repositorySettings)
+		if err != nil {
+			return drain.LowerPolicySelection{}, err
+		}
+		sel := drain.SeatProfileSelection{}
+		switch len(names) {
+		case 0:
+			if ref != "" {
+				sel.Path, err = filepath.Abs(ref)
+			}
+		case 1:
+			sel.Profile = names[0]
+		default:
+			sel.Profiles = append([]string(nil), names...)
+		}
+		return drain.LowerPolicySelection{Selection: sel, Source: source, Detail: detail}, err
+	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy, ExpressDefault: expressDefaultPtr,
 		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
-		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
+		Policy: policy, PolicyRef: *policyPath, PolicySource: policySrc, PolicyProfile: resolvedProfileName, PolicyProfiles: resolvedProfileNames, PolicyProfileRefs: resolvedProfileRefs, ResolveLowerPolicy: resolveLowerPolicy, StartOptions: startOpts, QuestionsCmd: commandFields(*questionsCmd), QuestionsIndex: *questionsIndex,
 		Steps: steps, Stage: stager, Now: at, Report: os.Stderr, ToolName: *toolName, ScopeLock: scopeLock,
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,
 		DefaultNodeTimeoutMS: int(defaultNodeTimeout.Milliseconds()),

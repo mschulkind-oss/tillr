@@ -126,6 +126,34 @@ func TestSelectProfileFallsBackOnProbeFailureAndReturnsOnFreshReading(t *testing
 	}
 }
 
+func TestSelectProfileSwitchesToFallbackWithoutQuotaCommandsOrRows(t *testing.T) {
+	t.Parallel()
+	primary := &Policy{Seats: map[string]string{}, Backends: map[string]Backend{}}
+	fallback := &Policy{Seats: map[string]string{}, Backends: map[string]Backend{}}
+	statuses := make([]QuotaStatus, 0, 5)
+	for _, seat := range []string{"build", "high", "review", "tricky", "scout"} {
+		primaryName, fallbackName := "claude-"+seat, "pi-"+seat
+		primary.Seats[seat], fallback.Seats[seat] = primaryName, fallbackName
+		primary.Backends[primaryName] = Backend{Quota: []string{"claude-quota"}, Reserve: 0.2}
+		fallback.Backends[fallbackName] = Backend{Reserve: 0.2}
+		statuses = append(statuses, selStatus(primaryName, []string{"claude-quota"}, selAt, "", selWindow("five_hour", 1.0)))
+	}
+	in := ProfileInputs{
+		Policies: []*Policy{primary, fallback},
+		Names:    []string{"claude-floor", "copilot-bedrock-floor"},
+		Statuses: statuses,
+		At:       selAt,
+	}
+
+	sel := SelectProfile(in)
+	if !sel.Changed || sel.Index != 1 || sel.Cause != CauseQuotaClosed {
+		t.Fatalf("selection = %+v, want 2/2 fallback with no quota rows", sel)
+	}
+	if why := ProfileHoldWhy(in, sel); strings.Contains(why, "no fresh quota reading") {
+		t.Fatalf("quota-command-free fallback was reported as unread: %q", why)
+	}
+}
+
 func TestSelectProfileDoesNotMoveToAnUnreadFallback(t *testing.T) {
 	t.Parallel()
 	// The preferred profile is verifiably closed but the fallback's quota command failed:

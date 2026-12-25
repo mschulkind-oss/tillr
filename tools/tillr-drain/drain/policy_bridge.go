@@ -21,6 +21,7 @@ type (
 	Policy                    = policy.Policy
 	PolicyState               = policy.PolicyState
 	SeatProfileSelection      = policy.SeatProfileSelection
+	LowerPolicySelection      = policy.LowerPolicySelection
 	SkippedProfileQuota       = policy.SkippedProfileQuota
 	StartOption               = policy.StartOption
 	policyChange              = policy.PolicyChange
@@ -150,7 +151,7 @@ func (l *Loop) refreshPolicy() error {
 	if err := checkloop.CompileRoot(l.cfg.Root); err != nil {
 		return err
 	}
-	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies, ConfigDir: l.cfg.ConfigDir}
+	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Source: &l.cfg.PolicySource, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies, ConfigDir: l.cfg.ConfigDir, ResolveLower: l.cfg.ResolveLowerPolicy}
 	err := policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
 	l.actors.SignalClosedProbe()
 	return err

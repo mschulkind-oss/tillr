@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func writeSeatProfileFile(t *testing.T, dir, name, content string) string {
@@ -207,6 +208,57 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(mustReadFile(t, filepath.Join(LoopDir(f.root), "backend-policy-changes.jsonl")))), "\n")
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &lastChange); err != nil || lastChange.Refusal == "" {
 		t.Fatalf("last policy change = %+v err=%v", lastChange, err)
+	}
+}
+
+func TestClearedSeatProfileReResolvesLowerPolicySources(t *testing.T) {
+	f, l := passFixture(t)
+	cfgDir := t.TempDir()
+	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc("b1", "m1", ""))
+	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", `"summary":"lower summary",`))
+	alphaPol, err := LoadPolicyAt(f.root, alphaRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alphaPol.Profile = "alpha"
+	l.cfg.ConfigDir = cfgDir
+	l.cfg.Policy = alphaPol
+	l.cfg.PolicyRef = alphaRef
+	l.cfg.PolicyProfile = "alpha"
+	l.cfg.PolicyProfiles = []string{"alpha"}
+	l.cfg.PolicyProfileRefs = []string{alphaRef}
+	l.profilePolicies = []*Policy{alphaPol}
+	l.policyState = PolicyState{Ref: alphaRef, Source: "operator", Profile: "alpha", Profiles: []string{"alpha"}, Hash: "h0", DiskHash: "h0"}
+	l.cfg.ResolveLowerPolicy = func() (LowerPolicySelection, error) {
+		return LowerPolicySelection{
+			Selection: SeatProfileSelection{Profile: "beta"},
+			Source:    "user-default",
+			Detail:    filepath.Join(cfgDir, "drain.json"),
+		}, nil
+	}
+
+	if _, _, err := SaveSeatProfile(context.Background(), f.storePath, SeatProfileSelection{Profile: "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM drain_runtime_config WHERE key='seat_profile'`)
+		return err
+	})
+	if err := l.refreshPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.currentPolicy(); got == nil || got.DefaultBackend != "b2" || got.Profile != "beta" {
+		t.Fatalf("currentPolicy = %+v, want lower beta profile", got)
+	}
+	state, err := ReadPolicyState(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Ref != betaRef || state.Source != "user-default" || state.Profile != "beta" || state.Summary != "lower summary" {
+		t.Fatalf("PolicyState after clear = %+v", state)
+	}
+	if l.cfg.PolicyRef != betaRef || l.cfg.PolicySource != "user-default" {
+		t.Fatalf("config after clear: ref=%q source=%q", l.cfg.PolicyRef, l.cfg.PolicySource)
 	}
 }
 

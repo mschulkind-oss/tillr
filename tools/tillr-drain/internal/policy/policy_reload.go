@@ -142,6 +142,7 @@ func EffectivePolicy(root, ref string) (*Policy, error) {
 // when seat_profile changes at a pass boundary.
 type ReloadTarget struct {
 	PolicyRef   *string
+	Source      *string
 	Profile     *string
 	Profiles    *[]string
 	ProfileRefs *[]string
@@ -149,6 +150,15 @@ type ReloadTarget struct {
 	// ConfigDir, when set, is the per-user configuration directory; empty resolves it from
 	// the process environment (ResolveConfigDir).
 	ConfigDir string
+	// ResolveLower re-walks the policy rungs below seat_profile after that saved override is removed.
+	ResolveLower func() (LowerPolicySelection, error)
+}
+
+// LowerPolicySelection is the result of re-walking policy sources below the saved override.
+type LowerPolicySelection struct {
+	Selection SeatProfileSelection
+	Source    string
+	Detail    string
 }
 
 // RefreshPolicy reloads policyRef on the pass goroutine. A request already handed
@@ -160,8 +170,8 @@ func RefreshPolicy(root, policyRef string, now func() time.Time, mu *sync.RWMute
 // RefreshPolicyWithStore checks seat_profile in drain_runtime_config first; when a
 // new selection is present it resolves and validates it, replacing the active
 // policy/profile list on success or recording PolicyState.Refusal while keeping the
-// last accepted policy running on failure. When seat_profile is absent or unchanged,
-// it reloads the active policy file on disk if modified.
+// last accepted policy running on failure. Removing an operator selection re-walks
+// the lower rungs. Otherwise it reloads the active policy file on disk if modified.
 func RefreshPolicyWithStore(ctx context.Context, root, storePath string, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
 	if storePath != "" {
 		sel, found, readErr := ReadSeatProfile(ctx, storePath)
@@ -174,10 +184,26 @@ func RefreshPolicyWithStore(ctx context.Context, root, storePath string, target 
 			matches := selMatchesState(sel, *state)
 			mu.RUnlock()
 			if !matches {
-				return refreshFromSeatProfile(root, sel, target, now, mu, active, state, recorded, reportf)
+				return refreshFromSeatProfile(root, sel, "operator", "seat_profile", target, now, mu, active, state, recorded, reportf)
 			}
+			return refreshActivePolicyFile(root, target, now, mu, active, state, recorded, reportf)
+		}
+		mu.RLock()
+		wasOperator := state.Source == "operator"
+		mu.RUnlock()
+		if wasOperator && target.ResolveLower != nil {
+			lower, err := target.ResolveLower()
+			if err != nil {
+				diskHash := ContentHash([]byte("lower_policy_err:" + err.Error()))
+				return recordPolicyRefusal(root, state.Ref, diskHash, err.Error(), now, mu, active, state, recorded, reportf)
+			}
+			return refreshFromSeatProfile(root, lower.Selection, lower.Source, lower.Detail, target, now, mu, active, state, recorded, reportf)
 		}
 	}
+	return refreshActivePolicyFile(root, target, now, mu, active, state, recorded, reportf)
+}
+
+func refreshActivePolicyFile(root string, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
 	fallback := ""
 	if target.PolicyRef != nil {
 		fallback = *target.PolicyRef
@@ -214,7 +240,7 @@ func selMatchesState(sel SeatProfileSelection, state PolicyState) bool {
 	return slices.Equal(state.Profiles, names)
 }
 
-func refreshFromSeatProfile(root string, sel SeatProfileSelection, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+func refreshFromSeatProfile(root string, sel SeatProfileSelection, source, detail string, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
 	var configDir string
 	if sel.Path == "" {
 		var err error
@@ -284,13 +310,16 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 	if len(names) > 0 {
 		newProfile = names[0]
 	}
-	why := "switched via seat_profile"
+	why := "switched via " + detail
+	if detail == "" {
+		why = "switched via " + source
+	}
 	if len(names) > 1 {
-		why = fmt.Sprintf("preferred profile (1/%d); switched via seat_profile", len(names))
+		why = fmt.Sprintf("preferred profile (1/%d); %s", len(names), why)
 	}
 	next := old
 	next.Ref = newRef
-	next.Source = "operator"
+	next.Source = source
 	next.Profile = newProfile
 	next.Profiles = append([]string(nil), names...)
 	next.ProfileIndex = 0
@@ -313,6 +342,9 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 	if target.PolicyRef != nil {
 		*target.PolicyRef = newRef
 	}
+	if target.Source != nil {
+		*target.Source = source
+	}
 	if target.Profile != nil {
 		*target.Profile = newProfile
 	}
@@ -332,7 +364,7 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, target Reload
 	if err := WritePolicyState(root, next, change); err != nil {
 		return err
 	}
-	reportf("loop: policy change %s -> %s accepted (seat_profile=%s)\n", old.DiskHash, firstHash, sel.Display())
+	reportf("loop: policy change %s -> %s accepted (%s=%s)\n", old.DiskHash, firstHash, detail, sel.Display())
 	reportf("loop: policy in force %s: %s\n", next.Hash, loaded[0].MappingLine())
 	return nil
 }

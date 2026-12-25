@@ -233,6 +233,8 @@ type LoopConfig struct {
 	// ConfigDir is the per-user tillr configuration directory seat profiles resolve in;
 	// empty resolves it from TILLR_CONFIG_DIR, XDG_CONFIG_HOME and HOME.
 	ConfigDir string
+	// ResolveLowerPolicy re-walks policy sources below a removed seat_profile override.
+	ResolveLowerPolicy func() (LowerPolicySelection, error)
 	// LiveScale lets an operator override the startup ordinary lane pool in the store.
 	LiveScale bool
 	// ExpressDefault is the per-user or environment express cap below repository settings.
