@@ -88,7 +88,7 @@ func runTreeCheck(args []string, runRunner treeCheckRunnerFunc) int {
 
 	fallback := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))
 	scratch, spilled := storage.ResolveEphemeralDirWithStatus(fallback)
-	if spilled && strings.TrimSpace(os.Getenv(storage.ScratchDirEnv)) == "" && fallback == "" {
+	if spilled && storage.ScratchDir() == "" && fallback == "" {
 		commonOut, err := exec.Command("git", "rev-parse", "--git-common-dir").Output()
 		if err != nil {
 			return failJudge(err)

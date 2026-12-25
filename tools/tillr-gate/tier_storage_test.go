@@ -216,3 +216,59 @@ func TestRunTreeCheckUsesTier1EphemeralDirAndSpillsToTier2(t *testing.T) {
 		}
 	})
 }
+
+func TestStorageSettingsScratchDirDrivesSpilloverAndRunTmp(t *testing.T) {
+	repo := t.TempDir()
+	_, head := initTestRepo(t, repo)
+	configured := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte("[storage]\nscratch_dir = \""+configured+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checksDir := filepath.Join(repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(checksDir, "one.json"),
+		[]byte(`{"id":"one","label":"Fast tree check","scope":"tree","tier":"fast","budget_ms":1000,"command":["true"]}`),
+		0o644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	t.Setenv("TILLR_EPHEMERAL_DIR", t.TempDir())
+	t.Setenv("TILLR_SCRATCH_DIR", "")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+	t.Setenv("YOLO_DURABLE_DIR", "")
+	t.Setenv("TILLR_TIER1_MIN_FREE_BYTES", "1152921504606846976") // 1 EiB forces spill
+	t.Setenv("TILLR_TIER1_MIN_FREE_PCT", "0")
+
+	var gotChecks string
+	code := runTreeCheck(
+		[]string{"--only", "one", "--base", head, "--head", head, "--runner", "stub"},
+		func(_ string, args []string) (int, string, string, error) {
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "--checks" {
+					gotChecks = args[i+1]
+				}
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"payload": map[string]any{"checks": []map[string]any{{"check_id": "one", "result": "pass"}}},
+			})
+			return 0, string(payload) + "\n", "", nil
+		},
+	)
+	if code != 0 {
+		t.Fatalf("runTreeCheck exited %d, want 0", code)
+	}
+	if !strings.HasPrefix(gotChecks, configured+string(filepath.Separator)) {
+		t.Fatalf("fast-tree checks dir = %q, want spilled under [storage] scratch_dir %q", gotChecks, configured)
+	}
+
+	// Run-tmp parent: with no env scratch, [storage] scratch_dir beats the fallback dir.
+	fallback := t.TempDir()
+	if got := resolveRunGoTmpParent(fallback); got != configured {
+		t.Fatalf("resolveRunGoTmpParent = %q, want [storage] scratch_dir %q", got, configured)
+	}
+}

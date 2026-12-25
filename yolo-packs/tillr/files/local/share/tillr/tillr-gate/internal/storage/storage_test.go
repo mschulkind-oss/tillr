@@ -207,3 +207,64 @@ func TestResolveEphemeralDirAndSpillover(t *testing.T) {
 		}
 	})
 }
+
+func TestEnvironmentOverridesStorageConfigAndSpillsToConfiguredScratch(t *testing.T) {
+	repo := t.TempDir()
+	common := filepath.Join(repo, ".git")
+	if err := os.MkdirAll(common, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".tillr.toml"), []byte("[storage]\nscratch_dir = \"configured-scratch\"\nephemeral_dir = \"configured-ram\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	envScratch := t.TempDir()
+	envEphemeral := t.TempDir()
+
+	t.Run("TILLR_SCRATCH_DIR beats configured scratch_dir for cache root", func(t *testing.T) {
+		t.Setenv(ScratchDirEnv, envScratch)
+		if got := ResolveGateCacheRoot(common); !strings.HasPrefix(got, filepath.Join(envScratch, "tillr-gate-cache")+string(filepath.Separator)) {
+			t.Fatalf("cache root = %q, want under TILLR_SCRATCH_DIR %q", got, envScratch)
+		}
+		if got := ScratchDir(); got != envScratch {
+			t.Fatalf("ScratchDir() = %q, want TILLR_SCRATCH_DIR %q", got, envScratch)
+		}
+	})
+
+	t.Run("TILLR_EPHEMERAL_DIR beats configured ephemeral_dir when headroom holds", func(t *testing.T) {
+		t.Setenv(ScratchDirEnv, "")
+		t.Setenv(EphemeralDirEnv, envEphemeral)
+		t.Setenv(Tier1MinFreeBytesEnv, "0")
+		t.Setenv(Tier1MinFreePctEnv, "0")
+		t.Setenv(Tier1MinFreeInodesEnv, "0")
+		t.Setenv(Tier1MinFreeInodePctEnv, "0")
+		got, spilled := ResolveEphemeralDirWithStatus("")
+		if spilled || got != envEphemeral {
+			t.Fatalf("ResolveEphemeralDirWithStatus = (%q, %v), want (%q, false)", got, spilled, envEphemeral)
+		}
+	})
+
+	t.Run("breached threshold spills to configured scratch_dir when TILLR_SCRATCH_DIR is unset", func(t *testing.T) {
+		t.Setenv(ScratchDirEnv, "")
+		t.Setenv(EphemeralDirEnv, envEphemeral)
+		t.Setenv(Tier1MinFreeBytesEnv, "1152921504606846976") // 1 EiB forces spill
+		t.Setenv(Tier1MinFreePctEnv, "0")
+		got, spilled := ResolveEphemeralDirWithStatus(t.TempDir())
+		want := filepath.Join(repo, "configured-scratch")
+		if !spilled || got != want {
+			t.Fatalf("ResolveEphemeralDirWithStatus = (%q, %v), want (%q, true)", got, spilled, want)
+		}
+	})
+
+	t.Run("breached threshold spills to TILLR_SCRATCH_DIR over configured scratch_dir", func(t *testing.T) {
+		t.Setenv(ScratchDirEnv, envScratch)
+		t.Setenv(EphemeralDirEnv, envEphemeral)
+		t.Setenv(Tier1MinFreeBytesEnv, "1152921504606846976") // 1 EiB forces spill
+		t.Setenv(Tier1MinFreePctEnv, "0")
+		got, spilled := ResolveEphemeralDirWithStatus(t.TempDir())
+		if !spilled || got != envScratch {
+			t.Fatalf("ResolveEphemeralDirWithStatus = (%q, %v), want (%q, true)", got, spilled, envScratch)
+		}
+	})
+}

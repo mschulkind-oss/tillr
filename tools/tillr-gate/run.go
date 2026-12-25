@@ -1309,7 +1309,8 @@ var checkTmpSeq atomic.Uint64
 var runGoTmpSeq atomic.Uint64
 
 // makeRunGoTmpDir creates an isolated per-run GOTMPDIR inside the gate's scratch dir
-// (preferring TILLR_RUN_TMPDIR, then TILLR_SCRATCH_DIR, then fallbackDir, then
+// (preferring TILLR_RUN_TMPDIR, then the configured scratch dir from storage.ScratchDir
+// (TILLR_SCRATCH_DIR, then [storage] scratch_dir), then fallbackDir, then
 // storage.ResolveEphemeralDir(YOLO_DURABLE_DIR)) so concurrent gate runs never contend
 // on shared /tmp. The returned cleanup removes the directory on exit.
 func makeRunGoTmpDir(fallbackDir string) (string, func()) {
@@ -1329,7 +1330,7 @@ func makeRunGoTmpDir(fallbackDir string) (string, func()) {
 func resolveRunGoTmpParent(fallbackDir string) string {
 	for _, candidate := range []string{
 		strings.TrimSpace(os.Getenv("TILLR_RUN_TMPDIR")),
-		strings.TrimSpace(os.Getenv(storage.ScratchDirEnv)),
+		storage.ScratchDir(),
 		strings.TrimSpace(fallbackDir),
 		storage.ResolveEphemeralDir(strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))),
 	} {

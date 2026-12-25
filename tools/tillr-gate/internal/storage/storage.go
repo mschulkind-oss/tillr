@@ -65,6 +65,14 @@ func ResolveGateCacheRoot(gitCommonDir string) string {
 	return filepath.Join(clean, "tillr-gate")
 }
 
+// ScratchDir returns the configured Tier-2 scratch root: TILLR_SCRATCH_DIR when set,
+// otherwise [storage] scratch_dir (relative paths rooted at the repository root). It
+// returns "" when neither is set or the configuration cannot be read.
+func ScratchDir() string {
+	dir, _ := settings.ResolveScratchDir(storageRepoRoot(""), os.Getenv)
+	return dir
+}
+
 // ResolveEphemeralDir returns a Tier-1 scratch root (TILLR_EPHEMERAL_DIR, defaulting
 // to os.TempDir()) when Tier 1 satisfies the conservative free-space floor. When Tier 1
 // headroom is tight or cannot be probed, it spills safely to Tier 2 (TILLR_SCRATCH_DIR,
