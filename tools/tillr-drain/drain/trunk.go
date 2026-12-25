@@ -2900,7 +2900,7 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 	for _, id := range touched {
 		gate.CheckReads[id] = redState.checkReads[id]
 		if hasReq {
-			chk, jerr := reqStep.JudgeRequired(ctx, candidate.Worktree, id, "")
+			chk, jerr := reqStep.JudgeRequired(withRequiredChange(ctx, candidate.BaseSHA, candidate.HeadSHA), candidate.Worktree, id, "")
 			if jerr != nil {
 				if ctx.Err() != nil {
 					return false, false, jerr

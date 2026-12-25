@@ -60,7 +60,9 @@ rulings ([`R-HGD1`](#R-HGD1)–[`R-HGD5`](#R-HGD5)) and designer's decisions
 [Why it's this way](#5-why-its-this-way).
 
 In normal operation, post-merge heavy suites run on a calm cadence (`120m` or `30` landings by
-default), run to completion on their snapshot commit without being cancelled by ordinary landings,
+default) while the last result is green. After a red result, cadence waits for landed fixes to
+prove every previously failing check green. Heavy suites run to completion on their snapshot
+commit without being cancelled by ordinary landings,
 and file deduplicated best-effort `heavy-repair-*` items on failure without declaring the trunk red
 or blocking ordinary work. When a release requires a green heavy gate, `tillr-drain release-mode`
 provides Stage 1 (`--stop-after <item-id|rank|milestone>`) to drain up to a priority cutoff and

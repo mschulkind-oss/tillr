@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
@@ -561,7 +562,7 @@ func (l *Loop) judgeRequired(ctx context.Context, candidate *Candidate) (string,
 	}
 	failed := []string{}
 	for _, id := range ids {
-		check, err := step.JudgeRequired(ctx, candidate.Worktree, id, selectors[id])
+		check, err := step.JudgeRequired(withRequiredChange(ctx, candidate.BaseSHA, candidate.HeadSHA), candidate.Worktree, id, selectors[id])
 		if err != nil {
 			if ctx.Err() != nil {
 				return "", err
@@ -645,14 +646,23 @@ func (s *ProcessSteps) HeavySelector(id string) string {
 	return ""
 }
 
-// JudgeRequired judges one heavy check in dir without the heavy runner's lock.
+type requiredChangeKey struct{}
+type requiredChange struct{ base, head string }
+
+func withRequiredChange(ctx context.Context, base, head string) context.Context {
+	return context.WithValue(ctx, requiredChangeKey{}, requiredChange{base, head})
+}
+
+// JudgeRequired judges one check in dir without the heavy runner's lock.
 func (s *ProcessSteps) JudgeRequired(ctx context.Context, dir, id, selector string) (HeavyCheck, error) {
 	if selector != "" {
 		if _, known := s.heavyReplaySelectors.Load(id); !known {
 			s.heavyReplaySelectors.Store(id, selector)
 		}
 	}
-	checks, err := s.JudgeHeavy(context.WithValue(ctx, heavyUnownedKey{}, true), dir, id)
+	change, _ := ctx.Value(requiredChangeKey{}).(requiredChange)
+	ctx = s.classifyCtx(context.WithValue(ctx, heavyUnownedKey{}, true))
+	checks, err := gatespans.JudgeRequired(ctx, s.heavyJudgeConfig(), dir, id, change.base, change.head)
 	if err != nil {
 		return HeavyCheck{}, err
 	}

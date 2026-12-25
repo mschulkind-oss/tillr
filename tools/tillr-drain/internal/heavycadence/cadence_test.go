@@ -2,12 +2,14 @@ package heavycadence
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
@@ -176,5 +178,81 @@ func TestShouldRunAndCheckDueSkipTrunkProofDisableCommit(t *testing.T) {
 	}
 	if due, reason := CheckDue(ctx, root, "", testbudgets.HeavyCadencePolicy{}, manualSHA, now); !due || reason != "every-landing" {
 		t.Fatalf("CheckDue(manual-edit): due=%v reason=%q", due, reason)
+	}
+}
+
+func TestShouldRunRedRequiresProofOfRepairs(t *testing.T) {
+	t.Parallel()
+	root, shas := initTestRepo(t, 32)
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, result, reason    string
+		elapsedMinutes, commits int
+		cleared, due            bool
+	}{
+		{"red at earlier timer threshold", "red", "red-checks-unproved", 10, 1, false, false},
+		{"red at normal timer threshold", "red", "red-checks-unproved", 120, 1, false, false},
+		{"red at earlier commit threshold", "red", "red-checks-unproved", 1, 5, false, false},
+		{"red at normal commit threshold", "red", "red-checks-unproved", 1, 30, false, false},
+		{"red at both thresholds", "red", "red-checks-unproved", 120, 30, false, false},
+		{"red all checks proved", "red", "red-checks-cleared", 1, 1, true, true},
+		{"green keeps calm cadence", "green", "cadence-not-due", 119, 29, false, false},
+		{"green time trigger", "green", "interval-elapsed", 120, 1, false, true},
+		{"green commit trigger", "green", "commit-threshold", 1, 30, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := State{LastRunAt: now.Add(-time.Duration(tc.elapsedMinutes) * time.Minute), LastTipSHA: shas[1], LastResult: tc.result}
+			policy := testbudgets.HeavyCadencePolicy{IntervalMinutes: 120, CommitThreshold: 30}
+			due, reason, err := ShouldRun(context.Background(), root, policy, st, shas[0], shas[1+tc.commits], tc.cleared, now)
+			if err != nil || due != tc.due || reason != tc.reason {
+				t.Fatalf("got %v, %q, %v; want %v, %q, nil", due, reason, err, tc.due, tc.reason)
+			}
+		})
+	}
+}
+
+func TestCheckDueRequiresEveryRedCheckProvedByLandedFix(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root, shas := initTestRepo(t, 4)
+	red, tip := shas[1], shas[2]
+	policy := testbudgets.HeavyCadencePolicy{IntervalMinutes: 1, CommitThreshold: 1}
+	now := time.Now()
+	RecordRun(ctx, root, red, "red", now.Add(-2*time.Hour))
+	dir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(file string, value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("heavy.json", heavy.HeavyRun{TipSHA: red, Result: "red", Checks: []heavy.HeavyCheck{
+		{CheckID: "a", Result: "fail"}, {CheckID: "b", Result: "fail"}, {CheckID: "c", Result: "pass"},
+	}})
+	for _, tc := range []struct {
+		name, proofB string
+		want         bool
+	}{
+		{"missing proof", "", false},
+		{"proof predates red", shas[0], false},
+		{"proof not in tip", shas[3], false},
+		{"both fixes landed", tip, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(heavy.CheckWatermarksFile, heavy.CheckWatermarks{Version: heavy.CheckWatermarksVersion, Checks: map[string]heavy.CheckWatermark{
+				"a": {CheckID: "a", Status: "green", GreenCommit: tip},
+				"b": {CheckID: "b", Status: "green", GreenCommit: tc.proofB},
+			}})
+			if due, reason := CheckDue(ctx, root, "", policy, tip, now); due != tc.want {
+				t.Fatalf("CheckDue = %v (%s), want %v", due, reason, tc.want)
+			}
+		})
 	}
 }

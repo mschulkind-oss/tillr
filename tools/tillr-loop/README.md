@@ -46,11 +46,12 @@ out in the caller's working directory. All three faces run declarations from
 |---|---|
 | `rolling` | every heavy whole-tree declaration: `tillr-gate checks --heavy-tree --base HEAD --head HEAD --worktree . --checks <checks_dir> --logs <logs>` |
 | `replay`, `fixer-gate`, naming a heavy declaration | the same command with `--only <check>` |
+| `fixer-gate`, naming a heavy change declaration | `tillr-gate checks --only <check>` with the candidate `--base` and `--head` |
 | `replay`, `fixer-gate`, naming a fast whole-tree declaration | `tillr-gate tree-check --only <check> --base HEAD --head HEAD --runner <tillr-gate> --checks <checks_dir>` |
 
-A name that is not a whole-tree declaration is refused with exit 4 and runs nothing: a
-change check compares two commits, so it has no verdict on a single revision. A missing
-`tillr-gate` on PATH is exit 4 too.
+Whole-tree replay skips change checks because they need two commits. Fixer-gate refuses a
+heavy change check without a distinct base and head. Unsupported names and a missing
+`tillr-gate` both return exit 4.
 
 Each face replaces itself with the judge, so the judge keeps the caller's working
 directory, environment (including `TILLR_GATE_SPANS_OUT`) and process id, and its exit

@@ -14,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -220,26 +221,61 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	if skip, err := heavy.IsTrunkProofDisableCommit(ctx, root, tip); err == nil && skip {
 		return false, "trunk-proof-disable-commit"
 	}
-	if !policy.Enabled() {
-		return true, "every-landing"
-	}
 	dir, err := heavy.Directory(ctx, root)
 	if err != nil {
 		return true, "dir-unavailable"
 	}
-	st, err := ReadState(dir)
-	if err != nil {
+	st, stateErr := ReadState(dir)
+	var run heavy.HeavyRun
+	if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
+		if json.Unmarshal(raw, &run) == nil && run.Result == "red" && run.TipSHA != "" {
+			st.LastResult, st.LastTipSHA = run.Result, run.TipSHA
+		}
+	}
+	if st.LastResult != "red" && stateErr != nil {
 		return true, "state-unreadable"
 	}
 	greenSHA, err := heavy.Green(ctx, root)
-	if err != nil {
+	if err != nil && st.LastResult != "red" {
 		return true, "green-unavailable"
 	}
-	due, reason, err := ShouldRun(ctx, root, policy, st, greenSHA, tip, false, now)
+	cleared := st.LastResult == "red" && run.Result == "red" && run.TipSHA == st.LastTipSHA &&
+		redChecksProved(ctx, root, dir, storePath, tip, run)
+	due, reason, err := ShouldRun(ctx, root, policy, st, greenSHA, tip, cleared, now)
 	if err != nil {
 		return true, "cadence-error"
 	}
 	return due, reason
+}
+
+// redChecksProved requires a green proof after the red run, on the ancestry of
+// the proposed tip, for each failed check in the durable run record.
+func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run heavy.HeavyRun) bool {
+	wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
+	if err != nil {
+		return false
+	}
+	found := false
+	for _, check := range run.Checks {
+		result := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{
+			Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+		})
+		if result.Outcome != checkresult.Fail {
+			continue
+		}
+		found = true
+		proof := wm.Checks[check.CheckID]
+		if proof.Status != "green" || proof.GreenCommit == "" || proof.GreenCommit == run.TipSHA {
+			return false
+		}
+		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", run.TipSHA, proof.GreenCommit); err != nil {
+			return false
+		}
+		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip); err != nil {
+			return false
+		}
+	}
+	return found
 }
 
 // RecordRun persists the completed heavy run timestamp and tip for cadence tracking.

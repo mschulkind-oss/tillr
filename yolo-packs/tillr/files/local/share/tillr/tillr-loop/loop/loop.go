@@ -1112,25 +1112,29 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 				scope, tier = decl.Scope, decl.Tier
 			}
 		}
-		if scope == "change" {
-			// A whole-tree replay has no diff (base == head), so a diff-scoped
-			// check has nothing to judge: skip it rather than refuse.
-			fmt.Fprintf(stderr, "tillr-loop replay: %s is a diff-scoped (change) check; nothing to judge on a whole-tree replay, skipped\n", args.only)
-			return ExitPass, nil
-		}
-		if scope != "tree" {
-			return 0, &Refusal{
-				Code:    ExitExternal,
-				Message: fmt.Sprintf("named check could not judge: %s is not a whole-tree declaration in %s", args.only, checksDir),
-			}
-		}
-		if tier == "heavy" {
+		switch {
+		case scope == "tree" && tier == "heavy":
 			argv = append(argv, "--only", args.only)
-		} else {
+		case scope == "tree" && tier == "fast":
 			argv = []string{
 				runner, "tree-check", "--only", args.only,
 				"--base", "HEAD", "--head", "HEAD", "--runner", runner,
 				"--checks", checksDir,
+			}
+		case scope == "change" && tier == "heavy" && kind == "fixer-gate":
+			argv = []string{runner, "checks", "--base", args.base, "--head", args.head,
+				"--worktree", ".", "--checks", checksDir, "--logs", logs, "--only", args.only}
+		case scope == "change" && kind == "replay":
+			fmt.Fprintf(stderr, "tillr-loop replay: %s is a diff-scoped (change) check; nothing to judge on a whole-tree replay, skipped\n", args.only)
+			return ExitPass, nil
+		default:
+			expected := "a supported declaration"
+			if kind == "replay" {
+				expected = "a whole-tree declaration"
+			}
+			return 0, &Refusal{
+				Code:    ExitExternal,
+				Message: fmt.Sprintf("named check could not judge: %s is not %s in %s", args.only, expected, checksDir),
 			}
 		}
 	}

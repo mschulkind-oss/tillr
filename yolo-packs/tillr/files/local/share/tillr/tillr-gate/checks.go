@@ -54,6 +54,27 @@ func selectLiveDeclaration(reg *Registry, only string) error {
 	return nil
 }
 
+func selectFocusedDeclaration(reg *Registry, id string, fastTree, distinctRange bool) error {
+	for _, check := range reg.Declarations {
+		if check.ID != id {
+			continue
+		}
+		if fastTree && check.Scope == "tree" && check.Tier == "fast" {
+			check.Forced = "fast-tree"
+		} else if !fastTree && check.Scope == "change" {
+			if !distinctRange {
+				return externalf("change check %q needs distinct base and head commits", id)
+			}
+			check.Forced = "focused-change"
+		} else {
+			break
+		}
+		reg.Declarations = []Declaration{check}
+		return nil
+	}
+	return externalf("focused check %q is not declared in the selected scope and tier", id)
+}
+
 // readsChanged compares declared reads (not writes or selection triggers) to the
 // candidate. A dynamic read is the set of paths matched by the declaration's selects.
 func readsChanged(check Declaration, paths []string, root string) (bool, error) {
@@ -119,7 +140,7 @@ func checksFace(args []string) int {
 	heavyTree := flags.Bool("heavy-tree", false, "judge every heavy tree declaration, without change or fast checks")
 	live := flags.Bool("live", false, "judge one declared tier: live check named by --only, without change, fast, or heavy checks")
 	offer := flags.Bool("offer", false, "judge all fast-tier checks (cheap pre-verify set)")
-	only := flags.String("only", "", "with --heavy-tree or --live, judge exactly this check")
+	only := flags.String("only", "", "judge exactly one change check, or one tree check matching --fast-tree, --heavy-tree or --live")
 	logs := flags.String("logs", "", "check log directory (required)")
 	var proveDisabled stringList
 	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
@@ -240,11 +261,21 @@ func checksFace(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return record.ExitExternal
 		}
-	} else {
-		if *only != "" {
-			fmt.Fprintln(os.Stderr, "tillr-gate checks: --only requires --heavy-tree or --live")
+	} else if *only != "" {
+		if *offer || *scopeToChange {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks: --only is not supported with --offer or --scope-to-change")
 			return record.ExitUsage
 		}
+		baseCommit, err := changeGit(*root, "rev-parse", effectiveBase+"^{commit}")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tillr-gate checks:", err)
+			return record.ExitExternal
+		}
+		if err := selectFocusedDeclaration(registry, *only, *fastTree, baseCommit != change.HeadSHA); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return record.ExitExternal
+		}
+	} else {
 		var policy testbudgets.Policy
 		if *fastTree && !*offer {
 			var perr error

@@ -837,3 +837,28 @@ func TestPreDispatchTipVerification_UndeclaredRetiredHeavyCheckIsNotMachineryErr
 		}
 	})
 }
+
+func TestFixerTipChangeBaseBindsOnlyGreenBeforeConfirmedRed(t *testing.T) {
+	ctx := context.Background()
+	root, green := heavyRepo(t)
+	red := heavyCommit(t, root, "confirmed red")
+	tip := heavyCommit(t, root, "checked tip")
+	for _, tc := range []struct{ name, watermark, red, tip, want string }{
+		{"missing green", "", red, tip, ""},
+		{"green before red through tip", green, red, tip, green},
+		{"green equals red", red, red, tip, ""},
+		{"green after red", tip, red, tip, ""},
+		{"red not in checked tip", green, tip, red, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.watermark == "" {
+				heavyGit(t, root, "update-ref", "-d", GreenRef)
+			} else {
+				heavyGit(t, root, "update-ref", GreenRef, tc.watermark)
+			}
+			if got := fixerTipChangeBase(ctx, root, tc.red, tc.tip); got != tc.want {
+				t.Fatalf("fixerTipChangeBase = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

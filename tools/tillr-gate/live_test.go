@@ -223,8 +223,8 @@ func TestLiveChecksExcludedFromNonLiveModes(t *testing.T) {
 	if code := checksFace([]string{"--live", "--only", "live-check", "--scope-to-change", "--head", head, "--worktree", root, "--logs", logs}); code != record.ExitUsage {
 		t.Fatalf("--live --scope-to-change exited %d, want %d", code, record.ExitUsage)
 	}
-	if code := checksFace([]string{"--only", "live-check", "--base", base, "--head", head, "--worktree", root, "--logs", logs}); code != record.ExitUsage {
-		t.Fatalf("--only without --live or --heavy-tree exited %d, want %d", code, record.ExitUsage)
+	if code := checksFace([]string{"--only", "live-check", "--base", base, "--head", head, "--worktree", root, "--logs", logs}); code != record.ExitExternal {
+		t.Fatalf("focused change mode with a live-only ID exited %d, want %d", code, record.ExitExternal)
 	}
 	if code := checksFace([]string{"--live", "--only", "fast-check", "--head", head, "--worktree", root, "--logs", logs}); code != record.ExitExternal {
 		t.Fatalf("--live --only fast-check exited %d, want %d", code, record.ExitExternal)

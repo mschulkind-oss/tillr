@@ -26,7 +26,7 @@ func writeRedRunDetail(t *testing.T, root, runSHA, detail string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := heavy.HeavyRun{BaseSHA: runSHA, TipSHA: runSHA, Result: "red", Checks: []heavy.HeavyCheck{{CheckID: "go-test", Result: "red", Detail: detail}}}
+	run := heavy.HeavyRun{BaseSHA: runSHA, TipSHA: runSHA, Result: "red", Checks: []heavy.HeavyCheck{{CheckID: "go-test", Result: "fail", Detail: detail}}}
 	raw, err := json.Marshal(run)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,9 @@ func TestDeferredRepairBypassCadenceOncePerTipAcrossTips(t *testing.T) {
 	var judged atomic.Int32
 	steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 		judged.Add(1)
-		return []HeavyCheck{{CheckID: "go-test", Result: "pass"}}, nil
+		// Leave the synthetic red check without a green watermark so this tests
+		// the per-tip deferred trigger, not the all-checks-proved trigger.
+		return []HeavyCheck{{CheckID: "proof-suite", Result: "pass"}}, nil
 	}}
 	var log strings.Builder
 	l := &Loop{
@@ -180,5 +182,39 @@ func TestDeferredRepairBypassNeedsProvedPassReason(t *testing.T) {
 	writeRedRunDetail(t, root, proved, "plain failure")
 	if l.deferredRepairOwed(ctx, tip) {
 		t.Fatal("a red run without a deferred repair owes no bypass")
+	}
+}
+
+func TestDeferredRepairBypassRequiresEveryRedCheckProved(t *testing.T) {
+	ctx := context.Background()
+	root, proved := heavyRepo(t)
+	tip := heavyCommit(t, root, "advanced")
+	l := &Loop{cfg: LoopConfig{Root: root}}
+	dir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	note := "repair deferred to proof of " + tip[:12] + ": the focused check passed on the advanced trunk"
+	run := heavy.HeavyRun{TipSHA: proved, Result: "red", Checks: []heavy.HeavyCheck{
+		{CheckID: "a", Result: "fail", Detail: note},
+		{CheckID: "b", Result: "fail"},
+	}}
+	for _, allProved := range []bool{false, true} {
+		if allProved {
+			run.Checks[1].Detail = note
+		}
+		raw, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "heavy.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := l.deferredRepairOwed(ctx, tip); got != allProved {
+			t.Fatalf("deferredRepairOwed = %v, want %v", got, allProved)
+		}
 	}
 }

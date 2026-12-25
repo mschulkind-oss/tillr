@@ -134,11 +134,10 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 		return "error", err.Error()
 	}
 	hintEnv := s.fixerCheckHintEnv(ctx, c, id)
-	// Modern proof selectors also include focused Go tests and declaration-file
-	// heavy checks. Use their proof judge, not a whole legacy suite or range.
+	// Use the focused proof judge for heavy tree declarations and named Go tests.
 	if strings.HasPrefix(id, goTestPrefix) || fixerHeavyDeclaration(c.Worktree, id) {
 		repairCtx := gatespans.WithFixerExtraEnv(context.WithValue(ctx, heavyRepairKey{}, true), hintEnv...)
-		check, err := s.JudgeRequired(repairCtx, c.Worktree, id, "")
+		check, err := s.JudgeRequired(withRequiredChange(repairCtx, c.BaseSHA, c.HeadSHA), c.Worktree, id, "")
 		if err != nil {
 			return "error", err.Error()
 		}
@@ -591,7 +590,7 @@ func (s *ProcessSteps) repairCheck(ctx context.Context, c Candidate, id string) 
 		}
 		return repairError, output
 	}
-	check, err := s.JudgeRequired(context.WithValue(ctx, heavyRepairKey{}, true), c.Worktree, id, "")
+	check, err := s.JudgeRequired(withRequiredChange(context.WithValue(ctx, heavyRepairKey{}, true), c.BaseSHA, c.HeadSHA), c.Worktree, id, "")
 	if err != nil {
 		return repairError, err.Error()
 	}

@@ -17,6 +17,8 @@ import (
 
 const CadenceFile = "heavy-cadence.json"
 
+const RedChecksUnproved = "red-checks-unproved"
+
 // State records the last completed heavy-suite run for cadence evaluation.
 type State struct {
 	LastRunAt  time.Time `json:"last_run_at,omitempty"`
@@ -80,7 +82,7 @@ func ShouldRun(
 	policy testbudgets.HeavyCadencePolicy,
 	st State,
 	greenSHA, tipSHA string,
-	_ bool,
+	redChecksCleared bool,
 	now time.Time,
 ) (bool, string, error) {
 	if tipSHA == "" || tipSHA == greenSHA {
@@ -88,6 +90,12 @@ func ShouldRun(
 	}
 	if skip, err := heavy.IsTrunkProofDisableCommit(ctx, root, tipSHA); err == nil && skip {
 		return false, "trunk-proof-disable-commit", nil
+	}
+	if st.LastResult == "red" {
+		if redChecksCleared && st.LastTipSHA != tipSHA {
+			return true, "red-checks-cleared", nil
+		}
+		return false, RedChecksUnproved, nil
 	}
 	if !policy.Enabled() {
 		return true, "every-landing", nil

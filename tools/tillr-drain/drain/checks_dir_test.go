@@ -218,3 +218,57 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+func TestProcessStepsJudgeRequiredRoutesManifestChecks(t *testing.T) {
+	const checks = "custom/checks"
+	root := initDrainChecksDirRepo(t, checks, true)
+	base := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	writeForkFile(t, filepath.Join(root, checks, "format.json"),
+		`{"id":"format","label":"Format","scope":"tree","tier":"fast","budget_ms":1000,"reads":["src/"],"command":["false"]}`)
+	command, err := json.Marshal([]string{"sh", "-c", `test "$1" = ` + base + ` && test "$2" = "$(git rev-parse HEAD)"`, "go-affected"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, checks, "go-affected.json"),
+		`{"id":"go-affected","label":"Affected Go tests","scope":"change","tier":"heavy","timeout_ms":3000,"reads":["src/"],"command":`+string(command)+`}`)
+	writeForkFile(t, filepath.Join(root, "src/app.go"), "package src\nconst Version = 2\n")
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "new checks and source")
+	head := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	steps := &ProcessSteps{Root: root, HeavyGateBin: buildGateBinary(t), LaneRoot: t.TempDir()}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, id, base, head, want, errText string
+	}{
+		{name: "tree fast fails", id: "format", want: "fail"},
+		{name: "change heavy gets range", id: "go-affected", base: base, head: head, want: "pass"},
+		{name: "tree heavy unchanged", id: "heavy-check", want: "pass"},
+		{name: "missing base", id: "go-affected", head: head, errText: "no bound base/head"},
+		{name: "missing head", id: "go-affected", base: base, errText: "no bound base/head"},
+		{name: "wrong checkout", id: "go-affected", base: base, head: base, errText: "not checked out"},
+		{name: "same commit via alias", id: "go-affected", base: "HEAD", head: head, errText: "distinct base and head"},
+		{name: "undeclared", id: "retired-check", errText: "is not declared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check, err := steps.JudgeRequired(withRequiredChange(ctx, tc.base, tc.head), root, tc.id, "")
+			if tc.errText != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.errText) || check.Result != "" {
+					t.Fatalf("got %+v, %v; want no verdict and error containing %q", check, err, tc.errText)
+				}
+				return
+			}
+			if err != nil || check.CheckID != tc.id || check.Result != tc.want {
+				t.Fatalf("got %+v, %v; want %s %s", check, err, tc.id, tc.want)
+			}
+		})
+	}
+	t.Setenv("PATH", filepath.Dir(steps.HeavyGateBin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	steps.FixerGateProgram = buildLoopBinary(t) + " fixer-gate"
+	candidate := Candidate{ItemID: "item-1", RunID: "run-1", Worktree: root, BaseSHA: base, HeadSHA: head}
+	for _, tc := range []struct{ id, want string }{{"format", "fail"}, {"go-affected", "pass"}, {"heavy-check", "pass"}} {
+		if result, output := steps.fixerCheck(ctx, candidate, tc.id); result != tc.want {
+			t.Errorf("fixerCheck(%s): got %q, want %q; %s", tc.id, result, tc.want, output)
+		}
+	}
+
+}

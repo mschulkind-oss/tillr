@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -212,8 +213,8 @@ func (l *Loop) claimDeferredBypass(ctx context.Context, tip string) bool {
 // heavyRunDeferredPastTip reports whether the newest heavy run is red and records a repair
 // deferred to proof of exactly tip (the advanced trunk tip). A later tip that the same red
 // result does not name earns no bypass. Only the focused-check-passed-on-advanced-trunk note
-// counts (see fixer.DeferredRepairPrefixes); a commit the red run proved is not an advance,
-// so it never qualifies.
+// counts (see fixer.DeferredRepairPrefixes), and every failed check needs one. A commit
+// the red run proved is not an advance, so it never qualifies.
 func (l *Loop) heavyRunDeferredPastTip(ctx context.Context, tip string) bool {
 	if l == nil || l.cfg.Root == "" || tip == "" {
 		return false
@@ -230,18 +231,27 @@ func (l *Loop) heavyRunDeferredPastTip(ctx context.Context, tip string) bool {
 	if json.Unmarshal(raw, &run) != nil || run.Result != "red" {
 		return false
 	}
+	found := false
 	for _, check := range run.Checks {
+		if classifyCheckFromContext(ctx, checkresult.Observation{
+			Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+		}).Outcome != checkresult.Fail {
+			continue
+		}
+		found = true
+		proved := false
 		for _, prefix := range deferredRepairPrefixes(check.Detail) {
 			named, err := heavy.GitOutput(ctx, l.cfg.Root, "rev-parse", "--verify", prefix+"^{commit}")
-			if err != nil || named == run.TipSHA || named == run.BaseSHA {
-				continue
-			}
-			if named == tip {
-				return true
+			if err == nil && named == tip && named != run.TipSHA && named != run.BaseSHA {
+				proved = true
+				break
 			}
 		}
+		if !proved {
+			return false
+		}
 	}
-	return false
+	return found
 }
 
 // heavyFaultOpen reports whether the heavy-fault alarm is open.
@@ -311,7 +321,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 		faultRetry = l.faultRetryOwed(ctx, tip)
 		deferredRetry = l.deferredRepairOwed(ctx, tip)
-		if due, _ := l.heavyCadenceDue(ctx, tip); !due && !faultRetry && !deferredRetry {
+		if due, reason := l.heavyCadenceDue(ctx, tip); !due && !deferredRetry && (!faultRetry || reason == heavycadence.RedChecksUnproved) {
 			return nil
 		}
 	}
@@ -1117,13 +1127,12 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 					checkTip = l.heavyState.Wanted
 				}
 				l.heavyState.Mu.Unlock()
-				if !superseded {
-					if due, _ := l.heavyCadenceDue(heavyCtx, checkTip); !due && !l.claimDeferredBypass(heavyCtx, checkTip) {
-						l.heavyState.Mu.Lock()
-						l.heavyState.Running = false
-						l.heavyState.Mu.Unlock()
-						return
-					}
+				due, reason := l.heavyCadenceDue(heavyCtx, checkTip)
+				if !due && (!superseded || reason == heavycadence.RedChecksUnproved) && !l.claimDeferredBypass(heavyCtx, checkTip) {
+					l.heavyState.Mu.Lock()
+					l.heavyState.Running = false
+					l.heavyState.Mu.Unlock()
+					return
 				}
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {
 					l.heavyState.Mu.Lock()

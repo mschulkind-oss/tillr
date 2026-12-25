@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 func heavyArtifactsDir(only string) string {
@@ -208,6 +208,38 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 	return coalescedJudgeHeavy(ctx, cfg, dir, only)
 }
 
+// JudgeRequired resolves a focused check in the checked-out manifest. Change checks
+// must have an explicit range; substituting HEAD..HEAD can produce a vacuous pass.
+func JudgeRequired(ctx context.Context, cfg HeavyJudgeConfig, dir, id, base, head string) ([]HeavyCheck, error) {
+	if strings.HasPrefix(id, GoTestPrefix) {
+		return JudgeHeavy(ctx, cfg, dir, id)
+	}
+	declared, err := readCheckDeclarations(dir)
+	if err != nil {
+		return nil, drainmodel.Externalf("required declarations unavailable: %v", err)
+	}
+	for _, check := range declared {
+		if check.ID != id {
+			continue
+		}
+		meta := map[string]HeavyDeclaration{id: {Reads: check.Reads, Needs: check.Needs, Tools: check.Tools, Remember: check.Remember}}
+		switch {
+		case check.Scope == "tree" && check.Tier == "heavy":
+			return JudgeHeavy(ctx, cfg, dir, id)
+		case check.Scope == "tree" && check.Tier == "fast":
+			return judgeDeclaration(ctx, cfg, dir, id, "--fast-tree", "", "", meta)
+		case check.Scope == "change" && check.Tier == "heavy":
+			if base == "" || head == "" {
+				return nil, drainmodel.Externalf("required change check %s has no bound base/head", id)
+			}
+			return judgeDeclaration(ctx, cfg, dir, id, "", base, head, meta)
+		default:
+			return nil, drainmodel.Externalf("required check %s has unsupported scope/tier %s/%s", id, check.Scope, check.Tier)
+		}
+	}
+	return nil, drainmodel.Externalf("required check %s is not declared", id)
+}
+
 // judgeHeavy is JudgeHeavy without coalescing.
 func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]HeavyCheck, error) {
 	if strings.HasPrefix(only, GoTestPrefix) {
@@ -270,144 +302,155 @@ func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		}
 		return result, nil
 	}
-	result := []HeavyCheck{}
-	if _, exists := declared[only]; only == "" || exists {
-		rev, err := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD")
-		if err != nil {
-			return nil, err
-		}
-		bin := cfg.GateProgram
-		if bin == "" {
-			bin = "tillr-gate"
-		}
-		repoChecksDir, err := settings.ReadChecksDir(dir)
-		if err != nil {
-			return nil, drainmodel.Externalf("heavy declarations unavailable: %v", err)
-		}
-		logs := filepath.Join(cfg.LaneRoot, ".rolling", "logs", rev)
-		args := []string{"checks", "--heavy-tree", "--base", rev, "--head", rev, "--worktree", dir, "--checks", repoChecksDir, "--logs", logs}
-		if only != "" {
-			args = append(args, "--only", only)
-		}
-		var extraEnv []string
-		extraEnv = append(extraEnv, FixerExtraEnv(ctx)...)
-		var checkProgressPath string
-		if only != "" && HasHeavyStoreProgress(ctx) {
-			rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
-			if err != nil {
-				return nil, err
-			}
-			if err := os.MkdirAll(rollingDir, 0o755); err != nil {
-				return nil, err
-			}
-			checkProgressPath = filepath.Join(rollingDir, "heavy-check-progress-"+NextHeavyLegacyNonce()+".json")
-			extraEnv = append(extraEnv, "TILLR_GO_SHARDS_PROGRESS_OUT="+checkProgressPath)
-		}
-		isRolling := ctx.Value(HeavyOwnershipKey{}) != nil || isRollingWorktree(cfg.LaneRoot, dir)
-		runCtx, releaseSlot, slotErr := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, only, rev, isRolling)
-		if slotErr != nil {
-			return nil, slotErr
-		}
-		defer releaseSlot()
-		cmd := exec.CommandContext(runCtx, bin, args...)
-		cmd.Dir = dir
-		childEnv := cfg.env(cfg.baseEnv(), extraEnv...)
-		stepFailed := false
-		stepTmp, stepLock, cleanupTmp := makeHeavyStepTmp(cfg.LaneRoot)
-		if stepTmp != "" {
-			artDest := ""
-			if logs != "" {
-				artDest = filepath.Join(logs, heavyArtifactsDir(only))
-			}
-			defer func() {
-				defer cleanupTmp()
-				if stepFailed && artDest != "" {
-					PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
-				}
-			}()
-			childEnv = withHeavyStepTmp(childEnv, stepTmp)
-			if artDest != "" {
-				childEnv = append(childEnv, HeavyStepArtifactsEnv+"="+artDest)
-			}
-		}
-		disabledPath := ""
-		if HeavyDisabling(ctx) {
-			// The trunk proof disables a failed test at once: the gate writes each failed
-			// test here and answers pass when nothing else failed.
-			rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
-			if err != nil {
-				return nil, err
-			}
-			if err := os.MkdirAll(rollingDir, 0o755); err != nil {
-				return nil, err
-			}
-			disabledPath = filepath.Join(rollingDir, "heavy-disabled-"+NextHeavyLegacyNonce()+".json")
-			childEnv = append(childEnv, DisableFailedOutEnv+"="+disabledPath)
-		}
-		subprocenv.WorkerIsolated(childEnv).Apply(cmd)
-		if err := cfg.applyPriority(ctx, cmd); err != nil {
-			return nil, err
-		}
-		var stderr drainmodel.StderrTail
-		cmd.Stderr = &stderr
-		var stdout strings.Builder
-		cmd.Stdout = &stdout
-		stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
-		stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
-		runErr := RunOwnedHeavy(runCtx, cmd, "declaration", stepLock)
-		stopProgressWatch()
-		stopLogWatch()
-		if checkProgressPath != "" {
-			_ = os.Remove(checkProgressPath)
-		}
-		disabled := readDisabledFailures(disabledPath)
-		if CleanupLost(runErr) {
-			stepFailed = true
-			return nil, runErr
-		}
-		if runCtx.Err() != nil {
-			stepFailed = true
-			return nil, context.Cause(runCtx)
-		}
-		env, err := DecodeHeavyVerdict([]byte(stdout.String()))
-		if err != nil {
-			stepFailed = true
-			return nil, drainmodel.Externalf("heavy declaration judge gave no verdict: %v (%v): %s", err, runErr, stderr.String())
-		}
-		if runErr != nil {
-			stepFailed = true
-		}
-		errTail := strings.TrimSpace(stderr.String())
-		var outputReadErrs []string
-		for i := range env {
-			c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
-			if c.Outcome != checkresult.Pass {
-				stepFailed = true
-			}
-			meta := declared[env[i].CheckID]
-			if only != "" && len(env) == 1 {
-				env[i].Disabled = disabled
-			}
-			env[i].Reads, env[i].Needs, env[i].Tools, env[i].Remember = meta.Reads, meta.Needs, meta.Tools, meta.Remember
-			if env[i].OutputReadError != "" {
-				outputReadErrs = append(outputReadErrs, env[i].CheckID+": "+env[i].OutputReadError)
-			}
-			if env[i].Detail == "" && env[i].LogRef == "" && env[i].LogPath == "" && errTail != "" {
-				c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
-				if c.Outcome == checkresult.Unavailable || (c.Outcome == checkresult.Unknown && (c.Detail == checkresult.DetailError || c.Detail == checkresult.DetailStalled)) {
-					env[i].Detail = errTail
-				}
-			}
-		}
-		if len(outputReadErrs) > 0 {
-			HeavySideDutyReport(ctx, "watchdog-output", strings.Join(outputReadErrs, "; "))
-		} else {
-			HeavySideDutyReport(ctx, "watchdog-output", "")
-		}
-		result = append(result, env...)
-		return result, nil
+	if _, exists := declared[only]; !exists {
+		return nil, drainmodel.Externalf("heavy check %s is not declared", only)
 	}
-	return nil, drainmodel.Externalf("heavy check %s is not declared", only)
+	return judgeDeclaration(ctx, cfg, dir, only, "--heavy-tree", "", "", declared)
+}
+
+func judgeDeclaration(ctx context.Context, cfg HeavyJudgeConfig, dir, only, mode, base, head string, declared map[string]HeavyDeclaration) ([]HeavyCheck, error) {
+	rev, err := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	if head == "" {
+		base, head = rev, rev
+	} else if head != rev {
+		return nil, drainmodel.Externalf("required change check %s head %s is not checked out", only, head)
+	}
+	bin := cfg.GateProgram
+	if bin == "" {
+		bin = "tillr-gate"
+	}
+	repoChecksDir, err := settings.ReadChecksDir(dir)
+	if err != nil {
+		return nil, drainmodel.Externalf("heavy declarations unavailable: %v", err)
+	}
+	logs := filepath.Join(cfg.LaneRoot, ".rolling", "logs", rev)
+	args := []string{"checks"}
+	if mode != "" {
+		args = append(args, mode)
+	}
+	args = append(args, "--base", base, "--head", head, "--worktree", dir, "--checks", repoChecksDir, "--logs", logs)
+	if only != "" {
+		args = append(args, "--only", only)
+	}
+	var extraEnv []string
+	extraEnv = append(extraEnv, FixerExtraEnv(ctx)...)
+	var checkProgressPath string
+	if only != "" && HasHeavyStoreProgress(ctx) {
+		rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(rollingDir, 0o755); err != nil {
+			return nil, err
+		}
+		checkProgressPath = filepath.Join(rollingDir, "heavy-check-progress-"+NextHeavyLegacyNonce()+".json")
+		extraEnv = append(extraEnv, "TILLR_GO_SHARDS_PROGRESS_OUT="+checkProgressPath)
+	}
+	isRolling := ctx.Value(HeavyOwnershipKey{}) != nil || isRollingWorktree(cfg.LaneRoot, dir)
+	runCtx, releaseSlot, slotErr := acquireRollingGateSlot(ctx, cfg.LaneRoot, dir, only, rev, isRolling)
+	if slotErr != nil {
+		return nil, slotErr
+	}
+	defer releaseSlot()
+	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Dir = dir
+	childEnv := cfg.env(cfg.baseEnv(), extraEnv...)
+	stepFailed := false
+	stepTmp, stepLock, cleanupTmp := makeHeavyStepTmp(cfg.LaneRoot)
+	if stepTmp != "" {
+		artDest := ""
+		if logs != "" {
+			artDest = filepath.Join(logs, heavyArtifactsDir(only))
+		}
+		defer func() {
+			defer cleanupTmp()
+			if stepFailed && artDest != "" {
+				PreserveTmpArtifacts(stepTmp, artDest, MaxHeavyArtifactsBytes)
+			}
+		}()
+		childEnv = withHeavyStepTmp(childEnv, stepTmp)
+		if artDest != "" {
+			childEnv = append(childEnv, HeavyStepArtifactsEnv+"="+artDest)
+		}
+	}
+	disabledPath := ""
+	if HeavyDisabling(ctx) {
+		// The trunk proof disables a failed test at once: the gate writes each failed
+		// test here and answers pass when nothing else failed.
+		rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(rollingDir, 0o755); err != nil {
+			return nil, err
+		}
+		disabledPath = filepath.Join(rollingDir, "heavy-disabled-"+NextHeavyLegacyNonce()+".json")
+		childEnv = append(childEnv, DisableFailedOutEnv+"="+disabledPath)
+	}
+	subprocenv.WorkerIsolated(childEnv).Apply(cmd)
+	if err := cfg.applyPriority(ctx, cmd); err != nil {
+		return nil, err
+	}
+	var stderr drainmodel.StderrTail
+	cmd.Stderr = &stderr
+	var stdout strings.Builder
+	cmd.Stdout = &stdout
+	stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
+	stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
+	runErr := RunOwnedHeavy(runCtx, cmd, "declaration", stepLock)
+	stopProgressWatch()
+	stopLogWatch()
+	if checkProgressPath != "" {
+		_ = os.Remove(checkProgressPath)
+	}
+	disabled := readDisabledFailures(disabledPath)
+	if CleanupLost(runErr) {
+		stepFailed = true
+		return nil, runErr
+	}
+	if runCtx.Err() != nil {
+		stepFailed = true
+		return nil, context.Cause(runCtx)
+	}
+	env, err := DecodeHeavyVerdict([]byte(stdout.String()))
+	if err != nil {
+		stepFailed = true
+		return nil, drainmodel.Externalf("heavy declaration judge gave no verdict: %v (%v): %s", err, runErr, stderr.String())
+	}
+	if runErr != nil {
+		stepFailed = true
+	}
+	errTail := strings.TrimSpace(stderr.String())
+	var outputReadErrs []string
+	for i := range env {
+		c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
+		if c.Outcome != checkresult.Pass {
+			stepFailed = true
+		}
+		meta := declared[env[i].CheckID]
+		if only != "" && len(env) == 1 {
+			env[i].Disabled = disabled
+		}
+		env[i].Reads, env[i].Needs, env[i].Tools, env[i].Remember = meta.Reads, meta.Needs, meta.Tools, meta.Remember
+		if env[i].OutputReadError != "" {
+			outputReadErrs = append(outputReadErrs, env[i].CheckID+": "+env[i].OutputReadError)
+		}
+		if env[i].Detail == "" && env[i].LogRef == "" && env[i].LogPath == "" && errTail != "" {
+			c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
+			if c.Outcome == checkresult.Unavailable || (c.Outcome == checkresult.Unknown && (c.Detail == checkresult.DetailError || c.Detail == checkresult.DetailStalled)) {
+				env[i].Detail = errTail
+			}
+		}
+	}
+	if len(outputReadErrs) > 0 {
+		HeavySideDutyReport(ctx, "watchdog-output", strings.Join(outputReadErrs, "; "))
+	} else {
+		HeavySideDutyReport(ctx, "watchdog-output", "")
+	}
+	return env, nil
 }
 
 // HeavyChangedPaths compares the commit under proof with the green pointer.

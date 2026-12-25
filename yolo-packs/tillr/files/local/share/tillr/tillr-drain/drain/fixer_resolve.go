@@ -1316,6 +1316,22 @@ func (l *Loop) resolveKeptProvedFixer(ctx context.Context, fixerID string) (bool
 	return resolved, err
 }
 
+// fixerTipChangeBase keeps the last red commit inside the replay range. A newer
+// green pointer cannot bind a replay of the original failure.
+func fixerTipChangeBase(ctx context.Context, root, red, tip string) string {
+	green, err := heavyGreen(ctx, root)
+	if err != nil || green == "" || red == "" || green == red {
+		return ""
+	}
+	if ok, err := checkAncestry(ctx, root, green, red); err != nil || !ok {
+		return ""
+	}
+	if ok, err := checkAncestry(ctx, root, red, tip); err != nil || !ok {
+		return ""
+	}
+	return green
+}
+
 // verifyTrunkFixerBeforeDispatch runs pre-dispatch focused tip verification for a
 // trunk fixer (fixer-main-* or repair-disabled-*) when refs/heads/main has moved
 // past the fixer's last_confirmed_red_tip (design D-TFS3). It runs outside any
@@ -1551,6 +1567,9 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 	failed = append(failed, unpinnableGo...)
 
 	repairCtx := context.WithValue(ctx, heavyRepairKey{}, true)
+	if base := fixerTipChangeBase(ctx, l.cfg.Root, lastConfirmedRedTip, checkedTip); base != "" {
+		repairCtx = withRequiredChange(repairCtx, base, checkedTip)
+	}
 	for _, id := range toRun {
 		if declErr == nil && !fixer.IsNamedGoTestSelector(id) && !declaredAtTip[id] {
 			retired = append(retired, id)

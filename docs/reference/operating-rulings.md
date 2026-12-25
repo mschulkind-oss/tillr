@@ -120,6 +120,10 @@ on a doomed red run.
 *Enforced by:* operator convention (until `tillr-drain` cancels superseded red heavy proofs
 automatically).
 
+While the last completed heavy proof is red, neither elapsed time nor commit count can
+trigger another heavy proof. Wait until landed fixes prove every check that failed in
+that record green, or until the operator explicitly requests a proof.
+
 ### 1.7 Interrupt-driven dispatch scope
 *Settled 2026-12-07.* When operating in interrupt-driven ticket mode, the whale configures
 `dispatch_intake_sources` via `tillr-drain dispatch-scope --interrupt` (`request`, `idea`,

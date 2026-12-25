@@ -525,7 +525,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
-		if r.DeferSettlement || r.NoSupersedeOrdinary {
+		if r.DeferSettlement || r.NoSupersedeOrdinary || run.Result == "red" {
 			return out, nil
 		}
 		newest, e := heavy.GitOutput(ctx, r.Root, "rev-parse", r.Trunk+"^{commit}")
