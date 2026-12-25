@@ -25,6 +25,8 @@ All code-build parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ
 
 [`D-CT4`](./constant-time-critical-paths.md#D-CT4) (2026-12-25) bounds the remaining history-sized reads behind the end-of-pass readiness refresh. The filed request that reported the slow refresh carries that change, so this plan adds no task for it either. The work is in `tools/tillr-drain/` (the loop's hold snapshot, the planner's reads of owed live checks, diagnoses and replacements, and the refresh's phase timing) and its synchronized mirror under `yolo-packs/`. It extends a test that the `constant-time-drain-scale` check already runs, so the gate registrations do not change.
 
+[`D-CT5`](./constant-time-critical-paths.md#D-CT5) (2026-12-25) limits the loop's extra readiness plan to an idle loop. The filed request that asked for it carries that change, so this plan adds no task for it. The work is in `tools/tillr-drain/drain/` (`pass.go`, `trigger.go` and `queue_disposition_test.go`) and its synchronized mirror under `yolo-packs/`. It can land before or after the [`D-CT4`](./constant-time-critical-paths.md#D-CT4) change.
+
 ## Ground truth on HEAD
 
 - Planner pending, fault, and readiness reads use the materialized projections, and the store rebuild command has deterministic database-local watermarks.
