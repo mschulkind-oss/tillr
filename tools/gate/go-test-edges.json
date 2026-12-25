@@ -89,6 +89,7 @@
         "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-view": [
+        "TestArchitecture",
         "TestRecordedVerdictExampleREADME"
       ],
       "github.com/mschulkind-oss/tillr-watch": [
@@ -155,6 +156,9 @@
       "tools/tillr-run/backends/": [
         "TestRecordedVerdictExampleREADME"
       ],
+      "tools/tillr-view/": [
+        "TestArchitecture"
+      ],
       "tools/tillr-watch/rules/": [
         "TestDrainRepeatedItemConflictsRuleCountsDistinctConflictIDsAcrossRetryReraise",
         "TestShippedBackendClosedRuleWithRealProducers",
@@ -187,6 +191,7 @@
       "tools/tillr-land/",
       "tools/tillr-loop/",
       "tools/tillr-run/backends/",
+      "tools/tillr-view/",
       "tools/tillr-watch/rules/",
       "tools/tillr/",
       "tools/tillr/examples/"
@@ -522,6 +527,7 @@
     "read_tests": {
       "tools/tillr-drain/contract/": [
         "TestContractHoldsExamples",
+        "TestContractQueueHoldExamples",
         "TestDispatchableExamples"
       ]
     },

@@ -51,3 +51,17 @@ func TestPlannerRunRecoveryRouterErrorIsFatal(t *testing.T) {
 		t.Fatalf("router error emitted a hold: %+v", decision)
 	}
 }
+
+func TestRunRecoveryDecisionRejectsInvalidDisposition(t *testing.T) {
+	old := runRecoveryStep
+	t.Cleanup(func() { runRecoveryStep = old })
+	for _, state := range []runrecovery.State{runrecovery.StateRunEnded, "not-declared", runrecovery.StateFreshAttempt} {
+		runRecoveryStep = func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error) {
+			return runrecovery.TransitionResult{To: state, Output: runrecovery.EvaluateRunOutput{Action: drainmodel.ActionHold, Reason: "valid-looking hold"}}, nil
+		}
+		decision, err := runRecoveryDecision("item-a", runrecovery.EventEvaluateRun, runrecovery.EvaluateRunInput{})
+		if err == nil || decision.Action != "" {
+			t.Errorf("state %q: got decision %+v, error %v; want an error and no action", state, decision, err)
+		}
+	}
+}

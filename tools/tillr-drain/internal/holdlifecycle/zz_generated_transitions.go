@@ -24,6 +24,65 @@ const (
 	StateCleared               State = "cleared"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func() R, onCandidateFaultHeld func() R, onTriageFaultHeld func() R, onStaleBaseFaultHeld func() R, onStaleBaseRestage func() R, onNonRetryableFaultHeld func() R, onRetryAuthorized func() R, onRetryRefused func() R, onCleared func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateUnheld:
+		if onUnheld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onUnheld(), nil
+	case StateTransientFaultHeld:
+		if onTransientFaultHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onTransientFaultHeld(), nil
+	case StateCandidateFaultHeld:
+		if onCandidateFaultHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateFaultHeld(), nil
+	case StateTriageFaultHeld:
+		if onTriageFaultHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onTriageFaultHeld(), nil
+	case StateStaleBaseFaultHeld:
+		if onStaleBaseFaultHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onStaleBaseFaultHeld(), nil
+	case StateStaleBaseRestage:
+		if onStaleBaseRestage == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onStaleBaseRestage(), nil
+	case StateNonRetryableFaultHeld:
+		if onNonRetryableFaultHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onNonRetryableFaultHeld(), nil
+	case StateRetryAuthorized:
+		if onRetryAuthorized == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRetryAuthorized(), nil
+	case StateRetryRefused:
+		if onRetryRefused == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRetryRefused(), nil
+	case StateCleared:
+		if onCleared == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCleared(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -119,6 +178,55 @@ const (
 	EventClearFault      Event = "clear_fault"
 	EventExplainStatus   Event = "explain_status"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase func() R, onAuthorizeRetry func() R, onAuthorizeRegate func() R, onEvaluatePlan func() R, onDispatchRetry func() R, onClearFault func() R, onExplainStatus func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventRaiseFault:
+		if onRaiseFault == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRaiseFault(), nil
+	case EventSettleStaleBase:
+		if onSettleStaleBase == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleStaleBase(), nil
+	case EventAuthorizeRetry:
+		if onAuthorizeRetry == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAuthorizeRetry(), nil
+	case EventAuthorizeRegate:
+		if onAuthorizeRegate == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAuthorizeRegate(), nil
+	case EventEvaluatePlan:
+		if onEvaluatePlan == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onEvaluatePlan(), nil
+	case EventDispatchRetry:
+		if onDispatchRetry == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onDispatchRetry(), nil
+	case EventClearFault:
+		if onClearFault == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onClearFault(), nil
+	case EventExplainStatus:
+		if onExplainStatus == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onExplainStatus(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

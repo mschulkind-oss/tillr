@@ -138,6 +138,12 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 	}
 	buf.WriteString(")\n\n")
 
+	stateNames := make([]string, 0, len(m.States))
+	for _, st := range m.States {
+		stateNames = append(stateNames, pascalCase(st.Name))
+	}
+	writeMatch(&buf, prefix+"MatchState", stateType, "state", stateNames)
+
 	buf.WriteString("// Valid reports whether s is a declared state.\n")
 	fmt.Fprintf(&buf, "func (s %s) Valid() bool {\n", stateType)
 	buf.WriteString("\tswitch s {\n")
@@ -219,6 +225,12 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		fmt.Fprintf(&buf, "\t%s%s %s = %q\n", eventType, pascalCase(ev.Name), eventType, ev.Name)
 	}
 	buf.WriteString(")\n\n")
+
+	eventNames := make([]string, 0, len(m.Events))
+	for _, ev := range m.Events {
+		eventNames = append(eventNames, pascalCase(ev.Name))
+	}
+	writeMatch(&buf, prefix+"MatchEvent", eventType, "event", eventNames)
 
 	buf.WriteString("// Valid reports whether e is a declared event.\n")
 	fmt.Fprintf(&buf, "func (e %s) Valid() bool {\n", eventType)
@@ -431,6 +443,19 @@ func GenerateGo(m *spec.Machine, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("gofmt generated source: %w\n--- RAW ---\n%s", err, buf.String())
 	}
 	return formatted, nil
+}
+
+func writeMatch(buf *bytes.Buffer, name, enum, kind string, variants []string) {
+	fmt.Fprintf(buf, "// %s requires one callback per declared %s, in declaration order.\n", name, kind)
+	fmt.Fprintf(buf, "func %s[R any](value %s", name, enum)
+	for _, variant := range variants {
+		fmt.Fprintf(buf, ", on%s func() R", variant)
+	}
+	buf.WriteString(") (R, error) {\nvar zero R\nswitch value {\n")
+	for _, variant := range variants {
+		fmt.Fprintf(buf, "case %s%s:\nif on%s == nil { return zero, fmt.Errorf(\"%s: nil arm for %%q\", value) }\nreturn on%s(), nil\n", enum, variant, variant, name, variant)
+	}
+	fmt.Fprintf(buf, "default:\nreturn zero, fmt.Errorf(\"%s: unknown %s %%q\", value)\n}\n}\n\n", name, kind)
 }
 
 func writeTransitionBody(buf *bytes.Buffer, tr spec.Transition, indent, resultType, stateType, errorClass, counterType string) {

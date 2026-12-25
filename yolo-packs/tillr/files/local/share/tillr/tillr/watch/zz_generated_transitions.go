@@ -21,6 +21,50 @@ const (
 	StateSettled      State = "settled"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onUnopened func() R, onFiring func() R, onHolding func() R, onAcknowledged func() R, onSilenced func() R, onResolved func() R, onSettled func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateUnopened:
+		if onUnopened == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onUnopened(), nil
+	case StateFiring:
+		if onFiring == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onFiring(), nil
+	case StateHolding:
+		if onHolding == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onHolding(), nil
+	case StateAcknowledged:
+		if onAcknowledged == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onAcknowledged(), nil
+	case StateSilenced:
+		if onSilenced == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSilenced(), nil
+	case StateResolved:
+		if onResolved == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onResolved(), nil
+	case StateSettled:
+		if onSettled == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSettled(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -66,6 +110,65 @@ const (
 	EventReopen      Event = "reopen"
 	EventRemind      Event = "remind"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onFire func() R, onHold func() R, onWake func() R, onAcknowledge func() R, onSilence func() R, onInvestigate func() R, onSettle func() R, onResolve func() R, onReopen func() R, onRemind func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventFire:
+		if onFire == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onFire(), nil
+	case EventHold:
+		if onHold == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onHold(), nil
+	case EventWake:
+		if onWake == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onWake(), nil
+	case EventAcknowledge:
+		if onAcknowledge == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAcknowledge(), nil
+	case EventSilence:
+		if onSilence == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSilence(), nil
+	case EventInvestigate:
+		if onInvestigate == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onInvestigate(), nil
+	case EventSettle:
+		if onSettle == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettle(), nil
+	case EventResolve:
+		if onResolve == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onResolve(), nil
+	case EventReopen:
+		if onReopen == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onReopen(), nil
+	case EventRemind:
+		if onRemind == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRemind(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

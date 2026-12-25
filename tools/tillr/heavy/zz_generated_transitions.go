@@ -29,6 +29,90 @@ const (
 	StateRetired           State = "retired"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onUnjudged func() R, onRunning func() R, onGreen func() R, onRed func() R, onUnknown func() R, onSuperseded func() R, onFaulted func() R, onWmUnknown func() R, onWmGreen func() R, onWmRed func() R, onGreenRefAbsent func() R, onGreenRefBehind func() R, onGreenRefAtTip func() R, onGreenRefRewritten func() R, onRetired func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateUnjudged:
+		if onUnjudged == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onUnjudged(), nil
+	case StateRunning:
+		if onRunning == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRunning(), nil
+	case StateGreen:
+		if onGreen == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreen(), nil
+	case StateRed:
+		if onRed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRed(), nil
+	case StateUnknown:
+		if onUnknown == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onUnknown(), nil
+	case StateSuperseded:
+		if onSuperseded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSuperseded(), nil
+	case StateFaulted:
+		if onFaulted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onFaulted(), nil
+	case StateWmUnknown:
+		if onWmUnknown == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onWmUnknown(), nil
+	case StateWmGreen:
+		if onWmGreen == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onWmGreen(), nil
+	case StateWmRed:
+		if onWmRed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onWmRed(), nil
+	case StateGreenRefAbsent:
+		if onGreenRefAbsent == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefAbsent(), nil
+	case StateGreenRefBehind:
+		if onGreenRefBehind == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefBehind(), nil
+	case StateGreenRefAtTip:
+		if onGreenRefAtTip == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefAtTip(), nil
+	case StateGreenRefRewritten:
+		if onGreenRefRewritten == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGreenRefRewritten(), nil
+	case StateRetired:
+		if onRetired == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRetired(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -76,6 +160,50 @@ const (
 	EventAdvanceGreenRef  Event = "advance_green_ref"
 	EventRetireLifecycle  Event = "retire_lifecycle"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onBeginProof func() R, onFinishProof func() R, onProjectStatus func() R, onAdvanceWatermark func() R, onEvaluateGreenRef func() R, onAdvanceGreenRef func() R, onRetireLifecycle func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventBeginProof:
+		if onBeginProof == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onBeginProof(), nil
+	case EventFinishProof:
+		if onFinishProof == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onFinishProof(), nil
+	case EventProjectStatus:
+		if onProjectStatus == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onProjectStatus(), nil
+	case EventAdvanceWatermark:
+		if onAdvanceWatermark == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAdvanceWatermark(), nil
+	case EventEvaluateGreenRef:
+		if onEvaluateGreenRef == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onEvaluateGreenRef(), nil
+	case EventAdvanceGreenRef:
+		if onAdvanceGreenRef == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAdvanceGreenRef(), nil
+	case EventRetireLifecycle:
+		if onRetireLifecycle == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRetireLifecycle(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -552,26 +553,16 @@ func idleLanes(r *store.Reader, env Env) ([]Violation, error) {
 			return nil, nil
 		}
 	}
-	hasEdges := tableExists(r, "item_edges")
-	query := `SELECT i.item_id FROM items i WHERE i.state = 'in-queue' AND i.waiting_on = '' AND i.updated_at <= ?`
-	if hasEdges {
-		query += ` AND NOT EXISTS (SELECT 1 FROM item_edges e JOIN items b ON b.item_id = e.blocked_by WHERE e.item_id = i.item_id AND COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from' AND b.state IN ('in-queue','blocked','in-progress'))`
-	}
-	rows, err := r.Query(query+` ORDER BY i.item_id`, cutoff)
+	ids, err := readiness.ReadIdleQueueCandidates(r, cutoff, tableExists(r, "item_edges"))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []Violation
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
+	for _, id := range ids {
 		if env.Held[id] || !env.Offered[id] {
 			continue
 		}
 		out = append(out, Violation{Kind: KindIdleLane, Subject: id, Observed: fmt.Sprintf("%d lane(s) idle, none leased, and item %s is in-queue with no open blocker and no hold, unchanged for over %s", lanes, id, IdleGrace), Stalled: []string{id}})
 	}
-	return out, rows.Err()
+	return out, nil
 }

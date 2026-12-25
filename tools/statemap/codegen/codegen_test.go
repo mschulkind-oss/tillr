@@ -755,3 +755,64 @@ func TestGenerateSQLConflictingRetryBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateGoExhaustiveMatches(t *testing.T) {
+	const machine = `machine match_fixture
+state z_start initial
+state a_done terminal
+event z_finish
+event a_finish
+from z_start on z_finish -> a_done
+from z_start on a_finish -> a_done
+`
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module match_fixture\n\ngo 1.26.0\n")
+	write("match_test.go", `package matchfixture
+import (
+ "strings"
+ "testing"
+)
+func TestMatch(t *testing.T) {
+ first := func() int { return 1 }
+ second := func() int { return 2 }
+ never := func() int { t.Fatal("unselected arm ran"); return -1 }
+ if v,e := TestMatchState(TestStateZStart, first, never); v != 1 || e != nil { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchState(TestStateADone, nil, second); v != 2 || e != nil { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchEvent(TestEventZFinish, first, never); v != 1 || e != nil { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchEvent(TestEventAFinish, nil, second); v != 2 || e != nil { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchState("unknown", never, never); v != 0 || e == nil || !strings.Contains(e.Error(), "unknown state") { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchEvent("unknown", never, never); v != 0 || e == nil || !strings.Contains(e.Error(), "unknown event") { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchState(TestStateADone, first, nil); v != 0 || e == nil || !strings.Contains(e.Error(), "nil arm") { t.Fatalf("%d %v", v, e) }
+ if v,e := TestMatchEvent(TestEventAFinish, first, nil); v != 0 || e == nil || !strings.Contains(e.Error(), "nil arm") { t.Fatalf("%d %v", v, e) }
+}
+`)
+	for _, tc := range []struct{ name, spec, broken string }{
+		{"baseline", machine, ""},
+		{"new state", strings.Replace(strings.Replace(machine, "event z_finish", "state extra terminal\nevent z_finish", 1), "on a_finish -> a_done", "on a_finish -> extra", 1), "TestMatchState"},
+		{"new event", machine + "event divert\nfrom z_start on divert -> a_done\n", "TestMatchEvent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := spec.ParseString("match.sm", tc.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			generated, err := GenerateGo(m, Options{Package: "matchfixture", Prefix: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write("generated.go", string(generated))
+			cmd := exec.Command("go", "test", ".")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if tc.broken == "" && err != nil || tc.broken != "" && (err == nil || !strings.Contains(string(out), "not enough arguments in call to "+tc.broken)) {
+				t.Fatalf("go test: %v\n%s", err, out)
+			}
+		})
+	}
+}

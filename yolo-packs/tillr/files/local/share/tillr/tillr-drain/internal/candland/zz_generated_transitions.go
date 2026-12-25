@@ -31,6 +31,100 @@ const (
 	StateSplitClosed                   State = "split_closed"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onCandidateReady func() R, onCandidateGated func() R, onCandidateEarlyConflictPending func() R, onCandidateFinalConflictPending func() R, onCandidateEarlyLanded func() R, onCandidateFinalLanded func() R, onCandidateRefused func() R, onCandidateHeld func() R, onSplitWaitingParts func() R, onSplitChecking func() R, onSplitFindingRecorded func() R, onSplitExtending func() R, onSplitDefectiveExtending func() R, onSplitExtendRefused func() R, onSplitHeld func() R, onSplitLanded func() R, onSplitClosed func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateCandidateReady:
+		if onCandidateReady == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateReady(), nil
+	case StateCandidateGated:
+		if onCandidateGated == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateGated(), nil
+	case StateCandidateEarlyConflictPending:
+		if onCandidateEarlyConflictPending == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateEarlyConflictPending(), nil
+	case StateCandidateFinalConflictPending:
+		if onCandidateFinalConflictPending == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateFinalConflictPending(), nil
+	case StateCandidateEarlyLanded:
+		if onCandidateEarlyLanded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateEarlyLanded(), nil
+	case StateCandidateFinalLanded:
+		if onCandidateFinalLanded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateFinalLanded(), nil
+	case StateCandidateRefused:
+		if onCandidateRefused == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateRefused(), nil
+	case StateCandidateHeld:
+		if onCandidateHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCandidateHeld(), nil
+	case StateSplitWaitingParts:
+		if onSplitWaitingParts == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitWaitingParts(), nil
+	case StateSplitChecking:
+		if onSplitChecking == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitChecking(), nil
+	case StateSplitFindingRecorded:
+		if onSplitFindingRecorded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitFindingRecorded(), nil
+	case StateSplitExtending:
+		if onSplitExtending == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitExtending(), nil
+	case StateSplitDefectiveExtending:
+		if onSplitDefectiveExtending == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitDefectiveExtending(), nil
+	case StateSplitExtendRefused:
+		if onSplitExtendRefused == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitExtendRefused(), nil
+	case StateSplitHeld:
+		if onSplitHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitHeld(), nil
+	case StateSplitLanded:
+		if onSplitLanded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitLanded(), nil
+	case StateSplitClosed:
+		if onSplitClosed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSplitClosed(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -106,6 +200,50 @@ const (
 	EventSettleSplitCheck        Event = "settle_split_check"
 	EventSettleSplitExtend       Event = "settle_split_extend"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onRoutePostGate func() R, onGateRefused func() R, onResolveLandOutcome func() R, onCompleteLandedCandidate func() R, onAdvanceSplitParent func() R, onSettleSplitCheck func() R, onSettleSplitExtend func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventRoutePostGate:
+		if onRoutePostGate == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRoutePostGate(), nil
+	case EventGateRefused:
+		if onGateRefused == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onGateRefused(), nil
+	case EventResolveLandOutcome:
+		if onResolveLandOutcome == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onResolveLandOutcome(), nil
+	case EventCompleteLandedCandidate:
+		if onCompleteLandedCandidate == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onCompleteLandedCandidate(), nil
+	case EventAdvanceSplitParent:
+		if onAdvanceSplitParent == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAdvanceSplitParent(), nil
+	case EventSettleSplitCheck:
+		if onSettleSplitCheck == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleSplitCheck(), nil
+	case EventSettleSplitExtend:
+		if onSettleSplitExtend == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleSplitExtend(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

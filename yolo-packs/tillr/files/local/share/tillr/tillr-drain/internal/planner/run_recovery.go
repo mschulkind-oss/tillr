@@ -5,13 +5,13 @@ import (
 	"fmt"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 )
 
 var runRecoveryStep = runrecovery.Step
 
 type runRecoveryDisposition struct {
-	state       runrecovery.State
 	action      string
 	reason      string
 	route       string
@@ -23,7 +23,23 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 	if err != nil {
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)
 	}
-	d := runRecoveryDisposition{state: res.To}
+	hold := func() string { return drainmodel.ActionHold }
+	action, err := runrecovery.MatchState(res.To,
+		func() string { return "" }, // run_ended: evaluation must leave the input state
+		hold,                        // retry_breaker_held
+		hold,                        // run_link_missing_held
+		hold,                        // run_unjudged_held
+		hold,                        // repeating_call_held
+		func() string { return runhistory.RepeatActionFreshAttempt }, // fresh_attempt
+		func() string { return drainmodel.ActionRetry },              // generation_cleared
+	)
+	if err != nil {
+		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)
+	}
+	if action == "" {
+		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: unexpected disposition state %q", event, res.To)
+	}
+	var d runRecoveryDisposition
 	switch out := res.Output.(type) {
 	case runrecovery.EvaluateBreakerOutput:
 		d.action, d.reason = out.Action, out.Reason
@@ -36,8 +52,8 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 	default:
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s returned output type %T", event, res.Output)
 	}
-	if d.action == "" {
-		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s returned an empty action", event)
+	if d.action != action {
+		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s returned action %q for state %q, want %q", event, d.action, res.To, action)
 	}
 	if d.action == drainmodel.ActionHold && d.reason == "" {
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s returned a hold without a reason", event)

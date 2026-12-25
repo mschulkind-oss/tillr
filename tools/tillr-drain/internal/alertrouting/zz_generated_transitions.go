@@ -18,6 +18,35 @@ const (
 	StateEscalated State = "escalated"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onEligible func() R, onClaimed func() R, onSettled func() R, onEscalated func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateEligible:
+		if onEligible == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onEligible(), nil
+	case StateClaimed:
+		if onClaimed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onClaimed(), nil
+	case StateSettled:
+		if onSettled == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSettled(), nil
+	case StateEscalated:
+		if onEscalated == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onEscalated(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -60,6 +89,25 @@ const (
 	EventClaim  Event = "claim"
 	EventFinish Event = "finish"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onClaim func() R, onFinish func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventClaim:
+		if onClaim == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onClaim(), nil
+	case EventFinish:
+		if onFinish == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onFinish(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

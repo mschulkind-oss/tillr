@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,6 +270,7 @@ func TestArchitecture(t *testing.T) {
 	// 4. struct Loop field and mutex ceiling in tools/tillr-drain/drain/loop.go.
 	checkLoopCeiling(t)
 	checkMigratedReasonSelectionOwnership(t)
+	checkItemStateEligibilityOwnership(t)
 
 	// 5. Leaf packages cannot build or test parent drain/tillr-drain binaries without a declared go-test-edges.json edge.
 	edges := loadDrainEdges(t)
@@ -850,4 +855,497 @@ func drainCallTargetsParent(call *ast.CallExpr, src string) bool {
 		}
 	}
 	return hasDotTarget && (strings.Contains(src, drainModulePath) || strings.Contains(src, `"tillr-drain"`))
+}
+
+const viewModulePath = "github.com/mschulkind-oss/tillr-view"
+
+type itemEligibilityPackage struct {
+	ImportPath, Dir, Export string
+	GoFiles, CgoFiles       []string
+	DepOnly                 bool
+}
+
+func loadEligibilityPackages(t *testing.T, fset *token.FileSet, root string, patterns ...string) ([]itemEligibilityPackage, types.Importer) {
+	t.Helper()
+	cmd := exec.Command("go", append([]string{"list", "-deps", "-export", "-json"}, patterns...)...)
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list in %s: %v\n%s", root, err, &stderr)
+	}
+	exports := map[string]string{}
+	var packages []itemEligibilityPackage
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var p itemEligibilityPackage
+		if err := dec.Decode(&p); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		exports[p.ImportPath] = p.Export
+		if !p.DepOnly {
+			packages = append(packages, p)
+		}
+	}
+	return packages, importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) })
+}
+
+func checkItemStateEligibilityOwnership(t *testing.T) {
+	t.Helper()
+	for _, root := range []string{".", "../tillr-view"} {
+		fset := token.NewFileSet()
+		packages, imp := loadEligibilityPackages(t, fset, root, "./...")
+		conf := types.Config{Importer: imp}
+		for _, p := range packages {
+			if p.ImportPath == internalPrefix+"planner" || p.ImportPath == drainModulePath+"/readiness" {
+				continue
+			}
+			var files []*ast.File
+			for _, name := range append(p.GoFiles, p.CgoFiles...) {
+				file, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, file)
+			}
+			info := newEligibilityTypes()
+			if _, err := conf.Check(p.ImportPath, fset, files, info); err != nil {
+				t.Fatalf("type-check %s: %v", p.ImportPath, err)
+			}
+			for _, file := range files {
+				path := strings.TrimPrefix(p.ImportPath+"/"+filepath.Base(fset.Position(file.Pos()).Filename), drainModulePath+"/")
+				path = strings.Replace(path, viewModulePath+"/", "../tillr-view/", 1)
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil || itemStateReaderAllowances[path+":"+fn.Name.Name] != "" {
+						continue
+					}
+					for _, pos := range itemEligibilityPredicates(fn, info) {
+						t.Errorf("%s:%d: %s selects items by raw state; dispatch eligibility belongs to planner/readiness", path, fset.Position(pos).Line, fn.Name.Name)
+					}
+				}
+			}
+		}
+	}
+}
+
+// These functions read state for recovery/mutation, archival, display, or an
+// open-items superset. They do not decide whether to dispatch an item.
+var itemStateReaderAllowances = map[string]string{
+	"alarms/alarms.go:readHolds":                                         "open-items superset for alarms",
+	"lanestate/read.go:AbandonedPendingWork":                             "reclaim an abandoned pending lane",
+	"internal/procguard/orphan.go:GatherReapEvidence":                    "identify orphaned runs to reap",
+	"internal/procguard/orphan.go:ReapDeadLoopRuns":                      "revalidate an orphan before reaping it",
+	"internal/splitclosing/split_closing.go:Advance":                     "advance a recorded split wait",
+	"internal/splitclosing/split_closing.go:currentRun":                  "verify a recorded split wait",
+	"internal/contextdag/leaves.go:BuildOpsOpenDefects":                  "display open defects",
+	"internal/dutysched/unified.go:readStarvedAdmission":                 "identify recorded holds for operator duty",
+	"internal/dutysched/unified.go:nameTrunkFixer":                       "name the live trunk-recovery owner",
+	"internal/fixerloop/fixer_resolve.go:AwaitedFixers":                  "find fixers linked from existing waits",
+	"internal/invariants/check.go:loadActiveItems":                       "open-items superset for worktree audit",
+	"internal/invariants/check.go:blockedCycles":                         "open dependency graph for cycle audit",
+	"internal/invariants/file.go:wire":                                   "revalidate the target of a defect edge",
+	"internal/unrelatedstop/unrelatedstop.go:Find":                       "recover a recorded unrelated-stop incident",
+	"internal/selfheal/self_heal.go:SelfHealInterruptedRuns":             "authorize recovery of an interrupted run, not dispatch it",
+	"drain/comments.go:settleCommentOutcome2":                            "settle the completed comment intake",
+	"drain/comments.go:completeNeedsHelpItem":                            "release an answered design wait",
+	"drain/design_unanswered.go:settleUnansweredDesignRuns":              "settle an ended design run",
+	"drain/designer.go:replaceFailedDesigner":                            "replace a failed design seat",
+	"drain/fixer_resolve.go:releaseGeneratedTriage":                      "release triage after proof",
+	"drain/fixer_resolve.go:resolveProvedFixers":                         "close fixers after proof",
+	"drain/fixer_resolve.go:cancelStaleQueuedFixers":                     "close obsolete unstarted fixers",
+	"drain/fixer_resolve.go:cancelStaleQueuedHeavyRepairs":               "close obsolete unstarted repairs",
+	"drain/fixer_resolve.go:resolveProvedDefects":                        "close defects after proof",
+	"drain/heavy_loop.go:refreshTrunkCache":                              "read open repair items for trunk accounting",
+	"drain/held_lane.go:releaseIdleHeldCandidates":                       "release retained lane leases",
+	"drain/owner_answer.go:settleOwnerAnswers":                           "apply answers to existing waits",
+	"drain/remote_sync_filing.go:fileOrUpdateRemoteSyncItemLocked":       "update an existing sync-repair wait",
+	"drain/terminal_item.go:reconcileLandedItems":                        "reconcile landed items with receipts",
+	"drain/terminal_item.go:findUnreconciledLandedItems":                 "find landed items with missing state receipts",
+	"drain/test_fix_hold.go:resolveProvedTestFixes":                      "release existing test-fix waits after proof",
+	"drain/trunk.go:fileSingleScopedFixer":                               "update an existing fixer and its dependents",
+	"drain/trunk_release.go:releasableItemWait":                          "validate an existing wait before release",
+	"drain/trunk_release.go:claimHeldInTx":                               "revalidate a hold before mutating it",
+	"drain/trunk_release.go:releaseTrunkAcquittals":                      "release waits after trunk proof",
+	"main.go:cutoffAdmissionBreakdown":                                   "display counts for the cutoff report",
+	"../tillr-view/control_room.go:projectControlRoomOQRunway":           "display owner questions",
+	"../tillr-view/control_room_metrics.go:ensureItemTimelineFallback":   "display historical state counts",
+	"../tillr-view/control_room_metrics.go:projectControlRoomQueueFront": "display queued and blocked counts",
+	"../tillr-view/serveread.go:enrichSnapshotItems":                     "hydrate display metadata",
+	"../tillr-view/serveread.go:enrichOpenItems":                         "hydrate display metadata",
+	"../tillr-view/serveread.go:readItem":                                "display an individual item's state",
+	"../tillr-view/serveread.go:ProjectItemStateFromPartition":           "project an item to the view's display buckets",
+	"../tillr-view/serveread.go:queuedItemIDs":                           "limit history hydration, not eligibility",
+	"../tillr-view/waiting.go:assembleWaitingRows":                       "display waits and their movers",
+}
+
+func newEligibilityTypes() *types.Info {
+	return &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+}
+
+func itemStateField(sel *types.Selection) bool {
+	if sel == nil || sel.Kind() != types.FieldVal || sel.Obj().Name() != "State" {
+		return false
+	}
+	recv := sel.Recv()
+	if ptr, ok := recv.(*types.Pointer); ok {
+		recv = ptr.Elem()
+	}
+	named, ok := types.Unalias(recv).(*types.Named)
+	if !ok {
+		return false
+	}
+	switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
+	case viewModulePath + ".storeItem", internalPrefix + "planner.ItemRow", drainModulePath + "/readiness.Item",
+		"github.com/mschulkind-oss/tillr/statepartition.Item", "github.com/mschulkind-oss/tillr-item/rollup.Item":
+		return true
+	}
+	return false
+}
+
+var (
+	itemSQLTable         = regexp.MustCompile(`(?i)\b(?:from|join)\s+["\x60]?items\b["\x60]?(?:\s+(?:as\s+)?([a-z_][a-z_0-9]*))?`)
+	itemSQLFilter        = regexp.MustCompile(`(?i)\b(?:where|on|and|or)\b`)
+	itemSQLStateName     = `(?:\b([a-z_][a-z_0-9]*)\s*\.\s*)?["\x60]?\bstate\b["\x60]?`
+	itemSQLState         = regexp.MustCompile(`(?i)` + itemSQLStateName + `\s*(?:(?:not\s+)?in\s*\([^)]*\)|(?:=|==|!=|<>)\s*(?:\?|['"][^'"]+['"]))`)
+	itemSQLStateReversed = regexp.MustCompile(`(?i)(?:\?|['"](?:in-queue|blocked)['"])\s*(?:=|==|!=|<>)\s*` + itemSQLStateName)
+	itemSQLColumn        = regexp.MustCompile(`(?i)^` + itemSQLStateName + `(?:\s|$)`)
+	itemSQLSelect        = regexp.MustCompile(`(?is)^\s*select\s+(.*?)\s+from\b`)
+	itemSQLVariant       = regexp.MustCompile(`(?i)['"](?:in-queue|blocked)['"]`)
+)
+
+func itemEligibilityPredicates(fn *ast.FuncDecl, info *types.Info) []token.Pos {
+	object := func(expr ast.Expr) types.Object {
+		if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+			return info.ObjectOf(id)
+		}
+		return nil
+	}
+	isVariant := func(v string) bool { return v == "in-queue" || v == "blocked" }
+	states := map[types.Object]bool{}
+	variants := map[types.Object]bool{}
+	sets := map[types.Object]bool{}
+	queries := map[types.Object]string{}
+	rows := map[types.Object]string{}
+	isState := func(expr ast.Expr) bool {
+		if x, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok {
+			return itemStateField(info.Selections[x])
+		}
+		return states[object(expr)]
+	}
+	isEligibilityValue := func(expr ast.Expr) bool {
+		if val := info.Types[expr].Value; val != nil && val.Kind() == constant.String {
+			return isVariant(constant.StringVal(val))
+		}
+		return variants[object(expr)]
+	}
+	containsValue := func(expr ast.Expr) bool {
+		if lit, ok := ast.Unparen(expr).(*ast.CompositeLit); ok {
+			for _, elt := range lit.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					elt = kv.Key
+				}
+				if isEligibilityValue(elt) {
+					return true
+				}
+			}
+		}
+		return sets[object(expr)]
+	}
+	var sqlText func(ast.Expr) string
+	sqlText = func(expr ast.Expr) string {
+		if val := info.Types[expr].Value; val != nil && val.Kind() == constant.String {
+			return constant.StringVal(val)
+		}
+		switch x := ast.Unparen(expr).(type) {
+		case *ast.BinaryExpr:
+			if x.Op == token.ADD {
+				return sqlText(x.X) + sqlText(x.Y)
+			}
+		case *ast.CallExpr:
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && len(x.Args) > 0 {
+				if obj := info.Uses[sel.Sel]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "fmt" && obj.Name() == "Sprintf" {
+					return sqlText(x.Args[0])
+				}
+			}
+		}
+		return queries[object(expr)]
+	}
+	storeCall := func(call *ast.CallExpr) *ast.SelectorExpr {
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || info.Selections[sel] == nil || info.Selections[sel].Obj().Pkg() == nil {
+			return nil
+		}
+		path := info.Selections[sel].Obj().Pkg().Path()
+		if path == "github.com/mschulkind-oss/tillr/store" || path == "database/sql" {
+			return sel
+		}
+		return nil
+	}
+	query := func(expr ast.Expr) (string, bool) {
+		call, ok := ast.Unparen(expr).(*ast.CallExpr)
+		if !ok {
+			return "", false
+		}
+		sel := storeCall(call)
+		if sel == nil {
+			return "", false
+		}
+		switch sel.Sel.Name {
+		case "Query", "QueryRow":
+			return sqlText(call.Args[0]), true
+		case "QueryContext", "QueryRowContext":
+			return sqlText(call.Args[1]), true
+		}
+		return "", false
+	}
+	// Propagate within the function by object identity, not spelling. Iterate to
+	// cover alias chains and assignments in branches without assuming an execution order.
+	for changed := true; changed; {
+		changed = false
+		mark := func(set map[types.Object]bool, obj types.Object, yes bool) {
+			if obj != nil && yes && !set[obj] {
+				set[obj] = true
+				changed = true
+			}
+		}
+		copyAssignment := func(lhs, rhs ast.Expr) {
+			obj := object(lhs)
+			if obj == nil {
+				return
+			}
+			mark(states, obj, isState(rhs))
+			mark(variants, obj, isEligibilityValue(rhs))
+			mark(sets, obj, containsValue(rhs))
+			if q := sqlText(rhs); itemSQLTable.MatchString(q) && queries[obj] == "" {
+				queries[obj] = q
+				changed = true
+			}
+			q, ok := query(rhs)
+			if !ok {
+				q = rows[object(rhs)]
+			}
+			if itemSQLTable.MatchString(q) && rows[obj] == "" {
+				rows[obj] = q
+				changed = true
+			}
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.AssignStmt:
+				if n.Tok == token.DEFINE || n.Tok == token.ASSIGN {
+					for i, rhs := range n.Rhs {
+						copyAssignment(n.Lhs[i], rhs)
+					}
+				}
+			case *ast.ValueSpec:
+				for i, rhs := range n.Values {
+					copyAssignment(n.Names[i], rhs)
+				}
+			case *ast.CallExpr:
+				sel := storeCall(n)
+				if sel == nil || sel.Sel.Name != "Scan" {
+					break
+				}
+				q := rows[object(sel.X)]
+				if q == "" {
+					q, _ = query(sel.X)
+				}
+				if !itemSQLTable.MatchString(q) {
+					break
+				}
+				columns := itemSQLSelect.FindStringSubmatch(q)
+				if columns == nil {
+					break
+				}
+				for i, col := range splitItemSQLColumns(columns[1]) {
+					if i >= len(n.Args) {
+						break
+					}
+					match := itemSQLColumn.FindStringSubmatch(strings.TrimSpace(col))
+					if match == nil || !itemSQLColumnBelongsToItems(q, match[1]) {
+						continue
+					}
+					if arg, ok := n.Args[i].(*ast.UnaryExpr); ok && arg.Op == token.AND {
+						mark(states, object(arg.X), true)
+					}
+				}
+			}
+			return true
+		})
+	}
+	var violations []token.Pos
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		found := false
+		switch n := node.(type) {
+		case *ast.BinaryExpr:
+			found = (n.Op == token.EQL || n.Op == token.NEQ) && (isState(n.X) && isEligibilityValue(n.Y) || isState(n.Y) && isEligibilityValue(n.X))
+		case *ast.SwitchStmt:
+			if n.Tag != nil && isState(n.Tag) {
+				for _, stmt := range n.Body.List {
+					for _, arm := range stmt.(*ast.CaseClause).List {
+						found = found || isEligibilityValue(arm)
+					}
+				}
+			}
+		case *ast.IndexExpr:
+			found = isState(n.Index) && containsValue(n.X)
+		case *ast.CallExpr:
+			if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+				if obj := info.Uses[sel.Sel]; obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "slices" && obj.Name() == "Contains" && len(n.Args) == 2 {
+					found = containsValue(n.Args[0]) && isState(n.Args[1])
+				}
+			}
+			if q, ok := query(n); ok {
+				firstArg := 1
+				if strings.HasSuffix(n.Fun.(*ast.SelectorExpr).Sel.Name, "Context") {
+					firstArg++
+				}
+				found = rawItemStateSQL(q, n.Args[firstArg:], isEligibilityValue)
+			}
+		case *ast.AssignStmt:
+			if n.Tok == token.ADD_ASSIGN && len(n.Lhs) == 1 {
+				found = rawItemStateSQL(sqlText(n.Lhs[0])+sqlText(n.Rhs[0]), nil, isEligibilityValue)
+			}
+		}
+		if found {
+			violations = append(violations, node.Pos())
+		}
+		return true
+	})
+	return violations
+}
+
+func itemSQLColumnBelongsToItems(query, qualifier string) bool {
+	if qualifier == "" || strings.EqualFold(qualifier, "items") {
+		return true
+	}
+	for _, match := range itemSQLTable.FindAllStringSubmatch(query, -1) {
+		if strings.EqualFold(qualifier, match[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func rawItemStateSQL(query string, args []ast.Expr, isEligibilityValue func(ast.Expr) bool) bool {
+	if !itemSQLTable.MatchString(query) {
+		return false
+	}
+	filter := itemSQLFilter.FindStringIndex(query)
+	if filter == nil {
+		return false
+	}
+	clause := query[filter[0]:]
+	for _, re := range []*regexp.Regexp{itemSQLState, itemSQLStateReversed} {
+		for _, match := range re.FindAllStringSubmatchIndex(clause, -1) {
+			qualifier := ""
+			if match[2] >= 0 {
+				qualifier = clause[match[2]:match[3]]
+			}
+			if !itemSQLColumnBelongsToItems(query, qualifier) {
+				continue
+			}
+			predicate := clause[match[0]:match[1]]
+			if itemSQLVariant.MatchString(predicate) {
+				return true
+			}
+			start := strings.Count(query[:filter[0]+match[0]], "?")
+			for i := start; i < min(len(args), start+strings.Count(predicate, "?")); i++ {
+				if isEligibilityValue(args[i]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func splitItemSQLColumns(list string) []string {
+	var cols []string
+	start, depth := 0, 0
+	var literal rune
+	for i, r := range list {
+		if literal != 0 {
+			if r == literal {
+				literal = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"', '`':
+			literal = r
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				cols = append(cols, list[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(cols, list[start:])
+}
+
+func TestItemStateEligibilityOwnership(t *testing.T) {
+	const fixture = `package main
+import (
+ "database/sql"
+ "slices"
+)
+type storeItem struct { State string }
+type unrelated struct { State string }
+const queued = "in-queue"
+func selector(it storeItem) bool { return it.State == queued }
+func alias(it *storeItem) bool { s := it.State; var copy = s; choice := queued; return choice != copy }
+func taggedSwitch(it storeItem) { switch s := it.State; s { case "blocked": } }
+func conditional(it storeItem) { if "blocked" == it.State {} }
+func contains(it storeItem) bool { states := []string{queued}; return slices.Contains(states, it.State) }
+func mapLookup(it storeItem) bool { states := map[string]bool{"blocked": true}; return states[it.State] }
+func literalSQL(db *sql.DB) { db.Query("SELECT item_id FROM items i WHERE i.state IN ('in-queue')") }
+func reverseSQL(db *sql.DB) { db.Query("SELECT * FROM items AS i WHERE 'blocked' = i.state") }
+func boundSQL(db *sql.DB) { q := "SELECT * FROM items WHERE state = ?"; arg := queued; db.Query(q, arg) }
+func scannedState(db *sql.DB) bool {
+ var id, read string
+ db.QueryRow("SELECT COALESCE(item_id, ''), i.state FROM items i").Scan(&id, &read)
+ s := read
+ return s == "blocked"
+}
+func display(it storeItem) string { return it.State }
+func projection(it storeItem, ready bool) bool { return ready && it.State != "finished" }
+func unrelatedState(x unrelated) bool { return x.State == "blocked" }
+func shadowedVariable(it storeItem) bool { state := it.State; _ = state; { state := "run"; return state == queued } }
+func noFilter(db *sql.DB) { db.Query("SELECT state FROM items") }
+func runsSQL(db *sql.DB) { db.Query("SELECT state FROM runs WHERE state = 'blocked'") }
+func joinedRunState(db *sql.DB) { db.Query("SELECT * FROM runs r JOIN items i ON i.item_id = r.item_id WHERE r.state = 'blocked'") }
+func boundNonState(db *sql.DB) { db.Query("SELECT * FROM items WHERE item_id = ? AND state = ?", "blocked", "closed") }
+func mutation(db *sql.DB) { db.Exec("UPDATE items SET state='blocked'") }
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "fixture.go", fixture, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := newEligibilityTypes()
+	_, imp := loadEligibilityPackages(t, fset, ".", "database/sql", "slices")
+	conf := types.Config{Importer: imp}
+	if _, err := conf.Check(viewModulePath, fset, []*ast.File{f}, info); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"selector": true, "alias": true, "taggedSwitch": true, "conditional": true, "contains": true,
+		"mapLookup": true, "literalSQL": true, "reverseSQL": true, "boundSQL": true, "scannedState": true,
+	}
+	for _, decl := range f.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			if violations := itemEligibilityPredicates(fn, info); (len(violations) > 0) != want[fn.Name.Name] {
+				t.Errorf("%s: got %d violations; want violation: %t", fn.Name.Name, len(violations), want[fn.Name.Name])
+			}
+		}
+	}
 }

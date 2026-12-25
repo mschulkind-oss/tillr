@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
@@ -2805,28 +2806,20 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			if !l.nonLanding {
-				var blockedIDs []string
-				for _, row := range items {
-					if row.ItemID != d.ItemID && row.State == StateBlocked {
-						blockedIDs = append(blockedIDs, row.ItemID)
-					}
-				}
+				blockedIDs := internalplanner.DesignContinuationReservationCandidates(items, d.ItemID)
 				conflicts, err := item.ReadConflictsForItems(tx.Reader(), blockedIDs)
 				if err != nil {
 					return err
 				}
-				for _, row := range items {
-					if row.ItemID == d.ItemID || row.State != StateBlocked {
-						continue
-					}
-					c := conflicts[row.ItemID]
-					if origin := designContinuationWork(c, designHistory[c.DesignRunID]); origin != nil && !isExpressLane(d.LaneID) && origin.Decision.LaneID == d.LaneID {
-						waiting, _, err := item.ReadWaitingOn(tx.Reader(), row.ItemID)
+				for _, id := range blockedIDs {
+					c := conflicts[id]
+					if internalplanner.ReservesDesignContinuationLane(c, designHistory[c.DesignRunID], d.LaneID) {
+						waiting, _, err := item.ReadWaitingOn(tx.Reader(), id)
 						if err != nil {
 							return err
 						}
 						if !c.HasIndependentWait(waiting) {
-							return decline("lane is reserved for the design continuation of "+row.ItemID, row.ItemID+" to release its design lane")
+							return decline("lane is reserved for the design continuation of "+id, id+" to release its design lane")
 						}
 					}
 				}

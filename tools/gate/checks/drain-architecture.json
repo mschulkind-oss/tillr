@@ -25,6 +25,7 @@
     "tools/tillr-loop/",
     "tools/tillr-roll/",
     "tools/tillr-run/",
+    "tools/tillr-view/",
     "tools/tillr/"
   ],
   "tools": [

@@ -26,6 +26,75 @@ const (
 	StateFailed          State = "failed"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onInitialized func() R, onStoreChecked func() R, onCheckedOut func() R, onVerified func() R, onBuilt func() R, onSmoked func() R, onLoopChecked func() R, onSchemaStaged func() R, onInstalled func() R, onAwaitingRestart func() R, onRolled func() R, onFailed func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateInitialized:
+		if onInitialized == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onInitialized(), nil
+	case StateStoreChecked:
+		if onStoreChecked == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onStoreChecked(), nil
+	case StateCheckedOut:
+		if onCheckedOut == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onCheckedOut(), nil
+	case StateVerified:
+		if onVerified == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onVerified(), nil
+	case StateBuilt:
+		if onBuilt == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onBuilt(), nil
+	case StateSmoked:
+		if onSmoked == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSmoked(), nil
+	case StateLoopChecked:
+		if onLoopChecked == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onLoopChecked(), nil
+	case StateSchemaStaged:
+		if onSchemaStaged == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onSchemaStaged(), nil
+	case StateInstalled:
+		if onInstalled == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onInstalled(), nil
+	case StateAwaitingRestart:
+		if onAwaitingRestart == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onAwaitingRestart(), nil
+	case StateRolled:
+		if onRolled == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRolled(), nil
+	case StateFailed:
+		if onFailed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onFailed(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -75,6 +144,70 @@ const (
 	EventConfirmRestart Event = "confirm_restart"
 	EventFail           Event = "fail"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onCheckStore func() R, onCheckout func() R, onVerify func() R, onBuild func() R, onSmoke func() R, onCheckLoop func() R, onApplyInstall func() R, onFinalizeRoll func() R, onRequestRestart func() R, onConfirmRestart func() R, onFail func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventCheckStore:
+		if onCheckStore == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onCheckStore(), nil
+	case EventCheckout:
+		if onCheckout == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onCheckout(), nil
+	case EventVerify:
+		if onVerify == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onVerify(), nil
+	case EventBuild:
+		if onBuild == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onBuild(), nil
+	case EventSmoke:
+		if onSmoke == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSmoke(), nil
+	case EventCheckLoop:
+		if onCheckLoop == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onCheckLoop(), nil
+	case EventApplyInstall:
+		if onApplyInstall == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onApplyInstall(), nil
+	case EventFinalizeRoll:
+		if onFinalizeRoll == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onFinalizeRoll(), nil
+	case EventRequestRestart:
+		if onRequestRestart == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRequestRestart(), nil
+	case EventConfirmRestart:
+		if onConfirmRestart == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onConfirmRestart(), nil
+	case EventFail:
+		if onFail == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onFail(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

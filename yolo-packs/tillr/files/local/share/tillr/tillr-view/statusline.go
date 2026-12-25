@@ -21,7 +21,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
-	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -488,27 +487,17 @@ func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary,
 // the edge-unblocked queue and a blocked count, using one indexed primary-key lookup on
 // item_edges for in-queue items not currently running.
 func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoff *heavy.MilestoneCutoff) (queue []readiness.QueueItem, admittedQueued *int, blocked int, err error) {
-	var candidateIDs []string
+	itemsForReadiness := make([]readiness.Item, 0, len(items))
+	for _, it := range items {
+		itemsForReadiness = append(itemsForReadiness, readiness.Item{ItemID: it.ItemID, State: it.State})
+	}
+	candidateIDs, blocked, err := readiness.QueueCandidates(r, itemsForReadiness, activeItems)
+	if err != nil {
+		return nil, nil, 0, err
+	}
 	var admittedCount int
 	if cutoff != nil {
 		admittedQueued = &admittedCount
-	}
-	for _, it := range items {
-		switch it.State {
-		case itemmeta.StateBlocked:
-			blocked++
-		case itemmeta.StateInQueue:
-			if !activeItems[it.ItemID] {
-				candidateIDs = append(candidateIDs, it.ItemID)
-			}
-		}
-	}
-	if len(candidateIDs) == 0 {
-		return queue, admittedQueued, blocked, nil
-	}
-	blockedByEdge, err := readBlockedInQueueItems(r, candidateIDs)
-	if err != nil {
-		return nil, nil, 0, err
 	}
 	itemByID := make(map[string]storeItem, len(items))
 	if cutoff != nil {
@@ -517,10 +506,6 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 		}
 	}
 	for _, id := range candidateIDs {
-		if blockedByEdge[id] {
-			blocked++
-			continue
-		}
 		behindCutoff := cutoff != nil && statuslineMilestoneCutoffHolds(cutoff, itemByID[id])
 		if !behindCutoff {
 			admittedCount++
@@ -569,62 +554,6 @@ func statuslineIsGeneratedRepair(itemID string) bool {
 		}
 	}
 	return false
-}
-
-func readBlockedInQueueItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	if len(itemIDs) == 0 {
-		return out, nil
-	}
-	var hasKind bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		if isMissingTable(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	const chunk = 400
-	for start := 0; start < len(itemIDs); start += chunk {
-		end := start + chunk
-		if end > len(itemIDs) {
-			end = len(itemIDs)
-		}
-		batch := itemIDs[start:end]
-		args := make([]any, 0, len(batch)+3)
-		for _, id := range batch {
-			args = append(args, id)
-		}
-		args = append(args, itemmeta.StateLanded, itemmeta.StateResolvedElsewhere, itemmeta.StateClosed)
-		query := `SELECT DISTINCT e.item_id
-			FROM item_edges e
-			JOIN items dep ON dep.item_id = e.blocked_by
-			WHERE e.item_id IN (` + sqlPlaceholders(len(batch)) + `)
-			  AND dep.state NOT IN (?, ?, ?)`
-		if hasKind {
-			query += ` AND COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from'`
-		}
-		rows, err := r.Query(query, args...)
-		if err != nil {
-			if isMissingTable(err) {
-				return out, nil
-			}
-			return nil, err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[id] = true
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return out, nil
 }
 
 // readStatuslineCutoffStarvation reads the planner's latest transition. Blocker updates

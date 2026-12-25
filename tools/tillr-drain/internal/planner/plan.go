@@ -1444,6 +1444,25 @@ func (p *planner) reserveWorkerLanes(items []ItemRow, released map[string]bool) 
 	}
 }
 
+// DesignContinuationReservationCandidates narrows the live claim recheck to
+// blocked items other than the item being claimed.
+func DesignContinuationReservationCandidates(items []ItemRow, claimingID string) []string {
+	var ids []string
+	for _, row := range items {
+		if row.ItemID != claimingID && row.State == drainmodel.StateBlocked {
+			ids = append(ids, row.ItemID)
+		}
+	}
+	return ids
+}
+
+// ReservesDesignContinuationLane checks the retained lane before the caller
+// reads the live wait to confirm that the reservation still applies.
+func ReservesDesignContinuationLane(c item.Conflict, work *PendingWork, laneID string) bool {
+	origin := designContinuationWork(c, work)
+	return origin != nil && !drainmodel.IsExpressLane(laneID) && origin.Decision.LaneID == laneID
+}
+
 func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEdge) ([]bool, error) {
 	p.pausedBlocked = map[string]bool{}
 	p.pausedReserved = map[string]string{}

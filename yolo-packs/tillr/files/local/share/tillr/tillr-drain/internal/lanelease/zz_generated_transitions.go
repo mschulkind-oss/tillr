@@ -22,6 +22,55 @@ const (
 	StateReclaimed          State = "reclaimed"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onFree func() R, onLeased func() R, onRetainingCandidate func() R, onExamining func() R, onReadOnlyGroup func() R, onPreserved func() R, onReclaiming func() R, onReclaimed func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateFree:
+		if onFree == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onFree(), nil
+	case StateLeased:
+		if onLeased == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onLeased(), nil
+	case StateRetainingCandidate:
+		if onRetainingCandidate == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRetainingCandidate(), nil
+	case StateExamining:
+		if onExamining == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onExamining(), nil
+	case StateReadOnlyGroup:
+		if onReadOnlyGroup == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onReadOnlyGroup(), nil
+	case StatePreserved:
+		if onPreserved == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onPreserved(), nil
+	case StateReclaiming:
+		if onReclaiming == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onReclaiming(), nil
+	case StateReclaimed:
+		if onReclaimed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onReclaimed(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -69,6 +118,65 @@ const (
 	EventCompleteReclaim      Event = "complete_reclaim"
 	EventAbortReclaim         Event = "abort_reclaim"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onLease func() R, onRetainCandidate func() R, onClaimExamination func() R, onHandoffReadOnlyGroup func() R, onRestoreExamination func() R, onPreserve func() R, onRelease func() R, onBeginReclaim func() R, onCompleteReclaim func() R, onAbortReclaim func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventLease:
+		if onLease == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onLease(), nil
+	case EventRetainCandidate:
+		if onRetainCandidate == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRetainCandidate(), nil
+	case EventClaimExamination:
+		if onClaimExamination == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onClaimExamination(), nil
+	case EventHandoffReadOnlyGroup:
+		if onHandoffReadOnlyGroup == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onHandoffReadOnlyGroup(), nil
+	case EventRestoreExamination:
+		if onRestoreExamination == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRestoreExamination(), nil
+	case EventPreserve:
+		if onPreserve == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onPreserve(), nil
+	case EventRelease:
+		if onRelease == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRelease(), nil
+	case EventBeginReclaim:
+		if onBeginReclaim == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onBeginReclaim(), nil
+	case EventCompleteReclaim:
+		if onCompleteReclaim == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onCompleteReclaim(), nil
+	case EventAbortReclaim:
+		if onAbortReclaim == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAbortReclaim(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

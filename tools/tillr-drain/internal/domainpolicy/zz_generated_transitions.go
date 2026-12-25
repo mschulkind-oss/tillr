@@ -18,6 +18,35 @@ const (
 	StateRouted    State = "routed"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onHeld func() R, onWhaleHeld func() R, onOwnerWait func() R, onRouted func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateHeld:
+		if onHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onHeld(), nil
+	case StateWhaleHeld:
+		if onWhaleHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onWhaleHeld(), nil
+	case StateOwnerWait:
+		if onOwnerWait == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onOwnerWait(), nil
+	case StateRouted:
+		if onRouted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRouted(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -57,6 +86,35 @@ const (
 	EventAnswer             Event = "answer"
 	EventClear              Event = "clear"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onTimeout func() R, onRouteOwnerQuestion func() R, onAnswer func() R, onClear func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventTimeout:
+		if onTimeout == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onTimeout(), nil
+	case EventRouteOwnerQuestion:
+		if onRouteOwnerQuestion == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRouteOwnerQuestion(), nil
+	case EventAnswer:
+		if onAnswer == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAnswer(), nil
+	case EventClear:
+		if onClear == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onClear(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

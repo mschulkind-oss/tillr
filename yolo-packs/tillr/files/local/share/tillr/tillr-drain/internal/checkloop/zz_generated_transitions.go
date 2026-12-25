@@ -19,6 +19,40 @@ const (
 	StateRoundHeld     State = "round_held"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onRoundClosed func() R, onRoundChecking func() R, onRoundPassed func() R, onRoundReturned func() R, onRoundHeld func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateRoundClosed:
+		if onRoundClosed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRoundClosed(), nil
+	case StateRoundChecking:
+		if onRoundChecking == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRoundChecking(), nil
+	case StateRoundPassed:
+		if onRoundPassed == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRoundPassed(), nil
+	case StateRoundReturned:
+		if onRoundReturned == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRoundReturned(), nil
+	case StateRoundHeld:
+		if onRoundHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRoundHeld(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -59,6 +93,25 @@ const (
 	EventBeginRound  Event = "begin_round"
 	EventSettleRound Event = "settle_round"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onBeginRound func() R, onSettleRound func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventBeginRound:
+		if onBeginRound == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onBeginRound(), nil
+	case EventSettleRound:
+		if onSettleRound == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleRound(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {

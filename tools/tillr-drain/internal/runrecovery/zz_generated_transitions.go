@@ -21,6 +21,50 @@ const (
 	StateGenerationCleared  State = "generation_cleared"
 )
 
+// MatchState requires one callback per declared state, in declaration order.
+func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
+	var zero R
+	switch value {
+	case StateRunEnded:
+		if onRunEnded == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRunEnded(), nil
+	case StateRetryBreakerHeld:
+		if onRetryBreakerHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRetryBreakerHeld(), nil
+	case StateRunLinkMissingHeld:
+		if onRunLinkMissingHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRunLinkMissingHeld(), nil
+	case StateRunUnjudgedHeld:
+		if onRunUnjudgedHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRunUnjudgedHeld(), nil
+	case StateRepeatingCallHeld:
+		if onRepeatingCallHeld == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRepeatingCallHeld(), nil
+	case StateFreshAttempt:
+		if onFreshAttempt == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onFreshAttempt(), nil
+	case StateGenerationCleared:
+		if onGenerationCleared == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onGenerationCleared(), nil
+	default:
+		return zero, fmt.Errorf("MatchState: unknown state %q", value)
+	}
+}
+
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
@@ -73,6 +117,40 @@ const (
 	EventSettleRepeating   Event = "settle_repeating"
 	EventRecover           Event = "recover"
 )
+
+// MatchEvent requires one callback per declared event, in declaration order.
+func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onRecover func() R) (R, error) {
+	var zero R
+	switch value {
+	case EventEvaluateBreaker:
+		if onEvaluateBreaker == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onEvaluateBreaker(), nil
+	case EventEvaluateRun:
+		if onEvaluateRun == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onEvaluateRun(), nil
+	case EventEvaluateRepeating:
+		if onEvaluateRepeating == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onEvaluateRepeating(), nil
+	case EventSettleRepeating:
+		if onSettleRepeating == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleRepeating(), nil
+	case EventRecover:
+		if onRecover == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRecover(), nil
+	default:
+		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
+	}
+}
 
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
