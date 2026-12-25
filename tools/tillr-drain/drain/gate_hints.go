@@ -243,11 +243,18 @@ func greenCoversRed(ctx context.Context, root, green, red string) bool {
 }
 
 func (l *Loop) checkHintedGateFailure(ctx context.Context, candidate Candidate, payload map[string]any) error {
-	raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, candidate.RunID), gateHintsFile))
+	marker := filepath.Join(RunDir(l.cfg.Root, candidate.RunID), gateHintsFile)
+	raw, err := os.ReadFile(marker)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
+		// An obstructed marker (a directory where the hints file belongs) is not a
+		// hinted gate: ordinaryGateHintEnv cannot write hints onto it, so nothing
+		// was exported and no full re-run is owed.
+		if info, statErr := os.Stat(marker); statErr == nil && !info.Mode().IsRegular() {
+			return nil
+		}
 		return errHintedGateNeedsFullRun
 	}
 	var ids []string

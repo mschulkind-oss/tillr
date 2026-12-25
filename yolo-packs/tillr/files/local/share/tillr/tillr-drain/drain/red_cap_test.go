@@ -31,7 +31,8 @@ func (s *redCapSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error
 		var cap *redcap.Hold
 		err := reader.ReadTx(ctx, func(r *store.Reader) error {
 			var err error
-			cap, err = redcap.Check(ctx, r, s.root, TrunkRef, tip, c.ItemID, s.now())
+			scope := strings.Fields(runGit(s.t, s.root, "diff-tree", "--no-commit-id", "--name-only", "-r", c.BaseSHA, c.HeadSHA))
+			cap, err = redcap.CheckRepo(ctx, s.root, s.store, TrunkRef, tip, scope, nil, c.ItemID, s.now())
 			return err
 		})
 		reader.Close()

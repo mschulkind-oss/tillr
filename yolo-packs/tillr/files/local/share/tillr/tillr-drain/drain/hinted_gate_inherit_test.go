@@ -176,3 +176,20 @@ func TestHintedFailureRegatesBeforeQuarantine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A directory obstructing the hints marker means no hints were exported, so a
+// failing verdict must not demand a full re-run for hints that never existed.
+func TestObstructedHintMarkerDoesNotForceFullRun(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	c := Candidate{ItemID: "item-a", RunID: "run-obstructed", Worktree: f.root, HeadSHA: "1234abcd"}
+	writeVerdictRecord(t, filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord), map[string]any{"result": "fail", "checks": []map[string]any{
+		{"check_id": "suite-a", "result": "fail"},
+	}})
+	marker := filepath.Join(RunDir(f.root, c.RunID), gateHintsFile)
+	if err := os.MkdirAll(filepath.Join(marker, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.checkHintedGateVerdict(context.Background(), c); err != nil {
+		t.Fatalf("obstructed marker forced a full run: %v", err)
+	}
+}
