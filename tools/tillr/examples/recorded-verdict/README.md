@@ -84,7 +84,7 @@ A finished finding means its investigation ended, not that every criterion passe
 
 ## Consumer surface and limits
 
-The [consumer contract](../../../../docs/design/tillr-separable-parts.md#21-the-stable-surface)
+The [consumer contract](../../../../docs/reference/tillr-separable-parts.md#21-the-stable-surface)
 promises the `tillr` dispatcher spelling and the `store init`, `item apply`,
 `item show`, `item verdict`, and `drain loop` faces used here on your own store and
 root. `item list` and its `--state` filter work in this example, but that

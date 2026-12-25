@@ -16,8 +16,8 @@ needs from tillr now:
 
 - **Product QA** is a product bug-finding pipeline in its own repository, tillr's first
   external consumer. Its first two rounds of requests and tillr's answers live in
-  [`docs/design/tillr-separable-parts.md`](../../../docs/design/tillr-separable-parts.md)
-  (`~/.local/share/tillr/docs/design/tillr-separable-parts.md`).
+  [`docs/reference/tillr-separable-parts.md`](../../../docs/reference/tillr-separable-parts.md)
+  (`~/.local/share/tillr/docs/reference/tillr-separable-parts.md`).
 - **AutoQA** ([`docs/design/tillr-autoqa.md`](../../../docs/design/tillr-autoqa.md),
   `~/.local/share/tillr/docs/design/tillr-autoqa.md`) is tillr's own exploratory self-testing
   design - currently iceboxed on the roadmap, while sharing the same standalone store, runner,
@@ -43,9 +43,9 @@ What a reviewer can rely on:
    `tillr-land`, `tillr-view`) with explicit `--store`, `--root`, and `--lane-root` paths, exit
    codes `0..5` (plus `6` `stalled` on `tillr-gate`), and `record_version: 1` JSON envelopes
    (`producer.system: "tillr"`). The promised consumer surface is
-   [Section 2.1 of `tillr-separable-parts.md`](../../../docs/design/tillr-separable-parts.md#21-the-stable-surface);
+   [Section 2.1 of `tillr-separable-parts.md`](../../../docs/reference/tillr-separable-parts.md#21-the-stable-surface);
    Go packages, SQLite schemas, planner hold-reason strings, and `.tillr/loop` layout remain
-   [internal in Section 2.2](../../../docs/design/tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
+   [internal in Section 2.2](../../../docs/reference/tillr-separable-parts.md#22-what-is-internal-and-may-change-daily).
 3. **Store events, read views, standalone gate checks, and tracing.** The binaries emit
    structured events (`item.*`, `run.*`, `drain.*`, `call.*`, `land.*`) readable by cursor via
    `tillr store events` and `tillr view events`. `tillr view` provides `status`, `waiting`,
@@ -80,7 +80,7 @@ and [`tillr-operating`](../skills/tillr-operating/SKILL.md)):
 - Run any binary with `--help` to list its faces, and `<binary> <face> --help` to inspect its
   flags (flags live on `--help` rather than in prose).
 - Read `~/.local/share/tillr/docs/tillr/design-status.md`,
-  `~/.local/share/tillr/docs/design/tillr-separable-parts.md`, and
+  `~/.local/share/tillr/docs/reference/tillr-separable-parts.md`, and
   `~/.local/share/tillr/tillr/definition/README.md`.
 - Run the non-Git charter walkthrough in
   `~/.local/share/tillr/tillr/examples/recorded-verdict/README.md` in a fresh temporary

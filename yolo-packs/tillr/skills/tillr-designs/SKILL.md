@@ -27,7 +27,7 @@ files under `~/.local/share/tillr/`; they are overwritten by sync or snapshot de
 
 1. Read `docs/tillr/design-status.md`, then `docs/tillr/roadmap.md`.
 2. Run `tillr/examples/recorded-verdict/README.md` for the worked non-Git example.
-3. Read `docs/design/tillr-separable-parts.md`: stable Section 2.1, internal Section 2.2,
+3. Read `docs/reference/tillr-separable-parts.md`: stable Section 2.1, internal Section 2.2,
    then Section 7 (consumer requests). Read charter scope in Section 1.3.
 4. Read `docs/design/tillr-core-and-git-landing.md`, Sections 1, 4, 5, 6 and 8. Section 8.5
    lists unbuilt units. Pair it with `tillr/definition/README.md` for `definition.json` and
@@ -68,5 +68,5 @@ repository and tell the owner where it is.
    and date.
 2. Exercise `recorded-verdict` and cover store events/views, cross-repository filing and outcomes,
    first-adopted surfaces, breaking-change sensitivity, and recovery in an inaccessible consumer.
-3. Learn the existing answer in Section 7 of `docs/design/tillr-separable-parts.md`; the next
+3. Learn the existing answer in Section 7 of `docs/reference/tillr-separable-parts.md`; the next
 delivered snapshot carries maintainer answers.
