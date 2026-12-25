@@ -26,8 +26,15 @@ import (
 
 func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record) {
 	t.Helper()
-	f, l := passFixture(t, "item-a")
-	plan := mustPlan(t, l)[0]
+	return savedFixtureWith(t, "item-a")
+}
+
+// savedFixtureWith is savedFixture for the fixture's first item, with the other ids
+// pending alongside it.
+func savedFixtureWith(t *testing.T, ids ...string) (refusalLoopFixture, *Loop, Decision, run.Record) {
+	t.Helper()
+	f, l := passFixture(t, ids...)
+	plan := mustPlanItem(t, l, ids[0])
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	if ok, _, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now()); err != nil || !ok {
 		t.Fatalf("apply: %v / %v", ok, err)

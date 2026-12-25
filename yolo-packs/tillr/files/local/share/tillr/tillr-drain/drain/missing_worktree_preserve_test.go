@@ -3,8 +3,12 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -594,6 +598,104 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 	}
 }
 
+// recreatingStager stages like production: after the fixture stage it rebuilds a lane
+// worktree that settlement removed, as LaneStager.ensureWorktree does before dispatch.
+// It records each staged item so a test can see which items reached dispatch.
+type recreatingStager struct {
+	l        *Loop
+	root     string
+	laneRoot string
+	staged   *[]string
+	// onStaged, when set, runs after each staging so a test can end its run.
+	onStaged func(itemID string)
+}
+
+func (s recreatingStager) Stage(ctx context.Context, spec StageSpec) error {
+	if s.staged != nil {
+		*s.staged = append(*s.staged, spec.ItemID)
+	}
+	if err := s.stage(ctx, spec); err != nil {
+		return err
+	}
+	if s.onStaged != nil {
+		s.onStaged(spec.ItemID)
+	}
+	return nil
+}
+
+func (s recreatingStager) stage(ctx context.Context, spec StageSpec) error {
+	inner := &itemContentStager{root: s.root, laneRoot: s.laneRoot}
+	if err := inner.Stage(ctx, spec); err != nil {
+		return err
+	}
+	wt := s.l.laneTarget(spec.LaneID)
+	if _, err := os.Stat(filepath.Join(wt, ".git")); err == nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", s.root, "worktree", "add", "--force",
+		"-B", LaneBranch(s.laneRoot, spec.LaneID), wt, spec.BaseSHA)
+	cmd.Env = clearGitRepoEnv(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("recreate lane worktree %s: %w: %s", wt, err, out)
+	}
+	return nil
+}
+
+// settledMissingWorktreeCount counts drain.missing-worktree-settled events for runID.
+func settledMissingWorktreeCount(t *testing.T, f refusalLoopFixture, runID string) int {
+	t.Helper()
+	var n int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT COUNT(*) FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?`,
+			missingWorktreeSettledKind, runID,
+		).Scan(&n)
+	})
+	return n
+}
+
+// TestMissingWorktreeSettlementContinuesOtherItems drives the loop: settling a run whose
+// candidate worktree is missing is lane-local, so the other pending item still dispatches
+// in the same pass, and the settled run is examined once and never again.
+func TestMissingWorktreeSettlementContinuesOtherItems(t *testing.T) {
+	ctx := context.Background()
+	f, l, d, rec := savedFixtureWith(t, "item-a", "item-b")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	candidate := Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID, Worktree: l.laneTarget(d.LaneID), BaseSHA: base, HeadSHA: l.headOf(ctx, d.LaneID)}
+	runGit(t, f.root, "worktree", "remove", "--force", l.laneTarget(d.LaneID))
+	var staged []string
+	runCtx, cancel := context.WithTimeout(ctx, hangGuard)
+	defer cancel()
+	// item-b's dispatch is the observed effect; end the run there.
+	stager := recreatingStager{l: l, root: f.root, laneRoot: f.laneRoot, staged: &staged}
+	stager.onStaged = func(itemID string) {
+		if itemID == "item-b" {
+			cancel()
+		}
+	}
+	l.cfg.Stage = stager
+
+	// Settle the examination of the candidate whose worktree is gone.
+	work := &pendingWork{Decision: d, Candidate: &candidate, BaseSHA: base, Examining: true}
+	outcome := l.runCandidateExamination(ctx, work, &LoopResult{}, &PassTiming{})
+	if outcome.err != nil || outcome.stop != "" {
+		t.Fatalf("settlement is not lane-local: stop=%q err=%v", outcome.stop, outcome.err)
+	}
+	if _, ok := readMissingWorktreeSettled(t, f, rec.RunID); !ok {
+		t.Fatalf("missing %s event for %s", missingWorktreeSettledKind, rec.RunID)
+	}
+
+	if _, err := l.Run(runCtx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("loop after lane-local settlement: %v", err)
+	}
+	if !slices.Contains(staged, "item-b") {
+		t.Fatalf("item-b was not dispatched after settlement; staged=%v", staged)
+	}
+	if n := settledMissingWorktreeCount(t, f, rec.RunID); n != 1 {
+		t.Fatalf("settled run recorded %d times, want 1", n)
+	}
+}
+
 func TestHeadlessCandidateFaultClearsAndDoesNotRederive(t *testing.T) {
 	for _, reason := range []string{ReasonSettleFailed, ReasonCandidateMismatch} {
 		t.Run(reason, func(t *testing.T) {
@@ -644,7 +746,14 @@ func TestHeadlessCandidateFaultClearsAndDoesNotRederive(t *testing.T) {
 			}
 			assertNoFault()
 
-			if _, err := l.Run(ctx); err != nil {
+			// Settlement is lane-local, so the same run dispatches the item again. The
+			// fixture's steps make no commit there; end the run at that dispatch.
+			runCtx, cancel := context.WithTimeout(ctx, hangGuard)
+			defer cancel()
+			stager := recreatingStager{l: l, root: f.root, laneRoot: f.laneRoot}
+			stager.onStaged = func(string) { cancel() }
+			l.cfg.Stage = stager
+			if _, err := l.Run(runCtx); err != nil && !errors.Is(err, context.Canceled) {
 				t.Fatalf("settling headless candidate after automatic clear: %v", err)
 			}
 			assertNoFault()
@@ -660,7 +769,9 @@ func TestHeadlessCandidateFaultClearsAndDoesNotRederive(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if work := works[d.ItemID]; work != nil && !work.Done {
+				// The settled candidate must not stay attached to pending work; a fresh
+				// dispatch of the item is the lane-local continuation and is allowed.
+				if work := works[d.ItemID]; work != nil && work.Candidate != nil && work.Candidate.RunID == rec.RunID {
 					t.Fatalf("headless candidate remains pending after settlement: %+v", work)
 				}
 				return nil

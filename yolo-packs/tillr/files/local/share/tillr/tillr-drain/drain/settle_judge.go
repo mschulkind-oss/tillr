@@ -51,9 +51,10 @@ func (l *Loop) settleUnavailableCandidate(ctx context.Context, c Candidate, base
 	if err := l.markExamined(ctx, Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: req}); err != nil {
 		return "", true, err
 	}
-	// The invalid worktree was removed. End this pass after recording the
-	// disposition so the next stage recreates it before dispatch.
-	return "missing-worktree-settled", true, nil
+	// The invalid worktree was removed and the run is recorded as examined.
+	// Settlement is lane-local: report no global stop so the loop continues
+	// with other items; the next stage recreates the worktree before dispatch.
+	return "", true, nil
 }
 
 func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
