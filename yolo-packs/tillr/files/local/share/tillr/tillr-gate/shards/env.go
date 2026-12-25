@@ -371,6 +371,10 @@ func PrivateEnvironment(label, scratch string, gitValues [][2]string) (map[strin
 const (
 	FailFastEnv      = "TILLR_GATE_FAIL_FAST"
 	PriorityUnitsEnv = "TILLR_GATE_PRIORITY_UNITS"
+	// HintChecksEnv is a comma-separated list of check IDs the fail-fast hints are routed to.
+	HintChecksEnv = "TILLR_GATE_HINT_CHECKS"
+	// PriorityUnitsByCheckEnv names a JSON object mapping each check ID to its own unit file.
+	PriorityUnitsByCheckEnv = "TILLR_GATE_PRIORITY_UNITS_BY_CHECK"
 )
 
 // LoadPriorityUnits reads a JSON string array of opaque failing unit IDs from path.

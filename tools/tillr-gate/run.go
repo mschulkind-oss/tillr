@@ -1069,14 +1069,72 @@ func checkEnv(check PlanCheck) []string {
 	return env
 }
 
+// hintEnvFor routes the fail-fast and priority-unit hints to the checks they name. It
+// returns the inherited names the check must not see, and the one unit file the check
+// receives ("" for none). With TILLR_GATE_HINT_CHECKS unset, the hints pass through as
+// before. Once it is set, the shared unit file is dropped because it does not say whose
+// IDs it holds; a check the filter does not name also loses fail-fast.
+func hintEnvFor(checkID string, environ []string) ([]string, string) {
+	drop := []string{shards.HintChecksEnv, shards.PriorityUnitsByCheckEnv}
+	filter, set := lookupEnvIn(environ, shards.HintChecksEnv)
+	if !set {
+		return drop, ""
+	}
+	var ids []string
+	for _, id := range strings.Split(filter, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	drop = append(drop, shards.PriorityUnitsEnv)
+	if !slices.Contains(ids, checkID) {
+		return append(drop, shards.FailFastEnv), ""
+	}
+	mapPath, _ := lookupEnvIn(environ, shards.PriorityUnitsByCheckEnv)
+	return drop, hintUnitsFor(mapPath, checkID)
+}
+
+// lookupEnvIn returns the value of name in an environment slice of NAME=value entries.
+func lookupEnvIn(environ []string, name string) (string, bool) {
+	for _, entry := range environ {
+		if key, value, ok := strings.Cut(entry, "="); ok && key == name {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// hintUnitsFor reads the JSON map at mapPath and returns the unit file for checkID. An
+// unset, unreadable or malformed map, or one with no entry for the check, yields "".
+func hintUnitsFor(mapPath, checkID string) string {
+	raw, err := os.ReadFile(strings.TrimSpace(mapPath))
+	if err != nil {
+		return ""
+	}
+	var units map[string]string
+	if json.Unmarshal(raw, &units) != nil {
+		return ""
+	}
+	return strings.TrimSpace(units[checkID])
+}
+
 func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
+	return checkEnvFrom(check, os.Environ())
+}
+
+// checkEnvFrom is checkEnvWithStripped over an explicit process environment.
+func checkEnvFrom(check PlanCheck, environ []string) ([]string, []string) {
 	dropped := make(map[string]bool, len(check.Drop)+1)
 	dropped["TILLR_SQLITE_TRACE"] = true
 	for _, name := range check.Drop {
 		dropped[name] = true
 	}
-	env := make([]string, 0, len(os.Environ())+len(check.Env))
-	for _, entry := range os.Environ() {
+	hintDrop, unitsPath := hintEnvFor(check.CheckID, environ)
+	for _, name := range hintDrop {
+		dropped[name] = true
+	}
+	env := make([]string, 0, len(environ)+len(check.Env))
+	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
 		if dropped[name] || privateCheckEnv(name) {
 			continue
@@ -1098,6 +1156,9 @@ func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 	sort.Strings(names)
 	for _, name := range names {
 		env = append(env, name+"="+check.Env[name])
+	}
+	if unitsPath != "" {
+		env = append(env, shards.PriorityUnitsEnv+"="+unitsPath)
 	}
 	var stripped []string
 	envMap := shards.EnvSliceToMap(env)
