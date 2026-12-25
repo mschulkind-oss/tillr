@@ -102,3 +102,114 @@ func TestNormalExitAmendedDesignRunIsNotHeldRunLinkMissing(t *testing.T) {
 		t.Fatalf("control hold reason = %q, want run-link-missing", got)
 	}
 }
+
+// A design answer that landed and whose conflict has since closed is still a completed
+// settlement. Once the conflict closes, its row leaves the answered status, but the answering
+// design run and its recorded answer stay on the row. The answered-run set must keep that run,
+// or the build item is held as run-link-missing and the suggested retry refuses it because the
+// conflict is closed: the deadlock this reproduces. A closed conflict with no recorded answer
+// is not a settlement, and its run stays a retry candidate.
+func TestClosedConflictWithLandedDesignAnswerIsNotHeldRunLinkMissing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const (
+		buildRun    = "run-build-blocked"
+		designRun   = "run-design-answer"
+		unansweredR = "run-design-unanswered"
+	)
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var itemID string
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		res, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Build the blocked change once the design answer lands."),
+			Title:       "Closed conflict with landed design answer",
+			Criteria:    []string{"first criterion", "second criterion"},
+			Workflow:    "single-worker@v1",
+			Seat:        "build",
+			FiledBy:     "whale",
+			Destination: item.Destination{To: "last"},
+			At:          now,
+		})
+		if err != nil {
+			return err
+		}
+		itemID = res.ID
+		base := item.Conflict{
+			ConflictID:  "conflict-closed-answer",
+			ItemID:      itemID,
+			RunID:       buildRun,
+			Text:        "requires a design answer",
+			WaitingOn:   "design",
+			DesignRunID: designRun,
+			AnswerHead:  "c0d3b6a28e5",
+			Status:      "answered",
+		}
+		if err := item.RecordConflict(tx, base, now.Add(time.Minute)); err != nil {
+			return err
+		}
+		closed := base
+		closed.Status = "closed"
+		closed.WaitingOn = "build"
+		return item.RecordConflict(tx, closed, now.Add(2*time.Minute))
+	}); err != nil {
+		t.Fatalf("setup WriteTx: %v", err)
+	}
+
+	var recorded map[string]bool
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		recorded, err = amendment.ReadAnsweredRewriteRunsForItems(r, []string{itemID})
+		return err
+	}); err != nil {
+		t.Fatalf("ReadAnsweredRewriteRunsForItems: %v", err)
+	}
+	if !recorded[designRun] {
+		t.Fatalf("a closed conflict with a landed design answer is not a settled run: %v", recorded)
+	}
+
+	// The build run is the latest run; the design run is the one whose answer settled it.
+	planFor := func(latest string, answered map[string]bool) *planner {
+		return &planner{
+			Latest:         map[string]string{itemID: latest},
+			LatestFinished: map[string]string{itemID: latest},
+			Priors: map[string][]policyPkg.PriorRun{itemID: {{
+				RunID:    latest,
+				Finished: true,
+				State:    run.StateExited,
+				EndCause: run.EndNormalExit,
+				Node:     "build",
+			}}},
+			History:             runHistory{Known: map[string]bool{itemID: true}, Endings: map[string]RefusalPayload{}},
+			answeredRewriteRuns: answered,
+		}
+	}
+
+	settled := planFor(designRun, recorded)
+	if settled.mayBeARetry(itemID) {
+		t.Fatal("a run whose design answer landed and whose conflict closed is treated as a retry; the item would be held")
+	}
+
+	// Control: a closed conflict with no design run names no settlement, so its run is still a
+	// retry candidate and holds as run-link-missing.
+	unrecorded, err := amendment.ReadAnsweredRewriteRunsForItems(nil, nil)
+	if err != nil {
+		t.Fatalf("empty read: %v", err)
+	}
+	if unrecorded[unansweredR] {
+		t.Fatal("control: an unrecorded design run must not be a settlement")
+	}
+	control := planFor(unansweredR, unrecorded)
+	if !control.mayBeARetry(itemID) {
+		t.Fatal("control: a run with no recorded settlement should be a retry candidate")
+	}
+	if got := control.retryHoldReason(itemID); !strings.HasPrefix(got, drainmodel.ReasonRunLinkMissing+":") {
+		t.Fatalf("control hold reason = %q, want run-link-missing", got)
+	}
+}

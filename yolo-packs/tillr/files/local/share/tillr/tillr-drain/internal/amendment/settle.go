@@ -137,12 +137,19 @@ func ReadAnsweredRewriteRunsForItems(r *store.Reader, itemIDs []string) (map[str
 	}
 	// A conflict answered by a design run with no amendment (NO-AMENDMENT) is also a settled
 	// outcome: the latest conflict transition for the item names the run that answered it.
+	// Once that answer has landed and the conflict closes, the row keeps the answering run and
+	// its recorded answer, and the settlement still holds: the closed row is not reopened, and
+	// without this the build run is held as run-link-missing. A closed row with no recorded
+	// answer is not a settlement.
 	conflicts, err := item.ReadConflictsForItems(r, itemIDs)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range conflicts {
-		if c.Status == "answered" && c.DesignRunID != "" {
+		if c.DesignRunID == "" {
+			continue
+		}
+		if c.Status == "answered" || (c.Status == "closed" && c.AnswerHead != "") {
 			out[c.DesignRunID] = true
 		}
 	}
