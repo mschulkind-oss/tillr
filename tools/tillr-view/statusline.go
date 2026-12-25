@@ -68,6 +68,8 @@ type statuslinePayload struct {
 	QueueInputSeq       *int64                `json:"queue_input_seq,omitempty"`
 	Queued              int                   `json:"queued"`
 	AdmittedQueued      *int                  `json:"admitted_queued,omitempty"`
+	Cutoff              string                `json:"cutoff,omitempty"`
+	PastCutoff          int                   `json:"past_cutoff,omitempty"`
 	RunnableQueued      int                   `json:"runnable_queued"`
 	HeldQueued          int                   `json:"held_queued"`
 	QueueHolds          []statuslineQueueHold `json:"queue_holds,omitempty"`
@@ -365,6 +367,11 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		}
 		out.Queued = len(queue)
 		out.AdmittedQueued = admittedQueued
+		if cutoff != nil {
+			out.Cutoff = cutoff.Target
+			// Queue candidates already exclude items blocked by state or dependency.
+			out.PastCutoff = out.Queued - *admittedQueued
+		}
 		out.Blocked = blocked
 		if err := readStatuslineQueueHolds(r, queue, &out); err != nil {
 			return err
@@ -713,6 +720,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	}
 	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") && !strings.HasPrefix(parts[len(parts)-1], "keeper dead") {
 		parts = append(parts, stopReason)
+	}
+	if line := formatStatuslineCutoff(p.Cutoff, p.PastCutoff); line != "" {
+		parts = append(parts, line)
 	}
 	if line := statuslineQueuedCount(p); line != "" {
 		parts = append(parts, line)

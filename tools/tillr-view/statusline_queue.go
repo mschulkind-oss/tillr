@@ -43,6 +43,16 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, out 
 	return nil
 }
 
+func formatStatuslineCutoff(cutoff string, pastCutoff int) string {
+	if cutoff == "" {
+		return ""
+	}
+	if pastCutoff > 0 {
+		return fmt.Sprintf("cutoff %s (%d past cutoff)", cutoff, pastCutoff)
+	}
+	return "cutoff " + cutoff
+}
+
 // formatStatuslineQueueHolds names the largest hold groups; its counts always sum to the held
 // total.
 func formatStatuslineQueueHolds(holds []statuslineQueueHold) string {

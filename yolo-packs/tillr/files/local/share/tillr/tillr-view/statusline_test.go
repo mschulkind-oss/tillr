@@ -22,54 +22,76 @@ import (
 	"github.com/mschulkind-oss/tillr/telemetry"
 )
 
-func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
+func TestStatuslineShowsMilestoneCutoffSeparatelyFromBlocked(t *testing.T) {
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { s.Close() })
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
-			('above-1','Above one','in-queue',1,'a'),
-			('above-2','Above two','in-queue',2,'b'),
-			('below-1','Below one','in-queue',3,'z'),
-			('blocked','Blocked','in-queue',4,'d')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank, roadmap_milestone) VALUES
+			('above-1','Above one','in-queue',1,'a','M1'),
+			('above-2','Above two','in-queue',2,'b','M2'),
+			('below-1','Below one','in-queue',3,'z','M3'),
+			('blocked','Blocked','in-queue',4,'d','M3'),
+			('edge-blocked','Blocked by edge','in-queue',5,'e','M3')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'blocked'`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by) VALUES ('edge-blocked', 'above-1')`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
-			('release_cutoff', '{"target":"m","kind":"item","rank":"b","item_id":"above-2"}', 'operator', '', 'owner')`)
+			('release_cutoff', '{"target":"M2","kind":"milestone","rank":"b","milestone":"M2"}', 'operator', '', 'owner')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(); err != nil {
+
+	read := func(t *testing.T) statuslinePayload {
+		t.Helper()
+		payload := statuslineBoth(t, storePath)
+		if payload.Queued != 3 || payload.Blocked != 2 || !strings.Contains(payload.Text, " · 2 blocked") {
+			t.Fatalf("want 3 queued candidates and only the 2 genuinely blocked items: %+v", payload)
+		}
+		return payload
+	}
+	for _, tc := range []struct {
+		name      string
+		projected bool
+		wantQueue string
+	}{
+		{"without planner projection", false, "3 queued (readiness unavailable)"},
+		{"with planner projection", true, "2 ready (1 held)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.projected {
+				seedStatuslineDisposition(t, storePath, true, map[string]string{"above-1": "", "above-2": "", "below-1": "held behind milestone cutoff"})
+			}
+			p := read(t)
+			if p.AdmittedQueued == nil || *p.AdmittedQueued != 2 || p.Cutoff != "M2" || p.PastCutoff != 1 {
+				t.Fatalf("want 2 admitted and 1 past cutoff M2: %+v", p)
+			}
+			if !strings.Contains(p.Text, " · cutoff M2 (1 past cutoff) · "+tc.wantQueue) {
+				t.Fatalf("cutoff missing from footer: %q", p.Text)
+			}
+		})
+	}
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM drain_runtime_config WHERE key = 'release_cutoff'`)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-
-	seedStatuslineDisposition(t, storePath, true, map[string]string{"above-1": "", "above-2": "", "below-1": "held behind milestone cutoff"})
-
-	var out bytes.Buffer
-	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z"}, &out); code != record.ExitOK {
-		t.Fatalf("statusline exit %d: %s", code, out.String())
-	}
-	if got := strings.TrimSpace(out.String()); !strings.Contains(got, "2 ready (1 held)") {
-		t.Fatalf("statusline = %q, want cutoff-aware queued count", got)
-	}
-
-	out.Reset()
-	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z", "--json"}, &out); code != record.ExitOK {
-		t.Fatalf("statusline --json exit %d: %s", code, out.String())
-	}
-	var payload statuslinePayload
-	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Queued != 3 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 {
-		t.Fatalf("queue counts = %+v", payload)
+	seedStatuslineDisposition(t, storePath, true, map[string]string{"above-1": "", "above-2": "", "below-1": ""})
+	p := read(t)
+	if p.AdmittedQueued != nil || p.Cutoff != "" || p.PastCutoff != 0 || strings.Contains(p.Text, "cutoff") || !strings.Contains(p.Text, " · 3 ready · ") {
+		t.Fatalf("want 3 ready and no cutoff after clearing it: %+v", p)
 	}
 }
 
@@ -104,8 +126,11 @@ func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Queued != 2 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 {
+	if payload.Queued != 2 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 || payload.PastCutoff != 0 {
 		t.Fatalf("queue counts = %+v; generated repair behind the cutoff must match why --above-cutoff admission", payload)
+	}
+	if !strings.Contains(payload.Text, " · cutoff item-cutoff · ") || strings.Contains(payload.Text, "past cutoff") {
+		t.Fatalf("want cutoff name but no past-cutoff count: %q", payload.Text)
 	}
 }
 

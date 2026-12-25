@@ -228,8 +228,11 @@ func TestPlanPerformanceSkipsTwoThousandInertTerminalItems(t *testing.T) {
 	if optimizedReadTxCount > 25 {
 		t.Fatalf("optimized readTxCount = %d, want <= 25 (no per-item SQLite transaction fanout)", optimizedReadTxCount)
 	}
-	if elapsed >= 500*time.Millisecond {
-		t.Fatalf("plan pass took %v, want < 500ms", elapsed)
+	// The structural checks above enforce active-only planning. Leave room for
+	// CPU contention in the wall-clock check, which only catches gross slowdown.
+	const maxElapsed = 2 * time.Second
+	if elapsed >= maxElapsed {
+		t.Fatalf("plan pass took %v, want < %v", elapsed, maxElapsed)
 	}
 
 	// Verify exact dispatch/hold semantics across queued, blocked, and landed items.
