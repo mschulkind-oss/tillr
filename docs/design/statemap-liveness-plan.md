@@ -4,17 +4,17 @@ status: accepted
 stage: DECIDED
 updated: 2026-12-25
 planning-actions: none
-next: "Build sml-9, the checker: roles, triggers, admission pairs and SM011-SM013"
+next: "Build sml-10 in four parts: admission-path, retry-withdrawal, stale-base-mechanic, and hold-lifecycle-spec"
 depends-on:
   - statemap-liveness.md
   - ../reference/statemap.md
-summary: "Five tasks (sml-9 through sml-13) build the automatic-recovery layer decided on 2026-12-25: the checker, the exits in hold-lifecycle, run-recovery and heavy-proof, and enforcement on every router. None is built. The first layer (sml-1 through sml-8) has landed on main. The tasks are filed as the parts of a split request, so sync must not file them as well."
+summary: "Five tasks (sml-9 through sml-13) build the automatic-recovery layer decided on 2026-12-25: the checker, the exits in hold-lifecycle, run-recovery and heavy-proof, and enforcement on every router. The first layer (sml-1 through sml-8) and sml-9 (5be60c15) have landed on main; sml-10 through sml-13 remain unbuilt, with sml-10 planned in four independently landable parts. The tasks are filed as the parts of a split request, so sync must not file them as well."
 ---
 
 # `statemap` liveness, bounded-retry, and non-retryable-error checks: implementation plan
 
 **Design:** [`statemap-liveness.md`](./statemap-liveness.md)
-**Status:** 2026-12-25. Written against `b147968a`. The first layer is on `main`; the five tasks below are not built.
+**Status:** 2026-12-25. Written against `b147968a` and updated against `f832432b`. The first layer (`sml-1`–`sml-8`) and `sml-9` (`5be60c15`) are on `main`; `sml-10` through `sml-13` are not built.
 
 Precedence: the design wins on behavior, the tree wins on fact, and this file is advice. All decisions (`D-SML1`–`D-SML14` in the [ledger](./statemap-liveness.md#6-decision-ledger)) are designer's decisions open to owner overturn.
 
@@ -30,6 +30,7 @@ These are on `main` and are not re-queued:
 - **`sml-5` (`c466e49d`, `dea0b38d`):** Markdown export, `verify.Options.Liveness` and the `--liveness` flags.
 - **`sml-6`, closed by [`D-SML8`](./statemap-liveness.md#D-SML8)** (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`): trunk-refusal routing, split witnesses, and `--liveness` in the gate.
 - **`sml-7` (`ff16bf2b`)** and **`sml-8` (`cc533acc`):** `held`, `locks=` and `on_error` annotations, and lane-lock ownership in `lane-lease.sm`.
+- **`sml-9` (`5be60c15`):** `State.Role`, top-level `actor` stanza, transition `trigger` and `admission`, Markdown export, and automatic-recovery rules `SM011`–`SM013` in `tools/statemap/check/automatic.go`.
 
 The tree at `b147968a` has 18 specs (`fd -e sm . tools`): 10 routers and 8 storage specs. The design's section 5 table lists the 16 that existed on 2026-12-19.
 
@@ -38,13 +39,14 @@ The tree at `b147968a` has 18 specs (`fd -e sm . tools`): 10 routers and 8 stora
 | Task | Path | What changes |
 | :--- | :--- | :--- |
 | `sml-9` | `tools/statemap/spec/model.go`, `parser.go` | `State.Role`, a top-level `actor` stanza, `trigger` and `admission` on a transition |
-| `sml-9` | `tools/statemap/check/liveness.go`, `check.go` | The automatic graph and `SM011`–`SM013` |
+| `sml-9` | `tools/statemap/check/automatic.go`, `check.go` | The automatic graph and `SM011`–`SM013` (landed in `5be60c15`) |
 | `sml-9` | `tools/statemap/export/export.go` | Role, trigger and admission in the state and transition tables |
 | `sml-9` | `docs/reference/statemap.md` | The new syntax and rules |
 | `sml-10` | `tools/tillr-drain/internal/holdlifecycle/` | Spec, handlers and classification |
-| `sml-10` | `tools/tillr-drain/drain/item_fault.go`, `retries.go`, `trunk_repair.go` | Admission at raise and on each pass; withdrawal of a refused retry |
+| `sml-10` | `tools/tillr-drain/drain/item_fault.go`, `retries.go`, `trunk_repair.go`, `pass.go`, `why.go` | Admission at raise and on each pass; withdrawal of a refused retry; `why` output |
 | `sml-10` | `tools/tillr-drain/internal/itemfaultclear/itemfaultclear.go` | Release on any terminal investigation; an edge that is not written is an error |
-| `sml-10` | `tools/tillr-drain/internal/runhistory/retries.go` | `ReadRetries` ignores a withdrawn retry |
+| `sml-10` | `tools/tillr-drain/internal/runhistory/retries.go` | `ReadRetries` and `ReadRetriesForItems` ignore a withdrawn retry instance |
+| `sml-10` | `tools/tillr-run/shims/lib/store.sh`, `tools/tillr-run/backends/brief-template-mechanic.md` | Permit and document `restage-lane` on the `mechanic` seat |
 | `sml-11` | `tools/tillr-drain/internal/runrecovery/`, `drain/repeating_call.go`, `drain/retries.go`, `internal/selfheal/self_heal.go` | Spec, admission, and the self-heal edge |
 | `sml-12` | `tools/tillr/heavy/`, `tools/tillr-drain/drain/heavy_loop.go`, `tools/tillr-watch/rules/drain-heavy-fault.toml` | Spec, admission with the fault event, the shared key |
 | `sml-13` | `alert-triage.sm`, `candidate-landing.sm`, `check-round.sm`, `escalation-routing.sm`, `lane-lease.sm`, `roll-lifecycle.sm`, `watch-episode.sm` | Actor stanzas and roles; then remove the opt-in from `SM011` |
@@ -65,7 +67,9 @@ The tree at `b147968a` has 18 specs (`fd -e sm . tools`): 10 routers and 8 stora
 - **Do not add an edge from `faulted` back to `unjudged`.** It makes a cycle through `running`, which holds locks, and brings in `SM007` and `SM010`. The design uses `fault_released`.
 - **`fileRoutineHoldDefectTx` returns an empty string when filing fails,** and the fault is then recorded unlinked with no error. That is the failed admission the design forbids hiding.
 - **`RecordEdge` writes nothing, and says nothing, for a missing item or a cycle.** Admission must be able to tell.
-- **The `mechanic` seat may not be able to run `restage-lane` yet.** Its abilities are a bounded list in [its design](./tillr-mechanic-escalation.md). Check first, and allow this one command if it is refused.
+- **The `mechanic` seat currently refuses `restage-lane` in `tools/tillr-run/shims/lib/store.sh` (`shim__mechanic_cli_allow`) and omits it in `tools/tillr-run/backends/brief-template-mechanic.md`.** Allow `restage-lane` under the `drain)` case in `shim__mechanic_cli_allow`, document it in the mechanic brief template with its `D-OD22` checks and `--by` attribution, and add shim test coverage.
+- **Retry withdrawal must bind to the authorization instance, not bare `RetryID(itemID, runID)`.** `runhistory.RetryID` is deterministic per `(itemID, runID)`, and both `ReadRetries` and `ReadRetriesForItems` read active retries. Keying withdrawal on the recorded authorization instance keeps an intervening operator replacement intact, and both readers must filter withdrawn instances.
+- **In `hold-lifecycle.sm`, six states will need `role=fault`, and `withdraw_refused_retry` must be unguarded (none of the six declares `role=fault` yet at `f832432b`).** When `hold-lifecycle-spec` adds roles, mark all six fault states `role=fault`: the four parked states (`triage_fault_held`, `stale_base_fault_held`, `non_retryable_fault_held`, `retry_refused`) plus the two `held` states (`transient_fault_held` and `candidate_fault_held`) ([section 8.7](./statemap-liveness.md#87-the-exit-for-each-parked-state), [`D-SML9`](./statemap-liveness.md#D-SML9)). Under `SM012`, `retry_refused -> unheld` (`withdraw_refused_retry`) must be an unguarded automatic transition with a witness, not a guarded edge.
 - **Generated routers and Markdown are compared byte for byte.** Regenerate both after any spec edit.
 - **`tools/statemap` stays standard library only ([D-SM2](../reference/statemap.md#D-SM2)).**
 - **`TestArchitecture` in `tools/tillr-drain/architecture_test.go`** refuses new domain files directly in `tools/tillr-drain/drain/` and new fields on `Loop`. Put pure decisions under `internal/`.
@@ -91,12 +95,13 @@ Every task writes its failing test first and changes a spec together with the co
 
 - **After:** sml-9
 - **Settled in:** [section 8.6](./statemap-liveness.md#86-admitting-an-investigation) and [section 8.7](./statemap-liveness.md#87-the-exit-for-each-parked-state).
+- **Split parts:** planned in four independently landable parts — `admission-path` (shared transactional admission, terminal settlement, `why`), `retry-withdrawal` (replacement-safe refused-retry withdrawal and `runhistory` readers), `stale-base-mechanic` (follows `admission-path`: `ReasonStaleBase` mechanic admission and `store.sh` / brief `restage-lane` permission), and `hold-lifecycle-spec` (follows the first three: `hold-lifecycle.sm` roles/actors/triggers/admission pairs/unguarded withdrawal, `holdlifecycle.Step` wiring, regenerated router/docs/README/pack mirrors, and `--liveness --live-consumers`).
 - **Tests first:** use a real store. Cover a fault of each kind, a second item that joins, a forced filing error, and each terminal state of the investigation. Then test the withdrawn retry and the stale-base investigation separately.
 - **Fence:** leave the transaction and claim rules of landing alone.
 - **Criteria:**
   - **c1:** `TestHoldAdmissionCommitsOrRetries` in `tools/tillr-drain` shows that a fault, its open investigation, its hold and its `blocked_by` edge are written together, that a filing error leaves the fault open and unlinked and the next pass admits it, and that any terminal investigation releases the hold.
   - **c2:** Tests in `tools/tillr-drain` show that a refused retry is withdrawn without an operator, that a stale-base fault admits a `mechanic` investigation, that the loop never moves the stale lane, and that a base still stale after settlement admits a new investigation.
-  - **c3:** `hold-lifecycle.sm` declares its actors and roles and passes `statemap-repo-check --liveness --live-consumers` with its four parked states marked `role=fault`.
+  - **c3:** `hold-lifecycle.sm` declares its actors and roles and passes `statemap-repo-check --liveness --live-consumers` with all six fault states (`triage_fault_held`, `stale_base_fault_held`, `non_retryable_fault_held`, `retry_refused`, `transient_fault_held`, `candidate_fault_held`) marked `role=fault`.
 
 ### Task sml-11: Give every held run an automatic way to a new attempt
 
