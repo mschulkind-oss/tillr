@@ -1113,12 +1113,15 @@ outcome.
 | Fix the rule | The rule fired on something that is not a problem; change the rule | `tillr watch settle --outcome fix-rule` |
 | Fix the fault | The rule is right; file or link the work that removes the cause | `tillr watch settle --outcome fix-fault` |
 | Fix landed elsewhere | The cause was resolved outside this store or by closing a local item; record the external target and reason | `tillr watch settle --outcome external-fix` |
+| No change | Investigation established a known cause requiring neither a rule edit nor a code fix; record actor, cause, and evidence | `tillr watch settle --outcome no-change` |
 
 A silence is scoped to the values that made this instance, so the same rule still fires for a
 different subject or a changed condition. The original `track` and prose-only `resolve` faces were
 superseded by the mandatory outcome workflow. It is built and specified in
 [`tillr-watch-alert-workflow.md`](../reference/tillr-watch-alert-workflow.md). `investigate` records
-cause and evidence. The `settle` command accepts exactly `fix-rule`, `fix-fault`, and `external-fix`;
+cause and evidence. The `settle` command accepts exactly `fix-rule`, `fix-fault`, `external-fix`,
+and `no-change` (2026-12-07 amendment to [`R-AW1`](../reference/tillr-watch-alert-workflow.md#R-AW1),
+[`D-WSNC1`](../reference/tillr-watch-alert-workflow.md#D-WSNC1)–[`D-WSNC5`](../reference/tillr-watch-alert-workflow.md#D-WSNC5));
 it rejects `silence`. The separate `silence` command records the `silence` outcome, and every
 durable silence binds a rule, variable values, an open item, and an explicit time or change bound.
 Who performs the investigation is specified there and in

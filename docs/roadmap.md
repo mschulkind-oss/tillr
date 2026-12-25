@@ -1481,12 +1481,14 @@ Eighth: these report what sections 3 and 4 repair.
 63. [The alert triage seat](reference/tillr-alert-triage-seat.md): built; triage runs in a seat
     inside tillr on top of [the alert workflow](reference/tillr-watch-alert-workflow.md).
 
-- [Add `--outcome no-change` to `tillr watch settle`](design/tillr-watch-settle-no-change.md)
-  ([build plan](design/tillr-watch-settle-no-change-plan.md)): amends
+- **[Add `--outcome no-change` to `tillr watch settle`](reference/tillr-watch-alert-workflow.md#16-no-change-settlement):**
+  built on `main` (`9bf4e592`, hardened in `282b0a25`) and graduated to `CURRENT` inside
+  [the alert workflow reference](reference/tillr-watch-alert-workflow.md). Amends
   [`R-AW1`](reference/tillr-watch-alert-workflow.md#R-AW1)
-  ([`D-TW64`](design/tillr-watch.md#D-TW64)) per the 2026-12-07 owner ruling
-  to allow settling investigated alerts with `--outcome no-change` without `--item`
-  when `--by`, `--cause`, and `--evidence` are all non-empty (`wsnc1`, zero open-question waits).
+  ([`D-TW64`](design/tillr-watch.md#D-TW64)) per the 2026-12-07 owner ruling (under designer's
+  decisions [`D-WSNC1`](reference/tillr-watch-alert-workflow.md#D-WSNC1)–[`D-WSNC5`](reference/tillr-watch-alert-workflow.md#D-WSNC5),
+  which the owner may overturn) to allow settling investigated alerts with `--outcome no-change`
+  without `--item` when `--by`, `--cause`, and `--evidence` are all non-empty (`wsnc1`).
 
 - [Exclude post-gate review objections from `drain-repeated-item-conflicts`](design/watch-exclude-post-gate-conflicts.md)
   ([build plan](design/watch-exclude-post-gate-conflicts-plan.md)): amends
