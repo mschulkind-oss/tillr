@@ -595,8 +595,10 @@ func claimAuxiliaryAgentSlot(p *planner, express bool, lane, runID, itemID, back
 	p.ClaimCapSlot(backend, seat, lane, pool, runID, internalplanner.AuxiliaryWorkClaim(itemID))
 }
 
+// holdAuxiliaryAgentCap holds an auxiliary run whose slot check was refused. The reason is the
+// cap that refused it, or agent-limit when a lane or pool count did.
 func holdAuxiliaryAgentCap(p *planner, d *Decision) {
-	d.Reason = ReasonAgentLimit
+	d.Reason = p.CapHoldReason()
 	d.CapHold = p.LastCapHold()
 	if deferred := p.LastCapDeferred(); deferred != "" {
 		d.DeferredBy = deferred

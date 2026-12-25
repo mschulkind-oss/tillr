@@ -26,14 +26,14 @@ type QueueDispositionItem struct {
 }
 
 // PlannerQueueDisposition classifies an explicit planner decision. Capacity waits
-// do not make an otherwise eligible item held.
+// (lane, pool and cap holds, see isCapacityWait) do not make an otherwise eligible item held.
 func PlannerQueueDisposition(action, reason string) (QueueDispositionItem, bool) {
 	base := holdrules.BaseReason(reason)
 	switch action {
 	case "dispatch", "retry":
 		return QueueDispositionItem{Runnable: true}, true
 	case "hold":
-		if base == "no-lane" || base == "agent-limit" {
+		if isCapacityWait(base) {
 			return QueueDispositionItem{Runnable: true}, true
 		}
 		if base == "" {
