@@ -33,12 +33,16 @@ func TestConflictRepairRefusesMovedCheckout(t *testing.T) {
 	if got := runGit(t, target, "rev-parse", "HEAD"); got != later {
 		t.Fatalf("moved branch overwritten: %s", got)
 	}
-	// A retry may instead name the exact reset its earlier repair recorded.
+	// A retry may name the exact reset its earlier repair recorded. That
+	// authorizes preserving the current head and resetting to trunk.
 	if _, _, err := l.conflictFix(context.Background(), c, LandOutcome{ConflictPaths: []string{"CONFLICT: base.txt"}}, &LoopResult{}, &PassTiming{}, later); err != nil {
 		t.Fatalf("recorded repair reset refused: %v", err)
 	}
-	if got := runGit(t, target, "rev-parse", "HEAD"); got != later {
-		t.Fatalf("recorded reset changed: %s", got)
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != base {
+		t.Fatalf("checkout after authorized reset = %s, want trunk %s", got, base)
+	}
+	if got := runGit(t, l.cfg.Root, "rev-parse", preservedPrefix+c.RunID+"^1"); got != later {
+		t.Fatalf("authorized reset preserved %s, want %s", got, later)
 	}
 }
 
