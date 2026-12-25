@@ -33,6 +33,9 @@ func runConfigFace(t *testing.T, args ...string) (int, string) {
 
 func configFixture(t *testing.T) (root, storePath string) {
 	t.Helper()
+	// Point the per-user config directory at an empty directory so a real
+	// ~/.config/tillr/drain.json cannot change the defaults under test.
+	t.Setenv("TILLR_CONFIG_DIR", t.TempDir())
 	root = t.TempDir()
 	storePath = filepath.Join(root, ".tillr", "state.db")
 	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
