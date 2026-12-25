@@ -118,6 +118,7 @@ Admit this wave only after Milestone 1 is verified. Consolidate the remaining re
 37. **Close retrospective observability and log-noise gaps.** Separate DAG node runs from retries in `tillr-view efficiency` (`runs/item`, `attempts/item`, `first_pass_clean_pct`, and 6-bucket split), fix the `--until` post-window token leak, add `--since`/`--until`/`--json` and non-zero `wall_s`/model attribution to `tillr-trace cost`, partition `fast-gate-median-slow` across `tools/gate/checks/` changes, alert on dormant post-merge heavy proof, and deduplicate `unsettled-watch-alerts` pass log spam.
 38. **Attach trunk rolling-proof logs to `fixer-main-*` and keep sandbox `TMPDIR` writable and `SUN_LEN`-safe for `sccache`.** Never attach a refused candidate's failure log to a trunk `fixer-main-*` item, and ensure agent/rolling-proof `TMPDIR` and `.pool-detached/slot-*` paths are writable and short enough for `sccache` sockets and compiler `.d` outputs.
 39. **Stop 15s `tillr-item sync` tight retry loops on already-landed items.** Skip or self-reconcile items that already hold a current landing receipt instead of emitting `drain.sync-refused` every 15s without backoff.
+40. **Stop `tillr-loop replay` from returning silent exit 0 on `scope: "change"` checks.** When `drain.base-replay` replays a `scope: "change"` check on a base SHA, either run the check or return a non-acquittal (`unknown`) outcome instead of exiting 0 as a false `green` and blocking trunk-fixer creation. *(high priority)*
 
 ## Later carrying-cost backlog: Dead-Code and Carrying-Cost Strip-Down
 
