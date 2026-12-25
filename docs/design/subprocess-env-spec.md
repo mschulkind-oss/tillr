@@ -3,7 +3,7 @@ title: "One typed SubprocessEnvSpec builder closes tillr-drain environment leaks
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-22
 tags:
   - tillr
   - subprocenv
@@ -11,7 +11,7 @@ tags:
   - env
   - architecture
   - design
-summary: "Defines the shared typed SubprocessEnvSpec builder and Go AST scanner in tools/tillr/subprocenv, classifies sensitive environment keys and production subprocess call sites across tools/tillr-drain, tools/tillr, and the ten remaining tools/tillr* modules, and specifies TestArchitecture enforcement."
+summary: "Defines the shared typed SubprocessEnvSpec builder and Go AST scanner in tools/tillr/subprocenv, classifies sensitive environment keys and production subprocess call sites across tools/tillr-drain, tools/tillr, tools/tillr-gate, and the ten remaining tools/tillr* modules, and specifies TestArchitecture enforcement."
 depends-on:
   - ../reference/composable-audit-loops.md
   - drain-subpackages-and-parallel-tests.md
@@ -26,18 +26,19 @@ vantage:
 
 # One typed `SubprocessEnvSpec` builder closes `tillr-drain` environment leaks
 
-**Status:** 2026-12-16. The shared builder and AST scanner package `tools/tillr/subprocenv`
-landed in `89eb0982`; module migrations across `tools/tillr-drain`, `tools/tillr`, and the ten
-remaining `tools/tillr*` modules have not yet landed ([Section 1](#1-diagnosis)). The filed
-request records that the owner selected Option A on brainstorm brief `brief-a6f8c6215c`
-(`shape:subprocess-env-leak`, 3 incidents). Decisions [`D-SE1`](#D-SE1) through [`D-SE7`](#D-SE7)
-in the [Decision Ledger](#6-decision-ledger) are designer's decisions synthesized from that request
-and standing repository contracts; the owner may overturn any entry.
+**Status:** 2026-12-22. The shared builder and AST scanner package `tools/tillr/subprocenv`
+landed in `89eb0982` and `tools/tillr-drain` migrated (`e873fa8f` through `84896ad5`); module
+migrations across `tools/tillr`, `tools/tillr-gate`, and the ten remaining `tools/tillr*` modules
+have not yet landed ([Section 1](#1-diagnosis)). The filed request records that the owner selected
+Option A on brainstorm brief `brief-a6f8c6215c` (`shape:subprocess-env-leak`, 3 incidents).
+Decisions [`D-SE1`](#D-SE1) through [`D-SE8`](#D-SE8) in the [Decision Ledger](#6-decision-ledger)
+are designer's decisions synthesized from that request and standing repository contracts; the owner
+may overturn any entry.
 
 > **In short.** Hand-rolled `cmd.Env = append(os.Environ(), ...)` slices and unscrubbed external
-> executable launches across `tools/tillr-drain`, `tools/tillr`, and the remaining `tools/tillr*`
-> modules leak ambient environment variables (from the parent process `os.Environ()`), Git
-> repository overrides,
+> executable launches across `tools/tillr-drain`, `tools/tillr`, `tools/tillr-gate`, and the
+> remaining `tools/tillr*` modules leak ambient environment variables (from the parent process
+> `os.Environ()`), Git repository overrides,
 > [lane-shim](../reference/tillr-lane-shims.md#4-where-the-shims-live-and-how-every-backend-and-child-process-gets-them)
 > `PATH` and `BASH_ENV` hooks, and worker-run identity variables across process boundaries. Routing
 > production subprocess environments through one fail-closed builder in `tools/tillr/subprocenv`
@@ -53,23 +54,27 @@ Option A selection on `brief-a6f8c6215c`.
 **The shape.** One Go standard-library-only leaf package (a package with no internal dependents
 inside `tools/tillr/`) at `tools/tillr/subprocenv`, migration of production environment-building and
 named external-executable call sites in `tools/tillr-drain/` ([`D-SE3`](#D-SE3)), `tools/tillr/`
-([`D-SE6`](#D-SE6)), and the ten remaining follow-up modules (`tools/tillr-bridge`,
-`tools/tillr-cli`, `tools/tillr-item`, `tools/tillr-land`, `tools/tillr-loop`, `tools/tillr-roll`,
-`tools/tillr-store`, `tools/tillr-trace`, `tools/tillr-view`, `tools/tillr-watch`,
-[`D-SE7`](#D-SE7)), a sixth check inside `TestArchitecture` in
-[`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go), a new
+([`D-SE6`](#D-SE6)), `tools/tillr-gate/` ([`D-SE8`](#D-SE8)), and the ten remaining follow-up
+modules (`tools/tillr-bridge`, `tools/tillr-cli`, `tools/tillr-item`, `tools/tillr-land`,
+`tools/tillr-loop`, `tools/tillr-roll`, `tools/tillr-store`, `tools/tillr-trace`,
+`tools/tillr-view`, `tools/tillr-watch`, [`D-SE7`](#D-SE7)), a sixth check inside `TestArchitecture`
+in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go), a new
 `TestArchitecture` in `tools/tillr/architecture_test.go` (paired with
-`tools/tillr/edge_inputs_test.go` reading `TILLR_GATE_EDGE_INPUTS`), and `TestArchitecture`
-enforcement in [`tools/tillr-view/architecture_test.go`](../../tools/tillr-view/architecture_test.go)
-plus root `architecture_test.go` files in the other nine follow-up modules.
+`tools/tillr/edge_inputs_test.go` reading `TILLR_GATE_EDGE_INPUTS`), a new `TestArchitecture` in
+`tools/tillr-gate/architecture_test.go` (paired with existing
+[`tools/tillr-gate/edge_inputs_test.go`](../../tools/tillr-gate/edge_inputs_test.go)), and
+`TestArchitecture` enforcement in
+[`tools/tillr-view/architecture_test.go`](../../tools/tillr-view/architecture_test.go) plus root
+`architecture_test.go` files in the other nine follow-up modules.
 
 **Cost.** Zero external dependencies, zero store schema changes, one `go.mod` edit in
 [`tools/tillr-roll/go.mod`](../../tools/tillr-roll/go.mod) adding
 `github.com/mschulkind-oss/tillr => ../tillr` (permitted by import conformance rule `RI-40` in
 [`tools/tillr/conformance/contract_test.go`](../../tools/tillr/conformance/contract_test.go);
-`tools/tillr-drain` and the other nine follow-up modules already declare that replacement), zero new
-non-test files inside `tools/tillr-drain/drain/` (preserving `drainAllowlist`, the monotonic
-allowlist of permitted non-test filenames enforced by `checkDrainFiles` in
+`tools/tillr-drain`, `tools/tillr-gate`, and the other nine follow-up modules already declare that
+replacement), zero new non-test files inside `tools/tillr-drain/drain/` (preserving
+`drainAllowlist`, the monotonic allowlist of permitted non-test filenames enforced by
+`checkDrainFiles` in
 [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go)), zero new
 Linux Landlock (filesystem test-sandbox) entries for `tools/tillr-drain/` or `tools/tillr-view/` in
 [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) (which already declare
@@ -77,7 +82,10 @@ Linux Landlock (filesystem test-sandbox) entries for `tools/tillr-drain/` or `to
 one new `"github.com/mschulkind-oss/tillr"` read edge in
 [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) for
 `tools/tillr/architecture_test.go` (reading `TILLR_GATE_EDGE_INPUTS` to satisfy
-`edgeParityFindings` in [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go)), and
+`edgeParityFindings` in [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go)), adding
+`"TestArchitecture"` to `read_tests["tools/tillr-gate/"]` under
+`"github.com/mschulkind-oss/tillr-gate"` in
+[`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json), and
 `"tools/<mod>/": ["TestArchitecture"]` read edges added to existing root entries in
 [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) for the other nine
 follow-up modules (all of which already read `TILLR_GATE_EDGE_INPUTS` in a root `*_test.go`).
@@ -247,6 +255,54 @@ Measured on 2026-12-16 against the repository tree:
      [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and a root `*_test.go`
      file reading `TILLR_GATE_EDGE_INPUTS` (`edge_inputs_test.go` in nine modules and
      `contract_test.go` in `tools/tillr-roll/`).
+7. **Exact production counts in `tools/tillr-gate/` (measured on 2026-12-22 at `4e713cee`):**
+   Running `git ls-tree -r --name-only HEAD tools/tillr-gate/` filtered to `*.go` excluding
+   `*_test.go` and `testdata/` yields **76** non-test Go files. Running
+   `git grep -n -E '\.Env[[:space:]]*(=|,)|Env[[:space:]]*:|\.Environ[[:space:]]*\(' HEAD -- 'tools/tillr-gate/**/*.go' 'tools/tillr-gate/*.go' ':!*_test.go' ':!**/testdata/**'`
+   over those 76 files on 2026-12-22 yields:
+   - **21** files containing **46** `.Env =` assignments (all 46 target `*exec.Cmd.Env`, including
+     three multi-assignments `cmd.Dir, cmd.Env = ...` in
+     [`tools/tillr-gate/goenvmemory.go`](../../tools/tillr-gate/goenvmemory.go) and `gitBlob` in
+     [`tools/tillr-gate/goaffected/commentonly.go`](../../tools/tillr-gate/goaffected/commentonly.go),
+     added since `056cf0efa71a`; the same `git grep` returns zero non-`exec.Cmd` `.Env =`
+     assignments and zero `exec.Cmd{Env: ...}` composite literals; three non-`exec.Cmd` `Env:`
+     struct-literal fields in
+     [`tools/tillr-gate/classify.go`](../../tools/tillr-gate/classify.go),
+     [`tools/tillr-gate/plan.go`](../../tools/tillr-gate/plan.go), and
+     [`tools/tillr-gate/registry.go`](../../tools/tillr-gate/registry.go) are ignored by
+     `ScanModule`).
+   - **12** files containing **19** executable `os.Environ()` calls (plus one doc-comment mention
+     in [`tools/tillr-gate/goaffected/env.go`](../../tools/tillr-gate/goaffected/env.go); the same
+     `git grep` returns zero `cmd.Environ()` calls). Two of those calls feed `syscall.Exec`
+     directly (`Exec` in
+     [`tools/tillr-gate/internal/landlock/landlock_linux.go`](../../tools/tillr-gate/internal/landlock/landlock_linux.go)
+     and `execToolDirect` in
+     [`tools/tillr-gate/internal/linkcache/linkcache.go`](../../tools/tillr-gate/internal/linkcache/linkcache.go)).
+   - **9** production files hold **14** sensitive implicit ambient-environment `git`/`go`
+     `exec.Command` sites (including the conditional `verCmd` fallback in `warmTrimmedGoCache` in
+     [`tools/tillr-gate/change_gate.go`](../../tools/tillr-gate/change_gate.go) and
+     `acquireHeavyCheckSlot` in
+     [`tools/tillr-gate/heavy_lock.go`](../../tools/tillr-gate/heavy_lock.go), added since
+     `056cf0efa71a`).
+   - **5** transparent pass-through files forward caller-constructed environments
+     ([`tools/tillr-gate/goaffected/guard_linux.go`](../../tools/tillr-gate/goaffected/guard_linux.go),
+     [`tools/tillr-gate/goaffected/guard_other.go`](../../tools/tillr-gate/goaffected/guard_other.go),
+     [`tools/tillr-gate/shards/guard.go`](../../tools/tillr-gate/shards/guard.go),
+     [`tools/tillr-gate/internal/landlock/landlock_linux.go`](../../tools/tillr-gate/internal/landlock/landlock_linux.go),
+     and [`tools/tillr-gate/internal/linkcache/linkcache.go`](../../tools/tillr-gate/internal/linkcache/linkcache.go)).
+     [`tools/tillr-gate/watchdog.go`](../../tools/tillr-gate/watchdog.go) now delegates to
+     `github.com/mschulkind-oss/tillr/stallwatch` (direct read on 2026-12-22 confirms no
+     `exec.Command`, `os.Environ()`, or `.Env =` remains in that file).
+   - **Existing `go.mod`, `TestArchitecture`, and gate-edge baseline:**
+     [`tools/tillr-gate/go.mod`](../../tools/tillr-gate/go.mod) already declares
+     `replace github.com/mschulkind-oss/tillr => ../tillr`; `tools/tillr-gate/` has no
+     `architecture_test.go` yet (`ls tools/tillr-gate/*architecture*` returns no matches on
+     2026-12-22); [`tools/tillr-gate/edge_inputs_test.go`](../../tools/tillr-gate/edge_inputs_test.go)
+     already defines `TestEdgeInputs` reading `TILLR_GATE_EDGE_INPUTS`; and
+     `"github.com/mschulkind-oss/tillr-gate"` in
+     [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) already declares
+     `"tools/tillr-gate/"` in `reads` with `read_tests["tools/tillr-gate/"]` containing only
+     `"TestClassificationScanGoSites"`.
 
 ---
 
@@ -384,7 +440,7 @@ because an empty struct would silently re-introduce ambient inheritance. Exposin
 
 ---
 
-## 3. Sensitive keys and call-site classification (`D-SE2`, `D-SE3`, `D-SE6`, `D-SE7`)
+## 3. Sensitive keys and call-site classification (`D-SE2`, `D-SE3`, `D-SE6`, `D-SE7`, `D-SE8`)
 
 ### 3.1 Sensitive-key classes vs. `[lanes.env]` (`D-SE2`)
 
@@ -619,6 +675,126 @@ in the three `syscall.Exec` image-replacement sites (`tools/tillr-cli/main.go`,
 `tools/tillr-gate` or `tools/tillr-run` was rejected because those core modules belong to separate
 items and would make this follow-up unbounded.
 
+### 3.5 Bounded `tools/tillr-gate/` migration matrix (`D-SE8`)
+
+This follow-up item covers module `tools/tillr-gate` (`76` non-test Go files: `21` files with `46`
+`*exec.Cmd.Env` assignments, `12` files with `19` executable `os.Environ()` calls, and `9` files
+with `14` sensitive implicit ambient-environment `git`/`go` sites on 2026-12-22) reusing the landed
+`tools/tillr/subprocenv` package (`89eb0982`, [`D-SE1`](#D-SE1), [`D-SE2`](#D-SE2),
+[`D-SE4`](#D-SE4), [`D-SE5`](#D-SE5)):
+
+1. **All 21 `*exec.Cmd.Env` files (46 assignments) and 12 `os.Environ()` files (19 calls)
+   (mandatory migration):**
+   - **Root package** (`change_gate.go`, `checkgroup.go`, `gate.go`, `goenvmemory.go`, `memory.go`,
+     `run.go`, `tree_check.go`): route `checkEnvironment`, `supportsChangeScope`,
+     `warmTrimmedGoCache`, `changeGateFace`, `inheritHeavyOwnership`, `runGateProgram`,
+     `cachedGoEnv`, `goModuleIdentity` (splitting its three `cmd.Dir, cmd.Env = ...`
+     multi-assignments into `cmd.Dir = ...` plus `.Apply(cmd)`), `treeFingerprint`,
+     `runCheckWithOptions`, `checkEnvWithStripped`, and `runTreeCheck` through `subprocenv` specs.
+     Preserve every domain rule verbatim: `checkEnvWithStripped` (`TILLR_SQLITE_TRACE` and
+     `check.Drop` stripping, `privateCheckEnv`, non-live `isLiveCredentialEnv` stripping,
+     `check.Env` overrides, pinned `GOCACHE`), `withCheckTmp` (`TMPDIR`/`GOTMPDIR`), optional
+     `goBuildEvidenceEnv`/`goAffectedEvidenceEnv`/`checkProfileEnv` sidecar overrides,
+     `inheritHeavyOwnership` heavy-check slot propagation, and `warmTrimmedGoCache`'s `GOTMPDIR`.
+   - **`goaffected/`** (`commentonly.go`, `disabled.go`, `discovery.go`, `env.go`, `guard_linux.go`
+     `RunGuardedCommandBounded`, `guard_other.go` `RunGuardedCommandBounded`, `parity.go`,
+     `runner.go`, `verdicts.go`): migrate `gitBlob` (`commentonly.go`), `trunkTipList`,
+     `listModulePackages`, `GitChangedPaths`, `BuildEnv` (starting from
+     `subprocenv.Tool(nil).WithStrip(strippedOuterEnv...).Build()` so `SensitiveShimKeys` including
+     `ENV` and `TILLR_SHIM_CONFIG`, `TILLR_SHIM_*`, shim `PATH`, `TILLR_SQLITE_TRACE`, and
+     `strippedOuterEnv` are all stripped), `SharedCacheDir`, `GlobalGitConfig`,
+     `WritePrivateGitconfig`, `RunGuardedCommandBounded` (`subprocenv.FromBase(env).Apply(proc)`),
+     `loadRetiredDrainTests`, `hasDeletedOrMovedDrainTest`, `countDrainTestsAtRev`,
+     `resolveGoToolchainEnv`, `compileGoAffectedTestBinary`, and `loadGoEnv` onto `subprocenv`,
+     preserving `CGO_ENABLED=0`, `strippedOuterEnv`, `EnsureTrimpath`, `bypassGitShimEnv`, `uvx`
+     `PATH` stripping, and private gitconfig semantics.
+   - **`shards/`** (`cached.go`, `edges.go`, `env.go`, `guard.go` `startGuardedCommand`,
+     `runner.go`): migrate `compileCachedTestBinary`, `RunCached`, `resolveShardsGoToolchainEnv`,
+     `BuildEnv` (starting from `subprocenv.Tool(nil).WithStrip(StrippedOuterEnv...).Build()` so
+     `SensitiveShimKeys` including `ENV` and `TILLR_SHIM_CONFIG`, `TILLR_SHIM_*`, shim `PATH`,
+     `TILLR_SQLITE_TRACE`, and `StrippedOuterEnv` are all stripped), `listModulePackages`,
+     `GlobalGitConfig`, `WritePrivateGitConfig`, `PrivateEnvironment`, `startGuardedCommand`
+     (`subprocenv.FromBase(env).Apply(cmd)`), `startGuardedWithWait`, and `RunUncached` onto
+     `subprocenv`, preserving `CGO_ENABLED=0`, `StrippedOuterEnv`, `EnsureTrimpath`,
+     `BypassGitShimEnv`, `TILLR_LAUNCHER` removal, `userenv.Apply`,
+     `pathenv.StripExecutableFromPath` (`uvx` stripping), and private gitconfig semantics.
+   - **Image-replacement `syscall.Exec` sites** (zero scanner exemptions):
+     - [`tools/tillr-gate/internal/landlock/landlock_linux.go`](../../tools/tillr-gate/internal/landlock/landlock_linux.go)
+       (`Exec`): replace `mergeChildEnv(os.Environ(), p.ChildEnv)` with
+       `mergeChildEnv(subprocenv.FromHost().Build(), p.ChildEnv)`, keeping `mergeChildEnv` (directly
+       unit-tested in
+       [`tools/tillr-gate/internal/landlock/landlock_test.go`](../../tools/tillr-gate/internal/landlock/landlock_test.go))
+       and `syscall.Exec` forwarding intact while satisfying `ScanModule`'s `raw-os-environ` rule.
+     - [`tools/tillr-gate/internal/linkcache/linkcache.go`](../../tools/tillr-gate/internal/linkcache/linkcache.go)
+       (`execToolDirect`): replace `syscall.Exec(tool, args, os.Environ())` with
+       `syscall.Exec(tool, args, subprocenv.FromHost().Build())`, preserving `-toolexec`
+       image-replacement semantics while satisfying `ScanModule`'s `raw-os-environ` rule.
+2. **All 9 production files holding 14 sensitive implicit ambient-environment `git`/`go` sites
+   (mandatory migration):**
+   Attach explicit `subprocenv` specs so ambient Git repository/index overrides
+   (`SensitiveGitKeys`), lane-shim hooks (`SensitiveShimKeys`, including `ENV` and
+   `TILLR_SHIM_CONFIG`, plus `TILLR_SHIM_*`), shim `PATH` entries, and `TILLR_SQLITE_TRACE` cannot
+   leak implicitly (per [`D-SE2`](#D-SE2), `BaseHost` profiles intentionally inherit host `TMPDIR`
+   and user `GIT_CONFIG_*`, and `FromBase` does not scrub its supplied base; scratch
+   `TMPDIR`/`GOTMPDIR`, private gitconfig, and `StrippedOuterEnv` outer gate/drain handoff
+   stripping come from `withCheckTmp`, `checkEnvWithStripped`, `BuildEnv`, `PrivateEnvironment`,
+   and `WritePrivateGitconfig`):
+   - **12 implicit `git` sites -> `subprocenv.Tool(nil).WithStrip(subprocenv.SensitiveGitKeys...).Apply(cmd)`:**
+     - [`tools/tillr-gate/change.go`](../../tools/tillr-gate/change.go) (`changeGitOutput`),
+     - [`tools/tillr-gate/change_gate.go`](../../tools/tillr-gate/change_gate.go) (`goBuildNeeded`,
+       `warmTrimmedGoCache` `git`, `changeGateFace` 2 `git` calls),
+     - [`tools/tillr-gate/heavy_lock.go`](../../tools/tillr-gate/heavy_lock.go)
+       (`acquireHeavyCheckSlot`),
+     - [`tools/tillr-gate/internal/testverdicts/store.go`](../../tools/tillr-gate/internal/testverdicts/store.go)
+       (`Open`),
+     - [`tools/tillr-gate/memory.go`](../../tools/tillr-gate/memory.go) (`memoryGitOutput`),
+     - [`tools/tillr-gate/shards/edges.go`](../../tools/tillr-gate/shards/edges.go)
+       (`workerRepositoryModule`),
+     - [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go)
+       (`editedTestCommands`), and
+     - [`tools/tillr-gate/tree_check.go`](../../tools/tillr-gate/tree_check.go) (`runTreeCheck` 3
+       `git` calls).
+   - **2 implicit `go` sites:**
+     - [`tools/tillr-gate/change_gate.go`](../../tools/tillr-gate/change_gate.go)
+       (`warmTrimmedGoCache` `verCmd`): unconditionally apply
+       `subprocenv.Tool(nil).WithStrip(subprocenv.SensitiveGitKeys...)` (adding
+       `.WithSet("GOTMPDIR", gotmp)` when `gotmp != ""`).
+     - [`tools/tillr-gate/shards/runner.go`](../../tools/tillr-gate/shards/runner.go) (`RunUncached`
+       `go list`): apply `subprocenv.Tool(EnvMapToSlice(BuildEnv())).Apply(cmd)`. `shards.BuildEnv()`
+       (starting from `subprocenv.Tool(nil).WithStrip(StrippedOuterEnv...).Build()`) strips
+       `StrippedOuterEnv` (including `SensitiveGitKeys` and outer gate/drain handoff variables),
+       sets `CGO_ENABLED=0`, ensures `-trimpath`, and calls `BypassGitShimEnv`, while wrapping with
+       `subprocenv.Tool(...)` guarantees every `SensitiveShimKeys` entry (including `ENV` and
+       `TILLR_SHIM_CONFIG`), `TILLR_SHIM_*`, `TILLR_SQLITE_TRACE`, and shim `PATH` entry is
+       stripped at the call site as well.
+3. **Explicitly kept clean / out of scope for `D-SE8`:**
+   - All `*_test.go` files and `testdata/` fixtures under `tools/tillr-gate/`.
+   - Non-`exec.Cmd` `Env:` struct-literal fields (`PlanCheck.Env` in `classify.go` and `plan.go`,
+     `Check.Env` in `registry.go`).
+   - Transparent inner pass-through `exec.Command` calls whose parent guard or Go toolchain process
+     already runs with the caller-constructed environment and which neither call `os.Environ()` nor
+     assign `.Env =` (so `ScanModule(".")` passes them with zero exemptions):
+     `goaffected/guard_linux.go` (`InvocationGuardMain`), `goaffected/guard_other.go`
+     (`InvocationGuardMain`), `shards/guard.go` (`GuardMain`), and `internal/linkcache/linkcache.go`
+     (`Main` and `execToolDirect`'s fallback `exec.Command`).
+     [`tools/tillr-gate/watchdog.go`](../../tools/tillr-gate/watchdog.go) delegates to
+     `github.com/mschulkind-oss/tillr/stallwatch` and requires no change.
+   - Other `tools/tillr*` modules and `tools/tillr/subprocenv/` itself (reused as landed in
+     `89eb0982`).
+
+**Rejected alternatives:** Writing a separate custom AST scanner with file-level allowlists in
+`tools/tillr-gate/architecture_test.go` was rejected because `subprocenv.ScanModule(".")`
+([`D-SE4`](#D-SE4)) already enforces the module-wide contract uniformly across `tools/tillr*` with
+zero exemptions. Leaving raw `os.Environ()` in `internal/landlock/landlock_linux.go` or
+`internal/linkcache/linkcache.go` was rejected because `raw-os-environ` forbids production
+`os.Environ()` calls without exemptions and `subprocenv.FromHost().Build()` preserves
+image-replacement forwarding. Using plain `subprocenv.FromBase(EnvMapToSlice(BuildEnv()))` without
+`subprocenv.Tool(...)` was rejected because `StrippedOuterEnv` omits `ENV` and `TILLR_SHIM_CONFIG`.
+Omitting `tools/gate/go-test-edges.json` from the item's scope was rejected because
+`TestArchitecture` walks subdirectories under `tools/tillr-gate/` and requires a
+`"TestArchitecture"` entry in `read_tests["tools/tillr-gate/"]` for Linux Landlock and
+`go-affected` parity.
+
 ---
 
 ## 4. Architecture test enforcement (`D-SE4`)
@@ -713,6 +889,21 @@ func ScanModule(moduleRoot string) ([]Finding, error)
     `*_test.go` reading `TILLR_GATE_EDGE_INPUTS`, `edgeParityFindings` in
     [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go) passes without adding new
     `edge_inputs_test.go` files. No file-level exemption list is needed for any of the ten modules.
+- **Wiring in `tools/tillr-gate/architecture_test.go` and
+  [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) (`D-SE8`):**
+  - Add `tools/tillr-gate/architecture_test.go` (`package main_test`) containing `TestArchitecture`
+    calling `subprocenv.ScanModule(".")` and reporting each finding's path, line, rule, snippet,
+    and replacement, with zero file-level exemptions.
+  - Add `"TestArchitecture"` to `read_tests["tools/tillr-gate/"]` under
+    `"github.com/mschulkind-oss/tillr-gate"` in
+    [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) (preserving
+    `"TestClassificationScanGoSites"` and existing `reads` entries) so Linux Landlock grants full
+    `tools/tillr-gate/` subdirectory read access and `go-affected` re-runs `TestArchitecture` on
+    every production edit. Existing
+    [`tools/tillr-gate/edge_inputs_test.go`](../../tools/tillr-gate/edge_inputs_test.go) already
+    reads `TILLR_GATE_EDGE_INPUTS`, satisfying `edgeParityFindings` in
+    [`tools/gate/go_edges.go`](../../tools/gate/go_edges.go) without adding another edge-inputs
+    test file.
 
 **Rejected alternatives:** Regex scanning was rejected because import aliases and multi-line AST
 nodes evade regexes. Scanning only files that directly import `"os/exec"` was rejected because
@@ -731,9 +922,9 @@ assign non-`exec.Cmd` struct fields (`Lanes.Env`, `trunk.Env`).
 
 - **Shared builder reuse:** `tools/tillr/subprocenv` (builder, profile constructors, AST scanner,
   and unit tests per [`D-SE1`](#D-SE1) and [`D-SE4`](#D-SE4)) landed on trunk in commit `89eb0982`.
-  Module migration items (`tools/tillr/`, `tools/tillr-drain/`, and the ten remaining
-  `tools/tillr*` modules under [`D-SE7`](#D-SE7)) reuse `tools/tillr/subprocenv` as landed without
-  recreating it or adding unrequested API helpers.
+  Module migration items (`tools/tillr/`, `tools/tillr-drain/`, `tools/tillr-gate/` under
+  [`D-SE8`](#D-SE8), and the ten remaining `tools/tillr*` modules under [`D-SE7`](#D-SE7)) reuse
+  `tools/tillr/subprocenv` as landed without recreating it or adding unrequested API helpers.
 - **Standing `drainAllowlist` invariant:** Add zero new non-test `.go` files under
   `tools/tillr-drain/drain/` because `checkDrainFiles` in
   [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go) enforces
@@ -785,6 +976,23 @@ assign non-`exec.Cmd` struct fields (`Lanes.Env`, `trunk.Env`).
     `tools/gate/repo-gate go-edges` exits `0`; and introducing a raw `os.Environ()` call or
     production `cmd.Env =` assignment in any of the ten modules causes its `TestArchitecture` to
     fail with the offending file, line, rule ID, source snippet, and `subprocenv` replacement.
+  - For the `tools/tillr-gate/` item ([`D-SE8`](#D-SE8)): `go -C tools/tillr-gate test . -run ^TestArchitecture$`
+    passes using `subprocenv.ScanModule(".")` with zero exemptions; targeted unit tests in
+    `tools/tillr-gate/` verify subprocess environment leak prevention across the migrated builders
+    and call sites (`Tool(nil).WithStrip(SensitiveGitKeys...)` stripping `SensitiveGitKeys`,
+    `SensitiveShimKeys` including `ENV` and `TILLR_SHIM_CONFIG`, `TILLR_SHIM_*`,
+    `TILLR_SQLITE_TRACE`, and shim `PATH` entries; `BuildEnv()` and `checkEnvWithStripped`
+    stripping `StrippedOuterEnv` and `TILLR_SQLITE_TRACE` outer gate/drain handoff variables, with
+    `BuildEnv()` built on `subprocenv.Tool(nil)` so `ENV` and `TILLR_SHIM_CONFIG` are stripped too;
+    and `withCheckTmp` / `PrivateEnvironment` isolating per-check `TMPDIR`/`GOTMPDIR` and private
+    gitconfig while preserving legitimate overrides); targeted `go -C tools/tillr-gate test` checks
+    pass for the modified packages (`./`, `./goaffected`, `./shards`, `./internal/landlock`,
+    `./internal/linkcache`, `./internal/testverdicts`); `"TestArchitecture"` is declared in
+    `read_tests["tools/tillr-gate/"]` under `"github.com/mschulkind-oss/tillr-gate"` in
+    [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and
+    `tools/gate/repo-gate go-edges` exits `0`; and introducing a raw `os.Environ()` call or
+    production `cmd.Env =` assignment in `tools/tillr-gate/` causes `TestArchitecture` to fail with
+    the offending file, line, rule ID, source snippet, and `subprocenv` replacement.
   - `just format` (after `git add`), `just pack-sync`, and `just pack-sync-test` all exit `0`.
 
 **Rejected alternative:** Blocking this item on an unlanded sibling `tools/tillr*` item was
@@ -795,9 +1003,9 @@ self-contained while guaranteeing API convergence across modules.
 
 ## 6. Decision Ledger
 
-All entries below are designer's decisions synthesized on 2026-12-16 from the filed request
-carrying the owner's Option A selection on `brief-a6f8c6215c` and existing `tools/tillr*` module
-contracts. They are not owner rulings; the owner may overturn any entry.
+All entries below are designer's decisions synthesized on 2026-12-16 and 2026-12-22 from the filed
+request carrying the owner's Option A selection on `brief-a6f8c6215c` and existing `tools/tillr*`
+module contracts. They are not owner rulings; the owner may overturn any entry.
 
 | ID | Decision | Rejected alternative | Provenance | Basis |
 | :--- | :--- | :--- | :--- | :--- |
@@ -808,3 +1016,4 @@ contracts. They are not owner rulings; the owner may overturn any entry.
 | <a id="D-SE5"></a>`D-SE5` | **Reuse the landed `tools/tillr/subprocenv` package (`89eb0982`) directly across module migrations, add zero new non-test files under `tools/tillr-drain/drain/` (`drainAllowlist`), keep leak-prevention and scanner unit tests green, and verify with `just format`, `just pack-sync`, and `just pack-sync-test`.** | Adding unrequested builder helpers or duplicating `tools/tillr/subprocenv` per module, or adding helper files inside `tools/tillr-drain/drain/`. | Designer (from filed request), 2026-12-16 | Keeps API convergence across `tools/tillr*` on the landed `89eb0982` contract while preserving `drainAllowlist` and pack-mirror parity. |
 | <a id="D-SE6"></a>`D-SE6` | **Scope the `tools/tillr/` migration to (1) all 17 production `os.Environ()` and `*exec.Cmd.Env` files (including `tools/tillr/testbin/testbin.go`, `tools/tillr/scenario/isolation_linux.go`, `tools/tillr/fakes/workspace.go`, and `tools/tillr/watch/git.go`), plus (2) the 11 named implicit ambient-environment sibling-binary, dynamic-command, and `git`/`go` files; keep `tools/tillr/subprocenv/`, `*_test.go`, `tools/tillr/settings/settings.go`, four example/testdata/fake-CLI files (`examples/recorded-verdict/hook.go`, `scenario/testdata/pair-check/main.go`, `fakes/cli_claude.go`, `fakes/cli_pi.go`), and three fixed OS-utility probes (`procgroup/priority.go`, `store/holders_darwin.go`, `watch/process_source.go`) clean/untouched; wire `TestArchitecture` in `tools/tillr/architecture_test.go` (`package tillr_test`) calling `subprocenv.ScanModule(".")` and sibling `tools/tillr/edge_inputs_test.go` (`package tillr_test`) with both reading `os.Getenv("TILLR_GATE_EDGE_INPUTS")` to satisfy `edgeParityFindings` in `tools/gate/go_edges.go`, paired with a `"github.com/mschulkind-oss/tillr"` read edge in `tools/gate/go-test-edges.json`; and provision `tools/tillr/subprocenv` per `D-SE1`/`D-SE4`/`D-SE5` if still absent on trunk.** | Blocking `tools/tillr/` on an unlanded sibling item, scrubbing fake backend CLIs (`fakes/cli_claude.go`, `fakes/cli_pi.go`) or importing internal packages into the `//go:build ignore` consumer example, or adding `"github.com/mschulkind-oss/tillr"` to `tools/gate/go-test-edges.json` without reading `TILLR_GATE_EDGE_INPUTS` in `tools/tillr/*_test.go`. | Designer (from filed request), 2026-12-16 | Unblocks the `tools/tillr/` migration with the same shared `tools/tillr/subprocenv` contract as `tools/tillr-drain/`, keeps test fixtures and examples clean, satisfies `tools/gate/checks/go-edges.json` (`edgeParityFindings`), and ensures Landlock and `go-affected` run `TestArchitecture` reliably. |
 | <a id="D-SE7"></a>`D-SE7` | **Bound the remaining follow-up migration to the ten named `tools/tillr*` modules (`tools/tillr-bridge`, `tools/tillr-cli`, `tools/tillr-item`, `tools/tillr-land`, `tools/tillr-loop`, `tools/tillr-roll`, `tools/tillr-store`, `tools/tillr-trace`, `tools/tillr-view`, `tools/tillr-watch` - 66 production `exec.Command*` sites, 15 production `os.Environ()`/`*exec.Cmd.Env` files, and 3 `syscall.Exec` image-replacement sites using `subprocenv.FromHost().Build()`): reuse landed `tools/tillr/subprocenv` (`89eb0982`) without adding `WithStripPrefix`, add `github.com/mschulkind-oss/tillr => ../tillr` to `tools/tillr-roll/go.mod`, preserve `D-ETB2` `LookupEnv` isolation in `tools/tillr-bridge/supervisor/supervisor.go` via non-nil `Base` + `BaseHermetic`, preserve all per-site overrides (including `heavyMissGit` in `tools/tillr-view/internal/heavymissgit/heavy_miss_git.go`, `itemDetailPayload` in `tools/tillr-view/serve.go`, case-insensitive `GIT_` stripping in `evalGitEnv` in `tools/tillr-trace/eval.go` via `subprocenv.Tool(nil).Build()` + `WithStrip`, `newRollSession`/`PrebuildLaunchers`/`ensureWebDist` in `tools/tillr-roll/roll/`, `inventoryRefs`/`roleCommand` in `tools/tillr-store/`, and `Step.Env` in `tools/tillr-loop/loop/loop.go`), extend `tools/tillr-view/architecture_test.go` and add root `architecture_test.go` (`TestArchitecture`) calling `subprocenv.ScanModule(".")` in the other nine modules with matching `"tools/<mod>/": ["TestArchitecture"]` read edges in `tools/gate/go-test-edges.json` (reusing `TestEdgeInputs` in `tools/tillr-roll/contract_test.go` with no duplicate `edge_inputs_test.go`), keep `*_test.go`, non-`exec.Cmd` struct fields, and the four sibling/core modules (`tools/tillr`, `tools/tillr-drain`, `tools/tillr-gate`, `tools/tillr-run`) out of scope, and verify with `just pack-sync` and `just pack-sync-test`.** | Adding a second incompatible builder, `Lookup` field, or case-sensitive `WithStripPrefix` helper to `D-SE1`, leaving raw `os.Environ()` in the three `syscall.Exec` image-replacement sites (which trips `D-SE4`'s `raw-os-environ` rule), or expanding this follow-up unboundedly into `tools/tillr-gate` and `tools/tillr-run`. | Designer (from filed request), 2026-12-16 | Converges all ten remaining follow-up modules on the landed `89eb0982` `D-SE1`/`D-SE4` `tools/tillr/subprocenv` contract, keeps `D-ETB2` and `RI-40` conformance intact, satisfies `edgeParityFindings` and Landlock across multi-package modules, and keeps `tools/tillr-gate` and `tools/tillr-run` cleanly bounded to their own items. |
+| <a id="D-SE8"></a>`D-SE8` | **Scope the `tools/tillr-gate/` follow-up migration to (1) all 21 production `*exec.Cmd.Env` files (46 assignments, including `goenvmemory.go`'s three `cmd.Dir, cmd.Env = ...` multi-assignments and `goaffected/commentonly.go`'s `gitBlob`) and 12 `os.Environ()` files (19 calls, including `goaffected/discovery.go` `BuildEnv` and `shards/edges.go` `BuildEnv` starting from `subprocenv.Tool(nil).WithStrip(...)` so `ENV`, `TILLR_SHIM_CONFIG`, `SensitiveShimKeys`, `TILLR_SHIM_*`, shim `PATH`, and `StrippedOuterEnv`/`strippedOuterEnv` are all stripped, plus `syscall.Exec` in `internal/landlock/landlock_linux.go` via `mergeChildEnv(subprocenv.FromHost().Build(), p.ChildEnv)` and `internal/linkcache/linkcache.go` via `subprocenv.FromHost().Build()`), plus (2) all 9 production files holding 14 sensitive implicit ambient-environment `git`/`go` sites (`change.go`, `change_gate.go`, `heavy_lock.go`, `internal/testverdicts/store.go`, `memory.go`, `shards/edges.go`, `shards/suitegrant.go`, `tree_check.go` using `subprocenv.Tool(nil).WithStrip(subprocenv.SensitiveGitKeys...)`, plus optional `GOTMPDIR` on `warmTrimmedGoCache` `verCmd`, and `shards/runner.go` `RunUncached` `go list` using `subprocenv.Tool(EnvMapToSlice(BuildEnv()))`); preserve every per-site override and isolation helper (`checkEnvWithStripped`, `withCheckTmp`, sidecar vars, `inheritHeavyOwnership`, `StrippedOuterEnv`, `BypassGitShimEnv`, `PrivateEnvironment`, `EnsureTrimpath`, and `mergeChildEnv`, keeping `D-SE2`'s host-`TMPDIR` and `GIT_CONFIG_*` inheritance rule intact on `BaseHost` profiles); keep `*_test.go`, non-`exec.Cmd` struct-literal `Env:` fields (`classify.go`, `plan.go`, `registry.go`), `watchdog.go` (now delegating to `stallwatch`), and the transparent inner pass-through `exec.Command` calls in `goaffected/guard_linux.go`, `goaffected/guard_other.go`, `shards/guard.go`, and `internal/linkcache/linkcache.go` clean; wire `tools/tillr-gate/architecture_test.go` (`package main_test`, `TestArchitecture`) calling `subprocenv.ScanModule(".")` with zero file-level exemptions and add `"TestArchitecture"` to `read_tests["tools/tillr-gate/"]` under `"github.com/mschulkind-oss/tillr-gate"` in `tools/gate/go-test-edges.json` (reusing existing `tools/tillr-gate/edge_inputs_test.go`); add targeted leak-prevention unit tests in `tools/tillr-gate/`; and verify with `just pack-sync` and `just pack-sync-test`.** | Writing a separate custom AST scanner with file-level allowlists in `tools/tillr-gate/architecture_test.go`, leaving raw `os.Environ()` in `internal/landlock/landlock_linux.go` or `internal/linkcache/linkcache.go`, omitting `heavy_lock.go` or `goaffected/commentonly.go`, using plain `FromBase(EnvMapToSlice(BuildEnv()))` without `Tool(...)` (which would preserve ambient `ENV` and `TILLR_SHIM_CONFIG`), or forbidding edits to `tools/gate/go-test-edges.json`. | Designer (from filed request), 2026-12-22 | Reuses the landed `89eb0982` `tools/tillr/subprocenv` builder and `ScanModule` contract uniformly, matches `D-SE2` and `subprocenv.go`'s exact profile semantics (including `ENV` and `TILLR_SHIM_CONFIG`), reflects the live `tools/tillr-gate/` tree (`heavy_lock.go` and `goaffected/commentonly.go` added, `watchdog.go` moved to `stallwatch`), preserves `landlock_test.go`'s `mergeChildEnv` contract, and satisfies Landlock and `go-affected` edge parity. |
