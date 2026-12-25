@@ -341,31 +341,7 @@ func TestScenarioRestartDuringTrunkProof(t *testing.T) {
 				`SELECT COUNT(*) FROM events WHERE kind = 'drain.heavy-progress' AND json_extract(payload, '$.phase') = 'ended' AND json_extract(payload, '$.outcome') = 'green' AND json_extract(payload, '$.tip_sha') = ?`,
 				mainSHA,
 			)
-			env, err := d.world.SandboxEnv("", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			tick := time.NewTicker(50 * time.Millisecond)
-			defer tick.Stop()
-			for {
-				// The proof event can be visible before the green ref is published.
-				cmd := exec.CommandContext(d.ctx, "git", "rev-parse", "--verify", "--quiet", "refs/tillr/green")
-				cmd.Dir, cmd.Env = d.world.RepoDir, env
-				out, err := cmd.CombinedOutput()
-				if err == nil && strings.TrimSpace(string(out)) == mainSHA {
-					break
-				}
-				var exit *exec.ExitError
-				if err != nil && d.ctx.Err() == nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-					t.Fatalf("read refs/tillr/green: %v\n%s", err, out)
-				}
-				select {
-				case <-d.ctx.Done():
-					<-d.done
-					t.Fatalf("refs/tillr/green never reached main %s (drain: %v)\n%s", mainSHA, d.runErr, d.out)
-				case <-tick.C:
-				}
-			}
+			d.waitGreenRef(t, mainSHA)
 
 			if out, err := runTillrInWorld(t, ctx, d.world, d.sp,
 				"drain", "stop", "--root", d.world.RepoDir, "--store", d.world.StorePath,

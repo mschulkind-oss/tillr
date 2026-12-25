@@ -247,6 +247,36 @@ func (d *liveDrain) waitStore(t *testing.T, what, query string, args ...any) {
 	}
 }
 
+// waitGreenRef waits for publication of the exact proved tip. A proof event can
+// be visible before Git has the ref, so an absent or older ref is not yet a verdict.
+func (d *liveDrain) waitGreenRef(t *testing.T, want string) {
+	t.Helper()
+	env, err := d.world.SandboxEnv("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		cmd := exec.CommandContext(d.ctx, "git", "rev-parse", "--verify", "--quiet", "refs/tillr/green")
+		cmd.Dir, cmd.Env = d.world.RepoDir, env
+		out, err := cmd.CombinedOutput()
+		if err == nil && strings.TrimSpace(string(out)) == want {
+			return
+		}
+		var exit *exec.ExitError
+		if err != nil && d.ctx.Err() == nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+			t.Fatalf("read refs/tillr/green: %v\n%s", err, out)
+		}
+		select {
+		case <-d.ctx.Done():
+			<-d.done
+			t.Fatalf("refs/tillr/green never reached main %s (drain: %v)\n%s", want, d.runErr, d.out)
+		case <-tick.C:
+		}
+	}
+}
+
 func TestScenarioTrunkProofRevert(t *testing.T) {
 	t.Parallel()
 	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "trunk-proof-revert-and-reland")
@@ -367,17 +397,18 @@ func TestScenarioTrunkFixer(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 			defer cancel()
 
-			d := startLiveDrain(t, ctx, bundleDir, target, 2)
+			d := launchDrainWithWorld(t, ctx, bundleDir, target, sharedBinDir, 2, false, false)
 
-			// Both ordinary items reach their workers' barrier first. Releasing
-			// them gates a candidate that reads the red check and one that does not.
+			// Both workers start on the red trunk. Land the unrelated change before
+			// the intersecting candidate files a fixer, so the fixer's named check
+			// proves the tree that will land, including the greeting.
 			d.reached(t, "greet-hold")
 			d.reached(t, "broken-hold")
 			d.release(t, "greet-hold")
+			d.waitStore(t, "item-greet landed", `SELECT COUNT(*) FROM items WHERE item_id = 'item-greet' AND state = 'landed'`)
 			d.release(t, "broken-hold")
 			// The loop files the fixer once the intersecting candidate is acquitted.
 			d.reached(t, "fixer-hold")
-			d.waitStore(t, "item-greet landed", `SELECT COUNT(*) FROM items WHERE item_id = 'item-greet' AND state = 'landed'`)
 			d.waitStore(t, "item-broken waiting on the fixer", `SELECT COUNT(*) FROM items WHERE item_id = 'item-broken' AND state = 'blocked'`)
 
 			if subjects := d.mainSubjects(t); len(subjects) != 1 || subjects[0] != "feat(greet): update the greeting" {
@@ -410,6 +441,14 @@ func TestScenarioTrunkFixer(t *testing.T) {
 			}
 			d.release(t, "fixer-hold")
 
+			// An empty queue can precede the asynchronous proof of the final landing.
+			d.waitStore(t, "item-broken landed", `SELECT COUNT(*) FROM items WHERE item_id = 'item-broken' AND state = 'landed'`)
+			d.waitGreenRef(t, d.git(t, "rev-parse", "main"))
+			if out, err := runTillrInWorld(t, ctx, d.world, d.sp,
+				"drain", "stop", "--root", d.world.RepoDir, "--store", d.world.StorePath,
+			); err != nil {
+				t.Fatalf("tillr drain stop: %v\n%s", err, out)
+			}
 			d.finish(t, ctx)
 
 			subjects := d.mainSubjects(t)
