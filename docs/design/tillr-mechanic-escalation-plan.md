@@ -23,6 +23,8 @@ vantage:
 
 Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1`, `s3`, and `s9` carry `Cancelled by ruling:` markers so sync closes any open stored item and does not queue them again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is already satisfied by `Policy.CheckEscalate` (`3ec96100`) and owns no code change or dispatch.
 
+[`D-MC12`](./tillr-mechanic-escalation.md#D-MC12) (2026-12-25, designer) is not one of the tasks below. A filed request builds it: only a valid verdict spends the retry breaker's mechanic allowance, and a run that ended without one is re-armed within limits. The work is in `settleBreakerTriage` ([`workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go)), `readBreakerTriages` and `BreakerTriageDecision` ([`breaker_triage.go`](../../tools/tillr-drain/internal/planner/breaker_triage.go)), and the `triage_breaker` event in [`run-recovery.sm`](../../tools/tillr-drain/internal/runrecovery/run-recovery.sm) with its generated Go and [transition table](../reference/run-recovery-transitions.md). The new event kind follows invariant 5.
+
 Key live-tree invariants that every task must preserve:
 
 1. **Update the design in place when implementation resolves or disproves a design claim.**
