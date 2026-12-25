@@ -1730,7 +1730,18 @@ func (l *Loop) syncedTrunkSHA() string {
 // refreshDocuments syncs before planning at a new trunk commit and retains the lazy
 // question reader for all passes at that commit. A concurrent landing during the sync
 // invalidates that read: retry at the new tip rather than label mixed inputs as synced.
+//
+// Every caller plans or idles from what it leaves in the store, so it then reconciles the
+// external commits up to that trunk commit, even when the documents were already synced.
 func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string, error) {
+	sha, err := l.refreshDocumentsAtTip(ctx, result)
+	if err == nil {
+		l.reconcileOrigin(ctx, sha)
+	}
+	return sha, err
+}
+
+func (l *Loop) refreshDocumentsAtTip(ctx context.Context, result *LoopResult) (string, error) {
 	if l.nonLanding {
 		return "", nil
 	}

@@ -228,6 +228,7 @@ RequestFiling
 RequestFlaws
 RequestWords
 RequestWorkflowCheck
+ResolveIntakeSource
 ResolveWorkflowFile
 ResolveWorkflowsDir
 RetireItemBlock

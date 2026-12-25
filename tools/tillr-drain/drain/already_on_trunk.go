@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
+	"github.com/mschulkind-oss/tillr-drain/internal/originreconcile"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -400,4 +402,422 @@ func (l *Loop) settleBoundaryCandidate(ctx context.Context, d Decision, c Candid
 		return true, retainedAfter(d.LaneID, stop)
 	}
 	return true, l.markExamined(ctx, d)
+}
+
+// originReconcileActor is the actor recorded on an item an external origin commit resolved.
+const originReconcileActor = "tillr-drain/origin-reconcile"
+
+// reconcileOrigin settles the open items that external origin commits up to tip name
+// (internal/originreconcile). It never fails its caller: the cursor stays where it was on an
+// error, so the next pass repeats the work.
+func (l *Loop) reconcileOrigin(ctx context.Context, tip string) {
+	if l.nonLanding || l.cfg.Store == "" || tip == "" {
+		return
+	}
+	l.trunkState.Observe.Lock()
+	defer l.trunkState.Observe.Unlock()
+	if err := originreconcile.Run(ctx, originEffects{l}, tip); err != nil && ctx.Err() == nil {
+		l.reportf("loop: origin reconciliation at %s failed; the next pass tries again: %v\n", shortSHA(tip), err)
+	}
+}
+
+// originEffects is the git and store side of the origin reconciliation pass.
+type originEffects struct{ l *Loop }
+
+func (e originEffects) git(ctx context.Context, args ...string) (string, error) {
+	return e.l.git(ctx, e.l.cfg.Root, args...)
+}
+
+func (e originEffects) write(ctx context.Context, fn func(*store.Tx) error) error {
+	s, err := store.Open(ctx, e.l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, fn)
+}
+
+func (e originEffects) Cursor(ctx context.Context) (string, error) {
+	var sha string
+	err := e.l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		sha, _, err = readOriginCursor(r)
+		return err
+	})
+	return sha, err
+}
+
+// readOriginCursor returns the reconciled commit and when it was recorded, in milliseconds.
+func readOriginCursor(r *store.Reader) (string, int64, error) {
+	var sha string
+	var at int64
+	ok, err := tableExists(r, "origin_reconcile_cursor")
+	if err != nil || !ok {
+		return "", 0, err
+	}
+	err = r.QueryRow(`SELECT cursor_sha, updated_at FROM origin_reconcile_cursor WHERE id = 1`).Scan(&sha, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, nil
+	}
+	return sha, at, err
+}
+
+// Ancestor answers false only when git says so: exit status 1 from merge-base, or a cursor
+// commit that no longer exists. Any other failure is an error, never a rewritten history.
+func (e originEffects) Ancestor(ctx context.Context, old, tip string) (bool, error) {
+	_, err := e.git(ctx, "merge-base", "--is-ancestor", old, tip)
+	if err == nil {
+		return true, nil
+	}
+	if gitAnsweredNo(err) {
+		return false, nil
+	}
+	if _, missing := e.git(ctx, "cat-file", "-e", old); missing != nil && gitAnsweredNo(missing) {
+		return false, nil
+	}
+	return false, err
+}
+
+// gitAnsweredNo reports whether a git query exited 1, and not 128, which is a git failure.
+// The status ends the error, or a colon and git's message follow it.
+func gitAnsweredNo(err error) bool {
+	return strings.Contains(err.Error()+":", "exit status 1:")
+}
+
+func (e originEffects) Commits(ctx context.Context, old, tip string) ([]originreconcile.Commit, error) {
+	out, err := e.git(ctx, "log", "-z", "--first-parent", "--reverse", "--no-show-signature", "--no-patch",
+		"--format="+originreconcile.LogFormat, old+".."+tip)
+	if err != nil {
+		return nil, err
+	}
+	return originreconcile.ParseLog(out)
+}
+
+func (e originEffects) ChangedPaths(ctx context.Context, sha string) ([]string, error) {
+	parents, err := e.git(ctx, "rev-list", "--parents", "--max-count=1", sha)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z"}
+	if fields := strings.Fields(parents); len(fields) > 1 {
+		// Two trees rather than the commit, which prints nothing for a merge.
+		args = append(args, fields[1])
+	}
+	out, err := e.git(ctx, append(args, sha)...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
+}
+
+func (e originEffects) Touching(ctx context.Context, old, tip string, paths []string) ([]string, error) {
+	args := []string{"--literal-pathspecs", "log", "--first-parent", "--no-show-signature", "--no-patch", "--format=%H", old + ".." + tip, "--"}
+	out, err := e.git(ctx, append(args, paths...)...)
+	return strings.Fields(out), err
+}
+
+func (e originEffects) Landings(ctx context.Context) (landed, inProgress []string, err error) {
+	err = e.l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		if landed, err = originColumn(r, "landings", `SELECT trunk_after FROM landings WHERE result = 'landed' AND trunk_after != ''`); err != nil {
+			return err
+		}
+		inProgress, err = originColumn(r, "landing_claims", `SELECT commit_sha FROM landing_claims WHERE commit_sha != ''`)
+		return err
+	})
+	return landed, inProgress, err
+}
+
+// originColumn reads one text column, or nothing on a store without the table.
+func originColumn(r *store.Reader, table, query string, args ...any) ([]string, error) {
+	ok, err := tableExists(r, table)
+	if err != nil || !ok {
+		return nil, err
+	}
+	rows, err := r.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+
+func (e originEffects) Snapshot(ctx context.Context) (originreconcile.Snapshot, error) {
+	snap := originreconcile.Snapshot{Claimed: map[string]bool{}}
+	err := e.l.readStore(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		items, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		for _, row := range items {
+			if finishedState(declared.Parsed, row.State) {
+				continue
+			}
+			open := originreconcile.Item{ID: row.ItemID, Title: row.Title, State: row.State, Fence: row.Allowed}
+			source := row.IntakeSource
+			if source == "" {
+				if source, err = item.ResolveIntakeSource(r, row.ItemID); err != nil {
+					return err
+				}
+			}
+			if source == "sync-plan" {
+				open.PlanTaskID = originreconcile.PlanTask(row.ItemID, row.BodyRef)
+			}
+			snap.Items = append(snap.Items, open)
+		}
+		claimed, err := originColumn(r, "landing_claims", `SELECT item_id FROM landing_claims`)
+		if err != nil {
+			return err
+		}
+		for _, id := range claimed {
+			snap.Claimed[id] = true
+		}
+		if snap.Links, err = originLinks(r); err != nil {
+			return err
+		}
+		snap.Synced, err = originDocSynced(r)
+		return err
+	})
+	return snap, err
+}
+
+func originLinks(r *store.Reader) ([]originreconcile.Link, error) {
+	ok, err := tableExists(r, "external_ticket_links")
+	if err != nil || !ok {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT item_id, external_id FROM external_ticket_links WHERE direction = 'inbound' AND active = 1 ORDER BY item_id, external_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var links []originreconcile.Link
+	for rows.Next() {
+		var link originreconcile.Link
+		if err := rows.Scan(&link.ItemID, &link.ExternalID); err != nil {
+			return nil, err
+		}
+		links = append(links, link)
+	}
+	return links, rows.Err()
+}
+
+// originDocSynced reads the items document sync resolved since the cursor last moved, less
+// those an observation already accounts for, with the documents each one is declared in.
+func originDocSynced(r *store.Reader) ([]originreconcile.DocSynced, error) {
+	_, since, err := readOriginCursor(r)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`
+		SELECT i.item_id, COALESCE(i.design_doc,''), COALESCE(i.body_ref,''), COALESCE(i.roadmap_file,''), COALESCE(i.resolves_via,'')
+		  FROM items i
+		 WHERE i.state = ? AND i.lifecycle_by = 'tillr-item/sync'
+		   AND EXISTS (
+		       SELECT 1 FROM events e
+		        WHERE e.kind = 'item.update' AND e.object_id = i.item_id AND e.ts >= ?
+		          AND json_extract(e.payload, '$.state') = i.state
+		          AND json_extract(e.payload, '$.lifecycle_by') = i.lifecycle_by
+		          AND NOT EXISTS (SELECT 1 FROM events o WHERE o.kind = ? AND o.object_id = i.item_id AND o.seq > e.seq))
+		 ORDER BY i.item_id`, StateResolvedElsewhere, since, originreconcile.ObservedKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var synced []originreconcile.DocSynced
+	for rows.Next() {
+		var id, design, body, roadmap, via string
+		if err := rows.Scan(&id, &design, &body, &roadmap, &via); err != nil {
+			return nil, err
+		}
+		target, _ := strings.CutPrefix(via, "doc:")
+		if target == via {
+			target = ""
+		}
+		d := originreconcile.DocSynced{ItemID: id}
+		for _, ref := range []string{design, body, roadmap, target} {
+			doc, _, _ := strings.Cut(ref, "#")
+			if doc != "" && filepath.IsLocal(doc) && !slices.Contains(d.DocPaths, doc) {
+				d.DocPaths = append(d.DocPaths, doc)
+			}
+		}
+		synced = append(synced, d)
+	}
+	return synced, rows.Err()
+}
+
+// Settle holds the run-start lock so that no run of the item starts between ending its
+// records and signaling its live processes.
+func (e originEffects) Settle(ctx context.Context, itemID string, observed []originreconcile.Observed) (settled bool, err error) {
+	err = withRunStartLock(ctx, e.l.cfg.Store, func() error {
+		var runs []string
+		err := e.write(ctx, func(tx *store.Tx) error {
+			runs = nil
+			if err := refuseTerminalItem(tx.Reader(), itemID, "origin-reconcile"); err != nil {
+				return err
+			}
+			var err error
+			if runs, err = originItemRuns(tx.Reader(), itemID); err != nil {
+				return err
+			}
+			at, cause := e.l.cfg.Now().UTC(), observed[0]
+			if _, err := item.SetStateWithReceipt(ctx, tx, itemID, StateResolvedElsewhere, at, item.MoveReceipt{
+				ResolvesVia: "commit:" + cause.CommitSHA,
+				By:          originReconcileActor,
+				Reason:      "external origin commit " + shortSHA(cause.CommitSHA) + ": " + cause.Subject,
+			}); err != nil {
+				return err
+			}
+			if err := endItemUnfinishedRunsInTx(ctx, tx, itemID, "", at); err != nil {
+				return err
+			}
+			for _, o := range observed {
+				if err := appendOriginEvent(tx, originreconcile.ObservedKind, o.CommitSHA, itemID, o, at); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		return e.stopRuns(runs)
+	})
+	var terminal *itemTerminalError
+	if errors.As(err, &terminal) {
+		return true, nil
+	}
+	if refused, ok := item.RejectionOf(err); ok {
+		if refused.Rule == "landing-in-progress" {
+			return false, nil
+		}
+		// The item model refuses this move, and will again: holding the cursor for it
+		// would stop reconciliation for every other item.
+		e.l.reportf("loop: external origin commit %s did not resolve %s: %v\n", shortSHA(observed[0].CommitSHA), itemID, err)
+		return true, nil
+	}
+	return err == nil, err
+}
+
+// originItemRuns lists the item's runs that may still have a process.
+func originItemRuns(r *store.Reader, itemID string) ([]string, error) {
+	var ids []string
+	for _, q := range []struct{ table, query string }{
+		{"runs", `SELECT run_id FROM runs WHERE item_id = ? AND state = 'running'`},
+		{"node_runs", `SELECT run_id FROM node_runs WHERE item_id = ? AND outcome = 'running' AND run_id != ''`},
+		{"read_only_runs", `SELECT run_id FROM read_only_runs WHERE item_id = ? AND settled = 0`},
+	} {
+		found, err := originColumn(r, q.table, q.query, itemID)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, found...)
+	}
+	works, err := readPending(r)
+	if err != nil {
+		return nil, err
+	}
+	for _, work := range works {
+		if work.Done || work.Decision.ItemID != itemID || work.Decision.RunRequest == nil {
+			continue
+		}
+		for _, node := range parallelNodes(work.Decision) {
+			ids = append(ids, node.RunRequest.RunID)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
+// stopRuns signals the live processes of runs whose item is already resolved. The item and
+// its run records are committed by now, so a process that cannot be signaled is reported and
+// left to end by itself; its result is settled unjudged.
+func (e originEffects) stopRuns(runs []string) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	report := func(id string, err error) {
+		e.l.reportf("loop: could not stop run %s of an item an external commit resolved: %v\n", id, err)
+	}
+	here, err := e.l.currentLoopOwner()
+	if err != nil {
+		report(strings.Join(runs, ", "), err)
+		return nil
+	}
+	for _, id := range runs {
+		owners, err := liveRunFaces(e.l.cfg.Store, id, here)
+		if err == nil && len(owners) == 0 {
+			owners, err = e.l.liveRunWorkers(e.l.cfg.Store, id, here)
+		}
+		if err != nil {
+			report(id, err)
+			continue
+		}
+		for _, owner := range owners {
+			if dead, err := ownerDead(&owner.LoopOwner, here); err != nil {
+				report(id, err)
+			} else if !dead {
+				if err := syscall.Kill(owner.PID, syscall.SIGTERM); err != nil && !processGone(err) {
+					report(id, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (e originEffects) Finish(ctx context.Context, move originreconcile.Move) error {
+	return e.write(ctx, func(tx *store.Tx) error {
+		at := e.l.cfg.Now().UTC()
+		if move.Initialized != nil {
+			if err := appendEffectOn(tx, originreconcile.CursorInitializedKind, "origin", move.Tip, move.Initialized, at); err != nil {
+				return err
+			}
+		}
+		if move.Rewritten != nil {
+			if err := appendEffectOn(tx, originreconcile.CursorRewrittenKind, "origin", move.Tip, move.Rewritten, at); err != nil {
+				return err
+			}
+		}
+		if move.Truncated != nil {
+			if err := appendEffectOn(tx, originreconcile.TruncatedKind, "origin", move.Tip, move.Truncated, at); err != nil {
+				return err
+			}
+		}
+		for _, o := range move.Observed {
+			if err := appendOriginEvent(tx, originreconcile.ObservedKind, o.CommitSHA, o.ItemID, o, at); err != nil {
+				return err
+			}
+		}
+		for _, c := range move.Candidates {
+			if err := appendOriginEvent(tx, originreconcile.CandidateKind, c.CommitSHA, c.ItemID, c, at); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO origin_reconcile_cursor (id, cursor_sha, updated_at) VALUES (1, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET cursor_sha = excluded.cursor_sha, updated_at = excluded.updated_at`, move.Tip, at.UnixMilli())
+		return err
+	})
+}
+
+// appendOriginEvent records one commit and item pair once per kind.
+func appendOriginEvent(tx *store.Tx, kind, commit, itemID string, payload any, at time.Time) error {
+	var recorded bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM events WHERE kind = ? AND object_id = ? AND json_extract(payload, '$.commit_sha') = ?)`,
+		kind, itemID, commit).Scan(&recorded); err != nil || recorded {
+		return err
+	}
+	return appendEffectOn(tx, kind, "item", itemID, payload, at)
 }

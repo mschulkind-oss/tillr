@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
+	"github.com/mschulkind-oss/tillr-drain/internal/originreconcile"
 	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -63,8 +64,12 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "drain"
 	case ReadFaceTimingKind:
 		return objectType == "read_face"
-	case OriginWatchExitedKind, OriginWatchLineSkippedKind, OriginFetchFailedKind, OriginDivergedKind, OriginFastForwardedKind:
+	case OriginWatchExitedKind, OriginWatchLineSkippedKind, OriginFetchFailedKind, OriginDivergedKind, OriginFastForwardedKind,
+		originreconcile.CursorInitializedKind, originreconcile.CursorRewrittenKind, originreconcile.TruncatedKind:
 		return objectType == "origin"
+	case originreconcile.CandidateKind:
+		// A candidate is advice about an open item and changes nothing in the plan.
+		return objectType == "item"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"
 	case dutysched.EventDutyDecided, dutysched.EventDutyDelivered, whaleEscalationKind:
