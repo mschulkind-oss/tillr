@@ -131,19 +131,33 @@ func TestDSTStarvationPersistentGateNoVerdictServesHealthySibling(t *testing.T) 
 		}
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
+		exhausted, err := gateNoVerdictExhausted(r, &gates[1])
+		if err != nil {
+			return err
+		}
+		if !exhausted {
+			t.Error("same candidate binding still eligible after bounded retry")
+		}
 		faults, err := ReadItemFaults(r)
 		if err != nil {
 			return err
 		}
-		fault, held := faults["item-a"]
-		if !held || fault.Reason != StopGateHarnessError || fault.HeadSHA != candidates["item-a"].HeadSHA {
-			t.Errorf("fault after bounded retry = %+v, held=%v", fault, held)
-		}
-		if _, held := faults["item-b"]; held {
-			t.Errorf("healthy sibling acquired fault: %+v", faults["item-b"])
+		for _, id := range []string{"item-a", "item-b"} {
+			if fault, held := faults[id]; held {
+				t.Errorf("%s acquired an operator fault instead of a loop hold for item-a: %+v", id, fault)
+			}
 		}
 		return nil
 	})
+	for _, p := range mustPlan(t, restarted) {
+		if p.decision.ItemID == "item-a" {
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonGateNoVerdict {
+				t.Fatalf("exhausted candidate plan = %+v, want %s hold", p.decision, ReasonGateNoVerdict)
+			}
+			return
+		}
+	}
+	t.Fatal("planner omitted the exhausted candidate")
 }
 
 func TestDSTStarvationConflictAnsweredRebaseServesHealthySibling(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -103,7 +102,8 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 		seedRefusalItemWithBodyRef(t, s, "item-b", l.cfg.Now(), "briefs/item-b.md")
 		s.Close()
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	writeRepoFile(t, f.root, "briefs/item-a.md", "# item-a\n\ndo item-a\n")
 	writeRepoFile(t, f.root, "briefs/item-b.md", "# item-b\n\ndo item-b\n")
 	runGit(t, f.root, "add", ".")
@@ -143,19 +143,40 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Finish item-a's run bracket while item-b's claim gathers Git/file inputs
-	// with the writer unlocked, after it has already folded pending history.
-	var hookMu sync.Mutex
-	hookStarted := false
+	// Take both decisions before the sibling moves trunk. Apply them in order
+	// here: pass() can claim both items before either asynchronous stage starts.
+	plans := mustPlan(t, l)
+	if len(plans) != 2 || plans[0].decision.ItemID != "item-a" || plans[1].decision.ItemID != "item-b" {
+		t.Fatalf("expected item-a and item-b in one plan: %+v", plans)
+	}
+	var result LoopResult
+	at := l.cfg.Now()
+	answers, counts, err := passAnswers(plans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timing := PassTiming{AtMS: at.UnixMilli(), DecisionCounts: counts}
+	base := initialTrunk
+	apply := func(p plannedApplication) {
+		t.Helper()
+		before := timing.Applied
+		cancelled, stale, err := l.applyReadyPlan(ctx, p, &base, at, &timing, nil, &result)
+		if cancelled || stale || err != nil || timing.Applied != before+1 {
+			t.Fatalf("claim %s: cancelled=%v stale=%v err=%v\n%s", p.decision.ItemID, cancelled, stale, err, report.String())
+		}
+	}
+	apply(plans[0])
+	if siblingTrunk == "" || siblingTrunk == initialTrunk {
+		t.Fatalf("sibling landing did not advance trunk: initial=%s sibling=%s", initialTrunk, siblingTrunk)
+	}
+
+	// Finish item-a's run bracket while item-b gathers Git/file inputs with
+	// the writer unlocked, after it has already folded pending history.
 	finishedDuringClaim := false
 	l.cfg.GatheredHooks.Record = func(string) {
-		hookMu.Lock()
-		if siblingTrunk == "" || hookStarted {
-			hookMu.Unlock()
+		if finishedDuringClaim {
 			return
 		}
-		hookStarted = true
-		hookMu.Unlock()
 		close(finishFirst)
 		c, ok := l.waitCompletion(hangGuard)
 		if !ok {
@@ -177,19 +198,15 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 		finishedDuringClaim = true
 	}
 
-	var result LoopResult
-	stop, err := l.pass(ctx, &result)
-	if err != nil || stop != "" {
-		t.Fatalf("pass stopped: stop=%q err=%v", stop, err)
-	}
-	if siblingTrunk == "" || siblingTrunk == initialTrunk {
-		t.Fatalf("sibling landing did not advance trunk: initial=%s sibling=%s", initialTrunk, siblingTrunk)
-	}
+	apply(plans[1])
 	l.cfg.GatheredHooks.Record = nil
-	drainOwned(t, l, &result)
 	if !finishedDuringClaim {
 		t.Fatal("item-a's bracket did not finish during item-b's claim")
 	}
+	if err := l.observePass(&timing, answers); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, &result)
 
 	if !steps.ran("item-a") || !steps.ran("item-b") {
 		t.Fatalf("unrelated start cancelled mid-pass: ran item-a=%v item-b=%v\n%s", steps.ran("item-a"), steps.ran("item-b"), report.String())

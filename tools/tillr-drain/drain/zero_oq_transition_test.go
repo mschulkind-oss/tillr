@@ -333,6 +333,7 @@ depends-on:
 - **Seat:** build
 - **Criteria:**
   - **c1:** Create part two.
+  - **c2:** Mark the design and companion plan BUILT.
 `, "`"+designBlob+"`")
 
 	itemBin := buildTillrItemForTest(t)
@@ -364,28 +365,24 @@ depends-on:
 					if req.NodeID != "work" {
 						return
 					}
-					if _, err := os.Stat(filepath.Join(target, "docs/design/feat-plan.md")); os.IsNotExist(err) {
-						writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), planContent)
-						writeTransitionIndex(t, target, "feat", "DECIDED", "DECIDED")
-						runGit(t, target, "add", "docs/design/feat-plan.md")
-						runGit(t, target, "commit", "-qm", "plan: write feat-plan.md")
-						return
-					}
-					// Completion plan pass after all pieces finish.
-					builtDesign := strings.Replace(designContent, "stage: DECIDED", "stage: BUILT", 1)
-					builtPlan := strings.Replace(planContent, "stage: DECIDED", "stage: BUILT", 1)
-					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), builtDesign)
-					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), builtPlan)
-					writeTransitionIndex(t, target, "feat", "BUILT", "BUILT")
-					runGit(t, target, "add", "docs/design/feat.md", "docs/design/feat-plan.md")
-					runGit(t, target, "commit", "-qm", "docs: mark feat built")
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), planContent)
+					writeTransitionIndex(t, target, "feat", "DECIDED", "DECIDED")
+					runGit(t, target, "add", "docs/design/feat-plan.md")
+					runGit(t, target, "commit", "-qm", "plan: write feat-plan.md")
 				case "item-feat-t1":
 					writeZeroOQFile(t, filepath.Join(target, "part1.txt"), "one\n")
 					runGit(t, target, "add", "part1.txt")
 					runGit(t, target, "commit", "-qm", "feat: part 1")
 				case "item-feat-t2":
 					writeZeroOQFile(t, filepath.Join(target, "part2.txt"), "two\n")
-					runGit(t, target, "add", "part2.txt")
+					// The final companion task supplies the BUILT receipt; the parent
+					// planning item was settled when its tasks were imported.
+					builtDesign := strings.Replace(designContent, "stage: DECIDED", "stage: BUILT", 1)
+					builtPlan := strings.Replace(planContent, "stage: DECIDED", "stage: BUILT", 1)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), builtDesign)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), builtPlan)
+					writeTransitionIndex(t, target, "feat", "BUILT", "BUILT")
+					runGit(t, target, "add", "part2.txt", "docs/design/feat.md", "docs/design/feat-plan.md")
 					runGit(t, target, "commit", "-qm", "feat: part 2")
 				case "item-graduate-design-feat":
 					gradDesign := strings.Replace(designContent, "stage: DECIDED", "stage: GRADUATED", 1)
@@ -425,7 +422,7 @@ depends-on:
 		t.Fatalf("stop = %s (%s), want %s\nlog:\n%s", res.Stop, res.Detail, StopQueueDrained, logBuf.String())
 	}
 
-	// Verify order of runs: seed -> design-feat (plan) -> t1 -> t2 -> design-feat (completion BUILT) -> graduate-design-feat.
+	// The last piece marks the design BUILT, then graduation runs without reopening the parent.
 	var gotOrder []string
 	for _, r := range steps.runs {
 		if r.ItemID == "item-graduate-design-feat" && len(gotOrder) > 0 && gotOrder[len(gotOrder)-1] == "item-graduate-design-feat" {
@@ -437,7 +434,6 @@ depends-on:
 		"item-seed-roadmap",
 		"item-design-design-feat", "item-design-design-feat", "item-design-design-feat",
 		"item-feat-t1", "item-feat-t2",
-		"item-design-design-feat", "item-design-design-feat", "item-design-design-feat",
 		"item-graduate-design-feat",
 	}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
@@ -515,6 +511,7 @@ depends-on:
 - **Seat:** build
 - **Criteria:**
   - **c1:** Create standalone.txt.
+  - **c2:** Mark the design and companion plan BUILT.
 `, "`"+designBlob+"`")
 
 	itemBin := buildTillrItemForTest(t)
@@ -545,23 +542,20 @@ depends-on:
 					if req.NodeID != "work" {
 						return
 					}
-					if _, err := os.Stat(filepath.Join(target, "docs/design/standalone-plan.md")); os.IsNotExist(err) {
-						writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), planContent)
-						writeTransitionIndex(t, target, "standalone", "DECIDED", "DECIDED")
-						runGit(t, target, "add", "docs/design/standalone-plan.md")
-						runGit(t, target, "commit", "-qm", "plan: write standalone-plan.md")
-						return
-					}
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), planContent)
+					writeTransitionIndex(t, target, "standalone", "DECIDED", "DECIDED")
+					runGit(t, target, "add", "docs/design/standalone-plan.md")
+					runGit(t, target, "commit", "-qm", "plan: write standalone-plan.md")
+				case "item-standalone-t1":
+					writeZeroOQFile(t, filepath.Join(target, "standalone.txt"), "done\n")
+					// The final companion task supplies the BUILT receipt; the parent
+					// planning item was settled when its tasks were imported.
 					builtDesign := strings.Replace(designContent, "stage: DECIDED", "stage: BUILT", 1)
 					builtPlan := strings.Replace(planContent, "stage: DECIDED", "stage: BUILT", 1)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone.md"), builtDesign)
 					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), builtPlan)
 					writeTransitionIndex(t, target, "standalone", "BUILT", "BUILT")
-					runGit(t, target, "add", "docs/design/standalone.md", "docs/design/standalone-plan.md")
-					runGit(t, target, "commit", "-qm", "docs: mark standalone built")
-				case "item-standalone-t1":
-					writeZeroOQFile(t, filepath.Join(target, "standalone.txt"), "done\n")
-					runGit(t, target, "add", "standalone.txt")
+					runGit(t, target, "add", "standalone.txt", "docs/design/standalone.md", "docs/design/standalone-plan.md")
 					runGit(t, target, "commit", "-qm", "feat: standalone piece")
 				case "item-graduate-design-standalone":
 					gradDesign := strings.Replace(designContent, "stage: DECIDED", "stage: GRADUATED", 1)
@@ -612,7 +606,6 @@ depends-on:
 		"item-req-standalone",
 		"item-design-design-standalone", "item-design-design-standalone", "item-design-design-standalone",
 		"item-standalone-t1",
-		"item-design-design-standalone", "item-design-design-standalone", "item-design-design-standalone",
 		"item-graduate-design-standalone",
 	}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {

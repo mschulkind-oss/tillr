@@ -128,15 +128,24 @@ func TestPlanHoldsAnItemWhoseStateIsNotQueued(t *testing.T) {
 	policyPath := policy(t, "/bin/true")
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policyPath)
 
-	for _, state := range []string{"not-started", "landed"} {
-		t.Run(state, func(t *testing.T) {
-			storePath := fixture(t, itemRecord("item_042", state))
-			got := plan(t, storePath, tickPath)[0].Payload
-			if got.Action != drain.ActionHold || got.Reason != drain.ReasonNotReady {
-				t.Fatalf("the decision is %q / %q, want hold / not-ready", got.Action, got.Reason)
-			}
-		})
-	}
+	t.Run("not-started", func(t *testing.T) {
+		storePath := fixture(t, itemRecord("item_042", "not-started"))
+		decisions := plan(t, storePath, tickPath)
+		if len(decisions) != 1 {
+			t.Fatalf("got %d decisions, want one hold", len(decisions))
+		}
+		got := decisions[0].Payload
+		if got.Action != drain.ActionHold || got.Reason != drain.ReasonNotReady {
+			t.Fatalf("the decision is %q / %q, want hold / not-ready", got.Action, got.Reason)
+		}
+	})
+
+	t.Run("landed", func(t *testing.T) {
+		storePath := fixture(t, itemRecord("item_042", "landed"))
+		if got := plan(t, storePath, tickPath); len(got) != 0 {
+			t.Fatalf("landed item should be omitted from planning, got %+v", got)
+		}
+	})
 
 	t.Run("blocked state", func(t *testing.T) {
 		storePath := fixture(t, itemRecord("item_042", "blocked"))
