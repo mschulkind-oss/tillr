@@ -7317,6 +7317,11 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 			return "", nil, err
 		}
 	} else {
+		// Generated pack-mirror copies are never the worker's change: clear them before the
+		// clean-worktree comparison so their drift is not refused as a scope escape.
+		if _, err := boundaryPkg.ClearGeneratedMirrorDrift(ctx, candidate.Worktree, l.git); err != nil {
+			return "", nil, err
+		}
 		status, err := l.git(ctx, candidate.Worktree, "status", "--porcelain")
 		if err != nil {
 			return "", nil, err

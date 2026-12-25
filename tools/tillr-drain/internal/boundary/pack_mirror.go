@@ -219,6 +219,9 @@ func syncAndStagePackMirrorModules(
 			destinations = append(destinations, packmirror.SupportRevisionRelPath)
 		}
 	}
+	if _, err := ClearGeneratedMirrorDrift(ctx, worktree, git); err != nil {
+		return false, err
+	}
 	status := []string{"status", "--porcelain", "--untracked-files=all"}
 	if out, err := git(ctx, worktree, status...); err != nil {
 		return false, err
@@ -266,6 +269,56 @@ func syncAndStagePackMirrorModules(
 	}
 	changed, err := git(ctx, worktree, "diff", "--cached", "--name-only")
 	return changed != "", err
+}
+
+// generatedMirrorCopy reports whether path is a generated pack-mirror copy that may be cleared
+// from a candidate worktree: a copy packmirror.Sync owns, or a copy pack-docs owns (the delivered
+// docs tree and the tillr-loop README). Every other path is not mirror output.
+func generatedMirrorCopy(path string) bool {
+	if _, ok := PackMirrorModule(path); ok {
+		return true
+	}
+	return strings.HasPrefix(path, TillrMirrorRoot+"docs/") || path == TillrMirrorRoot+packmirror.LoopModule+"/README.md"
+}
+
+// ClearGeneratedMirrorDrift restores every dirty generated pack-mirror copy in worktree to HEAD
+// and removes the untracked ones, so a candidate carries no mirror drift into the fence or into
+// staging. Dirt outside the mirror copies is left in place for the caller to refuse. It returns
+// the cleared paths.
+func ClearGeneratedMirrorDrift(ctx context.Context, worktree string, git func(ctx context.Context, dir string, args ...string) (string, error)) ([]string, error) {
+	if git == nil {
+		git = BoundaryGit
+	}
+	out, err := git(ctx, worktree, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	var cleared []string
+	for _, entry := range strings.Split(out, "\x00") {
+		if len(entry) < 4 {
+			continue
+		}
+		code, path := entry[:2], entry[3:]
+		if !generatedMirrorCopy(path) {
+			continue
+		}
+		switch {
+		case code == "??":
+			if err := os.Remove(filepath.Join(worktree, filepath.FromSlash(path))); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return cleared, err
+			}
+		case code[0] == 'A':
+			if _, err := git(ctx, worktree, "rm", "-f", "-q", "--", path); err != nil {
+				return cleared, err
+			}
+		default:
+			if _, err := git(ctx, worktree, "restore", "--source=HEAD", "--staged", "--worktree", "--", path); err != nil {
+				return cleared, err
+			}
+		}
+		cleared = append(cleared, path)
+	}
+	return cleared, nil
 }
 
 // packMirrorDestinationExists reports whether dst is present in the worktree or the index.
