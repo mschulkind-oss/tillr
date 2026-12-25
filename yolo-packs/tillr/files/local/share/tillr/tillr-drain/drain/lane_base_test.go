@@ -450,7 +450,7 @@ func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
 
 	assertHasWarning := func(t *testing.T, brief string) {
 		t.Helper()
-		for _, want := range []string{"Unproved base warning:", "unproved", "unrelated", "`trunk` obstacle", "CHECKS:", "BASE:"} {
+		for _, want := range []string{"Base verification notice:", "not an item hold", "Continue unrelated work", "`trunk` obstacle", "CHECKS:", "BASE:"} {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("brief missing %q:\n%s", want, brief)
 			}
@@ -474,7 +474,7 @@ func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
 
 	t.Run("proved_base_omits_warning", func(t *testing.T) {
 		brief := stageAndRead(t, "lane-1", "item-a", "run-item-a-a3", green)
-		if strings.Contains(brief, "Unproved base warning:") {
+		if strings.Contains(brief, "Base verification notice:") {
 			t.Fatalf("proved base brief unexpectedly contains unproved-base warning:\n%s", brief)
 		}
 	})
@@ -490,7 +490,7 @@ func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
 			return err
 		})
 		brief := stageAndRead(t, "lane-1", fixerID, "run-"+fixerID+"-a1", tip)
-		if strings.Contains(brief, "Unproved base warning:") {
+		if strings.Contains(brief, "Base verification notice:") {
 			t.Fatalf("trunk fixer brief unexpectedly contains unproved-base warning:\n%s", brief)
 		}
 	})
@@ -512,7 +512,7 @@ func TestLaneBaseUnprovedBriefWarning(t *testing.T) {
 			t.Fatal(err)
 		}
 		brief := string(raw)
-		for _, want := range []string{"Unproved base warning:", "unproved", "unrelated", "`trunk` obstacle", "`checks`", "`base`"} {
+		for _, want := range []string{"Base verification notice:", "not an item hold", "Continue unrelated work", "`trunk` obstacle", "`checks`", "`base`"} {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("call-suspends brief missing %q:\n%s", want, brief)
 			}
@@ -856,14 +856,14 @@ func TestUnprovedBaseNoticeScopedToPredictedPaths(t *testing.T) {
 
 	// 1. item-docs only overlaps chk-docs (green at tip): warning omitted even though chk-drain is red.
 	docsBrief := stageAndRead(t, "lane-docs", "item-docs", "run-item-docs-a1")
-	if strings.Contains(docsBrief, "Unproved base warning:") {
+	if strings.Contains(docsBrief, "Base verification notice:") {
 		fenceRaw, _ := os.ReadFile(filepath.Join(f.laneRoot, "lane-docs", FenceFile))
 		t.Fatalf("docs brief unexpectedly contains unproved-base warning (fence=%q):\n%s", string(fenceRaw), docsBrief)
 	}
 
 	// 2. item-drain overlaps chk-drain (red, fixer-main-abc123) and chk-unk (unknown): both named.
 	drainBrief := stageAndRead(t, "lane-drain", "item-drain", "run-item-drain-a1")
-	for _, want := range []string{"Unproved base warning:", "chk-drain", "fixer-main-abc123", "chk-unk", "unknown"} {
+	for _, want := range []string{"Base verification notice:", "chk-drain", "fixer-main-abc123", "chk-unk", "unknown"} {
 		if !strings.Contains(drainBrief, want) {
 			t.Fatalf("drain brief missing %q:\n%s", want, drainBrief)
 		}

@@ -72,7 +72,8 @@ owner-ruled backlog items stay ahead of routine feature slices.
 ### 1.3 Throughput over latency
 *Settled 2026-11-25.* The owner values total drain throughput over single-item latency. When
 scheduling trades how soon one candidate lands against how soon the whole queue lands, choose
-total throughput: keep lanes busy and avoid global serialization or unnecessary freezes.
+total throughput: keep eligible lanes busy, including while a named trunk check is red. A
+separately invoked release stabilization hold is not an automatic response to a red check.
 
 *Enforced by:* parallel candidate gates without a cross-run lock
 ([Gate test capacity](./gate-test-capacity.md)), removal of pre-dispatch
@@ -115,8 +116,7 @@ rules:
 to finish when it is proving an older pre-fix commit that is already known to fail because a fix
 has landed on `main`. Terminate the stale heavy-proof process immediately (never a `tillr-run`
 worker) instead of waiting for it to finish; canceling does not authorize launching a replacement
-proof. Terminate the stale heavy-proof process immediately (never a `tillr-run`
-worker) instead of burning 15–20 minutes on a doomed red run.
+proof.
 
 *Enforced by:* operator convention (until `tillr-drain` cancels superseded red heavy proofs
 automatically).

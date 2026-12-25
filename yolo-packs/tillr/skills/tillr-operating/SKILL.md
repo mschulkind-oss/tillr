@@ -52,9 +52,7 @@ signal, a fault, or any other ordinary exit. A restarted loop settles and judges
 those runs once, including ones that finished while it was absent.
 
 New lanes normally start at the last proved trunk commit, selected by the
-repository's `lane_base` gate setting. A `trunk-unproved` hold means a finished
-blocker's landing still needs proof from the heavy runner, not more work from
-the blocker. A lane whose item's block is newer than that commit starts at the
+repository's `lane_base` gate setting. A missing proof is not a queue-wide hold. A lane whose item's block is newer than that commit starts at the
 oldest trunk commit carrying the block instead, and a worker's `blocked` report
 from a base that lacked what made its item ready is restaged by the loop, never
 sent to the owner. The `tip` setting opts out; a trunk fixer always starts at the tip.
@@ -514,24 +512,17 @@ The landing gate runs the change checks and every fast whole-tree declaration
 `tillr-gate shadow` run without a store). `just done` runs those fast tree declarations
 from the last verified commit through HEAD. Under `after-merge` landing, a background heavy
 runner proves the full declaration and legacy suites on a detached trunk checkout, advancing
-`refs/tillr/green` (and pushing proved commits when `[push] what = "after-post-gate"`, or pushing after every landing when `[push] what = "after-land"`). With
-`auto_revert` enabled, a red heavy check bisects the culprit landing, gates and lands its
-inverse (`revert-main-<sha12>`), withdraws the item's verdicts, returns the item to
-`in-queue`, and hands the failure back to its worker before filing a deduplicated trunk
-fixer when automatic revert is not possible. Legacy rolling watermarks remain only on the
-`before-merge` compatibility path.
+`refs/tillr/green` (and pushing proved commits when `[push] what = "after-post-gate"`, or pushing after every landing when `[push] what = "after-land"`).
+When the last full proof is red, targeted passes tied to landed repairs advance only
+those checks' watermarks. Do not start another full proof while any named failure
+still lacks landed passing evidence. A later full audit is optional.
 
-While a trunk check is red and a fixer is open, non-fixer items still dispatch with a
-trunk-state notice in their brief and no landing cap (per
-[`OQ-GP7`](../../../../docs/design/tillr-graph-is-the-path.md#OQ-GP7)). When a candidate
-fails only checks already red on its base and the trunk tip, the loop compares its changed
-paths against each red check's declared `reads`: if they do not intersect, the verdict
-promotes to `pass-inherited` and the candidate lands; if they intersect, the candidate is
-acquitted without charge (`trunk-already-red`) and blocked behind the fixer (`trunk-broken`
-in waiting views). Once the fixer lands and the selected lane base contains the repair - or once the fixer is
-closed, or a proof at or past the red commit passes the named checks - the next pass clears
-the waiter and starts a fresh run from the repaired trunk without an authorized retry. A check green on the base, or a failure of the candidate's own, keeps the
-ordinary refusal.
+A failing trunk check does not pause ordinary dispatch or landing by itself. Ordinary
+candidates run the required pre-merge checks; base replay separates inherited failures
+from candidate regressions. If a hinted check fails, a full unhinted candidate gate is
+required before inheriting the failure. An enabled red cap can hold an overlapping
+landing only; it does not stop unrelated work. Report named red checks, actual item
+holds, and proof still owed separately.
 
 The verdict about the candidate.
 

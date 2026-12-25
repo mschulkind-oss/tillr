@@ -106,7 +106,7 @@ The only other ending is an **obstacle**:
 | `OBSTACLE:` | When | Required lines | Next |
 |---|---|---|---|
 | `definition` | Item words contradict the tree | `CRITERIA:`, `EVIDENCE:`, optional `DECISIONS:` | Design amends item |
-| `trunk` | Base is red, not caused by this change | `CHECKS:` exact trunk proof check IDs (from **Facts carried**) or exact reproducing commands (change-scoped gate checks cannot be waited on as trunk checks); `BASE:` | Waits on trunk repair |
+| `trunk` | A named inherited base failure actually blocks this item | `CHECKS:` exact trunk proof check IDs (from **Facts carried**) or exact reproducing commands (change-scoped gate checks cannot be waited on as trunk checks); `BASE:` | Waits on trunk repair |
 | `tooling` | Defective tool or harness | `COMMAND:`, `EVIDENCE:`, `PATHS:` | Tool defect filed |
 | `seat` | Task exceeds model capability after attempt | `TRIED:`, `MISSING:` | Routes to design |
 | `owner` | Owner-only decision | `QUESTION:` | Design answers or asks owner |
@@ -131,5 +131,5 @@ Your final message on success ends with one concise `VERIFIED: <the verification
 There is no stop other than the commit and the obstacles in **Report shape**:
 - unexpected dirty file / status move: `tooling`;
 - missing symbol / wrong brief about tree: `definition`;
-- out-of-scope verification failure: `trunk` if red on base, else `tooling`;
+- out-of-scope verification failure: continue if unrelated work can proceed; use `trunk` only for a named inherited failure that blocks this item, or `tooling` for a blocking tool defect;
 - missing external credential or setting: `access`.

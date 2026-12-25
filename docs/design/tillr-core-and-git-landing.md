@@ -168,8 +168,8 @@ One line per step, with the program that owns it.
     ([state.go](../../tools/tillr-item/item/state.go)).
 12. **Rolling tier and trunk fixer.** After landings an optional rolling check can run over the
     trunk range; a failing trunk check files a targeted fixer item while unrelated ordinary work
-    continues, judged by its own candidate gate and base-replay evidence rather than a board-wide
-    red-trunk pause ([trunk.go](../../tools/tillr-drain/drain/trunk.go),
+    continues. Dispatch still respects prerequisites and scoped holds; landing requires the
+    candidate's own tree-bound gate and base-replay evidence for inherited failures ([trunk.go](../../tools/tillr-drain/drain/trunk.go),
     [Whale operating manual](../reference/whale-operating-manual.md#three-independent-decisions)).
 13. **Conflicts.** A squash conflict returns to the worker that produced the candidate
     ([conflict.go](../../tools/tillr-drain/drain/conflict.go)).

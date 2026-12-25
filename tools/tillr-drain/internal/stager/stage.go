@@ -767,9 +767,9 @@ func UnprovedBaseNotice(baseSHA, greenSHA, capability string, overlapping ...hea
 		detail = " Overlapping checks not green at this base: " + strings.Join(parts, ", ") + "."
 	}
 	return fmt.Sprintf(
-		"Unproved base warning: this lane's base (%s) is unproved (%s).%s "+
-			"A failing test that your change did not touch may already be red on the trunk. "+
-			"Do not fix unrelated trunk failures inside this item; report them as a `trunk` obstacle (%s).",
+		"Base verification notice: the lane starts at %s (%s).%s "+
+			"This notice is not an item hold. Continue unrelated work without fixing inherited failures. "+
+			"Use a `trunk` obstacle only if a named inherited failure blocks this item (%s).",
 		boundary.ShortSHA(baseSHA), where, detail, report,
 	)
 }

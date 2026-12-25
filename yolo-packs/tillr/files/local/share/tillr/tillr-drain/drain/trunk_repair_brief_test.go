@@ -63,8 +63,8 @@ func TestTrunkRepairBriefOmitsUnprovedBaseAndEmitsRule(t *testing.T) {
 
 	t.Run("trunk_repair_item_omits_unproved_base_and_emits_rule", func(t *testing.T) {
 		brief := stageAndRead(t, "lane-1", "item-repair", "run-item-repair-a1")
-		if strings.Contains(brief, "Unproved base warning:") {
-			t.Fatalf("trunk_repair brief unexpectedly contains Unproved base warning:\n%s", brief)
+		if strings.Contains(brief, "Base verification notice:") {
+			t.Fatalf("trunk_repair brief unexpectedly contains Base verification notice:\n%s", brief)
 		}
 		if strings.Contains(brief, fixerID) {
 			t.Fatalf("trunk_repair brief unexpectedly contains openTrunkRedNotice (%s):\n%s", fixerID, brief)
@@ -83,7 +83,7 @@ func TestTrunkRepairBriefOmitsUnprovedBaseAndEmitsRule(t *testing.T) {
 	t.Run("non_repair_item_unchanged", func(t *testing.T) {
 		brief := stageAndRead(t, "lane-2", "item-ordinary", "run-item-ordinary-a1")
 		for _, want := range []string{
-			"Unproved base warning:",
+			"Base verification notice:",
 			fixerID,
 			"None recorded: this item names no settled decision, so this brief settles nothing.",
 		} {
