@@ -602,6 +602,9 @@ func claimHeldInTx(r *store.Reader, id string) (bool, error) {
 // transaction, so a test can seed a claim run that only the write's recheck sees.
 var releaseTrunkBeforeWrite func()
 
+// releaseTrunkHydratedRows is a test seam for the bounded blocked-row read.
+var releaseTrunkHydratedRows func(int)
+
 func trunkAcquittedWait(wait item.WaitingOn) bool {
 	fixer, ok := strings.CutPrefix(wait.Waiter, "item:")
 	return ok && IsTrunkFixer(fixer)
@@ -702,6 +705,9 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			return storelog.ReadFailure(err)
 		}
 		blockedRows.Close()
+		if releaseTrunkHydratedRows != nil {
+			releaseTrunkHydratedRows(len(blockedIDs))
+		}
 		works, err := readPending(r)
 		if err != nil {
 			return err

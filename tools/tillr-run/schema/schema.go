@@ -114,6 +114,8 @@ func init() {
 	}
 	if err := store.RegisterPostColumnDDL("run-live-indexes", `
 CREATE INDEX IF NOT EXISTS runs_live ON runs (state, run_id, item_id, lane_id) WHERE state IN ('staged', 'running', 'stopping');
+CREATE INDEX IF NOT EXISTS runs_plannable_terminal ON runs (item_id, state)
+  WHERE state IN ('running', 'paused', 'interrupted');
 `); err != nil {
 		panic(err)
 	}

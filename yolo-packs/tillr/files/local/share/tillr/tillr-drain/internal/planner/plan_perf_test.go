@@ -165,8 +165,8 @@ func TestPlanPerformanceSkipsTwoThousandInertTerminalItems(t *testing.T) {
 		if len(selected) != 600 {
 			t.Fatalf("hydrated items = %d, want 600 active rows", len(selected))
 		}
-		if len(states) != 2600 {
-			t.Fatalf("scalar state facts = %d, want 2600", len(states))
+		if len(states) != 600 {
+			t.Fatalf("active state facts = %d, want 600", len(states))
 		}
 		for _, row := range all {
 			if !docintake.FinishedState(def, row.State) {
@@ -367,8 +367,8 @@ func TestReadPlanningItemsKeepsTerminalWorkRecurrenceAndRepair(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(states) != 4 || len(items) != 3 {
-			t.Fatalf("states=%d hydrated=%d, want 4 and 3", len(states), len(items))
+		if len(states) != 3 || len(items) != 3 {
+			t.Fatalf("states=%d hydrated=%d, want 3 plannable facts and rows", len(states), len(items))
 		}
 		for _, row := range items {
 			if row.ItemID == "item-landed-0003" {
@@ -379,6 +379,73 @@ func TestReadPlanningItemsKeepsTerminalWorkRecurrenceAndRepair(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
+	_ = event.Register(item.AddKind, "tillr-item")
+	ctx := context.Background()
+	measure := func(terminal int) (rows, states, readTxs int, elapsed time.Duration) {
+		t.Helper()
+		st, pol, root, now := setupPerfStore(t, 10, 10, terminal)
+		var def definition.Definition
+		if err := st.ReadTx(ctx, func(r *store.Reader) error {
+			d, err := definition.ForReader(r)
+			if err == nil {
+				def = d.Parsed
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReadTx(ctx, func(r *store.Reader) error {
+			items, facts, _, err := readPlanningItems(r, def)
+			if err != nil {
+				return err
+			}
+			rows, states = len(items), len(facts)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rows != 20 || states != 20 {
+			t.Fatalf("terminal=%d hydrated rows=%d state facts=%d, want 20 active rows and facts", terminal, rows, states)
+		}
+		countingReadTx := func(fn func(*store.Reader) error) error {
+			readTxs++
+			return st.ReadTx(ctx, fn)
+		}
+		tick := Pass{Now: now.Format(time.RFC3339Nano), Root: root}
+		best := time.Duration(1<<63 - 1)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			envs, err := planDefinitionWith(countingReadTx, nil, tick, pol, staticPerfQuestions{}, def)
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("terminal=%d Plan: %v", terminal, err)
+			}
+			if len(envs) != 20 {
+				t.Fatalf("terminal=%d decisions=%d, want 20", terminal, len(envs))
+			}
+			if elapsed < best {
+				best = elapsed
+			}
+		}
+		if readTxs > 75 {
+			t.Fatalf("terminal=%d Plan read transactions=%d, want <= 75 across 3 passes", terminal, readTxs)
+		}
+		return rows, states, readTxs, best
+	}
+
+	smallRows, smallStates, smallReads, smallElapsed := measure(100)
+	largeRows, largeStates, largeReads, largeElapsed := measure(3000)
+	if smallRows != largeRows || smallStates != largeStates || smallReads != largeReads {
+		t.Fatalf("structural work changed with terminal growth: small=(rows %d, states %d, readTx %d) large=(rows %d, states %d, readTx %d)",
+			smallRows, smallStates, smallReads, largeRows, largeStates, largeReads)
+	}
+	if largeElapsed > 5*smallElapsed {
+		t.Fatalf("30x terminal growth exceeded 5x timing bound: 100=%v 3000=%v", smallElapsed, largeElapsed)
+	}
+	t.Logf("planner 20 active items: terminal 100=%v, terminal 3000=%v; hydrated=%d state-facts=%d readTx=%d", smallElapsed, largeElapsed, largeRows, largeStates, largeReads)
 }
 
 func BenchmarkPlan600Items(b *testing.B) {

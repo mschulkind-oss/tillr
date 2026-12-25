@@ -1,0 +1,35 @@
+{
+  "id": "constant-time-drain-scale",
+  "label": "Principle Zero drain and view hot paths stay scale-invariant",
+  "command": [
+    "sh",
+    "-c",
+    "cd tools/tillr && TMPDIR=/var/tmp go test -timeout 120s ./store -run '^TestPrincipleZeroScaleInvariance$' -count=1 && cd ../tillr-drain && TMPDIR=/var/tmp go test -timeout 120s ./internal/planner ./drain -run '^TestPrincipleZeroDrainHotPathScaleInvariance$' -count=1"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 120000,
+  "reads": [
+    "tools/gate/checks/constant-time-drain-scale.json",
+    "tools/statemap/",
+    "tools/tillr-drain/",
+    "tools/tillr-gate/",
+    "tools/tillr-item/",
+    "tools/tillr-land/",
+    "tools/tillr-loop/",
+    "tools/tillr-roll/",
+    "tools/tillr-run/",
+    "tools/tillr-view/",
+    "tools/tillr/"
+  ],
+  "lane_gate_selects": [
+    "tools/tillr-drain/",
+    "tools/tillr-item/",
+    "tools/tillr-run/",
+    "tools/tillr-view/"
+  ],
+  "tools": [
+    "sh",
+    "go"
+  ]
+}

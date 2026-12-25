@@ -16,6 +16,64 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
+	ctx := context.Background()
+	measure := func(terminal int) (hydrated int, elapsed time.Duration) {
+		t.Helper()
+		f, l := passFixture(t, "active")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET state = 'blocked', waiting_on = ? WHERE item_id = 'active'`, `{"waiter":"owner","reason":"scale fixture"}`); err != nil {
+				return err
+			}
+			for i := 1; i < 20; i++ {
+				id := fmt.Sprintf("blocked-%02d", i)
+				if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, workflow_args, updated_at) VALUES (?, ?, 'in-queue', 'build', '{', 1)`, id, id); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET state = 'blocked', waiting_on = ? WHERE item_id = ?`, `{"waiter":"owner","reason":"scale fixture"}`, id); err != nil {
+					return err
+				}
+			}
+			for i := 0; i < terminal; i++ {
+				id := fmt.Sprintf("terminal-history-%04d", i)
+				if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, workflow_args, updated_at) VALUES (?, ?, 'in-queue', 'build', '{', 1)`, id, id); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		defer func() { releaseTrunkHydratedRows = nil }()
+		releaseTrunkHydratedRows = func(n int) { hydrated = n }
+		best := time.Duration(1<<63 - 1)
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			if err := l.releaseTrunkAcquittals(ctx); err != nil {
+				t.Fatalf("terminal=%d releaseTrunkAcquittals: %v", terminal, err)
+			}
+			if hydrated != 20 {
+				t.Fatalf("terminal=%d hydrated blocked rows=%d, want 20", terminal, hydrated)
+			}
+			if current := time.Since(start); current < best {
+				best = current
+			}
+		}
+		return hydrated, best
+	}
+
+	smallRows, smallElapsed := measure(100)
+	largeRows, largeElapsed := measure(3000)
+	if smallRows != 20 || largeRows != 20 {
+		t.Fatalf("release rows scale with history: 100=%d 3000=%d", smallRows, largeRows)
+	}
+	if largeElapsed > 5*smallElapsed {
+		t.Fatalf("30x terminal growth exceeded 5x timing bound: 100=%v 3000=%v", smallElapsed, largeElapsed)
+	}
+	t.Logf("releaseTrunkAcquittals 20 blocked items: terminal 100=%v, terminal 3000=%v; hydrated=%d", smallElapsed, largeElapsed, largeRows)
+}
+
 func TestReleaseTrunkAcquittalsDoesNotHydrateInertTerminalHistory(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "active")

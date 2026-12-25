@@ -105,9 +105,6 @@
       "github.com/mschulkind-oss/tillr-watch"
     ],
     "read_tests": {
-      ".tillr.toml": [
-        "TestRepositorySettingsLoadPackSyncRegenerator"
-      ],
       "config/tillr/backend-policy.json": [
         "TestPolicyFaceAcceptsEveryShippedPolicy",
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
@@ -217,12 +214,16 @@
       "github.com/mschulkind-oss/tillr/cmd/git-identity"
     ],
     "read_tests": {
+      ".tillr.toml": [
+        "TestRepositorySettingsLoadPackSyncRegenerator"
+      ],
       "config/tillr/loops/watch-alert-response.json": [
         "TestWhaleDutyActorAddressesForegroundHandoff"
       ]
     },
     "reads": [
       ".justfile",
+      ".tillr.toml",
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
       "config/tillr/charters/",
