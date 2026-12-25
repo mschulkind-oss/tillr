@@ -7,11 +7,11 @@ description: 🐋 Operating a tillr drain under close watch (the whale's nautica
 
 The **whale** is the coordinating session that tends a repository's `tillr` drain. An **attended drain** has a concrete responder that receives coalesced duties when actionable work ages or an event wakes the scheduler. A **lane** is one worktree berth used by one worker at a time. Where this guide and a binary's `--help` disagree, the binary is right.
 
-This skill is the generic method. Repository-specific lane targets, seat profiles, watch rules, scopes, and helper scripts belong in the repository guide, `.tillr.toml`, or queue. Read those first. Read or write `.tillr/state.db` only through `tillr` commands, never SQLite directly.
+Start with the repository's `AGENTS.md` and `.tillr.toml` for local operating context. Read-only SQLite inspection is allowed; make routine store changes through `tillr` commands, not direct SQL.
 
-## Operating-rulings pointer
+## Operating references
 
-Standing owner rulings and core decision principles live in the repository file `docs/reference/operating-rulings.md`; read them before changing queue priority, holds, dispatch, or escalation.
+Use the [Whale operating manual](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md) for live inspection, trunk verification, rolls, and restarts. Consult the [Operating rulings](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md) before changing queue priority, holds, dispatch, or escalation; follow the operated repository's local rulings if it has them.
 
 ## Operating rules
 
@@ -23,7 +23,7 @@ Standing owner rulings and core decision principles live in the repository file 
 
 ## Bring the harbor up
 
-For a fresh session or relaunch, inspect interrupted work, backend profile/quota state, keeper/loop/Observatory processes, and configured scope before changing anything. Follow the repository's `AGENTS.md` and `.tillr.toml`; do not override a saved lane target or active failover profile. If the keeper or drain loop is dead (for example after a container relaunch) and the owner has not asked to keep it stopped, bring it back up immediately (rolling stale binaries first in repositories that dogfood rolled binaries) rather than arming `tillr-watch` against a dead loop.
+For a fresh session or relaunch, inspect interrupted work, backend profile/quota state, keeper/loop/Observatory processes, and configured scope before changing anything. Follow the repository's `AGENTS.md` and `.tillr.toml`; do not override a saved lane target or active failover profile. If the keeper or drain loop is dead (for example after a container relaunch) and the owner has not asked to keep it stopped, follow the [restart and roll procedure](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#restart-and-roll-safely) rather than arming `tillr-watch` against a dead loop.
 
 Use the harness's wake-driven background facilities, not polling loops:
 
@@ -48,7 +48,7 @@ Keep healthy routine check-in telemetry in the consumer repository's `.tillr/sta
 
 Keep the watcher armed according to its mode, then spawn a fresh asynchronous alert-triage subagent with [`alert-playbook.md`](./alert-playbook.md), the alert payload, and applicable standing owner guidelines. Every wake is both incident triage and rule audit. Verify the report, fix real faults or noisy rules immediately, and reload the watcher after rule changes.
 
-**Settling an alert does not close a live outage.** Filing a fix item or settling a `tillr-watch` alert is not recovery. If trunk is red, `/tmp` headroom is low, or ordinary lanes are at `0/N` with actionable work, keep recovery active until the binary is rolled, the proof and trunk issues are resolved, `/tmp` headroom stays adequate, and ordinary dispatch resumes. Route incoming Flapboard wakes to a bounded asynchronous worker so ticket triage stays responsive without starving recovery.
+Settling an alert does not close a live outage. For red trunk, follow the [trunk verification procedure](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#three-independent-decisions) and the [Operating rulings](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md). Route incoming Flapboard wakes to a bounded asynchronous worker so ticket triage stays responsive without starving recovery.
 
 ## Scope and routine filings
 
@@ -144,30 +144,9 @@ Under `work-then-judge@v1`, the `judge` stage on the `review` seat is the main r
 - Inspect `tillr-view status --store .tillr/state.db`, `tillr-view waiting --store .tillr/state.db`, and `tillr-drain why --json` to count judge refusals (`judge-blocked`, `judge-defective`, `judge-unreadable`, `eval-failed`) and multi-attempt retries.
 - When judge rejections or retries repeat on the same refusal reason, read the worker and judge run reports under `.tillr/lanes/<item>/` (or via `tillr-trace`) and fix the root cause in the item criteria, brief template, or gate instead of retrying blindly.
 
-## Autonomous roll protocol
+## Picking up a tillr fix
 
-**A resolved Flapboard ticket or a commit on `tillr`'s `main` is not live in your jail yet.** A running jail continues executing the binaries installed when it started (or last upgraded) until you pull the update yourself. When a `tillr` fix relevant to this repository lands upstream (or a Flapboard ticket you filed is marked `resolved`), the whale rolls it without asking the owner. Do not wait for permission or a jail relaunch; routine upgrades are operational repairs under rule 1.
-
-- **Binary fixes (`tillr-drain`, `tillr-run`, `tillr-gate`, `tillr-view`, `tillr-trace`, `tillr-watch`, `tillr-item`, etc.):** run `yolo pack upgrade mschulkind-oss/tillr` to swap `~/.yolo/bin/live/tillr*` live with no jail relaunch. One-shot CLI tools (`tillr-trace`, `tillr-item`, `tillr-view`) pick up the new binary immediately; running daemons (`tillr-drain loop`, `tillr-view serve`) adopt it after `tillr-drain restart --root <repo> --wait` (or `tillr-view restart --store .tillr/state.db --wait`).
-- **Non-binary pack surfaces (skills, hooks, config):** still require a jail relaunch after upgrading.
-
-1. Confirm the fix is relevant: the landed upstream commit touches a behavior this repository runs or depends on (drain, gate, store, restart, or a pack this repository consumes).
-2. Upgrade the installed pack from the upstream source:
-
-   ```sh
-   yolo pack upgrade mschulkind-oss/tillr
-   ```
-
-3. Restart the live drain onto the newly installed binary and wait for the answer:
-
-   ```sh
-   tillr-drain restart --root <repo> --wait
-   ```
-
-   `tillr-drain restart` resolves the target with `exec.LookPath("tillr-drain")` (falling back to the running executable) and re-execs that PATH binary when its digest differs from the running one, so a newer build installed under `~/.yolo/bin/live/` is adopted. A `tillr-drain` found on PATH is authoritative even when `TILLR_LAUNCHER` names the running build; the launcher is consulted only when PATH has none. An `already-current` answer means nothing changed.
-4. Verify the answer names the new build and that `tillr-drain` on PATH reports it, then note the roll in the next owner report (readable title, short SHA, delivery status `rolled`).
-
-If the upgrade or restart fails, leave the running loop as it is, record the exact failing command and output, and file a durable fix rather than retrying blindly.
+See [consumer pickup](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md#consumer-pickup) for pack upgrades and the [restart and roll procedure](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#restart-and-roll-safely) for tillr's own drain.
 
 ## Further reading
 

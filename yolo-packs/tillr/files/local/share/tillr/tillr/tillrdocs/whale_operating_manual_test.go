@@ -14,7 +14,7 @@ const whaleManualPath = "docs/reference/whale-operating-manual.md"
 var (
 	whaleMarkdownDestination = regexp.MustCompile(`(?:\!?\[[^\]\n]*\]\(\s*|(?m:^\s{0,3}\[[^\]\n]+\]:[ \t]*))<?([^>\s)]+)>?`)
 	whaleRepoPath            = regexp.MustCompile("`((?:[.]{1,2}/)?(?:[\\w.-]+/)+[\\w.-]+/?)`")
-	whaleRetiredPolicy       = regexp.MustCompile(`(?i)authoritative[[:space:]]+heavy[[:space:]]+proof|red[[:space:]]+trunk[[:space:]]+pauses[[:space:]]+ordinary|\btrunk-broken\b`)
+	whaleRetiredPolicy       = regexp.MustCompile(`(?i)authoritative[[:space:]]+heavy[[:space:]]+proof|red[[:space:]]+trunk[[:space:]]+pauses[[:space:]]+ordinary|\btrunk-broken\b|fast-forward[[:space:]]+or[[:space:]]+rebase[[:space:]]+cleanly`)
 	whaleSQLTable            = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)[[:space:]]+([a-z_][a-z_0-9]*)\b`)
 )
 
@@ -53,11 +53,21 @@ func TestWhaleOperatingManualFreshness(t *testing.T) {
 			t.Errorf("manual repository path %q: %v", path, err)
 		}
 	}
-	for _, doc := range []struct{ path, text string }{{whaleManualPath, manual}, {"AGENTS.md", guide}} {
-		// Keep these retired phrases out of the operating entry points even as historical labels.
-		if match := whaleRetiredPolicy.FindString(doc.text); match != "" {
-			t.Errorf("%s contains retired policy wording %q", doc.path, match)
+	checkRetiredPolicy := func(path, text string) {
+		if match := whaleRetiredPolicy.FindString(text); match != "" {
+			t.Errorf("%s contains retired policy wording %q", path, match)
 		}
+	}
+	checkRetiredPolicy(whaleManualPath, manual)
+	checkRetiredPolicy("AGENTS.md", guide)
+	whaleSkillDir := "yolo-packs/tillr/skills/whale"
+	skillDocs, err := filepath.Glob(filepath.Join(root, whaleSkillDir, "*.md"))
+	if err != nil || len(skillDocs) == 0 {
+		t.Fatalf("finding whale skill Markdown: %d files, error: %v", len(skillDocs), err)
+	}
+	for _, path := range skillDocs {
+		rel := filepath.Join(whaleSkillDir, filepath.Base(path))
+		checkRetiredPolicy(rel, read(rel))
 	}
 
 	schema := map[string]string{

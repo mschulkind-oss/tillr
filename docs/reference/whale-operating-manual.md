@@ -128,23 +128,50 @@ requires recorded condition evidence. The reference must be nonempty and of the 
 otherwise classification is `faulted`, with the mechanic (the drain's repair role) as the next
 mover. A broken adapter, missing worktree, absent question, or retry failure is not an owner choice.
 
+## Running the drain in this repository
+
+- Each dispatched item gets `<lane-root>/<item-id>/worktree`; startup stages no ordinary or
+  express worktree pool. Express work uses its own item directory outside the ordinary agent
+  limit. A fresh loop defaults to two ordinary agents (`--lanes` / `--max-agents`); a saved target
+  takes precedence. Use machine-local [lane targets](operating-rulings.md#14-standing-restart-authority-and-lane-target-sanctity),
+  not retired lane-count keys in [`.tillr.toml`](../../.tillr.toml), which are refused as unknown.
+- Pass the active backend policy with `--policy` from outside the repository. The tracked
+  [backend-policy example](../../config/tillr/backend-policy.json) contains placeholder model names.
+- The watch rules are in [`tools/tillr-watch/rules`](../../tools/tillr-watch/rules). Session
+  directories hold ephemeral state and are not fixed in this repository.
+- Use the Flapboard skill to check in on project `tillr` and absorb accepted tickets into the
+  [roadmap](../roadmap.md). See [consumer pickup](tillr-distribution.md#consumer-pickup) for
+  resolution comments.
+
+## Manual landing
+
+For a manual cherry-pick, verify the candidate before landing and compare the landed artifact
+with that candidate. Normalize authorship from configured Git identity; never invent an identity.
+The live gate and standalone check use the same [allowed commit identities](../../tools/gate/allowed-commit-identities.json).
+
 ## Restart and roll safely
 
-Never stop a live loop or keeper before verifying replacement binaries. In this repository, when
-committed `main` is ahead of the binaries in use, run `just tillr-roll --no-request` to test, build,
-and smoke-test the replacement before installing it. Confirm successful output and the installed
-build revision, then use `just tillr-restart`. That recipe builds before stopping anything and
+Never stop a live loop or keeper before verifying replacement binaries. This repository runs
+rolled binaries, not the checkout. When `main` advances outside the drain's post-land roll and the
+running build is stale, roll and restart without waiting for approval. Run
+`just tillr-roll --no-request` to test, build, and smoke-test the replacement before installing it.
+Confirm successful output and the installed build revision, then use `just tillr-restart`. That recipe builds before stopping anything and
 preserves the recorded launch policy and targets. Keep the old loop running if verification fails.
 Do not wrap the build, roll, or restart in a short timeout. After handoff, repeat the live probes
 and check the new process and build revision, progress, and unchanged lane targets. Restarting a
 jammed loop is within standing authority; lowering an owner-set target is not. See the [repository
 recipes](../../.justfile) and [restart authority](operating-rulings.md#14-standing-restart-authority-and-lane-target-sanctity).
 
+If an unrelated flake blocks a roll or gate, file a fix rather than silently rerunning a red
+verdict. If it keeps blocking, follow the [quarantine ruling](operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable),
+then rerun promptly to unblock the unrelated work or roll.
+
 ## Mechanical freshness contract
 
 [`TestWhaleOperatingManualFreshness`](../../tools/tillr/tillrdocs/whale_operating_manual_test.go)
 checks that [the agent guide](../../AGENTS.md) links to this file, relative Markdown link targets
-and backticked repository paths exist, retired policy wording stays out of both entry points, and
-manual SQL table names still have production schema definitions. Use a relative Markdown link
-when naming a repository file, or a backticked repository-relative path. The test does not verify
-heading anchors, execute live queries, or prove that a running binary follows the policy.
+and backticked repository paths exist, and manual SQL table names still have production schema
+definitions. It also checks for retired policy wording in the manual, agent guide, and packaged
+whale skill and playbooks. Use a relative Markdown link when naming a repository file, or a
+backticked repository-relative path. The test does not verify heading anchors, execute live
+queries, or prove that a running binary follows the policy.

@@ -11,7 +11,10 @@ import (
 
 // agentsGuideBudget bounds the always-loaded AGENTS.md. Detail belongs in docs/reference/,
 // linked from the guide, so the guide stays a rule summary every agent can afford to read.
-const agentsGuideBudget = 8000
+const (
+	agentsGuideBudget     = 8000
+	agentsGuideLineBudget = 25
+)
 
 var relativeLinkPattern = regexp.MustCompile(`\]\((\.{1,2}/[^)#\s]+)`)
 
@@ -43,6 +46,9 @@ func TestAgentsGuideStaysWithinBriefingBudget(t *testing.T) {
 	}
 	if err := briefingBudgetErr(string(data), agentsGuideBudget); err != nil {
 		t.Fatalf("AGENTS.md: %v", err)
+	}
+	if lines := strings.Count(strings.TrimSuffix(string(data), "\n"), "\n") + 1; lines > agentsGuideLineBudget {
+		t.Errorf("AGENTS.md: %d lines is over the %d-line budget", lines, agentsGuideLineBudget)
 	}
 	if err := briefingBudgetErr(strings.Repeat("x", agentsGuideBudget+1), agentsGuideBudget); err == nil {
 		t.Fatal("a text one byte over the budget passed the budget check")

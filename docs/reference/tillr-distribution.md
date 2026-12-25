@@ -148,6 +148,28 @@ The pack ships identical source, launchers and skills on every machine, and carr
 
 ---
 
+## Consumer pickup
+
+Landing a fix upstream does not update a consumer jail. When a fix your workspace needs lands
+on tillr's `main` or the corresponding Flapboard ticket is resolved, pick up the fix without
+waiting for approval:
+
+1. Run `yolo pack upgrade mschulkind-oss/tillr` to install new binaries. One-shot commands use
+   them on their next invocation. Non-binary changes (skills, hooks, and config) also need a jail
+   relaunch.
+2. If a drain loop is running, run `tillr-drain restart --root <repo> --wait` to adopt the newly
+   installed binary. If a view server is running, restart it with
+   `tillr-view restart --store .tillr/state.db --wait`.
+3. Confirm the running process reports the expected build before reporting the fix as rolled. If
+   the upgrade or restart fails, leave the running loop as it is and file a fix with the exact
+   failing command and output rather than retrying blindly.
+
+When resolving a consumer Flapboard ticket or commenting that a fix landed on `main`, include
+`yolo pack upgrade mschulkind-oss/tillr` and the applicable drain restart command exactly as shown
+above. Note when a jail relaunch is needed for a non-binary change.
+
+For the roll of tillr's own drain, use the [whale operating manual](whale-operating-manual.md#restart-and-roll-safely).
+
 ## Running a tree the pack has not rendered
 
 **Requirement.** An agent working in this repository can build `tillr` from [`tools/tillr*`](../../tools) and run it against a store **without the owner relaunching anything**.

@@ -4,7 +4,7 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 
 ## Rules
 
-- Read and write `.tillr/state.db` **only** through `tillr`, `tillr-drain`, `tillr-item`, `tillr-view`, `tillr-watch`, and `tillr-audit` - never open SQLite directly.
+- Read-only SQLite inspection is allowed; make routine store changes through `tillr` commands, not direct SQL.
 - Never signal a `tillr-run` process or move the trunk branch backwards.
 - Measure gate speed strictly in **load-invariant CPU time** (`total_cpu_ms` from `.tillr/loop/*/gate.timing.jsonl`), stratified by code-touching vs doc/config-only runs so fast doc runs never mask slow code gates.
 - Execute routine repairs, fault clears, retries, stale-parent closures, and bug filings **immediately without asking permission**, and report what was changed.
@@ -12,24 +12,23 @@ This playbook is executed by a fresh **check-in subagent** when the unified sche
 - Return evidence that distinguishes observed facts, actions taken, and unchecked work. Never claim a repair, fresh-subagent completion, ticket transition, or consumer confirmation that was not observed.
 - Treat the check-in as a `tillr-audit` cycle when one is bound. Record evidence for the fresh subagent, stratified CPU, and priority-cork audit, then run `tillr-audit verify`; a coordinating-session recap is not a substitute for the worker's distinct run or session evidence.
 - Keep routine healthy telemetry local to the consumer store. Report upstream only actionable evidence: one targeted defect ticket per distinct failure or hold class, or a designated standing tuning thread for aggregate before/after measurements. Include the sample window, exact item or alert IDs, hold counts, CPU `p50`/`p90`, errors, commands, consumer `tillr` build SHA, and reproducible artifacts. There is no automatic consumer-to-`tillr` upload command.
-- Decision principles and standing owner rulings live in `docs/reference/operating-rulings.md`; check it before any dispatch, hold, priority, or escalation decision.
+- Use the [Whale operating manual](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md) for live inspection and trunk verification. Check the [Operating rulings](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md) before any dispatch, hold, priority, or escalation decision.
 
 ## Mandatory 6-Step Check-In
 
 ### 1. Trunk, Consumer Reports, and Backend Health
 
-- Run `git fetch origin` (when a remote is configured). If `origin/main` is ahead, fast-forward or rebase cleanly (and roll and restart live binaries immediately in repos that dogfood them), and push local landings when ready.
+- Run `git fetch origin` when a remote is configured, and report how local trunk compares with `origin/main`.
 - Check `git log` on trunk, `refs/tillr/green`, and each configured consumer-feedback or external-ticket queue; file new urgent defects at top priority (`--to first`).
 - For every open item linked to a consumer ticket, inspect the configured tracker and report its generic link status: tracker, ticket key/title, exact current status, and URL when available. Preserve tracker vocabulary; never infer that pushed/landed means consumer-confirmed or that missing access means resolved. For a landed item, report ticket close/feedback status separately from code delivery.
 - Inspect the keeper log and `tillr-view alarms` for backend quota windows (`ALARM backend-window`), closed backends (`ALARM backend-closed`), or standing alarms. Apply the repository's standing profile-failover policy if a backend is rate-limited, or probe and reopen closed backends once the cause is fixed.
 - Apply any standing owner **Whale Check-In Guidelines** non-blockingly (for example, external feedback/advice filings) without delaying local repairs, and include resulting actions in **Actions Taken**.
 
-### 2. Berth Utilization, Worker Liveness, and Zero-Landing Stall Trigger
+### 2. Berth Utilization and Worker Liveness
 
 - Run `tillr-view status --store .tillr/state.db`, `tillr-view running --store .tillr/state.db`, `tillr-drain workers --store .tillr/state.db`, and `ps -eo etimes,pcpu,args | rg 'tillr-run exec'` (filtering out temp test binaries). `tillr-view running` alone only reports leased runs and masks `pid=- dead` workers wedged in `step=stage`.
-- If the keeper or drain loop itself is dead (for example `keeper dead` after a container relaunch) and the owner has not paused it, bring it back up immediately (rolling first if the repo dogfoods rolled binaries) instead of reporting an idle drain.
+- If the keeper or drain loop itself is dead (for example `keeper dead` after a container relaunch) and the owner has not paused it, follow the [restart and roll procedure](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#restart-and-roll-safely) instead of reporting an idle drain.
 - Verify live ordinary OS workers match the configured lane target whenever schedulable `in-queue` work exists. If berths are idle or workers are `pid=- dead`, diagnose why **in this turn** (`tillr-drain workers`, `tillr-drain why --json`, keeper log, alarms) and clear the cause.
-- **Zero-landing stall trigger:** If `0` commits landed since the previous check-in while runs are active or work is `in-queue`, treat it as an active stall and unstick it in the same turn - inspect `tillr-drain workers`, `pipeline.jsonl`, the keeper log, and `/proc/<loop-pid>/fd`, then fix, verify, and roll directly if the drain itself is deadlocked (or capture evidence, file the bug, and restart the wedged loop - never passively queue a fix behind a jammed drain).
 - Verify top-priority work is actually running and not starved behind queue floods, low-priority backfill items, or ranking bugs.
 
 #### Starved-Lane Root-Cause Audit (mandatory)
