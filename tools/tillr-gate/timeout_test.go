@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,9 +77,31 @@ func processExited(pid int) bool {
 }
 
 func TestCheckTimeoutMSEscalatesSIGTERMToSIGKILL(t *testing.T) {
-	dir := t.TempDir()
 	// Ignore SIGTERM and keep sleeping; must be escalated to SIGKILL after TermGrace.
-	script := `trap '' TERM; sleep 60`
+	assertSIGTERMEscalatesToSIGKILL(t, `trap '' TERM; sleep 60`)
+}
+
+// The shell is still starting when the 120ms timeout fires, so SIGTERM arrives
+// before `trap` has run. The child must still escalate to SIGKILL.
+func TestCheckTimeoutMSEscalatesWhenTrapInstallsAfterTimeout(t *testing.T) {
+	assertSIGTERMEscalatesToSIGKILL(t, `sleep 0.3; trap '' TERM; sleep 60`)
+}
+
+func assertSIGTERMEscalatesToSIGKILL(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	// The watchdog's timeout timer starts only after the child is forked, so a
+	// SIGTERM can land before the shell has run its `trap`. An ignored signal is
+	// inherited across exec, so ignoring SIGTERM here makes the child ignore it
+	// from its first instruction. Scripts still install their own trap.
+	signal.Ignore(syscall.SIGTERM)
+	// signal.Reset leaves SIGTERM ignored for later children, so clear the
+	// ignore by catching the signal and then stopping the catch.
+	t.Cleanup(func() {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGTERM)
+		signal.Stop(c)
+	})
 
 	started := time.Now()
 	outcome := runCheckWithOptions(PlanCheck{
