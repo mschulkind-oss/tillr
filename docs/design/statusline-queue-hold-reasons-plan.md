@@ -13,7 +13,7 @@ summary: "Settled implementation plan on the lane base 20dbf2abccf35498371be2566
 
 **Status:** 2026-12-24. Both tasks (`slh1`, `slh2`) are built. The ground truth below describes the tree before the change.
 
-**Later change, 2026-12-25:** the queue text these tasks describe, and their rule against editing `tillr-status.ts`, are replaced by [Section 3.3 of the design](./statusline-queue-hold-reasons.md#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6). A filed request carries that build, so it has no task here.
+**Later change, 2026-12-25:** the queue text these tasks describe, and their rule against editing `tillr-status.ts`, are replaced by [Section 3.3 of the design](./statusline-queue-hold-reasons.md#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6). A filed request carries that build, so it has no task here. The same holds for the lane pool counts and glyphs in [Section 3.4](./statusline-queue-hold-reasons.md#34-lane-pool-counts-and-glyphs-d-slh7), which a second filed request carries.
 
 **Design:** [`statusline-queue-hold-reasons.md`](./statusline-queue-hold-reasons.md)
 **Tree surveyed at:** `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, 2026-12-24)

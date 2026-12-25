@@ -13,7 +13,7 @@ tags:
   - readiness
   - queue
   - design
-summary: "Exposes live runnable supply, held counts, and grouped planner hold reasons beside queue inventory in tillr-view statusline text and --json by extending the contracted tools/tillr-drain/readiness and holdrules packages (item-scoped indexed dispatches reads plus pure queue classification and circuit-breaker detail labeling) and reading owner-only criteria for all queued items, without duplicating planner rules, changing starvation alerts, weakening any hold, scanning unindexed runs history, or changing dispatch, token ceilings, retry authorizations, session policy, or ordinary/express accounting. Section 3.3 then replaces the word held in the rendered text with five queue buckets (ready, waiting, deferred, needs-owner, faulted) and labels capacity as lanes and express; that part is decided and not built."
+summary: "Exposes live runnable supply, held counts, and grouped planner hold reasons beside queue inventory in tillr-view statusline text and --json by extending the contracted tools/tillr-drain/readiness and holdrules packages (item-scoped indexed dispatches reads plus pure queue classification and circuit-breaker detail labeling) and reading owner-only criteria for all queued items, without duplicating planner rules, changing starvation alerts, weakening any hold, scanning unindexed runs history, or changing dispatch, token ceilings, retry authorizations, session policy, or ordinary/express accounting. Section 3.3 then replaces the word held in the rendered text with five queue buckets (ready, waiting, deferred, needs-owner, faulted) and labels capacity as lanes and express. Section 3.4 counts every active lane pool (ordinary, express, triage and examinations) and gives each pool a glyph in the Pi footer. Both sections are decided and not built."
 depends-on:
   - landing-principles.md
   - tillr-utility-contracts/tillr-view.md
@@ -24,7 +24,7 @@ vantage:
 
 # Add live hold reasons beside statusline queue counts
 
-**Status:** 2026-12-25. Built: `tools/tillr-drain/readiness/queue.go`, `holdrules.BaseReason`, and `tools/tillr-view/statusline_queue.go`. Not built: the five queue buckets and the `lanes`/`express` labels in [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6). A filed request carries that build, so this document sets `planning-actions: none` and no plan task is owed. After that build lands, the `design` seat sets `stage: BUILT` and removes `planning-actions`. [Section 1](#1-diagnosis-on-20dbf2abccf35498371be25666e70e1df488079a) describes the tree before the change. Ground truth verified on `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, which is an ancestor of this design settlement) by inspecting `tools/tillr-view/statusline.go`, `tools/tillr-view/statusline_test.go`, `tools/tillr-drain/readiness/readiness.go`, `tools/tillr-drain/readiness/holds.go`, `tools/tillr-drain/holdrules/holdrules.go`, `tools/tillr-drain/ownercriteria/criteria.go`, `tools/tillr-drain/internal/runhistory/repeated_ending.go`, `tools/tillr-drain/internal/cutoffsplit/cutoffsplit.go`, `tools/tillr-item/schema/schema.go`, and `yolo-packs/tillr/files/extensions/tillr-status.ts`.
+**Status:** 2026-12-25. Built: `tools/tillr-drain/readiness/queue.go`, `holdrules.BaseReason`, and `tools/tillr-view/statusline_queue.go`. Not built: the five queue buckets and the `lanes`/`express` labels in [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6). Also not built: the lane pool counts and glyphs in [Section 3.4](#34-lane-pool-counts-and-glyphs-d-slh7). A filed request carries each build, so this document sets `planning-actions: none` and no plan task is owed. After both builds land, the `design` seat sets `stage: BUILT` and removes `planning-actions`. [Section 1](#1-diagnosis-on-20dbf2abccf35498371be25666e70e1df488079a) describes the tree before the change. Ground truth verified on `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, which is an ancestor of this design settlement) by inspecting `tools/tillr-view/statusline.go`, `tools/tillr-view/statusline_test.go`, `tools/tillr-drain/readiness/readiness.go`, `tools/tillr-drain/readiness/holds.go`, `tools/tillr-drain/holdrules/holdrules.go`, `tools/tillr-drain/ownercriteria/criteria.go`, `tools/tillr-drain/internal/runhistory/repeated_ending.go`, `tools/tillr-drain/internal/cutoffsplit/cutoffsplit.go`, `tools/tillr-item/schema/schema.go`, and `yolo-packs/tillr/files/extensions/tillr-status.ts`.
 
 **Design settlement:** The first pass settled at `status: accepted`, `stage: DECIDED` with zero unanswered question directives under [Operating ruling 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents). The [companion build plan](./statusline-queue-hold-reasons-plan.md) is accepted at the same stage with `planning-actions: none` and defines two sequential single-module build slices (`slh1` in `tools/tillr-drain`, `slh2` in `tools/tillr-view`).
 
@@ -237,7 +237,7 @@ On `statuslinePayload`:
 
 **What the line shows (`D-SLH6`).**
 
-1. **Capacity:** `tillr <running>/<limit> lanes · <running>/<limit> express`. The existing rules for a missing limit, a count above the express limit and an unused express pool stay: `tillr 3 lanes`, `12 express`, and no express segment.
+1. **Capacity** (replaced on 2026-12-25 by [Section 3.4](#34-lane-pool-counts-and-glyphs-d-slh7)): `tillr <running>/<limit> lanes · <running>/<limit> express`. The existing rules for a missing limit, a count above the express limit and an unused express pool stay: `tillr 3 lanes`, `12 express`, and no express segment.
 2. **Current queue:** one segment per bucket, in the order `ready`, `waiting`, `deferred`, `needs-owner`, `faulted`. For example: `4 ready · 2 waiting · 1 needs-owner`.
 3. **Zero counts:** `ready` shows whenever a current partition covers a non-empty queue, including `0 ready`. The other four are left out at zero, so a missing bucket means zero. A comment on the formatter repeats this rule.
 4. **Blocked items:** the `<n> blocked` segment goes away and its count joins `waiting`, because those items wait for other items. With a current partition, the five counts add up to `queued + blocked`.
@@ -260,6 +260,70 @@ The cutoff segment (`cutoff v0.9 (5 past cutoff)`) does not change: it describes
 
 **Outside this change:** the rest of Milestone 5 in the [roadmap](../roadmap.md), including the wording of `why` and `status`.
 
+### 3.4 Lane pool counts and glyphs (`D-SLH7`)
+
+**Not built.** A second filed request carries this build. It replaces item 1 (capacity) of [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) and nothing else there. The two builds can land in either order.
+
+A **pool** is the group of lanes that share one limit. `runningLanes` in [`tools/tillr-view/running.go`](../../tools/tillr-view/running.go) already counts four groups: ordinary, express, triage and examinations. The line shows only some of them, so a live triage run has a row in the footer and no count that explains it.
+
+**What the line shows.** The capacity segments come in this order:
+
+| Pool (`pool` value) | Segment | When it shows |
+| :--- | :--- | :--- |
+| `ordinary` | `tillr 2/4 lanes` | As today, including `tillr 3 lanes` with no limit and the stopped and paused forms. |
+| `express` | `1/2 express` | Always when the limit is above zero, including `0/2 express` when idle and `12/2 express` when over the limit. With no limit above zero: `1 express` while active, nothing when idle. |
+| `triage` | `1/2 triage` | Only while a triage lane is active. With no recorded limit: `1 triage`. |
+| `exam` | `3 gating` | Only when the count is above zero. An **examination** is a lane held while `tillr-gate` checks finished work. It has no limit of its own. |
+
+- **Express keeps its limit when it is over the limit.** `formatStatuslineExpress` drops the limit exactly when the quota is exceeded, while the ordinary count keeps its limit at any size.
+- **The word `gating` stays** in the text, because the footer already matches it. The glyph ties it to the `exam` rows.
+- **The Go text carries no glyphs.** `styleStatuslineText` does not change.
+
+**JSON.** All existing fields keep their names. `running_lanes` stays the ordinary lane count, `Lanes.Ordinary.Leased`, as the tree has it. This replaces the `running_lanes` and `examining_lanes` definitions in [`D-EGO3`](./examining-gate-lane-occupancy.md#D-EGO3). The build adds:
+
+- `pool` on every entry of `lanes`: `ordinary`, `express`, `triage` or `exam`.
+- `triage_running_lanes` and `triage_target_lanes`, beside the express pair. `triage_target_lanes` is left out when no limit is recorded.
+- Rows for both kinds of examination, after the live runs and inside the same `--max-lanes` limit, as [`D-EGO3`](./examining-gate-lane-occupancy.md#D-EGO3) decided. `examining_lanes` counts both kinds of examination that [`D-EGO1`](./examining-gate-lane-occupancy.md#D-EGO1) describes, so it is `Lanes.Examining + Lanes.Examinations`. Today it is only the first. `tillr-view running --json` does not change.
+
+**One rule decides the pool.** The row and the count both use the rule in `runningPoolForRun`. That rule reads the item's express flag as well as the lane id, because the loop runs work in directories named after items, not in `express-<n>` lanes. An examination is always `exam`, whatever its item.
+
+**What "reconcile" means.** Before the row limit is applied:
+
+- The four counts add up to `occupied_lanes`.
+- Each count equals the number of different lanes among that pool's rows.
+
+Two cases differ, and the tests name both. Runs that share one read-only lane have a row each and count as one lane. A leased lane with no run record is counted and has no row.
+
+**Where the triage limit comes from.** It is the value the running loop resolved at start, not a new default inside `tillr-view`. The `--max-concurrent-triage` option can override `drain.max_concurrent_triage` in `.tillr.toml`, so reading the settings file could show a limit the loop is not using. The loop already holds the resolved value as the `max-concurrent-triage` entry of `PolicyState.StartOptions`, and `tillr-view` already reads the loop's `backend-policy.json` in [`profile_state.go`](../../tools/tillr-view/profile_state.go).
+
+- This design did not confirm that `StartOptions` is written to that file. The builder checks first. If it is missing, the same build makes the drain write it there.
+- A missing file, a missing entry or a value of `0` means no recorded limit, so the line shows `1 triage`. The loop replaces `0` with its own default, and `tillr-view` does not copy that default.
+
+**Glyphs, in the Pi footer only.** [`tillr-status.ts`](../../yolo-packs/tillr/files/extensions/tillr-status.ts) holds one table that both the summary and the rows read:
+
+| Pool | Glyph | Theme color |
+| :--- | :--- | :--- |
+| `ordinary` | `◉` (U+25C9) | `success` |
+| `express` | `▸` (U+25B8) | `accent` |
+| `triage` | `◊` (U+25CA) | `muted` |
+| `exam` | `◌` (U+25CC) | `warning` |
+
+- **Summary:** the glyph goes directly before the count: `tillr ◉ 2/4 lanes · ▸ 1/2 express · ◊ 1/2 triage · ◌ 3 gating`. `tillr stopped` and `tillr paused` have no count and get no glyph.
+- **Rows:** every row starts with a two-column prefix: the glyph and one space, or two spaces when the row has no `pool` or one the footer does not know. An older `tillr-view` therefore still renders.
+  - **One-column layout, and the left half of the two-column layout:** the prefix takes the place of today's two-space indent, so no column moves.
+  - **Right half of the two-column layout:** today `formatStatuslineWidget` removes the indent there with `rightRow.trimStart()`. The build removes that call, so every right-hand row keeps its prefix whether or not it has a glyph. All right-hand columns move two places right of where they are today and line up with each other. Counting from 0, with `leftWidth = floor((width - 3) / 2)`, the ` │ ` separator stays at `leftWidth`, the prefix starts at `leftWidth + 3` and the seat column starts at `leftWidth + 5`. At width 200 those are 98, 101 and 103. The row still fits, because `formatLaneTable` already lays the right half out with the indent included.
+- **Order:** `priority` puts `triage` and `gating` at the `express` level, so the pool counts stay together and are not the first thing cut off at the right.
+- **Color is never the only signal.** The four shapes differ, so the legend works without a theme. A glyph keeps its pool's color when the loop is stopped.
+
+**Tests the build owes:**
+
+- In `tools/tillr-view`: all four pools live at once, with the counts checked against the rows; the two cases above that differ; an express item in a lane named after the item; both kinds of examination; express idle, over its limit and without a limit; triage idle, with a limit and without one.
+- In [`tests/tillr-status.test.mjs`](../../tests/tillr-status.test.mjs): the glyph and color of each pool in the summary and on its row, each glyph one column wide, and a payload without `pool`. Column positions are unchanged in the one-column layout and the left half. In the right half, the prefix is at `leftWidth + 3` and the seat at `leftWidth + 5`, checked with right-hand rows that have a glyph beside rows that have no `pool`, and no line is wider than the terminal.
+
+The existing tests that expect `12 express`, or a summary without glyphs, change with the build. The pack mirror of each edited module is synced.
+
+**Outside this change:** the rest of the [examining-lane design](./examining-gate-lane-occupancy.md), how lanes are counted against limits, and which work each pool accepts.
+
 ---
 
 ## 4. State ownership, concurrency, failure modes, and boundaries
@@ -276,7 +340,7 @@ The cutoff segment (`cutoff v0.9 (5 past cutoff)`) does not change: it describes
 - **Explicit non-goals (forbidden changes):**
   - Do **not** alter `out.Starvation` alert policy (when the alert fires) or `styleStatuslineText` ANSI styling rules. [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) changes only the alert's wording.
   - Do **not** alter planner dispatch ordering, the `15_000_000`-token generation ceiling, `CircuitBreakerState` evaluation, retry authorizations, session policy, or ordinary/express lane accounting (`RunningLanes`, `TargetLanes`, `ExpressRunningLanes`, `ExpressTargetLanes`).
-  - **Replaced on 2026-12-25 by [`D-SLH6`](#D-SLH6) (designer):** the first build was told not to edit `yolo-packs/tillr/files/extensions/tillr-status.ts`. The [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) build makes the three edits listed there, and no others, in that file.
+  - **Replaced on 2026-12-25 by [`D-SLH6`](#D-SLH6) (designer):** the first build was told not to edit `yolo-packs/tillr/files/extensions/tillr-status.ts`. The [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) build makes the three edits listed there, and no others, in that file. The [Section 3.4](#34-lane-pool-counts-and-glyphs-d-slh7) build makes its own edits there.
   - Do **not** touch `item-tillr-utility-contracts-t19` (`RI-04` migration of `status`/`waiting`/`why` readers).
 
 ---
@@ -319,4 +383,5 @@ All entries below are **designer's decisions** (synthesized from the filed opera
 | <a id="D-SLH3"></a>`D-SLH3` | **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Extend `statuslinePayload` in [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go) additively with `runnable_queued`, `held_queued`, and `queue_holds` (`{reason, kind?, label, class, count}`), preserving existing `queued`, `admitted_queued`, `blocked`, `starvation`, and ordinary/express lane semantics, enforcing `runnable_queued + held_queued == queued` and `sum(queue_holds.count) == held_queued` in one `s.ReadTx` snapshot, and querying `ownercriteria.ReadOwnerCriteriaForItems(r, queuedIDs)` (indexed PK lookup, 400-ID chunks) for all queued items whenever `len(queuedItems) > 0` so unanswered owner-only criteria are never miscounted as runnable before a planner pass writes `owner-only-owed`. **Rejected:** redefining `queued` to exclude held items (breaks queue-inventory compatibility), adding conflicting `admitted_held` counters whose text and JSON counts disagree, or gating `ReadOwnerCriteriaForItems` on an existing `owner-only-owed` decision in `dispatches` (which misreports owner-held items as runnable before the planner records a hold). | 2026-12-24, designer, from filed request | [Section 3.1](#31-additive-json-contract-d-slh3) | Yes |
 | <a id="D-SLH4"></a>`D-SLH4` | **Partly replaced by [`D-SLH6`](#D-SLH6) on 2026-12-25 (designer). The queue text is replaced: `statuslineQueuedCount` no longer renders the form below. The clause that leaves `tillr-status.ts` unchanged is replaced too: its `priority` and `styleSegment` match `exp`, `blocked` and `held`. The starvation alert conditions and `styleStatuslineText` stand.** **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Render compact hold details beside queue inventory as `<base> (<runnable> runnable, <held> held: <top 3 count+label>[, +<rest> other])` whenever `HeldQueued > 0 && (AdmittedQueued == nil || RunnableQueued < *AdmittedQueued)` (keeping healthy `"N queued"` and healthy-cutoff `"M/N queued"` unchanged), while leaving `readStatusline`'s existing `out.Starvation` alert policy, `styleStatuslineText`, and `yolo-packs/tillr/files/extensions/tillr-status.ts` completely unchanged. **Rejected:** showing hold reasons only when a milestone cutoff is configured, or adding a non-cutoff `starved:` alert (or yellow warning styling) for valid generation token-budget holds beyond the requested queue display. | 2026-12-24, designer, from filed request | [Section 3.2](#32-compact-text-rendering-and-unchanged-starvation-alert-policy-d-slh4) | Yes |
 | <a id="D-SLH5"></a>`D-SLH5` | **Designer's decision (from the filed five-bucket footer request); owner may overturn.** Add `holdrules.Bucket`, which maps each hold reason to `waiting`, `deferred`, `needs-owner` or `faulted` from its rule's class and handler; `ready` is the existing runnable count. **Rejected:** mapping by class alone (it would call work for the coordinating session or a designer `needs-owner`), a mapping inside `tillr-view` (it would copy drain rules), and saving the bucket in `queue_disposition` (older rows would have none). | 2026-12-25, designer, from filed request | [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) | No |
-| <a id="D-SLH6"></a>`D-SLH6` | **Designer's decision (from the filed five-bucket footer request); owner may overturn.** Render capacity as `lanes` and `express`, and the queue as one segment per bucket. Always show `ready` for a current non-empty queue, leave out the other buckets at zero, count blocked items as `waiting`, and keep every JSON field. **Rejected:** renaming `held_queued` and `queue_holds` (it breaks a published contract), and showing all five buckets at zero (it crowds a line that is cut off at the right). | 2026-12-25, designer, from filed request | [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) | No |
+| <a id="D-SLH6"></a>`D-SLH6` | **The capacity clause is replaced by [`D-SLH7`](#D-SLH7) on 2026-12-25 (designer): the tree has four lane pools, not two, and a live triage run had a row with no count. The queue clauses stand.** **Designer's decision (from the filed five-bucket footer request); owner may overturn.** Render capacity as `lanes` and `express`, and the queue as one segment per bucket. Always show `ready` for a current non-empty queue, leave out the other buckets at zero, count blocked items as `waiting`, and keep every JSON field. **Rejected:** renaming `held_queued` and `queue_holds` (it breaks a published contract), and showing all five buckets at zero (it crowds a line that is cut off at the right). | 2026-12-25, designer, from filed request | [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) | No |
+| <a id="D-SLH7"></a>`D-SLH7` | **Designer's decision (from the filed lane-pool request); owner may overturn, including the glyphs and colors, which the request left open.** Count ordinary, express, triage and examination lanes in the line, put `pool` on every `lanes` entry, add examination rows, and give each pool one glyph and color that the footer shows beside its count and at the start of its rows. The glyph takes the place of the row indent; the right half of the two-column layout, which has no indent today, gains one and moves two columns right. `running_lanes` stays the ordinary lane count and `examining_lanes` counts both kinds of examination, which replaces those two definitions in [`D-EGO3`](./examining-gate-lane-occupancy.md#D-EGO3). The triage limit is the value the loop resolved at start. **Rejected:** a triage default copied into `tillr-view`, or a read of `.tillr.toml` alone (either can show a limit the loop is not using); deciding the pool from the lane id alone (express work runs in lanes named after items); a separate glyph column after the indent (it would move the columns of every row in both layouts); keeping the trim on the right half (rows with and without a glyph would not line up); and renaming `gating` to `exam` in the text (the request does not ask for it, and the footer matches the old word). | 2026-12-25, designer, from filed request | [Section 3.4](#34-lane-pool-counts-and-glyphs-d-slh7) | No |
