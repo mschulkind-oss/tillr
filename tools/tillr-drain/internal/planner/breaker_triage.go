@@ -105,7 +105,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 		return d
 	}
 	runID := drainmodel.AttemptRunID(row.ItemID, d.Attempt)
-	if !p.agentSlotOpenFor(row.Express, true, false, runID, backend, item.SeatMechanic) {
+	if !p.agentSlotOpenFor(row.Express, true, false, runID, backend, item.SeatMechanic, WorkClaim{ItemID: row.ItemID, Keys: WorkKeysOf("", row.ItemID, true)}) {
 		d.Reason, d.DeferredBy, d.CapHold = p.capHoldReason(), p.agentSlotDeferredBy(true), p.lastCapHold
 		return d
 	}
@@ -119,7 +119,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 		return d
 	}
 	p.assignLane(lane)
-	p.claimAgentSlotFor(row.Express, true, false, lane, runID, row.ItemID, backend, item.SeatMechanic)
+	p.claimAgentSlotFor(row.Express, true, false, lane, runID, backend, item.SeatMechanic, WorkClaim{ItemID: row.ItemID, Keys: WorkKeysOf("", row.ItemID, true)})
 	p.recordPlannedStart(row.ItemID, row.Exclusive, runID)
 	d.Action, d.From, d.To = drainmodel.ActionDispatch, "queued", "running"
 	d.LaneID, d.Seat, d.SelectSeat = lane, item.SeatMechanic, true

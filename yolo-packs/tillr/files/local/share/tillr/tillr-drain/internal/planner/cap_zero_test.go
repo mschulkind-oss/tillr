@@ -23,7 +23,7 @@ func TestZeroBackendAndSeatCapHoldNewClaimsAtPreview(t *testing.T) {
 		activeRuns:           map[string]ActiveRun{},
 	}
 
-	if p.capCheckOpen("agy-build", "build", "run-b1") {
+	if p.capCheckOpen("agy-build", "build", "run-b1", WorkClaim{}) {
 		t.Fatal("zero backend cap should hold a new claim on agy-build")
 	}
 	if got, want := p.lastCapHold, "backend cap agy-build (0/0)"; got != want {
@@ -32,11 +32,11 @@ func TestZeroBackendAndSeatCapHoldNewClaimsAtPreview(t *testing.T) {
 	if got := p.capHoldReason(); got != drainmodel.ReasonBackendCapped {
 		t.Fatalf("capHoldReason = %q, want %q", got, drainmodel.ReasonBackendCapped)
 	}
-	if p.agentSlotOpenFor(false, false, false, "run-b2", "agy-build", "build") {
+	if p.agentSlotOpenFor(false, false, false, "run-b2", "agy-build", "build", WorkClaim{}) {
 		t.Fatal("agent slot should be closed by the zero backend cap")
 	}
 
-	if p.capCheckOpen("agy-other", "review", "run-s1") {
+	if p.capCheckOpen("agy-other", "review", "run-s1", WorkClaim{}) {
 		t.Fatal("zero seat cap should hold a new claim in seat review")
 	}
 	if got, want := p.lastCapHold, "seat cap review (0/0)"; got != want {
@@ -58,7 +58,7 @@ func TestKeyWithoutCapIsUncapped(t *testing.T) {
 		activeBySeat:    map[string]int{"build": 5},
 		activeRuns:      map[string]ActiveRun{},
 	}
-	if !p.capCheckOpen("agy-build", "build", "run-free") {
+	if !p.capCheckOpen("agy-build", "build", "run-free", WorkClaim{}) {
 		t.Fatalf("a key absent from the cap maps should be uncapped; hold=%q", p.lastCapHold)
 	}
 	if p.lastCapReason != "" {
@@ -81,10 +81,10 @@ func TestLoweredCapKeepsActiveRunsAndHoldsNextClaim(t *testing.T) {
 			"run-b": {RunID: "run-b", LaneID: "lane-b", Backend: "agy-build", Seat: "build"},
 		},
 	}
-	if !p.capCheckOpen("agy-build", "build", "run-a") {
+	if !p.capCheckOpen("agy-build", "build", "run-a", WorkClaim{}) {
 		t.Fatal("an already-active run must not be held by the lowered cap")
 	}
-	if p.capCheckOpen("agy-build", "build", "run-new") {
+	if p.capCheckOpen("agy-build", "build", "run-new", WorkClaim{}) {
 		t.Fatal("a new claim over the lowered cap should be held")
 	}
 	if got, want := p.lastCapHold, "backend cap agy-build (2/1)"; got != want {

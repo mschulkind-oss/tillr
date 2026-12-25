@@ -148,8 +148,8 @@ func (p *Planner) AssignLane(lane string)   { p.assignLane(lane) }
 func (p *Planner) ClaimOrdinaryAgentSlot(express, isCommand bool, lane, runKey string) {
 	p.claimOrdinaryAgentSlot(express, isCommand, lane, runKey)
 }
-func (p *Planner) ClaimAgentSlotFor(express, isMechanic, isCommand bool, lane, runKey, itemID, backend, seat string) {
-	p.claimAgentSlotFor(express, isMechanic, isCommand, lane, runKey, itemID, backend, seat)
+func (p *Planner) ClaimAgentSlotFor(express, isMechanic, isCommand bool, lane, runKey, backend, seat string, work WorkClaim) {
+	p.claimAgentSlotFor(express, isMechanic, isCommand, lane, runKey, backend, seat, work)
 }
 func (p *Planner) ExclusiveStartHold(itemID string, exclusive bool) (string, string) {
 	return p.exclusiveStartHold(itemID, exclusive)
@@ -163,14 +163,14 @@ func (p *Planner) NextAttempt(id string) int           { return p.nextAttempt(id
 func (p *Planner) OrdinaryAgentSlotOpen(express, isCommand bool, runKey string) bool {
 	return p.ordinaryAgentSlotOpen(express, isCommand, runKey)
 }
-func (p *Planner) AgentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string) bool {
-	return p.agentSlotOpenFor(express, isMechanic, isCommand, runKey, backend, seat)
+func (p *Planner) AgentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string, work WorkClaim) bool {
+	return p.agentSlotOpenFor(express, isMechanic, isCommand, runKey, backend, seat, work)
 }
-func (p *Planner) CapCheckOpen(backend, seat, runKey string) bool {
-	return p.capCheckOpen(backend, seat, runKey)
+func (p *Planner) CapCheckOpen(backend, seat, runKey string, work WorkClaim) bool {
+	return p.capCheckOpen(backend, seat, runKey, work)
 }
-func (p *Planner) ClaimCapSlot(backend, seat, lane, itemID, pool, runKey string) {
-	p.claimCapSlot(backend, seat, lane, itemID, pool, runKey)
+func (p *Planner) ClaimCapSlot(backend, seat, lane, pool, runKey string, work WorkClaim) {
+	p.claimCapSlot(backend, seat, lane, pool, runKey, work)
 }
 func (p *Planner) RecordPlannedStart(itemID string, exclusive bool, runKey string) {
 	p.recordPlannedStart(itemID, exclusive, runKey)

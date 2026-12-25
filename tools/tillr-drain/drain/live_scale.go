@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -460,7 +462,8 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 	l.scale.mu.Lock()
 	defer l.scale.mu.Unlock()
 
-	if l.cfg.Store != "" && (backend != "" || seat != "") {
+	var adHocKeys []string
+	if l.cfg.Store != "" {
 		rd, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
 			return false, "", err
@@ -472,11 +475,12 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 				return err
 			}
 			backendCaps, seatCaps := resolved.EnforcedBackendSeatCaps()
+			workCaps := resolved.EnforcedWorkCaps()
 			_, backendCapped := backendCaps[backend]
 			_, seatCapped := seatCaps[seat]
 			needBackend := backend != "" && backendCapped
 			needSeat := seat != "" && seatCapped
-			if !needBackend && !needSeat {
+			if !needBackend && !needSeat && len(workCaps) == 0 {
 				return nil
 			}
 			works, designHistory, err := readPendingHistory(r)
@@ -511,6 +515,14 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 				capHold = fmt.Sprintf("seat cap %s (%d/%d)", seat, bySeat, seatCaps[seat])
 				return nil
 			}
+			claim, err := internalplanner.ItemWorkClaim(r, itemID, pool == "mechanic")
+			if err != nil {
+				return err
+			}
+			adHocKeys = claim.Keys
+			if hold := internalplanner.WorkCapHoldFor(workCaps, snap.Runs, claim); hold.Reason != "" {
+				capHold = hold.Text
+			}
 			return nil
 		})
 		_ = rd.Close()
@@ -533,6 +545,7 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 		Seat:          seat,
 		Pool:          pool,
 		ReplacesRunID: replacesRunID,
+		WorkKeys:      adHocKeys,
 	}
 	return true, "", nil
 }
@@ -582,7 +595,8 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 		return "", "", "", err
 	}
 	backendCaps, seatCaps := resolved.EnforcedBackendSeatCaps()
-	if len(backendCaps) == 0 && len(seatCaps) == 0 {
+	workCaps := resolved.EnforcedWorkCaps()
+	if len(backendCaps) == 0 && len(seatCaps) == 0 && len(workCaps) == 0 {
 		return "", "", "", nil
 	}
 	snap, err := collectOccupancySnapshot(r, at, works, designHistory, expressByID, l.cfg.ItemWorktrees, l.extraActiveRuns())
@@ -592,6 +606,10 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 	nodes := parallelNodes(d)
 	neededByBackend := map[string]int{}
 	neededBySeat := map[string]int{}
+	var workClaims []struct {
+		runKey string
+		claim  internalplanner.WorkClaim
+	}
 	for _, node := range nodes {
 		if isCommandDecision(node) {
 			continue
@@ -628,6 +646,10 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 		if seat != "" {
 			neededBySeat[seat]++
 		}
+		workClaims = append(workClaims, struct {
+			runKey string
+			claim  internalplanner.WorkClaim
+		}{runKey, internalplanner.DecisionWorkClaim(d, d.ItemID, seat == item.SeatMechanic)})
 	}
 	backends := make([]string, 0, len(neededByBackend))
 	for b := range neededByBackend {
@@ -661,6 +683,17 @@ func (l *Loop) checkAtomicBackendSeatCaps(r *store.Reader, at time.Time, works, 
 			}
 			sort.Strings(runs)
 			return drainmodel.ReasonSeatCapped, fmt.Sprintf("seat cap %s (%d/%d)", s, snap.BySeat[s], cap), strings.Join(runs, ", "), nil
+		}
+	}
+	// Work caps count the parallel children of this group in order, so each child sees the
+	// children admitted before it.
+	runs := maps.Clone(snap.Runs)
+	for _, c := range workClaims {
+		if hold := internalplanner.WorkCapHoldFor(workCaps, runs, c.claim); hold.Reason != "" {
+			return hold.Reason, hold.Text, hold.Runs, nil
+		}
+		if c.runKey != "" {
+			runs[c.runKey] = internalplanner.ActiveRun{RunID: c.runKey, ItemID: d.ItemID, WorkKeys: c.claim.Keys}
 		}
 	}
 	return "", "", "", nil

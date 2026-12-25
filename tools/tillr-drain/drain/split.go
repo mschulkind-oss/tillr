@@ -17,6 +17,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/leftundonequote"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -575,23 +576,23 @@ func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *Wo
 	}
 }
 
-func auxiliaryAgentSlotOpen(p *planner, express bool, backend, seat string) bool {
+func auxiliaryAgentSlotOpen(p *planner, express bool, itemID, backend, seat string) bool {
 	if p.Tick.ItemWorktrees {
-		return p.AgentSlotOpenFor(express, false, false, "", backend, seat)
+		return p.AgentSlotOpenFor(express, false, false, "", backend, seat, internalplanner.AuxiliaryWorkClaim(itemID))
 	}
-	return p.CapCheckOpen(backend, seat, "")
+	return p.CapCheckOpen(backend, seat, "", internalplanner.AuxiliaryWorkClaim(itemID))
 }
 
 func claimAuxiliaryAgentSlot(p *planner, express bool, lane, runID, itemID, backend, seat string) {
 	if p.Tick.ItemWorktrees {
-		p.ClaimAgentSlotFor(express, false, false, lane, runID, itemID, backend, seat)
+		p.ClaimAgentSlotFor(express, false, false, lane, runID, backend, seat, internalplanner.AuxiliaryWorkClaim(itemID))
 		return
 	}
 	pool := "ordinary"
 	if express || isExpressLane(lane) {
 		pool = "express"
 	}
-	p.ClaimCapSlot(backend, seat, lane, itemID, pool, runID)
+	p.ClaimCapSlot(backend, seat, lane, pool, runID, internalplanner.AuxiliaryWorkClaim(itemID))
 }
 
 func holdAuxiliaryAgentCap(p *planner, d *Decision) {
@@ -642,7 +643,7 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 		// Under item-owned worktrees the split design run takes the item's own
 		// directory and an ordinary agent slot, like every other dispatch; a bare
 		// freeLane here placed it on a pool lane.
-		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, row.ItemID, backend, "design") {
 			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
@@ -697,7 +698,7 @@ func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) 
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, row.ItemID, backend, "design") {
 			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
@@ -1267,7 +1268,7 @@ func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pen
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if !auxiliaryAgentSlotOpen(p, row.Express, backend, seat) {
+		if !auxiliaryAgentSlotOpen(p, row.Express, row.ItemID, backend, seat) {
 			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
@@ -1687,7 +1688,7 @@ func leftUndoneDecision(p *planner, row itemRow, work *pendingWork, entries []it
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if !auxiliaryAgentSlotOpen(p, row.Express, backend, "design") {
+		if !auxiliaryAgentSlotOpen(p, row.Express, row.ItemID, backend, "design") {
 			holdAuxiliaryAgentCap(p, &d)
 			break
 		}
@@ -2268,7 +2269,7 @@ func filingReadDecision(p *planner, row itemRow) Decision {
 			d.Reason, d.DeferredBy = exclReason, exclDeferred
 			break
 		}
-		if !auxiliaryAgentSlotOpen(p, row.Express, backend, item.SeatScout) {
+		if !auxiliaryAgentSlotOpen(p, row.Express, row.ItemID, backend, item.SeatScout) {
 			holdAuxiliaryAgentCap(p, &d)
 			break
 		}

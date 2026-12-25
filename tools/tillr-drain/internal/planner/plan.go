@@ -961,7 +961,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveMechanic map[string]string
 	var initialActiveExpress map[string]string
 	var initialOcc OccupancySnapshot
-	var backendCaps, seatCaps map[string]int
+	var backendCaps, seatCaps, workCaps map[string]int
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
 	var cutoffState heavy.CutoffState
@@ -1034,11 +1034,15 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			return storelog.ReadFailure(err)
 		}
 		backendCaps, seatCaps = resolved.EnforcedBackendSeatCaps()
+		workCaps = resolved.EnforcedWorkCaps()
 		if tick.BackendCaps != nil {
 			backendCaps = tick.BackendCaps
 		}
 		if tick.SeatCaps != nil {
 			seatCaps = tick.SeatCaps
+		}
+		if tick.WorkCaps != nil {
+			workCaps = tick.WorkCaps
 		}
 		if tick.ItemWorktrees && !tick.ExpressLimitSet && tick.ExpressLimit == 0 {
 			if ov, found, ovErr := runtimeconfig.ReadExpressOverrideFromReader(r); ovErr != nil {
@@ -1279,7 +1283,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			waits: waits, MaskedWorkers: maskedWorkers,
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress), activeJudgeAgents: maps.Clone(initialActiveJudge),
 			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
-			backendCaps: maps.Clone(backendCaps), seatCaps: maps.Clone(seatCaps),
+			backendCaps: maps.Clone(backendCaps), seatCaps: maps.Clone(seatCaps), workCaps: maps.Clone(workCaps),
 			activeByBackend: maps.Clone(initialOcc.ByBackend), activeBySeat: maps.Clone(initialOcc.BySeat), activeRuns: maps.Clone(initialOcc.Runs),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			unproved:                unproved,
@@ -2110,9 +2114,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 				slotOpen := exclReason == ""
 				if slotOpen && isJudge {
-					slotOpen = p.judgeAgentSlotOpen(isCommand, runKey, decBackend, decSeat)
+					slotOpen = p.judgeAgentSlotOpen(isCommand, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 				} else if slotOpen {
-					slotOpen = p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat)
+					slotOpen = p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 				}
 				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "")
 				wtBound, wtMover := false, ""
@@ -2157,9 +2161,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						}
 						p.Assigned[lane] = true
 						if isJudge {
-							p.claimJudgeAgentSlot(lane, item.ItemID, runKey, decBackend, decSeat)
+							p.claimJudgeAgentSlot(lane, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 						} else {
-							p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, item.ItemID, decBackend, decSeat)
+							p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 						}
 						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 					}
@@ -2174,7 +2178,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				}
 				isMechanic := isMechanicDecision(decision, item)
 				decBackend, decSeat := decisionBackendAndSeat(decision, item.Seat)
-				if !p.judgeAgentSlotOpen(isCommand, runKey, decBackend, decSeat) {
+				if !p.judgeAgentSlotOpen(isCommand, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic)) {
 					decision.From, decision.To = "candidate", ""
 					if isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "" {
 						decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
@@ -2185,7 +2189,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}
 					identifyDecision(&decision)
 				} else if p.activeJudgeAgents[runKey] == "" {
-					p.claimJudgeAgentSlot(decision.LaneID, item.ItemID, runKey, decBackend, decSeat)
+					p.claimJudgeAgentSlot(decision.LaneID, runKey, decBackend, decSeat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 				}
 			}
 			if depHold && !decision.WorkflowRelease {
@@ -3088,6 +3092,7 @@ type Planner struct {
 	activeMechanicAgents  map[string]string
 	backendCaps           map[string]int
 	seatCaps              map[string]int
+	workCaps              map[string]int
 	activeByBackend       map[string]int
 	activeBySeat          map[string]int
 	activeRuns            map[string]ActiveRun
@@ -4045,7 +4050,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		isMechanic := isMechanicDecision(decision, item)
 		runKey := drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
-		slotOpen := p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, attempt.backend, item.Seat)
+		slotOpen := p.agentSlotOpenFor(item.Express, isMechanic, isCommand, runKey, attempt.backend, item.Seat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 		limitFull := !slotOpen && (isMechanic || p.RunningAgentLimit > 0 || p.lastCapHold != "")
 		if slotOpen && !isCommand {
 			if wtBound, wtMover := p.worktreeBoundReached(item.ItemID); wtBound {
@@ -4083,7 +4088,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			ok = true
 		}
 		if doc := deskDocument(item, p.Tick.Comments); doc != "" {
-			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey) {
+			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey, DecisionWorkClaim(decision, item.ItemID, isMechanic)) {
 				decision.Action, decision.Reason = drainmodel.ActionHold, p.capHoldReason()
 				decision.DeferredBy = p.lastCapDeferred
 				decision.CapHold = p.lastCapHold
@@ -4113,7 +4118,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			// Retained candidates can occupy every offered lane. One serial
 			// repair desk lets repairs proceed without discarding those
 			// worktrees or admitting ordinary work.
-			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey) {
+			if !isCommand && !p.capCheckOpen(attempt.backend, item.Seat, runKey, DecisionWorkClaim(decision, item.ItemID, isMechanic)) {
 				limitFull = true
 			} else {
 				lane = "desk-trunk-fixer"
@@ -4140,7 +4145,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		if p.captureStart == nil && p.needsNewWorktree(item.ItemID) {
 			p.plannedNewWorktrees++
 		}
-		p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, item.ItemID, attempt.backend, item.Seat)
+		p.claimAgentSlotFor(item.Express, isMechanic, isCommand, lane, runKey, attempt.backend, item.Seat, DecisionWorkClaim(decision, item.ItemID, isMechanic))
 		if !isCommand {
 			p.claimReopenProbe(attempt.backend)
 		}
@@ -5689,7 +5694,7 @@ func (p *planner) deferredRunsForSeat(seat string) string {
 	return strings.Join(runs, ", ")
 }
 
-func (p *planner) capCheckOpen(backend, seat, runKey string) bool {
+func (p *planner) capCheckOpen(backend, seat, runKey string, work WorkClaim) bool {
 	if p.captureStart != nil {
 		return true
 	}
@@ -5712,10 +5717,16 @@ func (p *planner) capCheckOpen(backend, seat, runKey string) bool {
 		p.lastCapReason = drainmodel.ReasonSeatCapped
 		return false
 	}
+	if hold := WorkCapHoldFor(p.workCaps, p.activeRuns, work); hold.Reason != "" {
+		p.lastCapHold = hold.Text
+		p.lastCapDeferred = hold.Runs
+		p.lastCapReason = hold.Reason
+		return false
+	}
 	return true
 }
 
-func (p *planner) claimCapSlot(backend, seat, lane, itemID, pool, runKey string) {
+func (p *planner) claimCapSlot(backend, seat, lane, pool, runKey string, work WorkClaim) {
 	if p.captureStart != nil {
 		return
 	}
@@ -5735,12 +5746,13 @@ func (p *planner) claimCapSlot(backend, seat, lane, itemID, pool, runKey string)
 		p.activeBySeat = map[string]int{}
 	}
 	p.activeRuns[runKey] = ActiveRun{
-		RunID:   runKey,
-		LaneID:  lane,
-		ItemID:  itemID,
-		Backend: backend,
-		Seat:    seat,
-		Pool:    pool,
+		RunID:    runKey,
+		LaneID:   lane,
+		ItemID:   work.ItemID,
+		Backend:  backend,
+		Seat:     seat,
+		Pool:     pool,
+		WorkKeys: work.Keys,
 	}
 	if backend != "" {
 		p.activeByBackend[backend]++
@@ -5751,11 +5763,11 @@ func (p *planner) claimCapSlot(backend, seat, lane, itemID, pool, runKey string)
 }
 
 func (p *planner) agentSlotOpen(express, isMechanic, isCommand bool, runKey string) bool {
-	return p.agentSlotOpenFor(express, isMechanic, isCommand, runKey, "", "")
+	return p.agentSlotOpenFor(express, isMechanic, isCommand, runKey, "", "", WorkClaim{})
 }
 
-func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string) bool {
-	return p.agentSlotOpenForLane(express, isMechanic, isCommand, runKey, backend, seat, "")
+func (p *planner) agentSlotOpenFor(express, isMechanic, isCommand bool, runKey, backend, seat string, work WorkClaim) bool {
+	return p.agentSlotOpenForLane(express, isMechanic, isCommand, runKey, backend, seat, "", work)
 }
 
 // capHoldReason is the reason for the hold just recorded: the cap that refused the claim, or
@@ -5767,7 +5779,7 @@ func (p *planner) capHoldReason() string {
 	return drainmodel.ReasonAgentLimit
 }
 
-func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runKey, backend, seat, lane string) bool {
+func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runKey, backend, seat, lane string, work WorkClaim) bool {
 	p.lastCapHold = ""
 	p.lastCapReason = ""
 	p.lastCapDeferred = ""
@@ -5799,7 +5811,7 @@ func (p *planner) agentSlotOpenForLane(express, isMechanic, isCommand bool, runK
 			}
 		}
 	}
-	return p.capCheckOpen(backend, seat, capRunKey)
+	return p.capCheckOpen(backend, seat, capRunKey, work)
 }
 
 func (p *planner) ordinaryAgentSlotReservedForLane(lane string) bool {
@@ -5815,10 +5827,10 @@ func (p *planner) ordinaryAgentSlotReservedForLane(lane string) bool {
 }
 
 func (p *planner) claimAgentSlot(express, isMechanic, isCommand bool, lane, runKey string) {
-	p.claimAgentSlotFor(express, isMechanic, isCommand, lane, runKey, "", "", "")
+	p.claimAgentSlotFor(express, isMechanic, isCommand, lane, runKey, "", "", WorkClaim{})
 }
 
-func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, runKey, itemID, backend, seat string) {
+func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, runKey, backend, seat string, work WorkClaim) {
 	if isMechanic {
 		p.claimMechanicAgentSlot(isCommand, lane, runKey)
 	} else {
@@ -5833,7 +5845,7 @@ func (p *planner) claimAgentSlotFor(express, isMechanic, isCommand bool, lane, r
 		} else if strings.HasPrefix(lane, "desk-") {
 			pool = "desk"
 		}
-		p.claimCapSlot(backend, seat, lane, itemID, pool, runKey)
+		p.claimCapSlot(backend, seat, lane, pool, runKey, work)
 	}
 }
 
@@ -6020,7 +6032,7 @@ func (p *planner) activeOrdinaryJudges() int {
 	return count
 }
 
-func (p *planner) judgeAgentSlotOpen(isCommand bool, runKey, backend, seat string) bool {
+func (p *planner) judgeAgentSlotOpen(isCommand bool, runKey, backend, seat string, work WorkClaim) bool {
 	p.lastCapHold = ""
 	p.lastCapReason = ""
 	p.lastCapDeferred = ""
@@ -6034,10 +6046,10 @@ func (p *planner) judgeAgentSlotOpen(isCommand bool, runKey, backend, seat strin
 			return false
 		}
 	}
-	return p.capCheckOpen(backend, seat, runKey)
+	return p.capCheckOpen(backend, seat, runKey, work)
 }
 
-func (p *planner) claimJudgeAgentSlot(lane, itemID, runKey, backend, seat string) {
+func (p *planner) claimJudgeAgentSlot(lane, runKey, backend, seat string, work WorkClaim) {
 	if p.captureStart != nil || runKey == "" {
 		return
 	}
@@ -6045,7 +6057,7 @@ func (p *planner) claimJudgeAgentSlot(lane, itemID, runKey, backend, seat string
 		p.activeJudgeAgents = map[string]string{}
 	}
 	p.activeJudgeAgents[runKey] = lane
-	p.claimCapSlot(backend, seat, lane, itemID, "ordinary", runKey)
+	p.claimCapSlot(backend, seat, lane, "ordinary", runKey, work)
 }
 
 func (p *planner) claimOrdinaryAgentSlot(express, isCommand bool, lane, runKey string) {

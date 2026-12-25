@@ -157,7 +157,7 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	}
 
 	// Ordinary pool is full (1/1).
-	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build") {
+	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build", WorkClaim{}) {
 		t.Fatal("ordinary slot should be closed when ordinary pool is 1/1")
 	}
 	if !strings.Contains(p.lastCapHold, "ordinary pool cap (1/1)") {
@@ -165,13 +165,13 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	}
 
 	// Express bonus slot is still open above ordinary_lanes (0/1), and agy-build is 1/2, build seat has no cap.
-	if !p.agentSlotOpenFor(true, false, false, "run-exp-1", "agy-build", "build") {
+	if !p.agentSlotOpenFor(true, false, false, "run-exp-1", "agy-build", "build", WorkClaim{}) {
 		t.Fatalf("express bonus slot should be open above ordinary_lanes; hold=%q", p.lastCapHold)
 	}
-	p.claimAgentSlotFor(true, false, false, "item-exp-1", "run-exp-1", "item-exp-1", "agy-build", "build")
+	p.claimAgentSlotFor(true, false, false, "item-exp-1", "run-exp-1", "agy-build", "build", WorkClaim{ItemID: "item-exp-1"})
 
 	// Next express item hits express pool cap (1/1).
-	if p.agentSlotOpenFor(true, false, false, "run-exp-2", "agy-build", "build") {
+	if p.agentSlotOpenFor(true, false, false, "run-exp-2", "agy-build", "build", WorkClaim{}) {
 		t.Fatal("second express slot should be closed when express pool is 1/1")
 	}
 	if !strings.Contains(p.lastCapHold, "express pool cap (1/1)") {
@@ -179,7 +179,7 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	}
 
 	// Mechanic run on agy-build is blocked by backend cap agy-build (2/2) even though mechanic pool is 0/1.
-	if p.agentSlotOpenFor(false, true, false, "run-mech-1", "agy-build", "mechanic") {
+	if p.agentSlotOpenFor(false, true, false, "run-mech-1", "agy-build", "mechanic", WorkClaim{}) {
 		t.Fatal("mechanic slot should be blocked by backend cap agy-build (2/2)")
 	}
 	if p.lastCapHold != "backend cap agy-build (2/2)" {
@@ -187,11 +187,11 @@ func TestExpressBonusAndBackendSeatCapsEnforcement(t *testing.T) {
 	}
 
 	// Design seat cap (1/1) blocks a second design run.
-	if !p.capCheckOpen("agy-designer", "design", "run-des-1") {
+	if !p.capCheckOpen("agy-designer", "design", "run-des-1", WorkClaim{}) {
 		t.Fatalf("first design run should be open; hold=%q", p.lastCapHold)
 	}
-	p.claimCapSlot("agy-designer", "design", "item-des-1", "item-des-1", "ordinary", "run-des-1")
-	if p.capCheckOpen("other-backend", "design", "run-des-2") {
+	p.claimCapSlot("agy-designer", "design", "item-des-1", "ordinary", "run-des-1", WorkClaim{ItemID: "item-des-1"})
+	if p.capCheckOpen("other-backend", "design", "run-des-2", WorkClaim{}) {
 		t.Fatal("second design run should be blocked by seat cap design (1/1)")
 	}
 	if p.lastCapHold != "seat cap design (1/1)" {
@@ -213,11 +213,11 @@ func TestJudgeUsesOneDedicatedSlotAboveOrdinaryPoolCap(t *testing.T) {
 		activeRuns:           map[string]ActiveRun{},
 	}
 
-	if !p.judgeAgentSlotOpen(false, "run-d-judge", "agy-review", "review") {
+	if !p.judgeAgentSlotOpen(false, "run-d-judge", "agy-review", "review", WorkClaim{}) {
 		t.Fatalf("first judge slot self-deferred: %q", p.lastCapHold)
 	}
-	p.claimJudgeAgentSlot("item-d", "item-d", "run-d-judge", "agy-review", "review")
-	if p.judgeAgentSlotOpen(false, "run-e-judge", "agy-review", "review") {
+	p.claimJudgeAgentSlot("item-d", "run-d-judge", "agy-review", "review", WorkClaim{ItemID: "item-d"})
+	if p.judgeAgentSlotOpen(false, "run-e-judge", "agy-review", "review", WorkClaim{}) {
 		t.Fatal("second judge took the same dedicated slot")
 	}
 	if got := len(p.ActiveOrdinaryAgents); got != 3 {
@@ -347,7 +347,7 @@ func TestRenameClaimedAgentSlotUpdatesActiveRuns(t *testing.T) {
 	}
 	oldKey := "run-item-1-a1"
 	newKey := "run-item-1-a1-n1"
-	p.claimAgentSlotFor(false, false, false, "item-1", oldKey, "item-1", "agy-build", "build")
+	p.claimAgentSlotFor(false, false, false, "item-1", oldKey, "agy-build", "build", WorkClaim{ItemID: "item-1"})
 	p.renameClaimedAgentSlot(oldKey, newKey)
 
 	if _, exists := p.activeRuns[oldKey]; exists {
@@ -360,10 +360,10 @@ func TestRenameClaimedAgentSlotUpdatesActiveRuns(t *testing.T) {
 	if ar.RunID != newKey {
 		t.Fatalf("activeRuns[%q].RunID = %q, want %q", newKey, ar.RunID, newKey)
 	}
-	if !p.capCheckOpen("agy-build", "build", newKey) {
+	if !p.capCheckOpen("agy-build", "build", newKey, WorkClaim{}) {
 		t.Fatalf("capCheckOpen should deduplicate renamed runKey %q", newKey)
 	}
-	if p.capCheckOpen("agy-build", "build", "run-item-2-a1") {
+	if p.capCheckOpen("agy-build", "build", "run-item-2-a1", WorkClaim{}) {
 		t.Fatal("capCheckOpen should block second run at backend cap (1/1)")
 	}
 	if p.lastCapDeferred != newKey {
@@ -393,7 +393,7 @@ func TestCommentDeskSlotCountsAgainstOrdinaryPool(t *testing.T) {
 			"run-desk-a": {RunID: "run-desk-a", LaneID: "desk-a", Pool: "desk"},
 		},
 	}
-	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build") {
+	if p.agentSlotOpenFor(false, false, false, "run-ord-2", "agy-build", "build", WorkClaim{}) {
 		t.Fatal("ordinary slot should be closed: 1 ordinary run plus 1 running desk fill ordinary_lanes=2")
 	}
 	if p.lastCapHold != "ordinary pool cap (2/2)" {

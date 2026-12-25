@@ -2146,6 +2146,15 @@ func CollectActiveExpressAgents(r *store.Reader, at time.Time, works, byRun map[
 	return active, nil
 }
 
+// activeRunWorkClaim is the work claim of an active run: its pending decision when one is known,
+// otherwise the item's stored workflow selection.
+func activeRunWorkClaim(r *store.Reader, works, byRun map[string]*PendingWork, itemID, runKey, laneID string, mechanic bool) (WorkClaim, error) {
+	if work := LookupPendingWork(works, byRun, itemID, runKey, laneID); work != nil && (itemID == "" || work.Decision.ItemID == itemID) {
+		return DecisionWorkClaim(work.Decision, itemID, mechanic), nil
+	}
+	return ItemWorkClaim(r, itemID, mechanic)
+}
+
 // ActiveRun describes one live or continuing agent run in the occupancy snapshot.
 type ActiveRun struct {
 	RunID   string
@@ -2158,6 +2167,8 @@ type ActiveRun struct {
 	// ReplacesRunID names an exited parent run whose backend and seat occupancy
 	// this run takes over; the snapshot drops the parent while this run is active.
 	ReplacesRunID string
+	// WorkKeys are the work_caps keys this run counts under.
+	WorkKeys []string
 }
 
 // OccupancySnapshot holds live agent occupancy grouped by pool, backend, and seat.
@@ -2210,14 +2221,19 @@ func CollectOccupancySnapshot(r *store.Reader, at time.Time, works, byRun map[st
 		if err != nil {
 			return err
 		}
+		claim, err := activeRunWorkClaim(r, works, byRun, itemID, runKey, laneID, pool == "mechanic")
+		if err != nil {
+			return err
+		}
 		snap.Runs[runKey] = ActiveRun{
-			RunID:   runKey,
-			LaneID:  laneID,
-			ItemID:  itemID,
-			Backend: backend,
-			Seat:    seat,
-			Pool:    pool,
-			Judge:   judge,
+			RunID:    runKey,
+			LaneID:   laneID,
+			ItemID:   itemID,
+			Backend:  backend,
+			Seat:     seat,
+			Pool:     pool,
+			Judge:    judge,
+			WorkKeys: claim.Keys,
 		}
 		if backend != "" {
 			snap.ByBackend[backend]++

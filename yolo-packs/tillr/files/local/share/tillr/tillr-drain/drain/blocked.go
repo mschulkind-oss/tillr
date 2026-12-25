@@ -143,9 +143,9 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		}
 		slotOpen := true
 		if p.Tick.ItemWorktrees {
-			slotOpen = p.AgentSlotOpenFor(row.Express, false, false, "", backend, "design")
+			slotOpen = p.AgentSlotOpenFor(row.Express, false, false, "", backend, "design", internalplanner.AuxiliaryWorkClaim(row.ItemID))
 		} else {
-			slotOpen = p.CapCheckOpen(backend, "design", "")
+			slotOpen = p.CapCheckOpen(backend, "design", "", internalplanner.AuxiliaryWorkClaim(row.ItemID))
 		}
 		hold := func() {
 			d.Reason = ReasonNoLane
@@ -188,13 +188,13 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			d.RunRequest = p.Request(row.ItemID, lane, backend)
 			stampDecisionRequest(d, d.RunRequest)
 			if p.Tick.ItemWorktrees {
-				p.ClaimAgentSlotFor(row.Express, false, false, lane, d.RunRequest.RunID, row.ItemID, backend, "design")
+				p.ClaimAgentSlotFor(row.Express, false, false, lane, d.RunRequest.RunID, backend, "design", internalplanner.AuxiliaryWorkClaim(row.ItemID))
 			} else {
 				pool := "ordinary"
 				if row.Express || isExpressLane(lane) {
 					pool = "express"
 				}
-				p.ClaimCapSlot(backend, "design", lane, row.ItemID, pool, d.RunRequest.RunID)
+				p.ClaimCapSlot(backend, "design", lane, pool, d.RunRequest.RunID, internalplanner.AuxiliaryWorkClaim(row.ItemID))
 			}
 			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {

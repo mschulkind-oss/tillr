@@ -163,9 +163,10 @@ type Pass struct {
 	// ExtraActiveRuns carries live agent runs tracked in-memory outside lane leases
 	// (such as alert triage and post-gate review readers) for cap accounting.
 	ExtraActiveRuns []ActiveRun `json:"-"`
-	// BackendCaps and SeatCaps optionally override store runtime_config caps for tests.
+	// BackendCaps, SeatCaps and WorkCaps optionally override the resolved caps for tests.
 	BackendCaps map[string]int `json:"-"`
 	SeatCaps    map[string]int `json:"-"`
+	WorkCaps    map[string]int `json:"-"`
 	// Operator examination considers one item's next step while still reading
 	// every existing lane reservation and readiness dependency. It must not
 	// allocate free lanes to sibling plans that this command will not execute.

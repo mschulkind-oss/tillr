@@ -267,9 +267,15 @@ value_json=excluded.value_json,source=excluded.source,updated_at=excluded.update
 
 // EnforcedBackendSeatCaps returns the backend and seat caps that hold new claims at the
 // enforcement checks: every key with a cap, zero included, so a zero pauses its key. A key
-// with no cap (absent or a stored null) is not in either map. Work caps are not enforced yet.
+// with no cap (absent or a stored null) is not in either map.
 func (c ResolvedCaps) EnforcedBackendSeatCaps() (backend, seat map[string]int) {
 	return copyCaps(c.Backend.Caps), copyCaps(c.Seat.Caps)
+}
+
+// EnforcedWorkCaps returns the work caps that hold new claims at the enforcement checks, with
+// the same rule as EnforcedBackendSeatCaps: a zero pauses its key, and a key with no cap is absent.
+func (c ResolvedCaps) EnforcedWorkCaps() map[string]int {
+	return copyCaps(c.Work.Caps)
 }
 
 func copyCaps(caps map[string]int) map[string]int {
