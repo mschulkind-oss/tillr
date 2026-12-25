@@ -250,8 +250,8 @@ func pushFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	out, err := drain.PushOnce(context.Background(), *root, *path)
 	return printPushOutcome(out, err, *asJSON)
@@ -349,8 +349,8 @@ func liveRunFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	sum, err := liverun.RunOnce(context.Background(), liverun.Config{
 		Root:      *root,
@@ -699,11 +699,11 @@ func retryFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" && *root != "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
-	}
-	if *path == "" || *itemID == "" || *runID == "" || *by == "" || *why == "" {
+	if *itemID == "" || *runID == "" || *by == "" || *why == "" {
 		return fail(drain.Usagef("retry needs --store <path> (or --root <repository>), --item <id>, --run <id>, --by <who> and --why <reason>"))
+	}
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if *raiseTokenCeiling < 0 {
 		return fail(drain.Usagef("--raise-token-ceiling must be greater than zero"))
@@ -1119,11 +1119,8 @@ func scaleFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		if *root == "" {
-			return fail(drain.Usagef("scale needs --root <repository> or --store <path>"))
-		}
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	setFlags := map[string]bool{}
 	fs.Visit(func(set *flag.Flag) { setFlags[set.Name] = true })
@@ -1235,11 +1232,8 @@ func cutoffFace(args []string) int {
 	if *status && (*stopAfter != "" || clearing) {
 		return fail(drain.Usagef("cutoff: --status cannot be combined with --stop-after or --clear"))
 	}
-	if *path == "" {
-		if *root == "" {
-			return fail(drain.Usagef("cutoff needs --root <repository> or --store <path>"))
-		}
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	ctx := context.Background()
 	if *stopAfter != "" {
@@ -2467,11 +2461,8 @@ func restartFace(args []string) int {
 	if *by == "" && *role != restart.RoleDrain {
 		return fail(drain.Usagef("restart --role takes drain"))
 	}
-	if *path == "" {
-		if *root == "" {
-			return fail(drain.Usagef("restart needs --root <repository> or --store <path>"))
-		}
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))
@@ -2615,10 +2606,10 @@ func methodFace(args []string) int {
 		if err := parseFlags(fs, rest); err != nil {
 			return fail(err)
 		}
-		storePath := resolveMethodStore(*root, *dbPath)
-		if storePath == "" {
-			return fail(drain.Usagef("method list needs --root <repository> or --store <path>"))
+		if err := requireStore(fs, root); err != nil {
+			return fail(err)
 		}
+		storePath := *dbPath
 		s, err := store.Open(context.Background(), storePath, false)
 		if err != nil {
 			return fail(err)
@@ -2656,6 +2647,11 @@ func methodFace(args []string) int {
 		asJSON := fs.Bool("json", false, "emit JSON")
 		if err := parseFlags(fs, rest); err != nil {
 			return fail(err)
+		}
+		if !*tracked {
+			if err := requireStore(fs, root); err != nil {
+				return fail(err)
+			}
 		}
 		storePath := resolveMethodStore(*root, *dbPath)
 		entry := item.WorkingMethodEntry{

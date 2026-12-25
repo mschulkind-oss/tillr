@@ -45,8 +45,8 @@ func workersFace(args []string) int {
 	if fs.NArg() != 0 {
 		return fail(drain.Usagef("workers takes no positional arguments"))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))

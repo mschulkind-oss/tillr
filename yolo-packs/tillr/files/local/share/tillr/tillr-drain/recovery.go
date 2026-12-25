@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,8 +60,8 @@ func recoveryFace(face string, args []string) int {
 	if *root == "" {
 		return fail(drain.Usagef("%s needs --root <repository>", face))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))

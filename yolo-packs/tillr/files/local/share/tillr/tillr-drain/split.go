@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
@@ -31,8 +30,8 @@ func splitFace(args []string) int {
 	if *parent == "" {
 		return fail(drain.Usagef("split needs --item <parent-request> and a JSON statement on stdin"))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))
@@ -74,8 +73,8 @@ func splitCallFace(args []string) int {
 	if *by != "mechanic" || *parent == "" {
 		return fail(drain.Usagef("split-call needs --by mechanic and --item <item> and a JSON cause-to-part map on stdin"))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
@@ -31,11 +30,11 @@ func answerConditionFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
-	}
 	if *condition == "" || *by == "" || *why == "" || fs.NArg() != 0 {
 		return fail(drain.Usagef("answer-condition needs --condition <name>, --by <who> and --why <fact>"))
+	}
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -84,8 +83,8 @@ func probeConditionsFace(args []string) int {
 	if fs.NArg() != 0 {
 		return fail(drain.Usagef("probe-conditions takes no positional arguments"))
 	}
-	if *path == "" {
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	at := time.Now().UTC()
 	if *now != "" {

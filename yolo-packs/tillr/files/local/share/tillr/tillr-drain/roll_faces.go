@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
@@ -28,11 +27,8 @@ func buildFactsFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		if *root == "" {
-			return fail(drain.Usagef("build-facts needs --store <path> or --root <repository>"))
-		}
-		*path = filepath.Join(*root, ".tillr", "state.db")
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
 	}
 	if _, err := os.Stat(*path); err != nil {
 		return fail(openFailure(err))
