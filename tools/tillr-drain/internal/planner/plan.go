@@ -207,11 +207,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var blockedWaits map[string]item.WaitingOn
 	if err := readTx(func(r *store.Reader) error {
 		var err error
-		shut, err = ReadQuotaShutBackends(r, at, policy)
+		quotaShut, err = policyPkg.ReadQuotaOnlyShut(r, at, policy)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		quotaShut, err = policyPkg.ReadQuotaOnlyShut(r, at, policy)
+		shut, err = withInfrastructureClosed(r, quotaShut, nil)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}

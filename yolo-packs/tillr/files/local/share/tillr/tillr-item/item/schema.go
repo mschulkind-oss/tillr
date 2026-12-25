@@ -6,7 +6,7 @@ package item
 
 import (
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
-	_ "github.com/mschulkind-oss/tillr-item/schema"
+	"github.com/mschulkind-oss/tillr-item/schema"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statemachine"
@@ -22,9 +22,9 @@ const (
 	// RejectionKind is the record a negative decision carries.
 	RejectionKind = "item.rejection"
 	// AddKind is the event appended in the transaction that first writes an item.
-	AddKind = "item.add"
+	AddKind = schema.AddKind
 	// UpdateKind is the event appended in the transaction that rewrites an item.
-	UpdateKind = "item.update"
+	UpdateKind = schema.UpdateKind
 	// DecisionRecordKind is the record a decision face emits, and the event appended
 	// in the transaction that writes a decision row.
 	DecisionRecordKind = "decision.record"

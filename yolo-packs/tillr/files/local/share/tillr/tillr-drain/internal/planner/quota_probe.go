@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"maps"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -19,10 +20,15 @@ func ReadQuotaShutBackendsFrom(r *store.Reader, at time.Time, pol *policy.Policy
 	if err != nil {
 		return nil, err
 	}
+	return withInfrastructureClosed(r, shut, byRun)
+}
+
+func withInfrastructureClosed(r *store.Reader, quotaShut map[string]bool, byRun map[string]*PendingWork) (map[string]bool, error) {
 	closed, err := ReadInfrastructureClosedFrom(r, byRun)
 	if err != nil {
 		return nil, err
 	}
+	shut := maps.Clone(quotaShut)
 	for name := range closed {
 		shut[name] = true
 	}

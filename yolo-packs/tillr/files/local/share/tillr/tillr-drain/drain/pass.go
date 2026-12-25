@@ -1535,7 +1535,8 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		// A lane above the lane count that still holds work is observed too, so the loop
 		// neither calls itself drained nor stops waiting while that work is unfinished.
-		works, err = readPending(r)
+		var byRun map[string]*pendingWork
+		works, byRun, err = readPendingHistory(r)
 		if err != nil {
 			return err
 		}
@@ -1583,7 +1584,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
 		_, isLaneStager := l.cfg.Stage.(*LaneStager)
 		_, isProcessSteps := l.cfg.Steps.(*ProcessSteps)
-		shut, err := readQuotaShutBackends(r, at, l.cfg.Policy)
+		shut, err := readQuotaShutBackendsFrom(r, at, l.cfg.Policy, byRun)
 		if err != nil {
 			return err
 		}
