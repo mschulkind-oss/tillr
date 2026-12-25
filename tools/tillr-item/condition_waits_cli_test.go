@@ -71,3 +71,47 @@ func TestConditionFacesHoldDropAndAnswer(t *testing.T) {
 		t.Fatalf("waits left after the answer = %d", n)
 	}
 }
+
+// triageConditionCLI settles a pending key through the face: both or neither of --confirm
+// and --rename-to exit 2, a confirm and a rename each succeed, and the moved wait keeps its
+// item.
+func TestTriageConditionCLI(t *testing.T) {
+	path, s := placeFixture(t, "a", "b")
+	execSQL := func(query string, args ...any) {
+		t.Helper()
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(query, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execSQL(`INSERT INTO outside_conditions(condition_key, label, triage_status, created_at) VALUES('gpu weights','gpu weights','pending','2026-12-24T00:00:00Z')`)
+	execSQL(`INSERT INTO item_condition_waits(item_id, condition_key, reason, source, held_run_id, created_at) VALUES('0','gpu weights','needs it','worker-obstacle','run-0','2026-12-24T00:00:00Z')`)
+	execSQL(`INSERT INTO outside_conditions(condition_key, label, triage_status, created_at) VALUES('odd','odd','pending','2026-12-24T00:00:00Z')`)
+	execSQL(`INSERT INTO item_condition_waits(item_id, condition_key, reason, source, held_run_id, created_at) VALUES('1','odd','needs it','worker-obstacle','run-1','2026-12-24T00:00:00Z')`)
+
+	base := []string{"triage-condition", "--store", path, "--by", "tillr-triage", "--why", "reason"}
+	withArgs := func(extra ...string) []string { return append(append([]string{}, base...), extra...) }
+	if code, out := faceRun(t, "", withArgs("--condition", "gpu weights")...); code != 2 {
+		t.Fatalf("neither flag exit = %d (%s)", code, out)
+	}
+	if code, out := faceRun(t, "", withArgs("--condition", "gpu weights", "--confirm", "--rename-to", "models present")...); code != 2 {
+		t.Fatalf("both flags exit = %d (%s)", code, out)
+	}
+	if code, out := faceRun(t, "", "triage-condition", "--store", path, "--condition", "gpu weights", "--confirm", "--why", "reason"); code != 2 {
+		t.Fatalf("missing --by exit = %d (%s)", code, out)
+	}
+	if code, out := faceRun(t, "", withArgs("--condition", "gpu weights", "--confirm")...); code != 0 {
+		t.Fatalf("confirm: %d %s", code, out)
+	}
+	if n := conditionWaitCount(t, s, `item_id='0' AND condition_key='gpu weights' AND held_run_id='run-0'`); n != 1 {
+		t.Fatalf("confirm lost the held wait")
+	}
+	if code, out := faceRun(t, "", withArgs("--condition", "odd", "--rename-to", "gpu weights")...); code != 0 {
+		t.Fatalf("rename: %d %s", code, out)
+	}
+	if n := conditionWaitCount(t, s, `item_id='1' AND condition_key='gpu weights' AND held_run_id='run-1'`); n != 1 {
+		t.Fatalf("rename did not move item 1 with its held run")
+	}
+}

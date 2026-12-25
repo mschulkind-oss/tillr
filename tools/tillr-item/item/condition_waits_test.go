@@ -2,6 +2,7 @@ package item_test
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -510,5 +511,314 @@ func TestCloseAndResolveClearActiveHolds(t *testing.T) {
 
 	if n := count(t, s, `SELECT count(*) FROM holds WHERE item_id = ? AND state = 'active'`, c); n != 1 {
 		t.Fatalf("open item %s has %d active holds, want 1", c, n)
+	}
+}
+
+// triageWait holds one item on one condition with the given triage status and held run.
+func triageWait(t *testing.T, s *store.Store, id, cond, status, held string) error {
+	t.Helper()
+	return s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{ItemID: id, Condition: cond, Reason: "needs it", Source: item.ConditionSourceWorkerObstacle, TriageStatus: status, HeldRunID: held, By: "owner", At: syncAt})
+		return err
+	})
+}
+
+func triageStatusOf(t *testing.T, s *store.Store, key string) string {
+	t.Helper()
+	return column(t, s, `SELECT triage_status FROM outside_conditions WHERE condition_key = ?`, key)
+}
+
+func eventCount(t *testing.T, s *store.Store, kind string, like string) int {
+	t.Helper()
+	return count(t, s, `SELECT count(*) FROM events WHERE kind = ? AND payload LIKE ?`, kind, "%"+like+"%")
+}
+
+func TestConditionTriageStatusTransitions(t *testing.T) {
+	s := conditionItems(t, "a", "b", "c", "d")
+	a, b, c, d := requestID("a"), requestID("b"), requestID("c"), requestID("d")
+
+	if err := triageWait(t, s, a, "gpu weights", "bogus", ""); err == nil || item.ExitCode(err) != 2 {
+		t.Fatalf("unknown triage status accepted or not exit 2: %v", err)
+	}
+	// A key with no active waiter takes the requested status.
+	if err := triageWait(t, s, a, "gpu weights", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "gpu weights"); got != "pending" {
+		t.Fatalf("first untriaged wait status = %q, want pending", got)
+	}
+	// The added event carries the resulting status.
+	if n := eventCount(t, s, "item.condition-wait.added", `"triage_status":"pending"`); n != 1 {
+		t.Fatalf("added events carrying pending = %d, want 1", n)
+	}
+	// Another untriaged wait keeps the status it already has.
+	if err := triageWait(t, s, b, "gpu weights", item.ConditionTriageEscalatedWhale, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "gpu weights"); got != "pending" {
+		t.Fatalf("second untriaged wait changed status to %q, want pending kept", got)
+	}
+	// A confirmed wait clears the untriaged key and appends one confirm event.
+	if err := triageWait(t, s, c, "gpu weights", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "gpu weights"); got != "" {
+		t.Fatalf("confirmed wait left status %q", got)
+	}
+	if n := eventCount(t, s, "condition.triaged", `"action":"confirm"`); n != 1 {
+		t.Fatalf("confirm events = %d, want 1", n)
+	}
+	// The confirmed wait's added event carries the confirmed (empty) status.
+	if n := eventCount(t, s, "item.condition-wait.added", `"triage_status":""`); n != 1 {
+		t.Fatalf("added events carrying a confirmed status = %d, want 1", n)
+	}
+	// A confirmed key with an active waiter stays confirmed, even for an untriaged request.
+	if err := triageWait(t, s, d, "gpu weights", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "gpu weights"); got != "" {
+		t.Fatalf("untriaged wait on a confirmed key set status %q", got)
+	}
+	// The path where the item already waits on the key clears the status and still appends the confirm event.
+	if err := triageWait(t, s, d, "rare thing", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, d, "rare thing", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "rare thing"); got != "" {
+		t.Fatalf("re-wait on an existing row left status %q", got)
+	}
+	if n := eventCount(t, s, "condition.triaged", `"action":"confirm"`); n != 2 {
+		t.Fatalf("confirm events after the existing-row confirm = %d, want 2", n)
+	}
+	// An escalated key keeps its status while it has waiters.
+	if err := triageWait(t, s, a, "escalated thing", item.ConditionTriageEscalatedOwner, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "escalated thing"); got != "escalated-owner" {
+		t.Fatalf("escalated status = %q", got)
+	}
+	// Dropping the last wait leaves the status behind; a waiterless key then takes the requested one.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.DropConditionWait(context.Background(), tx, item.DropConditionWaitRequest{ItemID: a, Condition: "escalated thing", By: "owner", Reason: "scope changed", At: syncAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "escalated thing"); got != "escalated-owner" {
+		t.Fatalf("drop of the last wait changed status to %q", got)
+	}
+	if err := triageWait(t, s, b, "escalated thing", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "escalated thing"); got != "pending" {
+		t.Fatalf("waiterless key took status %q, want pending", got)
+	}
+	// AnswerCondition resets the status of the key it clears.
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := item.AnswerCondition(context.Background(), tx, item.AnswerConditionRequest{Condition: "escalated thing", By: "owner", Why: "resolved", At: syncAt})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "escalated thing"); got != "" {
+		t.Fatalf("status = %q after AnswerCondition", got)
+	}
+}
+
+// A store created before the triage_status column existed migrates on its next write open,
+// and the transitions work on it.
+func TestConditionTriageColumnMigratesOnOldStore(t *testing.T) {
+	path := filepath.Join(scratch(t), "state.db")
+	s := openTemplateStore(t, path)
+	root := requestRoot(t)
+	if _, err := fileRequest(t, s, root, item.RequestFiling{Words: []byte("a"), Title: "a", By: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s, `ALTER TABLE outside_conditions DROP COLUMN triage_status`)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.OpenMigrated(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { old.Close() })
+	if err := triageWait(t, old, requestID("a"), "gpu weights", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, old, "gpu weights"); got != "pending" {
+		t.Fatalf("status on migrated store = %q", got)
+	}
+}
+
+func TestTriageConditionConfirmAndRenameKeepHeldRun(t *testing.T) {
+	s := conditionItems(t, "a", "b", "c", "d", "e")
+	a, b, c, d, e := requestID("a"), requestID("b"), requestID("c"), requestID("d"), requestID("e")
+	ctx := context.Background()
+	triage := func(req item.TriageConditionRequest) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			req.At = syncAt
+			_, err := item.TriageCondition(ctx, tx, req)
+			return err
+		})
+	}
+
+	// Confirm: the untriaged key becomes a shared condition and keeps its held run.
+	if err := triageWait(t, s, a, "gpu weights missing", item.ConditionTriagePending, "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triage(item.TriageConditionRequest{Condition: "gpu weights missing", By: "tillr-triage", Why: "distinct host precondition"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "gpu weights missing"); got != "" {
+		t.Fatalf("confirm left status %q", got)
+	}
+	if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'gpu weights missing'`, a); got != "run-a" {
+		t.Fatalf("confirm lost held run: %q", got)
+	}
+	if err := triage(item.TriageConditionRequest{Condition: "gpu weights missing", By: "tillr-triage", Why: "again"}); item.ExitCode(err) != 2 {
+		t.Fatalf("confirming a confirmed key: exit %d, want 2 (%v)", item.ExitCode(err), err)
+	}
+
+	// Rename: a and c are untriaged on one key and move onto the confirmed "models present".
+	if err := triageWait(t, s, b, "models present", "", "run-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, a, "gpu weights", item.ConditionTriagePending, "run-a2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, c, "gpu weights", item.ConditionTriagePending, "run-c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triage(item.TriageConditionRequest{Condition: "gpu weights", RenameTo: "models present", By: "tillr-triage", Why: "same files"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE condition_key = 'gpu weights'`); n != 0 {
+		t.Fatalf("waits left on the renamed key = %d", n)
+	}
+	for id, want := range map[string]string{b: "run-b", c: "run-c"} {
+		if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'models present'`, id); got != want {
+			t.Fatalf("moved wait of %s held %q, want %q", id, got, want)
+		}
+	}
+	if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'models present'`, a); got != "run-a2" {
+		t.Fatalf("merged wait of a held %q, want run-a2", got)
+	}
+	if n := count(t, s, `SELECT count(*) FROM outside_conditions WHERE condition_key = 'gpu weights'`); n != 0 {
+		t.Fatalf("uncleared source row survived the rename")
+	}
+	if n := count(t, s, `SELECT count(*) FROM events WHERE kind = 'item.wait-released'`); n != 0 {
+		t.Fatalf("rename wrote %d item.wait-released events", n)
+	}
+	if n := eventCount(t, s, "condition.triaged", `"action":"rename"`); n != 1 {
+		t.Fatalf("rename events = %d", n)
+	}
+	if n := eventCount(t, s, "item.condition-wait.dropped", `"via":"triage-rename"`); n != 2 {
+		t.Fatalf("triage-rename drops = %d, want 2", n)
+	}
+
+	// Rename onto an untriaged target also confirms that target, in the same write.
+	if err := triageWait(t, s, d, "thing alpha", item.ConditionTriagePending, "run-d"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, e, "thing beta", item.ConditionTriagePending, "run-e"); err != nil {
+		t.Fatal(err)
+	}
+	before := count(t, s, `SELECT count(*) FROM events WHERE kind = 'condition.triaged'`)
+	if err := triage(item.TriageConditionRequest{Condition: "thing beta", RenameTo: "thing alpha", By: "tillr-triage", Why: "same"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, s, `SELECT count(*) FROM events WHERE kind = 'condition.triaged'`) - before; got != 2 {
+		t.Fatalf("rename onto an untriaged target appended %d condition.triaged, want 2", got)
+	}
+	if got := triageStatusOf(t, s, "thing alpha"); got != "" {
+		t.Fatalf("untriaged target still %q", got)
+	}
+	if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'thing alpha'`, e); got != "run-e" {
+		t.Fatalf("moved wait of e held %q", got)
+	}
+
+	// Refusals: an unknown or already confirmed key exits 2 and lists the untriaged keys.
+	err := triage(item.TriageConditionRequest{Condition: "models present", By: "tillr-triage", Why: "x"})
+	if item.ExitCode(err) != 2 || !strings.Contains(err.Error(), "untriaged") {
+		t.Fatalf("confirmed key refusal = %v", err)
+	}
+	if err := triage(item.TriageConditionRequest{Condition: "nope", By: "tillr-triage", Why: "x"}); item.ExitCode(err) != 2 {
+		t.Fatalf("unknown key exit = %d", item.ExitCode(err))
+	}
+}
+
+// A rename merges onto a target that the moved item already waits on, carries the held run
+// onto that merged row, writes one added event per moved wait, settles escalated keys, and
+// names every untriaged key in its refusal.
+func TestTriageConditionMergeEscalatedAndRefusalDetail(t *testing.T) {
+	s := conditionItems(t, "p", "q", "r", "w")
+	p, q, r, w := requestID("p"), requestID("q"), requestID("r"), requestID("w")
+	ctx := context.Background()
+	triage := func(req item.TriageConditionRequest) error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			req.At = syncAt
+			_, err := item.TriageCondition(ctx, tx, req)
+			return err
+		})
+	}
+
+	// p already waits on the confirmed target with no held run; it also waits on an escalated
+	// source key while holding run-p. q and w are the other moved and target waiters.
+	if err := triageWait(t, s, p, "models present", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, w, "models present", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, p, "esc source", item.ConditionTriageEscalatedWhale, "run-p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := triageWait(t, s, q, "esc source", item.ConditionTriageEscalatedWhale, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "esc source"); got != item.ConditionTriageEscalatedWhale {
+		t.Fatalf("escalated-whale status = %q", got)
+	}
+	addedBefore := eventCount(t, s, "item.condition-wait.added", `"condition_key":"models present"`)
+	if err := triage(item.TriageConditionRequest{Condition: "esc source", RenameTo: "models present", By: "tillr-triage", Why: "same"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE item_id = ? AND condition_key = 'models present'`, p); n != 1 {
+		t.Fatalf("merged rows for p = %d, want 1", n)
+	}
+	if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'models present'`, p); got != "run-p" {
+		t.Fatalf("merged wait of p held %q, want run-p carried onto the existing row", got)
+	}
+	if got := column(t, s, `SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = 'models present'`, q); got != "" {
+		t.Fatalf("moved wait of q held %q, want none", got)
+	}
+	if got := count(t, s, `SELECT count(*) FROM item_condition_waits WHERE condition_key = 'esc source'`); got != 0 {
+		t.Fatalf("waits left on the renamed escalated key = %d", got)
+	}
+	if got := eventCount(t, s, "item.condition-wait.added", `"condition_key":"models present"`) - addedBefore; got != 2 {
+		t.Fatalf("rename appended %d added events on the target, want one per moved wait (2)", got)
+	}
+
+	// An escalated-owner key is settled by confirming it.
+	if err := triageWait(t, s, r, "owner key", item.ConditionTriageEscalatedOwner, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := triage(item.TriageConditionRequest{Condition: "owner key", By: "tillr-triage", Why: "distinct"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := triageStatusOf(t, s, "owner key"); got != "" {
+		t.Fatalf("confirmed escalated-owner key left status %q", got)
+	}
+
+	// A key still pending is named in the refusal for a confirmed key.
+	if err := triageWait(t, s, r, "leftover key", item.ConditionTriagePending, ""); err != nil {
+		t.Fatal(err)
+	}
+	err := triage(item.TriageConditionRequest{Condition: "models present", By: "tillr-triage", Why: "x"})
+	if item.ExitCode(err) != 2 || !strings.Contains(err.Error(), `"leftover key"`) {
+		t.Fatalf("refusal = %v, want exit 2 naming \"leftover key\"", err)
 	}
 }

@@ -26,12 +26,24 @@ const (
 	ConditionWaitDroppedKind = "item.condition-wait.dropped"
 	// ConditionClearedKind is appended once per condition answer, naming every released item.
 	ConditionClearedKind = "condition.cleared"
+	// ConditionTriagedKind is appended when a condition awaiting triage is confirmed or
+	// renamed onto another key (D-OC1, D-OC2).
+	ConditionTriagedKind = "condition.triaged"
 )
 
 // The record kinds the condition faces answer.
 const (
 	ConditionWaitRecordKind   = "item.condition-wait"
 	ConditionAnswerRecordKind = "condition.answer"
+	ConditionTriageRecordKind = "condition.triage"
+)
+
+// The triage status of an outside condition: ” is confirmed; the others await a settlement
+// by the triage seat, or by whale or owner after escalation (D-OC1).
+const (
+	ConditionTriagePending        = "pending"
+	ConditionTriageEscalatedWhale = "escalated-whale"
+	ConditionTriageEscalatedOwner = "escalated-owner"
 )
 
 // The four sources of an item_condition_waits row (D-OC2).
@@ -50,6 +62,8 @@ const (
 	ConditionViaPlanSync = "plan-sync"
 	// ConditionViaClose is a wait removed because its item reached a terminal state.
 	ConditionViaClose = "close"
+	// ConditionViaTriageRename is a wait moved onto another key by a triage rename.
+	ConditionViaTriageRename = "triage-rename"
 )
 
 // maxConditionKeyRunes bounds a condition key (D-OC1).
@@ -68,6 +82,7 @@ const conditionWaitsDDL = `CREATE TABLE IF NOT EXISTS item_condition_waits (
 const outsideConditionsDDL = `CREATE TABLE IF NOT EXISTS outside_conditions (
 	condition_key     TEXT PRIMARY KEY,
 	label             TEXT NOT NULL,
+	triage_status     TEXT NOT NULL DEFAULT '',
 	probe_declared    INTEGER NOT NULL DEFAULT 0,
 	last_probe_status TEXT NOT NULL DEFAULT '',
 	last_probe_at     TEXT NOT NULL DEFAULT '',
@@ -86,7 +101,11 @@ func init() {
 	if err := store.RegisterDDL("item-condition-waits", conditionWaitsDDL); err != nil {
 		panic(err)
 	}
-	for _, kind := range []string{ConditionWaitAddedKind, ConditionWaitDroppedKind, ConditionClearedKind} {
+	// A store created before oc5 gains the column on its next migrated open.
+	if err := store.RegisterColumn("outside-conditions", "outside_conditions", "triage_status", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		panic(err)
+	}
+	for _, kind := range []string{ConditionWaitAddedKind, ConditionWaitDroppedKind, ConditionClearedKind, ConditionTriagedKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -214,8 +233,38 @@ type WaitConditionRequest struct {
 	Source string
 	// HeldRunID is the finished run a worker obstacle stopped on, if any.
 	HeldRunID string
-	By        string
-	At        time.Time
+	// TriageStatus is '' (a confirmed condition) or one of the ConditionTriage* statuses
+	// for a worker-proposed key that is not yet confirmed.
+	TriageStatus string
+	By           string
+	At           time.Time
+}
+
+// validTriageStatus reports whether s is a status a wait may request.
+func validTriageStatus(s string) bool {
+	switch s {
+	case "", ConditionTriagePending, ConditionTriageEscalatedWhale, ConditionTriageEscalatedOwner:
+		return true
+	}
+	return false
+}
+
+// resolveTriageStatus applies the triage rules of one wait to its key: cur is the stored
+// status, want the requested one, and waiters the number of active waits on the key
+// (counting the item being written, if it already waits). A key nobody waits on takes the
+// requested status. A confirmed wait clears an untriaged key. A confirmed key stays
+// confirmed, and an untriaged key keeps its status when another untriaged wait arrives.
+func resolveTriageStatus(cur, want string, waiters int) string {
+	switch {
+	case waiters == 0:
+		return want
+	case want == "":
+		return ""
+	case cur == "":
+		return ""
+	default:
+		return cur
+	}
 }
 
 // WaitCondition records, in the caller's transaction, that an open item waits on a named
@@ -230,6 +279,9 @@ func WaitCondition(ctx context.Context, tx *store.Tx, req WaitConditionRequest) 
 	}
 	if declared := strings.TrimSpace(req.Label); declared != "" {
 		label = declared
+	}
+	if !validTriageStatus(req.TriageStatus) {
+		return record.Envelope{}, Usagef("unknown triage status %q for condition %q", req.TriageStatus, key)
 	}
 	source := req.Source
 	if source == "" {
@@ -284,6 +336,21 @@ func WaitCondition(ctx context.Context, tx *store.Tx, req WaitConditionRequest) 
 	if err := ensureOutsideCondition(tx, key, label, stamp); err != nil {
 		return record.Envelope{}, err
 	}
+	cur, err := readTriageStatus(tx, key)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	waiters, err := countConditionWaiters(tx, key)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	status := resolveTriageStatus(cur, req.TriageStatus, waiters)
+	if status != cur {
+		if _, err := tx.Exec(`UPDATE outside_conditions SET triage_status = ? WHERE condition_key = ?`, status, key); err != nil {
+			return record.Envelope{}, Internalf("recording the triage status: %v", err)
+		}
+	}
+	cleared := cur != "" && status == ""
 	var existing string
 	err = tx.QueryRow(`SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = ?`, req.ItemID, key).Scan(&existing)
 	switch {
@@ -295,7 +362,10 @@ func WaitCondition(ctx context.Context, tx *store.Tx, req WaitConditionRequest) 
 			req.Reason, source, held, req.ItemID, key); err != nil {
 			return record.Envelope{}, Internalf("updating the condition wait: %v", err)
 		}
-		return envelopeOf(ConditionWaitRecordKind, "condition-wait-"+req.ItemID, at, conditionWaitPayload(req.ItemID, key, label, req.Reason, source, held, "added"))
+		if err := appendConfirmIfCleared(tx, cleared, key, req.By, req.Reason, at); err != nil {
+			return record.Envelope{}, err
+		}
+		return envelopeOf(ConditionWaitRecordKind, "condition-wait-"+req.ItemID, at, conditionWaitPayload(req.ItemID, key, label, req.Reason, source, held, status, "added"))
 	case err != sql.ErrNoRows:
 		return record.Envelope{}, Internalf("reading the condition wait: %v", err)
 	}
@@ -309,7 +379,10 @@ func WaitCondition(ctx context.Context, tx *store.Tx, req WaitConditionRequest) 
 		req.ItemID, key, req.Reason, source, held, stamp); err != nil {
 		return record.Envelope{}, Internalf("writing the condition wait: %v", err)
 	}
-	payload := conditionWaitPayload(req.ItemID, key, label, req.Reason, source, held, "added")
+	if err := appendConfirmIfCleared(tx, cleared, key, req.By, req.Reason, at); err != nil {
+		return record.Envelope{}, err
+	}
+	payload := conditionWaitPayload(req.ItemID, key, label, req.Reason, source, held, status, "added")
 	payload["by"] = req.By
 	if err := appendConditionEvent(tx, ConditionWaitAddedKind, "item", req.ItemID, payload, at); err != nil {
 		return record.Envelope{}, err
@@ -361,8 +434,8 @@ func DropConditionWaits(ctx context.Context, tx *store.Tx, ids []string, req Dro
 	return envelopeOf(ConditionWaitRecordKind, "condition-wait-"+key, last.CreatedAt, map[string]any{"condition_key": key, "op": "dropped", "items": done})
 }
 
-func conditionWaitPayload(id, key, label, reason, source, held, op string) map[string]any {
-	return map[string]any{"item_id": id, "condition_key": key, "label": label, "reason": reason, "source": source, "held_run_id": held, "op": op}
+func conditionWaitPayload(id, key, label, reason, source, held, triage, op string) map[string]any {
+	return map[string]any{"item_id": id, "condition_key": key, "label": label, "reason": reason, "source": source, "held_run_id": held, "triage_status": triage, "op": op}
 }
 
 // DropConditionWaitRequest removes one item's wait on one condition.
@@ -525,7 +598,7 @@ func AnswerCondition(ctx context.Context, tx *store.Tx, req AnswerConditionReque
 	if err := ensureOutsideCondition(tx, key, label, stamp); err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := tx.Exec(`UPDATE outside_conditions SET cleared_epoch = cleared_epoch + 1, cleared_by = ?, cleared_reason = ?, cleared_at = ? WHERE condition_key = ?`,
+	if _, err := tx.Exec(`UPDATE outside_conditions SET cleared_epoch = cleared_epoch + 1, cleared_by = ?, cleared_reason = ?, cleared_at = ?, triage_status = '' WHERE condition_key = ?`,
 		req.By, req.Why, stamp, key); err != nil {
 		return record.Envelope{}, Internalf("recording the clearing fact: %v", err)
 	}
@@ -548,6 +621,290 @@ func AnswerCondition(ctx context.Context, tx *store.Tx, req AnswerConditionReque
 		}
 	}
 	return envelopeOf(ConditionAnswerRecordKind, "condition-"+key, at, payload)
+}
+
+// TriageConditionRequest settles one condition awaiting triage: it is confirmed, or every
+// wait on it moves onto RenameTo.
+type TriageConditionRequest struct {
+	Condition string
+	// RenameTo is the key to move every wait onto. Empty, or the same key, confirms Condition.
+	RenameTo string
+	By       string
+	Why      string
+	At       time.Time
+}
+
+// TriageCondition settles a condition whose triage status is not ” (D-OC2, OQ-OC1). A
+// confirm sets the key's status to ” and keeps its waits. A rename moves every wait onto
+// the target key, carrying each held run, without removeConditionWait, so the held runs
+// are not acquitted. It refuses a key that is unknown or already confirmed with exit 2 and
+// lists the keys that await triage.
+func TriageCondition(ctx context.Context, tx *store.Tx, req TriageConditionRequest) (record.Envelope, error) {
+	fromKey, _, err := NormalizeConditionKey(req.Condition)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if strings.TrimSpace(req.By) == "" || strings.TrimSpace(req.Why) == "" {
+		return record.Envelope{}, Usagef("triaging a condition needs a non-empty --by and --why")
+	}
+	toKey, toLabel := fromKey, ""
+	if strings.TrimSpace(req.RenameTo) != "" {
+		if toKey, toLabel, err = NormalizeConditionKey(req.RenameTo); err != nil {
+			return record.Envelope{}, err
+		}
+	}
+	at := req.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	fromStatus, err := readTriageStatus(tx, fromKey)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if fromStatus == "" {
+		untriaged, err := untriagedConditionKeys(tx)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		list := "none"
+		if len(untriaged) > 0 {
+			list = strings.Join(quoteAll(untriaged), ", ")
+		}
+		return record.Envelope{}, Usagef("condition %q is not awaiting triage; untriaged conditions: %s", fromKey, list)
+	}
+	fromProbe, err := probeDeclared(tx, fromKey)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if toKey == fromKey {
+		if _, err := tx.Exec(`UPDATE outside_conditions SET triage_status = '' WHERE condition_key = ?`, fromKey); err != nil {
+			return record.Envelope{}, Internalf("confirming the condition: %v", err)
+		}
+		items, err := conditionWaiterIDs(tx, fromKey)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		payload := triagedPayload(fromKey, fromKey, "confirm", fromProbe, req.By, req.Why, items)
+		if err := appendConditionEvent(tx, ConditionTriagedKind, "condition", fromKey, payload, at); err != nil {
+			return record.Envelope{}, err
+		}
+		return envelopeOf(ConditionTriageRecordKind, "condition-triage-"+fromKey, at, payload)
+	}
+
+	if err := ensureOutsideCondition(tx, toKey, toLabel, stamp); err != nil {
+		return record.Envelope{}, err
+	}
+	toStatus, err := readTriageStatus(tx, toKey)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	toProbe, err := probeDeclared(tx, toKey)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	var toLabelStored string
+	if err := tx.QueryRow(`SELECT label FROM outside_conditions WHERE condition_key = ?`, toKey).Scan(&toLabelStored); err != nil {
+		return record.Envelope{}, Internalf("reading the label of %s: %v", toKey, err)
+	}
+	if _, err := tx.Exec(`UPDATE outside_conditions SET triage_status = '' WHERE condition_key = ?`, toKey); err != nil {
+		return record.Envelope{}, Internalf("confirming the rename target: %v", err)
+	}
+
+	type moved struct{ id, reason, source, held, created string }
+	rows, err := tx.Query(`SELECT item_id, reason, source, held_run_id, created_at FROM item_condition_waits WHERE condition_key = ? ORDER BY item_id`, fromKey)
+	if err != nil {
+		return record.Envelope{}, Internalf("reading the waits to rename: %v", err)
+	}
+	var waits []moved
+	for rows.Next() {
+		var m moved
+		if err := rows.Scan(&m.id, &m.reason, &m.source, &m.held, &m.created); err != nil {
+			rows.Close()
+			return record.Envelope{}, Internalf("reading the waits to rename: %v", err)
+		}
+		waits = append(waits, m)
+	}
+	if err := rows.Close(); err != nil {
+		return record.Envelope{}, Internalf("reading the waits to rename: %v", err)
+	}
+	movedIDs := make([]string, 0, len(waits))
+	for _, m := range waits {
+		if _, err := tx.Exec(`DELETE FROM item_condition_waits WHERE item_id = ? AND condition_key = ?`, m.id, fromKey); err != nil {
+			return record.Envelope{}, Internalf("moving the condition wait: %v", err)
+		}
+		var remaining int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM item_condition_waits WHERE condition_key = ?`, fromKey).Scan(&remaining); err != nil {
+			return record.Envelope{}, Internalf("counting the remaining waiters for %s: %v", fromKey, err)
+		}
+		if err := appendConditionEvent(tx, ConditionWaitDroppedKind, "item", m.id,
+			map[string]any{"condition_key": fromKey, "via": ConditionViaTriageRename, "cleared_epoch": 0, "by": req.By, "reason": req.Why, "remaining_waiters": remaining}, at); err != nil {
+			return record.Envelope{}, err
+		}
+		held, err := mergeWaitOntoKey(tx, m.id, toKey, m.reason, m.source, m.held, m.created)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		added := conditionWaitPayload(m.id, toKey, toLabelStored, m.reason, m.source, held, "", "added")
+		added["by"] = req.By
+		if err := appendConditionEvent(tx, ConditionWaitAddedKind, "item", m.id, added, at); err != nil {
+			return record.Envelope{}, err
+		}
+		movedIDs = append(movedIDs, m.id)
+	}
+	// Drop the source key's row when nothing ever cleared it; otherwise it keeps its history
+	// and only leaves the triage queue.
+	if _, err := tx.Exec(`DELETE FROM outside_conditions WHERE condition_key = ? AND cleared_epoch = 0`, fromKey); err != nil {
+		return record.Envelope{}, Internalf("removing the renamed condition: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE outside_conditions SET triage_status = '' WHERE condition_key = ?`, fromKey); err != nil {
+		return record.Envelope{}, Internalf("clearing the renamed condition: %v", err)
+	}
+	payload := triagedPayload(fromKey, toKey, "rename", fromProbe, req.By, req.Why, movedIDs)
+	if err := appendConditionEvent(tx, ConditionTriagedKind, "condition", fromKey, payload, at); err != nil {
+		return record.Envelope{}, err
+	}
+	if toStatus != "" {
+		targetItems, err := conditionWaiterIDs(tx, toKey)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		confirm := triagedPayload(toKey, toKey, "confirm", toProbe, req.By, req.Why, targetItems)
+		if err := appendConditionEvent(tx, ConditionTriagedKind, "condition", toKey, confirm, at); err != nil {
+			return record.Envelope{}, err
+		}
+	}
+	return envelopeOf(ConditionTriageRecordKind, "condition-triage-"+fromKey, at, payload)
+}
+
+// mergeWaitOntoKey writes one item's wait on key, or, when the item already waits there,
+// keeps that row and adopts the moved held run only if the row has none. It returns the
+// held run the row now carries.
+func mergeWaitOntoKey(tx *store.Tx, id, key, reason, source, held, created string) (string, error) {
+	var existing string
+	err := tx.QueryRow(`SELECT held_run_id FROM item_condition_waits WHERE item_id = ? AND condition_key = ?`, id, key).Scan(&existing)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err := tx.Exec(`INSERT INTO item_condition_waits(item_id, condition_key, reason, source, held_run_id, created_at) VALUES(?,?,?,?,?,?)`,
+			id, key, reason, source, held, created); err != nil {
+			return "", Internalf("writing the moved condition wait: %v", err)
+		}
+		return held, nil
+	case err != nil:
+		return "", Internalf("reading the merged condition wait: %v", err)
+	}
+	if existing == "" && held != "" {
+		if _, err := tx.Exec(`UPDATE item_condition_waits SET held_run_id = ? WHERE item_id = ? AND condition_key = ?`, held, id, key); err != nil {
+			return "", Internalf("carrying the held run onto the merged wait: %v", err)
+		}
+		return held, nil
+	}
+	return existing, nil
+}
+
+func triagedPayload(from, to, action string, probe int, by, why string, items []string) map[string]any {
+	if items == nil {
+		items = []string{}
+	}
+	return map[string]any{"condition_key": from, "target_key": to, "action": action, "probe_declared": probe, "by": by, "reason": why, "items": items}
+}
+
+// readTriageStatus returns a key's stored triage status, or ” for a key with no row.
+func readTriageStatus(tx *store.Tx, key string) (string, error) {
+	var status string
+	err := tx.QueryRow(`SELECT triage_status FROM outside_conditions WHERE condition_key = ?`, key).Scan(&status)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", Internalf("reading the triage status of %s: %v", key, err)
+	}
+	return status, nil
+}
+
+func probeDeclared(tx *store.Tx, key string) (int, error) {
+	var probe int
+	err := tx.QueryRow(`SELECT probe_declared FROM outside_conditions WHERE condition_key = ?`, key).Scan(&probe)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, Internalf("reading the probe flag of %s: %v", key, err)
+	}
+	return probe, nil
+}
+
+func countConditionWaiters(tx *store.Tx, key string) (int, error) {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM item_condition_waits WHERE condition_key = ?`, key).Scan(&n); err != nil {
+		return 0, Internalf("counting the waiters for %s: %v", key, err)
+	}
+	return n, nil
+}
+
+func conditionWaiterIDs(tx *store.Tx, key string) ([]string, error) {
+	rows, err := tx.Query(`SELECT item_id FROM item_condition_waits WHERE condition_key = ? ORDER BY item_id`, key)
+	if err != nil {
+		return nil, Internalf("reading the waiters for %s: %v", key, err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, Internalf("reading the waiters for %s: %v", key, err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, Internalf("reading the waiters for %s: %v", key, err)
+	}
+	return ids, nil
+}
+
+// untriagedConditionKeys lists the keys whose triage status is not ”, in key order.
+func untriagedConditionKeys(tx *store.Tx) ([]string, error) {
+	rows, err := tx.Query(`SELECT condition_key FROM outside_conditions WHERE triage_status <> '' ORDER BY condition_key`)
+	if err != nil {
+		return nil, Internalf("reading the untriaged conditions: %v", err)
+	}
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			rows.Close()
+			return nil, Internalf("reading the untriaged conditions: %v", err)
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, Internalf("reading the untriaged conditions: %v", err)
+	}
+	return keys, nil
+}
+
+func quoteAll(keys []string) []string {
+	quoted := make([]string, len(keys))
+	for i, k := range keys {
+		quoted[i] = fmt.Sprintf("%q", k)
+	}
+	return quoted
+}
+
+// appendConfirmIfCleared writes the confirm event for a wait that cleared an untriaged key.
+func appendConfirmIfCleared(tx *store.Tx, cleared bool, key, by, why string, at time.Time) error {
+	if !cleared {
+		return nil
+	}
+	items, err := conditionWaiterIDs(tx, key)
+	if err != nil {
+		return err
+	}
+	probe, err := probeDeclared(tx, key)
+	if err != nil {
+		return err
+	}
+	return appendConditionEvent(tx, ConditionTriagedKind, "condition", key, triagedPayload(key, key, "confirm", probe, by, why, items), at)
 }
 
 // clearConditionWaitsOnTerminal deletes every condition wait of an item that reached a

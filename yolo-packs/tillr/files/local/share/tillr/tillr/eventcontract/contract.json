@@ -316,6 +316,7 @@
       ],
       "kinds": [
         "condition.cleared",
+        "condition.triaged",
         "decision.record",
         "decision.revoke",
         "item.add",

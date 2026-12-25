@@ -22,6 +22,7 @@ func tillrItemSchema() discovery.Schema {
 			{Name: "wait-question", Group: "Items", Short: "Run the wait-question face", Usage: "tillr-item wait-question [<id>] --store PATH [flags]", Example: "tillr-item wait-question --help"},
 			{Name: "wait-condition", Group: "Items", Short: "Run the wait-condition face", Usage: "tillr-item wait-condition [<id>...] --store PATH [flags]", Example: "tillr-item wait-condition --help"},
 			{Name: "answer-condition", Group: "Items", Short: "Run the answer-condition face", Usage: "tillr-item answer-condition --store PATH [flags]", Example: "tillr-item answer-condition --help"},
+			{Name: "triage-condition", Group: "Items", Short: "Run the triage-condition face", Usage: "tillr-item triage-condition --store PATH --condition KEY (--confirm | --rename-to TARGET) --by WHO --why REASON", Example: "tillr-item triage-condition --help"},
 			{Name: "sync", Group: "Items", Short: "Run the sync face", Usage: "tillr-item sync --store PATH [flags]", Example: "tillr-item sync --help"},
 			{Name: "stamp-audit", Group: "Items", Short: "Run the stamp-audit face", Usage: "tillr-item stamp-audit --store PATH [flags]", Example: "tillr-item stamp-audit --help"},
 			{Name: "reconcile", Group: "Items", Short: "Run the reconcile face", Usage: "tillr-item reconcile --store PATH [flags]", Example: "tillr-item reconcile --help"},

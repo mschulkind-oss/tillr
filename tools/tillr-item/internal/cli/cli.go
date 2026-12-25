@@ -125,6 +125,8 @@ func Run(args []string) int {
 		env, code = waitConditionFace(rest)
 	case "answer-condition":
 		env, code = answerConditionFace(rest)
+	case "triage-condition":
+		env, code = triageConditionFace(rest)
 	case "sync":
 		return syncFace(rest)
 	case "stamp-audit":
@@ -1780,7 +1782,7 @@ See tools/tillr-item/README.md for component behavior, invariants, and all faces
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal and unknown-face line cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, sync, stamp-audit, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
+const faceList = "apply, rank, dep, schedule, wait-question, wait-condition, answer-condition, triage-condition, sync, stamp-audit, reconcile, comments, comment, list, show, state, place, idea, doc-triage, request, edit, close, reopen, supersede, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export, import or compete-select"
 
 func competeSelectFace(args []string) int {
 	fs := newFlagSet("compete-select")
@@ -2182,5 +2184,38 @@ func answerConditionFace(args []string) (record.Envelope, int) {
 	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		return item.AnswerCondition(ctx, tx, item.AnswerConditionRequest{Condition: *condition, By: *by, Why: *why, At: at})
+	})
+}
+
+// triageConditionFace settles a condition awaiting triage: it confirms the key, or moves
+// every wait on it onto another key. Exactly one of --confirm and --rename-to is required.
+func triageConditionFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("triage-condition")
+	path := fs.String("store", "", "the store to write")
+	condition := fs.String("condition", "", "the pending or escalated condition name to settle")
+	confirm := fs.Bool("confirm", false, "confirm the condition as a shared condition")
+	renameTo := fs.String("rename-to", "", "move every wait on the condition onto this condition name")
+	by := fs.String("by", "", "who is triaging (required)")
+	why := fs.String("why", "", "why the condition is distinct, or why it is the same as the target (required)")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if *path == "" || strings.TrimSpace(*condition) == "" || strings.TrimSpace(*by) == "" || strings.TrimSpace(*why) == "" {
+		return record.Envelope{}, fail(item.Usagef("triage-condition needs --store <path>, --condition <name>, --by <who>, --why <reason> and one of --confirm or --rename-to <target>"))
+	}
+	if *confirm == (strings.TrimSpace(*renameTo) != "") {
+		return record.Envelope{}, fail(item.Usagef("triage-condition needs exactly one of --confirm or --rename-to <target>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.TriageCondition(ctx, tx, item.TriageConditionRequest{Condition: *condition, RenameTo: *renameTo, By: *by, Why: *why, At: at})
 	})
 }

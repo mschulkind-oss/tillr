@@ -114,7 +114,14 @@ tillr-item wait-condition --store /path/to/state.db --item item-example --condit
 tillr-item answer-condition --store /path/to/state.db --condition "models present" --by owner --why "placed /opt/models/qwen-7b.gguf"
 ```
 
-Run `tillr-item wait-condition --help` and `tillr-item answer-condition --help` for all flags.
+A condition a worker proposes on its own is held with a triage status until someone settles it. `triage-condition` confirms that key as a shared condition (`--confirm`), or moves every wait on it onto another key (`--rename-to`). Its held runs stay held and no run is acquitted.
+
+```sh
+tillr-item triage-condition --store /path/to/state.db --condition "gpu weights missing" --confirm --by tillr-triage --why "distinct host precondition"
+tillr-item triage-condition --store /path/to/state.db --condition "gpu weights missing" --rename-to "models present" --by tillr-triage --why "same missing files"
+```
+
+Run `tillr-item wait-condition --help`, `tillr-item answer-condition --help`, and `tillr-item triage-condition --help` for all flags.
 
 ## Adding and removing dependencies
 
