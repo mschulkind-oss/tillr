@@ -1343,6 +1343,9 @@ func reportActorPlanningPass() {
 }
 
 func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool, disposition *readiness.QueueDisposition, dispositionOnly bool) ([]plannedApplication, []LaneLease, error) {
+	if hook := planningPassStarted.Load(); hook != nil {
+		(*hook)()
+	}
 	if len(l.cfg.ChildEnv) > 0 {
 		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
 	}
@@ -1485,6 +1488,8 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 var (
 	readPassPlansReadStarted  atomic.Pointer[func()]
 	readPassPlansReadFinished atomic.Pointer[func(time.Duration)]
+	// planningPassStarted fires once per planning pass, before it reads the store.
+	planningPassStarted atomic.Pointer[func()]
 )
 
 func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) error {
@@ -4184,13 +4189,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if handled || err != nil {
 		return stop, err
 	}
-	// Apply and settlement can invalidate the planning-time publication. Refresh
-	// after the pass's writes, including on successful early returns.
-	defer func() {
-		if err == nil && stop != StopOperatorStop {
-			err = l.refreshQueueDisposition(ctx)
-		}
-	}()
+	// The snapshot published by this pass's planning step stands until the next
+	// planning step; only an idle loop refreshes it before it waits (see waitForTrigger).
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
 		return "", err
 	}
