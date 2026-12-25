@@ -163,6 +163,9 @@ func (w *busyPassReportWriter) String() string {
 func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
 	t.Parallel()
 	f, l := passFixture(t, "item-a")
+	// The busy sample must fall inside wall-clock telemetry retention.
+	now := time.Now().UTC()
+	l.cfg.Now = func() time.Time { return now }
 	l.cfg.ExitWhenDrained = true
 	l.cfg.BackoffBase = time.Millisecond
 	l.sessionOptions = []store.OpenOption{store.WithBusyTimeout(0)}
@@ -171,42 +174,60 @@ func TestPassBusyStoreRetriesInsteadOfFaulting(t *testing.T) {
 		return err
 	})
 
-	holder, err := store.Open(context.Background(), f.storePath, false)
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
+	holder, err := store.Open(ctx, f.storePath, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Close()
 	holding, release := make(chan struct{}), make(chan struct{})
+	releaseWriter := sync.OnceFunc(func() { close(release) })
+	defer releaseWriter()
 	held := make(chan error, 1)
 	go func() {
-		held <- holder.WriteTx(context.Background(), func(*store.Tx) error {
+		held <- holder.WriteTx(ctx, func(*store.Tx) error {
 			close(holding)
 			<-release
 			return nil
 		})
 	}()
-	<-holding
+	select {
+	case <-holding:
+	case err := <-held:
+		t.Fatalf("holding the writer lock: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 
-	report := &busyPassReportWriter{onRetry: func() { close(release) }}
+	var holderErr error
+	report := &busyPassReportWriter{onRetry: func() {
+		releaseWriter()
+		// Let the transaction finish before the retry starts.
+		select {
+		case holderErr = <-held:
+		case <-ctx.Done():
+			holderErr = ctx.Err()
+		}
+	}}
 	l.cfg.Report = report
 
 	var result LoopResult
-	if err := l.runPasses(context.Background(), &result); err != nil {
+	if err := l.runPasses(ctx, &result); err != nil {
 		t.Fatalf("runPasses returned error on busy store: %v", err)
 	}
 	if result.Stop != StopQueueDrained {
 		t.Fatalf("stop = %q, want %q (detail=%q)", result.Stop, StopQueueDrained, result.Detail)
 	}
-	if err := <-held; err != nil {
-		t.Fatal(err)
+	if holderErr != nil {
+		t.Fatal(holderErr)
 	}
 	if !strings.Contains(report.String(), "loop: store busy during pass; will retry on a later pass:") {
 		t.Fatalf("expected busy pass retry log, got %q", report.String())
 	}
-	waitUntil(t, func() bool { return len(readStoreBusyEvents(t, f.storePath)) > 0 })
 	got := readStoreBusyEvents(t, f.storePath)
 	if len(got) == 0 || got[0].Operation != "pass" {
-		t.Fatalf("expected pass store-busy event, got %+v", got)
+		t.Fatalf("expected pass store-busy event, got %+v\n%s", got, report.String())
 	}
 }
 

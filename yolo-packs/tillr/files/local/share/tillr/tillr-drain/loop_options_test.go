@@ -886,14 +886,8 @@ func TestLoopLaneDefaultsFromUserConfigAndExpressEnv(t *testing.T) {
 }
 
 func TestLoopRejectsInvalidExpressLaneEnvironment(t *testing.T) {
-	root, storePath, tmpl, runBin, itemBin, passStub, _, _ := setupLoopOptionTestRepo(t)
 	t.Setenv("TILLR_DRAIN_EXPRESS_LANES", "nope")
-	code, out := invoke(t,
-		"loop", "--root", root, "--store", storePath,
-		"--run-bin", runBin, "--item-bin", itemBin, "--brief-template", tmpl,
-		"--gate", passStub, "--land", passStub, "--verdict", passStub,
-		"--check",
-	)
+	code, out := invoke(t, "loop", "--root", t.TempDir(), "--check")
 	if code != 2 || !strings.Contains(string(out), "TILLR_DRAIN_EXPRESS_LANES") || !strings.Contains(string(out), "nonnegative integer") {
 		t.Fatalf("loop exit=%d output=%s; want usage refusal for express lane env", code, out)
 	}

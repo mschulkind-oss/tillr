@@ -127,7 +127,33 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 		}) == nil && ownerRaw != ""
 	})
 	s.replaceBinary(t)
-	if err := s.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+	// Stop the loop while the test holds the writer lock, so the loop cannot
+	// freeze in the middle of its own write and block the fixture updates.
+	db, err := store.Open(ctx, s.f.store, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(*store.Tx) error {
+		if err := s.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+			return err
+		}
+		s.waitFor(t, "the loop to stop", func() bool {
+			var status syscall.WaitStatus
+			pid, err := syscall.Wait4(s.cmd.Process.Pid, &status, syscall.WNOHANG|syscall.WUNTRACED, nil)
+			if err == syscall.EINTR {
+				return false
+			}
+			if err != nil {
+				t.Fatalf("waiting for loop stop: %v", err)
+			}
+			if pid != 0 && !status.Stopped() {
+				t.Fatalf("loop exited before stopping: %v\n%s", status, s.output(t))
+			}
+			return pid != 0
+		})
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	loopStart := time.UnixMilli(started).UTC()

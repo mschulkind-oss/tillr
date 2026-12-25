@@ -117,9 +117,9 @@ func TestInterruptedRunWithoutResumableSessionMovesToSeatCurrentBackendWhenOldBa
 		if !d.SelectSeat || d.BackendMove == nil || d.BackendMove.Reason != "profile-changed" {
 			t.Fatalf("workflow backend move = %+v select-seat=%v", d.BackendMove, d.SelectSeat)
 		}
-		graphPass(t, next, &LoopResult{})
+		report := graphRestartPass(t, next)
 		if len(steps.runs) != 1 || steps.runs[0].Backend != "alternate" || steps.runs[0].Resume || steps.runs[0].SessionTurn {
-			t.Fatalf("workflow requests = %+v", steps.runs)
+			t.Fatalf("workflow requests = %+v\n%s", steps.runs, report)
 		}
 		moves := readBackendMoves(t, f, d.ItemID)
 		if len(moves) != 1 || moves[0].FromBackend != oldBackend || moves[0].ToBackend != "alternate" {
