@@ -315,6 +315,7 @@ func TestNextNodeStartRecordsSubPhasesAndReusesWorktreeWithoutLandLock(t *testin
 	}
 	t.Logf("start wall=%dms covered=%dms phases=%+v", startTiming.EndMS-startTiming.StartMS, handoffCoveredMS(*startTiming), startTiming.Phases)
 	assertHandoffAccounting(t, *startTiming, "start", []string{
+		"stage_dispatch_inputs",
 		"stage_prepare",
 		"stage_read",
 		"stage_brief",

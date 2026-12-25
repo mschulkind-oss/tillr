@@ -412,9 +412,21 @@ func TestAgentJudgeHeldByRunningAgentLimitNamesRunningRuns(t *testing.T) {
 		return appendEffect(tx, dispatchStartedKind, activeReq.RunID, &pendingWork{Decision: activeDec}, at)
 	})
 
-	// Limit 1 (lane-1 offered); lane-2's active ordinary agent fills limit 1.
+	// Judges have a dedicated slot, so an ordinary worker at the limit cannot block one.
 	lanes := []string{"lane-1"}
-	got := planDecisionByItem(t, f, Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}, l.cfg.Policy)
+	tick := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, Build: l.plannerBuild()}
+	if got := planDecisionByItem(t, f, tick, l.cfg.Policy)["item-cand"]; got.Action != ActionJudge {
+		t.Fatalf("item-cand = %+v, want judge despite the ordinary agent limit", got)
+	}
+
+	// The same live claim now identifies an evaluator occupying the judge slot.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, judgeRequestKind, activeReq.RunID, map[string]any{
+			"item_id": activeReq.ItemID,
+			"request": activeReq,
+		}, at)
+	})
+	got := planDecisionByItem(t, f, tick, l.cfg.Policy)
 	if got["item-cand"].Action != ActionHold || got["item-cand"].Reason != ReasonAgentLimit || got["item-cand"].DeferredBy != "run-item-active-a1" {
 		t.Fatalf("item-cand = %+v, want hold/%s deferred by run-item-active-a1", got["item-cand"], ReasonAgentLimit)
 	}

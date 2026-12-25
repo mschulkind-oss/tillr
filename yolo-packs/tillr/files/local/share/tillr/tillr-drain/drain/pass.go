@@ -5923,6 +5923,7 @@ var effectfulPassSteps = []effectfulPassStep{
 			"restore_reopened_paused_lane",
 			"stage_parallel",
 			"render_staged_request",
+			"stage_dispatch_inputs",
 			"stage_prepare",
 			"stage_lane",
 			"stage_read",

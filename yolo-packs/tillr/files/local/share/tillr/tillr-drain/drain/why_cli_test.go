@@ -65,8 +65,8 @@ func TestWhyUsesPlannerAndWritesNothing(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(envs) != 5 {
-			t.Fatalf("Plan returned %d decisions, want 5 (including finished items)", len(envs))
+		if len(envs) != len(answer.Rows) {
+			t.Fatalf("Plan returned %d decisions, want %d (one per open item)", len(envs), len(answer.Rows))
 		}
 		byItem := make(map[string]drain.Decision, len(envs))
 		for _, env := range envs {

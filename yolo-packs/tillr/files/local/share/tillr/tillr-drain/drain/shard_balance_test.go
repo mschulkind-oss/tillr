@@ -3,6 +3,7 @@ package drain
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-roll/roll"
+	"github.com/mschulkind-oss/tillr/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -326,27 +329,27 @@ func TestPassingAfterFailure(t *testing.T) {}
 		t.Fatal(err)
 	}
 	storePath := filepath.Join(repo, ".tillr", "state.db")
+	ctx := context.Background()
+	st, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, role := range []string{"drain", "view"} {
+			if err := restart.PublishBuildTx(tx, restart.BuildFact{Role: role, Revision: first}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err := errors.Join(err, st.Close()); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(
-		"CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL," +
-			" actor TEXT, seat TEXT, session_id TEXT, object_type TEXT, object_id TEXT, revision INTEGER," +
-			" payload TEXT NOT NULL DEFAULT '{}')",
-	); err != nil {
-		t.Fatal(err)
-	}
-	for _, role := range []string{"drain", "view"} {
-		payload, err := json.Marshal(map[string]string{"role": role, "revision": first})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec("INSERT INTO events(ts, kind, payload) VALUES (0, ?, ?)", "drain.build-started", string(payload)); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	// Advance tools/tillr-drain so roll runs tillr-gate shards on tillr-drain.
 	writeFixture("tools/tillr-drain/main.go", "package main\nfunc main() { _ = 1 }\n", 0o644)
@@ -371,7 +374,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 
 	var payloadJSON string
 	if err := db.QueryRow("SELECT payload FROM events WHERE kind = 'drain.roll-failed' ORDER BY seq DESC LIMIT 1").Scan(&payloadJSON); err != nil {
-		t.Fatal(err)
+		t.Fatalf("read roll failure: %v\nroll error: %v\n%s", err, rollErr, &rollStderr)
 	}
 	var failedPayload struct {
 		Step   string `json:"step"`
@@ -408,7 +411,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 	writeFixture("tools/tillr-view/web/dist/index.html", "<!doctype html>\n", 0o644)
 	runGit(t, repo, "commit", "-qam", "ready drain")
 	third := runGit(t, repo, "rev-parse", "HEAD")
-	rc, err := roll.Roll(repo, live, true, third, nil)
+	rc, err := roll.Roll(repo, live, true, third, &roll.Deps{VerifyModules: true})
 	if err != nil || rc != 0 {
 		t.Fatalf("Roll(third) = (%d, %v), want (0, nil)", rc, err)
 	}

@@ -336,4 +336,14 @@ func snapshotForeignWorker(t *testing.T, source, dest, runID string) {
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("foreign dispatch fixture: %d rows, %v", n, err)
 	}
+	// Why reads pending dispatches from this projection rather than the log.
+	res, err = copyDB.Exec(`UPDATE active_item_pending_events AS p
+		SET payload=(SELECT e.payload FROM events e WHERE e.seq=p.seq)
+		WHERE seq=(SELECT MAX(seq) FROM events WHERE kind='drain.started' AND object_type='run' AND object_id=?)`, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("foreign dispatch projection: %d rows, %v", n, err)
+	}
 }

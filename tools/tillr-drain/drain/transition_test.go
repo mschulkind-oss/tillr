@@ -87,8 +87,8 @@ func TestPlanTransitionIdentityDoesNotReadTheClock(t *testing.T) {
 	at := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	first, _ := transitionPlan(t, storePath, at.Format(time.RFC3339), lanes, 2, transitionPolicy())
 	second, _ := transitionPlan(t, storePath, at.Add(time.Hour).Format(time.RFC3339), lanes, 2, transitionPolicy())
-	if len(first) != 8 || len(second) != len(first) {
-		t.Fatalf("planned %d and %d decisions, want eight each", len(first), len(second))
+	if len(first) != 7 || len(second) != len(first) {
+		t.Fatalf("planned %d and %d decisions, want seven each (landed item omitted)", len(first), len(second))
 	}
 	for i, a := range first {
 		b := second[i]

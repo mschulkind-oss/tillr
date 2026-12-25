@@ -2930,6 +2930,7 @@ func (l *Loop) stageLane(ctx context.Context, spec StageSpec) error {
 func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSHA string, result *LoopResult) ([]Decision, error) {
 	staged := make([]Decision, 0, len(decisions))
 	for _, decision := range decisions {
+		endInputs := timeHandoffPhase(ctx, "stage_dispatch_inputs")
 		if decision.ItemID != "" && l.cfg.Store != "" {
 			if err := l.readStore(ctx, func(r *store.Reader) error {
 				rev, rerr := item.CurrentEditRevision(r, decision.ItemID)
@@ -2939,6 +2940,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				decision.EditRevision = rev
 				return nil
 			}); err != nil {
+				endInputs()
 				return nil, err
 			}
 		}
@@ -2954,11 +2956,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		// checked. An in-scope available retry with no origin is an error.
 		if !nonRetryOutOfScope(decision) {
 			if err := checkRetryOrigin(decision.RetryCandidate); err != nil {
+				endInputs()
 				return nil, fmt.Errorf("staging %s: %w", decision.ItemID, err)
 			}
 		}
 		proof, proofErr := l.proveCarriedHeads(ctx, decision, mainSHA)
 		if proofErr != nil {
+			endInputs()
 			return nil, fmt.Errorf("staging %s: %w", decision.ItemID, proofErr)
 		}
 		if l.cfg.afterPhase1Proof != nil {
@@ -2968,9 +2972,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		if proof.isStale(decision.NodeBaseSHA) {
 			decision.NodeBaseSHA = ""
 		}
-		if retired, err := l.retirePreviouslyRefusedSuccessor(ctx, decision); err != nil {
-			return nil, err
-		} else if retired {
+		retired, retireErr := l.retirePreviouslyRefusedSuccessor(ctx, decision)
+		endInputs()
+		if retireErr != nil {
+			return nil, retireErr
+		}
+		if retired {
 			continue
 		}
 		if evaluatorNode(decision) && !verifyNoVerdictReturn(decision.Returned) && decision.SplitDonor == nil {
