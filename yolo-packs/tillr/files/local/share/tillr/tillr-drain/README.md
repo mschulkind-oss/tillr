@@ -880,9 +880,8 @@ the checks, and `tooling` and `seat` hold for the operator. `tillr drain why` re
 
 ### A post-run hold records its cause
 
-Six holds follow a run that started: `boundary-scope-escape`, `candidate-no-op`,
-`conflict-exhausted`, `gate-failed`, `run-unjudged` and `run-link-missing`. Each is recorded with a
-**cause statement** (a term this README coins: the three facts a person needs to see why the held
+Six holds follow a run that started: `boundary-scope-escape`, `candidate-no-op`, `gate-failed`,
+`report-missing`, `run-unjudged` and `run-link-missing`. Each is recorded with a **cause statement** (a term this README coins: the three facts a person needs to see why the held
 run failed without opening its log). The loop appends one `drain.hold-cause` event on the item when
 it first records the hold decision, and carries the same statement on the decision's `cause` field.
 The fields are:
@@ -891,7 +890,7 @@ The fields are:
   one of the six reasons above.
 - `run_id`: the held run. It is context only; the error never contains it.
 - `stage`: where the run failed: `fence` (`boundary-scope-escape`), `no-op` (`candidate-no-op`),
-  `land` (`conflict-exhausted`), `gate` (`gate-failed`), `run` (`run-unjudged`) or `run-link`
+  `gate` (`gate-failed`), `report` (`report-missing`), `run` (`run-unjudged`) or `run-link`
   (`run-link-missing`).
 - `error`: the failure's message, normalized to one line of at most 400 characters. Run ids, lane
   paths, worktree paths, scratch paths, timestamps, durations, full hashes and temporary directories
@@ -907,7 +906,8 @@ The fields are:
 `cause: no cause statement` under one of the six holds recorded without a statement (a hold from
 before cause statements existed). Its JSON row carries `cause` or `cause_note`. `tillr-view`'s
 waiting rows carry the same two fields, read from the `drain.hold-cause` event whose
-`decision_id` is the current hold's.
+`decision_id` is the current hold's. `conflict-exhausted` is a retired reason: a store row written
+before its retirement may still carry it, along with the cause statement recorded then.
 
 ### A refused run goes back to its worker
 
