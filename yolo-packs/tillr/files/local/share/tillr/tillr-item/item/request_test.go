@@ -132,13 +132,13 @@ func TestFileRequestFilesEachShape(t *testing.T) {
 				t.Fatalf("answer %s %s", env.Kind, env.Payload)
 			}
 			shown, raw := showTriage(t, s, id, root)
-			if shown.Title != tc.filing.Title || shown.State != "in-queue" || shown.Seat != tc.seat || shown.Workflow != tc.workflow || shown.DesignDoc != "" || shown.WorkflowArgs != nil || !shown.Express {
+			if shown.Title != tc.filing.Title || shown.State != "in-queue" || shown.Seat != tc.seat || shown.Workflow != tc.workflow || shown.DesignDoc != "" || shown.WorkflowArgs != nil || shown.Express {
 				t.Fatalf("item %s", raw)
 			}
 			var express int
 			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 				return r.QueryRow(`SELECT express FROM items WHERE item_id=?`, id).Scan(&express)
-			}); err != nil || express != 1 {
+			}); err != nil || express != 0 {
 				t.Fatalf("express=%d err=%v", express, err)
 			}
 			if len(shown.AllowedPaths) != 0 {
@@ -242,9 +242,10 @@ func TestFileRequestOrdinaryAndIdempotence(t *testing.T) {
 		t.Fatalf("ordinary refile wrote events: %d -> %d", head, n)
 	}
 	f.Ordinary = false
+	f.Express = true
 	_, err = fileRequest(t, s, root, f)
 	if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "request-differs" || rej.ItemID != id {
-		t.Fatalf("same words, toggled ordinary: %v", err)
+		t.Fatalf("same words, opted into express: %v", err)
 	}
 }
 

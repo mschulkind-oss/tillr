@@ -204,7 +204,7 @@ func recordDeferrals(ctx context.Context, tx *store.Tx, itemID, amendmentID stri
 				Paths:       slices.Clone(origPaths),
 				Criteria:    movedTexts,
 				FiledBy:     origFiledBy,
-				Ordinary:    !origExpress && !origExclusive,
+				Express:     origExpress,
 				Exclusive:   origExclusive,
 				BlockedBy:   []string{itemID},
 				Destination: Destination{To: "last"},

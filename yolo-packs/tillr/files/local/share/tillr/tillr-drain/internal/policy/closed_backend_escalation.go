@@ -128,9 +128,9 @@ func (pkt FailedProbePacket) FormatForTriage(alertID, storePath, triageRunID str
 	b.WriteString("### Failed-probe escalation packet (§7.3)\n\n")
 	b.WriteString(pkt.Format())
 	b.WriteString("\n\n### Failed-probe routing (D-BP7, R-BP2)\n\n")
-	b.WriteString("- In-repository adapter or configuration defect (self-repair is reachable): file or link one deduplicated express repair item (`tillr item request --filed-by tillr-triage --alert ")
+	b.WriteString("- In-repository adapter or configuration defect (self-repair is reachable): file or link one deduplicated express repair item (`tillr item request --express --filed-by tillr-triage --alert ")
 	b.WriteString(alertID)
-	b.WriteString(" --dedup-key drain-backend-closed:<cause_key>`, express by default) and record `filed` or `linked`. Landing the repair changes `inputs_digest` and triggers re-probing.\n")
+	b.WriteString(" --dedup-key drain-backend-closed:<cause_key>`) and record `filed` or `linked`. Landing the repair changes `inputs_digest` and triggers re-probing.\n")
 	b.WriteString("- Host/process fault or `falsified-by-repeat` probe: record `escalated` (`--escalate-to operator-session`) with the complete failed-probe packet above in `--finding` and a concrete `--action-needed`.\n")
 	b.WriteString("- Credential, billing, subscription, or policy-switch failure: record `escalated` (`--escalate-to owner`) with the complete failed-probe packet above in `--finding`, a concrete `--question`, and explicit `--option` choices; never fall back to another model (`R-BP2`).\n")
 	if pkt.ProbeFailureClass == alarms.ProbeFailureAuth {

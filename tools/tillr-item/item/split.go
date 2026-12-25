@@ -885,7 +885,7 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 			partWords = splitPartWordsGenerated(words, part)
 		}
 		f := RequestFiling{Words: partWords, Title: part.Title, Seat: partSeat, SeatExplicit: true, Workflow: SingleWorkerWorkflow, Criteria: part.Criteria,
-			Ordinary: !p.Express, BlockedBy: blockedBy, Destination: Destination{Before: parent},
+			Express: p.Express, BlockedBy: blockedBy, Destination: Destination{Before: parent},
 			IntakeSource: IntakeSourceSplit, At: at, By: "design", Via: "split"}
 		for _, label := range part.Follows {
 			f.BlockedBy = append(f.BlockedBy, ids[label])
@@ -1216,7 +1216,7 @@ func ExtendSplit(ctx context.Context, tx *store.Tx, parent string, ext SplitExte
 			SeatExplicit: true,
 			Workflow:     SingleWorkerWorkflow,
 			Criteria:     part.Criteria,
-			Ordinary:     !p.Express,
+			Express:      p.Express,
 			Destination:  Destination{Before: parent},
 			IntakeSource: IntakeSourceSplit,
 			At:           at,

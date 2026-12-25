@@ -64,7 +64,7 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 	var express int
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		return r.QueryRow(`SELECT words, express FROM request_words JOIN items USING(item_id)`).Scan(&stored, &express)
-	}); err != nil || stored != words || express != 1 {
+	}); err != nil || stored != words || express != 0 {
 		t.Fatalf("stored words=%q express=%d err=%v", stored, express, err)
 	}
 	code, again := requestRun(t, words, args...)
@@ -72,8 +72,8 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 		t.Fatalf("refile %d: %s", code, again)
 	}
 	code, out = requestRun(t, words, append(append([]string{}, args...), "--ordinary")...)
-	if code == 0 || !strings.Contains(out, "request-differs") {
-		t.Fatalf("toggling --ordinary on existing request: %d %s", code, out)
+	if code != 0 || !strings.Contains(out, `"place":2`) {
+		t.Fatalf("adding --ordinary to existing ordinary request: %d %s", code, out)
 	}
 	const ordinaryWords = "Keep this one on the ordinary queue.\n"
 	ordArgs := []string{"--store", path, "--root", root, "--title", "Ordinary request", "--ordinary", "--now", "2026-11-18T22:16:00-05:00"}
@@ -92,7 +92,7 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 	}
 	noOrdArgs := []string{"--store", path, "--root", root, "--title", "Ordinary request", "--now", "2026-11-18T22:16:00-05:00"}
 	code, out = requestRun(t, ordinaryWords, noOrdArgs...)
-	if code == 0 || !strings.Contains(out, "request-differs") {
+	if code != 0 || !strings.Contains(out, `"place":4`) {
 		t.Fatalf("dropping --ordinary on existing ordinary request: %d %s", code, out)
 	}
 	code, out = requestRun(t, "Something else.\n", "--store", path, "--root", root, "--title", "Wrong workflow", "--workflow", "missing@v1")
@@ -101,6 +101,43 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 	}
 	if exitOf(exec.Command(itemBin(t), "request", "--help").Run()) != 0 {
 		t.Fatal("request --help failed")
+	}
+}
+
+func TestRequestFaceExpress(t *testing.T) {
+	path, s := placeFixture(t, "a")
+	root := scratch(t, "request-root")
+	args := []string{"--store", path, "--root", root, "--title", "Fix broken trunk check", "--express"}
+	const words = "Repair the failing trunk check so landings resume."
+	for _, conflict := range []string{"--ordinary", "--exclusive"} {
+		t.Run(conflict, func(t *testing.T) {
+			code, out := requestRun(t, words, append(args, conflict)...)
+			if code != 2 || !strings.Contains(out, "cannot combine --express and "+conflict) {
+				t.Fatalf("conflicting flags: %d %s", code, out)
+			}
+		})
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var filed int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM request_words`).Scan(&filed); err != nil {
+			return err
+		}
+		if filed != 0 {
+			t.Errorf("conflicting flags filed %d requests", filed)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := requestRun(t, words, args...)
+	if code != 0 {
+		t.Fatalf("express request: %d %s", code, out)
+	}
+	var express bool
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT express FROM items WHERE title='Fix broken trunk check'`).Scan(&express)
+	}); err != nil || !express {
+		t.Fatalf("express=%v err=%v", express, err)
 	}
 }
 

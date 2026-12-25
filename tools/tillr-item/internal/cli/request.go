@@ -167,7 +167,8 @@ func requestFace(args []string) (record.Envelope, int) {
 	to := fs.String("to", "", "first or last (default last when no other destination is given)")
 	before := fs.String("before", "", "place before this item")
 	after := fs.String("after", "", "place after this item")
-	ordinary := fs.Bool("ordinary", false, "file for the ordinary lanes only, not the express lanes")
+	express := fs.Bool("express", false, "use express lanes for exceptional repairs only")
+	ordinary := fs.Bool("ordinary", false, "file for the ordinary lanes (the default; accepted for compatibility)")
 	exclusive := fs.Bool("exclusive", false, "run solo when no other ordinary agent, candidate gate, base replay or trunk proof is running")
 	trunkRepair := fs.Bool("trunk-repair", false, "file as a trunk-repair task (forbids trunk obstacles and omits the unproved-base warning)")
 	by := fs.String("by", "owner", "actor filing the request")
@@ -189,6 +190,9 @@ func requestFace(args []string) (record.Envelope, int) {
 	}
 	if questionSet {
 		return record.Envelope{}, fail(item.Usagef("tillr item request does not accept --question; use `tillr item comment` to relay owner comments or question rulings"))
+	}
+	if err := item.ValidateRequestLaneFlags(*express, *ordinary, *exclusive); err != nil {
+		return record.Envelope{}, fail(err)
 	}
 	byExplicit := false
 	bodyExplicit := false
@@ -261,7 +265,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, Topics: topics, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, Topics: topics, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Express: *express, Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

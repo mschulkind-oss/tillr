@@ -122,8 +122,8 @@ Owner review comments run on their own `comment` track, separate from `ordinary`
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Repair** | `fixer-main-*` trunk and tooling repairs | 1st (`CASE` 0) | Trunk fixer desk or free lane | `build`, `single-worker@v1` | Triage, prose rewrite, open-question hold | Touched check scope |
 | **Comment** | `item-comments-<doc>-<N>` | 2nd (`CASE` 1), FIFO by `rowid` (`D-RC2`) | `desk-<doc>` (`D-RC8`); borrows idle express capacity first, overflowing up to `comments.max_running` ([`OQ-RC1`](#OQ-RC1)) | `design`, `single-worker@v1` (`D-RC3`) | Triage, prose rewrite, the document's own open-question hold | Documents-only checks (`D-RC5`) |
-| **Express** | Ideas, requests by default, express blocks | After `rewrite-item-*` (`CASE` 2), by rank | Express slots, falling back to ordinary lanes | Item's seat and workflow | Triage for ideas and requests | Changed-path scope |
-| **Ordinary** | Document blocks, `tillr item request --ordinary` | After `rewrite-item-*` (`CASE` 2), by rank | Ordinary lanes only | Seat's default workflow | None | Full applicable gate |
+| **Express** | Ideas, requests with `--express`, express blocks | After `rewrite-item-*` (`CASE` 2), by rank | Express slots, falling back to ordinary lanes | Item's seat and workflow | Triage for ideas and requests | Changed-path scope |
+| **Ordinary** | Document blocks and requests by default | After `rewrite-item-*` (`CASE` 2), by rank | Ordinary lanes only | Seat's default workflow | None | Full applicable gate |
 
 ### 2.2. Precedence, worktrees, and capacity
 

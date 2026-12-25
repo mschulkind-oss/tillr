@@ -240,6 +240,14 @@ every item is store-ranked via `tillr-item rank`. When `[sync] roadmaps` is conf
 ### 2.6 Consumer ticket priority and tracked open questions
 *Settled 2026-12-18, updated 2026-12-19.* High and critical consumer tickets jump strictly above internal roadmap work, with normal consumer fixes right behind them. Design and policy questions route to contextualized `OQ-*` open questions in the owning design document and hold only on `question-open`. External resource or access waits route to named outside-condition holds or drain and whale handlers that identify the resource (see [Outside-condition holds](../design/tillr-outside-condition-holds.md)). Never emit `conflict-owner` or `obstacle-owner`, including as an access fallback. See [Authority, not approval](./authority-not-approval.md).
 
+### 2.7 Express is for exceptional repairs only
+Use express only to fix a breakage that cannot wait for ordinary capacity, such as broken trunk
+or another critical failure. For normal prioritization, change the roadmap or queue order.
+
+*Enforced by:* `tillr-item request` files ordinary work unless the filer passes `--express`.
+Generated trunk fixers (`fixer-main-*`) still file express. Filers are responsible for using
+`--express` only for exceptional repairs.
+
 ---
 
 ## 3. Verification, trunk health, and alerts

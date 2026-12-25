@@ -159,8 +159,8 @@ func TestHostedCITriageBriefStagingAndPriority(t *testing.T) {
 					t.Fatalf("trunk ci-run-failed brief missing %q:\n%s", want, brief)
 				}
 			}
-			if strings.Contains(brief, "ci:trunk:ci.yml:TestHostedA --ordinary") {
-				t.Fatalf("trunk default repair_priority must not pass --ordinary:\n%s", brief)
+			if !strings.Contains(brief, "ci:trunk:ci.yml:TestHostedA --express") {
+				t.Fatalf("trunk default repair_priority must pass --express:\n%s", brief)
 			}
 		case ep.RuleID == ciwatch.RuleRunFailed && strings.HasPrefix(ep.SubjectKey, "pi-fork/"):
 			for _, want := range []string{forkLog, "--dedup-key ci:pi-fork:ci.yml:TestForkA --ordinary", "**delivery_ref:** refs/heads/patch/pi", "**repair_priority:** ordinary"} {
@@ -168,7 +168,7 @@ func TestHostedCITriageBriefStagingAndPriority(t *testing.T) {
 					t.Fatalf("pi-fork ci-run-failed brief missing %q:\n%s", want, brief)
 				}
 			}
-			// Explicit repair_priority = "express" override on pi-fork omits --ordinary.
+			// Explicit repair_priority = "express" override on pi-fork passes --express.
 			l.cfg.PostLanding.CI.Targets[1].RepairPriority = "express"
 			if err := l.stageTriageBrief(ctx, s, ep, slot, runID+"-exp", "pi-scout", 60000, l.cfg.Policy); err != nil {
 				t.Fatalf("stageTriageBrief express override: %v", err)
@@ -178,8 +178,8 @@ func TestHostedCITriageBriefStagingAndPriority(t *testing.T) {
 				t.Fatal(err)
 			}
 			expBrief := string(expBriefBytes)
-			if !strings.Contains(expBrief, "**repair_priority:** express") || strings.Contains(expBrief, "ci:pi-fork:ci.yml:TestForkA --ordinary") {
-				t.Fatalf("pi-fork explicit express override should omit --ordinary:\n%s", expBrief)
+			if !strings.Contains(expBrief, "**repair_priority:** express") || !strings.Contains(expBrief, "ci:pi-fork:ci.yml:TestForkA --express") {
+				t.Fatalf("pi-fork explicit express override should pass --express:\n%s", expBrief)
 			}
 		case ep.RuleID == ciwatch.RuleWatchUnavailable:
 			for _, want := range []string{"dial tcp: connection refused", "broker unreachable", "escalated"} {

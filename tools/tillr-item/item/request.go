@@ -86,6 +86,7 @@ type RequestFiling struct {
 	// MechanicRunID names the mechanic run a --filed-by mechanic filing counts against.
 	MechanicRunID   string
 	InitialState    string
+	Express         bool
 	Ordinary        bool
 	Exclusive       bool
 	TrunkRepair     bool
@@ -131,7 +132,9 @@ func RequestWorkflowCheck(root, ref string) error {
 // requestInputHash is the identity of everything the filer chose except the place: a
 // refile with the same words and the same choices is the same request.
 func requestInputHash(f RequestFiling) string {
-	fields := []any{string(f.Words), f.Title, f.Seat, f.Workflow, f.Paths, f.Criteria, f.Ordinary, f.BlockedBy, f.Alerts}
+	// Keep the legacy ordinary bit in the hash so existing filings retain their identity.
+	ordinary := f.Ordinary || !f.Express && !f.Exclusive
+	fields := []any{string(f.Words), f.Title, f.Seat, f.Workflow, f.Paths, f.Criteria, ordinary, f.BlockedBy, f.Alerts}
 	if len(f.Checklists) > 0 {
 		type checklistDigest struct {
 			Name   string `json:"name"`
@@ -171,8 +174,22 @@ func requestInputHash(f RequestFiling) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
+// ValidateRequestLaneFlags lets the CLI refuse incompatible flags before reading the body.
+func ValidateRequestLaneFlags(express, ordinary, exclusive bool) error {
+	if express && ordinary {
+		return Usagef("cannot combine --express and --ordinary")
+	}
+	if express && exclusive {
+		return Usagef("cannot combine --express and --exclusive")
+	}
+	return nil
+}
+
 // normalizeRequest validates and cleans a filing. It reads nothing but its argument.
 func normalizeRequest(f *RequestFiling) error {
+	if err := ValidateRequestLaneFlags(f.Express, f.Ordinary, f.Exclusive); err != nil {
+		return err
+	}
 	if _, err := IdeaHash(f.Words); err != nil {
 		return err
 	}
@@ -589,7 +606,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Category: f.Category, Workflow: f.Workflow,
-		AllowedPaths: f.Paths, SharedPaths: f.SharedPaths, BlockedBy: f.BlockedBy, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
+		AllowedPaths: f.Paths, SharedPaths: f.SharedPaths, BlockedBy: f.BlockedBy, Express: f.Express, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
 		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}
 	env, err := envelopeOf(RecordKind, id, f.At, payload)

@@ -302,8 +302,9 @@ The decision is recorded in the dispatch's `base_sha`.
 ## Express lanes
 
 The [saved-idea rule](../../docs/reference/observatory-actions.md#the-saved-idea-item)
-names **express work**: a saved idea, a [filed request](#filed-requests) not filed with
-`--ordinary`, and an item whose block sets `express="true"`. Express work runs in its own
+names **express work**: a saved idea, a [filed request](#filed-requests) with
+`--express`, and an item whose block sets `express="true"`. Reserve express for
+[exceptional repairs](../../docs/reference/operating-rulings.md#27-express-is-for-exceptional-repairs-only). Express work runs in its own
 item directory (`<lane root>/<item-id>/worktree`) outside the ordinary `--max-agents`
 (`--lanes`) running-agent limit, and no running work is stopped to make room.
 

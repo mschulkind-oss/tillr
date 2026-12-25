@@ -37,6 +37,11 @@ func TestTrunkRepairSchemaMigrationDefaultsExistingToFalse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The current partial index references trunk_repair and did not exist in the legacy schema.
+	if _, err := rawDB.Exec(`DROP INDEX items_plannable_terminal`); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
 	if _, err := rawDB.Exec(`ALTER TABLE items DROP COLUMN trunk_repair`); err != nil {
 		rawDB.Close()
 		t.Fatal(err)

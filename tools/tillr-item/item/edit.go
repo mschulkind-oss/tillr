@@ -686,7 +686,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 			Checklists:      checklists,
 			Criteria:        filerCriteria,
 			BlockedBy:       blockedBy,
-			Ordinary:        !after.Express && exclusiveInt == 0,
+			Express:         after.Express,
 			Exclusive:       exclusiveInt != 0,
 			DueAt:           dueAtPtr,
 			RecurIntervalMs: recurPtr,

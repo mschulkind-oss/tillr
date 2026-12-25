@@ -87,6 +87,8 @@ func runFailedTriageContext(r *store.Reader, ciCfg settings.CI, subjectKey, aler
 	priorityArg := ""
 	if repairPriority == "ordinary" {
 		priorityArg = " --ordinary"
+	} else if repairPriority == "express" {
+		priorityArg = " --express"
 	}
 	deliveryNote := ""
 	if deliveryRef != "" {

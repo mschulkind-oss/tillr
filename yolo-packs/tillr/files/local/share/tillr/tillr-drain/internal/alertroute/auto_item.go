@@ -434,10 +434,7 @@ func fileAutoItemFromTemplate(ctx context.Context, s *store.Store, ep watch.Elig
 	if workflow == "" {
 		workflow = item.SingleWorkerWorkflow
 	}
-	ordinary := true
-	if tmpl.Ordinary != nil {
-		ordinary = *tmpl.Ordinary
-	}
+	express := tmpl.Ordinary != nil && !*tmpl.Ordinary
 	var itemID string
 	err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		topics, err := AlertTopics(tx.Reader(), ep.SubjectKey, ep.RuleID)
@@ -455,7 +452,7 @@ func fileAutoItemFromTemplate(ctx context.Context, s *store.Store, ep watch.Elig
 			FiledBy:      "tillr-drain",
 			DedupKey:     dedupKey,
 			IntakeSource: item.IntakeSourceAlertTriage,
-			Ordinary:     ordinary,
+			Express:      express,
 			Destination:  item.Destination{To: "last"},
 			At:           now.UTC(),
 			By:           "tillr-drain",
