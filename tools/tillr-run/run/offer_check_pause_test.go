@@ -124,6 +124,43 @@ func TestOfferCheckMarkerPausesSilenceWatchdogPastThreshold(t *testing.T) {
 		}
 	})
 
+	t.Run("expired offer-check marker rearms a paused outer wall", func(t *testing.T) {
+		durable := t.TempDir()
+		path := filepath.Join(durable, OfferCheckActiveFile)
+		if err := os.WriteFile(path, []byte(`{"pid":1,"started_at":"2026-12-17T00:00:00Z"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wall := newPauseableWall(50*time.Millisecond, func() {})
+		defer wall.stop()
+		silence := newSilenceWatchdog(threshold, (&fakeSilenceClock{}).after, 0)
+		defer silence.stop()
+		monitor := &settledMonitor{durable: durable, silence: silence, wall: wall}
+
+		if !monitor.updateOfferCheckPause() {
+			t.Fatal("fresh offer-check marker did not pause the monitor")
+		}
+		if wall.ch != nil {
+			t.Fatal("fresh offer-check marker did not pause the outer wall")
+		}
+
+		// Age the marker without removing it, as a check that died would leave it.
+		old := time.Now().Add(-2 * OfferCheckStaleAfter)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if monitor.updateOfferCheckPause() {
+			t.Fatal("expired offer-check marker remained paused")
+		}
+		if wall.ch == nil || wall.startedAt.IsZero() {
+			t.Fatal("expired offer-check marker did not rearm the outer wall")
+		}
+		select {
+		case <-wall.ch:
+		case <-time.After(hangGuard):
+			t.Fatal("rearmed outer wall did not fire")
+		}
+	})
+
 	t.Run("blocking pause survives the end of an offer check", func(t *testing.T) {
 		durable := t.TempDir()
 		writeBlockingPauseRecord(t, durable, "landing-offer.json", `{"call_id":"call-1"}`)
