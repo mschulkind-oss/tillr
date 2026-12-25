@@ -511,11 +511,11 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, err
 	}
 	if breakers[req.ItemID].Tripped {
-		_, err = runrecovery.Step(ctx, runrecovery.StateRetryBreakerHeld, runrecovery.EventRecover,
+		_, err = runrecovery.Step(ctx, runrecovery.StateEscalateWhale, runrecovery.EventRecover,
 			runrecovery.RecoverInput{ItemID: req.ItemID},
 			breakerRetryHandlers{tx: tx, req: req, retry: retry})
 	} else {
-		err = recordBuildRetry(tx, req, retry)
+		err = recordBuildRetry(ctx, tx, req, retry)
 	}
 	if err != nil {
 		return Retry{}, err
@@ -753,11 +753,11 @@ type breakerRetryHandlers struct {
 	retry Retry
 }
 
-func (h breakerRetryHandlers) ClearHeldRecovery(_ context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
-	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(h.tx, h.req, h.retry)
+func (h breakerRetryHandlers) ClearHeldRecovery(ctx context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
+	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(ctx, h.tx, h.req, h.retry)
 }
 
-func recordBuildRetry(tx *store.Tx, req RetryRequest, retry Retry) error {
+func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry Retry) error {
 	var existingItemID, existingRunID string
 	rowErr := tx.QueryRow(
 		`SELECT item_id, supersedes_run_id FROM retries WHERE retry_id = ?`, retry.RetryID,
@@ -774,7 +774,15 @@ func recordBuildRetry(tx *store.Tx, req RetryRequest, retry Retry) error {
 			if err != nil {
 				return err
 			}
-			replace = acks[retry.RetryID] != RetryAckGateFailed
+			if acks[retry.RetryID] != RetryAckGateFailed {
+				res, err := holdlifecycle.Step(ctx, holdlifecycle.ClassifyFaultState(ReasonRetryJudged), holdlifecycle.EventAuthorizeRetry, holdlifecycle.AuthorizeRetryInput{
+					ItemID: req.ItemID, RunID: req.RunID, Acknowledge: req.Acknowledge,
+				}, holdlifecycle.DefaultHandlers{})
+				if err != nil {
+					return Internalf("routing replacement retry acknowledgment: %v", err)
+				}
+				replace = res.To == holdlifecycle.StateRetryAuthorized
+			}
 		}
 		if !replace {
 			return Usagef("run %q is already authorized for retry: the authorization %q survives in the store. %s", req.RunID, retry.RetryID, noRetryCommand("the loop moves: its next pass dispatches the retry, or holds it naming why (tillr drain why)"))

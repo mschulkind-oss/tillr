@@ -89,11 +89,15 @@ func IsStaleBaseFault(reason string) bool {
 	return reason == ReasonStaleBase
 }
 
-// ClassifyFaultState maps an item fault reason onto its holdlifecycle.State.
-// An empty reason maps to StateUnheld.
+// ClassifyFaultState maps an item fault or derived retry refusal to its lifecycle
+// state. Retry refusals come from the retry authorization and run outcome, not
+// from a persisted item-fault hold.
 func ClassifyFaultState(reason string) State {
-	if reason == "" {
+	switch reason {
+	case "":
 		return StateUnheld
+	case ReasonRetryJudged, ReasonRetryUnjudged:
+		return StateRetryRefused
 	}
 	if IsTransientRetryFault(reason) {
 		return StateTransientFaultHeld

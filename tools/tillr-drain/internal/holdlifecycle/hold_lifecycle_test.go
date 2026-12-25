@@ -130,6 +130,8 @@ func TestClassifyFaultState(t *testing.T) {
 		{ReasonStageFailed, StateTriageFaultHeld},
 		{ReasonRunReleaseFailed, StateTriageFaultHeld},
 		{ReasonStaleBase, StateStaleBaseFaultHeld},
+		{ReasonRetryJudged, StateRetryRefused},
+		{ReasonRetryUnjudged, StateRetryRefused},
 		{"preserve-failed", StateNonRetryableFaultHeld},
 		{"decision-collision", StateNonRetryableFaultHeld},
 	}

@@ -1397,6 +1397,23 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				return nil, storelog.ReadFailure(err)
 			}
 		}
+		if tick.CheckQueuedPlan != nil {
+			var queued []string
+			// Use the final pass's remaining lane availability, not the lanes it
+			// started with: earlier decisions may have legitimately spent them.
+			for _, row := range p.Items {
+				lc := lifecycleFor(def, row.Kind)
+				if row.State != lc.Ready || lc.IsFinished(row.State) || !tick.PlansItem(row.ItemID, works[row.ItemID]) {
+					continue
+				}
+				if _, free := p.freeLaneForItem(row.ItemID, row.Express); free {
+					queued = append(queued, row.ItemID)
+				}
+			}
+			if err := tick.CheckQueuedPlan(queued, decisions); err != nil {
+				return nil, err
+			}
+		}
 		tick.Profile.setCounts(-1, -1, len(decisions))
 		if details != nil {
 			details.RetryLaneWait = p.RetryLaneWait
@@ -2844,6 +2861,17 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				return nil, nil, err
 			}
 			continue
+		}
+		if decision.Action == drainmodel.ActionHold && decision.RetryID != "" && holdlifecycle.ClassifyFaultState(decision.Reason) == holdlifecycle.StateRetryRefused {
+			res, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateRetryRefused, holdlifecycle.EventEvaluatePlan, holdlifecycle.EvaluatePlanInput{
+				ItemID: decision.ItemID, HasRetry: true, RetryID: decision.RetryID,
+				SupersedesRunID: decision.SupersedesRunID, RetryRefusal: decision.Reason,
+			}, holdlifecycle.DefaultHandlers{})
+			if err != nil {
+				return nil, nil, fmt.Errorf("planning %s: evaluating refused retry: %w", decision.ItemID, err)
+			}
+			out := res.Output.(holdlifecycle.EvaluatePlanOutput)
+			decision.Action, decision.Reason = out.Action, out.Reason
 		}
 		disjoint.note(idx, &decision)
 		env, err := decisionEnvelope(decision, at)

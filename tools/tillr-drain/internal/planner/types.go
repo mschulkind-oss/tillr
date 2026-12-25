@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -147,6 +148,8 @@ type Pass struct {
 	Profile *PlanProfile `json:"-"`
 	// ObserveQueue records claim and idle facts from the same snapshot as the items.
 	ObserveQueue func(*store.Reader, map[string]item.WaitingOn) error `json:"-"`
+	// CheckQueuedPlan verifies the final decisions for queued items with an unused lane.
+	CheckQueuedPlan func([]string, []record.Envelope) error `json:"-"`
 	// Comments is the repository's shared settings, not a caller-supplied pass field.
 	Comments *settings.Comments `json:"-"`
 	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.

@@ -663,7 +663,7 @@ func TestReaderInputKeyInvalidation(t *testing.T) {
 	}
 	complianceInput := func() reviewcheck.ComplianceInput {
 		return reviewcheck.ComplianceInput{
-			BaseSHA: "base-a", HeadSHA: "head-a", VerdictPath: "verdict-a",
+			ContextDAG: true, BaseSHA: "base-a", HeadSHA: "head-a", VerdictPath: "verdict-a",
 			Policies: []reviewrules.RulebookMatch{{Rulebook: designBook(), Files: []string{"docs/a.md"}}},
 			Files:    []reviewcheck.ComplianceFile{{Path: "docs/a.md", Content: "# A\n", Diff: "diff-a"}},
 		}
@@ -672,13 +672,13 @@ func TestReaderInputKeyInvalidation(t *testing.T) {
 		return reviewcheck.LandingInput{BriefInput: diffreview.BriefInput{
 			ItemTitle: "Title", Criteria: []diffreview.Criterion{{ID: "c1", Text: "first"}},
 			DiffPath: "diff-a", VerdictPath: "verdict-a", EvaluatorInstructions: "instruction-a",
-		}, ChangedPaths: []string{"tools/a.go"}, FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+		}, ChangedPaths: []string{"tools/a.go"}, ContextDAG: true, FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
 	}
 	planInput := func() reviewcheck.PlanInput {
-		return reviewcheck.PlanInput{PlanPath: "docs/a-plan.md", PlanText: "plan-a", TopicPath: "docs/a.md", TopicText: "topic-a", VerdictPath: "verdict-a", FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+		return reviewcheck.PlanInput{PlanPath: "docs/a-plan.md", PlanText: "plan-a", TopicPath: "docs/a.md", TopicText: "topic-a", VerdictPath: "verdict-a", ContextDAG: true, FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
 	}
 	auditInput := func() reviewcheck.AuditInput {
-		return reviewcheck.AuditInput{DocPath: "docs/a.md", DocText: "design-a", VerdictPath: "verdict-a", FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
+		return reviewcheck.AuditInput{DocPath: "docs/a.md", DocText: "design-a", VerdictPath: "verdict-a", ContextDAG: true, FactCheckReport: "preflight-a", RulingsRoadmap: "roadmap-a"}
 	}
 
 	readers := []struct {
@@ -848,10 +848,10 @@ func TestReadersPropagateFactCheckAndRulingsRoadmap(t *testing.T) {
 	rr := "# docs:rulings-roadmap\n- Priority 1\n"
 
 	readers := []Reader{
-		ComplianceReader(reviewcheck.ComplianceInput{FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{Preflight: CompliancePreflight{RulingsRoadmap: rr}}),
-		LandingReader(reviewcheck.LandingInput{FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
-		PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md", FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
-		AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md", FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
+		ComplianceReader(reviewcheck.ComplianceInput{ContextDAG: true, FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{Preflight: CompliancePreflight{RulingsRoadmap: rr}}),
+		LandingReader(reviewcheck.LandingInput{ContextDAG: true, FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
+		PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md", ContextDAG: true, FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
+		AuditReader(reviewcheck.AuditInput{DocPath: "docs/design/x.md", ContextDAG: true, FactCheckReport: fc, RulingsRoadmap: rr}, FingerprintContext{}),
 	}
 	for _, r := range readers {
 		if !strings.Contains(r.Brief, "Paths checked: 2") || !strings.Contains(r.Brief, "Priority 1") {
