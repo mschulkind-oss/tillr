@@ -1,7 +1,7 @@
 ---
 title: "What a designer reads, checks, and measures itself, and what goes to cheaper scouts"
-status: draft
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-25
 tags:
   - tillr
@@ -11,8 +11,8 @@ tags:
   - subagents
   - planning
   - seats
-summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs5 are built on HEAD, which covers D-RD2 through D-RD5, OQ-RD1 and OQ-RD2 in full and D-RD1 except Pi's child-role allowlist and read-only tool ceiling. D-RD6 is partly built (heredoc-aware splitting, the literal file-write exemption, and git global-option skipping for policy-listed git commands are owed). D-RD7 (the Pi ceiling), D-RD8 (subagent hook exemption and Claude scout-route gating) and OQ-RD3 (Task rs6) are unbuilt. OQ-RD1 (Option A), OQ-RD2 (Option B), and OQ-RD3 (Option A) remain settled as designer's decisions under the open-question gate (owner may overturn), and OQ-SD1 is open for owner ruling on whether a tactical stopgap may drop the read-only open stage from config/tillr/workflows/scouted-design@v1.json (narrowing owner ruling OQ-IG2)."
-next: "Owner answers OQ-SD1 on whether scouted-design@v1 keeps its open stage intact, drops open in place (narrowing OQ-IG2 to planned-build@v1), or retires scouted-design@v1 and design-from-scouts@v1 together. The unbuilt tasks in tillr-designer-scouts-plan.md (rs6 for OQ-RD3, rs7 for the D-RD6 remainder, rs8 for D-RD7, rs9 for D-RD8) are not held by OQ-SD1 under per-step question holds (OQ-PR8)."
+summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs5 are built on HEAD, which covers D-RD2 through D-RD5, OQ-RD1 and OQ-RD2 in full and D-RD1 except Pi's child-role allowlist and read-only tool ceiling. D-RD6 is partly built (heredoc-aware splitting, the literal file-write exemption, and git global-option skipping for policy-listed git commands are owed). D-RD7 (the Pi ceiling), D-RD8 (subagent hook exemption and Claude scout-route gating) and OQ-RD3 (Task rs6) are unbuilt. OQ-RD1 (Option A), OQ-RD2 (Option B), OQ-RD3 (Option A), and OQ-SD1 (Option A: scouted-design@v1 keeps its open stage for callers that ask for it) are designer's decisions under the open-question gate, which the owner may overturn. No question is open."
+next: "Build the four remaining tasks in tillr-designer-scouts-plan.md: rs6 for OQ-RD3, rs7 for the D-RD6 remainder, rs8 for D-RD7, and rs9 (after rs7) for D-RD8. None waits on a question."
 depends-on:
   - tillr-planning-node-model-tiering.md
   - tillr-seat-profiles.md
@@ -23,11 +23,6 @@ depends-on:
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true
-design-audit:
-  content-sha256: "9098f2aad2d326625c23f73610ca3aa3f4d35384c347d29e5b7fac715ea1398f"
-  open-oqs:
-    - OQ-IG2
-    - OQ-SD1
 ---
 
 # Designers draft, read named files, and check their own page; broad search, test runs, and store measurements go to cheap scouts
@@ -50,7 +45,7 @@ design-audit:
 - **[`D-RD8`](#D-RD8) is unbuilt** (Task `rs9`, [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2)).
 - **[`OQ-RD3`](#OQ-RD3) Option A is unbuilt** (Task `rs6`).
 
-[`OQ-SD1`](#OQ-SD1) ([Section 10](#10-open-questions)) is open for owner ruling on whether a tactical stopgap may also drop `open` from `scouted-design@v1.json` in place. [`D-RD1`](#D-RD1) through [`D-RD8`](#D-RD8) and [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are the designer's decisions, which the owner may overturn.
+**Declined:** the filed request to drop `open` from `scouted-design@v1.json` ([`OQ-SD1`](#OQ-SD1) Option A, [Section 10](#10-why-scouted-designv1-keeps-its-open-stage)). The workflow stays as it is, so this decision owes no code. [`D-RD1`](#D-RD1) through [`D-RD8`](#D-RD8), [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3), and [`OQ-SD1`](#OQ-SD1) are the designer's decisions, which the owner may overturn.
 
 > **In short.** Before this design, a drain designer had unrestricted shell and search tools
 > and no scout defaults, so it almost never delegated and did its searching at the price of the
@@ -67,15 +62,13 @@ raw search output read into the design session is billed again on each later tur
 
 **The shape.** One warm `design` session (`single-worker@v1`, [`OQ-RD1`](#OQ-RD1) Option A) with direct `read`, `write`, `edit`, uncapped narrow check and commit commands, a 10-call non-check shell budget and read cap with automatic scout-failure unlock ([`OQ-RD2`](#OQ-RD2) Option B), plus parallel read-only `scout` subagents pinned to the cheapest tier of the active seat policy ([`D-RD1`](#D-RD1)).
 
-**Cost.** Retires or bypasses the separate `open` step of
-[`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), restricts
+**Cost.** Bypasses the separate `open` step of
+[`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) by default, restricts
 the designer's tools and subagents in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi)
 and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), and adds child-session
 cost to the run record.
 
 **Start at [Section 3](#3-division-of-labor-what-the-designer-does-itself-and-what-goes-to-scouts).**
-
-**Needs your ruling:** [`OQ-SD1`](#OQ-SD1) - whether a tactical stopgap should drop the read-only `open` stage from [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) (narrowing owner ruling [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1`), keep `scouted-design@v1` intact for explicit opt-in callers, or retire `scouted-design@v1` and `design-from-scouts@v1` together. Under per-step question holds ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)), [`OQ-SD1`](#OQ-SD1) holds only the stopgap work that depends on its answer; the unbuilt tasks in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) (`rs6` for [`OQ-RD3`](#OQ-RD3), `rs7` for the [`D-RD6`](#D-RD6) remainder, `rs8` for [`D-RD7`](#D-RD7), and `rs9` for [`D-RD8`](#D-RD8)) do not depend on [`OQ-SD1`](#OQ-SD1) and are not held by it. [`D-RD1`](#D-RD1) through [`D-RD8`](#D-RD8) and [`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are designer's decisions that the owner may overturn.
 
 **Reads with:** [Implementation plan](./tillr-designer-scouts-plan.md),
 [planning and model tiering](./tillr-planning-node-model-tiering.md),
@@ -455,8 +448,8 @@ tasks (`rs1` through `rs9`). Tasks `rs1` through `rs5` are built on `HEAD`; `rs6
 are not. With [`OQ-RD1`](#OQ-RD1) (Option A), [`OQ-RD2`](#OQ-RD2) (Option B), and
 [`OQ-RD3`](#OQ-RD3) (Option A) settled as designer's decisions under the
 [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents),
-no plan task waits on an open question (only the separate `scouted-design@v1` stopgap request
-waits on [`OQ-SD1`](#OQ-SD1) under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)):
+no plan task waits on an open question. [`OQ-SD1`](#OQ-SD1) (Option A) adds no task, because it
+leaves the workflow files unchanged:
 
 1. **Child-session totals in the run record (`rs1`, [`D-RD3`](#D-RD3); built in `6237e76a`
    and `f6cec8b7`)**,
@@ -488,6 +481,11 @@ waits on [`OQ-SD1`](#OQ-SD1) under [`OQ-PR8`](../tillr/decision-provenance-revie
 When `rs6` lands, [planning and model tiering](./tillr-planning-node-model-tiering.md) links
 [Section 5.2](#52-answering-the-same-question-for-the-plan-seat-oq-rd3).
 
+**Owed in two other documents.** The run that settled [`OQ-SD1`](#OQ-SD1) on 2026-12-25 could not
+write the [design status index](../tillr/design-status.md) or the [roadmap](../roadmap.md), and both
+still call the question open. The roadmap also still lists dropping the `open` step as work. Task
+`rs6` corrects them.
+
 ---
 
 ## 9. Risks
@@ -502,29 +500,49 @@ When `rs6` lands, [planning and model tiering](./tillr-planning-node-model-tieri
 
 ---
 
-## 10. Open Questions
+## 10. Why `scouted-design@v1` keeps its `open` stage
 
-A filed tactical stopgap request asks to remove or bypass the unused Neon `open` stage of [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) (citing `0` scout proposals across `5` audited runs while burning `$5.33` and `1,137` seconds on Neon) so `scouted-design@v1` proceeds directly to `write` without inventing a throwaway gather step. On `HEAD` (`00d248e9`), [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) defines `open` (`kind: "agent"`, `seat: "design"`, `access: "read_only"`, `ending: "plan"`, `outputs: {"proposal": "graph.proposal"}`, `may_replace: {"write": ["design-from-scouts@v1"]}`) -> `write` (`kind: "agent"`, `seat: "design"`, `access: "write"`, `ending: "report"`) with `edges: [{ "from_node": "open", "to_node": "write" }]` and `exit.requires_nodes: ["open", "write"]`. Build execution remains blocked on [`OQ-SD1`](#OQ-SD1) until the owner rules, because dropping `open` narrows owner ruling [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way).
+**The request.** A filed request asked to drop the read-only `open` stage from [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), so that the
+workflow goes straight to `write`. It cited five runs in which `open` proposed no scouts and spent
+$5.33 and 1,137 seconds. [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1) records a larger
+sample with the same pattern: `open` proposed a graph in 3 of 110 runs.
 
-- **Why an owner ruling is required (F7):** Owner ruling [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) (2026-11-15: *"Ship both static `"workflow"` composition and bounded runtime `may_replace` refinement together rather than deferring mid-attempt planning"*) explicitly states that both `scouted-design@v1` (conditional scout fan-out) and `planned-build@v1` (conditional piece decomposition) depend on a read-only opening stage deciding whether fan-out is warranted after reading the repository. Removing `open` removes `scouted-design@v1`'s `may_replace` refinement point and leaves [`config/tillr/workflows/design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) unreferenced by any other tracked workflow under `config/tillr/workflows/` (`rg 'design-from-scouts@v1' config/tillr/workflows/` matches only `config/tillr/workflows/scouted-design@v1.json`). Meanwhile, [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1) and [`OQ-RD1`](#OQ-RD1) already moved `RequestDefaultWorkflow["design"]` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go) to `SingleWorkerWorkflow` (`"single-worker@v1"`, while [`.tillr.toml`](../../.tillr.toml) sets `[workflows.default] design = "work-then-judge@v1"`) and kept `scouted-design@v1.json` intact for opt-in and in-flight graphs. Neither the filed request nor the roadmap entries in [Milestone 0](../roadmap.md#milestone-0-top-priority-carrying-cost-and-dead-code-cleanup) and [Milestone 3](../roadmap.md#milestone-3-lean-charter-completion-cheap-splits-blind-pooled-judging-and-audit-loops) carry dated verbatim owner words superseding [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way).
-- **Full-request flaw audit (`P6`, [`config/tillr/request-flaws.json`](../../config/tillr/request-flaws.json)):** Beyond F7, auditing the whole saved request finds two amendable flaws if Option B is approved (and no split under F5): **F3** - `builtinGitLeanFS` in [`tools/tillr/definition/builtin.go`](../../tools/tillr/definition/builtin.go) embeds only `builtin/git-lean/` (`definition.json`, `brief-template.md`, `workflows/single-worker@v1.json`, `workflows/work-then-judge@v1.json`; verified by `fd . tools/tillr/definition/builtin`), so no embedded builtin copy of `scouted-design@v1.json` exists (only [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) and its pack mirror [`yolo-packs/tillr/files/local/share/tillr/workflows/scouted-design@v1.json`](../../yolo-packs/tillr/files/local/share/tillr/workflows/scouted-design@v1.json), synced via `just pack-sync` and checked via `just pack-sync-check`); and **F6** - criterion `c6` joins that nonexistent embedded builtin workflow with the `yolo-packs` mirror and workflow unit tests. (The saved request's mention of `"Neon"` attributes observed spend and runtime to the model bound to `design` and does not assert a hardcoded model ID in `scouted-design@v1.json`, so it is not an F3 contradiction against [`D-IG13`](../reference/tillr-item-graphs.md#why-its-this-way).)
-- **Concrete build surface if Option B is approved:** Remove `open` from [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) (`edges: []`, `exit.requires_nodes: ["write"]`, preserving the `write` prompt verbatim for `TestDesignWorkflowPromptsCarryOpenQuestionGate` in [`tools/tillr-drain/drain/brief_seats_test.go`](../../tools/tillr-drain/drain/brief_seats_test.go)), sync and verify [`yolo-packs/tillr/files/local/share/tillr/workflows/scouted-design@v1.json`](../../yolo-packs/tillr/files/local/share/tillr/workflows/scouted-design@v1.json) via `just pack-sync` and `just pack-sync-check`, keep [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), [`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), `workflowProposalOnlyPredecessors` ([`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)), and `selectWorkflowFromStored` ([`tools/tillr-drain/drain/workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go)) intact, and update `TestScoutedDesignWorkflowLoop` ([`scouted_design_test.go`](../../tools/tillr-drain/drain/scouted_design_test.go)), `TestWorkflowDefaultsDesignSingleWorkerAndInFlightScouted` ([`workflow_defaults_test.go`](../../tools/tillr-drain/drain/workflow_defaults_test.go)), and `TestProposalOnlyPredecessors` ([`planned_build_test.go`](../../tools/tillr-drain/drain/planned_build_test.go)) while preserving synthetic `may_replace` + `design-from-scouts@v1` and persisted 2-stage in-flight coverage (`LifecycleFor` string assertions in [`tools/tillr/definition/definition_test.go`](../../tools/tillr/definition/definition_test.go) only check a literal charter string and do not inspect `scouted-design@v1.json`'s stages).
+**The decision: Option A, keep the workflow as it is** *(designer's decision, 2026-12-25; the owner
+may overturn it)*. `scouted-design@v1` stays `open` then `write`, for callers that want scouts
+planned as separate workflow steps. A caller that wants one session names `single-worker@v1` or
+`work-then-judge@v1`.
 
-1. <a id="OQ-SD1"></a>💬 **OQ-SD1: Should `scouted-design@v1` drop its read-only `open` stage in place (narrowing [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1`), remain intact for explicit opt-in callers, or be retired alongside `design-from-scouts@v1`?**
+**Why this needs no owner ruling.** The
+[open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)
+says to apply a standing ruling directly instead of asking about an option that goes against it.
 
-   `RequestDefaultWorkflow["design"]` already defaults filed design requests to `single-worker@v1` and this repository's [`.tillr.toml`](../../.tillr.toml) defaults `design` to `work-then-judge@v1`, yet five audited opt-in runs of `scouted-design@v1` ran `open`, proposed zero scouts, and spent `$5.33` and `1,137` seconds before `write` started cold. Dropping `open` from `scouted-design@v1.json` immediately halts that spend for any caller still naming `scouted-design@v1` (matching [Milestone 3](../roadmap.md#milestone-3-lean-charter-completion-cheap-splits-blind-pooled-judging-and-audit-loops)), but it removes the `may_replace` conditional scout fan-out documented under owner ruling [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) and leaves a workflow named `scouted-design@v1` that cannot fan out to [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json). Keeping `scouted-design@v1` intact preserves explicit opt-in scouting and [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way), while requiring callers that do not want `open` to use `single-worker@v1` or `work-then-judge@v1`. Retiring both `scouted-design@v1.json` and `design-from-scouts@v1.json` cleanly aligns with [Milestone 0](../roadmap.md#milestone-0-top-priority-carrying-cost-and-dead-code-cleanup) once no caller or consumer charter pins them.
+- **The standing ruling.** [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) (owner ruling, 2026-11-15) ships fixed workflow composition and
+  `may_replace` together. `may_replace` lets a running stage propose replacing a later stage that
+  has not started. The recorded reason names `scouted-design@v1` and `planned-build@v1` as the two
+  workflows whose read-only opening stage makes that choice. Option A leaves all of this unchanged.
+- **Nothing on record replaces it.** Two roadmap entries point the other way:
+  [one](../roadmap.md#later-review-cost-backlog-forward-progress-ratchets-and-cheaper-reviews) drops
+  the `open` step, and
+  [the other](../roadmap.md#later-carrying-cost-backlog-dead-code-and-carrying-cost-strip-down)
+  deletes the workflow if it is unreferenced. Neither quotes the owner or mentions [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way).
+- **Most of the saving is already made.** [`OQ-RD1`](#OQ-RD1) moved the default for design requests
+  to a single session, so only callers that name `scouted-design@v1` still pay for `open`.
 
-   - **Option A - Keep `scouted-design@v1` intact (decline the stopgap and preserve [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way), [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1), and [`OQ-RD1`](#OQ-RD1)).** Leave [`config/tillr/workflows/scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) as `open` -> `write` for explicit opt-in scouting; callers that want single-session design without `open` stop opting into `scouted-design@v1` and use `single-worker@v1` or `work-then-judge@v1`.
-   - **Option B - Drop `open` from `scouted-design@v1.json` in place as a tactical stopgap (narrowing [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1` and amending [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1) / [`OQ-RD1`](#OQ-RD1)).** Make `scouted-design@v1` a single-stage `write` workflow synced to `yolo-packs`, keep `may_replace` (for `planned-build@v1`), `design-from-scouts@v1.json`, and `workflowProposalOnlyPredecessors` intact, amend `c5`/`c6` for the F3/F6 mismatches above, and update the three `tools/tillr-drain/drain` workflow tests.
-   - **Option C - Retire both `scouted-design@v1.json` and `design-from-scouts@v1.json` cleanly instead of repurposing `scouted-design@v1` in place.** Remove both tracked workflow files once no caller or consumer charter names `scouted-design@v1` (relying on `selectWorkflowFromStored` to finish persisted in-flight graphs), so no workflow named `scouted-design@v1` silently stops scouting.
+**Rejected:**
 
-   <!-- vantage: question id=OQ-SD1 leaning="Option C if Milestone 0 removes legacy workflows directly; Option B if callers still pin scouted-design@v1 and need the immediate Milestone 3 stopgap first; Option A if callers can simply stop opting into scouted-design@v1." -->
+- **Option B, drop `open` in place.** It would remove the workflow's `may_replace` choice, leave no
+  tracked workflow that can reach [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and keep the name `scouted-design@v1` on a workflow that
+  no longer plans scouts.
+- **Option C, delete both workflow files.** The workflow is still referenced. Four companion-plan
+  tasks name it in their `Workflow` field:
+  [`ocr9`](./observatory-control-room-plan.md#task-ocr9-graduate-observatory-control-room-design-and-companion-plan-to-stage-built),
+  [`ddc3`](./tillr-design-document-check-plan.md#task-ddc3-finish-the-compliance-designs-owed-amendments-and-measured-status),
+  [`rj5-design`](./tillr-review-rules-plan.md#task-rj5-design-align-sibling-design-documents-review-rules-ledger-and-design-status-table-with-settled-review-rules)
+  and
+  [`v9`](./tillr-vocabulary-plan.md#task-v9-reconcile-design-documents-and-utility-contracts-to-charter-vocabulary).
 
-   _Leaning:_ Option C if [Milestone 0](../roadmap.md#milestone-0-top-priority-carrying-cost-and-dead-code-cleanup) removes legacy workflows directly; Option B if callers still pin `scouted-design@v1` and need the immediate [Milestone 3](../roadmap.md#milestone-3-lean-charter-completion-cheap-splits-blind-pooled-judging-and-audit-loops) stopgap first; Option A if callers can simply stop opting into `scouted-design@v1`.
-
-   **Answer:**
-
-   > _(empty - fill in when decided)_
+**What would change this.** Options B and C both narrow [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1`, so either one
+needs the owner's dated words first. Option C also needs those four tasks moved to another workflow.
 
 ---
 
@@ -540,8 +558,8 @@ documents hold no build steps, so no cheap model rewrites wording inside them"*)
 and trade-offs and the agent decides engineering detail"*), and
 [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27: *"B: today a step waits
 on a question that is not about it"*). [`D-RD1`](#D-RD1) through [`D-RD8`](#D-RD8) and
-[`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3) are engineering decisions marked as the
-designer's; the owner may overturn any of them.
+[`OQ-RD1`](#OQ-RD1) through [`OQ-RD3`](#OQ-RD3), and [`OQ-SD1`](#OQ-SD1), are engineering decisions
+marked as the designer's; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -556,4 +574,4 @@ designer's; the owner may overturn any of them.
 | <a id="OQ-RD1"></a>[`OQ-RD1`](#OQ-RD1) | **Designer's decision (Option A; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) - aligned with [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), and [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1)'s 97.3%-no-op measurement; owner may overturn).** Start design requests directly in one warm writing `design` session (`RequestDefaultWorkflow["design"] = "single-worker@v1"`, matching [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1)) that launches parallel Tier-1 scouts mid-session, keeping [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and `workflowProposalOnlyPredecessors` intact for in-flight and opt-in graphs. | 2026-12-03, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | Yes (Task `rs4`: `f2d0dda7`, `ba3da96a`, `d751cbb0`) |
 | <a id="OQ-RD2"></a>[`OQ-RD2`](#OQ-RD2) | **Designer's decision (Option B; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) - internal harness enforcement under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) after Option C failed empirically on 177/178 measured runs; owner may overturn).** Keep shell on `design` runs, strip dedicated search/script/background tools (`grep`, `find`, `ls`, `codemode`, `background_task`), leave document checks (`uvx vantage-check`, fast doc gate checks) and `git status`/`diff`/`add`/`commit`/`hash-object` uncapped, warn at 6 and refuse after 10 other shell calls with parallel `scout` syntax, warn at 15 and cap at 30 direct `read` calls (`+15` per completed scout batch), and unlock parent `read` and `bash` with `scout_fallback: true` if a scout fails after one fallback-chain retry. | 2026-12-03, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | Yes (Task `rs5`: `d2c51407`, `84cc1188`; the matching refinement of [`D-RD6`](#D-RD6) is tracked in its own row) |
 | <a id="OQ-RD3"></a>[`OQ-RD3`](#OQ-RD3) | **Designer's decision (Option A; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) - internal cost-tiering engineering under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger) following [`OQ-PSS2`](./tillr-plan-step-and-seat-selection.md#OQ-PSS2); owner may overturn).** Match planning bounds to model tier: Tier-2 companion-plan writers and orienting builders read code and run targeted tests directly with no parent read/shell cap (calling Tier-1 scouts for 3+-package surveys under `D-RD1`'s ceiling), while any retained Tier-3 `plan` run in `planned-build@v1` gets [`OQ-RD2`](#OQ-RD2) Option B's parent bounds and Tier-1 scouts. | 2026-12-03, designer | [Section 5.2](#52-answering-the-same-question-for-the-plan-seat-oq-rd3) | No (Task `rs6`) |
-| [`OQ-SD1`](#OQ-SD1) | **Open (awaits owner decision).** Whether `scouted-design@v1` drops its read-only `open` stage in place (narrowing [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1`), remains intact for explicit opt-in callers (preserving [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way), [`D-DWO1`](../reference/tillr-item-graphs.md#D-DWO1), and [`OQ-RD1`](#OQ-RD1)), or retires alongside `design-from-scouts@v1`. | Open | [Section 10](#10-open-questions) | Unbuilt |
+| <a id="OQ-SD1"></a>[`OQ-SD1`](#OQ-SD1) | **Designer's decision (Option A; pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) because it keeps owner ruling [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) unchanged; owner may overturn).** Keep [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) as `open` then `write` for callers that name it, and decline the filed request to drop `open`. **Rejected:** dropping `open` in place (Option B), and deleting it with [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) (Option C) while four companion-plan tasks still name it. Either needs the owner's dated words first, because both narrow [`OQ-IG2`](../reference/tillr-item-graphs.md#why-its-this-way) to `planned-build@v1`. | 2026-12-25, designer | [Section 10](#10-why-scouted-designv1-keeps-its-open-stage) | Yes (no change needed: the workflow already has both stages) |
