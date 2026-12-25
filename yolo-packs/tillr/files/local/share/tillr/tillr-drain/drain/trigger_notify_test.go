@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/originreconcile"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -578,7 +579,7 @@ func countExaminedEvents(t *testing.T, storePath string) int {
 	return n
 }
 
-func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
+func snapshotParityStore(t *testing.T, storePath, initialTip string) paritySnapshot {
 	t.Helper()
 	s := openFixture(t, storePath)
 	defer s.Close()
@@ -605,6 +606,13 @@ func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
 			if kind == loopEndedKind && objType == "session" {
 				// Each scenario has a different loop session UUID. Keep the
 				// shutdown event in the comparison, but not its local identity.
+				objID = ""
+			}
+			if kind == originreconcile.CursorInitializedKind && objType == "origin" {
+				// Independent repositories have distinct commit identities even when their trees match.
+				if objID != initialTip {
+					t.Errorf("origin cursor initialized at %q, want fixture trunk %q", objID, initialTip)
+				}
 				objID = ""
 			}
 			snap.Events = append(snap.Events, parityEvent{
@@ -674,8 +682,7 @@ func runParityScenario(t *testing.T, withNotify bool) paritySnapshot {
 	writeForkFile(t, filepath.Join(f.root, "briefs", "item-b.md"), "# item-b\n\nSecond item.\n")
 	runGit(t, f.root, "add", "briefs/item-b.md")
 	runGit(t, f.root, "commit", "-qm", "docs: add item-b brief")
-	// Normalize initial commit on main so gated_tree and landed_tree are identical
-	// across the two independent repositories.
+	initialTip := runGit(t, f.root, "rev-parse", TrunkRef)
 	var clockMu sync.Mutex
 	now := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
 	getNow := func() time.Time {
@@ -857,7 +864,7 @@ func runParityScenario(t *testing.T, withNotify bool) paritySnapshot {
 		t.Fatalf("withNotify=%v: Loop.Run did not stop", withNotify)
 	}
 
-	return snapshotParityStore(t, f.storePath)
+	return snapshotParityStore(t, f.storePath, initialTip)
 }
 
 func TestDrainNotifyAndNoNotifyParityUnderSteppedClock(t *testing.T) {

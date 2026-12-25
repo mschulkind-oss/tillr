@@ -87,6 +87,8 @@ func runDefaultLaneRootLoopTest(t *testing.T, withLegacyLanes bool, explicit boo
 	scripts := scratch(t, "scripts")
 	observed := filepath.Join(scripts, "observed.txt")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
+# A health probe runs outside the worktree; only observe the worker turn.
+if [ "${1:-}" = "--probe" ]; then exit 0; fi
 %s
 printf 'work\n' > change.txt
 git add change.txt
@@ -138,7 +140,7 @@ printf 'RESULT: done\n'
 		t.Fatalf("reading adapter observation: %v\nloop output:\n%s", err, out)
 	}
 	if string(raw) != "match\n" {
-		t.Fatalf("adapter directory verdict %q, want match for resolved %s", raw, wantWorktree)
+		t.Fatalf("adapter directory verdict %q, want match for resolved %s\nloop output:\n%s", raw, wantWorktree, out)
 	}
 }
 

@@ -235,6 +235,8 @@ func TestLoopRunsItemInItemWorktreeWithoutStagingPoolLanes(t *testing.T) {
 	observed := filepath.Join(scripts, "observed.txt")
 	wantWorktree := filepath.Join(laneRoot, itemID, "worktree")
 	adapter := writeExecScript(t, scripts, "adapter.sh", fmt.Sprintf(`
+# A health probe runs outside the worktree; only observe the worker turn.
+if [ "${1:-}" = "--probe" ]; then exit 0; fi
 wt_real=""
 if [ -d %q ]; then
   wt_real=$(cd %q && pwd -P)
@@ -285,7 +287,7 @@ printf 'RESULT: done\n'
 		t.Fatalf("reading adapter observation: %v\nloop output:\n%s", err, out)
 	}
 	if !strings.Contains(string(raw), "WT_MATCH=1\n") {
-		t.Fatalf("adapter ran in %q, want PWD matching resolved %s", string(raw), wantWorktree)
+		t.Fatalf("adapter ran in %q, want PWD matching resolved %s\nloop output:\n%s", string(raw), wantWorktree, out)
 	}
 	if !strings.Contains(string(raw), "LANE="+itemID+"\n") {
 		t.Fatalf("adapter TILLR_LANE_ID mismatch: %q, want LANE=%s", string(raw), itemID)

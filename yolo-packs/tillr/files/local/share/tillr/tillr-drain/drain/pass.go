@@ -6060,6 +6060,7 @@ var effectfulPassSteps = []effectfulPassStep{
 			"collect_worktrees",
 			"end_terminal_runs",
 			"clear_item_faults",
+			"release_recovered_infrastructure_repeat",
 			"cancel_stale_edited_runs",
 			"recover_cleared_settle_faults",
 			"signal_gc_collect",

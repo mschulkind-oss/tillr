@@ -221,7 +221,16 @@ func TestFailedJudgeWaitsAndStartsOnlyOnItsOwnBackend(t *testing.T) {
 	l.cfg.Policy.SeatLists = map[string][]string{"review": {"reviewer", "alternate"}}
 	ctx := context.Background()
 	result := &LoopResult{}
-	for _, want := range []int{1, 2, 2} {
+	// The alternate's passing probe cannot clear a repeat hold owned by reviewer.
+	for _, phase := range []struct {
+		starts int
+		probe  string // route probed after checking starts and the item decision
+	}{
+		{starts: 1, probe: "reviewer"},
+		{starts: 2, probe: "alternate"},
+		{starts: 2, probe: "reviewer"},
+		{starts: 3},
+	} {
 		for i := 0; i < 3; i++ {
 			graphPass(t, l, result)
 		}
@@ -234,18 +243,20 @@ func TestFailedJudgeWaitsAndStartsOnlyOnItsOwnBackend(t *testing.T) {
 				}
 			}
 		}
-		if judges != want {
-			t.Fatalf("got %d judge starts, want %d; runs: %+v", judges, want, steps.runs)
+		if judges != phase.starts {
+			t.Fatalf("got %d judge starts, want %d; runs: %+v", judges, phase.starts, steps.runs)
 		}
 		d := decisionFor(t, l, "item-a").decision
-		if want == 1 && (d.Action != ActionHold || d.Reason != ReasonBackendClosed || d.DeferredBy != "reviewer" || !strings.Contains(d.BackendHoldCause, "review harness unavailable")) {
+		if phase.starts == 1 && (d.Action != ActionHold || d.Reason != ReasonBackendClosed || d.DeferredBy != "reviewer" || !strings.Contains(d.BackendHoldCause, "review harness unavailable")) {
 			t.Fatalf("judge was not held with cause: %+v", d)
 		}
-		if want == 2 && (d.Action != ActionHold || d.Reason != ReasonInfrastructureRepeat) {
+		if phase.starts == 2 && (d.Action != ActionHold || d.Reason != ReasonInfrastructureRepeat) {
 			t.Fatalf("identical judge failure was not held: %+v", d)
 		}
-		if err := ProbeBackend(ctx, f.storePath, f.root, "reviewer", []string{"/bin/true"}); err != nil {
-			t.Fatal(err)
+		if phase.probe != "" {
+			if err := ProbeBackend(ctx, f.storePath, f.root, phase.probe, []string{"/bin/true"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

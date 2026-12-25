@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -35,6 +36,26 @@ func (s *landingDesignSteps) Land(ctx context.Context, c Candidate) (LandOutcome
 	s.lands.Add(1)
 	if out, err := exec.CommandContext(ctx, "git", "-C", s.root, "update-ref", "refs/heads/"+TrunkRef, c.HeadSHA).CombinedOutput(); err != nil {
 		return LandOutcome{}, fmt.Errorf("update-ref refs/heads/%s: %v: %s", TrunkRef, err, out)
+	}
+	// Like the real lander, leave a receipt so origin reconciliation recognizes
+	// this as an internal landing. A block answer is not a final item landing.
+	kind := c.LandingKind
+	if c.BlockConflict != nil {
+		kind = land.KindEarly
+	}
+	st, err := store.Open(ctx, s.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		return land.SeedLandings(tx, land.SeedLanding{
+			LandingID: "landing-" + c.RunID, ItemID: c.ItemID, RunID: c.RunID,
+			Kind: kind, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA,
+			TrunkBefore: c.BaseSHA, TrunkAfter: c.HeadSHA,
+		})
+	}); err != nil {
+		return LandOutcome{}, err
 	}
 	return LandOutcome{Result: LandLanded, TrunkAfter: c.HeadSHA}, nil
 }
