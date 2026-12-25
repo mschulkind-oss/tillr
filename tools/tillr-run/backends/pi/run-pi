@@ -475,7 +475,7 @@ fi
 # and their briefs do not name a lane worktree target.
 goal_base=
 target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n 1)
-if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &&
+if [ "${TILLR_ACCESS:-}" != read_only ] && [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &&
     ! grep -Eq '^Run only node .+ on the .+ seat; access: read_only\.$' "$brief"; then
     base_sha_file=$(lane_path "$brief" base_sha)
     if [ ! -r "$base_sha_file" ]; then

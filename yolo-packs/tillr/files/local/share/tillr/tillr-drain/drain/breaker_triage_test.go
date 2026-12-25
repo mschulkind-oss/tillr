@@ -30,7 +30,7 @@ func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
 			if err := s.Stage(t.Context(), StageSpec{
 				ItemID: id, LaneID: "lane-1", RunID: "run-breaker-brief", Backend: "claude",
 				WorkingDir: WorktreeDir, BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef),
-				BreakerTrigger: tc.trigger, BreakerRetryBrief: tc.retry,
+				BreakerTrigger: tc.trigger, BreakerRetryBrief: tc.retry, EndingCapability: run.EndingCallSuspends,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -47,6 +47,9 @@ func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
 				t.Fatalf("brief does not carry %q before the exact saved words suffix:\n%s", tc.heading, raw)
 			}
 			if tc.trigger != "" {
+				if capability, err := stagedEndingCapability(filepath.Dir(brief)); err != nil || capability != run.EndingFooter {
+					t.Fatalf("breaker diagnosis staged landing capability %q, err=%v", capability, err)
+				}
 				for _, want := range []string{"replaces the generic RESULT/OBSTACLE", "summary set to a string containing one JSON object", "file_defect_and_wait", `{"verdict":"escalate_whale","diagnosis":`} {
 					if !strings.Contains(prefix, want) {
 						t.Errorf("mechanic ending brief missing %q", want)

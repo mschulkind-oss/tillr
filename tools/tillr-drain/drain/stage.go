@@ -885,7 +885,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	} else if spec.Isolated {
 		metadataDir = run.NodeDir(laneDir, spec.RunID)
 	}
-	eligibleForCallEnding := (spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks) && !spec.Isolated && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
+	eligibleForCallEnding := (spec.EndingCapability == run.EndingCallSuspends || spec.EndingCapability == run.EndingCallBlocks) && !spec.Isolated && spec.BlockConflict == nil && spec.SplitCall == nil && spec.RewriteCall == nil && !spec.FilingRead && spec.BreakerTrigger == "" && spec.RepeatedUnfixed == nil && !item.IsCommentItem(spec.ItemID) &&
 		((spec.Node == nil && (recorded.Seat == "" || recorded.Seat == "build")) ||
 			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write"))
 	if spec.SessionID != "" {

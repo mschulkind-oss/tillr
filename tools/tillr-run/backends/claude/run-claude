@@ -272,7 +272,7 @@ landing_args=
 landing_answer_retry=
 goal_base=
 target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n 1)
-if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] && [ -r "$(lane_path "$brief" base_sha)" ] &&
+if [ "${TILLR_ACCESS:-}" != read_only ] && [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] && [ -r "$(lane_path "$brief" base_sha)" ] &&
     ! grep -Eq '^Run only node .+ on the .+ seat; access: read_only\.$' "$brief"; then
     goal_base=$(tr -d ' \n' <"$(lane_path "$brief" base_sha)")
 fi
