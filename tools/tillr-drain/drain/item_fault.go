@@ -913,6 +913,20 @@ func (l *Loop) clearStageInfraLine(itemID, lane string) {
 	l.mu.Unlock()
 }
 
+// Start with ready items, not historical clear events. Look up the latest clear
+// before testing its reason, so a newer clear for another reason still wins.
+const recoverableSettleFaultClearsSQL = `SELECT i.item_id, e.payload
+	FROM items i JOIN events e ON e.seq = (
+		SELECT last_clear.seq FROM events last_clear
+		WHERE last_clear.object_id=i.item_id AND last_clear.kind=? AND last_clear.object_type='item'
+		ORDER BY last_clear.seq DESC LIMIT 1)
+	WHERE i.state=? AND json_extract(e.payload, '$.reason')=?
+	  AND json_extract(e.payload, '$.run_id') <> ''
+	  AND NOT EXISTS (SELECT 1 FROM events s
+		WHERE s.object_id=json_extract(e.payload, '$.run_id') AND s.kind=?)
+	  AND NOT EXISTS (SELECT 1 FROM events s
+		WHERE s.object_id=json_extract(e.payload, '$.run_id') AND s.kind IN (?, ?) AND s.seq>e.seq)`
+
 // recoverClearedSettleFaultCandidates restores a cleared settle-failed fault's
 // pinned, verified candidate for settlement when its candidate record was not
 // yet published or its examination had been marked done.
@@ -927,30 +941,27 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 	}
 	var candidates []clearedCandidate
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(
-			`SELECT e.object_id, e.seq, e.payload FROM events e
-			 WHERE e.kind = ? AND e.object_type = 'item'
-			   AND json_extract(e.payload, '$.reason') = ?
-			   AND e.seq = (
-			     SELECT MAX(e2.seq) FROM events e2
-			     WHERE e2.kind = ? AND e2.object_type = 'item' AND e2.object_id = e.object_id
-			   )`,
-			itemFaultClearedKind, ReasonSettleFailed, itemFaultClearedKind,
-		)
+		def, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		if finishedState(def.Parsed, def.Parsed.Ready) {
+			return nil
+		}
+		rows, err := r.Query(recoverableSettleFaultClearsSQL, itemFaultClearedKind, def.Parsed.Ready, ReasonSettleFailed,
+			candidateSupersededKind, examinationDoneKind, RefusalKind)
 		if err != nil {
 			return err
 		}
 		type rawCleared struct {
 			itemID string
-			seq    int64
 			fault  ItemFault
 		}
 		var cleared []rawCleared
 		for rows.Next() {
 			var itemID string
-			var seq int64
 			var payload []byte
-			if err := rows.Scan(&itemID, &seq, &payload); err != nil {
+			if err := rows.Scan(&itemID, &payload); err != nil {
 				rows.Close()
 				return err
 			}
@@ -960,7 +971,7 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 				return err
 			}
 			if fault.RunID != "" {
-				cleared = append(cleared, rawCleared{itemID: itemID, seq: seq, fault: fault})
+				cleared = append(cleared, rawCleared{itemID: itemID, fault: fault})
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -979,18 +990,6 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		items, err := readItems(r)
-		if err != nil {
-			return err
-		}
-		stateByID := make(map[string]string, len(items))
-		for _, it := range items {
-			stateByID[it.ItemID] = it.State
-		}
-		def, err := definition.ForReader(r)
-		if err != nil {
-			return err
-		}
 		hasNodes, err := tableExists(r, "node_runs")
 		if err != nil {
 			return err
@@ -999,29 +998,11 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 			if _, held := faults[cl.itemID]; held {
 				continue
 			}
-			state := stateByID[cl.itemID]
-			if state != def.Parsed.Ready || finishedState(def.Parsed, state) {
-				continue
-			}
 			work := byRun[cl.fault.RunID]
 			if work == nil || (works[cl.itemID] != nil && works[cl.itemID] != work) {
 				continue
 			}
 			if !work.Done && work.Candidate != nil {
-				continue
-			}
-			var superseded bool
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`, candidateSupersededKind, cl.fault.RunID).Scan(&superseded); err != nil {
-				return err
-			}
-			if superseded {
-				continue
-			}
-			var settledAfter bool
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind IN (?, ?) AND object_id = ? AND seq > ?)`, examinationDoneKind, RefusalKind, cl.fault.RunID, cl.seq).Scan(&settledAfter); err != nil {
-				return err
-			}
-			if settledAfter {
 				continue
 			}
 			verified := work.Candidate != nil

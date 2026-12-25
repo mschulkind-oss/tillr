@@ -85,7 +85,30 @@ func TestInputVersionSnapshotMatchesPerItemReads(t *testing.T) {
 	ids := []string{"item-a", "item-b", "item-c", "item-d", "item-e"}
 	f, _ := passFixture(t, ids...)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_cost_usd) VALUES('nullable-run',NULL,'lane-1','fixture','exited',1,1,NULL)`)
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES
+			('nullable-run',NULL,'lane-1','fixture','exited',5,5,99),
+			('a-earlier-start','item-a','lane-1','fixture','exited',1,1,99),
+			('a-earlier-seq','item-a','lane-1','fixture','exited',2,2,1),
+			('a-earlier-rowid','item-a','lane-1','fixture','exited',2,2,2),
+			('a-latest','item-a','lane-1','fixture','exited',2,2,2)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET express=1, roadmap_milestone='m1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO item_criteria (item_id,criterion_id,text,state,claim_class) VALUES ('item-a','owner','review','open','owner-only')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<2000)
+			INSERT INTO items(item_id,title,state,seat,updated_at)
+			SELECT 'history-'||n, 'History', 'in-queue', 'build', 1 FROM history`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id LIKE 'history-%'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at)
+			SELECT 'run-'||item_id, item_id, 'lane-1', 'fixture', 'exited', 3, 3 FROM items WHERE state='landed'`)
 		return err
 	})
 	s, err := store.OpenRead(context.Background(), f.storePath)
@@ -101,6 +124,15 @@ func TestInputVersionSnapshotMatchesPerItemReads(t *testing.T) {
 		bulk, err := readVersionFoldsForItems(r, ids)
 		if err != nil {
 			return err
+		}
+		if len(bulk.inputs.items) != len(ids) || len(bulk.inputs.runs) != len(ids) {
+			t.Fatalf("snapshot loaded %d items and %d run slots for %d decisions", len(bulk.inputs.items), len(bulk.inputs.runs), len(ids))
+		}
+		if latest := bulk.inputs.runs["item-a"].id.String; latest != "a-latest" {
+			t.Fatalf("latest run = %s, want a-latest", latest)
+		}
+		if facts := bulk.inputs.items["item-a"].facts; !facts.Express || facts.RoadmapMilestone != "m1" || !bulk.inputs.ownerOwed["item-a"] {
+			t.Fatalf("missing express, milestone or owner-only criterion: %+v", facts)
 		}
 		for _, id := range ids {
 			d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonNoLane}

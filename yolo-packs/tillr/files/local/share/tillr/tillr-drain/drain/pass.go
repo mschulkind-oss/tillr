@@ -945,6 +945,7 @@ type versionFolds struct {
 
 type inputVersionItem struct {
 	values []any
+	facts  itemRow
 }
 
 type inputVersionRun struct {
@@ -962,11 +963,10 @@ type inputVersionLane struct {
 // Loading these once avoids hundreds of item, run and lane queries while a read transaction
 // is open; sparse facts use the same sql.Null* values as the original per-item reads.
 type inputVersionSnapshot struct {
-	items         map[string]inputVersionItem
-	runs          map[string]inputVersionRun
-	lanes         map[string]inputVersionLane
-	ownerOwed     map[string]bool
-	hasClaimClass bool
+	items     map[string]inputVersionItem
+	runs      map[string]inputVersionRun
+	lanes     map[string]inputVersionLane
+	ownerOwed map[string]bool
 }
 
 func readVersionFolds(r *store.Reader) (versionFolds, error) {
@@ -990,72 +990,75 @@ func readVersionFoldsForItems(r *store.Reader, itemIDs []string) (versionFolds, 
 	if err != nil {
 		return versionFolds{}, err
 	}
-	inputs, err := readInputVersionSnapshot(r)
+	inputs, err := readInputVersionSnapshot(r, itemIDs)
 	if err != nil {
 		return versionFolds{}, err
 	}
 	return versionFolds{works: works, faults: faults, inputs: inputs}, nil
 }
 
-func readInputVersionSnapshot(r *store.Reader) (*inputVersionSnapshot, error) {
-	var hasExpress, hasExclusive, hasClaimClass bool
+func readInputVersionSnapshot(r *store.Reader, itemIDs []string) (*inputVersionSnapshot, error) {
+	inputs := &inputVersionSnapshot{
+		items:     make(map[string]inputVersionItem, len(itemIDs)),
+		runs:      make(map[string]inputVersionRun, len(itemIDs)),
+		lanes:     make(map[string]inputVersionLane),
+		ownerOwed: make(map[string]bool, len(itemIDs)),
+	}
+	if len(itemIDs) == 0 {
+		return inputs, nil
+	}
+	var hasExpress, hasExclusive, hasMilestone, hasClaimClass bool
 	if err := r.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='express'),
 		EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive'),
-		EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasExpress, &hasExclusive, &hasClaimClass); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='roadmap_milestone'),
+		EXISTS(SELECT 1 FROM pragma_table_info('item_criteria') WHERE name='claim_class')`).Scan(&hasExpress, &hasExclusive, &hasMilestone, &hasClaimClass); err != nil {
 		return nil, err
 	}
-	expressColumn, exclusiveColumn := "0", "0"
+	expressColumn, exclusiveColumn, milestoneColumn, ownerOwedColumn := "0", "0", "''", "0"
 	if hasExpress {
-		expressColumn = "express"
+		expressColumn = "i.express"
 	}
 	if hasExclusive {
-		exclusiveColumn = "exclusive"
+		exclusiveColumn = "i.exclusive"
 	}
-	rows, err := r.Query(`SELECT item_id, state, rank, allowed_paths, design_doc, seat, ` + expressColumn + `, ` + exclusiveColumn + `, updated_at, event_seq FROM items`)
+	if hasMilestone {
+		milestoneColumn = "COALESCE(i.roadmap_milestone, '')"
+	}
+	if hasClaimClass {
+		ownerOwedColumn = `EXISTS(SELECT 1 FROM item_criteria c WHERE c.item_id=i.item_id AND c.claim_class='owner-only' AND c.state <> 'done')`
+	}
+	idsJSON, err := json.Marshal(itemIDs)
 	if err != nil {
 		return nil, err
 	}
-	inputs := &inputVersionSnapshot{
-		items:         make(map[string]inputVersionItem),
-		runs:          make(map[string]inputVersionRun),
-		lanes:         make(map[string]inputVersionLane),
-		ownerOwed:     make(map[string]bool),
-		hasClaimClass: hasClaimClass,
+	// Drive the snapshot from decision IDs. The indexed latest-run lookup must
+	// not rank every run in the store just to validate this pass's decisions.
+	rows, err := r.Query(`SELECT i.item_id, i.state, i.rank, i.allowed_paths, i.design_doc, i.seat,
+		`+expressColumn+`, `+exclusiveColumn+`, i.updated_at, i.event_seq, `+milestoneColumn+`,
+		latest.run_id, latest.event_seq, `+ownerOwedColumn+`
+		FROM json_each(?) ids CROSS JOIN items i ON i.item_id=ids.value
+		LEFT JOIN runs latest ON latest.rowid=(SELECT rr.rowid FROM runs rr WHERE rr.item_id=i.item_id
+			ORDER BY rr.started_at DESC, rr.event_seq DESC, rr.rowid DESC LIMIT 1)`, string(idsJSON))
+	if err != nil {
+		return nil, err
 	}
 	for rows.Next() {
-		var id string
+		var id, milestone string
 		var state, rank, allowed, design, seat sql.NullString
-		var express, exclusive bool
+		var express, exclusive, ownerOwed bool
 		var updated, seq int64
-		if err := rows.Scan(&id, &state, &rank, &allowed, &design, &seat, &express, &exclusive, &updated, &seq); err != nil {
+		var run inputVersionRun
+		if err := rows.Scan(&id, &state, &rank, &allowed, &design, &seat, &express, &exclusive, &updated, &seq, &milestone, &run.id, &run.seq, &ownerOwed); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		inputs.items[id] = inputVersionItem{values: []any{state, rank, allowed, design, seat, express, exclusive, updated, seq}}
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = r.Query(`SELECT item_id, run_id, event_seq FROM (
-		SELECT item_id, run_id, event_seq, ROW_NUMBER() OVER (
-			PARTITION BY item_id ORDER BY started_at DESC, event_seq DESC, rowid DESC) AS row_number
-		FROM runs WHERE item_id IS NOT NULL) ranked_runs WHERE row_number = 1`)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id string
-		var run inputVersionRun
-		if err := rows.Scan(&id, &run.id, &run.seq); err != nil {
-			rows.Close()
-			return nil, err
+		inputs.items[id] = inputVersionItem{
+			values: []any{state, rank, allowed, design, seat, express, exclusive, updated, seq},
+			facts:  itemRow{ItemID: id, State: state.String, Rank: rank.String, Express: express, RoadmapMilestone: milestone},
 		}
 		inputs.runs[id] = run
+		inputs.ownerOwed[id] = ownerOwed
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1084,26 +1087,6 @@ func readInputVersionSnapshot(r *store.Reader) (*inputVersionSnapshot, error) {
 		return nil, err
 	}
 
-	if hasClaimClass {
-		rows, err = r.Query(`SELECT DISTINCT item_id FROM item_criteria WHERE claim_class='owner-only' AND state <> 'done'`)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			inputs.ownerOwed[id] = true
-		}
-		if err := rows.Close(); err != nil {
-			return nil, err
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	}
 	return inputs, nil
 }
 
@@ -1742,22 +1725,19 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err != nil {
 			return err
 		}
-		planItems, err := readItems(r)
-		if err != nil {
-			return err
-		}
 		var cutoffState heavy.CutoffState
 		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
 			return err
 		}
 		cutoffSnapshot.active = cutoffState.Cutoff != nil && cutoffState.Cutoff.Rank != ""
-		cutoffSnapshot.below = make(map[string]bool, len(planItems))
+		cutoffSnapshot.below = make(map[string]bool, len(folds.inputs.items))
 		if cutoffSnapshot.active {
 			cutoffSnapshot.target = cutoffState.Cutoff.Target
 		}
-		expressByID = make(map[string]bool, len(planItems))
-		finishedByID = make(map[string]bool, len(planItems))
-		for _, row := range planItems {
+		expressByID = make(map[string]bool, len(folds.inputs.items))
+		finishedByID = make(map[string]bool, len(folds.inputs.items))
+		for _, input := range folds.inputs.items {
+			row := input.facts
 			expressByID[row.ItemID] = row.Express
 			finishedByID[row.ItemID] = finishedState(declaredDef, row.State)
 			if cutoffSnapshot.active && passItemBelowCutoff(cutoffState.Cutoff, row) {

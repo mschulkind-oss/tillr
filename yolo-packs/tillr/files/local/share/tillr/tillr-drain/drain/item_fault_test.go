@@ -541,3 +541,99 @@ func TestAttemptZeroFaultHoldClearedBeforeAttemptOneLaunch(t *testing.T) {
 		})
 	})
 }
+
+func TestRecoverClearedSettleFaultCandidatesSkipsInertHistory(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "settled", "superseded", "newer-clear", "refused", "recoverable")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<2000)
+			INSERT INTO items(item_id,title,state,seat,updated_at)
+			SELECT 'history-'||n, 'History', 'in-queue', 'build', 1 FROM history`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id LIKE 'history-%'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,revision,payload)
+			SELECT 1, ?, 'item', item_id, 1, json_object('reason', ?, 'run_id', 'run-'||item_id)
+			FROM items WHERE state='landed'`, itemFaultClearedKind, ReasonSettleFailed); err != nil {
+			return err
+		}
+		for _, id := range []string{"settled", "superseded", "newer-clear", "refused", "recoverable"} {
+			if err := appendEffectOn(tx, itemFaultClearedKind, "item", id, ItemFault{ItemID: id, Reason: ReasonSettleFailed, RunID: "run-" + id}, l.cfg.Now()); err != nil {
+				return err
+			}
+		}
+		if err := appendEffectOn(tx, itemFaultClearedKind, "item", "newer-clear", ItemFault{ItemID: "newer-clear", Reason: ReasonStageFailed}, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, "run-settled", map[string]string{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, RefusalKind, "run-refused", map[string]string{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return appendEffect(tx, candidateSupersededKind, "run-superseded", map[string]string{}, l.cfg.Now())
+	})
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		args := []any{itemFaultClearedKind, StateInQueue, ReasonSettleFailed, candidateSupersededKind, examinationDoneKind, RefusalKind}
+		plan, err := r.Query("EXPLAIN QUERY PLAN "+recoverableSettleFaultClearsSQL, args...)
+		if err != nil {
+			return err
+		}
+		defer plan.Close()
+		var readySearch, clearSearch bool
+		for plan.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := plan.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
+			t.Log(detail)
+			readySearch = readySearch || strings.Contains(detail, "SEARCH i USING COVERING INDEX items_state (state=?)")
+			clearSearch = clearSearch || strings.Contains(detail, "SEARCH last_clear USING INDEX idx_events_object_kind_seq (object_id=? AND kind=?)")
+			if strings.HasPrefix(detail, "SCAN ") {
+				t.Errorf("recovery plan scans history: %s", detail)
+			}
+		}
+		if err := plan.Err(); err != nil {
+			return err
+		}
+		if err := plan.Close(); err != nil {
+			return err
+		}
+		if !readySearch || !clearSearch {
+			t.Error("recovery must use the ready-state and item-scoped clear indexes")
+		}
+		rows, err := r.Query(recoverableSettleFaultClearsSQL, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var candidates []string
+		for rows.Next() {
+			var id string
+			var payload []byte
+			if err := rows.Scan(&id, &payload); err != nil {
+				return err
+			}
+			candidates = append(candidates, id)
+		}
+		if len(candidates) != 1 || candidates[0] != "recoverable" {
+			t.Errorf("recoverable clears = %v, want only recoverable", candidates)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, examinationDoneKind, "run-recoverable", map[string]string{}, l.cfg.Now())
+	})
+	before := pendingFolds.Load()
+	if err := l.recoverClearedSettleFaultCandidates(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingFolds.Load() - before; got != 0 {
+		t.Fatalf("recovery entered pending history %d times without an eligible clear", got)
+	}
+}
