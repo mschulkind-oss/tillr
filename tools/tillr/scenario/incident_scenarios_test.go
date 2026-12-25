@@ -396,8 +396,8 @@ func TestScenarioIncidentRepairWithRedForkCheck(t *testing.T) {
 	}
 }
 
-// Row 3: A later landing does not erase a red after-merge proof. The trunk stays
-// red, the proof evidence remains recorded, and main is never rewritten.
+// Row 3: An unrelated landing neither erases a red after-merge proof nor starts
+// a new one. The failing check is still unproved, and main is never rewritten.
 func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 	t.Parallel()
 	acquireWorld(t)
@@ -522,7 +522,7 @@ func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 	}
 	defer s.Close()
 
-	var reverts, fixers, redProofs int
+	var reverts, fixers, redProofs, startsAfterRed int
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.revert'`).Scan(&reverts); err != nil {
 			return err
@@ -530,17 +530,23 @@ func TestScenarioIncidentRedVerdictWithLaterLanding(t *testing.T) {
 		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&fixers); err != nil {
 			return err
 		}
-		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = 'drain.heavy-progress'
+		return r.QueryRow(`WITH red_proofs AS (
+			SELECT seq FROM events WHERE kind = 'drain.heavy-progress'
 			AND json_extract(payload, '$.phase') = 'ended'
-			AND json_extract(payload, '$.outcome') = 'red'`).Scan(&redProofs)
+			AND json_extract(payload, '$.outcome') = 'red'
+		)
+		SELECT (SELECT COUNT(*) FROM red_proofs), COUNT(*)
+		FROM events WHERE kind = 'drain.heavy-progress'
+		AND json_extract(payload, '$.phase') = 'started'
+		AND seq > (SELECT MIN(seq) FROM red_proofs)`).Scan(&redProofs, &startsAfterRed)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if reverts != 0 || fixers != 0 {
 		t.Fatalf("after-merge red proof created reverts=%d fixers=%d, want neither\noutput:\n%s", reverts, fixers, out)
 	}
-	if redProofs != 2 {
-		t.Fatalf("red heavy proofs = %d, want 2 (one before and one after the later landing)\noutput:\n%s", redProofs, out)
+	if redProofs != 1 || startsAfterRed != 0 {
+		t.Fatalf("red heavy proofs = %d, proof starts after red = %d; want 1 red proof and no restart after the unrelated landing\noutput:\n%s", redProofs, startsAfterRed, out)
 	}
 	for _, id := range []string{"item-red", "item-later"} {
 		if state := queryItemState(t, ctx, w.StorePath, id); state != "landed" {
