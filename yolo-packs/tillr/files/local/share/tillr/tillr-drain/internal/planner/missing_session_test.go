@@ -32,3 +32,22 @@ func TestMissingSessionFailureDoesNotCloseBackend(t *testing.T) {
 		t.Fatal("missing session in the log tail not recognized")
 	}
 }
+
+// Claude Code's own missing-session diagnostic is "No conversation found with session ID: <id>".
+// A resumed Claude node whose conversation is gone must take the same stale-session retry as
+// pi's wording, not repeat the resume until it holds as an identical infrastructure ending.
+func TestMissingClaudeConversationIsMissingSession(t *testing.T) {
+	t.Parallel()
+	const stale = "6cfa7dab-533d-4123-be64-8c7d529a6d98"
+	exit1 := 1
+	failed := run.Record{State: run.StateExited, ExitCode: &exit1, EndCause: run.EndNormalExit, StderrTail: "No conversation found with session ID: " + stale}
+	if !IsMissingSessionFailure(failed, "") {
+		t.Fatal("claude missing conversation in stderr not recognized")
+	}
+	if !IsMissingSessionFailure(run.Record{State: run.StateExited, ExitCode: &exit1, EndCause: run.EndNormalExit}, "No conversation found with session ID: "+stale) {
+		t.Fatal("claude missing conversation in the log tail not recognized")
+	}
+	if IsMissingSessionFailure(run.Record{State: run.StateExited, ExitCode: &exit1, EndCause: run.EndNormalExit, StderrTail: "No conversation found to continue"}, "") {
+		t.Fatal("a missing-conversation message without a session id was treated as a stale session")
+	}
+}

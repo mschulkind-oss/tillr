@@ -128,7 +128,9 @@ func IsMissingSessionFailure(rec run.Record, log string) bool {
 	return false
 }
 
-var missingSessionDiagnostic = regexp.MustCompile(`No session found matching '[^']+'`)
+// missingSessionDiagnostic matches the harness's explicit missing-session messages: pi's
+// "No session found matching '<id>'" and Claude Code's "No conversation found with session ID: <id>".
+var missingSessionDiagnostic = regexp.MustCompile(`No session found matching '[^']+'|No conversation found with session ID: \S+`)
 
 // HasMissingSessionDiagnostic matches the harness's explicit missing-session message.
 func HasMissingSessionDiagnostic(s string) bool {

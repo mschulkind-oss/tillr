@@ -13,6 +13,18 @@ import (
 // not a broken backend. The retry must leave the backend open and start a new session
 // rather than resume the missing id again, which is what closed every other item's backend.
 func TestWorkflowMissingResumedSessionRetriesFreshWithoutClosingBackend(t *testing.T) {
+	const stale = "dfff5f1b-644d-4d84-94a8-daf4640569fc"
+	t.Run("pi", func(t *testing.T) {
+		runMissingResumedSessionRetry(t, "No session found matching '"+stale+"'", stale)
+	})
+	// Claude Code's wording for the same missing conversation; a repeat of it held the item
+	// as an identical infrastructure ending instead of retrying fresh.
+	t.Run("claude", func(t *testing.T) {
+		runMissingResumedSessionRetry(t, "No conversation found with session ID: "+stale, stale)
+	})
+}
+
+func runMissingResumedSessionRetry(t *testing.T, words, stale string) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
 	l.cfg.Policy.Backends["alternate"] = l.cfg.Policy.Backends["fixture"]
@@ -22,7 +34,6 @@ func TestWorkflowMissingResumedSessionRetriesFreshWithoutClosingBackend(t *testi
 		t.Fatalf("claim: %v %v", ok, err)
 	}
 	d := p.decision
-	const stale = "dfff5f1b-644d-4d84-94a8-daf4640569fc"
 	// The node is continuing the session it staged, which the harness no longer has. The
 	// session is bound both on the decision and in node_sessions, as a continuation is.
 	d.RunRequest.Resume, d.RunRequest.SessionTurn = true, true
@@ -41,7 +52,7 @@ func TestWorkflowMissingResumedSessionRetriesFreshWithoutClosingBackend(t *testi
 	rec := run.Record{
 		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
 		State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
-		StderrTail: "No session found matching '" + stale + "'",
+		StderrTail: words,
 		StartedAt:  "2026-11-18T00:00:00Z", FinishedAt: "2026-11-18T00:00:01Z",
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
