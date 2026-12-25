@@ -235,3 +235,4 @@ table tillr-drain ready_step_holds
 table tillr-drain retries
 table tillr-drain telemetry_samples
 table tillr-drain trunk_rewrites
+table tillr-drain heavy_proof_summary

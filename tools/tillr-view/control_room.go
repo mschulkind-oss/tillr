@@ -699,17 +699,37 @@ func projectControlRoomTrunkSQL(r *store.Reader, now time.Time, landings []landi
 		return out, err
 	}
 
-	rows, err := r.Query(`SELECT ts, tip_sha, phase, fixer_id FROM (
+	// The heavy-proof summary answers in O(1) when it is current. A store it is missing from
+	// or stale on is read the legacy way, read-only, over the newest 200 progress events.
+	summary, usable, err := readHeavyProofSummary(r)
+	if err != nil {
+		return out, err
+	}
+	if usable {
+		hasHeavyProof = summary.headSeq > 0
+		if summary.fixerID != "" {
+			lastFixerID = summary.fixerID
+		}
+		durationsMS = summary.durationsMS
+		inFlight = summary.inFlight
+		currentSHA = summary.inFlightSHA
+		currentStartMS = summary.inFlightStartMS
+		lastEndedSHA = summary.lastEndedSHA
+	}
+	var rows *sql.Rows
+	if !usable {
+		rows, err = r.Query(`SELECT ts, tip_sha, phase, fixer_id FROM (
 		SELECT seq, ts,
 			COALESCE(json_extract(payload, '$.tip_sha'), '') AS tip_sha,
 			COALESCE(json_extract(payload, '$.phase'), '') AS phase,
 			COALESCE(json_extract(payload, '$.fixer_id'), '') AS fixer_id
 		FROM events WHERE kind = 'drain.heavy-progress' AND json_valid(payload)
 		ORDER BY seq DESC LIMIT 200) ORDER BY seq ASC`)
+	}
 	if err != nil && !isMissingTable(err) {
 		return out, err
 	}
-	if err == nil {
+	if rows != nil {
 		defer rows.Close()
 		for rows.Next() {
 			var tsMS int64

@@ -9,6 +9,7 @@ package schema
 
 import (
 	_ "github.com/mschulkind-oss/tillr-drain/internal/pendingprojection"
+	_ "github.com/mschulkind-oss/tillr-drain/projections"
 	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"

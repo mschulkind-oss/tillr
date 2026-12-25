@@ -70,6 +70,7 @@ table drain_sessions
 table drain_passes
 table drain_pass_spend
 table drain_runtime_config
+table heavy_proof_summary
 table node_runs
 table node_reused
 table graph_revisions
