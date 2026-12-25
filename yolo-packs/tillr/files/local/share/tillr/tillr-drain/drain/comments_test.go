@@ -366,6 +366,15 @@ func TestCommentPathTwice(t *testing.T) {
 	if steps.sessions[0] != steps.sessions[1] {
 		t.Fatalf("session changed %v", steps.sessions)
 	}
+	// The resumed run must launch in resume mode on the recorded session, not as a new
+	// session: a new launch passes --session-id for an existing session, which the harness
+	// refuses ("already in use"). It still receives its staged brief as the resume prompt.
+	if r := steps.requests[0]; r.Resume || r.SessionTurn || r.ResumePrompt != "" {
+		t.Fatalf("new run request = %+v, want no resume", r)
+	}
+	if r := steps.requests[1]; !r.Resume || r.SessionTurn || r.FreshSession || r.ResumePrompt != steps.briefs[1] {
+		t.Fatalf("resumed run request = %+v (resume prompt is %d bytes, brief %d bytes), want resume mode carrying the staged brief", r, len(r.ResumePrompt), len(steps.briefs[1]))
+	}
 	for i, name := range []string{"comment-new-task.txt", "comment-resumed-task.txt"} {
 		_, task, ok := strings.Cut(steps.briefs[i], "## Task\n\n")
 		if !ok {

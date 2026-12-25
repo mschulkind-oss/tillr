@@ -3861,7 +3861,11 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 					}
 				}
 				if runMain {
-					record, log, err = l.runRestartable(runCtx, req)
+					if deskErr := resumeDeskRequest(&req, d, l.laneDirPath(d.LaneID)); deskErr != nil {
+						err = deskErr
+					} else {
+						record, log, err = l.runRestartable(runCtx, req)
+					}
 				}
 			}
 			if err == nil {

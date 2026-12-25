@@ -272,6 +272,33 @@ func (l *Loop) stageComment(ctx context.Context, d *Decision, spec *StageSpec) e
 	return l.forwardCommentsToRunningPieces(ctx, d.ItemID)
 }
 
+// resumeDeskRequest makes a desk run that resumes a recorded designer session a resume
+// launch. A resumed-* designer reason pins the recorded session id, but sets neither Resume
+// nor SessionTurn, so the run face launches a new session and passes --session-id for a
+// session that already exists; the harness refuses that as "already in use", and the item
+// takes a resume-failed hold. A resumed session receives its resume prompt in place of the
+// staged brief (docs/reference/tillr-designer-sessions.md, "The staged brief and the one
+// fallback"), so the prompt is this run's staged brief and the comments survive. SessionTurn
+// is left unset: seat selection, lane reset and node-base choice read it.
+func resumeDeskRequest(req *run.Request, d Decision, laneDir string) error {
+	if req == nil || !strings.HasPrefix(d.DesignerReason, "resumed-") || d.DesignerSessionID == "" {
+		return nil
+	}
+	if !item.IsCommentItem(d.ItemID) && d.DeskDocument == "" {
+		return nil
+	}
+	if req.FreshSession || req.Resume || req.SessionTurn {
+		return nil
+	}
+	brief, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+	if err != nil {
+		return fmt.Errorf("reading the desk run's staged brief: %w", err)
+	}
+	req.Resume = true
+	req.ResumePrompt = string(brief)
+	return nil
+}
+
 // recordDesigner reads only settled messages, never partial usage snapshots. Absent
 // provider measurements stay NULL; neither the wall clock nor settings invent them.
 func (l *Loop) recordDesigner(ctx context.Context, decision Decision, rec run.Record) error {
