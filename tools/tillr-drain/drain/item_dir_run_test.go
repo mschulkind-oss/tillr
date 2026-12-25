@@ -288,9 +288,13 @@ func TestItemDirectoryIdleEpochsOrdinaryAgentsWhyAndForkCheckout(t *testing.T) {
 		if _, ok := l.idleLaneEpochs()["item-a"]; ok {
 			t.Fatalf("idleLaneEpochs included non-existent item-a")
 		}
-		// Once the item worktree directory exists, idleLaneEpochs tracks it even
-		// though item-a is not in l.cfg.Lanes.
+		// Stage registers the item directory in the lane index. The epoch scan
+		// tracks it through that index even though item-a is not in cfg.Lanes.
 		if err := os.MkdirAll(l.lanePath("item-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stager := &LaneStager{Store: f.storePath}
+		if err := stager.indexLaneDir(context.Background(), "item-a", "item-a", l.laneDirPath("item-a"), l.cfg.Now()); err != nil {
 			t.Fatal(err)
 		}
 		before := l.idleLaneEpochs()

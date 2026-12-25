@@ -12,9 +12,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func assertMissingWorktreeRetry(t *testing.T, f refusalLoopFixture, l *Loop, rec run.Record) {
+	t.Helper()
+	next := mustPlan(t, l)[0].decision
+	if next.Action != ActionRetry || next.ItemID != rec.ItemID || next.SupersedesRunID != rec.RunID || next.RunRequest == nil || next.RunRequest.RunID == rec.RunID {
+		t.Fatalf("next plan = %+v, want a new retry of %s for %s", next, rec.RunID, rec.ItemID)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		retries, err := readRetriesForItems(r, []string{rec.ItemID})
+		if err != nil {
+			return err
+		}
+		if retry := retries[rec.ItemID]; retry.RetryID != next.RetryID || retry.RequestedBy != selfheal.RetryBy {
+			t.Fatalf("retry authorization = %+v, want drain self-heal authorization for %s", retry, next.RetryID)
+		}
+		return nil
+	})
+}
 
 func readMissingWorktreeSettled(t *testing.T, f refusalLoopFixture, runID string) (MissingWorktreeSettled, bool) {
 	t.Helper()
@@ -119,10 +138,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 		}
 
 		// The item is offered again on the next pass.
-		nextPlan := mustPlan(t, l)[0].decision
-		if nextPlan.Action != ActionDispatch || nextPlan.ItemID != d.ItemID {
-			t.Fatalf("next plan = %+v, want ActionDispatch for %s", nextPlan, d.ItemID)
-		}
+		assertMissingWorktreeRetry(t, f, l, rec)
 	})
 
 	t.Run("preserved-ref-kept", func(t *testing.T) {
@@ -158,10 +174,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 		if !settled.WorkKept || settled.KeptRef != preservedPrefix+rec.RunID {
 			t.Fatalf("missing-worktree record = %+v, want WorkKept=true with preserved ref", settled)
 		}
-		nextPlan := mustPlan(t, l)[0].decision
-		if nextPlan.Action != ActionDispatch || nextPlan.ItemID != d.ItemID {
-			t.Fatalf("next plan = %+v, want ActionDispatch for %s", nextPlan, d.ItemID)
-		}
+		assertMissingWorktreeRetry(t, f, l, rec)
 	})
 
 	t.Run("recorded-candidate-kept", func(t *testing.T) {
@@ -589,10 +602,15 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 				t.Fatalf("missing-worktree record = %+v, want WorkKept=false", settled)
 			}
 
-			// Item must be immediately dispatchable on the next pass, not wedged.
-			next := mustPlan(t, l)[0].decision
-			if next.Action != ActionDispatch || next.ItemID != d.ItemID {
-				t.Fatalf("next plan = %+v, want ActionDispatch for %s", next, d.ItemID)
+			// The interrupted resume is reoffered as ordinary work; terminal
+			// unjudged runs receive an automatic retry authorization.
+			if tc.resumeAfterRestart {
+				next := mustPlan(t, l)[0].decision
+				if next.Action != ActionDispatch || next.ItemID != d.ItemID {
+					t.Fatalf("next plan = %+v, want ActionDispatch for %s", next, d.ItemID)
+				}
+			} else {
+				assertMissingWorktreeRetry(t, f, l, rec)
 			}
 		})
 	}
@@ -859,10 +877,7 @@ func TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop(t *testing.T) 
 			return nil
 		})
 
-		next := mustPlan(t, l)[0].decision
-		if next.Action != ActionDispatch || next.ItemID != d.ItemID {
-			t.Fatalf("next plan = %+v, want ActionDispatch for %s", next, d.ItemID)
-		}
+		assertMissingWorktreeRetry(t, f, l, rec)
 	})
 
 	t.Run("failed-designer-resume", func(t *testing.T) {

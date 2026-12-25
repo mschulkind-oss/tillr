@@ -60,6 +60,7 @@ func TestKeptLaneAppendsRegisteredEventAndDeduplicates(t *testing.T) {
 	}
 
 	f, l, c := heldCandidateFixture(t)
+	l.cfg.Steps = streamSteps{&recordingSteps{}, f.root}
 	if err := l.holdItemFault(context.Background(), c, StopGateHarnessError, "gate failed"); err != nil {
 		t.Fatal(err)
 	}

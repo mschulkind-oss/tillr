@@ -423,6 +423,14 @@ func TestHeldCandidateKeepsLaneWhenForeignRunStreamIsOpenForWriting(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
+
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w = &pendingWork{Decision: mustPlan(t, l)[0].decision, Candidate: &c}
+	if released, err := l.releaseHeldCandidate(context.Background(), w, "gate-failed"); err != nil || !released {
+		t.Fatalf("closed historical stream still kept lane: released=%v err=%v", released, err)
+	}
 }
 
 // Reproduces the 2026-11-23 lane-2 hold: a historical run on the lane recorded a

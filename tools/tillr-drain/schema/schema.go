@@ -147,6 +147,8 @@ func init() {
 	if err := store.RegisterDDL("drain-event-indexes", `
 CREATE INDEX IF NOT EXISTS events_call_offered_run ON events(json_extract(payload, '$.run_id')) WHERE kind = 'call.offered' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_drain_started_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.started' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_drain_lane_history ON events(json_extract(payload, '$.decision.lane_id'), object_id)
+ WHERE kind IN ('drain.started', 'drain.staged', 'drain.node-advanced', 'drain.graph-changed', 'drain.candidate-assigned') AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_node_advanced_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.node-advanced' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_graph_changed_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.graph-changed' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_drain_refusal_item ON events(json_extract(payload, '$.item_id')) WHERE kind = 'drain.refusal' AND json_valid(payload);

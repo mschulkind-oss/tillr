@@ -58,6 +58,15 @@ func (l *Loop) candidateResetBlocked(r *store.Reader, c Candidate, here *LoopOwn
 			settled[node.RunID] = node.Outcome == "passed" || node.Outcome == "handled-fail" || node.Outcome == "skipped"
 		}
 	}
+	locator, _ := l.cfg.Steps.(runStreamLocator)
+	foreignLive := func(id string, w *pendingWork) bool {
+		for _, owner := range []*LoopOwner{w.Owner, w.Examiner} {
+			if fromOtherDomain(owner, here) && foreignRunLive(locator, id, owner.Domain, here.Domain) {
+				return true
+			}
+		}
+		return false
+	}
 	for id, w := range history {
 		if !w.Done && !w.LaneReleased && w.Decision.LaneID == c.LaneID && id != c.RunID && !settled[id] &&
 			(w == works[w.Decision.ItemID] || membersOfAttempt[id]) {
@@ -67,11 +76,22 @@ func (l *Loop) candidateResetBlocked(r *store.Reader, c Candidate, here *LoopOwn
 			if live[id] {
 				return "lane has a live run " + id, nil
 			}
-			locator, _ := l.cfg.Steps.(runStreamLocator)
-			for _, owner := range []*LoopOwner{w.Owner, w.Examiner} {
-				if fromOtherDomain(owner, here) && foreignRunLive(locator, id, owner.Domain, here.Domain) {
-					return "lane may have a live run in another process domain", nil
-				}
+			if foreignLive(id, w) {
+				return "lane may have a live run in another process domain", nil
+			}
+		}
+	}
+	historical, err := readLaneRunHistory(r, c.LaneID, history)
+	if err != nil {
+		return "", err
+	}
+	for id, w := range historical {
+		if w.Decision.LaneID == c.LaneID || membersOfAttempt[id] {
+			if live[id] {
+				return "lane has a live run " + id, nil
+			}
+			if foreignLive(id, w) {
+				return "lane may have a live run in another process domain", nil
 			}
 		}
 	}
@@ -147,6 +167,43 @@ func (l *Loop) candidateResetBlocked(r *store.Reader, c Candidate, here *LoopOwn
 		}
 	}
 	return "", nil
+}
+
+// Terminal items leave the active pending projection, but their run faces may
+// still be writing. Read the lane's historical claims even without a runs row:
+// a face can open its streams before it records a run.
+func readLaneRunHistory(r *store.Reader, lane string, active map[string]*pendingWork) (map[string]*pendingWork, error) {
+	rows, err := r.Query(`SELECT DISTINCT object_id FROM events
+ WHERE kind IN ('drain.started', 'drain.staged', 'drain.node-advanced', 'drain.graph-changed', 'drain.candidate-assigned')
+   AND json_valid(payload) AND json_extract(payload, '$.decision.lane_id')=? AND object_id IS NOT NULL`, lane)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if active[id] == nil {
+			ids = append(ids, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	events, err := r.EventsForObjects(0, ids, pendingHistoryKinds...)
+	if err != nil {
+		return nil, err
+	}
+	state := newPendingHistoryState()
+	if err := foldPendingHistory(r, 0, state, events); err != nil {
+		return nil, err
+	}
+	return state.ByRun, nil
 }
 
 func itemEndedInStore(r *store.Reader, itemID string, declared **definition.Record, cache map[string]bool) (bool, error) {
