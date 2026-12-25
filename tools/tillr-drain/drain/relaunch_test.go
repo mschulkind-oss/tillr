@@ -500,6 +500,7 @@ func TestResumedWorkflowNodeKilledByRelaunchMarksInterruptedAndPreservesCommit(t
 	writeForkFile(t, filepath.Join(wt, "tools/item-a/node2.txt"), "node2 committed\n")
 	runGit(t, wt, "add", ".")
 	runGit(t, wt, "commit", "-qm", "node2 commit")
+	commit := runGit(t, wt, "rev-parse", "HEAD")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		rec := run.Record{
 			RunID:        req.RunID,
@@ -559,13 +560,14 @@ func TestResumedWorkflowNodeKilledByRelaunchMarksInterruptedAndPreservesCommit(t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Run pass on next so stageDispatches preserves node two's clean committed work and starts it.
-	if _, err := next.pass(context.Background(), result); err != nil {
-		t.Fatal(err)
-	}
+	// Preservation runs in restart staging, which can outlive the pass.
+	report := graphRestartPassResult(t, next, result)
 	ref := preservedPrefix + req.RunID
 	if out := runGit(t, f.root, "for-each-ref", "--format=%(refname)", ref); strings.TrimSpace(out) != ref {
-		t.Fatalf("preserved ref %s missing for clean committed workflow node: %q", ref, out)
+		t.Fatalf("preserved ref %s missing for clean committed workflow node: %q\n%s", ref, out, report)
+	}
+	if got := runGit(t, f.root, "rev-parse", ref+"^1"); got != commit {
+		t.Fatalf("preserved ref %s parent = %s, want node two commit %s", ref, got, commit)
 	}
 }
 
