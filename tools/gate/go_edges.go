@@ -500,12 +500,29 @@ func holdsGoPackage(dir string) bool {
 	return false
 }
 
+// edgeRepoRoot returns the nearest directory at or above start that holds
+// tools/gate/go-test-edges.json, so the check reads the repository manifest whether it runs
+// from the repository root or from inside tools/gate. Without a manifest it returns start.
+func edgeRepoRoot(start string) string {
+	for dir := start; ; {
+		if info, err := os.Stat(filepath.Join(dir, "tools", "gate", "go-test-edges.json")); err == nil && !info.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return start
+		}
+		dir = parent
+	}
+}
+
 func cmdGoEdges(args []string) int {
-	root, err := os.Getwd()
+	cwd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-edges: could not judge: %v\n", err)
 		return 4
 	}
+	root := edgeRepoRoot(cwd)
 	findings, err := missingSourceScanningEdges(root)
 	if err != nil {
 		if os.IsNotExist(err) || os.IsPermission(err) {

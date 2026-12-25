@@ -151,3 +151,26 @@ func TestGoEdgesParityIgnoresSyntheticTestModules(t *testing.T) {
 		t.Fatalf("findings = %q, want synthetic module ignored", got)
 	}
 }
+
+func TestGoEdgesRootIsFoundFromInsideTheGateModule(t *testing.T) {
+	t.Parallel()
+	root := writeEdgeFixture(t, map[string]string{
+		"tools/gate/go-test-edges.json": "{}\n",
+		"tools/gate/go.mod":             "module example\n",
+	})
+	// `go run . go-edges` runs in tools/gate; the manifest lives at the repository root.
+	if got := edgeRepoRoot(filepath.Join(root, "tools", "gate")); got != root {
+		t.Fatalf("edgeRepoRoot from tools/gate = %q, want %q", got, root)
+	}
+	if got := edgeRepoRoot(root); got != root {
+		t.Fatalf("edgeRepoRoot from the root = %q, want %q", got, root)
+	}
+}
+
+func TestGoEdgesRootFallsBackToTheStartWithoutAManifest(t *testing.T) {
+	t.Parallel()
+	start := t.TempDir()
+	if got := edgeRepoRoot(start); got != start {
+		t.Fatalf("edgeRepoRoot without a manifest = %q, want the start %q", got, start)
+	}
+}
