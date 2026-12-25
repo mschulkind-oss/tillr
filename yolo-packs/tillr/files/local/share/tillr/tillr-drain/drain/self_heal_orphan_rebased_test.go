@@ -1162,3 +1162,94 @@ func TestStaleItemBaseUnlandedLaneHoldsOnceNamingClass(t *testing.T) {
 		return nil
 	})
 }
+
+// staleResultReceiptFixture writes a receipt whose rebased_to_head is an obsolete commit off HEAD
+// and whose effective base is still valid, and returns the receipt path and the stale head.
+func staleResultReceiptFixture(t *testing.T, f refusalLoopFixture, l *Loop, runID string) (string, string) {
+	t.Helper()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+	runGit(t, f.root, "checkout", "-q", "-b", "side-stale-hold", base)
+	writeForkFile(t, filepath.Join(f.root, "stale-hold.txt"), "stale\n")
+	runGit(t, f.root, "add", "stale-hold.txt")
+	runGit(t, f.root, "commit", "-qm", "obsolete rebase result for hold")
+	staleHead := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    base,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: base,
+		RebasedFromHead:  base,
+		RebasedToHead:    staleHead,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return rbPath, staleHead
+}
+
+// TestReleaseStaleRebasedResultHoldClearsAfterRecovery reproduces the live stall: a settle-failed hold
+// from the strict check on an obsolete rebased_to_head was never released, because no release rule
+// matched it and automatic recovery only runs at run admission. The release now settles the receipt
+// through recovery and clears the hold once the receipt is gone.
+func TestReleaseStaleRebasedResultHoldClearsAfterRecovery(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	runID := "run-item-a-stale-hold"
+	rbPath, staleHead := staleResultReceiptFixture(t, f, l, runID)
+
+	detail := "settle: " + trunkgreen.RebasedBaseFile + " rebased_to_head " + staleHead + " is not an ancestor of HEAD"
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("stale receipt %s not removed by release, stat err = %v", rbPath, statErr)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatal("stale rebased_to_head settle-failed hold was not released after recovery")
+		}
+		return nil
+	})
+}
+
+// TestReleaseStaleRebasedResultHoldKeptWithoutReceipt verifies the release clears nothing it cannot
+// settle: with no receipt on disk, the same settle-failed hold stays held.
+func TestReleaseStaleRebasedResultHoldKeptWithoutReceipt(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	runID := "run-item-a-no-receipt"
+	rbPath, staleHead := staleResultReceiptFixture(t, f, l, runID)
+	if err := os.Remove(rbPath); err != nil {
+		t.Fatal(err)
+	}
+	detail := "settle: " + trunkgreen.RebasedBaseFile + " rebased_to_head " + staleHead + " is not an ancestor of HEAD"
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)["item-a"]; !held {
+			t.Fatal("hold without a receipt to settle was cleared")
+		}
+		return nil
+	})
+}

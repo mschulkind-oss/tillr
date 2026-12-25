@@ -573,6 +573,114 @@ func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
 	return out, nil
 }
 
+// rebasedBaseStaleResultDetail reports whether a settle-failed detail is the strict landing-offer
+// refusal of a receipt whose rebased_to_head is no longer on HEAD. That check is the only writer of
+// this detail, and automatic recovery is the only path that settles such a receipt.
+func rebasedBaseStaleResultDetail(detail string) bool {
+	const marker = trunkgreen.RebasedBaseFile + " rebased_to_head "
+	const tail = " is not an ancestor of HEAD"
+	i := strings.Index(detail, marker)
+	if i < 0 || !strings.HasSuffix(detail, tail) {
+		return false
+	}
+	sha := strings.TrimSuffix(detail[i+len(marker):], tail)
+	return sha != "" && !strings.ContainsAny(sha, " \t\n")
+}
+
+// releaseStaleRebasedResultFaults clears a settle-failed hold raised by the strict landing-offer
+// check on an obsolete rebased_to_head. Automatic recovery runs only when a run is admitted, and a
+// held item never reaches that path, so the hold stayed. Here the same recovery settlement runs for
+// the fault's run; the hold clears only when it settles and removes the receipt. Any other outcome
+// keeps the hold.
+func (l *Loop) releaseStaleRebasedResultFaults(ctx context.Context) error {
+	if l.nonLanding {
+		return nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var faults map[string]ItemFault
+	var works map[string]*pendingWork
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		if faults, err = ReadItemFaults(tx); err != nil {
+			return err
+		}
+		works, err = readPending(tx)
+		return err
+	})
+	r.Close()
+	if err != nil {
+		return err
+	}
+	var recovered []ItemFault
+	for _, f := range faults {
+		if f.Reason != ReasonSettleFailed || !rebasedBaseStaleResultDetail(f.Detail) {
+			continue
+		}
+		runID, laneID := autoClearEffective(f, works[f.ItemID])
+		if runID == "" || laneID == "" {
+			continue
+		}
+		workingDir := ""
+		if w := works[f.ItemID]; w != nil && w.Decision.RunRequest != nil {
+			workingDir = w.Decision.RunRequest.WorkingDir
+		}
+		receipt := filepath.Join(run.DurableDir(l.laneDirPath(laneID), runID), trunkgreen.RebasedBaseFile)
+		if _, statErr := os.Stat(receipt); statErr != nil {
+			continue
+		}
+		trunkTip, revErr := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if revErr != nil || strings.TrimSpace(trunkTip) == "" {
+			continue
+		}
+		if _, settleErr := l.settleRebasedBaseForRecovery(ctx, laneID, f.ItemID, runID, workingDir, strings.TrimSpace(trunkTip), l.cfg.Now().UTC()); settleErr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		if _, statErr := os.Stat(receipt); !os.IsNotExist(statErr) {
+			continue
+		}
+		recovered = append(recovered, f)
+	}
+	if len(recovered) == 0 {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range recovered {
+			cur, ok := current[f.ItemID]
+			if !ok || cur.Reason != f.Reason || cur.Detail != f.Detail {
+				continue
+			}
+			if err := clearItemFault(tx, cur, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, cur)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: obsolete %s rebased_to_head is off HEAD; recovery settled the effective base and removed the receipt\n", f.Reason, f.ItemID, trunkgreen.RebasedBaseFile)
+		}
+	}
+	return err
+}
+
 // releaseRebasedBaseSettleFaults clears settle-failed holds left by the earlier
 // VerifyAndSettleRebasedBase check that refused an off-trunk staged_base_sha
 // (a refused lane commit whose item_base_sha sits below both staged_base_sha
@@ -582,6 +690,9 @@ func rebasedBaseStagedAncestorFaults(r *store.Reader) ([]ItemFault, error) {
 func (l *Loop) releaseRebasedBaseSettleFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
+	}
+	if err := l.releaseStaleRebasedResultFaults(ctx); err != nil {
+		return err
 	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
