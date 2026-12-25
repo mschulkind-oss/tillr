@@ -2,7 +2,7 @@
 title: "Declarative review and iteration loops - implementation plan"
 author: "Agent"
 date: 2026-12-07
-updated: 2026-12-24
+updated: 2026-12-25
 status: accepted
 stage: DECIDED
 planning-actions: none
@@ -145,7 +145,7 @@ Connect the compiled IR from `tools/tillr/workflow` into [`tools/tillr-drain/wor
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test -timeout 60s ./workflow/... ./watch -run 'TestLintWorkflow' && go -C tools/tillr-item test -timeout 60s ./item -run 'TestResolveWorkflow' && go -C tools/tillr-drain test -timeout 60s ./workflow/... && go -C tools/tillr-cli test -timeout 60s . -run 'TestWorkflow'`
 - **Criteria:**
-  - **c1:** All eight tracked files under [`config/tillr/workflows/`](../../config/tillr/workflows/) load, validate, and lint cleanly through the shared `tools/tillr/workflow` IR with zero behavioral regressions, and `ResolveWorkflowFile` resolves `.toml` and `.json` workflow definitions cleanly.
+  - **c1:** Every tracked workflow file under [`config/tillr/workflows/`](../../config/tillr/workflows/) loads, validates, and lints cleanly through the shared `tools/tillr/workflow` IR with zero behavioral regressions, and `ResolveWorkflowFile` resolves `.toml` and `.json` workflow definitions cleanly.
   - **c2:** `ValidateWorkflowWatchRefs` and [`tools/tillr/watch/lint_workflow.go`](../../tools/tillr/watch/lint_workflow.go) validate `watch.oscillation_pairs` and `watch.cycle_anchor` against expanded `<stage-id>.check` nodes.
   - **c3:** `tillr workflow show <name> [--json]` prints the compiled DAG, resolved `description_file` paths, defaults, and watch rules, verified by CLI unit tests.
 
