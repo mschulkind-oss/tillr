@@ -266,19 +266,20 @@ func TestWorkflowEvaluatorRefusesWriterRun(t *testing.T) {
 		return err
 	})
 	c.Writers = []JudgeWriter{{NodeID: "work", RunID: c.RunID, SessionID: "writer-session", Backend: "fixture", Route: "fixture"}}
-	_, ok, err := l.judgeCandidate(context.Background(), c, &LoopResult{})
-	if err != nil || ok {
-		t.Fatalf("same-run evaluator accepted: %v %v", ok, err)
+	// The first judge shares the work's run, so its verdict is refused as self-judging.
+	// The one retry runs under a distinct run and session and its verdict is accepted.
+	checked, ok, err := l.judgeCandidate(context.Background(), c, &LoopResult{})
+	if err != nil || !ok {
+		t.Fatalf("same-run evaluator not retried to an accepted verdict: %v %v", ok, err)
 	}
-	fixtureRead(t, f, func(r *store.Reader) error {
-		detail, err := judgeFailureDetail(r, c.ItemID, ReasonJudgeUnreadable)
-		if !strings.Contains(detail, "on its own work") {
-			t.Errorf("intake refusal %s", detail)
-		}
-		return err
-	})
+	if runs := judgeRunsOf(s); len(runs) != 2 || runs[0] == runs[1] {
+		t.Fatalf("want a refused judge run then one distinct retry, got %v", runs)
+	}
+	if checked.Judge == nil || !checked.Judge.SelfJudgeRetried {
+		t.Fatal("accepted judgment does not record the self-judging retry")
+	}
 	if s.gates != 0 {
-		t.Fatal("gate ran for self-judging evaluator")
+		t.Fatal("judging ran the gate")
 	}
 }
 

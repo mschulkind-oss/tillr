@@ -196,6 +196,11 @@ type JudgeReceipt struct {
 	Producers     []flowgraph.JudgeWriter `json:"producers,omitempty"`
 	Inputs        map[string]string       `json:"inputs,omitempty"`
 	EvaluatorTask string                  `json:"evaluator_task,omitempty"`
+	// SelfJudgeRetried records that a refusal for self-judging was already answered
+	// by one judge retry in this judge lineage. It is set on the refused receipt
+	// before the retry is dispatched and carried onto the retry's receipt, so a loop
+	// restart cannot grant a second retry.
+	SelfJudgeRetried bool `json:"self_judge_retried,omitempty"`
 	// Legacy marks a pre-upgrade receipt; it is never written back.
 	Legacy bool `json:"-"`
 }

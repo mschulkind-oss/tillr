@@ -482,6 +482,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 	}
 	defer restoreJudgeLease()
 	seenErrors := map[string]bool{}
+	// selfJudgeRetried is true once this judge lineage has spent its one retry after a
+	// refusal for self-judging; it is persisted on every receipt the lineage writes.
+	selfJudgeRetried := receipt != nil && receipt.SelfJudgeRetried
 	for {
 		var executionError error
 		var judgeRec run.Record
@@ -623,6 +626,7 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			receipt = &JudgeReceipt{Build: buildHash, JudgedBase: c.BaseSHA, Request: *req, JudgeSession: judgeSession, Options: opts}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
+			receipt.SelfJudgeRetried = selfJudgeRetried
 			judged := c.Writers
 			if len(judged) == 0 {
 				judged = c.Producers
@@ -636,6 +640,20 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				receipt.Options.JudgedActor = "run=" + strings.Join(runs, ",") + ";session=" + strings.Join(sessions, ",")
 			} else if c.SplitDonorRunID != "" {
 				receipt.Options.JudgedActor = "run=" + c.SplitDonorRunID
+			} else if c.Evaluator != nil {
+				// An evaluator candidate's run is its judge's own run, which must never be
+				// named as the author of the work: name the item's latest writing agent run.
+				author, authorSession, aerr := l.latestWritingAgentRun(ctx, c.ItemID, binding.EvaluatorNode, c.RunID)
+				if aerr != nil {
+					return c, false, aerr
+				}
+				if author == "" {
+					return c, false, l.holdJudge(ctx, c, req.RunID, ReasonJudgeUnreadable, "workflow evaluator has no recorded writer, producer, split donor, or writing agent run to judge", result)
+				}
+				receipt.Options.JudgedActor = "run=" + author
+				if authorSession != "" {
+					receipt.Options.JudgedActor += ";session=" + authorSession
+				}
 			}
 			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
@@ -955,6 +973,34 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			_ = os.Remove(receiptPath)
 			prevReq := receipt.Request
 			prevReq.RunID = markRunID(prevReq.RunID, "amended")
+			prevReq.Resume = false
+			prevReq.ResumePrompt = ""
+			prevReq.SessionTurn = false
+			prevReq.FreshSession = true
+			replacementRequest = &prevReq
+			receipt = nil
+			c.Judge = nil
+			resumedRequest = nil
+			continue
+		}
+		if isSelfJudgingError(err) && !selfJudgeRetried {
+			// The refused judge shared a run or session with the work it judged. Discard
+			// its verdict and judge the same candidate once more under a distinct run in a
+			// fresh session. The spent retry is persisted on the refused receipt before the
+			// retry is dispatched, so a loop restart cannot grant a second one.
+			refusal := err.Error()
+			selfJudgeRetried = true
+			receipt.SelfJudgeRetried = true
+			if werr := writeJudgeReceipt(receiptPath, receipt); werr != nil {
+				return c, false, werr
+			}
+			retryID, rerr := l.nextUnusedJudgeRunID(ctx, receipt.Request.RunID, "rejudge")
+			if rerr != nil {
+				return c, false, rerr
+			}
+			l.reportf("loop: %s judge verdict refused for self-judging (%s); re-judging once as %s in a fresh session\n", c.ItemID, refusal, retryID)
+			prevReq := receipt.Request
+			prevReq.RunID = retryID
 			prevReq.Resume = false
 			prevReq.ResumePrompt = ""
 			prevReq.SessionTurn = false
@@ -2028,6 +2074,13 @@ func isEditStaleError(err error) bool {
 	return ok && rej.Rule == "edit-stale"
 }
 
+// isSelfJudgingError reports whether a verdict was refused because its actor shares a
+// run or session with the work it judges (checkIndependence and checkLiveRunAgentIndependence).
+func isSelfJudgingError(err error) bool {
+	rej, ok := item.RejectionOf(err)
+	return ok && rej.Rule == "self-judging"
+}
+
 func isJudgeFormRejection(err error) bool {
 	rej, ok := item.RejectionOf(err)
 	if !ok {
@@ -2127,6 +2180,63 @@ func (l *Loop) nextUnusedJudgeRunID(ctx context.Context, id, kind string) (strin
 		}
 	})
 	return candidate, err
+}
+
+// latestWritingAgentRun names the item's most recent run whose workflow stage writes as an
+// agent, the author a workflow evaluator's verdict judges. It skips the evaluator's node,
+// the candidate's own (judge) run, and any run whose started record is not a writing agent
+// stage. It returns an empty run when the item has none.
+func (l *Loop) latestWritingAgentRun(ctx context.Context, itemID, evaluatorNode, judgeRun string) (runID, sessionID string, err error) {
+	if l.cfg.Store == "" {
+		return "", "", nil
+	}
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		var hasNodes bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil || !hasNodes {
+			return err
+		}
+		rows, err := r.Query(`SELECT node_id, run_id FROM node_runs WHERE item_id=? AND outcome NOT IN ('running','skipped') ORDER BY attempt DESC, rowid DESC LIMIT 32`, itemID)
+		if err != nil {
+			return err
+		}
+		var candidates []string
+		for rows.Next() {
+			var nodeID, rid string
+			if err := rows.Scan(&nodeID, &rid); err != nil {
+				rows.Close()
+				return err
+			}
+			if rid == "" || rid == judgeRun || nodeID == evaluatorNode {
+				continue
+			}
+			candidates = append(candidates, rid)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, rid := range candidates {
+			_, d, _, ok, err := readStartedWorkForRun(r, rid)
+			if err != nil {
+				return err
+			}
+			if !ok || d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+				continue
+			}
+			st := d.Workflow.Stages[d.NodeIndex]
+			if st.Access == "write" && (st.Kind == "" || st.Kind == "agent") {
+				runID = rid
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil || runID == "" {
+		return "", "", err
+	}
+	sessionID, _ = ReadSessionID(RunDir(l.cfg.Root, runID))
+	return runID, sessionID, nil
 }
 
 func judgeSessionFromActor(actor string) string {
