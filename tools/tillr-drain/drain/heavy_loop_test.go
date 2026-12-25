@@ -305,6 +305,30 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A later landing alone cannot restart full proof after red. Record the
+	// focused check proof on the repair landing before retrying the full gate.
+	if err := l.bumpLandings(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	l.heavyState.WG.Wait()
+	waitAction(t, &l.pushAction)
+	if got := remoteTip(); got != base {
+		t.Fatalf("an unproved landing pushed %s", got)
+	}
+	ctx := context.Background()
+	lock, busy, err := acquireLoopLock(ctx, root)
+	if err != nil || busy {
+		t.Fatalf("acquire loop lock: busy=%v err=%v", busy, err)
+	}
+	runner := HeavyRunner{Root: root, Store: s.Path(), Lock: lock}
+	err = runner.RecordCheckWatermarks(ctx, greenTip, []HeavyCheck{{CheckID: "unit", Result: "pass"}})
+	lock.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := remoteTip(); got != base {
+		t.Fatalf("a focused proof pushed %s before the full gate", got)
+	}
 	if err := l.bumpLandings(context.Background()); err != nil {
 		t.Fatal(err)
 	}

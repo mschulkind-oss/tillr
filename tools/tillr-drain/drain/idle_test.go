@@ -490,10 +490,11 @@ func TestIdleLoopWithHeldItemsRunsRollingCheckOnIntervalAndTrunkMove(t *testing.
 	pass(3, 3)
 	pass(3, 3)
 
-	// Moving the trunk tip runs the rolling check once, then skips polls between.
+	// Moving trunk runs one rolling check. The pass also refreshes the
+	// queue-disposition projection after recording the new holds.
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "new tip while idle")
-	pass(4, 4)
-	pass(4, 4)
+	pass(4, 5)
+	pass(4, 5)
 }
 
 func TestIdleReplansWhenInitialQuestionIndexArrives(t *testing.T) {

@@ -1023,6 +1023,12 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	if !ok || len(undeclared) == 0 {
 		return false, nil
 	}
+	// Bind the refusal evidence to the tested candidate before changing the
+	// continuation base and head. The rebase has no verdict of its own.
+	checks := candidate.RequiredFailures
+	if len(checks) == 0 {
+		checks = gateFailingChecksForCandidate(RunDir(l.cfg.Root, candidate.RunID), *candidate, l.cfg.Root)
+	}
 	from := candidate.WorkerHeadSHA
 	if from == "" {
 		from = candidate.HeadSHA
@@ -1033,6 +1039,7 @@ func (l *Loop) handleUndeclaredAtTipGateRefusal(ctx context.Context, candidate *
 	}
 	detail := undeclaredAtTipDetail(undeclared, stillDeclared, base, tip, moved)
 	if moved != "" {
+		candidate.RequiredFailures = checks
 		candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = tip, moved, moved
 		candidate.ClearTakeIn()
 	}

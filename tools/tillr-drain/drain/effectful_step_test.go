@@ -43,14 +43,16 @@ var nonEffectfulPassPhases = map[string]bool{
 	"refresh_documents":            true,
 	"refresh_lane_count":           true,
 	"refresh_lanes_trunk_green":    true,
-	"refresh_policy":               true,
-	"report_alarms":                true,
-	"snapshot_idle_siblings":       true,
-	"take_completion":              true,
-	"unrelated_failure_stop":       true,
-	"wait_for_trigger":             true,
-	"watch_claimed_siblings":       true,
-	"whale_bound_promote":          true,
+	// This writes a read-model projection, not a per-item transition.
+	"refresh_queue_disposition": true,
+	"refresh_policy":            true,
+	"report_alarms":             true,
+	"snapshot_idle_siblings":    true,
+	"take_completion":           true,
+	"unrelated_failure_stop":    true,
+	"wait_for_trigger":          true,
+	"watch_claimed_siblings":    true,
+	"whale_bound_promote":       true,
 }
 
 type effectfulStepFaultRow struct {

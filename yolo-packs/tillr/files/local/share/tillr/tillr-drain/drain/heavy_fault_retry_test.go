@@ -20,13 +20,14 @@ import (
 func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
-	tip := heavyCommit(t, root, "one")
+	staleTip := heavyCommit(t, root, "one")
+	tip := heavyCommit(t, root, "two")
 	s, err := store.InitFixture(context.Background(), filepath.Join(scratchUnderDurable(t), "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	recordFixtureLandings(t, s.Path(), tip)
+	recordFixtureLandings(t, s.Path(), staleTip, tip)
 	const faultAttempts = 2
 	fault := errors.New("judge fault: test runner exited\nwith detail")
 	assertFaultEvents := func(want int) {
@@ -75,7 +76,7 @@ func TestHeavyRunnerFaultDoesNotConsumeTheTipsTrigger(t *testing.T) {
 		var err error
 		if attempt == 1 {
 			// The runner resolves trunk, not this stale trigger: the fault must name tip.
-			err = l.startHeavy(context.Background(), base)
+			err = l.startHeavy(context.Background(), staleTip)
 		} else {
 			err = l.maybeRolling(context.Background(), tip, false, &LoopResult{})
 		}

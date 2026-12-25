@@ -50,7 +50,8 @@ type Candidate struct {
 	// Runtime-only observation, sampled when the gate records a stall.
 	GateCount     func() int `json:"-"`
 	RefusalDetail string     `json:"refusal_detail,omitempty"`
-	// Required replays can fail even when the recorded fast gate passed.
+	// RequiredFailures carries refusal evidence when the current binding's gate
+	// record cannot supply it, such as after a rebase or a failed required replay.
 	RequiredFailures []runhistory.EndingCheck `json:"-"`
 	// EvidenceKey, when set, is the returned ending's evidence key in place of the one its
 	// step derives: a seat obstacle keys its return by the backend it leaves, so climbing
