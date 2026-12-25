@@ -115,6 +115,7 @@ func TestClosedConflictWithLandedDesignAnswerIsNotHeldRunLinkMissing(t *testing.
 	const (
 		buildRun    = "run-build-blocked"
 		designRun   = "run-design-answer"
+		checkRun    = "run-design-check"
 		unansweredR = "run-design-unanswered"
 	)
 	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
@@ -154,6 +155,15 @@ func TestClosedConflictWithLandedDesignAnswerIsNotHeldRunLinkMissing(t *testing.
 		if err := item.RecordConflict(tx, base, now.Add(time.Minute)); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome)
+VALUES (?,2,'answer',?,'passed'), (?,2,'check',?,'passed'), (?,3,'check',?,'passed')`,
+			itemID, designRun, itemID, checkRun, itemID, unansweredR); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq)
+VALUES ('land-check',?,?,'v','landed','base',?,'trunk-before','trunk-after',1)`, itemID, checkRun, base.AnswerHead); err != nil {
+			return err
+		}
 		closed := base
 		closed.Status = "closed"
 		closed.WaitingOn = "build"
@@ -174,38 +184,32 @@ func TestClosedConflictWithLandedDesignAnswerIsNotHeldRunLinkMissing(t *testing.
 		t.Fatalf("a closed conflict with a landed design answer is not a settled run: %v", recorded)
 	}
 
-	// The build run is the latest run; the design run is the one whose answer settled it.
+	// A recorded gate pass prevents the generic passed-node exemption.
 	planFor := func(latest string, answered map[string]bool) *planner {
 		return &planner{
 			Latest:         map[string]string{itemID: latest},
 			LatestFinished: map[string]string{itemID: latest},
 			Priors: map[string][]policyPkg.PriorRun{itemID: {{
-				RunID:    latest,
-				Finished: true,
-				State:    run.StateExited,
-				EndCause: run.EndNormalExit,
-				Node:     "build",
+				RunID:       latest,
+				Finished:    true,
+				State:       run.StateExited,
+				EndCause:    run.EndNormalExit,
+				Node:        "check",
+				NodeOutcome: "passed",
 			}}},
-			History:             runHistory{Known: map[string]bool{itemID: true}, Endings: map[string]RefusalPayload{}},
+			History:             runHistory{Known: map[string]bool{itemID: true}, GateResults: map[string]string{latest: "pass"}},
 			answeredRewriteRuns: answered,
 		}
 	}
 
-	settled := planFor(designRun, recorded)
-	if settled.mayBeARetry(itemID) {
-		t.Fatal("a run whose design answer landed and whose conflict closed is treated as a retry; the item would be held")
+	for _, latest := range []string{designRun, checkRun} {
+		if planFor(latest, recorded).mayBeARetry(itemID) {
+			t.Errorf("closed conflict's settled run %s would be held as a retry", latest)
+		}
 	}
 
-	// Control: a closed conflict with no design run names no settlement, so its run is still a
-	// retry candidate and holds as run-link-missing.
-	unrecorded, err := amendment.ReadAnsweredRewriteRunsForItems(nil, nil)
-	if err != nil {
-		t.Fatalf("empty read: %v", err)
-	}
-	if unrecorded[unansweredR] {
-		t.Fatal("control: an unrecorded design run must not be a settlement")
-	}
-	control := planFor(unansweredR, unrecorded)
+	// A later passed check from another attempt was not part of this settlement.
+	control := planFor(unansweredR, recorded)
 	if !control.mayBeARetry(itemID) {
 		t.Fatal("control: a run with no recorded settlement should be a retry candidate")
 	}

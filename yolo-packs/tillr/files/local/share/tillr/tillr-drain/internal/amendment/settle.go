@@ -83,9 +83,9 @@ func ReadRewriteCallsForItems(r *store.Reader, itemIDs []string) (pending map[st
 // ReadAnsweredRewriteRunsForItems returns the set of design_run_id values that recorded a
 // settled item answer, so retryHoldReason does not treat them as unlinked runs. An answer is
 // a rewrite call settled as amended or no-change, an amendment recorded by a design run (with
-// or without a pending call), a left-undone list answered by a design run, or a conflict
-// answered by a design run with no amendment (NO-AMENDMENT). A normal-exit
-// run that recorded one of these has completed its outcome; it is not run-link-missing.
+// or without a pending call), a left-undone list answered by a design run, or an answered
+// conflict. For a closed conflict with a recorded answer head, this also includes the check
+// run that landed that answer, even when the conflict names the answer node's run instead.
 func ReadAnsweredRewriteRunsForItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
@@ -151,6 +151,23 @@ func ReadAnsweredRewriteRunsForItems(r *store.Reader, itemIDs []string) (map[str
 		}
 		if c.Status == "answered" || (c.Status == "closed" && c.AnswerHead != "") {
 			out[c.DesignRunID] = true
+		}
+		if c.Status != "closed" || c.AnswerHead == "" {
+			continue
+		}
+		var checkRunID string
+		err := r.QueryRow(`SELECT chk.run_id
+FROM node_runs ans
+JOIN node_runs chk ON chk.item_id = ans.item_id AND chk.attempt = ans.attempt
+JOIN landings l ON l.item_id = chk.item_id AND l.run_id = chk.run_id
+WHERE ans.item_id = ? AND ans.run_id = ? AND ans.node_id = 'answer' AND ans.outcome = 'passed'
+  AND chk.node_id = 'check' AND chk.outcome = 'passed' AND l.result = 'landed' AND l.head_sha = ?`,
+			c.ItemID, c.DesignRunID, c.AnswerHead).Scan(&checkRunID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if checkRunID != "" {
+			out[checkRunID] = true
 		}
 	}
 	return out, nil
