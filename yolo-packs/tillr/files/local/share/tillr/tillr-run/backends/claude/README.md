@@ -137,14 +137,17 @@ merged into the same generated settings, while `--setting-sources` remains up to
   returns in the same turn; `defer` for a valid call, after writing `landing-offer.json` in
   the shape pi writes; and `allow` when `landing-answer.json` names the call, so the server
   delivers the answer. A content refusal requires a new commit unless an operator
-  explicitly reopens the retained candidate.
+  explicitly reopens the retained candidate. Offer checks on this hook path have a nine-minute
+  deadline, leaving time to return a retryable denial before Claude Code's ten-minute hook timeout.
 - **A resumed turn.** The drain stages the earlier call as open with its answer. When the
   answer reached the session as a message (`landing-delivery` says `message`), the transcript
   holds no result for that call; the staged answer counts as its result, so the worker's next
   ending call parks and is not refused as "Another ending call is open".
 - **A call that was not parked.** The server's handler also runs when the harness ran an
   ending call the hook did not defer. `PreToolUse` first records each ending call's id,
-  transcript and session in `landing-seen.json`. If the call was alone in its assistant
+  transcript and session in `landing-seen.json`, along with the offer-check deadline for `land`.
+  If the same call arrives after that deadline without an answer, the server returns a retryable
+  timeout refusal and writes no fault. Otherwise, if the call was alone in its assistant
   message (read from that transcript), the server writes `adapter-fault.json` once, with
   the call id, session id and run id, and answers that the adapter faulted and no further
   call is wanted; the runner ends the run on that file (end cause `adapter-fault`, an

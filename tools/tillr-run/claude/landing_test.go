@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 )
@@ -1014,6 +1015,87 @@ func TestALoneUnparkedEndingCallIsAnAdapterFaultWithOneRecord(t *testing.T) {
 	for key, want := range map[string]string{"kind": "not-parked", "call_id": "toolu_1", "session_id": "sess-1", "run_id": "run-item-a1-n2-restart"} {
 		if strField(fault, key) != want {
 			t.Fatalf("fault %s = %q, want %q (%v)", key, strField(fault, key), want, fault)
+		}
+	}
+}
+
+func TestPreToolUseOfferCheckTimeoutDoesNotFaultUnparkedLand(t *testing.T) {
+	f := newLandingFixture(t)
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1"), toolUseRow("msg_2", "toolu_2"))
+	// Like a harness timeout, the call arrives without an offer or answer after
+	// the deadline recorded by the hook. The deadline only applies to that call.
+	if err := writeOffer(filepath.Join(f.durable, seenFile), map[string]any{
+		"call_id": "toolu_1", "transcript": f.transcript, "session_id": "sess-1",
+		"offer_check_deadline": time.Now().Add(-time.Minute).Format(time.RFC3339Nano),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := f.serve(mcpCallMsg("toolu_1"))[0]["result"].(map[string]any)
+	text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if result["isError"] != true || !strings.Contains(text, "Offer checks timed out") {
+		t.Fatalf("MCP result = %v, want retryable offer-check timeout refusal", result)
+	}
+	if f.fault() != nil {
+		t.Fatalf("timed-out call wrote an adapter fault: %v", f.fault())
+	}
+
+	// An ordinary unparked call still faults even if a different call timed out.
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	t.Setenv("BOARD_DRAIN_SESSION", "sess-1")
+	project := filepath.Join(config, "projects", "fixture")
+	if err := os.MkdirAll(project, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, filepath.Join(project, "sess-1.jsonl"), toolUseRow("msg_2", "toolu_2"))
+	f.serve(mcpCallMsg("toolu_2"))
+	if fault := f.fault(); strField(fault, "kind") != "not-parked" || strField(fault, "call_id") != "toolu_2" {
+		t.Fatalf("ordinary unparked call wrote %v, want not-parked fault for toolu_2", fault)
+	}
+}
+
+func TestPreToolUseOfferCheckGateTimeoutDeniesWithoutParking(t *testing.T) {
+	if preToolUseOfferCheckTimeout >= 600*time.Second {
+		t.Fatal("offer checks must leave time to deliver a verdict before Claude's hook timeout")
+	}
+	f := newLandingFixture(t)
+	checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checksDir, "fixture.json"), []byte("{}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", "tools/gate/checks")
+	f.sh("git", "commit", "-qm", "configure checks")
+	f.base = f.head()
+	f.commit("candidate")
+	gate := filepath.Join(f.root, "slow-gate")
+	if err := os.WriteFile(gate, []byte("#!/bin/sh\nexec sleep 30\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_GATE_BIN", gate)
+	old := offerCheckGateTimeout
+	offerCheckGateTimeout = 2 * time.Second
+	t.Cleanup(func() { offerCheckGateTimeout = old })
+
+	decision, reason := f.pre("", "toolu_1", nil)
+	if decision != "deny" || !strings.Contains(reason, "Offer checks timed out") {
+		t.Fatalf("PreToolUse = (%q, %q), want structured timeout denial", decision, reason)
+	}
+	log, err := os.ReadFile(filepath.Join(f.durable, "offer-checks", "1", "tillr-gate.log"))
+	if err != nil || !strings.Contains(string(log), "exceeded its") {
+		t.Fatalf("expected the running gate to hit its deadline: log=%q, err=%v", log, err)
+	}
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1"))
+	result := f.serve(mcpCallMsg("toolu_1"))[0]["result"].(map[string]any)
+	text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if result["isError"] != true || text != reason {
+		t.Fatalf("MCP result = %v, want the same timeout refusal as PreToolUse", result)
+	}
+	for _, name := range []string{"landing-offer.json", "landing-state.json", faultFile} {
+		if _, err := os.Stat(filepath.Join(f.durable, name)); !os.IsNotExist(err) {
+			t.Fatalf("timeout must not write %s: %v", name, err)
 		}
 	}
 }

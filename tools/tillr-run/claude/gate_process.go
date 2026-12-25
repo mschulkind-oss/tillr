@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"syscall"
@@ -34,6 +35,6 @@ func runGateProcessGroup(cmd *exec.Cmd, timeout time.Duration) error {
 	case <-timer.C:
 		_ = procgroup.Kill(pgid)
 		<-done
-		return fmt.Errorf("offer-check gate exceeded its %s wall and its process group was killed", timeout)
+		return fmt.Errorf("offer-check gate exceeded its %s wall and its process group was killed: %w", timeout, context.DeadlineExceeded)
 	}
 }

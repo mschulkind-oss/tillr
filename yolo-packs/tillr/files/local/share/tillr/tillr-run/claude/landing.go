@@ -250,6 +250,11 @@ func DirtyPaths(cwd string) ([]string, error) {
 
 const maxOfferCheckInlineBytes = 30000
 
+// Leave a minute for process cleanup and delivering the hook verdict before Claude Code's 600s wall.
+const preToolUseOfferCheckTimeout = 9 * time.Minute
+
+const offerCheckTimeoutReason = "Offer checks timed out before the landing call could be parked. This is not a failure of the commit. Call land again to retry, or report an obstacle if the checks keep timing out."
+
 // OfferCheckRequest carries the inputs needed to run declared offer checks
 // against a clean committed worktree before writing landing-offer.json.
 type OfferCheckRequest struct {
@@ -258,6 +263,8 @@ type OfferCheckRequest struct {
 	BaseSHA    string
 	HeadSHA    string
 	CallID     string
+
+	hookDeadline time.Time // set only by the Claude PreToolUse park-and-replay path
 }
 
 // RunOfferChecks runs `tillr-gate checks --offer --scope-to-change` for a clean
@@ -363,9 +370,22 @@ func RunOfferChecks(req OfferCheckRequest) error {
 	var stdoutBuf, stderrBuf strings.Builder
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
+	timeout := offerCheckGateTimeout
+	if !req.hookDeadline.IsZero() {
+		timeout = time.Until(req.hookDeadline)
+		if timeout <= 0 {
+			return &RefusalError{offerCheckTimeoutReason}
+		}
+		// A check may have its own process group and keep inherited pipes open.
+		cmd.WaitDelay = 2 * time.Second
+	}
 	endOfferCheck := run.BeginOfferCheck(req.DurableDir)
-	cmdErr := runGateProcessGroup(cmd, offerCheckGateTimeout)
+	cmdErr := runGateProcessGroup(cmd, timeout)
 	endOfferCheck()
+	if !req.hookDeadline.IsZero() && errors.Is(cmdErr, context.DeadlineExceeded) {
+		_ = os.WriteFile(filepath.Join(logDir, "tillr-gate.log"), []byte(cmdErr.Error()+"\n"), 0o644)
+		return &RefusalError{offerCheckTimeoutReason}
+	}
 	wallMS := time.Since(started).Milliseconds()
 
 	type verdictCheck struct {
@@ -1041,6 +1061,8 @@ type EndingOfferRequest struct {
 	Input           map[string]any
 	Answered        func(callID string) bool
 	Answer          map[string]any
+
+	hookDeadline time.Time
 }
 
 // deliveredAsMessage says the adapter delivered the staged answer as the session's next
@@ -1179,11 +1201,12 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 			}
 		}
 		if err := RunOfferChecks(OfferCheckRequest{
-			CWD:        req.CWD,
-			DurableDir: req.DurableDir,
-			BaseSHA:    effectiveBase,
-			HeadSHA:    head,
-			CallID:     req.CallID,
+			CWD:          req.CWD,
+			DurableDir:   req.DurableDir,
+			BaseSHA:      effectiveBase,
+			HeadSHA:      head,
+			CallID:       req.CallID,
+			hookDeadline: req.hookDeadline,
 		}); err != nil {
 			return nil, err
 		}
@@ -1817,6 +1840,10 @@ func isEndingToolName(name string) bool {
 func preToolUse(event map[string]any, durable, base string, allowNoChange bool) (string, string, error) {
 	name := strField(event, "tool_name")
 	callID := strField(event, "tool_use_id")
+	var hookDeadline time.Time
+	if name == landTool {
+		hookDeadline = time.Now().Add(min(preToolUseOfferCheckTimeout, offerCheckGateTimeout))
+	}
 	cwd := strField(event, "cwd")
 	if cwd == "" {
 		var err error
@@ -1831,9 +1858,13 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		// The server never sees the transcript; this record is how it learns where the call
 		// sits if the harness runs the call without a deferral. A failed write is not a
 		// reason to refuse the call.
-		_ = writeOffer(filepath.Join(durable, seenFile), map[string]any{
+		seen := map[string]any{
 			"call_id": callID, "transcript": transcript, "session_id": strField(event, "session_id"),
-		})
+		}
+		if !hookDeadline.IsZero() {
+			seen["offer_check_deadline"] = hookDeadline.Format(time.RFC3339Nano)
+		}
+		_ = writeOffer(filepath.Join(durable, seenFile), seen)
 	}
 
 	answer, err := readRecord(filepath.Join(durable, "landing-answer.json"))
@@ -1868,7 +1899,7 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		return "allow", "", nil
 	}
 
-	record, err := buildEndingOffer(event, name, callID, cwd, transcript, durable, base, allowNoChange, answer)
+	record, err := buildEndingOffer(event, name, callID, cwd, transcript, durable, base, allowNoChange, answer, hookDeadline)
 	if err != nil {
 		var ref *refusalError
 		if errors.As(err, &ref) {
@@ -1891,6 +1922,7 @@ func buildEndingOffer(
 	name, callID, cwd, transcript, durable, base string,
 	allowNoChange bool,
 	answer map[string]any,
+	hookDeadline time.Time,
 ) (map[string]any, error) {
 	tool := "obstacle"
 	switch name {
@@ -1917,7 +1949,8 @@ func buildEndingOffer(
 			ok, _ := answered(transcript, id)
 			return ok
 		},
-		Answer: answer,
+		Answer:       answer,
+		hookDeadline: hookDeadline,
 	})
 }
 
@@ -2704,6 +2737,18 @@ func callTool(params map[string]any, durable string) map[string]any {
 	if offer, err := readRecord(offerPath); err == nil && offer != nil {
 		if callID == "" || strField(offer, "call_id") == callID {
 			_ = os.Remove(offerPath)
+		}
+	}
+	// Claude may proceed without a verdict after killing PreToolUse. The same
+	// call's expired deadline is enough to withhold a backend fault, even if the
+	// harness has not written its timeout telemetry to the transcript.
+	if seen, _ := readRecord(filepath.Join(durable, seenFile)); callID != "" && strField(seen, "call_id") == callID {
+		deadline, err := time.Parse(time.RFC3339Nano, strField(seen, "offer_check_deadline"))
+		if err == nil && !time.Now().Before(deadline) {
+			return map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": offerCheckTimeoutReason}},
+				"isError": true,
+			}
 		}
 	}
 	if fault := recordNotParkedFault(durable, callID); fault {
