@@ -13,7 +13,7 @@ var migratedHoldBindings = map[string]struct {
 	handler string
 	prefix  bool
 }{
-	"retry-circuit-breaker": {state: "retry_breaker_held", handler: "rung:whale", prefix: true},
+	"retry-circuit-breaker": {state: "escalate_whale", handler: "rung:whale", prefix: true},
 	"run-link-missing":      {state: "run_link_missing_held", handler: "drain:recoverOrFileDefect", prefix: true},
 	"run-unjudged":          {state: "run_unjudged_held", handler: "rung:whale"},
 	"repeating-call":        {state: "repeating_call_held", handler: "drain:restartFreshOrFileDefect"},

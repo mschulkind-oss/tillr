@@ -77,7 +77,7 @@ func TestRunRecoveryRejectsMalformedRepeatingInput(t *testing.T) {
 
 func TestRunRecoveryHeldStatesHaveRecovery(t *testing.T) {
 	t.Parallel()
-	for _, state := range []State{StateRetryBreakerHeld, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld} {
+	for _, state := range []State{StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld} {
 		if !state.IsHeld() {
 			t.Fatalf("%s is not held", state)
 		}
@@ -85,5 +85,48 @@ func TestRunRecoveryHeldStatesHaveRecovery(t *testing.T) {
 		if err != nil || res.To != StateGenerationCleared {
 			t.Fatalf("recover %s = %+v, %v", state, res, err)
 		}
+	}
+}
+
+func TestBreakerTriageHasOneAttemptAndFiveExits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := DefaultHandlers{}
+	for _, tc := range []struct {
+		name  string
+		input TriageBreakerInput
+		want  State
+	}{
+		{"first", TriageBreakerInput{CompletedTriages: 0, MechanicAvailable: true}, StateMechanicTriaging},
+		{"second", TriageBreakerInput{CompletedTriages: 1, MechanicAvailable: true}, StateEscalateWhale},
+		{"unconfigured", TriageBreakerInput{CompletedTriages: 1}, StateEscalateWhale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := Step(ctx, StateRetryBreakerHeld, EventTriageBreaker, tc.input, h)
+			if err != nil || out.To != tc.want {
+				t.Fatalf("got %+v, %v; want %s", out, err, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		input SettleMechanicInput
+		want  State
+	}{
+		{"close", SettleMechanicInput{Verdict: "close_obsolete"}, StateCloseObsolete},
+		{"retry", SettleMechanicInput{Verdict: "retry_with_brief"}, StateRetryWithBrief},
+		{"amend", SettleMechanicInput{Verdict: "amend_or_split", MayAmend: true}, StateAmendOrSplit},
+		{"self-hosted defect", SettleMechanicInput{Verdict: "tillr_bug", FileTillrBug: true}, StateFileDefectAndWait},
+		{"consumer defect", SettleMechanicInput{Verdict: "tillr_bug"}, StateEscalateWhale},
+		{"ineligible amendment", SettleMechanicInput{Verdict: "amend_or_split"}, StateEscalateWhale},
+		{"explicit escalation", SettleMechanicInput{Verdict: "escalate_whale"}, StateEscalateWhale},
+		{"malformed verdict", SettleMechanicInput{Verdict: ""}, StateEscalateWhale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := Step(ctx, StateMechanicTriaging, EventSettleMechanic, tc.input, h)
+			if err != nil || out.To != tc.want {
+				t.Fatalf("got %+v, %v; want %s", out, err, tc.want)
+			}
+		})
 	}
 }

@@ -60,6 +60,7 @@
         "drain.base-advanced",
         "drain.base-replay-ended",
         "drain.base-replay-started",
+        "drain.breaker-triage",
         "drain.build-started",
         "drain.bump-landings-cleared",
         "drain.bump-landings-failed",

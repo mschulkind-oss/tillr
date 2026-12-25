@@ -381,6 +381,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Worktrees = next.Worktrees
 	l.cfg.PostLanding.Review = next.Review
 	l.cfg.PostLanding.Mechanic = next.Mechanic
+	l.cfg.PostLanding.BreakerTillrBugRoute = next.BreakerTillrBugRoute
 	l.cfg.PostLanding.CI = next.CI
 	l.cfg.PostLanding.Conditions = next.Conditions
 	l.cfg.PostLanding.Hooks = next.Hooks

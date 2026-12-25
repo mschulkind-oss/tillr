@@ -285,6 +285,9 @@ func (t Pass) PlansItem(id string, work *PendingWork) bool {
 // Decision is the drain.decision payload: design §5.5's field list.
 type Decision struct {
 	BreakerGeneration   *runhistory.CircuitBreakerReset `json:"breaker_generation,omitempty"`
+	BreakerTriage       bool                            `json:"breaker_triage,omitempty"`
+	BreakerMayAmend     bool                            `json:"breaker_may_amend,omitempty"`
+	BreakerRetryBrief   string                          `json:"breaker_retry_brief,omitempty"`
 	NodeSession         *flowgraph.NodeSessionBinding   `json:"node_session,omitempty"`
 	SessionHandoff      string                          `json:"session_handoff,omitempty"`
 	WorkerSessionReason string                          `json:"worker_session_reason,omitempty"`

@@ -10,8 +10,8 @@ authoritative facts.
 ```mermaid
 stateDiagram-v2
     [*] --> run_ended
-    state "retry_breaker_held (human_wait: owner=whale)" as retry_breaker_held
-    note right of retry_breaker_held
+    state "escalate_whale (human_wait: owner=whale)" as escalate_whale
+    note right of escalate_whale
         held
     end note
     state "run_link_missing_held (human_wait: owner=drain)" as run_link_missing_held
@@ -36,10 +36,22 @@ stateDiagram-v2
     run_ended --> fresh_attempt: settle_repeating [MayStartFreshAttempt] / RepeatingCallCount < 1
     run_ended --> repeating_call_held: exhausted (RepeatingCallCount >= 1) / escalate_effect HoldExhaustedRepeatingCall
     run_ended --> repeating_call_held: settle_repeating [RepeatingCallMustHold]
-    retry_breaker_held --> generation_cleared: recover
+    retry_breaker_held --> mechanic_triaging: triage_breaker [MechanicIsAvailable] / CompletedTriages < 1
+    retry_breaker_held --> escalate_whale: exhausted (CompletedTriages >= 1) / escalate_effect EscalateBreaker
+    retry_breaker_held --> escalate_whale: triage_breaker [MechanicIsUnavailable]
+    mechanic_triaging --> close_obsolete: settle_mechanic [MechanicClosesObsolete]
+    mechanic_triaging --> retry_with_brief: settle_mechanic [MechanicRetriesWithBrief]
+    mechanic_triaging --> amend_or_split: settle_mechanic [MechanicAmendsOrSplits]
+    mechanic_triaging --> file_defect_and_wait: settle_mechanic [MechanicFilesDefect]
+    mechanic_triaging --> escalate_whale: settle_mechanic [MechanicNeedsWhale]
+    escalate_whale --> generation_cleared: recover
     run_link_missing_held --> generation_cleared: recover
     run_unjudged_held --> generation_cleared: recover
     repeating_call_held --> generation_cleared: recover
+    close_obsolete --> [*]
+    retry_with_brief --> [*]
+    amend_or_split --> [*]
+    file_defect_and_wait --> [*]
     fresh_attempt --> [*]
     generation_cleared --> [*]
 ```
@@ -49,7 +61,13 @@ stateDiagram-v2
 | State | Role | Owner | Timeout / Escalate | Rationale |
 | :--- | :--- | :--- | :--- | :--- |
 | `run_ended` | initial | — | — | One call-local evaluation of an ended run or repeating-call settlement. |
-| `retry_breaker_held` | human_wait, held | whale | — | The attempt breaker is tripped and requires operator intervention. |
+| `retry_breaker_held` | normal | — | — | The attempt breaker has stopped ordinary dispatch. |
+| `mechanic_triaging` | normal | — | — | A single read-only mechanic run diagnoses the tripped breaker. |
+| `close_obsolete` | terminal | — | — | Close on evidence of a commit already on trunk. |
+| `retry_with_brief` | terminal | — | — | Authorize one fresh attempt with the mechanic's findings. |
+| `amend_or_split` | terminal | — | — | Hand off to the design seat to amend or split the item. |
+| `file_defect_and_wait` | terminal | — | — | File or join a defect and wait for its resolution. |
+| `escalate_whale` | human_wait, held | whale | — | The whale can intervene using the mechanic diagnosis when available. |
 | `run_link_missing_held` | human_wait, held | drain | — | The run link is missing, unfinished, or lacks a terminal outcome. |
 | `run_unjudged_held` | human_wait, held | whale | — | A non-interrupted ended run requires acknowledgement before retry. |
 | `repeating_call_held` | human_wait, held | drain | — | The model exhausted the one fresh-session recovery attempt or already recovered in-session. |
@@ -74,13 +92,27 @@ Selects the four planner hold sinks and their terminal recovery handoffs.
 | `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `MayStartFreshAttempt` | `RepeatingCallCount < 1` (escalate -> `repeating_call_held`) escalate_effect `HoldExhaustedRepeatingCall` | `StartFreshAttempt` -> `{Action, Reason, Route, NextBackend}` | `fresh_attempt` | `drain` | — |
 | `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `RepeatingCallMustHold` | — | `HoldRepeatingCall` -> `{Action, Reason, Route, NextBackend}` | `repeating_call_held` | `drain` | — |
 
+### breaker_triage
+
+Spend one automatic diagnosis per item, then require a whale on any later trip.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain` | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain` | — |
+
 ### held_recovery
 
 Every held state has an explicit release to a new generation.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `retry_breaker_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
+| `escalate_whale` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
 | `run_link_missing_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
 | `run_unjudged_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
 | `repeating_call_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |

@@ -101,6 +101,12 @@ func EffectivePolicy(root, ref string) (*Policy, error) { return policy.Effectiv
 var compiledInSMStates = []string{
 	string(runrecovery.StateRunEnded),
 	string(runrecovery.StateRetryBreakerHeld),
+	string(runrecovery.StateMechanicTriaging),
+	string(runrecovery.StateCloseObsolete),
+	string(runrecovery.StateRetryWithBrief),
+	string(runrecovery.StateAmendOrSplit),
+	string(runrecovery.StateFileDefectAndWait),
+	string(runrecovery.StateEscalateWhale),
 	string(runrecovery.StateRunLinkMissingHeld),
 	string(runrecovery.StateRunUnjudgedHeld),
 	string(runrecovery.StateRepeatingCallHeld),

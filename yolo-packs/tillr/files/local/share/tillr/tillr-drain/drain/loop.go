@@ -3064,6 +3064,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			AllowsNoChange:        l.allowsNoChangeDecision(decision),
 			ConflictAnswerOnTrunk: conflictAnswerSkipsObjectorHead(decision),
 		}
+		spec.BreakerRetryBrief = decision.BreakerRetryBrief
+		if decision.BreakerTriage {
+			spec.BreakerTrigger = decision.Reason
+		}
 		if len(decision.LeftUndone) > 0 {
 			spec.Isolated = true
 			if decision.LeftUndoneCandidate != nil {
@@ -4119,6 +4123,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	if err := l.checkItemTerminal(ctx, decision.ItemID, "settle"); err != nil {
 		return laneOutcome{err: err}
+	}
+	if decision.BreakerTriage {
+		return l.settleBreakerTriage(ctx, decision, record, at)
 	}
 	worktree := l.lanePath(lane)
 	request := *decision.RunRequest

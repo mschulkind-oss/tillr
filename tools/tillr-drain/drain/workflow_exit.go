@@ -2,6 +2,13 @@ package drain
 
 import (
 	"context"
+	"time"
+
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
 	"strconv"
 	"strings"
 
@@ -169,4 +176,96 @@ func (l *Loop) completeItem(ctx context.Context, c Candidate) error {
 	}
 	l.signalTrunkProofWake()
 	return l.endItemUnfinishedRuns(ctx, c.ItemID, c.RunID)
+}
+
+func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Record, at time.Time) laneOutcome {
+	var summary string
+	if rec.StatedEnding != nil && rec.StatedEnding.Source == run.MechanicFinishSource && rec.StatedEnding.Cause == "pass" {
+		summary = rec.StatedEnding.Evidence
+	}
+	v, err := runrecovery.DecodeMechanicVerdict(summary)
+	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
+		v = runrecovery.MechanicVerdict{Verdict: string(runrecovery.StateEscalateWhale), Diagnosis: "mechanic ended without a valid verdict (" + rec.State + ")"}
+	}
+	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.State, error) {
+		result, err := runrecovery.Step(ctx, runrecovery.StateMechanicTriaging, runrecovery.EventSettleMechanic,
+			runrecovery.SettleMechanicInput{Verdict: verdict, MayAmend: mayAmend, FileTillrBug: fileBug}, runrecovery.DefaultHandlers{})
+		return result.To, err
+	}
+	obstacle := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": v.Command, "PATHS": strings.Join(v.Paths, ", "), "EVIDENCE": v.Diagnosis}}
+	fileBug := l.postLandingSettings().BreakerTillrBugRoute == settings.BreakerTillrBugFileItem && v.Command != "" &&
+		!IsGeneratedRepair(d.ItemID) && run.ToolingObstacleCommandProblem(v.Command) == "" && !triage.IsEphemeralToolingCommand(v.Command) &&
+		l.toolingPathsExistInRepo(obstacle, d.LaneID) && !l.toolingUnreproducible(obstacle)
+	policy := l.currentPolicy()
+	mayAmend := d.BreakerMayAmend && !l.nonLanding && policy != nil && len(policy.SeatList("design")) > 0
+	if v.Verdict == string(runrecovery.StateCloseObsolete) && !l.breakerCommitOnTrunk(ctx, v.CommitSHA) {
+		v.Verdict = string(runrecovery.StateEscalateWhale)
+		v.Diagnosis += "; close refused: no full commit SHA reachable from trunk"
+	}
+	disposition, err := route(v.Verdict, mayAmend, fileBug)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	defer db.Close()
+	var recorded int
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND object_id = ?`, internalplanner.BreakerTriageKind, d.ItemID).Scan(&recorded)
+	}); err != nil {
+		return laneOutcome{err: err}
+	}
+	if recorded == 0 && disposition == runrecovery.StateFileDefectAndWait {
+		defect, err := l.fileDefectItem(ctx, d.ItemID, obstacle)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		if err := l.holdBehindDefect(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, defect, v.Command); err != nil {
+			return laneOutcome{err: err}
+		}
+	}
+	if recorded == 0 {
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			switch disposition {
+			case runrecovery.StateCloseObsolete:
+				_, err := item.Close(ctx, tx, d.ItemID, "obsolete at commit "+v.CommitSHA+": "+v.Diagnosis, item.SeatMechanic, at)
+				if _, rejected := item.RejectionOf(err); rejected {
+					v.Diagnosis += "; close refused: " + err.Error()
+					disposition, err = route(string(runrecovery.StateEscalateWhale), false, false)
+				}
+				if err != nil {
+					return err
+				}
+			case runrecovery.StateAmendOrSplit:
+				if _, err := item.RecordSplitCall(ctx, tx, item.SplitCall{Caller: item.SeatMechanic, ItemID: d.ItemID, RunID: rec.RunID, Timestamp: at,
+					Signals:         []item.SplitSignal{{Signal: internalplanner.BreakerTriageNode, Attempt: int64(d.Attempt)}},
+					FailureEvidence: []string{v.Diagnosis},
+				}); err != nil {
+					return err
+				}
+			}
+			return appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", d.ItemID,
+				internalplanner.BreakerTriage{RunID: rec.RunID, Attempt: d.Attempt, Disposition: disposition, Diagnosis: v.Diagnosis}, at)
+		}); err != nil {
+			return laneOutcome{err: err}
+		}
+	}
+	return laneOutcome{stop: l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), "breaker mechanic diagnosis recorded")}
+}
+
+func (l *Loop) breakerCommitOnTrunk(ctx context.Context, sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
+	}
+	if strings.ContainsFunc(sha, func(r rune) bool { return !strings.ContainsRune("0123456789abcdef", r) }) {
+		return false
+	}
+	resolved, err := l.revParse(ctx, l.cfg.Root, sha+"^{commit}")
+	if err != nil || resolved != sha {
+		return false
+	}
+	_, err = actionCommand(ctx, l.cfg.Root, "git", "merge-base", "--is-ancestor", sha, l.trunkRef())
+	return err == nil
 }

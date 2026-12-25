@@ -1,3 +1,5 @@
+breaker_tillr_bug_route = "file-item"
+
 [charter]
 # Runs this repository on the shipped git-lean charter (single-pass build + review, no plan/verify/compliance ceremony).
 path = "config/tillr/charters/git-lean"

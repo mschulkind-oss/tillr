@@ -9,9 +9,27 @@ machine run_recovery
 state run_ended initial
   rationale: One call-local evaluation of an ended run or repeating-call settlement.
 
-state retry_breaker_held human_wait held
+state retry_breaker_held
+  rationale: The attempt breaker has stopped ordinary dispatch.
+
+state mechanic_triaging
+  rationale: A single read-only mechanic run diagnoses the tripped breaker.
+
+state close_obsolete terminal
+  rationale: Close on evidence of a commit already on trunk.
+
+state retry_with_brief terminal
+  rationale: Authorize one fresh attempt with the mechanic's findings.
+
+state amend_or_split terminal
+  rationale: Hand off to the design seat to amend or split the item.
+
+state file_defect_and_wait terminal
+  rationale: File or join a defect and wait for its resolution.
+
+state escalate_whale human_wait held
   owner whale
-  rationale: The attempt breaker is tripped and requires operator intervention.
+  rationale: The whale can intervene using the mechanic diagnosis when available.
 
 state run_link_missing_held human_wait held
   owner drain
@@ -46,6 +64,14 @@ event evaluate_repeating
 event settle_repeating
   input { RepeatingCallCount int, Recovered bool, Ended bool, Backend string }
   output { Action string, Reason string, Route string, NextBackend string }
+
+event triage_breaker
+  input { CompletedTriages int, MechanicAvailable bool }
+  output { Action string }
+
+event settle_mechanic
+  input { Verdict string, MayAmend bool, FileTillrBug bool }
+  output { Action string }
 
 event recover
   input { ItemID string }
@@ -100,10 +126,49 @@ subsystem planner_disposition
     effect HoldRepeatingCall
     actor  drain
 
+subsystem breaker_triage
+  rationale: Spend one automatic diagnosis per item, then require a whale on any later trip.
+
+  from retry_breaker_held on triage_breaker -> mechanic_triaging
+    guard   MechanicIsAvailable
+    bounded CompletedTriages max=1 escalate=escalate_whale escalate_effect=EscalateBreaker
+    effect  DispatchMechanic
+    actor   drain
+
+  from retry_breaker_held on triage_breaker -> escalate_whale
+    guard  MechanicIsUnavailable
+    effect EscalateBreaker
+    actor  drain
+
+  from mechanic_triaging on settle_mechanic -> close_obsolete
+    guard  MechanicClosesObsolete
+    effect CloseObsolete
+    actor  drain
+
+  from mechanic_triaging on settle_mechanic -> retry_with_brief
+    guard  MechanicRetriesWithBrief
+    effect RetryWithBrief
+    actor  drain
+
+  from mechanic_triaging on settle_mechanic -> amend_or_split
+    guard  MechanicAmendsOrSplits
+    effect AmendOrSplit
+    actor  drain
+
+  from mechanic_triaging on settle_mechanic -> file_defect_and_wait
+    guard  MechanicFilesDefect
+    effect FileDefectAndWait
+    actor  drain
+
+  from mechanic_triaging on settle_mechanic -> escalate_whale
+    guard  MechanicNeedsWhale
+    effect EscalateMechanic
+    actor  drain
+
 subsystem held_recovery
   rationale: Every held state has an explicit release to a new generation.
 
-  from retry_breaker_held on recover -> generation_cleared
+  from escalate_whale on recover -> generation_cleared
     effect ClearHeldRecovery
     actor  operator
 

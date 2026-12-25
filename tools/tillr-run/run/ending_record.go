@@ -13,6 +13,9 @@ import (
 // durable scratch directory.
 const EndingRecordFile = "ending.json"
 
+// MechanicFinishSource identifies a finish_node summary carried through normalization.
+const MechanicFinishSource = "finish_node:mechanic"
+
 // StatedEnding is the structured ending record for a run, read from an adapter's
 // structured output (never from raw log-tail regexes).
 type StatedEnding struct {
@@ -80,6 +83,12 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 			var se StatedEnding
 			if json.Unmarshal(raw, &se) == nil && strings.TrimSpace(se.Cause) != "" {
 				return normalizeStatedEnding(se)
+			}
+			// Pi omits Tool; its mechanic ending guard writes this shape only for finish_node.
+			var node struct{ Tool, Kind, Summary string }
+			if len(raw) <= 8192 && json.Unmarshal(raw, &node) == nil && node.Kind == "mechanic" &&
+				(node.Tool == "finish_node" || node.Tool == "") && strings.TrimSpace(node.Summary) != "" {
+				return &StatedEnding{Cause: "pass", Evidence: node.Summary, Source: MechanicFinishSource}
 			}
 		}
 	}

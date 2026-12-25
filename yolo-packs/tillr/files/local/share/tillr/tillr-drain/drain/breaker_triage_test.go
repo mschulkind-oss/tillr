@@ -1,0 +1,140 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestBreakerMechanicSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict, route string
+		want                 runrecovery.State
+	}{
+		{"close on trunk evidence", "close_obsolete", "", runrecovery.StateCloseObsolete},
+		{"retry once", "retry_with_brief", "", runrecovery.StateRetryWithBrief},
+		{"design amendment", "amend_or_split", "", runrecovery.StateAmendOrSplit},
+		{"self-hosted defect", "tillr_bug", settings.BreakerTillrBugFileItem, runrecovery.StateFileDefectAndWait},
+		{"consumer defect", "tillr_bug", settings.BreakerTillrBugEscalateWhale, runrecovery.StateEscalateWhale},
+		{"explicit escalation", "escalate_whale", "", runrecovery.StateEscalateWhale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture", item.SeatMechanic: "fixture"}
+			if tc.route != "" {
+				if err := os.WriteFile(filepath.Join(f.root, ".tillr.toml"), []byte("breaker_tillr_bug_route = \""+tc.route+"\"\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			repoSettings, err := settings.Read(f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.cfg.PostLanding = repoSettings
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_tokens) VALUES('failed-run','item-a','lane-1','fixture','exited',1,2,16000000)`)
+				return err
+			})
+			d := decisionFor(t, l, "item-a").decision
+			if !d.BreakerTriage || d.RunRequest == nil || d.RunRequest.Seat != item.SeatMechanic || !strings.Contains(d.RunRequest.EndingContract, "finish_node") {
+				t.Fatalf("first breaker trip did not dispatch a mechanic: %+v", d)
+			}
+			if err := os.WriteFile(filepath.Join(f.root, "check-tool.sh"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			id := d.RunRequest.RunID
+			sha := runGit(t, f.root, "rev-parse", TrunkRef)
+			v := runrecovery.MechanicVerdict{Verdict: tc.verdict, Diagnosis: "Check the previous refusal before changing code.", CommitSHA: sha, Command: "./check-tool.sh", Paths: []string{"check-tool.sh"}}
+			summary, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			adapterEnding := map[string]string{"kind": "mechanic", "summary": string(summary)}
+			if tc.verdict != "retry_with_brief" { // Pi omits the tool key.
+				adapterEnding["tool"] = "finish_node"
+			}
+			raw, err := json.Marshal(adapterEnding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := run.DurableDir(l.laneDirPath(d.LaneID), id)
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, run.EndingRecordFile), raw, 0644); err != nil {
+				t.Fatal(err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,node,state,started_at,finished_at) VALUES(?,'item-a',?,'fixture','mechanic',?,'exited',3,4)`, id, d.LaneID, internalplanner.BreakerTriageNode)
+				return err
+			})
+			code := 0
+			ending := run.ResolveStatedEnding(run.StatedEndingInput{DurableDir: dir, State: run.StateExited, ExitCode: &code})
+			if err := run.WriteStatedEnding(dir, ending); err != nil {
+				t.Fatal(err)
+			}
+			out := l.settleBreakerTriage(ctx, d, run.Record{RunID: id, State: run.StateExited, ExitCode: &code, StatedEnding: ending}, l.cfg.Now())
+			if out.err != nil || out.stop != "" {
+				t.Fatalf("settlement: stop=%q err=%v", out.stop, out.err)
+			}
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				var raw string
+				if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id='item-a'`, internalplanner.BreakerTriageKind).Scan(&raw); err != nil {
+					return err
+				}
+				var recorded internalplanner.BreakerTriage
+				if err := json.Unmarshal([]byte(raw), &recorded); err != nil {
+					return err
+				}
+				if recorded.Disposition != tc.want {
+					t.Fatalf("recorded %+v; want %s", recorded, tc.want)
+				}
+				if tc.want == runrecovery.StateAmendOrSplit {
+					call, err := item.PendingSplitCall(r, "item-a")
+					if err != nil || call == nil {
+						t.Fatalf("split call = %+v, %v", call, err)
+					}
+				}
+				if tc.want == runrecovery.StateFileDefectAndWait {
+					var count int
+					if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id='item-a' AND blocked_by LIKE 'defect-%'`).Scan(&count); err != nil {
+						return err
+					}
+					if count != 1 {
+						t.Fatalf("expected one defect dependency, got %d", count)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == runrecovery.StateRetryWithBrief {
+				retry := decisionFor(t, l, "item-a").decision
+				if retry.RunRequest == nil || retry.BreakerTriage || retry.BreakerRetryBrief != v.Diagnosis || retry.RunRequest.Resume {
+					t.Fatalf("expected one fresh attempt with the diagnosis, got %+v", retry)
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES(?,'item-a',?,'fixture','exited',5,6)`, retry.RunRequest.RunID, retry.LaneID)
+					return err
+				})
+			}
+			if tc.want == runrecovery.StateEscalateWhale || tc.want == runrecovery.StateRetryWithBrief {
+				next := decisionFor(t, l, "item-a").decision
+				if next.Action != ActionHold || next.BreakerTriage || !strings.Contains(next.Reason, v.Diagnosis) {
+					t.Fatalf("expected whale hold with diagnosis, got %+v", next)
+				}
+			}
+		})
+	}
+}

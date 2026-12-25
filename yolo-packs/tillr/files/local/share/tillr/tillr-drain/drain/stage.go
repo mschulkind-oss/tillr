@@ -55,6 +55,8 @@ func compactRouteHandoff(handoff string) string {
 // StageSpec is one dispatch as the stager reads it: the request's identity, the values the
 // brief's header carries, and the commit the worktree is pinned to.
 type StageSpec struct {
+	BreakerTrigger         string
+	BreakerRetryBrief      string
 	Policy                 *Policy // policy in force at dispatch; seats are brief context, not adapter options
 	Kind                   string
 	IntakeSource           string
@@ -1218,6 +1220,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			brief += requestWordsSuffix(requestWords)
 		}
 	}
+	if spec.BreakerTrigger != "" {
+		section, err := s.breakerTriageBrief(ctx, spec, baseSHA)
+		if err != nil {
+			return err
+		}
+		brief += section
+	}
+	if spec.BreakerRetryBrief != "" {
+		brief += "\n## Mechanic diagnosis for this one authorized retry\n\n" + quoteBriefLines(spec.BreakerRetryBrief) + "\n"
+	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
 	// is resumed from, and a lane with no session id is a run whose transcript nothing can
 	// name. A dispatch that names none gets a session of its own (sessionIDFor), because the
@@ -1231,7 +1243,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		body string
 	}
 	stagedAccess := run.AccessWrite
-	if spec.FilingRead {
+	if spec.FilingRead || spec.BreakerTrigger != "" {
 		stagedAccess = run.AccessReadOnly
 	} else if spec.Node != nil && spec.Node.Access != "" {
 		stagedAccess = spec.Node.Access
@@ -2110,6 +2122,9 @@ func requestTaskSeat(recorded stagedItem, spec StageSpec) string {
 }
 
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
+	if spec.BreakerTrigger != "" {
+		return item.SeatMechanic
+	}
 	if spec.FilingRead {
 		return item.SeatScout
 	}
@@ -2961,4 +2976,59 @@ func dropStaleCarriedHead(spec *StageSpec, d *Decision, proof carriedProof) {
 	if d.SplitDonor != nil && proof.isStale(d.SplitDonor.SHA) {
 		d.SplitDonor = nil
 	}
+}
+
+func (s *LaneStager) breakerTriageBrief(ctx context.Context, spec StageSpec, baseSHA string) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## Retry breaker diagnosis (read-only)\n\nTrigger: %s\n", quoteBriefLines(spec.BreakerTrigger))
+	b.WriteString("Do not change the repository or store, run checks, or retry the work. Diagnose only from available evidence. Call finish_node once with summary set to a JSON object containing `verdict` and a concise `diagnosis`. Choose `close_obsolete` (include full `commit_sha` on trunk that makes the item obsolete), `retry_with_brief` (diagnosis must tell the next worker how to make one fresh attempt), `amend_or_split`, `tillr_bug` (include a reproducible `command` and repository-relative `paths`), or `escalate_whale`.\n")
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		b.WriteString("\nRecent runs and verifier/refusal findings:\n")
+		rows, err := r.Query(`SELECT a.run_id, a.state, COALESCE(a.seat,''),
+ COALESCE((SELECT substr(e.payload,1,1200) FROM events e WHERE e.object_id = a.run_id AND e.kind = ? ORDER BY e.seq DESC LIMIT 1),'')
+ FROM runs a WHERE a.item_id = ? ORDER BY a.finished_at DESC LIMIT 8`, RefusalKind, spec.ItemID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, state, seat, evidence string
+			if err := rows.Scan(&id, &state, &seat, &evidence); err != nil {
+				rows.Close()
+				return err
+			}
+			fmt.Fprintf(&b, "- %s (%s, %s): %s\n", id, seat, state, quoteBriefLines(evidence))
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		b.WriteString("\nRecent split calls:\n")
+		calls, err := item.ReadSplitCalls(r, spec.ItemID)
+		if err != nil {
+			return err
+		}
+		for i := len(calls) - 1; i >= 0 && i >= len(calls)-4; i-- {
+			data, err := json.Marshal(calls[i])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, "- %s\n", quoteBriefLines(clip(string(data), 1200)))
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	log, err := actionCommand(ctx, s.Root, "git", "log", "-12", "--format=%h %s", baseSHA, "--")
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&b, "\nRecent trunk commits:\n\n%s\n", quoteBriefLines(clip(log, 2400)))
+	return b.String(), nil
 }

@@ -30,12 +30,19 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)
 	}
 	hold := func() string { return drainmodel.ActionHold }
+	unexpected := func() string { return "" }
 	action, err := runrecovery.MatchState(res.To,
-		func() string { return "" }, // run_ended: evaluation must leave the input state
-		hold,                        // retry_breaker_held
-		hold,                        // run_link_missing_held
-		hold,                        // run_unjudged_held
-		hold,                        // repeating_call_held
+		unexpected, // run_ended: evaluation must leave the input state
+		hold,       // retry_breaker_held
+		unexpected, // mechanic_triaging
+		unexpected, // close_obsolete
+		unexpected, // retry_with_brief
+		unexpected, // amend_or_split
+		unexpected, // file_defect_and_wait
+		unexpected, // escalate_whale
+		hold,       // run_link_missing_held
+		hold,       // run_unjudged_held
+		hold,       // repeating_call_held
 		func() string { return runhistory.RepeatActionFreshAttempt }, // fresh_attempt
 		func() string { return drainmodel.ActionRetry },              // generation_cleared
 	)

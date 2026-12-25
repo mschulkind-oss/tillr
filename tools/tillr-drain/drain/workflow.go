@@ -3028,7 +3028,10 @@ func (l *Loop) recordAuxiliaryAttempt(ctx context.Context, itemID, family, finge
 	})
 }
 
-func auxiliaryCapHold(p *planner, itemID, family, fingerprint string, limits ...string) Decision {
+func auxiliaryCapHold(p *planner, row itemRow, family, fingerprint string, limits ...string) Decision {
+	if p.BreakerRetryBrief(row.ItemID) != "" {
+		return Decision{}
+	}
 	for _, limit := range limits {
 		details := strings.SplitN(limit, "=", 2)
 		if len(details) != 2 {
@@ -3036,9 +3039,9 @@ func auxiliaryCapHold(p *planner, itemID, family, fingerprint string, limits ...
 		}
 		var ceiling int
 		_, _ = fmt.Sscan(details[1], &ceiling)
-		if p.AuxiliaryCapReached(itemID, family, fingerprint, details[0], ceiling) {
-			d := p.BreakerHoldDecision(itemID, ReasonRetryCircuitBreaker+": "+family+auxRetryCeilingText)
-			if d.Action != "" {
+		if p.AuxiliaryCapReached(row.ItemID, family, fingerprint, details[0], ceiling) {
+			d := p.BreakerTriageDecision(row, ReasonRetryCircuitBreaker+": "+family+auxRetryCeilingText, false)
+			if d.Action == ActionHold {
 				d.Seat = "whale"
 				d.From = "held"
 				d.AuxiliaryFingerprint = fingerprint

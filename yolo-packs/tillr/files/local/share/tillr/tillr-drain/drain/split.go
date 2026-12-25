@@ -606,7 +606,7 @@ func holdAuxiliaryAgentCap(p *planner, d *Decision) {
 
 func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 	fingerprint := splitCallFingerprint(sc)
-	if d := auxiliaryCapHold(p, row.ItemID, auxSplitCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
+	if d := auxiliaryCapHold(p, row, auxSplitCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
 		return d
 	}
 	d := Decision{
@@ -664,7 +664,7 @@ func splitCallDecision(p *planner, row itemRow, sc item.SplitCall) Decision {
 
 func repeatedUnfixedDecision(p *planner, row itemRow, ru verifyRepeatedUnfixed) Decision {
 	fingerprint := repeatedUnfixedFingerprint(ru)
-	if d := auxiliaryCapHold(p, row.ItemID, auxRepeatedUnfixed, fingerprint, auxOutcomeEscalation+"=2"); d.Action != "" {
+	if d := auxiliaryCapHold(p, row, auxRepeatedUnfixed, fingerprint, auxOutcomeEscalation+"=2"); d.Action != "" {
 		return d
 	}
 	d := Decision{
@@ -1223,7 +1223,7 @@ func rewriteCallSeat(p *planner, row itemRow, rc item.RewriteCall) string {
 
 func rewriteCallDecision(p *planner, row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
 	fingerprint := rewriteCallFingerprint(rc)
-	if d := auxiliaryCapHold(p, row.ItemID, auxRewriteCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
+	if d := auxiliaryCapHold(p, row, auxRewriteCall, fingerprint, auxOutcomeFailure+"=2"); d.Action != "" {
 		return d
 	}
 	seat := rewriteCallSeat(p, row, rc)
@@ -2234,7 +2234,7 @@ func needsFilingRead(p *planner, row itemRow, readyState string, depBlocked bool
 
 func filingReadDecision(p *planner, row itemRow) Decision {
 	fingerprint := filingReadFingerprint(row, p.FiledRequestWords[row.ItemID])
-	if d := auxiliaryCapHold(p, row.ItemID, auxFilingRead, fingerprint, auxOutcomeFailure+"=1", auxOutcomeMalformed+"=2"); d.Action != "" {
+	if d := auxiliaryCapHold(p, row, auxFilingRead, fingerprint, auxOutcomeFailure+"=1", auxOutcomeMalformed+"=2"); d.Action != "" {
 		return d
 	}
 	d := Decision{

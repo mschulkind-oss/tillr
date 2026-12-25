@@ -113,3 +113,63 @@ func holdRepeatingOutput() SettleRepeatingOutput {
 		Route:  actionHold,
 	}
 }
+
+func (DefaultHandlers) MechanicIsAvailable(_ context.Context, in TriageBreakerInput) (bool, error) {
+	return in.MechanicAvailable && in.CompletedTriages >= 0, nil
+}
+
+func (DefaultHandlers) MechanicIsUnavailable(_ context.Context, in TriageBreakerInput) (bool, error) {
+	return !in.MechanicAvailable, nil
+}
+
+func (DefaultHandlers) DispatchMechanic(_ context.Context, _ TriageBreakerInput) (TriageBreakerOutput, error) {
+	return TriageBreakerOutput{Action: string(StateMechanicTriaging)}, nil
+}
+
+func (DefaultHandlers) EscalateBreaker(_ context.Context, _ TriageBreakerInput) (TriageBreakerOutput, error) {
+	return TriageBreakerOutput{Action: string(StateEscalateWhale)}, nil
+}
+
+func (DefaultHandlers) MechanicClosesObsolete(_ context.Context, in SettleMechanicInput) (bool, error) {
+	return in.Verdict == string(StateCloseObsolete), nil
+}
+
+func (DefaultHandlers) MechanicRetriesWithBrief(_ context.Context, in SettleMechanicInput) (bool, error) {
+	return in.Verdict == string(StateRetryWithBrief), nil
+}
+
+func (DefaultHandlers) MechanicAmendsOrSplits(_ context.Context, in SettleMechanicInput) (bool, error) {
+	return in.Verdict == string(StateAmendOrSplit) && in.MayAmend, nil
+}
+
+func (DefaultHandlers) MechanicFilesDefect(_ context.Context, in SettleMechanicInput) (bool, error) {
+	return in.Verdict == "tillr_bug" && in.FileTillrBug, nil
+}
+
+func (h DefaultHandlers) MechanicNeedsWhale(ctx context.Context, in SettleMechanicInput) (bool, error) {
+	closeItem, _ := h.MechanicClosesObsolete(ctx, in)
+	retry, _ := h.MechanicRetriesWithBrief(ctx, in)
+	amend, _ := h.MechanicAmendsOrSplits(ctx, in)
+	file, _ := h.MechanicFilesDefect(ctx, in)
+	return !closeItem && !retry && !amend && !file, nil
+}
+
+func (DefaultHandlers) CloseObsolete(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateCloseObsolete)}, nil
+}
+
+func (DefaultHandlers) RetryWithBrief(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateRetryWithBrief)}, nil
+}
+
+func (DefaultHandlers) AmendOrSplit(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateAmendOrSplit)}, nil
+}
+
+func (DefaultHandlers) FileDefectAndWait(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateFileDefectAndWait)}, nil
+}
+
+func (DefaultHandlers) EscalateMechanic(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateEscalateWhale)}, nil
+}

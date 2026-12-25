@@ -49,7 +49,7 @@ where = "queue"
 mover = "whale; inspect the failed attempts and amend the item or authorize an explicit retry with tillr drain retry"
 handler_kind = "whale"
 handler_id = "rung:whale"
-sm_state = "retry_breaker_held"
+sm_state = "escalate_whale"
 
 [[holds]]
 id = "run-link-missing"

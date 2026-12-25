@@ -34,8 +34,9 @@ func TestDefaultsAndTOML(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := settings.Settings{
-		Trunk: settings.Trunk{Branch: settings.DefaultTrunkBranch},
-		Roll:  settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
+		BreakerTillrBugRoute: settings.BreakerTillrBugEscalateWhale,
+		Trunk:                settings.Trunk{Branch: settings.DefaultTrunkBranch},
+		Roll:                 settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
 		CandidateSize:  settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
 		Preservation:   settings.DefaultPreservation(),
 		Mechanic:       settings.DefaultMechanicSettings(),
@@ -48,7 +49,8 @@ func TestDefaultsAndTOML(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
-	specimen := `[roll]
+	specimen := `breaker_tillr_bug_route = "file-item"
+[roll]
 paths = ["tools/tillr*/", "config/tillr/"]
 command = "just tillr-roll --no-request"
 pause_timeout_seconds = 45
@@ -68,17 +70,18 @@ added_line_limit = 900
 		t.Fatal(err)
 	}
 	want = settings.Settings{
-		Trunk:          settings.Trunk{Branch: settings.DefaultTrunkBranch},
-		Roll:           settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
-		Push:           settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
-		CandidateSize:  settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
-		Preservation:   settings.DefaultPreservation(),
-		Mechanic:       settings.DefaultMechanicSettings(),
-		OutsideWork:    settings.DefaultOutsideWorkSettings(),
-		WorkingMethods: settings.DefaultWorkingMethods(),
-		Hooks:          settings.DefaultHooks(),
-		Pool:           settings.DefaultPool(),
-		Storage:        settings.DefaultStorage(),
+		BreakerTillrBugRoute: settings.BreakerTillrBugFileItem,
+		Trunk:                settings.Trunk{Branch: settings.DefaultTrunkBranch},
+		Roll:                 settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
+		Push:                 settings.Push{What: "after-post-gate", Remote: "origin", Ref: "refs/heads/main"},
+		CandidateSize:        settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
+		Preservation:         settings.DefaultPreservation(),
+		Mechanic:             settings.DefaultMechanicSettings(),
+		OutsideWork:          settings.DefaultOutsideWorkSettings(),
+		WorkingMethods:       settings.DefaultWorkingMethods(),
+		Hooks:                settings.DefaultHooks(),
+		Pool:                 settings.DefaultPool(),
+		Storage:              settings.DefaultStorage(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)
@@ -89,6 +92,18 @@ added_line_limit = 900
 	got, err = settings.Read(dir)
 	if want := (settings.CandidateSizeLimits{FileLimit: 0, AddedLineLimit: 1200}); err != nil || got.CandidateSize != want {
 		t.Fatalf("partial override = %+v, %v; want %+v", got.CandidateSize, err, want)
+	}
+}
+
+func TestBreakerTillrBugRouteRefusesUnknownValues(t *testing.T) {
+	dir := root(t)
+	for _, value := range []string{`"typo"`, `""`, `true`} {
+		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte("breaker_tillr_bug_route = "+value+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := settings.Read(dir); err == nil || !strings.Contains(err.Error(), "breaker_tillr_bug_route") {
+			t.Fatalf("route %s: got %v, want a setting refusal", value, err)
+		}
 	}
 }
 

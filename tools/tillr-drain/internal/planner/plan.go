@@ -631,6 +631,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var filedRequestWords map[string]string
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]VerifyRepeatedUnfixed
+	var breakerTriages map[string]BreakerTriage
 	var circuitBreakers map[string]runhistory.CircuitBreakerState
 	var auxiliaryAttempts map[string]map[string]int
 	var splits map[string]item.SplitStatement
@@ -758,6 +759,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			}
 		}
 		circuitBreakers, err = runhistory.ReadCircuitBreakerStatesForItems(r, openItemIDs)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		breakerTriages, err = readBreakerTriages(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1243,6 +1248,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			pendingLeftUndone:       pendingLeftUndone,
 			repeatedUnfixed:         repeatedUnfixed,
 			circuitBreakers:         circuitBreakers,
+			breakerTriages:          breakerTriages,
 			auxiliaryAttempts:       auxiliaryAttempts,
 			splitStatements:         splits,
 			SplitParts:              splitParts,
@@ -2563,6 +2569,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				if p.runRecoveryErr != nil {
 					return nil, nil, p.runRecoveryErr
 				}
+				if !decision.BreakerTriage && policyPkg.IsDispatchAction(decision.Action) {
+					decision.BreakerRetryBrief = p.BreakerRetryBrief(item.ItemID)
+					if decision.BreakerRetryBrief != "" {
+						resumeNode, reused = 0, nil
+					}
+				}
 				conflictWorkflow := false
 				if c := decision.BlockConflict; c != nil && c.WaitingOn == "design" && c.TriageVersion == "" && policyPkg.IsDispatchAction((decision).Action) && decision.RunRequest != nil && decision.RunRequest.Backend != "command" {
 					cw, cwErr := conflictDesignWorkflow(root, tick.WorkflowDefaults, policy)
@@ -2603,7 +2615,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.WorkerSessionReason = "workflow-restarted"
 					}
 				}
-				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
+				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil && !decision.BreakerTriage {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
 				if len(reused) > 0 && (decision.Action == drainmodel.ActionRetry || (decision.ConflictID != "" && decision.Action == drainmodel.ActionDispatch)) {
@@ -2611,7 +2623,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				} else if len(reused) > 0 {
 					resumeNode = 0
 				}
-				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil {
+				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil && !decision.BreakerTriage {
 					if !conflictWorkflow {
 						decision.ItemTimeoutMS = item.TimeoutMS
 					}
@@ -2967,6 +2979,7 @@ type Planner struct {
 	WorkflowHasPlan         map[string]bool
 	pendingLeftUndone       map[string][]item.LeftUndoneEntry
 	repeatedUnfixed         map[string]VerifyRepeatedUnfixed
+	breakerTriages          map[string]BreakerTriage
 	circuitBreakers         map[string]runhistory.CircuitBreakerState
 	auxiliaryAttempts       map[string]map[string]int
 	splitStatements         map[string]item.SplitStatement
@@ -3643,18 +3656,15 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
 		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item) {
-			routed := p.BreakerHoldDecision(item.ItemID, p.circuitBreakerReason(item.ItemID))
-			if routed.BreakerGeneration == nil {
+			if brief := p.BreakerRetryBrief(item.ItemID); brief != "" && conflict.Status == "raised" && conflict.WaitingOn == "design" {
+				decision := p.conflictDecision(item, conflict)
+				decision.BreakerRetryBrief = brief
 				return decision
 			}
-			decision.Action, decision.Reason = routed.Action, routed.Reason
-			decision.BreakerGeneration = routed.BreakerGeneration
-			decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
-			decision.SupersedesRunID = p.Latest[item.ItemID]
-			if p.LatestFinished[item.ItemID] != "" {
-				decision.SupersedesRunID = p.LatestFinished[item.ItemID]
+			decision := p.BreakerTriageDecision(item, p.circuitBreakerReason(item.ItemID), false)
+			if !decision.BreakerTriage {
+				decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
 			}
-			identifyDecision(&decision)
 			return decision
 		}
 		// A raised conflict the design seat would answer waits behind an unlanded
@@ -3694,6 +3704,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	if !cutoffHeld && p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
 		return p.filingReadDecision(item)
 	}
+	breakerRetry := p.BreakerRetryBrief(item.ItemID)
 	// Resolve the last run's disposition and any operator retry before testing resources.
 	attempt := p.attempt(item)
 	retry := p.retryFor(item.ItemID)
@@ -3796,6 +3807,14 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		attempt.infrastructureFailure = false
 		decision.ConflictID = conflict.ConflictID
 	}
+	if breakerRetry != "" && retry == nil {
+		returned, repeated = nil, nil
+		interrupted, restaged = false, false
+		attempt.infrastructureFailure = false
+		if p.Policy != nil {
+			attempt.backend = p.firstBackend(item)
+		}
+	}
 	windowShut := false
 	interruptedRoutingFailed := false
 	backendWaitStart := ""
@@ -3845,25 +3864,19 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		!(docintake.HasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !desk.ItemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)] != "") {
 		questions = p.questionState(item)
 	}
-	var breakerDisposition runRecoveryDisposition
 	breakerHolds := func() bool {
-		if retry != nil {
+		if retry != nil || breakerRetry != "" {
 			return false
 		}
 		tripped := p.circuitBreakerTripped(item)
-		if !tripped && p.LatestFinished[item.ItemID] == "" {
+		if tripped {
+			return true // BreakerTriageDecision routes the tripped breaker.
+		}
+		if p.LatestFinished[item.ItemID] == "" {
 			return false
 		}
-		var reason string
-		if tripped {
-			reason = p.circuitBreakerReason(item.ItemID)
-		}
-		var ok bool
-		breakerDisposition, ok = p.routeRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
-			BreakerTripped: tripped,
-			BreakerReason:  reason,
-		})
-		return !ok || breakerDisposition.action == drainmodel.ActionHold
+		_, ok := p.routeRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{})
+		return !ok
 	}
 
 	switch {
@@ -3905,17 +3918,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = repeatedDisposition.action, repeatedDisposition.reason
 		decision.SupersedesRunID = repeated.RunID
 	case breakerHolds():
-		if breakerDisposition.action == "" {
-			return decision // The router error makes the pass fail.
+		if p.runRecoveryErr != nil {
+			return decision
 		}
-		decision.Action, decision.Reason = breakerDisposition.action, breakerDisposition.reason
-		generation := p.circuitBreakers[item.ItemID].Reset
-		decision.BreakerGeneration = &generation
-		decision.SupersedesRunID = p.Latest[item.ItemID]
-		if p.LatestFinished[item.ItemID] != "" {
-			decision.SupersedesRunID = p.LatestFinished[item.ItemID]
-		}
-	case retry == nil && (!interrupted || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.Latest[item.ItemID]) && docintake.HoldEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
+		return p.BreakerTriageDecision(item, p.circuitBreakerReason(item.ItemID), !hasConflict)
+	case retry == nil && breakerRetry == "" && (!interrupted || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.Latest[item.ItemID]) && docintake.HoldEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.retryHoldReason(item.ItemID)
 		decision.SupersedesRunID = p.Latest[item.ItemID]
 		if p.LatestFinished[item.ItemID] != "" {
@@ -4119,6 +4126,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		decision.Action = drainmodel.ActionDispatch
 		decision.Reason = drainmodel.ReasonReady
+		decision.BreakerRetryBrief = breakerRetry
 		if questions.repairMissingTarget {
 			decision.Reason = drainmodel.ReasonDependencyTargetMissing
 			decision.QuestionRefs = questions.questionRefs

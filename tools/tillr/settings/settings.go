@@ -196,25 +196,31 @@ type Drain struct {
 	QuestionsIndexSet      bool
 }
 
+const (
+	BreakerTillrBugEscalateWhale = "escalate-whale"
+	BreakerTillrBugFileItem      = "file-item"
+)
+
 // Settings holds optional post-landing actions and review intake. Empty command
 // and push.what "none" disable actions; empty remote/ref mean the trunk's
 // configured upstream. A nil Comments disables automatic review intake.
 type Settings struct {
-	root      string
-	Trunk     Trunk
-	Brief     Brief
-	Gate      Gate
-	Drain     Drain
-	Sync      Sync
-	Scope     Scope
-	Tools     map[string]ToolProfile
-	Intake    Intake
-	Lanes     Lanes
-	Worktrees Worktrees
-	Roll      Roll
-	Push      Push
-	Comments  *Comments
-	Prose     Prose
+	BreakerTillrBugRoute string
+	root                 string
+	Trunk                Trunk
+	Brief                Brief
+	Gate                 Gate
+	Drain                Drain
+	Sync                 Sync
+	Scope                Scope
+	Tools                map[string]ToolProfile
+	Intake               Intake
+	Lanes                Lanes
+	Worktrees            Worktrees
+	Roll                 Roll
+	Push                 Push
+	Comments             *Comments
+	Prose                Prose
 	// WorkflowDefaults maps seats to workflow references; the drain validates files.
 	WorkflowDefaults map[string]string
 	// Charter optionally declares a repository-selected charter and workflow directory.
@@ -608,17 +614,18 @@ func ReadWithoutLanding(root, definitionName string) (Settings, error) {
 
 func read(root, nonLandingDefinition string) (Settings, error) {
 	s := Settings{
-		Trunk:          Trunk{Branch: DefaultTrunkBranch},
-		Roll:           Roll{PauseTimeoutSeconds: 120},
-		Push:           Push{What: PushNone},
-		CandidateSize:  DefaultCandidateSizeLimits(),
-		Preservation:   DefaultPreservation(),
-		Mechanic:       DefaultMechanicSettings(),
-		OutsideWork:    DefaultOutsideWorkSettings(),
-		WorkingMethods: DefaultWorkingMethods(),
-		Hooks:          DefaultHooks(),
-		Pool:           DefaultPool(),
-		Storage:        DefaultStorage(),
+		BreakerTillrBugRoute: BreakerTillrBugEscalateWhale,
+		Trunk:                Trunk{Branch: DefaultTrunkBranch},
+		Roll:                 Roll{PauseTimeoutSeconds: 120},
+		Push:                 Push{What: PushNone},
+		CandidateSize:        DefaultCandidateSizeLimits(),
+		Preservation:         DefaultPreservation(),
+		Mechanic:             DefaultMechanicSettings(),
+		OutsideWork:          DefaultOutsideWorkSettings(),
+		WorkingMethods:       DefaultWorkingMethods(),
+		Hooks:                DefaultHooks(),
+		Pool:                 DefaultPool(),
+		Storage:              DefaultStorage(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -661,6 +668,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	}
 	commentsPathsSet := false
 	for _, table := range keys(tables) {
+		if table == "breaker_tillr_bug_route" {
+			route, ok := tables[table].(string)
+			if !ok || (route != BreakerTillrBugEscalateWhale && route != BreakerTillrBugFileItem) {
+				return Settings{}, refuseValue(table, tables[table], `"escalate-whale" or "file-item"`)
+			}
+			s.BreakerTillrBugRoute = route
+			continue
+		}
 		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" && table != "land" {
 			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, origin, conditions, hooks, pool, storage or land)")
 		}
