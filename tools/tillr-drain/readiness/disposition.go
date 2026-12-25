@@ -55,7 +55,11 @@ func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
   AND kind NOT IN ('drain.loop-pass','drain.ready-step-held','drain.capacity','drain.slot-idle','drain.slot-idle-cleared',
    'drain.process-cpu','drain.tmp-usage','drain.store-busy','drain.read-face-timing',
    'drain.checkpoint-not-restarted','drain.run-scratch-process','whale.duty.decided',
-   'whale.duty.delivered','whale.escalation','drain.build-started'))`, inputSeq).Scan(&changed)
+   'whale.duty.delivered','whale.escalation','drain.build-started',
+   'run.child-session','run.activity','run.progress','run.children-recorded','statemachine.transition',
+   'drain.examination-claimed','drain.examination-released','drain.examination.owner',
+   'drain.lane-released','drain.inputs','boundary.check','drain.lane-cpu','drain.cgroup-pids',
+   'drain.fast-gate-timing','drain.heavy-progress'))`, inputSeq).Scan(&changed)
 	return !changed, err
 }
 

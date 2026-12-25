@@ -463,7 +463,7 @@ func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 
 	// Run a housekeeping planning pass: both interrupted and wall-cut run-unjudged
 	// records self-heal into ActionRetry so the drain can produce a judgeable result.
-	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true)
+	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true, nil)
 	if err != nil {
 		t.Fatalf("passPlansModeWithHousekeeping: %v", err)
 	}
@@ -482,7 +482,7 @@ func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 	for i := 2; i <= runhistory.DefaultCircuitBreakerMaxFailedAttempts; i++ {
 		ts := now.Add(time.Duration(i*10) * time.Second)
 		seedRun("item-interrupted", "run-int-"+string(rune('0'+i)), run.EndLeaseReclaimed, ts)
-		plans, _, err = l.passPlansModeWithHousekeeping(ctx, ts.Add(2*time.Second), nil, true)
+		plans, _, err = l.passPlansModeWithHousekeeping(ctx, ts.Add(2*time.Second), nil, true, nil)
 		if err != nil {
 			t.Fatalf("pass %d: %v", i, err)
 		}
@@ -500,7 +500,7 @@ func TestSelfHealInterruptedRunUnjudgedAndRespectsCircuitBreaker(t *testing.T) {
 	// Next interrupted run exceeds the circuit breaker ceiling and must NOT auto-retry.
 	overTS := now.Add(100 * time.Second)
 	seedRun("item-interrupted", "run-int-over", run.EndLeaseReclaimed, overTS)
-	plans, _, err = l.passPlansModeWithHousekeeping(ctx, overTS.Add(2*time.Second), nil, true)
+	plans, _, err = l.passPlansModeWithHousekeeping(ctx, overTS.Add(2*time.Second), nil, true, nil)
 	if err != nil {
 		t.Fatalf("over-ceiling pass: %v", err)
 	}
@@ -554,7 +554,7 @@ func TestSelfHealInterruptedRunLinkMissingAndRespectsCircuitBreaker(t *testing.T
 		})
 	})
 
-	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true)
+	plans, _, err := l.passPlansModeWithHousekeeping(ctx, now.Add(2*time.Second), nil, true, nil)
 	if err != nil {
 		t.Fatalf("passPlansModeWithHousekeeping: %v", err)
 	}

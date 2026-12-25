@@ -1293,7 +1293,7 @@ func TestReadPassPlansStore650ItemsReleasesFenceForCheckpoint(t *testing.T) {
 	go func() {
 		var plans []plannedApplication
 		var leases []LaneLease
-		planDone <- l.readPassPlansStore(ctx, s, now, "", nil, &plans, &leases, nil)
+		planDone <- l.readPassPlansStore(ctx, s, now, "", nil, &plans, &leases, nil, nil)
 	}()
 	<-entered
 	writeMetaFrameForTest(t, f.storePath, "pass-plans-650-restart")

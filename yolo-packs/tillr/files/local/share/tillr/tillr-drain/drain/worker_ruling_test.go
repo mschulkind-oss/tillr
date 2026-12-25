@@ -478,7 +478,7 @@ func planAcrossOwnerHold(t *testing.T, f refusalLoopFixture, l *Loop, onlyItem s
 		return nil
 	}
 	var plans []plannedApplication
-	if err := l.readPassPlansWith(ctx, read, nil, l.cfg.Now(), onlyItem, nil, &plans, nil, nil); err != nil {
+	if err := l.readPassPlansWith(ctx, read, nil, l.cfg.Now(), onlyItem, nil, &plans, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if reads < 3 || len(plans) != 1 || plans[0].decision.Action != ActionDispatch || plans[0].decision.RunRequest == nil {

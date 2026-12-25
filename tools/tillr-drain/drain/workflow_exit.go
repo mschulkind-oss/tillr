@@ -183,9 +183,9 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	if rec.StatedEnding != nil && rec.StatedEnding.Source == run.MechanicFinishSource && rec.StatedEnding.Cause == "pass" {
 		summary = rec.StatedEnding.Evidence
 	}
-	v, err := runrecovery.DecodeMechanicVerdict(summary)
+	v, err := run.DecodeMechanicVerdict(summary)
 	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
-		v = runrecovery.MechanicVerdict{Verdict: string(runrecovery.StateEscalateWhale), Diagnosis: "mechanic ended without a valid verdict (" + rec.State + ")"}
+		v = run.MechanicVerdict{Verdict: string(runrecovery.StateEscalateWhale), Diagnosis: "mechanic ended without a valid verdict (" + rec.State + ")"}
 	}
 	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.State, error) {
 		result, err := runrecovery.Step(ctx, runrecovery.StateMechanicTriaging, runrecovery.EventSettleMechanic,

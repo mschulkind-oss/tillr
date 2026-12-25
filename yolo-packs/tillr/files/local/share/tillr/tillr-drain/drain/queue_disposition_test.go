@@ -52,3 +52,27 @@ VALUES (1,'{"input_seq":0,"complete":true,"items":{}}')`)
 		t.Fatal(err)
 	}
 }
+
+func TestLoopPassRefreshesQueueDispositionWithoutDecisions(t *testing.T) {
+	f, l := passFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,payload) VALUES (1,'run.progress','run','{}')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO queue_disposition (singleton,payload)
+VALUES (1,'{"input_seq":0,"complete":false,"items":{}}')`)
+		return err
+	})
+	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(t.Context(), func(r *store.Reader) error {
+		_, seq, err := readiness.ReadQueueDisposition(r, nil)
+		if seq == nil || *seq <= 0 {
+			t.Errorf("empty pass did not publish a current disposition: %v", seq)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1340,6 +1340,12 @@ func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
 			want:    "tillr 0/4 ord · 2/2 exp",
 		},
 		{
+			name:    "express exceeds nominal limit",
+			payload: statuslinePayload{TargetLanes: 10, ExpressRunningLanes: 12, ExpressTargetLanes: 2},
+			loop:    true,
+			want:    "tillr 0/10 ord · 12 exp",
+		},
+		{
 			name:    "mixed ordinary and express",
 			payload: statuslinePayload{RunningLanes: 3, TargetLanes: 4, ExpressRunningLanes: 1, ExpressTargetLanes: 2},
 			loop:    true,

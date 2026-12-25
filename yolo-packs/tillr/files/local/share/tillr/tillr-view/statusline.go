@@ -680,7 +680,7 @@ func statuslineQueuedCount(p statuslinePayload) string {
 // configured. It sits beside the ordinary count and never adds to it.
 func formatStatuslineExpress(running, target int) string {
 	switch {
-	case target > 0:
+	case target > 0 && running <= target:
 		return fmt.Sprintf("%d/%d exp", running, target)
 	case running > 0:
 		return fmt.Sprintf("%d exp", running)

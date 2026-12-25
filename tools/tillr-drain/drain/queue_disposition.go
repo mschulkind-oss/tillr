@@ -8,17 +8,10 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func queueDispositionFromPlans(plans []plannedApplication) *readiness.QueueDisposition {
-	if len(plans) == 0 || plans[0].queueInputSeq == nil {
-		return nil
-	}
-	seq := plans[0].queueInputSeq
-	p := &readiness.QueueDisposition{Complete: true, InputSeq: *seq, Items: map[string]readiness.QueueDispositionItem{}}
+func queueDispositionFromPlans(plans []plannedApplication, inputSeq int64) readiness.QueueDisposition {
+	p := readiness.QueueDisposition{Complete: true, InputSeq: inputSeq, Items: map[string]readiness.QueueDispositionItem{}}
 	seen := map[string]bool{}
 	for _, plan := range plans {
-		if plan.queueInputSeq != seq {
-			return nil
-		}
 		d := plan.decision
 		// Multiple decisions for an item do not prove a unique queue disposition.
 		if seen[d.ItemID] {

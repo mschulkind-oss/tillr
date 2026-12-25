@@ -212,7 +212,7 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 	var plans []plannedApplication
 	var watched []string
 	epochs := l.idleLaneEpochs()
-	if err = l.readPassPlansStore(ctx, s, at, c.itemID, nil, &plans, nil, nil); err != nil || len(plans) == 0 {
+	if err = l.readPassPlansStore(ctx, s, at, c.itemID, nil, &plans, nil, nil, nil); err != nil || len(plans) == 0 {
 		s.Close()
 		return "", err
 	}

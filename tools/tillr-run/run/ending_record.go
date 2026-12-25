@@ -60,6 +60,19 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 	if IsExceptionEnd(in.State, in.EndCause) {
 		return nil
 	}
+	// A valid breaker mechanic disposition is a successful diagnosis, not a
+	// judge's rejection. Trust the typed tool record, not its prose echo.
+	var raw []byte
+	var mechanic *StatedEnding
+	if in.DurableDir != "" && in.Backend != "command" {
+		raw, _ = os.ReadFile(filepath.Join(in.DurableDir, EndingRecordFile))
+		mechanic = mechanicFinishEnding(raw)
+		if mechanic != nil && in.State == StateExited && in.ExitCode != nil && *in.ExitCode == 0 {
+			if _, err := DecodeMechanicVerdict(mechanic.Evidence); err == nil {
+				return mechanic
+			}
+		}
+	}
 	if verdict, ok := nonPassingVerdict(in.ReportBody); ok {
 		return &StatedEnding{
 			Cause:    "fail",
@@ -78,18 +91,13 @@ func ResolveStatedEnding(in StatedEndingInput) *StatedEnding {
 		}
 		return nil
 	}
-	if in.DurableDir != "" {
-		if raw, err := os.ReadFile(filepath.Join(in.DurableDir, EndingRecordFile)); err == nil {
-			var se StatedEnding
-			if json.Unmarshal(raw, &se) == nil && strings.TrimSpace(se.Cause) != "" {
-				return normalizeStatedEnding(se)
-			}
-			// Pi omits Tool; its mechanic ending guard writes this shape only for finish_node.
-			var node struct{ Tool, Kind, Summary string }
-			if len(raw) <= 8192 && json.Unmarshal(raw, &node) == nil && node.Kind == "mechanic" &&
-				(node.Tool == "finish_node" || node.Tool == "") && strings.TrimSpace(node.Summary) != "" {
-				return &StatedEnding{Cause: "pass", Evidence: node.Summary, Source: MechanicFinishSource}
-			}
+	if len(raw) != 0 {
+		var se StatedEnding
+		if json.Unmarshal(raw, &se) == nil && strings.TrimSpace(se.Cause) != "" {
+			return normalizeStatedEnding(se)
+		}
+		if mechanic != nil {
+			return mechanic
 		}
 	}
 	if se := statedEndingFromQuotaReport(in.ReportBody); se != nil {
@@ -369,6 +377,16 @@ func statedEndingFromFooterReport(reportBody string) *StatedEnding {
 	default:
 		return &StatedEnding{Cause: "missing-output", Source: "silent-exit"}
 	}
+}
+
+func mechanicFinishEnding(raw []byte) *StatedEnding {
+	// Pi omits Tool; its mechanic ending guard writes this shape only for finish_node.
+	var node struct{ Tool, Kind, Summary string }
+	if json.Unmarshal(raw, &node) == nil && node.Kind == "mechanic" && len(node.Summary) <= mechanicVerdictLimit &&
+		(node.Tool == "finish_node" || node.Tool == "") && strings.TrimSpace(node.Summary) != "" {
+		return &StatedEnding{Cause: "pass", Evidence: node.Summary, Source: MechanicFinishSource}
+	}
+	return nil
 }
 
 // hasLandingCallCapability reports whether the harness ends a run through a landing

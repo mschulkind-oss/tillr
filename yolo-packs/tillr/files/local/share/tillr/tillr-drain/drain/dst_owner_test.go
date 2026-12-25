@@ -190,7 +190,7 @@ func (a *ownerAdapter) readPlan(ctx context.Context) (plannedApplication, error)
 		}
 		defer s.Close()
 		return s.ReadTx(ctx, fn)
-	}, nil, a.l.cfg.Now(), "", nil, &plans, nil, nil); err != nil {
+	}, nil, a.l.cfg.Now(), "", nil, &plans, nil, nil, nil); err != nil {
 		return plannedApplication{}, err
 	}
 	for _, p := range plans {
@@ -330,7 +330,7 @@ func (a *ownerAdapter) stalePlan(ctx context.Context, paused bool) error {
 			}
 			return nil
 		}
-		if err := a.l.readPassPlansWith(ctx, read, nil, a.l.cfg.Now(), onlyOwnerItem(a.name), nil, &plans, nil, nil); err != nil {
+		if err := a.l.readPassPlansWith(ctx, read, nil, a.l.cfg.Now(), onlyOwnerItem(a.name), nil, &plans, nil, nil, nil); err != nil {
 			return err
 		}
 		if len(plans) != 1 {

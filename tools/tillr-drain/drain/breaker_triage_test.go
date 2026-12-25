@@ -46,6 +46,13 @@ func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
 			if !ok || !strings.Contains(prefix, tc.heading) {
 				t.Fatalf("brief does not carry %q before the exact saved words suffix:\n%s", tc.heading, raw)
 			}
+			if tc.trigger != "" {
+				for _, want := range []string{"replaces the generic RESULT/OBSTACLE", "summary set to a string containing one JSON object", "file_defect_and_wait", `{"verdict":"escalate_whale","diagnosis":`} {
+					if !strings.Contains(prefix, want) {
+						t.Errorf("mechanic ending brief missing %q", want)
+					}
+				}
+			}
 		})
 	}
 }
@@ -58,8 +65,8 @@ func TestBreakerMechanicSettlement(t *testing.T) {
 		{"close on trunk evidence", "close_obsolete", "", runrecovery.StateCloseObsolete},
 		{"retry once", "retry_with_brief", "", runrecovery.StateRetryWithBrief},
 		{"design amendment", "amend_or_split", "", runrecovery.StateAmendOrSplit},
-		{"self-hosted defect", "tillr_bug", settings.BreakerTillrBugFileItem, runrecovery.StateFileDefectAndWait},
-		{"consumer defect", "tillr_bug", settings.BreakerTillrBugEscalateWhale, runrecovery.StateEscalateWhale},
+		{"self-hosted defect", "file_defect_and_wait", settings.BreakerTillrBugFileItem, runrecovery.StateFileDefectAndWait},
+		{"consumer defect", "file_defect_and_wait", settings.BreakerTillrBugEscalateWhale, runrecovery.StateEscalateWhale},
 		{"explicit escalation", "escalate_whale", "", runrecovery.StateEscalateWhale},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +96,7 @@ func TestBreakerMechanicSettlement(t *testing.T) {
 			}
 			id := d.RunRequest.RunID
 			sha := runGit(t, f.root, "rev-parse", TrunkRef)
-			v := runrecovery.MechanicVerdict{Verdict: tc.verdict, Diagnosis: "Check the previous refusal before changing code.", CommitSHA: sha, Command: "./check-tool.sh", Paths: []string{"check-tool.sh"}}
+			v := run.MechanicVerdict{Verdict: tc.verdict, Diagnosis: "Check the previous refusal before changing code.", CommitSHA: sha, Command: "./check-tool.sh", Paths: []string{"check-tool.sh"}}
 			summary, err := json.Marshal(v)
 			if err != nil {
 				t.Fatal(err)
@@ -114,7 +121,7 @@ func TestBreakerMechanicSettlement(t *testing.T) {
 				return err
 			})
 			code := 0
-			ending := run.ResolveStatedEnding(run.StatedEndingInput{DurableDir: dir, State: run.StateExited, ExitCode: &code})
+			ending := run.ResolveStatedEnding(run.StatedEndingInput{DurableDir: dir, State: run.StateExited, ExitCode: &code, ReportBody: "Verdict: " + tc.verdict + "\nRESULT: done"})
 			if err := run.WriteStatedEnding(dir, ending); err != nil {
 				t.Fatal(err)
 			}

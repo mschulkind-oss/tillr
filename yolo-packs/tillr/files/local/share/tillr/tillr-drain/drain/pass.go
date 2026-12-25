@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -1266,7 +1267,6 @@ type plannedCutoffSnapshot struct {
 }
 
 type plannedApplication struct {
-	queueInputSeq       *int64
 	plannedWaits        map[string]item.WaitingOn
 	decision            Decision
 	work                *pendingWork
@@ -1345,7 +1345,7 @@ func (l *Loop) passPlansGeneration(ctx context.Context, at time.Time, generation
 }
 
 func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *string) ([]plannedApplication, []LaneLease, error) {
-	return l.passPlansModeWithHousekeeping(ctx, at, generation, true)
+	return l.passPlansModeWithHousekeeping(ctx, at, generation, true, nil)
 }
 
 // reportActorPlanningPass writes the planning-pass end marker that the restart test
@@ -1359,7 +1359,7 @@ func reportActorPlanningPass() {
 		time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), "(*Loop).passPlansModeWithHousekeeping.func1")
 }
 
-func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool) ([]plannedApplication, []LaneLease, error) {
+func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, generation *string, runHousekeeping bool, disposition *readiness.QueueDisposition) ([]plannedApplication, []LaneLease, error) {
 	if len(l.cfg.ChildEnv) > 0 {
 		ctx = heavy.WithGitEnv(ctx, l.cfg.ChildEnv)
 	}
@@ -1380,7 +1380,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		}
 		var plans []plannedApplication
 		var leases []LaneLease
-		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap, disposition); err != nil {
 			return nil, nil, err
 		}
 		reportActorPlanningPass()
@@ -1469,7 +1469,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		if l.cfg.ItemWorktrees && !l.nonLanding {
 			wtSnap = l.cachedWorktreeSnapshot()
 		}
-		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap, disposition); err != nil {
 			return nil, nil, err
 		}
 		if !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
@@ -1488,7 +1488,7 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 // readPassPlans binds the planner's decisions to a read snapshot. A completion
 // only plans an existing reservation, never a fresh attempt or another lane.
 func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
-	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return fn(r) }, r, at, onlyItem, refs, plans, leases, wtSnap)
+	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return fn(r) }, r, at, onlyItem, refs, plans, leases, wtSnap, nil)
 }
 
 var (
@@ -1496,7 +1496,7 @@ var (
 	readPassPlansReadFinished atomic.Pointer[func(time.Duration)]
 )
 
-func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
+func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) error {
 	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error {
 		return storelog.ReadWALFenced(ctx, l.cfg.Store, func() error {
 			return s.ReadTx(ctx, func(r *store.Reader) error {
@@ -1511,10 +1511,10 @@ func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.T
 				return err
 			})
 		})
-	}, nil, at, onlyItem, refs, plans, leases, wtSnap)
+	}, nil, at, onlyItem, refs, plans, leases, wtSnap, disposition)
 }
 
-func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
+func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) error {
 	// Sample before reading either cached document prerequisites or questions.
 	// A refresh during planning must invalidate even a newly captured idle state.
 	docsGen := l.actors.DocsGen.Load()
@@ -1529,7 +1529,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	var needLiveProcs bool
 	var hasQueueNodes bool
 	var holds *localHoldSnapshot
-	var queueInputSeq *int64
+	var queueInputSeq int64
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		observed := append([]string(nil), l.lanes()...)
@@ -1636,12 +1636,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gs_queue_nodes')`).Scan(&hasQueueNodes); err != nil {
 			return readFailure(err)
 		}
-		if tick.ExamineItem == "" && len(tick.ExamineItems) == 0 {
-			seq, err := r.EventHeadSeq()
+		if disposition != nil {
+			queueInputSeq, err = r.EventHeadSeq()
 			if err != nil {
 				return err
 			}
-			queueInputSeq = &seq
 		}
 		declaredSHA = declared.SHA256
 		declaredDef = declared.Parsed
@@ -1893,12 +1892,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			}
 		}
 		*plans = append(*plans, plannedApplication{
-			decision: d, work: work, version: version, parentRunID: parent, start: start, queueInputSeq: queueInputSeq,
+			decision: d, work: work, version: version, parentRunID: parent, start: start,
 			plannedWaits:  plannedWaits,
 			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
+	}
+	if disposition != nil {
+		*disposition = queueDispositionFromPlans(*plans, queueInputSeq)
 	}
 	return nil
 }
@@ -4305,11 +4307,16 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		endPlan := l.startPassPhase("plan")
 		l.endedLanes.planCollectionMu.Lock()
 		defer l.endedLanes.planCollectionMu.Unlock()
-		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass)
+		var disposition readiness.QueueDisposition
+		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition)
 		if err == nil {
 			l.protectPlannedWorktrees(protectedWorktrees, plans)
 		}
 		endPlan()
+		// Publish each full pass, including empty queues and in-pass replans.
+		if err == nil && disposition.Complete {
+			err = l.publishQueueDisposition(ctx, disposition)
+		}
 		return plans, leases, err
 	}
 	plans, leases, err := plan(ctx, at, &timing.TickID)
@@ -4332,12 +4339,6 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			if err != nil {
 				return "", err
 			}
-		}
-	}
-	// Publish before claims or other pass writes invalidate the planner's input snapshot.
-	if p := queueDispositionFromPlans(plans); p != nil {
-		if err := l.publishQueueDisposition(ctx, *p); err != nil {
-			return "", err
 		}
 	}
 	if err := l.reconcileWhaleEscalations(ctx, plans, at); err != nil {

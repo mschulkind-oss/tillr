@@ -143,7 +143,7 @@ func (DefaultHandlers) MechanicAmendsOrSplits(_ context.Context, in SettleMechan
 }
 
 func (DefaultHandlers) MechanicFilesDefect(_ context.Context, in SettleMechanicInput) (bool, error) {
-	return in.Verdict == "tillr_bug" && in.FileTillrBug, nil
+	return in.Verdict == string(StateFileDefectAndWait) && in.FileTillrBug, nil
 }
 
 func (h DefaultHandlers) MechanicNeedsWhale(ctx context.Context, in SettleMechanicInput) (bool, error) {
