@@ -29,6 +29,10 @@ import (
 
 const defaultStatuslineMaxLanes = 12
 
+// longGateAfterMS is how long an examining gate may hold its lane before the statusline
+// names its age; matches the footer's LONG_GATE_AFTER_MS.
+const longGateAfterMS = 300_000
+
 // statuslineLane is one active lane's compact summary for `statusline --json`.
 type statuslineLane struct {
 	Lane      string   `json:"lane"`
@@ -59,34 +63,39 @@ type statuslineLane struct {
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
 // When QueueInputSeq is present, RunnableQueued and HeldQueued add up to Queued.
 type statuslinePayload struct {
-	Text                string                `json:"text"`
-	Charter             string                `json:"charter,omitempty"`
-	RunningLanes        int                   `json:"running_lanes"`
-	TargetLanes         int                   `json:"target_lanes"`
-	ExpressRunningLanes int                   `json:"express_running_lanes"`
-	ExpressTargetLanes  int                   `json:"express_target_lanes"`
-	QueueInputSeq       *int64                `json:"queue_input_seq,omitempty"`
-	Queued              int                   `json:"queued"`
-	AdmittedQueued      *int                  `json:"admitted_queued,omitempty"`
-	Cutoff              string                `json:"cutoff,omitempty"`
-	PastCutoff          int                   `json:"past_cutoff,omitempty"`
-	RunnableQueued      int                   `json:"runnable_queued"`
-	HeldQueued          int                   `json:"held_queued"`
-	QueueHolds          []statuslineQueueHold `json:"queue_holds,omitempty"`
-	Blocked             int                   `json:"blocked"`
-	Starvation          *statuslineStarvation `json:"starvation,omitempty"`
-	Trunk               *statuslineTrunk      `json:"trunk,omitempty"`
-	Alarms              int                   `json:"alarms"`
-	LoopActive          bool                  `json:"loop_active"`
-	CongestionState     string                `json:"congestion_state"`
-	CacheHitPct         float64               `json:"cache_hit_pct"`
-	TimeGoodputPct      float64               `json:"time_goodput_pct"`
-	GateQueueWaitP50MS  int64                 `json:"gate_queue_wait_p50_ms"`
-	CPUBusyPct          *float64              `json:"cpu_busy_pct,omitempty"`
-	IdleGapPct          *float64              `json:"idle_gap_pct,omitempty"`
-	Profile             *profileSummary       `json:"profile,omitempty"`
-	GatePolicy          *gatePolicySummary    `json:"gate_policy,omitempty"`
-	Lanes               []statuslineLane      `json:"lanes"`
+	Text                string `json:"text"`
+	Charter             string `json:"charter,omitempty"`
+	RunningLanes        int    `json:"running_lanes"`
+	TargetLanes         int    `json:"target_lanes"`
+	ExpressRunningLanes int    `json:"express_running_lanes"`
+	// ExaminingLanes counts lanes held by a tillr-gate examination; OccupiedLanes is
+	// running plus examining. MaxExaminingAgeMS is the oldest examination's age.
+	ExaminingLanes     int                   `json:"examining_lanes,omitempty"`
+	OccupiedLanes      int                   `json:"occupied_lanes,omitempty"`
+	MaxExaminingAgeMS  int64                 `json:"max_examining_age_ms,omitempty"`
+	ExpressTargetLanes int                   `json:"express_target_lanes"`
+	QueueInputSeq      *int64                `json:"queue_input_seq,omitempty"`
+	Queued             int                   `json:"queued"`
+	AdmittedQueued     *int                  `json:"admitted_queued,omitempty"`
+	Cutoff             string                `json:"cutoff,omitempty"`
+	PastCutoff         int                   `json:"past_cutoff,omitempty"`
+	RunnableQueued     int                   `json:"runnable_queued"`
+	HeldQueued         int                   `json:"held_queued"`
+	QueueHolds         []statuslineQueueHold `json:"queue_holds,omitempty"`
+	Blocked            int                   `json:"blocked"`
+	Starvation         *statuslineStarvation `json:"starvation,omitempty"`
+	Trunk              *statuslineTrunk      `json:"trunk,omitempty"`
+	Alarms             int                   `json:"alarms"`
+	LoopActive         bool                  `json:"loop_active"`
+	CongestionState    string                `json:"congestion_state"`
+	CacheHitPct        float64               `json:"cache_hit_pct"`
+	TimeGoodputPct     float64               `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64                 `json:"gate_queue_wait_p50_ms"`
+	CPUBusyPct         *float64              `json:"cpu_busy_pct,omitempty"`
+	IdleGapPct         *float64              `json:"idle_gap_pct,omitempty"`
+	Profile            *profileSummary       `json:"profile,omitempty"`
+	GatePolicy         *gatePolicySummary    `json:"gate_policy,omitempty"`
+	Lanes              []statuslineLane      `json:"lanes"`
 
 	QueueLastPlanned *statuslineLastPlannedQueue `json:"queue_last_planned,omitempty"`
 }
@@ -320,6 +329,13 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		out.RunningLanes = running.Lanes.Ordinary.Leased
 		// Express lanes run outside the ordinary limit: they get their own counts.
 		out.ExpressRunningLanes = running.Lanes.Express.Leased
+		out.ExaminingLanes = running.Lanes.Examining
+		out.OccupiedLanes = running.Lanes.Occupied
+		for _, ex := range running.Examining {
+			if ex.ElapsedMS != nil && *ex.ElapsedMS > out.MaxExaminingAgeMS {
+				out.MaxExaminingAgeMS = *ex.ElapsedMS
+			}
+		}
 		if maxLanes > 0 && len(running.Active) > 0 {
 			n := len(running.Active)
 			if n > maxLanes {
@@ -734,6 +750,12 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	}
 	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
 		parts = append(parts, seg)
+	}
+	if p.ExaminingLanes > 0 {
+		parts = append(parts, fmt.Sprintf("%d gating", p.ExaminingLanes))
+	}
+	if p.MaxExaminingAgeMS >= longGateAfterMS {
+		parts = append(parts, "gate age "+formatCompactAge(time.Duration(p.MaxExaminingAgeMS)*time.Millisecond))
 	}
 	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") && !strings.HasPrefix(parts[len(parts)-1], "keeper dead") {
 		parts = append(parts, stopReason)

@@ -19,6 +19,8 @@ import (
 // store rather than from a record stream (VIEW-2): the components are the rows the
 // write faces already maintain, not a second copy of them.
 type storeDomain struct {
+	// loopDir is the loop directory, for reading an examining lane's pipeline steps.
+	loopDir string
 	// deadRuns reads the dead runs once for this snapshot; the lane and node readers share it.
 	deadRuns func() (map[string]bool, error)
 	residue  *syncResidue

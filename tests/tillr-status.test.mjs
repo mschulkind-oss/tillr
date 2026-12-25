@@ -7,6 +7,7 @@ import test from "node:test";
 import {
 	DISCOVERY_INITIAL_INTERVAL_MS,
 	DISCOVERY_MAX_INTERVAL_MS,
+	LONG_GATE_AFTER_MS,
 	TILLR_PI_STATUS_HOST_SYMBOL,
 	WIDGET_KEY,
 	decideSessionMode,
@@ -198,7 +199,7 @@ test("formatStatuslineWidget renders active lane rows beneath summary line", () 
 	assert.doesNotMatch(lines[1], /item-1|running/);
 	assert.match(lines[1], /<dim>1m\s*<\/dim>/);
 	assert.match(lines[1], /Implement statusline lanes/);
-	assert.match(lines[2], /^ {2}<accent>verify\s*<\/accent>/);
+	assert.match(lines[2], /^ {2}<warning>verify\s*<\/warning>/);
 	assert.doesNotMatch(lines[2], /item-2|gating/);
 	assert.match(lines[2], /<dim>42s\s*<\/dim>/);
 });
@@ -1071,4 +1072,102 @@ test("a live loop, or a payload that does not state loop_active, never shows LOO
 
 	const legacy = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes: [] }, 200, makeTheme());
 	assert.doesNotMatch(legacy[0], /LOOP STOPPED/);
+});
+
+
+test("parseStatuslineOutput preserves optional examining occupancy and age fields", () => {
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		examining_lanes: 3,
+		occupied_lanes: 4,
+		max_examining_age_ms: LONG_GATE_AFTER_MS,
+	};
+	assert.deepEqual(parseStatuslineOutput(JSON.stringify(payload)), payload);
+	assert.deepEqual(parseStatuslineOutput(JSON.stringify(SAMPLE_ACTIVE_PAYLOAD)), SAMPLE_ACTIVE_PAYLOAD);
+	for (const key of ["examining_lanes", "occupied_lanes", "max_examining_age_ms"]) {
+		assert.equal(parseStatuslineOutput(JSON.stringify({ ...payload, [key]: 0 }))[key], 0);
+		assert.equal(parseStatuslineOutput(JSON.stringify({ ...payload, [key]: "invalid" }))[key], undefined);
+	}
+});
+
+test("formatStatuslineWidget renders occupied summary and only adds missing gating count", () => {
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "tillr 4/5 lanes (3 gating)",
+		running_lanes: 1,
+		examining_lanes: 3,
+		occupied_lanes: 4,
+	};
+	const [line] = formatStatuslineWidget(payload, 400, makeTheme());
+	assert.match(line, /4\/5 lanes \(3 gating\)/);
+	assert.equal(line.match(/3 gating/g)?.length, 1);
+	const [fallback] = formatStatuslineWidget({ ...payload, text: "tillr 4/5 lanes" }, 400, makeTheme());
+	assert.match(fallback, /<warning>3 gating<\/warning>/);
+	const [gateOnly] = formatStatuslineWidget({ ...payload, running_lanes: 0 }, 400);
+	assert.match(gateOnly, /3 gating/);
+});
+
+test("formatStatuslineWidget surfaces gate age at the exact threshold and live ticks without duplication", () => {
+	assert.equal(LONG_GATE_AFTER_MS, 300_000);
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "tillr 1/5 lanes (1 gating)",
+		running_lanes: 0,
+		examining_lanes: 1,
+		occupied_lanes: 1,
+		max_examining_age_ms: LONG_GATE_AFTER_MS - 1_000,
+	};
+	assert.doesNotMatch(formatStatuslineWidget(payload, 400)[0], /gate age/);
+	const live = { receivedAtMs: 1_000, nowMs: 2_000 };
+	assert.match(formatStatuslineWidget(payload, 400, makeTheme(), undefined, live)[0], /<warning>gate age 5m00s<\/warning>/);
+	const withAge = { ...payload, text: `${payload.text} · gate age 5m`, max_examining_age_ms: LONG_GATE_AFTER_MS };
+	const [line] = formatStatuslineWidget(withAge, 400, makeTheme(), undefined, live);
+	assert.match(line, /<warning>gate age 5m01s<\/warning>/);
+	assert.equal(line.match(/gate age/g)?.length, 1);
+	assert.match(formatStatuslineWidget(withAge, 400, makeTheme())[0], /<warning>gate age 5m00s<\/warning>/);
+});
+
+test("formatStatuslineWidget falls back to oldest examining row but prefers aggregate age", () => {
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "tillr 3/5 lanes (2 gating)",
+		examining_lanes: 2,
+		lanes: [
+			{ lane: "a", item_id: "a", title: "A", state: "gating", elapsed_ms: 300_000 },
+			{ lane: "b", item_id: "b", title: "B", state: "examining", elapsed_ms: 360_000 },
+			{ lane: "c", item_id: "c", title: "C", state: "running", elapsed_ms: 900_000 },
+		],
+	};
+	assert.match(formatStatuslineWidget(payload, 400)[0], /gate age 6m00s/);
+	assert.match(formatStatuslineWidget(payload, 400, undefined, undefined, { receivedAtMs: 0, nowMs: 2_000 })[0], /gate age 6m02s/);
+	assert.match(formatStatuslineWidget({ ...payload, max_examining_age_ms: 420_000 }, 400)[0], /gate age 7m00s/);
+	assert.doesNotMatch(formatStatuslineWidget({ ...payload, max_examining_age_ms: 0 }, 400)[0], /gate age/);
+});
+
+test("formatStatuslineWidget highlights gating and examining seats and long gate row ages", () => {
+	for (const state of ["gating", "examining", "running"]) {
+		const payload = {
+			...SAMPLE_ACTIVE_PAYLOAD,
+			lanes: [{ lane: "a", item_id: "a", title: "A", seat: "verify", state, elapsed_ms: LONG_GATE_AFTER_MS - 1_000 }],
+		};
+		const [, before] = formatStatuslineWidget(payload, 400, makeTheme());
+		assert.match(before, /<dim>4m59s\s*<\/dim>/);
+		const [, after] = formatStatuslineWidget(payload, 400, makeTheme(), undefined, { receivedAtMs: 1_000, nowMs: 2_000 });
+		const color = state === "running" ? "dim" : "warning";
+		assert.match(after, new RegExp(`<${color}>5m00s\\s*</${color}>`));
+		const seatColor = state === "running" ? "accent" : "warning";
+		assert.match(after, new RegExp(`<${seatColor}>verify\\s*</${seatColor}>`));
+	}
+});
+
+test("formatStatuslineWidget does not fabricate gate age when clocks are unknown", () => {
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		examining_lanes: 1,
+		lanes: [{ lane: "a", item_id: "a", title: "A", state: "examining" }],
+	};
+	assert.doesNotMatch(formatStatuslineWidget(payload, 400, undefined, undefined, { receivedAtMs: 0, nowMs: 900_000 })[0], /gate age/);
+	const [line] = formatStatuslineWidget({ ...payload, text: "tillr 1/5 lanes · gate 1s · gate age 5m" }, 400, makeTheme());
+	assert.match(line, /<warning>gate age 5m<\/warning>/);
+	assert.doesNotMatch(line, /gate 1s/);
 });

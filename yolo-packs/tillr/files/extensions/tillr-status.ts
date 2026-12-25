@@ -24,6 +24,7 @@ export const DISCOVERY_MAX_INTERVAL_MS = 15_000;
 export const TICK_INTERVAL_MS = 1_000;
 export const QUIET_AFTER_MS = 30_000;
 export const STALLED_AFTER_MS = 60_000;
+export const LONG_GATE_AFTER_MS = 300_000;
 export const EXEC_TIMEOUT_MS = 5_000;
 export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
@@ -66,6 +67,9 @@ export interface TillrLiveClock {
 export interface TillrStatuslinePayload {
 	text: string;
 	running_lanes: number;
+	examining_lanes?: number;
+	occupied_lanes?: number;
+	max_examining_age_ms?: number;
 	target_lanes: number;
 	queued: number;
 	blocked: number;
@@ -306,6 +310,10 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 				time_goodput_pct: asNumber(raw.time_goodput_pct),
 				gate_queue_wait_p50_ms: asNumber(raw.gate_queue_wait_p50_ms),
 			};
+			for (const key of ["examining_lanes", "occupied_lanes", "max_examining_age_ms"] as const) {
+				const value = asOptionalNumber(raw[key]);
+				if (value !== undefined) payload[key] = value;
+			}
 			if (typeof raw.loop_active === "boolean") payload.loop_active = raw.loop_active;
 			if (Array.isArray(raw.lanes)) {
 				payload.lanes = raw.lanes
@@ -390,6 +398,9 @@ function styleSegment(
 	if (trimmed === "green" || trimmed.startsWith("green ") || trimmed.startsWith("✓ green")) {
 		return fg("success", trimmed);
 	}
+	if (trimmed.startsWith("gate age ") || /^\d+ gating$/.test(trimmed)) {
+		return fg("warning", trimmed);
+	}
 	if (trimmed.startsWith("starved:") || trimmed === "congested") {
 		return fg("warning", trimmed);
 	}
@@ -411,7 +422,9 @@ function formatCompactElapsed(ms: number): string {
 
 interface LaneRowCells {
 	seat: string;
+	seatColor: string;
 	elapsed: string;
+	elapsedColor: string;
 	turn: string;
 	cost: string;
 	activity: string;
@@ -444,6 +457,9 @@ function laneRowCells(lane: TillrStatuslineLane, live?: TillrLiveClock): LaneRow
 	const elapsed = live && hasElapsedMs
 		? formatCompactElapsed((lane.elapsed_ms as number) + sinceReceivedMs)
 		: lane.elapsed?.trim() || (hasElapsedMs ? formatCompactElapsed(lane.elapsed_ms as number) : "");
+	const examining = lane.state === "gating" || lane.state === "examining";
+	const longGate = examining && hasElapsedMs &&
+		(lane.elapsed_ms as number) + sinceReceivedMs >= LONG_GATE_AFTER_MS;
 	const cost = lane.spent?.trim() ||
 		(typeof lane.cost_usd === "number" && lane.cost_usd > 0 ? `$${lane.cost_usd.toFixed(2)}` : "");
 	let activity = "";
@@ -456,7 +472,9 @@ function laneRowCells(lane: TillrStatuslineLane, live?: TillrLiveClock): LaneRow
 	}
 	return {
 		seat: lane.seat?.trim() || lane.lane.trim() || "lane",
+		seatColor: examining ? "warning" : "accent",
 		elapsed,
+		elapsedColor: longGate ? "warning" : "dim",
 		turn: typeof lane.turns === "number" ? `t${lane.turns}` : "",
 		cost,
 		activity,
@@ -504,8 +522,8 @@ function formatLaneTable(
 	const sep = fg("dim", " ");
 	return rows.map((row) => {
 		const cells = [
-			styledColumn(fg, "accent", row.seat, cols.seat),
-			styledColumn(fg, "dim", row.elapsed, cols.elapsed),
+			styledColumn(fg, row.seatColor, row.seat, cols.seat),
+			styledColumn(fg, row.elapsedColor, row.elapsed, cols.elapsed),
 			styledColumn(fg, "dim", row.turn, cols.turn),
 			styledColumn(fg, "dim", row.cost, cols.cost),
 			styledColumn(fg, row.activityColor, row.activity, cols.activity),
@@ -536,6 +554,13 @@ export function formatStatuslineWidget(
 	const rawText = payload.text.trim();
 	if (!rawText) return [];
 	const loopStopped = payload.loop_active === false;
+	const sinceReceivedMs = live ? Math.max(0, live.nowMs - live.receivedAtMs) : 0;
+	const gateAges = (payload.lanes ?? [])
+		.filter((lane) => lane.state === "gating" || lane.state === "examining")
+		.map((lane) => lane.elapsed_ms)
+		.filter((age): age is number => typeof age === "number" && Number.isFinite(age));
+	const gateAgeMs = payload.max_examining_age_ms ?? (gateAges.length > 0 ? Math.max(...gateAges) : undefined);
+	const oldestGateMs = gateAgeMs === undefined ? undefined : gateAgeMs + sinceReceivedMs;
 
 	const priority = (segment: string): number => {
 		if (segment.startsWith("⚠") || segment === "stale") return 0;
@@ -550,8 +575,17 @@ export function formatStatuslineWidget(
 		.split(" · ")
 		.map((part) => part.replace(/\s+[0-9a-f]{7,40}\b/gi, ""))
 		.filter((part) => {
-			return !/^charter: /.test(part) && !/^(?:\d+% cache|headroom|steady|congested|gate )/.test(part);
+			return !/^charter: /.test(part) && !/^(?:\d+% cache|headroom|steady|congested|gate (?!age ))/.test(part);
 		});
+	if ((payload.examining_lanes ?? 0) > 0 && !rawText.includes("gating")) {
+		rawSegments.push(`${payload.examining_lanes} gating`);
+	}
+	if (oldestGateMs !== undefined && oldestGateMs >= LONG_GATE_AFTER_MS) {
+		const gateAgeSegment = `gate age ${formatCompactElapsed(oldestGateMs)}`;
+		const existing = rawSegments.findIndex((part) => part.startsWith("gate age "));
+		if (existing >= 0) rawSegments[existing] = gateAgeSegment;
+		else rawSegments.push(gateAgeSegment);
+	}
 	// Older tillr-view text may omit the marker: a stopped loop is never shown without it.
 	if (loopStopped && !rawSegments.some((part) => part.includes("LOOP STOPPED"))) {
 		rawSegments.unshift(LOOP_STOPPED_SEGMENT);

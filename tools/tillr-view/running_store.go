@@ -19,6 +19,7 @@ func readRunningDomain(r *store.Reader, loopDir string, now time.Time) (*storeDo
 	d := &storeDomain{
 		deadRuns: deadRunsReader(r, loopDir),
 		attempts: map[string][]storeAttempt{},
+		loopDir:  loopDir,
 	}
 	var err error
 	if d.lanes, err = readLanesWith(r, d.deadRuns); err != nil && !isMissingTable(err) {

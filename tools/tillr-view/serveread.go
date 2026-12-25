@@ -133,11 +133,14 @@ type storeEdge struct {
 
 // storeLane is one row of lanes.
 type storeLane struct {
-	ActiveNodes   []string
-	LaneID        string
-	State         string
-	RunID         string
-	LeasedUntilMS *int64
+	ActiveNodes []string
+	LaneID      string
+	State       string
+	// RetentionState is lanes.retention_state ("" on a store that predates the column).
+	// "examining" marks a canonical examining-gate lane whose legacy state is idle.
+	RetentionState string
+	RunID          string
+	LeasedUntilMS  *int64
 	// ResumedSeq is the seq of the latest run.resume for the run holding the lease. A
 	// resume newer than that run's `runs` row is a continuation of the same run, which
 	// keeps its earlier (paused) row until it finishes: the lease is live work, not a
@@ -1660,7 +1663,14 @@ func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.Query(`SELECT lane_id, state, COALESCE(run_id, ''), leased_until FROM lanes WHERE ` + lanestate.LifecycleExpr(hasLifecycle) + ` <> 'retired' ORDER BY lane_id`)
+	laneQuery := func(retention string) string {
+		return `SELECT lane_id, state, ` + retention + `, COALESCE(run_id, ''), leased_until FROM lanes WHERE ` + lanestate.LifecycleExpr(hasLifecycle) + ` <> 'retired' ORDER BY lane_id`
+	}
+	rows, err := r.Query(laneQuery("COALESCE(retention_state, '')"))
+	if err != nil && isMissingColumn(err) {
+		// A read-only store that predates lanes.retention_state reads no examining lanes.
+		rows, err = r.Query(laneQuery("''"))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1669,7 +1679,7 @@ func readLanesWith(r *store.Reader, deadRuns func() (map[string]bool, error)) ([
 	for rows.Next() {
 		var l storeLane
 		var leased sql.NullInt64
-		if err := rows.Scan(&l.LaneID, &l.State, &l.RunID, &leased); err != nil {
+		if err := rows.Scan(&l.LaneID, &l.State, &l.RetentionState, &l.RunID, &leased); err != nil {
 			return nil, err
 		}
 		if leased.Valid {
@@ -3216,6 +3226,10 @@ func activeAllocationRunIDs(lanes []storeLane, runs []storeRun) []string {
 		}
 	}
 	for _, l := range lanes {
+		if l.RetentionState == laneRetentionExamining {
+			add(l.RunID)
+			continue
+		}
 		if l.State != laneStateLeased {
 			continue
 		}

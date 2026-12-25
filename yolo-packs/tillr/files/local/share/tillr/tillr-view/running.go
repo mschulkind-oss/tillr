@@ -61,6 +61,7 @@ type runningPayload struct {
 	Finished          []finishedRun      `json:"finished"`
 	MedianTurnsBySeat map[string]float64 `json:"median_turns_by_seat"`
 	Throughput        *runningThroughput `json:"throughput,omitempty"`
+	Examining         []examiningLane    `json:"examining"`
 }
 
 // runningLanes is the header's lane arithmetic: how many lanes hold a lease, out of how
@@ -76,6 +77,33 @@ type runningLanes struct {
 	Express      runningLanePool `json:"express"`
 	Triage       runningLanePool `json:"triage"`
 	Examinations int             `json:"examinations"`
+	// Examining counts lanes held by an examining gate (lanes.retention_state
+	// "examining"): the worker has exited and the lane is held while tillr-gate
+	// examines the candidate. Occupied is Leased + Examining, what holds a lane.
+	Examining int `json:"examining"`
+	Occupied  int `json:"occupied"`
+}
+
+// laneRetentionExamining is lanes.retention_state for a lane whose candidate run is
+// being examined by tillr-gate after its worker exited.
+const laneRetentionExamining = "examining"
+
+// examiningLane is one lane occupied by an examining gate. It is not a live worker run,
+// so it stays apart from Active. Step is the open pipeline step when one is recorded.
+type examiningLane struct {
+	LaneID      string `json:"lane_id"`
+	RunID       string `json:"run_id"`
+	ItemID      string `json:"item_id"`
+	ShortID     string `json:"short_id"`
+	Title       string `json:"title"`
+	Express     bool   `json:"express"`
+	Place       int    `json:"place,omitempty"`
+	Seat        string `json:"seat,omitempty"`
+	Workflow    string `json:"workflow,omitempty"`
+	Node        string `json:"node,omitempty"`
+	Step        string `json:"step,omitempty"`
+	StartedAtMS int64  `json:"started_at_ms,omitempty"`
+	ElapsedMS   *int64 `json:"elapsed_ms"`
 }
 
 type runningLanePool struct {
@@ -599,6 +627,10 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		out.Lanes.Total++
 		pool := runningPoolForLane(&out.Lanes, lane.LaneID)
 		pool.Total++
+		if lane.RetentionState == laneRetentionExamining {
+			// Counted as examining by reconcileRunningOrphans, not as leased or idle.
+			continue
+		}
 		if lane.State == laneStateLeased {
 			out.Lanes.Leased++
 			leasedLaneIDs[lane.LaneID] = true
@@ -675,7 +707,7 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 		}
 	}
 	for _, lane := range domain.lanes {
-		if lane.State != laneStateLeased || lane.LeasedUntilMS != nil {
+		if lane.State != laneStateLeased || lane.LeasedUntilMS != nil || lane.RetentionState == laneRetentionExamining {
 			continue
 		}
 		if strings.HasPrefix(lane.LaneID, "express-") || strings.HasPrefix(lane.LaneID, "triage-") || seenActive[lane.RunID] {
@@ -877,6 +909,9 @@ func renderRunning(w io.Writer, p runningPayload) {
 			leased = p.Lanes.Leased
 		}
 		fmt.Fprintf(w, "lanes leased: %d/%d · %s\n", leased, laneTotal, loopLine(p))
+	}
+	if p.Lanes.Examining > 0 {
+		fmt.Fprintf(w, "lanes occupied: %d/%d (%d leased, %d examining)\n", p.Lanes.Occupied, p.Lanes.Total, p.Lanes.Leased, p.Lanes.Examining)
 	}
 	if line := profileLine(p.Profile); line != "" {
 		fmt.Fprintf(w, "%s\n", line)
@@ -1661,9 +1696,18 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 	out.Lanes.Express.Leased = 0
 	out.Lanes.Triage.Leased = 0
 	out.Lanes.Examinations = 0
+	out.Lanes.Examining = 0
 	out.Lanes.Idle = []string{}
+	out.Examining = []examiningLane{}
 	countedLanes := map[string]bool{}
 	for _, lane := range domain.lanes {
+		if _, live := activeLanes[lane.LaneID]; lane.RetentionState == laneRetentionExamining && !live &&
+			!(seenOrphaned[lane.RunID] || dead[lane.RunID]) {
+			out.Examining = append(out.Examining, examiningOf(lane, domain, out.GeneratedAt))
+			out.Lanes.Examining++
+			countedLanes[lane.LaneID] = true
+			continue
+		}
 		if lane.State != laneStateLeased {
 			out.Lanes.Idle = append(out.Lanes.Idle, lane.LaneID)
 			continue
@@ -1710,7 +1754,57 @@ func reconcileRunningOrphans(out *runningPayload, domain *storeDomain, storePath
 	}
 
 	assignShortIDs(out.Active, out.Orphaned)
+	out.Lanes.Occupied = out.Lanes.Leased + out.Lanes.Examining
 	return nil
+}
+
+// examiningOf projects one examining lane: its candidate run, item and open pipeline step.
+func examiningOf(lane storeLane, domain *storeDomain, now time.Time) examiningLane {
+	row := examiningLane{LaneID: lane.LaneID, RunID: lane.RunID}
+	for _, run := range domain.runs {
+		if run.RunID != lane.RunID {
+			continue
+		}
+		row.ItemID, row.Seat, row.Workflow, row.Node = run.ItemID, run.Seat, run.Workflow, run.Node
+		row.StartedAtMS = run.StartedAtMS
+		break
+	}
+	if alloc, ok := domain.allocations[lane.RunID]; ok {
+		if row.ItemID == "" {
+			row.ItemID = alloc.ItemID
+		}
+		if row.Seat == "" {
+			row.Seat = alloc.Seat
+		}
+		if row.Workflow == "" {
+			row.Workflow = alloc.Workflow
+		}
+		if row.Node == "" {
+			row.Node = alloc.Node
+		}
+		if row.StartedAtMS == 0 {
+			row.StartedAtMS = alloc.StartedAtMS
+		}
+	}
+	var item storeItem
+	for _, it := range domain.items {
+		if it.ItemID == row.ItemID {
+			item = it
+			break
+		}
+	}
+	row.Title = item.Title
+	row.Place = itemPlaces(domain.items)[row.ItemID]
+	row.Express = isExpressRun(item, lane.LaneID, row.ItemID)
+	row.Step = openPipelineStep(domain.loopDir, lane.RunID)
+	if row.StartedAtMS > 0 {
+		elapsed := now.UnixMilli() - row.StartedAtMS
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		row.ElapsedMS = &elapsed
+	}
+	return row
 }
 
 // assignShortIDs computes a deterministic, unique 6-12 character display ref for each
