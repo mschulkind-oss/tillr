@@ -142,6 +142,62 @@ func TestRunAgyIsolatesHome(t *testing.T) {
 		assertIsolatedLayout(t, gotHome)
 	})
 
+	t.Run("scrubs inherited ANTIGRAVITY_* env vars", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		origHome := filepath.Join(dir, "orig-home")
+		workerHome := filepath.Join(dir, "worker-agy-home")
+		for _, d := range []string{binDir, filepath.Join(origHome, ".gemini", "antigravity-cli")} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		envOut := filepath.Join(dir, "agy.env")
+		writeExecutable(t, filepath.Join(binDir, "agy"), "#!/bin/sh\nprintenv | sort > \""+envOut+"\"\nprintf '{\"status\":\"SUCCESS\"}\\n'\n")
+
+		workDir := filepath.Join(dir, "work")
+		if err := os.MkdirAll(workDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		brief := filepath.Join(dir, "brief.md")
+		if err := os.WriteFile(brief, []byte(filledBrief(t, workDir)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		cmd := exec.Command(adapter, "--backend", "agy", "--model", "gemini-flash-low", "--brief", brief)
+		cmd.Dir = workDir
+		cmd.Env = testEnv(
+			[]string{"YOLO_AGENT_HOME", "YOLO_DURABLE_DIR", "XDG_STATE_HOME", "TILLR_AGY_HOME", "TILLR_RUN_ID", "TILLR_TRACE_DIR", "TILLR_NODE_ENDING_CONTRACT"},
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"HOME="+origHome,
+			"TILLR_AGY_HOME="+workerHome,
+			"ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(origHome, ".gemini", "antigravity-cli"),
+			"ANTIGRAVITY_LS_ADDRESS=localhost:12345",
+			"ANTIGRAVITY_CONVERSATION_ID=parent-conv",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("run-agy failed: %v\n%s", err, out)
+		}
+		rawEnv, err := os.ReadFile(envOut)
+		if err != nil {
+			t.Fatalf("read envOut: %v", err)
+		}
+		for _, forbidden := range []string{"ANTIGRAVITY_APP_DATA_DIR=", "ANTIGRAVITY_LS_ADDRESS=", "ANTIGRAVITY_CONVERSATION_ID="} {
+			if strings.Contains(string(rawEnv), forbidden) {
+				t.Fatalf("expected %s to be scrubbed, got env:\n%s", forbidden, rawEnv)
+			}
+		}
+	})
+
 	t.Run("concurrent launches on fresh agy-home with read-only ctx symlink", func(t *testing.T) {
 		dir := t.TempDir()
 		binDir := filepath.Join(dir, "bin")

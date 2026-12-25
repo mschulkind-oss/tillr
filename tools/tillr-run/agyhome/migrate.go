@@ -23,7 +23,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const sentinelFileName = ".migrate-v1.done"
+const sentinelFileName = ".migrate-v2.done"
 const lockFileName = ".migrate.lock"
 
 // Options configures a lossless tillr agy worker session migration.
@@ -621,6 +621,9 @@ func moveConversationFiles(srcDir, dstDir, id string) (int, error) {
 	for _, pair := range [][2]string{
 		{filepath.Join(srcDir, "brain", id), filepath.Join(dstDir, "brain", id)},
 		{filepath.Join(srcDir, "conversations", id+".pb"), filepath.Join(dstDir, "conversations", id+".pb")},
+		{filepath.Join(srcDir, "conversations", id+".db"), filepath.Join(dstDir, "conversations", id+".db")},
+		{filepath.Join(srcDir, "conversations", id+".db-wal"), filepath.Join(dstDir, "conversations", id+".db-wal")},
+		{filepath.Join(srcDir, "conversations", id+".db-shm"), filepath.Join(dstDir, "conversations", id+".db-shm")},
 	} {
 		didMove, err := movePath(pair[0], pair[1])
 		if err != nil {

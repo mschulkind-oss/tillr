@@ -140,6 +140,11 @@ func writeConvArtifacts(t *testing.T, dir, id, marker string) {
 	if err := os.WriteFile(filepath.Join(convDir, id+".pb"), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for _, ext := range []string{".db", ".db-wal", ".db-shm"} {
+		if err := os.WriteFile(filepath.Join(convDir, id+ext), []byte(marker+ext), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(annDir, id+".pb"), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +235,17 @@ func TestMigrateLosslessAndIdempotent(t *testing.T) {
 		t.Fatalf("existing dest file clobbered: %q (err=%v)", string(gotExisting), err)
 	}
 
-	// Verify moved brain + conversation + annotation for conv-worker-1.
+	// Verify moved brain + conversation (.pb and .db/.db-wal/.db-shm) + annotation for conv-worker-1.
 	if _, err := os.Stat(filepath.Join(dstDir, "brain", "conv-worker-1", "meta.txt")); err != nil {
 		t.Fatalf("missing moved brain dir: %v", err)
+	}
+	for _, ext := range []string{".pb", ".db", ".db-wal", ".db-shm"} {
+		if _, err := os.Stat(filepath.Join(dstDir, "conversations", "conv-worker-1"+ext)); err != nil {
+			t.Fatalf("missing moved conversation %s: %v", ext, err)
+		}
+		if _, err := os.Stat(filepath.Join(srcDir, "conversations", "conv-worker-1"+ext)); !os.IsNotExist(err) {
+			t.Fatalf("source conversation %s still exists: %v", ext, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dstDir, "annotations", "conv-worker-1.pb")); err != nil {
 		t.Fatalf("missing moved annotation: %v", err)

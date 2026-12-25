@@ -132,7 +132,7 @@ isolate_agy_home() {
     _orig_home=${HOME:-}
     _worker_home=${TILLR_AGY_HOME:-${XDG_STATE_HOME:-$_orig_home/.local/state}/tillr/agy-home}
     if [ -n "$_orig_home" ] && [ -n "$_worker_home" ] && [ "$_worker_home" != "$_orig_home" ]; then
-        if [ "$_run_migrate" -eq 1 ] && [ ! -e "$_worker_home/.migrate-v1.done" ]; then
+        if [ "$_run_migrate" -eq 1 ] && [ ! -e "$_worker_home/.migrate-v2.done" ]; then
             _migrate_bin=${TILLR_RUN_BIN:-tillr-run}
             if command -v "$_migrate_bin" >/dev/null 2>&1; then
                 "$_migrate_bin" migrate-agy-home --source "$_orig_home/.gemini/antigravity-cli" --dest "$_worker_home/.gemini/antigravity-cli" >/dev/null 2>&1 || true
@@ -143,7 +143,7 @@ isolate_agy_home() {
         HOME=$_worker_home
         export HOME
     fi
-    unset YOLO_AGENT_HOME
+    unset YOLO_AGENT_HOME ANTIGRAVITY_AGENT ANTIGRAVITY_AGENTAPI_EXE ANTIGRAVITY_APP_DATA_DIR ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_CSRF_TOKEN ANTIGRAVITY_LS_ADDRESS ANTIGRAVITY_LS_VERSION ANTIGRAVITY_PROJECT_ID ANTIGRAVITY_ROOT_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA ANTIGRAVITY_TRAJECTORY_ID
 }
 
 if [ "$probe" -eq 1 ]; then
