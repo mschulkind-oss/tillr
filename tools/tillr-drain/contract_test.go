@@ -149,11 +149,13 @@ func TestContractHoldRulesRecord(t *testing.T) {
 		Mover       string                `json:"mover"`
 		HandlerKind holdrules.HandlerKind `json:"handler_kind"`
 		HandlerID   string                `json:"handler_id"`
+		Bucket      holdrules.Bucket      `json:"bucket"`
+		NextMover   holdrules.NextMover   `json:"next_mover"`
 	}
 	var rows []row
 	for _, reason := range readNameSet(t, "names/hold-reasons.txt") {
 		r := holdrules.For(reason)
-		rows = append(rows, row{reason, r.Class, r.Where, r.Mover, r.HandlerKind, r.HandlerID})
+		rows = append(rows, row{reason, r.Class, r.Where, r.Mover, r.HandlerKind, r.HandlerID, r.Bucket, r.NextMover})
 	}
 	raw, err := json.MarshalIndent(rows, "", "  ")
 	if err != nil {

@@ -1651,9 +1651,11 @@ tillr drain split-call --by mechanic --item <id> [--mechanic-run-id <run-id>] [-
 A hold reason is an exported `Reason...` string constant in the `drain` package. How it is
 shown is one table, `Rules` in [`holdrules/holdrules.go`](holdrules/holdrules.go), a leaf
 package the read-only `tillr view` face imports. To add one, declare the constant with a
-string literal value, add its row (class, where, mover) to `holdrules.Rules`, handle its
-prefix in `holdrules.For` when it carries detail after a colon, and run
-`go test -run TestEveryReasonConstantHasAHoldRule .` here.
+string literal value, add its row (class, where, mover, handler, bucket and next mover) to
+`holdrules.Rules`, handle its prefix in `holdrules.For` when it carries detail after a colon, and
+run `go test -run TestEveryReasonConstantHasAHoldRule .` here. The bucket and next mover follow
+[Section 13.5](../../docs/design/escalation-ladder.md#135-every-hold-rule-declares-one-bucket-and-one-next-mover-d21);
+`needs-owner` is allowed only for the reasons on `holdrules.NeedsOwnerReasons`.
 
 ## What it refuses
 
