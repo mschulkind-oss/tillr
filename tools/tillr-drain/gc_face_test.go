@@ -64,6 +64,10 @@ func TestStandaloneRunningAgentLimitUsesStoredZeroThenLaneCount(t *testing.T) {
 }
 
 func TestGCFaceUsageAndExecution(t *testing.T) {
+	// A lane worker sets TILLR_SCRATCH_DIR, which moves the loop directory gc
+	// scans away from <root>/.tillr/loop and hides the fixture run below.
+	// Clear it so the test checks the repository-local layout it builds.
+	t.Setenv("TILLR_SCRATCH_DIR", "")
 	code, out, _ := captureDispatch(t, "gc", "--help")
 	if code != record.ExitOK || !strings.Contains(out, "-dry-run") || !strings.Contains(out, "-retain-age") {
 		t.Fatalf("gc --help = (%d, %q), want exit 0 with flags", code, out)
