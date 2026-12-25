@@ -239,29 +239,106 @@ if [ -n "$bounded" ] && [ -z "${TILLR_RUN_EXEC_ID:-}" ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
-# The ending-contract guard (ending-guard). A node whose contract applies is run turn by
-# turn: a turn that ends successfully without its ending recorded is continued with a nudge
-# naming the ending, at most max_nudges times. AGY has no MCP or stop-hook surface here, so
-# the continuation is a fresh turn on the nudge, and the envelope written to stdout is the
-# last turn's. Without a contract the harness is exec'd exactly as before.
+# The between-turn guards. A turn that ends SUCCESS is checked by up to two guards, and the
+# turn is continued with a nudge while either is unsatisfied, at most max_nudges times:
+#   - the ending-contract guard (ending-guard) when the node has a contract (see the README);
+#   - the audit guard when TILLR_AUDIT_CYCLE is set: `tillr-audit verify --store ... --cycle
+#     ... --json` must exit 0 and print exactly one JSON object whose "ok" is true (the same
+#     predicate as the Pi and Claude Code adapters). Its diagnostics are kept beside the brief
+#     as audit-verify.json.
+# Every turn's stream goes to stdout through tee, so AgyDialect counts each turn. With neither
+# guard active the harness is exec'd exactly as before.
 ending_guard=$SELF_DIR/ending-guard
 guard_rc=0
 "$ending_guard" enabled || guard_rc=$?
 case $guard_rc in
-    0) ;;
-    1) exec "$@" <"$prompt" 2>"$err" ;;
+    0) ending_on=1 ;;
+    1) ending_on=0 ;;
     *) exit "$guard_rc" ;;
 esac
-max_nudges=$("$ending_guard" max-nudges)
+audit_cycle=${TILLR_AUDIT_CYCLE:-}
+audit_store=${TILLR_AUDIT_STORE:-.tillr/state.db}
+audit_bin=${TILLR_AUDIT_BIN:-tillr-audit}
+if [ "$ending_on" -eq 0 ] && [ -z "$audit_cycle" ]; then
+    exec "$@" <"$prompt" 2>"$err"
+fi
+max_nudges=2
+if [ "$ending_on" -eq 1 ]; then
+    max_nudges=$("$ending_guard" max-nudges)
+fi
 nudges=0
 conv_id=
 turn_prompt=$prompt
 nudge_file=$(lane_path "$brief" ending-nudge.md)
+audit_verify=$(lane_path "$brief" audit-verify.json)
 turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
 fifo=$(mktemp -u "${TMPDIR:-/tmp}/run-agy-fifo.XXXXXX") || refuse "cannot create scratch fifo for live stream"
 mkfifo "$fifo" || refuse "cannot create fifo for live stream"
-trap 'rm -f -- "$turn_out" "$fifo"' EXIT INT TERM
+trap 'rm -f -- "$turn_out" "$fifo" "$audit_verify.tmp"' EXIT INT TERM
 : >"$err"
+
+# audit_json_is <file> <true|false>: exits 0 when the file holds exactly one JSON value, an
+# object whose top-level "ok" equals the given boolean. JSON.parse rejects several values in a
+# row, so a second object cannot be read as the verdict. Node is the one JSON reader this
+# adapter already requires (ending-guard).
+audit_json_is() {
+    node -e '
+const fs = require("node:fs");
+let v;
+try { v = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch (e) { process.exit(1); }
+const want = process.argv[2] === "true";
+process.exit(v !== null && typeof v === "object" && !Array.isArray(v) && v.ok === want ? 0 : 1);
+' "$1" "$2"
+}
+
+# audit_fallback <cycle> <verifier> <reason>: writes a structured VerifyResult-shaped diagnostic
+# to audit-verify.json. Node encodes every string, so control characters and quotes in the cycle
+# id or the verifier path come out as valid JSON and the cycle id is preserved exactly.
+audit_fallback() {
+    node -e '
+const [cycle, bin, reason] = process.argv.slice(1);
+process.stdout.write(JSON.stringify({ ok: false, cycle_id: cycle, failures: [], error: `tillr-audit verify (${bin}): ${reason}` }) + "\n");
+' "$1" "$2" "$3" >"$audit_verify"
+}
+
+# audit_check: runs the verifier and sets audit_ok to 1 only when it exits 0 and prints exactly
+# one object whose "ok" is true. A well-formed ok:false VerifyResult is kept as the verifier
+# wrote it. Anything else (a missing verifier, a crash, several values, malformed output) is
+# replaced by the structured fallback. The verifier's stdout stays in a file, never the run's.
+audit_check() {
+    audit_ok=0
+    _vrc=0
+    _tmp=$audit_verify.tmp
+    "$audit_bin" verify --store "$audit_store" --cycle "$audit_cycle" --json >"$_tmp" 2>>"$err" || _vrc=$?
+    if [ "$_vrc" -eq 0 ] && audit_json_is "$_tmp" true; then
+        mv -f -- "$_tmp" "$audit_verify"
+        audit_ok=1
+        return 0
+    fi
+    if audit_json_is "$_tmp" false; then
+        mv -f -- "$_tmp" "$audit_verify"
+        return 0
+    fi
+    rm -f -- "$_tmp"
+    if [ "$_vrc" -ne 0 ]; then
+        audit_fallback "$audit_cycle" "$audit_bin" "exited $_vrc without a VerifyResult whose ok is true"
+    else
+        audit_fallback "$audit_cycle" "$audit_bin" "printed no single JSON object whose ok is true"
+    fi
+    return 0
+}
+
+# audit_nudge: the continuation text for an unsatisfied audit cycle, with its diagnostics.
+audit_nudge() {
+    printf '\n## The audit cycle is not satisfied\n\n'
+    printf 'tillr-audit verify --cycle %s reports missing checkpoints. Satisfy each failure\n' "$audit_cycle"
+    printf 'below (its id, kind, reason and hint), then end the turn.\n\n```json\n'
+    cat "$audit_verify"
+    printf '```\n'
+}
+
+capped=0
+audit_done=1
 while :; do
     : >"$turn_out"
     tee "$turn_out" <"$fifo" &
@@ -276,13 +353,31 @@ while :; do
     if [ "$rc" -ne 0 ] || ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"SUCCESS"' "$turn_out"; then
         break
     fi
-    if "$ending_guard" satisfied; then break; fi
+    ending_done=1
+    if [ "$ending_on" -eq 1 ] && ! "$ending_guard" satisfied; then ending_done=0; fi
+    audit_done=1
+    if [ -n "$audit_cycle" ]; then
+        audit_check
+        audit_done=$audit_ok
+    fi
+    if [ "$ending_done" -eq 1 ] && [ "$audit_done" -eq 1 ]; then break; fi
     if [ -n "${TILLR_PAUSE_REQUEST:-}" ] && [ -e "$TILLR_PAUSE_REQUEST" ]; then break; fi
-    if [ "$nudges" -ge "$max_nudges" ]; then break; fi
+    if [ "$nudges" -ge "$max_nudges" ]; then
+        capped=1
+        break
+    fi
     next_conv=$(sed -n 's/.*"conversation_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$turn_out" | head -n 1)
     if [ -n "$next_conv" ]; then conv_id=$next_conv; fi
     nudges=$((nudges + 1))
-    "$ending_guard" nudge >"$nudge_file"
+    : >"$nudge_file"
+    if [ "$ending_done" -eq 0 ]; then "$ending_guard" nudge >>"$nudge_file"; fi
+    if [ "$audit_done" -eq 0 ]; then audit_nudge >>"$nudge_file"; fi
     turn_prompt=$nudge_file
 done
+# Refuse to end as done when the audit cycle is still unsatisfied at the cap: exit 3, with the
+# structured diagnostics on stderr. An unsatisfied ending alone keeps the harness's exit code.
+if [ "$capped" -eq 1 ] && [ -n "$audit_cycle" ] && [ "$audit_done" -eq 0 ]; then
+    cat "$audit_verify" >&2
+    exit 3
+fi
 exit "$rc"

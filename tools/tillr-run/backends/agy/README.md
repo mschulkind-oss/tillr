@@ -13,6 +13,8 @@ stream-shaped extractor are most likely to assume by accident. Reference:
 | [`testdata/complete.json`](./testdata/complete.json) | A complete envelope, ending in the `RESULT:` footer. |
 | [`testdata/truncated.json`](./testdata/truncated.json) | A valid envelope whose answer stops before the footer - the negative control. |
 | [`testdata/ending-guard.test.sh`](./testdata/ending-guard.test.sh) | The guard's tests, run with `sh`, against [`testdata/fake-agy.sh`](./testdata/fake-agy.sh) as the harness. |
+| [`testdata/audit-guard.test.sh`](./testdata/audit-guard.test.sh) | The audit guard's tests, run with `sh`, against [`testdata/fake-agy.sh`](./testdata/fake-agy.sh) as the harness and [`testdata/fake-tillr-audit.sh`](./testdata/fake-tillr-audit.sh) as the verifier. |
+| [`testdata/fake-tillr-audit.sh`](./testdata/fake-tillr-audit.sh) | A stand-in for `tillr-audit verify --json`, whose verdict the test sets by environment. |
 
 ## What the adapter does
 
@@ -70,6 +72,40 @@ AGY has no MCP or stop-hook surface the adapter can attach, so the guard runs be
 
 The helper writes `ending.json` with Pi's fields plus `tool`. It is reached through the
 agent's shell tool, so the record depends on the seat running that command.
+
+## The audit guard
+
+AGY has no stop-hook surface, so the between-turn check for a bound audit cycle lives in
+`run-agy`, beside the ending contract. It runs when `TILLR_AUDIT_CYCLE` is set (it is off when
+the variable is empty or unset). The variables match the Pi and Claude Code adapters:
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `TILLR_AUDIT_CYCLE` | unset | The audit cycle ID the run is bound to. Unset means no audit guard. |
+| `TILLR_AUDIT_STORE` | `.tillr/state.db` | Passed as `--store` to the verifier. |
+| `TILLR_AUDIT_BIN` | `tillr-audit` | The verifier binary. |
+
+After each turn that ends `SUCCESS`, the adapter runs
+`tillr-audit verify --store "$TILLR_AUDIT_STORE" --cycle "$TILLR_AUDIT_CYCLE" --json`.
+The cycle is satisfied only when the verifier exits `0` and its stdout is exactly one JSON
+object whose `ok` is `true`. Any other result is unsatisfied, including a missing verifier, a
+crash, several JSON values, or malformed output. The adapter then does this:
+
+- It keeps the verifier's `VerifyResult` JSON, or writes a structured fallback with `ok: false`,
+  `cycle_id`, and an `error` naming the verifier and the reason, to `audit-verify.json` beside
+  the brief. The fallback encodes strings with Node, so the cycle ID survives as valid JSON.
+- It continues the run with a nudge that lists each failure's `id`, `kind`, `reason`, and
+  `hint` from that file. Continuations pass `--resume` with the conversation ID when the
+  turn stream carried one.
+- It runs at most `max_nudges` continuations. The count is 2 when there is no ending contract,
+  and `ending-guard max-nudges` otherwise.
+- If the cycle is still unsatisfied at the cap, it writes `audit-verify.json` to stderr and
+  exits `3`. Exit `3` means the run is not done. It is not a harness failure.
+- An unsatisfied ending alone keeps the harness's exit code, as the ending contract above does.
+- `TILLR_PAUSE_REQUEST` ends the loop at once, with no further nudge, and keeps the harness's exit code.
+
+Each turn's stream still goes to stdout as it arrives, so `AgyDialect` counts every turn. The
+verifier's own stdout goes to `audit-verify.json`, never to the run's stdout.
 
 ## The recording seam
 
