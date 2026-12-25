@@ -1,7 +1,8 @@
 ---
 title: "Tillr convergence: three structural causes, one target"
-status: accepted
-stage: DECIDED
+status: implemented
+stage: BUILT
+stage-since: 2026-12-25
 updated: 2026-12-25
 tags:
   - tillr
@@ -9,28 +10,23 @@ tags:
   - queue
   - observability
   - design
-summary: "Names three structural causes of a queue that stops - derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown - and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, named per-user seat profiles, missing-block triage, D-TC5's regeneration and single-home module list, post-run cause statements, and the two-unrelated-items stop are built; the cause statement's README, comments and table test do not yet match the live holds."
-next: "Finish Task tc1 in the companion plan, which matches the cause statement's README, comments and table test to the six live post-run holds, then graduate the design. Full pack-mirror retirement remains separate work governed by OQ-SH2."
+summary: "Names three structural causes of a queue that stops - derived copies that are checked instead of derived, failures that become holds only a person can clear, and decisions that are recorded but not shown - and sets one target: a cold machine rebuilds the queue from documents, drains it, and shows every stopped item with the act that moves it. Document sync, the waiting and why faces, hold classes, named per-user seat profiles, missing-block triage, D-TC5's regeneration and single-home module list, post-run cause statements, and the two-unrelated-items stop are built, and the cause statement's README, comments and table test match the six live post-run holds."
 depends-on:
   - ../reference/tillr-queue-persistence.md
   - landing-principles.md
   - ../reference/tillr-drain-successor.md
   - momentum-principle.md
-vantage:
-  status-chip: true
 ---
 
 # Tillr convergence: three structural causes, one target
 
-**Status:** Partly built. Built: the item-block reader (`D-TC1`), sync as the document intake and
+**Status:** Built. Built: the item-block reader (`D-TC1`), sync as the document intake and
 missing-block triage (`D-TC2`), the "why is it not moving" face (`D-TC4`), hold classes, movers,
 post-run cause statements and the two-unrelated-items stop (`D-TC3`), and pipeline regeneration plus
-the single-home module list (`D-TC5`). Left to do: the cause statement's README, code comments and
-table test do not yet match the six live holds, which is
-[Task tc1](./tillr-convergence-plan.md#task-tc1-record-a-cause-statement-with-each-post-run-hold) in
-the companion plan. [Section 4](#4-what-is-left-to-build) records both units. Full pack-mirror retirement is separate from `D-TC5` and
-remains in [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2). [`OQ-TC2`](#OQ-TC2) is superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9) (built). The [Decision Ledger](#decision-ledger) names what each one waits
-on. `D-TC1` to `D-TC5`, [`OQ-TC1`](#OQ-TC1) and [`OQ-TC2`](#OQ-TC2) are designer's decisions that the
+the single-home module list (`D-TC5`). The cause statement's README, code comments and table test
+match the six live post-run holds (commit `35947464`, [Task tc1](./tillr-convergence-plan.md#task-tc1-record-a-cause-statement-with-each-post-run-hold)).
+[Section 4](#4-what-is-left-to-build) records both `D-TC3` units as built. Full pack-mirror retirement is separate from `D-TC5` and
+remains in [OQ-SH2](tillr-selfhosted-build.md#OQ-SH2). [`OQ-TC2`](#OQ-TC2) is superseded by [`D-DSP9`](tillr-seat-profiles.md#D-DSP9) (built). No decision in the [Decision Ledger](#decision-ledger) waits on an open question. `D-TC1` to `D-TC5`, [`OQ-TC1`](#OQ-TC1) and [`OQ-TC2`](#OQ-TC2) are designer's decisions that the
 owner may overturn.
 
 > **In short.** A queue that keeps stopping is not a complexity problem. Three structural causes
@@ -226,15 +222,13 @@ backend adapter that runs a seat's work - pi, or the `claude -p` backend of
 
 The mechanisms of both `D-TC3` units below are built. Each unit keeps its original criteria as the
 record of what was asked, and each has a task in the
-[companion plan](./tillr-convergence-plan.md#tasks), which states what is still open.
+[companion plan](./tillr-convergence-plan.md#tasks), which records how it was closed.
 
 ### Record a cause statement with each post-run hold
 
-**Built** in commit `30a92e21` (`tools/tillr-drain/internal/holdcause/holdcause.go`). Still open: the
-drain README, two code comments and one table test do not match the holds as they stand since
-`conflict-exhausted` was retired and `report-missing` added.
-[Task tc1](./tillr-convergence-plan.md#task-tc1-record-a-cause-statement-with-each-post-run-hold)
-corrects them.
+**Built** in commit `30a92e21` (`tools/tillr-drain/internal/holdcause/holdcause.go`). The drain
+README, two code comments and one table test were brought into line with the six live holds in
+commit `35947464`, after `conflict-exhausted` was retired and `report-missing` added.
 
 When a run fails after it starts, the loop holds its item for one of six reasons. The reason alone
 does not say what went wrong or what would have to change for a second run to succeed, so a person
@@ -302,7 +296,7 @@ says why, and files one defect item. It does not hold the items one by one.
 - File one defect item that names the stage, the error and both items.
 - Resume dispatch once that defect item lands, with no command to run.
 
-It waits on the cause statement unit above, whose normalized error it compares.
+It depended on the cause statement unit above, whose normalized error it compares.
 
 - **c1:** When two post-run holds carry the same stage and normalized error, and their items'
   allowed paths share no path, the loop dispatches no new run. Runs already in flight finish.
@@ -355,7 +349,7 @@ It waits on the cause statement unit above, whose normalized error it compares.
 | :--- | :--- | :--- | :--- | :--- |
 | `D-TC1` | A directive counts only when its opening `<!--` starts a line outside a fenced block. **Rejected:** skipping fences alone, which reads inline mentions as malformed blocks. | 2026-11-15 | [Section 1](#1-the-cold-machine-test) | ✅ (`tools/tillr-item/item/sync.go`, `TestSyncIgnoresInlineMentionsAndFencedDirectives`) |
 | <a id="D-TC2"></a>[`D-TC2`](#D-TC2) | **Designer's decision (the owner may overturn this).** Sync is the only document intake, is idempotent, never rewrites rank, runs or `landed`, and treats a changed block as a changed item. A block may name a `seat` ([block grammar](../reference/tillr-queue-persistence.md#block-grammar-and-attributes)), which is part of the definition a changed block changes. A missing declaration for an open comment-backed item is not proof that the item is finished: sync reports it as `unshared_open`, and the planner routes `triage-no-block` to the design seat. Only the explicit post-worker retirement path removes a completed item's block from its candidate; sync never retires a store row from absence. **Rejected:** a cloned item as the way to revise a judged item, and automatic store retirement from block absence, which would make an accidental deletion terminal. | 2026-11-15; removal rule settled 2026-12-22 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item sync`, `UnsharedOpenIDsForItems`, `DocumentPrerequisites`, `triageDecision`, and `RetireItemBlock`; `TestDesignAnswerCannotDeleteOrRenameTheBlockedItem` proves deletion or rename returns to design rather than retiring) |
-| `D-TC3` | Every hold carries one of three classes and a mover; a post-run hold records a cause statement with its inputs. **Rejected:** a retry door per hold reason. | 2026-11-15 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | Partial. Built: the classes and movers, in the definitions every hold reason is entered in (`tools/tillr-drain/drain/definition.go`, `TestAllDefinedHoldReasonsAreClassified`) and the waiting face that shows them (`tools/tillr-view/waiting.go`, `TestWaitingEveryDrainReasonHasARule`); worker refusals also return with normalized check-log digests (`tools/tillr-drain/drain/returned.go`) and worker `tooling` obstacles file defect items (`tools/tillr-drain/drain/defect.go`). Also built: the post-run cause statement (`tools/tillr-drain/internal/holdcause/holdcause.go`, commit `30a92e21`, `TestCauseStatementOnEverySixPostRunHolds`) and the two-unrelated-items stop (`tools/tillr-drain/internal/unrelatedstop/unrelatedstop.go`, commit `a679c4b3`, `TestUnrelatedFailureStopStopsDispatchFilesOneDefectAndResumes`). Not done: matching the cause statement's README, comments and table test to the six live holds, which is [Task tc1](./tillr-convergence-plan.md#task-tc1-record-a-cause-statement-with-each-post-run-hold) |
+| `D-TC3` | Every hold carries one of three classes and a mover; a post-run hold records a cause statement with its inputs. **Rejected:** a retry door per hold reason. | 2026-11-15 | [Section 3.2](#32-every-hold-names-a-mover-that-can-act) | ✅ Built: the classes and movers, in the definitions every hold reason is entered in (`tools/tillr-drain/drain/definition.go`, `TestAllDefinedHoldReasonsAreClassified`) and the waiting face that shows them (`tools/tillr-view/waiting.go`, `TestWaitingEveryDrainReasonHasARule`); worker refusals also return with normalized check-log digests (`tools/tillr-drain/drain/returned.go`) and worker `tooling` obstacles file defect items (`tools/tillr-drain/drain/defect.go`). Also built: the post-run cause statement (`tools/tillr-drain/internal/holdcause/holdcause.go`, commit `30a92e21`, `TestCauseStatementOnEverySixPostRunHolds`) and the two-unrelated-items stop (`tools/tillr-drain/internal/unrelatedstop/unrelatedstop.go`, commit `a679c4b3`, `TestUnrelatedFailureStopStopsDispatchFilesOneDefectAndResumes`). Also matched to the six live holds: the cause statement's README, comments and table test (commit `35947464`, [Task tc1](./tillr-convergence-plan.md#task-tc1-record-a-cause-statement-with-each-post-run-hold)). Read-face visibility: the cause statement and its stage and normalized error show on the held item's row in `tillr drain why` (`tools/tillr-drain/internal/whyview/why.go`) and on the waiting face (`tools/tillr-view/waiting.go`), which says when a hold has no statement; the two-unrelated-items stop shows as the dispatch stop line in `tillr drain why` (`tools/tillr-drain/why.go`). All `D-TC3` mechanisms are built. |
 | `D-TC4` | One read face answers why each unlanded item is not moving, text first; a new hold or stop ships its row in the same commit. **Rejected:** fixing the board one field at a time. | 2026-11-15 | [Section 3.3](#33-every-decision-is-shown-where-the-owner-looks) | ✅ (`tools/tillr-view/waiting.go` and `tools/tillr-view/why.go`) |
 | <a id="D-TC5"></a>[`D-TC5`](#D-TC5) | The pipeline regenerates derived copies between commit and gate; tests assert structure and never a count. **Rejected:** asking the worker to regenerate, and a pre-commit hook, which fixes the human path only. | 2026-11-15 | [Section 3.4](#34-a-derived-copy-is-produced-by-the-pipeline) | ✅ (`StagePackMirror` regenerates touched pack modules before the gate; `tools/tillr/modules/modules.json` is the single module home, with `packsync.Modules`, `packdocs.MirroredModules`, `tillrdocs.Modules`, and `tests/tillr_build_test.go` deriving from it). Replacing the committed pack source mirror with Git delivery is a separate [`OQ-SH2`](tillr-selfhosted-build.md#OQ-SH2) concern; mirror retirement remains Task `s4` in [the self-hosted build plan](tillr-selfhosted-build-plan.md#task-s4-deliver-tillr-from-git-on-host-launch-and-retire-the-committed-pack-source-mirror). |
 | OQ-TC1 | Sync is the only intake: there is no seed file and no working `seed` face of `tillr-item`. Designer's decision on recorded principle: the owner's standing goal that state lives in documents, and [queue persistence](../reference/tillr-queue-persistence.md)'s ruling that documents are the only intake. The owner may overturn it. **Rejected:** a second intake file kept beside the documents. | 2026-11-15 | [Section 3.1](#31-the-queue-is-read-from-documents-and-from-nothing-else) | ✅ (`tillr-item seed` refuses in `tools/tillr-item/main.go`) |

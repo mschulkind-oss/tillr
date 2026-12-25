@@ -1,14 +1,13 @@
 ---
 title: "Tillr convergence: three structural causes, one target - implementation plan"
-status: accepted
-stage: DECIDED
+status: implemented
+stage: BUILT
+stage-since: 2026-12-25
 updated: 2026-12-25
 planning-actions: none
 depends-on:
   - tillr-convergence.md
-summary: "Companion implementation plan for docs/design/tillr-convergence.md. D-TC2's missing-block rule is settled as built triage and D-TC5's regeneration and single-home module list are built, so tc3 and tc4 are cancelled. D-TC3's cause statements and unrelated-failure stop are built; tc1 is narrowed to matching the README, two code comments and one table test to the six live post-run holds, and tc5 graduates the design after tc1 and tc2 land."
-vantage:
-  status-chip: true
+summary: "Companion implementation plan for docs/design/tillr-convergence.md. D-TC2's missing-block rule is settled as built triage and D-TC5's regeneration and single-home module list are built, so tc3 and tc4 are cancelled. D-TC3's cause statements and unrelated-failure stop are built; tc1 matched the README, two code comments and one table test to the six live post-run holds (commit 35947464), and tc5 graduated the design to BUILT after tc1 and tc2 landed."
 ---
 
 # Tillr convergence: three structural causes, one target - implementation plan
@@ -31,12 +30,12 @@ Companion build plan for [Tillr convergence: three structural causes, one target
    - **[`OQ-TC1`](./tillr-convergence.md#OQ-TC1) and [`OQ-TC3`](./tillr-convergence.md#OQ-TC3):** `tillr-item seed` refusal is built in [`tools/tillr-item/main.go`](../../tools/tillr-item/main.go); [`OQ-TC3`](./tillr-convergence.md#OQ-TC3) (withdrawn per `D-JL10`) is settled in [`tools/tillr-drain/drain/readmit.go`](../../tools/tillr-drain/drain/readmit.go).
    - **`D-TC5` (pre-gate regeneration and one module home):** `StagePackMirror` in [`tools/tillr-drain/internal/boundary/pack_mirror.go`](../../tools/tillr-drain/internal/boundary/pack_mirror.go) regenerates the pack mirror between commit and gate. [`tools/tillr/modules/modules.json`](../../tools/tillr/modules/modules.json) is the single authoritative module manifest; `packsync.Modules`, `packdocs.MirroredModules`, `tillrdocs.Modules`, and [`tests/tillr_build_test.go`](../../tests/tillr_build_test.go) derive from it. Owner ruling [`OQ-SH2`](./tillr-selfhosted-build.md#OQ-SH2) / `D-SH6` in [`tillr-selfhosted-build.md`](./tillr-selfhosted-build.md) governs the separate full pack-mirror retirement in [`tillr-selfhosted-build-plan.md`](./tillr-selfhosted-build-plan.md) Task `s4`.
 
-2. **Remaining work:**
-   - **`tc1` (`D-TC3`, Section 4 first unit):** The mechanism is built. What remains is drift left by `fd8462da` and `176e3c18`: the drain README and a comment in `holdcause.go` still name the retired `land` stage, another comment there counts seven holds, and the table test over the six holds covers five.
+2. **Task dispositions:**
+   - **`tc1` (`D-TC3`, Section 4 first unit):** The mechanism is built. The drift left by `fd8462da` and `176e3c18` (the drain README and comments naming the retired `land` stage, a comment counting seven holds, and a table test covering five) was corrected in commit `35947464`, which matches the six live holds.
    - **`tc2` (`D-TC3`, Section 4 second unit):** The mechanism is built, as listed above. This survey did not check each `tc2` criterion, so its task block stands unchanged.
    - **`tc3` (`D-TC5`, Section 3.4 module-list home):** Built on 2026-12-22 by the existing single module manifest. The task is retired via `Cancelled by ruling:` rather than dispatched as a no-op build; pack-mirror retirement stays in the self-hosted build plan.
    - **`tc4` (`D-TC2`, missing-block behavior):** Settled on 2026-12-22 as `unshared_open` plus `triage-no-block` on the design seat. Existing code and `TestDesignAnswerCannotDeleteOrRenameTheBlockedItem` already implement the ruling, so the task is retired via `Cancelled by ruling:` rather than dispatched as a no-op build.
-   - **`tc5` (final graduation):** After `tc1` and `tc2` land, update the `D-TC3` completion record and graduate both documents to `stage: BUILT`. [`OQ-TC2`](./tillr-convergence.md#OQ-TC2) is already superseded by `D-DSP9`; [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) is unrelated to the convergence design and does not block graduation.
+   - **`tc5` (final graduation):** Done after `tc1` and `tc2` landed: the `D-TC3` completion record is updated and both documents carry `stage: BUILT`. [`OQ-TC2`](./tillr-convergence.md#OQ-TC2) is already superseded by `D-DSP9`; [`OQ-PT7`](./tillr-planning-node-model-tiering.md#OQ-PT7) is unrelated to the convergence design and does not block graduation.
 
 ## Standing rules for builders
 
