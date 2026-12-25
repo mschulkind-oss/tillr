@@ -35,7 +35,7 @@ func TestSplitFaceFilesDesignStatementFromStdin(t *testing.T) {
 	defer s.Close()
 	var parent string
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		env, err := item.FileRequest(ctx, tx, item.RequestFiling{Words: []byte("Build and test it"), Title: "Parent", Destination: item.Destination{To: "last"}, At: time.Now().UTC()})
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{Words: []byte("Build and test it"), Title: "Parent", Express: true, Destination: item.Destination{To: "last"}, At: time.Now().UTC()})
 		parent = env.ID
 		return err
 	}); err != nil {

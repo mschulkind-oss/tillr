@@ -557,7 +557,7 @@ func TestTriageBriefTemplatePreflightAndNoLandingHooks(t *testing.T) {
 		"ci-watch-unavailable",
 		"log_path",
 		"ci:<target>:<workflow>:<failure_signature>",
-		"--ordinary",
+		"--express",
 		"delivery_ref",
 	} {
 		if !strings.Contains(template, want) {
