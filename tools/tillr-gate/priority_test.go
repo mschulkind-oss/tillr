@@ -89,6 +89,7 @@ func TestGateRunLowersSubprocessNiceByDefaultAndRespectsOptOut(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("live nice check via /proc/self/stat is Linux-specific")
 	}
+	t.Setenv("TILLR_HEAVY_LOCK_FD", "")
 	baseNice := procgroup.CurrentProcessNice()
 	wd, err := os.Getwd()
 	if err != nil {
@@ -97,7 +98,25 @@ func TestGateRunLowersSubprocessNiceByDefaultAndRespectsOptOut(t *testing.T) {
 	bin := testbin.New("tillr-gate", wd, ".").Path(t)
 	root := t.TempDir()
 
-	runWithEnv := func(t *testing.T, extraEnv ...string) int {
+	// Gate lowers the check PID after Start. Poll that PID's nice value rather
+	// than forking a separate `nice` process that can inherit the old value.
+	const readCheckNice = `
+output=$1
+want=$2
+i=0
+while :; do
+	IFS= read -r stat < "/proc/$$/stat" || exit 1
+	# Drop pid and (comm); nice is field 19 of the original record.
+	set -- ${stat##*) }
+	ni=${17}
+	if [ "$ni" -ge "$want" ] || [ "$i" -ge 100 ]; then
+		printf '%s\n' "$ni" > "$output"
+		exit
+	fi
+	i=$((i + 1))
+	sleep 0.02
+done`
+	runWithEnv := func(t *testing.T, wantNice int, extraEnv ...string) int {
 		t.Helper()
 		dir := t.TempDir()
 		outPath := filepath.Join(dir, "nice.txt")
@@ -120,7 +139,7 @@ func TestGateRunLowersSubprocessNiceByDefaultAndRespectsOptOut(t *testing.T) {
 						"tier":       "fast",
 						"budget_ms":  10000,
 						"timeout_ms": 10000,
-						"command":    []string{"/bin/sh", "-c", `nice > "$1"`, "nice-check", outPath},
+						"command":    []string{"/bin/sh", "-c", readCheckNice, "nice-check", outPath, strconv.Itoa(wantNice)},
 					},
 				},
 			},
@@ -147,19 +166,19 @@ func TestGateRunLowersSubprocessNiceByDefaultAndRespectsOptOut(t *testing.T) {
 		return got
 	}
 
-	gotDefault := runWithEnv(t, gateNiceEnv+"=", procgroup.SubprocessNiceEnv+"=")
 	wantDefault := procgroup.ClampNice(max(baseNice, 10))
+	gotDefault := runWithEnv(t, wantDefault, gateNiceEnv+"=", procgroup.SubprocessNiceEnv+"=")
 	if gotDefault != wantDefault {
 		t.Fatalf("default gate check nice = %d, want %d", gotDefault, wantDefault)
 	}
 
-	gotCustom := runWithEnv(t, gateNiceEnv+"=15")
 	wantCustom := procgroup.ClampNice(max(baseNice, 15))
+	gotCustom := runWithEnv(t, wantCustom, gateNiceEnv+"=15")
 	if gotCustom != wantCustom {
 		t.Fatalf("custom gate check nice = %d, want %d", gotCustom, wantCustom)
 	}
 
-	gotOff := runWithEnv(t, gateNiceEnv+"=off")
+	gotOff := runWithEnv(t, baseNice, gateNiceEnv+"=off")
 	if gotOff != baseNice {
 		t.Fatalf("opt-out gate check nice = %d, want inherited %d", gotOff, baseNice)
 	}

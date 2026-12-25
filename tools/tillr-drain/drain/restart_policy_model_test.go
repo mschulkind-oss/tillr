@@ -73,11 +73,10 @@ func TestWorkflowRestartUsesPolicyModelInForce(t *testing.T) {
 
 	steps := &modelStrictSteps{restartWorkflowSteps: baseSteps, allowedRoute: "github-copilot/new-model"}
 	next := replaceGraphLoop(t, f, l, steps)
-	result := &LoopResult{}
-	graphPass(t, next, result)
+	report := graphRestartPass(t, next)
 
 	if len(steps.runs) != 1 {
-		t.Fatalf("expected 1 restarted run, got %d: %+v", len(steps.runs), steps.runs)
+		t.Fatalf("expected 1 restarted run, got %d: %+v\n%s", len(steps.runs), steps.runs, report)
 	}
 	if got := steps.runs[0]; got.Backend != "pi" || got.Route() != "github-copilot/new-model" {
 		t.Errorf("restart ran backend=%q route=%q (cmd=%v), want pi / github-copilot/new-model", got.Backend, got.Route(), got.Command)

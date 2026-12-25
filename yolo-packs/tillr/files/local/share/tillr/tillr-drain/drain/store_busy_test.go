@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,65 +21,69 @@ import (
 func TestBusyWriteRecordedAtNextSuccessfulWrite(t *testing.T) {
 	t.Parallel()
 	f, l := passFixture(t, "item-a")
-	var offset atomic.Int64
-	base := l.cfg.Now()
-	l.cfg.Now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
-	if err := l.refreshSession(context.Background(), l.cfg.Now().Add(PassInterval)); err != nil {
+	// Busy samples carry the heartbeat's timestamp and are subject to wall-clock
+	// telemetry retention, so keep the fixture's clock near the present.
+	now := time.Now().UTC()
+	l.cfg.Now = func() time.Time { return now }
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
 		t.Fatal(err)
 	}
 	l.sessionOptions = []store.OpenOption{store.WithBusyTimeout(0)}
 	report := &lockedBuffer{}
 	l.cfg.Report = report
-	ticks := make(chan time.Time)
-	l.heartbeatClock = func() heartbeatTicker { return heartbeatTicker{C: ticks, Stop: func() {}} }
 
-	holder, err := store.Open(context.Background(), f.storePath, false)
+	holder, err := store.Open(ctx, f.storePath, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Close()
 	holding, release := make(chan struct{}), make(chan struct{})
+	releaseWriter := sync.OnceFunc(func() { close(release) })
+	defer releaseWriter()
 	held := make(chan error, 1)
 	go func() {
-		held <- holder.WriteTx(context.Background(), func(*store.Tx) error { close(holding); <-release; return nil })
+		held <- holder.WriteTx(ctx, func(*store.Tx) error { close(holding); <-release; return nil })
 	}()
-	<-holding
+	select {
+	case <-holding:
+	case err := <-held:
+		t.Fatalf("holding the writer lock: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 
-	ctx, cancelWork := context.WithCancel(context.Background())
-	defer cancelWork()
-	stop := l.keepSessionAlive(ctx, cancelWork)
-
-	offset.Add(int64(time.Second))
-	ticks <- l.cfg.Now()
-	waitUntil(t, func() bool {
-		return strings.Contains(report.String(), "the session heartbeat was not recorded")
-	})
+	now = now.Add(time.Second)
+	if err := l.beat(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), "the session heartbeat was not recorded") {
+		t.Fatalf("heartbeat did not report contention:\n%s", report.String())
+	}
 
 	// While the store is busy, no drain.store-busy event can be written yet.
 	if got := readStoreBusyEvents(t, f.storePath); len(got) != 0 {
 		t.Fatalf("expected no store-busy event while store is busy, got %+v", got)
 	}
 
-	close(release)
+	releaseWriter()
 	if err := <-held; err != nil {
 		t.Fatal(err)
 	}
 
-	// On the next successful write, the refused busy write is recorded.
-	offset.Add(int64(time.Second))
-	want := l.cfg.Now().UnixMilli()
-	ticks <- l.cfg.Now()
-	waitUntil(t, func() bool { return refreshedAt(t, f.storePath, l.sessionID) == want })
-	if err := stop(); err != nil {
-		t.Fatalf("keepSessionAlive returned %v", err)
+	// beat returns only after the state commit and its telemetry flush. Reading the
+	// refreshed_at row alone would not establish that the sample has been appended.
+	now = now.Add(time.Second)
+	if err := l.beat(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
 	}
-
-	// The busy fact is flushed to telemetry.db after the state.db commit that
-	// refreshedAt observes, so wait for it instead of racing the flush.
-	waitUntil(t, func() bool { return len(readStoreBusyEvents(t, f.storePath)) >= 1 })
+	if got := refreshedAt(t, f.storePath, l.sessionID); got != now.UnixMilli() {
+		t.Fatalf("refreshed_at = %d, want %d\n%s", got, now.UnixMilli(), report.String())
+	}
 	got := readStoreBusyEvents(t, f.storePath)
 	if len(got) != 1 {
-		t.Fatalf("expected 1 store-busy event, got %d: %+v", len(got), got)
+		t.Fatalf("expected 1 store-busy event, got %d: %+v\n%s", len(got), got, report.String())
 	}
 	if got[0].Operation != "session-heartbeat" {
 		t.Fatalf("expected operation %q, got %q", "session-heartbeat", got[0].Operation)

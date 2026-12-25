@@ -15,8 +15,8 @@ func TestOrphanedWorkflowPreservesBeforeRestart(t *testing.T) {
 	p := mustPlan(t, l)[0]
 	deadOwnerClaim(t, f, l, p)
 	work := pendingForTest(t, f, "item-a")
-	if _, err := l.stageDispatches(context.Background(), []Decision{work.Decision}, work.BaseSHA, &LoopResult{}); err != nil {
-		t.Fatal(err)
+	if staged, err := l.stageDispatches(t.Context(), []Decision{work.Decision}, work.BaseSHA, &LoopResult{}); err != nil || len(staged) != 1 {
+		t.Fatalf("stage original workflow: %d staged, err=%v", len(staged), err)
 	}
 	target := l.laneTarget("lane-1")
 	writeForkFile(t, filepath.Join(target, "base.txt"), "orphaned tracked work\n")
@@ -24,14 +24,14 @@ func TestOrphanedWorkflowPreservesBeforeRestart(t *testing.T) {
 	writeForkFile(t, filepath.Join(target, ".gitignore"), "ignored.txt\n")
 	writeForkFile(t, filepath.Join(target, "ignored.txt"), "ignored work must not be cleaned away\n")
 	next := replaceGraphLoop(t, f, l, steps)
-	graphPass(t, next, &LoopResult{})
+	report := graphRestartPass(t, next)
 	fixtureRead(t, f, func(r *store.Reader) error {
 		saved, err := ReadPreservedWork(r)
 		if err != nil {
 			return err
 		}
 		if len(saved) != 1 {
-			t.Fatalf("orphan restart discarded its work: %+v", saved)
+			t.Fatalf("orphan restart discarded its work: %+v\n%s", saved, report)
 		}
 		for path, want := range map[string]string{"base.txt": "orphaned tracked work", "unfinished-new.txt": "orphaned untracked work"} {
 			if got := runGit(t, f.root, "show", saved[0].Ref+":"+path); got != want {

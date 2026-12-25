@@ -60,6 +60,35 @@ func graphPass(t *testing.T, l *Loop, result *LoopResult) {
 	}
 	drainOwned(t, l, result)
 }
+
+// graphRestartPass waits for pass-owned staging as well as registered runs.
+// A pass may return before an asynchronous stage has registered its run in active.
+func graphRestartPass(t *testing.T, l *Loop) string {
+	t.Helper()
+	report := &lockedBuffer{}
+	l.cfg.Report = report
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
+	result := &LoopResult{}
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatalf("restart pass: %v\n%s", err, report.String())
+	}
+	done := make(chan struct{})
+	go func() {
+		l.workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatalf("restart staging or run did not finish: %v\n%s", ctx.Err(), report.String())
+	}
+	if stop, err := l.drainCompletions(ctx, result); stop != "" || err != nil {
+		t.Fatalf("restart completion: stop=%q err=%v\n%s", stop, err, report.String())
+	}
+	return report.String()
+}
+
 func replaceGraphLoop(t *testing.T, f refusalLoopFixture, l *Loop, steps Steps) *Loop {
 	next := f.loop(t, steps, l.cfg.Stage)
 	next.cfg.Lanes = l.cfg.Lanes

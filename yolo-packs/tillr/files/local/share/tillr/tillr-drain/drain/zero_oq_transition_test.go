@@ -578,6 +578,9 @@ depends-on:
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l := f.loop(t, steps, stage)
 	l.cfg.Lanes = []string{"lane-1"}
+	// Keep one running-agent slot but give each phase its own checkout. A
+	// graduated plan should not depend on reusing a prior phase's pool worktree.
+	l.cfg.ItemWorktrees = true
 	l.cfg.QuestionsCmd = questionsCmd
 	l.cfg.Policy.Seats = map[string]string{"plan": "fixture", "design": "fixture", "build": "fixture", "verify": "fixture"}
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
