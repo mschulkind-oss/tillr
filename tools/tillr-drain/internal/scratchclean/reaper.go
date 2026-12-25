@@ -15,8 +15,23 @@ const (
 	RemovingPrefix  = "rm-"
 )
 
+// stageRenameFn publishes a tree into a staging batch. Tests replace it to inject failures.
+var stageRenameFn = os.Rename
+
+// stageLockedHook runs once a staging batch is flock-held and before the tree is renamed in.
+// Tests replace it to hold the staging window open deterministically.
+var stageLockedHook = func() {}
+
+// stageAttempts bounds how often StageRemoval retries when a sweeper races for a fresh batch.
+const stageAttempts = 8
+
 // StageRemoval moves target into a same-filesystem removal batch. Rename is O(1)
 // even when the tree is large or contains read-only descendants.
+//
+// The batch is flock-held from the moment it becomes visible under .removing until
+// the tree is renamed in, and the same lock covers failure cleanup. A sweeper that
+// races for a batch therefore either skips it (held) or runs before it is published,
+// and an interrupted or failed batch stays recoverable by SweepRemovingDir.
 func StageRemoval(trashParent, target string) (string, error) {
 	info, err := os.Lstat(target)
 	if err != nil {
@@ -35,16 +50,41 @@ func StageRemoval(trashParent, target string) (string, error) {
 	if err := os.MkdirAll(removing, 0o755); err != nil {
 		return "", err
 	}
-	batch, err := os.MkdirTemp(removing, RemovingPrefix)
-	if err != nil {
-		return "", err
+	var lastErr error
+	for attempt := 0; attempt < stageAttempts; attempt++ {
+		batch, err := os.MkdirTemp(removing, RemovingPrefix)
+		if err != nil {
+			return "", err
+		}
+		f, err := os.OpenFile(filepath.Join(batch, LiveLockName), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			// A sweeper may have removed the empty batch between MkdirTemp and open.
+			lastErr = err
+			continue
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			// The sweeper owns this batch now and will remove it; never touch it here.
+			_ = f.Close()
+			lastErr = err
+			continue
+		}
+		stageLockedHook()
+		if err := stageRenameFn(target, filepath.Join(batch, removedTreeName)); err != nil {
+			// Still holding the lock: the batch holds no tree, so remove it before unlocking.
+			_ = os.RemoveAll(batch)
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+			return "", err
+		}
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return batch, nil
 	}
-	if err := os.Rename(target, filepath.Join(batch, "tree")); err != nil {
-		_ = os.Remove(batch)
-		return "", err
-	}
-	return batch, nil
+	return "", lastErr
 }
+
+// removedTreeName is the fixed name of the detached tree inside a batch.
+const removedTreeName = "tree"
 
 // RemoveAllForceContext removes path postorder, relaxing permissions and
 // stopping promptly when ctx is canceled.
