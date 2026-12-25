@@ -282,8 +282,9 @@ tillr-roll *args:
 tillr-keep *args:
     @tillr-drain keep "$@"
 
-# Stand the keeper down, stop the loop, wait for exit, build from HEAD, and restart the keeper
-# with the running loop's (or recorded launch's) policy and lane count. Safe when no loop runs.
+# Build from HEAD first, before anything is stopped: a source checkout that fails to build stops
+# nothing. Then stand the keeper down, stop the loop, wait for exit, and restart the keeper with
+# the running loop's (or recorded launch's) policy and lane count. Safe when no loop runs.
 [positional-arguments]
 tillr-restart *args:
     @tillr-drain keep --restart "$@"

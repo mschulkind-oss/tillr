@@ -588,8 +588,11 @@ read from `<store>.roll-alarm.json` instead.
   ([Current values](#current-values)).
 - `just tillr-keep --stop` stops the keeper alone and leaves the loop running.
   It checks the recorded process's start time before signaling.
-- `just tillr-restart` stands the keeper down, stops the loop, builds the
-  current tip with `TILLR_BUILD_UNPROVED`, and starts a new keeper.
+- `just tillr-restart` builds the current tip with `TILLR_BUILD_UNPROVED`
+  before anything is stopped. A source checkout builds first, and a failed build
+  stops nothing: the keeper and the loop keep running and the error is returned.
+  Once the build succeeds it stands the keeper down, stops the loop, and starts
+  a new keeper.
 
 ---
 

@@ -830,7 +830,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	rootFlag := fs.String("root", cwd, "repository checkout (default: current directory)")
 	stopFlag := fs.Bool("stop", false, "stop only the keeper for this checkout")
-	restartFlag := fs.Bool("restart", false, "stand keeper down, stop loop, wait for exit, and restart onto available programs")
+	restartFlag := fs.Bool("restart", false, "build from HEAD before stopping anything, then stand keeper down, stop loop, wait for exit, and restart onto built programs")
 	toolFlag := fs.String("tool", "", "the [tools.<name>] profile the loop runs (forwarded to tillr-drain loop --tool)")
 	scopeLockDirFlag := fs.String("scope-lock-dir", "", "the directory of cooperative [scope] owns leases (forwarded to tillr-drain loop --scope-lock-dir)")
 
@@ -842,7 +842,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "options:")
 		fmt.Fprintln(w, "  --root PATH   repository checkout (default: current directory)")
 		fmt.Fprintln(w, "  --stop        stop only the keeper for this checkout")
-		fmt.Fprintln(w, "  --restart     stand keeper down, stop loop, wait for exit, and restart onto available programs")
+		fmt.Fprintln(w, "  --restart     build from HEAD before stopping anything (a failed build stops nothing), then stand keeper down, stop loop, wait for exit, and restart onto built programs")
 		fmt.Fprintln(w, "  --tool NAME   the [tools.<name>] profile the loop runs")
 		fmt.Fprintln(w, "  --scope-lock-dir DIR  the directory of cooperative [scope] owns leases")
 		fmt.Fprintln(w, "  -- LOOP_ARGS  additional loop arguments after --")

@@ -2327,3 +2327,75 @@ func TestAwaitDetachedKeeperFileAcceptsFileWrittenBeforeKeeperExit(t *testing.T)
 		t.Fatalf("data = %q", data)
 	}
 }
+
+// TestRestartDrainFailedBuildStopsNothing pins the refusal: a build that exits nonzero
+// returns its own error while the keeper and loop stand-ins are still running.
+func TestRestartDrainFailedBuildStopsNothing(t *testing.T) {
+	work := t.TempDir()
+	lockPath := filepath.Join(work, ".tillr", "keeper.lock")
+
+	loop := exec.Command("sleep", "60")
+	if err := loop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	keeper := exec.Command("sleep", "60")
+	if err := keeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = proctest.Signal(t, loop.Process.Pid, syscall.SIGTERM)
+		_ = proctest.Signal(t, keeper.Process.Pid, syscall.SIGTERM)
+		_ = loop.Wait()
+		_ = keeper.Wait()
+	})
+
+	var events []string
+	var out bytes.Buffer
+	err := RestartDrain(work, nil, lockPath, RestartOpts{
+		BuildCmd:   []string{"fixture-build"},
+		FindLoopFn: func(string) (int, error) { return loop.Process.Pid, nil },
+		LoopArgvFn: func(int) ([]string, bool) { return []string{"loop", "--policy", "p.json", "--lanes", "2"}, true },
+		FindKeepersFn: func(string) ([]int, error) {
+			return []int{keeper.Process.Pid}, nil
+		},
+		StopKeeperFn: func(string, io.Writer) error {
+			events = append(events, "stop-keeper")
+			return nil
+		},
+		WaitKeeperExitFn: func(string, time.Duration) error {
+			events = append(events, "wait-keeper")
+			return nil
+		},
+		SignalProcFn: func(pid int, _ string) error {
+			events = append(events, fmt.Sprintf("signal %d", pid))
+			return nil
+		},
+		RunCmdFn: func(argv []string, dir string, env []string) (int, string, string, error) {
+			events = append(events, "build")
+			return 3, "", "fixture build failed: broken tree\n", nil
+		},
+		GitHeadFn: func(string) (string, error) { return "deadbeef12345678", nil },
+		StartKeeperFn: func(argv []string, dir string, logPath string) (int, error) {
+			events = append(events, "relaunch")
+			return 8888, nil
+		},
+	}, &out)
+
+	if err == nil {
+		t.Fatal("RestartDrain returned nil; want the failed build's error")
+	}
+	if !strings.Contains(err.Error(), "build command failed (3)") || !strings.Contains(err.Error(), "fixture build failed: broken tree") {
+		t.Fatalf("error = %v, want the build command's own error text", err)
+	}
+	if !reflect.DeepEqual(events, []string{"build"}) {
+		t.Fatalf("events = %v, want only [build]: nothing may stop or relaunch after a failed build", events)
+	}
+	if strings.Contains(out.String(), "restart: stopping") {
+		t.Fatalf("output has a stop message after a failed build:\n%s", out.String())
+	}
+	for _, pid := range []int{loop.Process.Pid, keeper.Process.Pid} {
+		if err := syscall.Kill(pid, 0); err != nil {
+			t.Fatalf("process %d is not running after a failed build: %v", pid, err)
+		}
+	}
+}
