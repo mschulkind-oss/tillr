@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -314,4 +315,120 @@ func TestAnchoredPartClampsToRoadmapBandFloorAndRecordsRankBefore(t *testing.T) 
 	if rb := column(t, s, `SELECT json_extract(payload,'$.rank_before') FROM events WHERE kind=? AND object_id='item-part' ORDER BY seq DESC LIMIT 1`, item.UpdateKind); rb != "item-roadmap-a" {
 		t.Fatalf("last item.update rank_before=%q, want item-roadmap-a", rb)
 	}
+}
+
+// int64Column reads one integer value, such as an event sequence.
+func int64Column(t *testing.T, s *store.Store, query string, args ...any) int64 {
+	t.Helper()
+	var v int64
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(query, args...).Scan(&v)
+	}); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return v
+}
+
+// receiptEventSeq reads the event_seq a placement receipt reports for its item.
+func receiptEventSeq(t *testing.T, env record.Envelope) int64 {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("decoding receipt: %v", err)
+	}
+	seq, ok := payload["event_seq"].(float64)
+	if !ok {
+		t.Fatalf("receipt event_seq missing from %s", env.Payload)
+	}
+	return int64(seq)
+}
+
+// An anchor-only placement at an unchanged position appends exactly one item.update,
+// and the item.place receipt reports the same event_seq as the item row. Setting and
+// clearing the anchor both count; an identical repeat appends nothing.
+func TestAnchorOnlyPlacementReceiptMatchesRowAndUpdate(t *testing.T) {
+	s := syncStore(t)
+	ctx := context.Background()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range []string{
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-p','p','in-queue','r-00005',0)`,
+			`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-r','r','in-queue','r-00010','docs/roadmap.md',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-q','q','in-queue','0002',0)`,
+			`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-n','n','in-queue','0003',0)`,
+		} {
+			if _, err := tx.Exec(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, s, `UPDATE items SET rank_before='item-r' WHERE item_id='item-q'`)
+	ranks := map[string]string{"item-p": "r-00005", "item-r": "r-00010", "item-q": "0002", "item-n": "0003"}
+
+	place := func(id string, d item.Destination) record.Envelope {
+		t.Helper()
+		var env record.Envelope
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			env, err = item.Place(ctx, tx, id, d, syncAt, "tillr-alert-route", "tillr-drain")
+			return err
+		}); err != nil {
+			t.Fatalf("Place %s: %v", id, err)
+		}
+		return env
+	}
+	updates := func(id string) int {
+		return count(t, s, `SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, item.UpdateKind, id)
+	}
+	events := func() int {
+		return count(t, s, `SELECT COUNT(*) FROM events`)
+	}
+
+	// Setting the anchor on item-p, which already sits before item-r.
+	before := updates("item-p")
+	env := place("item-p", item.Destination{Before: "item-r"})
+	if got := updates("item-p") - before; got != 1 {
+		t.Fatalf("setting the anchor appended %d item.update events, want 1", got)
+	}
+	seq := int64Column(t, s, `SELECT event_seq FROM items WHERE item_id='item-p'`)
+	if last := int64Column(t, s, `SELECT MAX(seq) FROM events WHERE kind=? AND object_id='item-p'`, item.UpdateKind); last != seq {
+		t.Fatalf("row event_seq=%d, last item.update seq=%d; want equal", seq, last)
+	}
+	if got := receiptEventSeq(t, env); got != seq {
+		t.Fatalf("receipt event_seq=%d, row event_seq=%d; want equal", got, seq)
+	}
+	if rb := column(t, s, `SELECT COALESCE(rank_before,'') FROM items WHERE item_id='item-p'`); rb != "item-r" {
+		t.Fatalf("rank_before=%q, want item-r", rb)
+	}
+	assertRanksUnchanged(t, s, ranks)
+
+	// An identical repeat writes nothing and reports the row's current event_seq.
+	total := events()
+	env = place("item-p", item.Destination{Before: "item-r"})
+	if got := events(); got != total {
+		t.Fatalf("identical repeat appended %d events, want 0", got-total)
+	}
+	if got := receiptEventSeq(t, env); got != seq {
+		t.Fatalf("repeat receipt event_seq=%d, want row event_seq %d", got, seq)
+	}
+
+	// Clearing the anchor on item-q at its unchanged position, before non-roadmap item-n.
+	before = updates("item-q")
+	env = place("item-q", item.Destination{Before: "item-n"})
+	if got := updates("item-q") - before; got != 1 {
+		t.Fatalf("clearing the anchor appended %d item.update events, want 1", got)
+	}
+	seq = int64Column(t, s, `SELECT event_seq FROM items WHERE item_id='item-q'`)
+	if last := int64Column(t, s, `SELECT MAX(seq) FROM events WHERE kind=? AND object_id='item-q'`, item.UpdateKind); last != seq {
+		t.Fatalf("row event_seq=%d, last item.update seq=%d; want equal", seq, last)
+	}
+	if got := receiptEventSeq(t, env); got != seq {
+		t.Fatalf("receipt event_seq=%d, row event_seq=%d; want equal", got, seq)
+	}
+	if rb := column(t, s, `SELECT COALESCE(rank_before,'') FROM items WHERE item_id='item-q'`); rb != "" {
+		t.Fatalf("rank_before=%q after clearing, want empty", rb)
+	}
+	assertRanksUnchanged(t, s, ranks)
 }

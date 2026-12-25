@@ -179,9 +179,11 @@ func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at ti
 	}
 	if pos == old && target.rank != "" {
 		if storedTarget.RankBefore != anchor {
-			if _, err := placeWrite(tx, target, target, target.rank, at, by, via, why, "", anchor); err != nil {
+			next, err := placeWrite(tx, target, target, target.rank, at, by, via, why, "", anchor)
+			if err != nil {
 				return record.Envelope{}, err
 			}
+			seq = next
 			if _, err := tx.Exec(`UPDATE items SET rank_before=? WHERE item_id=?`, anchor, id); err != nil {
 				return record.Envelope{}, Internalf("recording rank anchor: %v", err)
 			}
