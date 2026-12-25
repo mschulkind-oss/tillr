@@ -53,6 +53,10 @@ func workflowAttemptDone(r *store.Reader, w *Workflow, itemID string, attempt in
 }
 
 func (l *Loop) finishWorkflow(ctx context.Context, d Decision, rec run.Record, base, head string, result *LoopResult) (bool, error) {
+	if inParallelGroupMember(ctx) {
+		// The parallel writer group owns its single workflow exit (D-PWS1).
+		return true, nil
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return true, err

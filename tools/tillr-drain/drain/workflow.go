@@ -371,6 +371,10 @@ func (l *Loop) recordNodeException(ctx context.Context, d Decision, rec run.Reco
 // The scheduler dispatches it on the next pass, only after settlement releases its
 // examination lease. It never resets the worktree between nodes.
 func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string) error {
+	if inParallelGroupMember(ctx) {
+		// The parallel writer group owns its single advance (D-PWS1).
+		return nil
+	}
 	next := d
 	next.Parallel = nil
 	// Successors normally keep the repaired checkout, not the return dispatch mode.
@@ -504,14 +508,7 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		}
 		nextBase := base
 		finishedStage := d.Workflow.Stages[d.NodeIndex]
-		kind := statedending.NodeKindForStage(finishedStage.Kind, finishedStage.Seat, finishedStage.Access, finishedStage.ID)
-		ending := graphstore.Ending{Cause: "submitted"}
-		switch kind {
-		case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
-			ending = graphstore.Ending{Cause: "pass"}
-		case graphstore.KindJoin:
-			ending = graphstore.Ending{Cause: "joined"}
-		}
+		kind, ending := passedEndingFor(finishedStage)
 		if err := statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, finishedStage.ID, d.RunRequest.RunID, kind, ending, "drain:passed", at); err != nil {
 			return err
 		}
@@ -537,6 +534,58 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		l.signalPassWake()
 	}
 	return err
+}
+
+// passedEndingFor is the graph kind and ending that a settled stage records when it passes.
+func passedEndingFor(stage WorkflowStage) (graphstore.Kind, graphstore.Ending) {
+	kind := statedending.NodeKindForStage(stage.Kind, stage.Seat, stage.Access, stage.ID)
+	ending := graphstore.Ending{Cause: "submitted"}
+	switch kind {
+	case graphstore.KindCommand, graphstore.KindJudge, graphstore.KindGateRun:
+		ending = graphstore.Ending{Cause: "pass"}
+	case graphstore.KindJoin:
+		ending = graphstore.Ending{Cause: "joined"}
+	}
+	return kind, ending
+}
+
+// releaseMemberRun releases one parallel writer's own run lease. The group's single examination
+// releases only the primary run, so each member releases its own here (D-PWS1).
+func (l *Loop) releaseMemberRun(ctx context.Context, d Decision) error {
+	err := l.ensureRunReleased(ctx, releaseRunRequest{
+		ItemID: d.ItemID,
+		RunID:  d.RunRequest.RunID,
+		NodeID: d.Workflow.Stages[d.NodeIndex].ID,
+		LaneID: d.LaneID,
+	})
+	if err != nil && isRunReleaseFailed(err) {
+		return nil
+	}
+	return err
+}
+
+// recordParallelMemberEnding records a sibling writer's ending in the table and the item graph,
+// then releases its run. The group transition records the primary's ending; each sibling's
+// ending stays its own, as on base (D-PWS1).
+func (l *Loop) recordParallelMemberEnding(ctx context.Context, d Decision) error {
+	if err := l.releaseMemberRun(ctx, d); err != nil {
+		return err
+	}
+	stage := d.Workflow.Stages[d.NodeIndex]
+	kind, ending := passedEndingFor(stage)
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return statedending.RecordEndingTx(tx, d.ItemID, d.Attempt, stage.ID, d.RunRequest.RunID, kind, ending, "drain:passed", at)
+	}); err != nil {
+		return err
+	}
+	l.recordGraphEnding(ctx, d, d.RunRequest.RunID, kind, ending)
+	return nil
 }
 
 func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
@@ -1935,6 +1984,13 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if handled, err := l.settleStageCheckLoop(ctx, d, rec, stage, base, target, head, log, result); handled || err != nil {
 		return true, err
 	}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && isParallelWriterDecision(d) {
+		// Pin before passed (D-PWS2): a passed parallel writer always has a NodePinRef, including
+		// a zero-change one at nodeBase, so runJoinStage can tell it from a missing pin.
+		if err := l.pinNodeCommit(ctx, d.LaneID, d.ItemID, stage.ID, rec.RunID, head); err != nil {
+			return true, err
+		}
+	}
 	if err := l.acceptNodeSettlementWithExtras(ctx, &d, artifacts, delivery, plannerFlaw); err != nil {
 		var flawErr plannerFlawCallError
 		if errors.As(err, &flawErr) {
@@ -1970,16 +2026,12 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 		}
 	}
-	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase {
-		if isParallelWriterDecision(d) {
-			if err := l.pinNodeCommit(ctx, d.LaneID, d.ItemID, stage.ID, rec.RunID, head); err != nil {
-				return true, err
-			}
-		} else {
-			if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
-				return true, err
-			}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) {
+		if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
+			return true, err
 		}
+	}
+	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase {
 		if len(leftUndone) > 0 {
 			s, err := store.Open(ctx, l.cfg.Store, true)
 			if err != nil {
@@ -2058,7 +2110,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 	}
-	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
+	if inParallelGroupMember(ctx) {
+		// The group's settlement routes the next node after every member is pinned (D-PWS1).
 		return true, nil
 	}
 	next, err := l.nextWorkflowNode(ctx, d)
@@ -2250,7 +2303,7 @@ func (l *Loop) settleSkippedNode(ctx context.Context, d Decision, rec run.Record
 	if err := l.nodeOutcome(ctx, d, "skipped"); err != nil {
 		return true, err
 	}
-	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
+	if inParallelGroupMember(ctx) {
 		return true, nil
 	}
 	next, err := l.nextWorkflowNode(ctx, d)
@@ -2295,12 +2348,26 @@ func (l *Loop) runJoinStage(ctx context.Context, d Decision, at time.Time, resul
 		}
 	}
 
+	var outcomes map[string]string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		outcomes, err = workflowOutcomes(r, d.ItemID, d.Attempt)
+		return err
+	}); err != nil {
+		return run.Record{}, "", err
+	}
+
 	var changed []joinmerge.SiblingCommit
 	for _, s := range siblings {
+		if outcome := outcomes[s.ID]; outcome == "skipped" || outcome == "handled-fail" {
+			// A skipped or handled-fail writer never passed, so it has no pin to join (D-PWS3).
+			continue
+		}
 		pinRef := nodePinRef(d.ItemID, s.ID)
 		headSHA, pErr := l.git(ctx, repo, "rev-parse", "--verify", pinRef+"^{commit}")
 		if pErr != nil {
-			continue
+			// Fail before any mutation: a silent skip would drop a writer and land partial work (D-PWS3).
+			return run.Record{}, "", fmt.Errorf("join %s on %s: writer %s has no resolvable pin %s: %w", d.ItemID, joinStage.ID, s.ID, pinRef, pErr)
 		}
 		headSHA = strings.TrimSpace(headSHA)
 		if headSHA == "" || headSHA == base {

@@ -3643,6 +3643,10 @@ func (l *Loop) recordWorkflowReleased(ctx context.Context, runID, reason string)
 }
 
 func (l *Loop) markExamined(ctx context.Context, d Decision) error {
+	if inParallelGroupMember(ctx) {
+		// The parallel writer group owns its single examination (D-PWS1).
+		return nil
+	}
 	releaseFailed := false
 	if d.RunRequest != nil && d.RunRequest.RunID != "" {
 		if releaseErr := l.ensureRunReleased(ctx, releaseRunRequest{

@@ -941,6 +941,23 @@ func (l *Loop) pinNodeCommit(ctx context.Context, lane, itemID, nodeID, runID, s
 	return writeNodePin(ctx, l.git, repo, itemID, nodeID, sha)
 }
 
+// parallelMemberKey marks a settlement context as one member of a parallel writer group.
+type parallelMemberKey struct{}
+
+// groupMemberContext returns ctx marked as one member's settlement (D-PWS1). While it is set,
+// markExamined, advanceNode, and finishWorkflow are no-ops, so every early exit inside a member
+// settles only that member. settleParallelWriters makes the group's single transition after the
+// last member settles, with the unmarked context.
+func groupMemberContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parallelMemberKey{}, true)
+}
+
+// inParallelGroupMember reports whether ctx settles a member of a parallel writer group.
+func inParallelGroupMember(ctx context.Context) bool {
+	member, _ := ctx.Value(parallelMemberKey{}).(bool)
+	return member
+}
+
 func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, result *LoopResult, timing *PassTiming, watched []string) laneOutcome {
 	d := work.Decision
 	if stagedBase := l.laneBase(d.LaneID); stagedBase != "" {
@@ -1012,7 +1029,7 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 	var firstErr error
 	for i, node := range nodes {
 		offered := false
-		_, sErr := l.settleNode(ctx, node, recs[i], logs[i], work.BaseSHA, result, offered)
+		_, sErr := l.settleNode(groupMemberContext(ctx), node, recs[i], logs[i], work.BaseSHA, result, offered)
 		if sErr != nil && firstErr == nil {
 			firstErr = sErr
 		}
@@ -1021,20 +1038,35 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 		return laneOutcome{err: firstErr}
 	}
 
-	allPassed := true
+	outcomes := make([]string, len(nodes))
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		for _, node := range nodes {
-			var outcome string
-			if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, node.RunRequest.RunID).Scan(&outcome); err != nil {
+		for i, node := range nodes {
+			if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, node.RunRequest.RunID).Scan(&outcomes[i]); err != nil {
 				return err
-			}
-			if outcome != "passed" {
-				allPassed = false
 			}
 		}
 		return nil
 	}); err != nil {
 		return laneOutcome{err: err}
+	}
+	allPassed := true
+	for i, node := range nodes {
+		if outcomes[i] != "passed" {
+			allPassed = false
+		}
+		if i == 0 {
+			// The primary's ending and run release belong to the group transition below.
+			continue
+		}
+		// Each sibling records its own ending when it passed or handled its failure, as on
+		// base, and releases its run either way. The group owns the lane lease, not these.
+		if outcomes[i] == "passed" || outcomes[i] == "handled-fail" {
+			if err := l.recordParallelMemberEnding(ctx, node); err != nil {
+				return laneOutcome{err: err}
+			}
+		} else if err := l.releaseMemberRun(ctx, node); err != nil {
+			return laneOutcome{err: err}
+		}
 	}
 	if !allPassed {
 		return laneOutcome{err: l.markExamined(ctx, d)}
