@@ -75,7 +75,8 @@ The faces, each of which prints its own flags with `--help`:
   keeping tracked methods `active` with a contested warning until updated or
   retired (`failure_demotion = "suspect"`).
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
-  session. `config` reads the runtime settings (see below).
+  session. `alloc` caps how many runs a backend, seat or kind of work may hold at once on this
+  checkout ([live caps](#live-concurrency-caps)). `config` reads the runtime settings (see below).
 - `push`, `ci-status`, `live-run`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
   publication, its hosted CI status, owed post-landing live checks, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
@@ -321,6 +322,50 @@ document, and never waits on the ordinary limit. A running comment desk borrows 
 express slot first (an `express-*` lane with named lanes, one of the `n` with item
 directories), so an express item can wait behind it; once every express slot is busy, comment
 desks still start, bounded only by `comments.max_running`.
+
+## Live concurrency caps
+
+Three optional cap maps hold new claims, never cancel work: `backend_caps` (every active run on
+a backend, including parallel children), `seat_caps` (every active run under a seat, across
+backends) and `work_caps` (every active item or run of a workflow such as `scouted-design@v1`,
+or the built-in kinds `fixer` and `mechanic`). An absent key is uncapped. A lowered cap leaves
+running work running; only new claims wait, with the hold reason `backend-capped`,
+`seat-capped` or `work-capped`.
+
+The baseline lives in the tracked backend policy, beside the backends and seats it governs:
+
+```json
+{
+  "backend_caps": {"claude-med": 2},
+  "seat_caps": {"build": 14},
+  "work_caps": {"scouted-design@v1": 2, "fixer": 1}
+}
+```
+
+Every key must be declared: a backend in the policy's `backends`, a seat the policy maps or
+the seat catalog declares, and a work key that is `fixer`, `mechanic`, or a `name@vN` workflow
+the checkout defines under `config/tillr/workflows/`. A policy with an undeclared key does not
+load.
+
+A checkout's temporary throttle goes in its machine-local store, not a tracked file:
+
+```text
+tillr drain alloc (--root DIR | --store PATH) [--backend NAME=VALUE] [--seat NAME=VALUE] [--work NAME=VALUE] [--json]
+```
+
+`VALUE` is a number of zero or more, `none` (no cap, even where the policy sets one) or `reset`
+(the policy's baseline again). Repeat an option for several keys; a key may appear once per
+command. Each option is checked before anything is written: an undeclared name, a repeated key,
+a bad value, or no option at all exits `2` and writes nothing. `reset` alone accepts an
+undeclared name, so a stale override can be removed. Two commands that change different keys
+of one map both keep their change. The override is saved in `drain_runtime_config` in
+`.tillr/state.db`, with one `drain.config-changed` event per changed map.
+
+A zero pauses new claims on its key everywhere caps are checked, while runs already running
+on it finish. `tillr drain config` prints each map's keys with the effective cap and its source
+(`operator` or `policy`); `config --reset alloc` clears the overrides so the policy's caps show
+again. If the policy cannot load, `config` still shows the stored overrides and says why the
+baseline is missing.
 
 ## Backend policy changes
 

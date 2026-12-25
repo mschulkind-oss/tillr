@@ -34,6 +34,35 @@ type configSetting struct {
 	Status    string `json:"status"`
 	UpdatedBy string `json:"updated_by,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
+	// Caps lists a cap map's keys with each effective cap and its source; set only for the
+	// three cap maps.
+	Caps []capKeyView `json:"caps,omitempty"`
+}
+
+// capValueMap is a cap map's value as JSON: each key to its cap, or null for a removed cap.
+func capValueMap(keys []capKeyView) map[string]any {
+	out := make(map[string]any, len(keys))
+	for _, k := range keys {
+		if k.Cap == nil {
+			out[k.Name] = nil
+		} else {
+			out[k.Name] = *k.Cap
+		}
+	}
+	return out
+}
+
+// capMapSource names the source of a cap map: operator if any key is an operator override,
+// else the policy file if any key has a baseline, else the built-in default (no caps).
+func capMapSource(keys []capKeyView) string {
+	src := sourceBuiltinDefault
+	for _, k := range keys {
+		if k.Source == runtimeconfig.CapSourceOperator {
+			return k.Source
+		}
+		src = k.Source
+	}
+	return src
 }
 
 type configPolicyState struct {
@@ -241,9 +270,25 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	add(seatProf)
 	out[len(out)-1].Status = settledStatus(live)
 
-	for _, key := range []string{runtimeconfig.BackendCaps, runtimeconfig.SeatCaps, runtimeconfig.WorkCaps} {
-		add(configSetting{Key: key, Value: map[string]int{}, Source: sourceBuiltinDefault})
-		out[len(out)-1].Status = settledStatus(live)
+	capBase := readCapBaseline(ctx, root, storePath, cfg)
+	capView, err := resolveCapView(ctx, storePath, capBase.Caps)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range []struct {
+		key  string
+		view runtimeconfig.CapMapView
+	}{
+		{runtimeconfig.BackendCaps, capView.Backend},
+		{runtimeconfig.SeatCaps, capView.Seat},
+		{runtimeconfig.WorkCaps, capView.Work},
+	} {
+		keys := capKeysOf(c.key, c.view)
+		row := configSetting{Key: c.key, Value: capValueMap(keys), Source: capMapSource(keys), Caps: keys, Status: settledStatus(live)}
+		if capBase.Err != nil {
+			row.Detail = "baseline missing: the active policy did not load: " + capBase.Err.Error()
+		}
+		out = append(out, row)
 	}
 	add(configSetting{Key: runtimeconfig.DispatchIntakeSources, Value: "all", Source: sourceBuiltinDefault})
 	if items, ok := out[len(out)-1].Value.([]any); ok && len(items) == 0 {
@@ -408,7 +453,9 @@ func formatHeavyCadence(hc configHeavyCadence) string {
 func printConfigSettings(rows []configSetting, pol *configPolicyState, gp *configGatePolicy) {
 	for _, r := range rows {
 		value := fmt.Sprint(r.Value)
-		if r.Key == runtimeconfig.SeatProfile {
+		if isCapMapKey(r.Key) {
+			value = formatCapKeys(r.Caps)
+		} else if r.Key == runtimeconfig.SeatProfile {
 			if m, ok := r.Value.(map[string]any); ok {
 				value = formatSeatProfileValue(m)
 			}

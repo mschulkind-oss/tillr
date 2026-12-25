@@ -42,6 +42,13 @@ func tillrDrainSchema() discovery.Schema {
 				Example: "tillr-drain scale --root . --max-agents 4",
 			},
 			{
+				Name:    "alloc",
+				Group:   "Loop & Control",
+				Short:   "Cap new claims per backend, seat or kind of work on this checkout (zero pauses)",
+				Usage:   "tillr-drain alloc (--root DIR | --store PATH) [--backend NAME=VALUE] [--seat NAME=VALUE] [--work NAME=VALUE] [--json]",
+				Example: "tillr-drain alloc --root . --seat build=3",
+			},
+			{
 				Name:    "plan",
 				Group:   "Loop & Control",
 				Short:   "Compute one tick's dispatch decisions without side effects",
