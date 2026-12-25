@@ -292,7 +292,8 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		runGit(t, f.root, "commit", "-qm", "docs: add resumed answer")
 		head := runGit(t, f.root, "rev-parse", TrunkRef)
 		c.DesignRunID = "run-design-resumed"
-		if err := l.recordBlockAnswer(ctx, Candidate{ItemID: itemID, RunID: c.DesignRunID, BaseSHA: base, HeadSHA: head, BlockConflict: &c}); err != nil {
+		// This answer was committed on trunk, not on the objector's design branch.
+		if err := l.recordBlockAnswer(ctx, Candidate{ItemID: itemID, RunID: c.DesignRunID, BaseSHA: base, HeadSHA: head, BlockConflict: &c, ConflictAnswerOnTrunk: true}); err != nil {
 			t.Fatal(err)
 		}
 

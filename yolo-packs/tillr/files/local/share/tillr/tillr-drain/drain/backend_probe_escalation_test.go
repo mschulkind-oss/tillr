@@ -172,7 +172,7 @@ func TestBackendProbeEscalationSecondarySelfRepair(t *testing.T) {
 					Alerts:      []string{alertID},
 					FiledBy:     "tillr-triage",
 					DedupKey:    "drain-backend-closed:bad-flag",
-					Ordinary:    false,
+					Express:     true,
 					Destination: item.Destination{To: "last"},
 					At:          now.Add(5 * time.Second),
 					By:          "tillr-triage",
@@ -257,11 +257,13 @@ func TestBackendProbeEscalationSecondarySelfRepair(t *testing.T) {
 	// Simulate landing the repair changing the policy's probe command (changing inputs_digest)
 	// and verify RunClosedBackendProbes re-probes and reopens pi-tricky.
 	updatedPolicy := fullProbePolicy(f.root, []string{"/bin/true", "--repaired"})
+	// Evaluate the passing probe within the watcher's recent event window.
+	probeAt := time.Now().UTC()
 	if _, err := pol.RunClosedBackendProbes(context.Background(), pol.ClosedProbeConfig{
 		Store:          f.storePath,
 		Root:           f.root,
 		Policy:         func() *Policy { return updatedPolicy },
-		Now:            func() time.Time { return now.Add(20 * time.Second) },
+		Now:            func() time.Time { return probeAt },
 		RecordOutcomes: RecordBackendOutcomes,
 		ReadClosed: func(r *store.Reader) (map[string]pol.BackendOutcome, error) {
 			return readInfrastructureClosedFrom(r, nil)
@@ -269,14 +271,16 @@ func TestBackendProbeEscalationSecondarySelfRepair(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RunClosedBackendProbes: %v", err)
 	}
-	evalNow = time.Now().UTC().Add(time.Minute)
+	evalNow = probeAt.Add(time.Second)
 	if _, err := eval.EvaluateRules(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var epState string
-	_ = s.ReadTx(context.Background(), func(rd *store.Reader) error {
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
 		return rd.QueryRow(`SELECT state FROM alert_episodes WHERE alert_id=?`, alertID).Scan(&epState)
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if epState != "resolved" {
 		t.Fatalf("expected drain-backend-closed episode resolved after input-change probe, got %q", epState)
 	}

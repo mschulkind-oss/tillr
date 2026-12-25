@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
@@ -300,9 +301,13 @@ func probeSandboxContext(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(module, ".sibling-inputs")); !os.IsNotExist(err) {
 		t.Errorf(".sibling-inputs created under the sandbox (lstat err = %v)", err)
 	}
-	// Socket directories must land under the granted short notify directory.
-	granted := os.Getenv("TILLR_NOTIFY_DIR")
-	if dir := socketRuntimeDir(t); filepath.Dir(dir) != granted {
-		t.Errorf("socketRuntimeDir = %q, want a child of %q", dir, granted)
+	// Check the production socket path without replacing the inherited directory
+	// with an isolated test socket directory.
+	socket, err := notify.SocketPath(filepath.Join(module, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if granted := os.Getenv("TESTMAIN_SANDBOX_PROBE_NOTIFY"); filepath.Dir(socket) != granted {
+		t.Errorf("SocketPath = %q, want a child of %q", socket, granted)
 	}
 }

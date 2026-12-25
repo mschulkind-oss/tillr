@@ -99,11 +99,22 @@ func TestWorkflowRestartAfterTwoNodesLandsOnce(t *testing.T) {
 		return nil
 	})
 }
+func singleItemRestartGraphFixture(t *testing.T) (refusalLoopFixture, *Loop, *restartWorkflowSteps) {
+	t.Helper()
+	f, l, steps := restartGraphFixture(t)
+	// Keep the unrelated sibling from making restart staging asynchronous.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
+		return err
+	})
+	return f, l, steps
+}
+
 func TestWorkflowRestartReplaysOnlyUnfinishedNode(t *testing.T) {
 	for _, index := range []int{0, 1} {
 		for _, committed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("node%d/commit%v", index, committed), func(t *testing.T) {
-				f, l, steps := restartGraphFixture(t)
+				f, l, steps := singleItemRestartGraphFixture(t)
 				result := &LoopResult{}
 				for i := 0; i < index*2; i++ {
 					graphPass(t, l, result)
@@ -218,7 +229,7 @@ func TestWorkflowRestartMissingGitWorktreeRestagesFresh(t *testing.T) {
 	for _, mode := range []string{"dir-without-git"} {
 		for _, index := range []int{0, 1} {
 			t.Run(fmt.Sprintf("%s/node%d", mode, index), func(t *testing.T) {
-				f, l, steps := restartGraphFixture(t)
+				f, l, steps := singleItemRestartGraphFixture(t)
 				result := &LoopResult{}
 				for i := 0; i < index*2; i++ {
 					graphPass(t, l, result)

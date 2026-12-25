@@ -73,6 +73,7 @@ func TestDSTStarvationPersistentGateNoVerdictServesHealthySibling(t *testing.T) 
 	if _, err := l.pass(context.Background(), &first); err != nil {
 		t.Fatalf("first pass: %v", err)
 	}
+	drainOwned(t, l, &first)
 	if len(steps.gatesOf("item-a")) != 1 {
 		t.Fatalf("first pass gated item-a %d times, want one", len(steps.gatesOf("item-a")))
 	}
@@ -108,6 +109,7 @@ func TestDSTStarvationPersistentGateNoVerdictServesHealthySibling(t *testing.T) 
 	if _, err := restarted.pass(context.Background(), &second); err != nil {
 		t.Fatalf("pass after restart: %v", err)
 	}
+	drainOwned(t, restarted, &second)
 	fixtureRead(t, f, func(r *store.Reader) error {
 		var starts int
 		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND payload LIKE '%"item_id":"item-b"%'`, dispatchStartedKind).Scan(&starts); err != nil {

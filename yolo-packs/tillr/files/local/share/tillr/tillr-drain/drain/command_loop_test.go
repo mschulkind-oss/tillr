@@ -75,7 +75,7 @@ if [ "$mode" = "write" ] || [ "$mode" = "dirty" ] || [ "$mode" = "escape-commit"
     git commit -qm regenerate
   fi
 fi
-if [ "$mode" = "wall" ]; then sleep 10; fi
+if [ "$mode" = "wall" ]; then exec sleep infinity; fi
 if [ "$mode" = "report-pass" ]; then echo 'RESULT: failed'; fi
 if [ "$mode" = "report-blocked-pass" ]; then echo 'RESULT: blocked'; fi
 if [ "$mode" = "report-fail" ]; then echo 'RESULT: done'; fi
@@ -139,18 +139,45 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 			base := runGit(t, f.root, "rev-parse", "HEAD")
 			count := runGit(t, f.root, "rev-list", "--count", "HEAD")
 			result := &LoopResult{}
-			// Every mode settles on the third pass (measured); the fourth proves the
-			// outcome is quiescent, so no later pass re-dispatches or re-gates.
-			for i := 0; i < 4; i++ {
+			good := mode == "pass" || mode == "report-pass" || mode == "report-blocked-pass" || mode == "write"
+			want := "node-failed: check"
+			if mode == "missing" || mode == "wall" {
+				want = ReasonCommandFault
+			}
+			if mode == "dirty" || mode == "escape-commit" {
+				want = ScopeEscape
+			}
+			pass := func() {
 				if _, err := l.pass(context.Background(), result); err != nil {
 					t.Fatal(err)
 				}
 				drainOwned(t, l, result)
 			}
+			// A pass can defer a transition when the store is busy. Wait for the
+			// actual outcome, then take another pass to check quiescence.
+			deadline := time.Now().Add(hangGuard)
+			for {
+				pass()
+				settled := good && result.Landed > 0
+				if !good && len(steps.runs) >= 2 {
+					for _, p := range mustPlan(t, l) {
+						if p.decision.ItemID == "item-a" && p.decision.Action == ActionHold && p.decision.Reason == want {
+							settled = true
+							break
+						}
+					}
+				}
+				if settled {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("command workflow did not settle: runs %+v result %+v", steps.runs, result)
+				}
+			}
+			pass()
 			if len(steps.runs) != 2 || steps.runs[1].Backend != "command" {
 				t.Fatalf("runs %+v", steps.runs)
 			}
-			good := mode == "pass" || mode == "report-pass" || mode == "report-blocked-pass" || mode == "write"
 			if good {
 				if steps.gates != 1 || result.Landed != 1 {
 					t.Fatalf("gate %d result %+v", steps.gates, result)
@@ -168,13 +195,6 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 			} else {
 				if steps.gates != 0 || runGit(t, f.root, "rev-parse", "HEAD") != base || runGit(t, f.root, "rev-list", "--count", "HEAD") != count {
 					t.Fatal("failed command gated or moved trunk")
-				}
-				want := "node-failed: check"
-				if mode == "missing" || mode == "wall" {
-					want = ReasonCommandFault
-				}
-				if mode == "dirty" || mode == "escape-commit" {
-					want = ScopeEscape
 				}
 				found := false
 				for _, p := range mustPlan(t, l) {

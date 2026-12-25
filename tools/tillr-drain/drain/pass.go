@@ -2535,6 +2535,9 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	applied := false
 	var work *pendingWork
 	trunkSHA := *mainSHA
+	// A staging refusal can hold laneMu while recording an event. Take the
+	// lane-rotation snapshot before opening the write transaction.
+	rotation := l.rotationLanes()
 	// The decision asks git (the trunk tip, the green pointer, ancestry, a block's body
 	// at a commit) and files (the item's definition body, its workflow) about rows it
 	// reads here, so the write is gathered: each of those is fetched with no write open,
@@ -2785,7 +2788,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				// reservation does not spend another slot; competing owners and
 				// live leases on this desk were rejected above.
 				delete(held, d.LaneID)
-				if countDocumentDesks(held, nil) >= commentsMaxRunning(comments, ordinaryLaneCount(l.rotationLanes())) {
+				if countDocumentDesks(held, nil) >= commentsMaxRunning(comments, ordinaryLaneCount(rotation)) {
 					return decline("document desks are at capacity", "a document desk to become free")
 				}
 			}
@@ -2924,7 +2927,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 							if err != nil {
 								return err
 							}
-							if needed > 0 && len(ordinary)+needed > l.effectiveOrdinaryLaneLimit(l.rotationLanes()) {
+							if needed > 0 && len(ordinary)+needed > l.effectiveOrdinaryLaneLimit(rotation) {
 								waitingOn := activeOrdinaryAgentSummary(ordinary)
 								if waitingOn == "" {
 									waitingOn = "a running ordinary agent to finish"
@@ -2955,7 +2958,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 									if err != nil {
 										return err
 									}
-									ordinaryLimit := l.effectiveOrdinaryLaneLimit(l.rotationLanes())
+									ordinaryLimit := l.effectiveOrdinaryLaneLimit(rotation)
 									if len(ordinary)+len(expressActive)+needed <= ordinaryLimit+expressLimit {
 										exceeded = false
 									}

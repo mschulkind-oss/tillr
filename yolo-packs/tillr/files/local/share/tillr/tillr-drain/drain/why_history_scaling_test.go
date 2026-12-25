@@ -90,7 +90,6 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 					ItemID: itemID, LaneID: laneID, Action: ActionDispatch, Attempt: 1,
 					RunRequest: &run.Request{RunID: runID, ItemID: itemID, LaneID: laneID, Backend: "fixture"},
 				},
-				Done: true, LaneReleased: true,
 			})
 			if _, err := tx.Append(event.Event{
 				Kind: dispatchStartedKind, ObjectType: "run", ObjectID: &runID, At: at, Payload: startPayload,
@@ -164,6 +163,10 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 				Kind: callOffered, ObjectType: "call", At: at.Add(31 * time.Second),
 				Payload: []byte(fmt.Sprintf(`{"call_id":"call-%d","run_id":%q,"item_id":%q,"tool":"land"}`, i, runID, itemID)),
 			}); err != nil {
+				return err
+			}
+			// A terminal item alone does not settle its dispatch claim.
+			if err := appendEffect(tx, examinationDoneKind, runID, struct{}{}, at.Add(36*time.Second)); err != nil {
 				return err
 			}
 		}

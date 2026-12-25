@@ -204,16 +204,28 @@ func TestAnOutOfRotationLaneIsQuietUntilItChangesOrTheSlowIntervalPasses(t *test
 // one report line is printed again, since the new session's operator has not seen it.)
 func TestARestartedLoopDoesNotRecordAnUnchangedLaneConditionAgain(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-a", "item-b")
+	holdWALKeeper(t, f.storePath)
 	worktree := laneWorktree(f, "lane-1")
 	writeForkFile(t, worktree+"/unlanded.txt", "nobody landed this\n")
 	runGit(t, worktree, "add", "unlanded.txt")
 	runGit(t, worktree, "commit", "-qm", "an unlanded change")
 	stager := &laneRefusingStager{t: t, f: f, lane: "lane-1"}
-	onePass(t, f.loop(t, &laneSteps{}, stager))
+	passAndSettle := func(l *Loop) {
+		onePass(t, l)
+		// A batch can leave staging workers without an active run yet.
+		l.workers.Wait()
+		if stop, err := l.drainCompletions(context.Background(), &LoopResult{}); stop != "" || err != nil {
+			t.Fatalf("collecting staging completions: stop=%q err=%v", stop, err)
+		}
+	}
+	passAndSettle(f.loop(t, &laneSteps{}, stager))
+	if n := laneEvents(t, f, laneRefusedKind, "lane-1"); n != 1 {
+		t.Fatalf("first loop recorded %d refusals, want one", n)
+	}
 	next := f.loop(t, &laneSteps{}, stager)
 	var report bytes.Buffer
 	next.cfg.Report = &report
-	onePass(t, next)
+	passAndSettle(next)
 	if n := laneEvents(t, f, laneRefusedKind, "lane-1"); n != 1 {
 		t.Fatalf("a restarted loop recorded the unchanged condition again: %d events, %q", n, report.String())
 	}
