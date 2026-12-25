@@ -13,3 +13,15 @@ type (
 	trunkFixerHold      = judgesettle.TrunkFixerHold
 	replayLaneRelease   = judgesettle.ReplayLaneRelease
 )
+
+// recordGatedBinding keeps the base and head a failed gate judged on candidate, before a
+// trunk move changes them, so the verdict that gate wrote is still read against its pair.
+func recordGatedBinding(candidate *Candidate) {
+	candidate.GatedBinding = judgesettle.GatedPair{BaseSHA: candidate.BaseSHA, HeadSHA: candidate.HeadSHA}
+}
+
+// clearGatedBinding drops the gated pair when candidate is sent to another gate, so the next
+// gate's evidence is the only evidence a refusal can read.
+func clearGatedBinding(candidate *Candidate) {
+	candidate.GatedBinding = judgesettle.GatedPair{}
+}

@@ -325,7 +325,13 @@ func gateRecordBindingConflict(candidate Candidate, runDir, root string) string 
 }
 
 // gateVerdictBindingConflict names how a gate.verdict.json binding (verdictBase, verdictTree)
-// differs from candidate's binding, or "" when it binds the candidate or carries nothing to compare.
+// differs from the pair the candidate's failed gate judged, or "" when it binds that pair or
+// carries nothing to compare. A candidate with no recorded gated pair is compared on its own
+// binding.
 func gateVerdictBindingConflict(candidate Candidate, root, verdictBase, verdictTree string) string {
-	return gatespans.VerdictBindingConflict(candidate.BaseSHA, candidate.HeadSHA, candidate.Worktree, root, verdictBase, verdictTree)
+	base, head := candidate.BaseSHA, candidate.HeadSHA
+	if g := candidate.GatedBinding; g.BaseSHA != "" || g.HeadSHA != "" {
+		base, head = g.BaseSHA, g.HeadSHA
+	}
+	return gatespans.VerdictBindingConflict(base, head, candidate.Worktree, root, verdictBase, verdictTree)
 }

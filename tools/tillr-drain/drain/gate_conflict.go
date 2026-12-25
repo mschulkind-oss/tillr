@@ -319,6 +319,7 @@ func (l *Loop) handleStaleBaseGate(ctx context.Context, candidate *Candidate, st
 	if !rebasedRepaired {
 		candidate.RefusalDetail = ""
 		candidate.ReplayCheckLogs = nil
+		clearGatedBinding(candidate)
 		return "", false, errGateRebasedRepaired
 	}
 	return "", false, nil

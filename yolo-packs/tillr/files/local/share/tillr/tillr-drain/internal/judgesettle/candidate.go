@@ -12,6 +12,14 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
+// GatedPair is the base and head commit a gate judged. A candidate that is moved onto a newer
+// trunk tip after its gate fails keeps this pair, so the gate's verdict is still read against
+// the binding it was written for. Its zero value means no gate has been recorded.
+type GatedPair struct {
+	BaseSHA string
+	HeadSHA string
+}
+
 // Candidate is one item's work on one lane, as the gate, land and verdict steps see it:
 // plain data, so a step that is a subprocess can be handed it on argv and a step that is a
 // stub in a test can read it as a value.
@@ -120,6 +128,7 @@ type Candidate struct {
 	NoChange              *flowgraph.NoChangeRecord `json:"no_change,omitempty"`
 	CandidateChangedPaths []string                  `json:"-"` // runtime-only: changed paths captured before replay releases the lane
 	ReplayCheckLogs       map[string]string         `json:"-"` // runtime-only: failing check logs from the gate outcome for case-scoped replay
+	GatedBinding          GatedPair                 `json:"-"` // runtime-only: the base and head the last failed gate judged, kept after a move so its verdict still answers
 	WholeCheckReplay      bool                      `json:"-"` // runtime-only: force whole-check replay (e.g. stale-fixer tip verification)
 	ReplayRelease         *ReplayLaneRelease        `json:"-"` // runtime-only: release the lane before a slow gate-failure replay
 	FastReturnGate        *steps.GateOutcome        `json:"-"` // runtime-only: gate failure context for changed-package fast return on base

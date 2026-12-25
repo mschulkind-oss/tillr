@@ -6364,6 +6364,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			if !rebasedRepaired {
 				candidate.RefusalDetail = ""
 				candidate.ReplayCheckLogs = nil
+				clearGatedBinding(&candidate)
 				return "", false, errGateRebasedRepaired
 			}
 		}

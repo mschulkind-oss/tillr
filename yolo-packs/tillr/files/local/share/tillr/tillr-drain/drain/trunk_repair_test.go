@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1250,6 +1251,119 @@ func TestRepairedAtTipSecondGateFailureReturnsToWorkerWithSecondGateEvidence(t *
 	}
 	if strings.Contains(detail, "repaired at") {
 		t.Fatalf("refusal detail = %q, should carry second gate evidence rather than stale base-repaired message", detail)
+	}
+}
+
+// A candidate whose second gate fails, and whose trunk is then repaired at a newer tip, is
+// rebased again and refused with the second gate's failing checks. Each gate's verdict binds
+// the base and tree that gate was invoked with, so the moved candidate's verdict is read
+// against the pair the second gate judged and not the first gate's evidence.
+func TestRepairedAtTipSecondGateMovedAgainRecordsSecondGateChecks(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, oldBase := fixerRoutingFixture(t)
+	report := &strings.Builder{}
+	l.cfg.Report = report
+
+	writeForkFile(t, filepath.Join(f.root, "repair.txt"), "trunk repair\n")
+	runGit(t, f.root, "add", "repair.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	replays := map[string]ReplayOutcome{
+		oldBase: {Rev: oldBase, Red: []string{"unit"}, Known: true},
+		tip:     {Rev: tip, Red: nil, Known: true},
+	}
+	var gated []Candidate
+	var tip2 string
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+		},
+		replays: replays,
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			gated = append(gated, c)
+			dir := RunDir(f.root, c.RunID)
+			_ = os.MkdirAll(dir, 0o755)
+			tree := runGit(t, c.Worktree, "rev-parse", c.HeadSHA+"^{tree}")
+			if c.BaseSHA == oldBase {
+				_ = os.WriteFile(filepath.Join(dir, GateVerdictRecord), []byte(fmt.Sprintf(`{"record_version":1,"kind":"gate.verdict","id":"v1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-28T00:00:00Z","payload":{"base_sha":%q,"tree_sha":%q,"result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""}]}}`, c.BaseSHA, tree)), 0o644)
+				return GateOutcome{
+					Outcome:       GateFailed,
+					FailingChecks: []string{"unit"},
+					SuspectPaths:  []string{"request.txt"},
+				}, nil
+			}
+			// The second gate fails on lint at the first repaired tip, and while it runs the
+			// trunk moves on: tip is red for lint, and tip2 repairs it.
+			writeForkFile(t, filepath.Join(f.root, "repair2.txt"), "second trunk repair\n")
+			runGit(t, f.root, "add", "repair2.txt")
+			runGit(t, f.root, "commit", "-qm", "fix: repair trunk again")
+			tip2 = runGit(t, f.root, "rev-parse", TrunkRef)
+			replays[tip] = ReplayOutcome{Rev: tip, Red: []string{"lint"}, Known: true}
+			replays[tip2] = ReplayOutcome{Rev: tip2, Red: nil, Known: true}
+			_ = os.WriteFile(filepath.Join(dir, GateVerdictRecord), []byte(fmt.Sprintf(`{"record_version":1,"kind":"gate.verdict","id":"v2","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-28T00:01:00Z","payload":{"base_sha":%q,"tree_sha":%q,"result":"fail","checks":[{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}`, c.BaseSHA, tree)), 0o644)
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"lint"},
+				SuspectPaths:  []string{"request.txt"},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"request.txt"}, false)
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", oldBase)
+	laneDir := l.laneDirPath("lane-1")
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(oldBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(lane, "request.txt"), "candidate change\n")
+	runGit(t, lane, "add", "request.txt")
+	runGit(t, lane, "commit", "-qm", "feat: candidate change")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:   candID,
+		LaneID:   "lane-1",
+		RunID:    "run-second-moved-again-1",
+		Worktree: lane,
+		BaseSHA:  oldBase,
+		HeadSHA:  head,
+	}
+
+	var result LoopResult
+	_, landed, err := l.Verify(ctx, c, &result, nil)
+	if err != nil {
+		t.Fatalf("Verify failed: %v\n%s", err, report.String())
+	}
+	if landed {
+		t.Fatalf("expected second gate failure to return to worker, not land")
+	}
+	if len(gated) != 2 {
+		t.Fatalf("gate calls = %d, want 2", len(gated))
+	}
+	if gated[1].BaseSHA != tip {
+		t.Fatalf("second gate BaseSHA = %s, want %s", shortSHA(gated[1].BaseSHA), shortSHA(tip))
+	}
+	if tip2 == "" {
+		t.Fatalf("the second gate did not repair the trunk at a newer tip\n%s", report.String())
+	}
+	var detail string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload, '$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, c.RunID).Scan(&detail)
+	})
+	if !strings.Contains(detail, "failing checks: lint") {
+		t.Fatalf("refusal detail = %q, want second gate's failing check 'lint'", detail)
+	}
+	if strings.Contains(detail, "no usable failure verdict") {
+		t.Fatalf("refusal detail = %q, the second gate's own verdict was dropped as foreign", detail)
+	}
+	if strings.Contains(detail, "failing checks: unit") {
+		t.Fatalf("refusal detail = %q, carries the first gate's evidence", detail)
 	}
 }
 

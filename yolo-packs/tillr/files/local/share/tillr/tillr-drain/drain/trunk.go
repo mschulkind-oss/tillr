@@ -1080,6 +1080,9 @@ const gateRebasedRepaired = "rebased-repaired"
 //   - Otherwise, file/attach the fixer and hold the item behind the fixer with a reason
 //     naming the check, fixer, and intersecting paths.
 func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, gate GateOutcome, result *LoopResult) (string, bool, error) {
+	// Every move below changes the candidate's binding, so the pair this failed gate judged
+	// is recorded first: the refusal reads the verdict against that pair, not the moved one.
+	recordGatedBinding(candidate)
 	if handled, err := l.handleUndeclaredAtTipGateRefusal(ctx, candidate, gate); err != nil {
 		return "", false, err
 	} else if handled {
