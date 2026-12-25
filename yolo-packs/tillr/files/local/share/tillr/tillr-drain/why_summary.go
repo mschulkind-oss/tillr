@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/whyview"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func whySummaryFace(ctx context.Context, path, root, nowArg string, all, asJSON bool) int {
+	wall := time.Now().UTC()
+	now := wall
+	if nowArg != "" {
+		var err error
+		now, err = time.Parse(time.RFC3339, nowArg)
+		if err != nil {
+			return fail(drain.Usagef("why --now needs RFC3339: %v", err))
+		}
+	}
+	cfg, err := settings.Read(root)
+	if err != nil {
+		return fail(drain.Usagef("%v", err))
+	}
+	limit, set, _, _, err := resolveExpressLaneOption(cfg)
+	if err != nil {
+		return fail(err)
+	}
+	var expressDefault *int
+	if set {
+		expressDefault = &limit
+	}
+	s, err := store.OpenRead(ctx, path)
+	if err != nil {
+		return fail(openFailure(err))
+	}
+	defer s.Close()
+	if err := checkStoreSchemaVersion(s, path); err != nil {
+		return fail(err)
+	}
+	var answer whyview.WhyCachedSummary
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		answer, err = whyview.ReadWhyCachedSummary(r, path, now, wall, expressDefault, all)
+		return err
+	}); err != nil {
+		return fail(err)
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(answer); err != nil {
+			return fail(err)
+		}
+	} else {
+		printWhyCachedSummary(os.Stdout, answer)
+	}
+	return record.ExitOK
+}
+
+func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
+	loop := "loop status unknown"
+	if answer.LoopLive != nil {
+		loop = "LOOP STOPPED"
+		if *answer.LoopLive {
+			loop = "loop live"
+		}
+	}
+	ordinary, express := answer.Capacity.Ordinary, answer.Capacity.Express
+	fmt.Fprintf(w, "capacity: ordinary %d/%d active (%d idle) | express %d/%d active (%d idle) | %s | active alarms: %d\n",
+		ordinary.Active, ordinary.Limit, max(0, ordinary.Limit-ordinary.Active), express.Active, express.Limit, max(0, express.Limit-express.Active), loop, len(answer.Alarms))
+	if c := answer.Cutoff; c != nil {
+		scope := "admitted items only"
+		if !c.AdmittedOnly {
+			scope = "all in-queue items"
+		}
+		fmt.Fprintf(w, "cutoff: %s | past-cutoff: %d | %s\n", c.Name, c.PastCutoff, scope)
+	} else {
+		fmt.Fprintln(w, "cutoff: none")
+	}
+	if d := answer.Disposition; d != nil {
+		fmt.Fprintf(w, "disposition: cached | input_seq: %d | age: %s | complete: %t | coverage: %d/%d in-queue (all)\n",
+			d.InputSeq, whySummaryDuration(d.AgeMS), d.Complete, d.Covered, d.Total)
+		fmt.Fprint(w, "buckets (cached):")
+		for _, bucket := range holdrules.Buckets {
+			fmt.Fprintf(w, " %s=%d", bucket, answer.Buckets[bucket])
+		}
+		fmt.Fprintln(w)
+		if len(answer.HoldsByReason) > 0 {
+			fmt.Fprintln(w, "holds by reason (cached):")
+			const textLimit = 10
+			for _, h := range answer.HoldsByReason[:min(textLimit, len(answer.HoldsByReason))] {
+				fmt.Fprintf(w, "  %d  %s  [%s]  %s\n", h.Count, h.Reason, h.Bucket, strings.Join(h.Examples, ", "))
+			}
+			if extra := len(answer.HoldsByReason) - textLimit; extra > 0 {
+				fmt.Fprintf(w, "  %d more reasons; use --json for the full list\n", extra)
+			}
+		}
+	} else {
+		fmt.Fprintln(w, "disposition: unavailable (no cached plan yet)")
+	}
+	if len(answer.Running) > 0 {
+		fmt.Fprintln(w, "running:")
+		for _, r := range answer.Running {
+			seat := r.Seat
+			if seat == "" {
+				seat = "seat unknown"
+			}
+			fmt.Fprintf(w, "  %s  %s  %s\n", r.ItemID, seat, whySummaryDuration(r.ElapsedMS))
+		}
+	}
+}
+
+func whySummaryDuration(ms *int64) string {
+	if ms == nil {
+		return "unknown"
+	}
+	return (time.Duration(*ms) * time.Millisecond).Round(time.Second).String()
+}

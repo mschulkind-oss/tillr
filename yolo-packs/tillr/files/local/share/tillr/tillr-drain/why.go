@@ -45,7 +45,9 @@ func whyFace(args []string) int {
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	questionsIndex := fs.String("questions-index", "", "an index document `vantage-check index --format json` already produced, read instead of running the index command; `-` reads it from stdin (the observatory hands one cached walk to every planner it asks)")
 	now := fs.String("now", "", "observation time in RFC 3339 (default: now)")
-	asJSON := fs.Bool("json", false, "print rows and summary as JSON")
+	asJSON := fs.Bool("json", false, "print JSON instead of text")
+	summary := fs.Bool("summary", false, "show live capacity and cached queue reasons without replanning (admitted items only when a cutoff is active)")
+	all := fs.Bool("all", false, "include items past the active cutoff in --summary")
 	fix := fs.Bool("fix", false, "print the one exact runnable unblock command for the named item")
 	aboveCutoff := fs.Bool("above-cutoff", false, "show only items admitted by the active milestone cutoff")
 	charterFlag := fs.String("charter", "", "charter name or bundle directory/definition path (overrides .tillr.toml [charter])")
@@ -68,6 +70,12 @@ func whyFace(args []string) int {
 	} else if fs.NArg() != 0 {
 		return fail(drain.Usagef("why takes at most one item"))
 	}
+	if *summary && (itemID != "" || *fix) {
+		return fail(drain.Usagef("why --summary reports the queue; use why [item] or why --fix [item] for item detail"))
+	}
+	if *all && (!*summary || *aboveCutoff) {
+		return fail(drain.Usagef("why --all needs --summary and cannot be combined with --above-cutoff"))
+	}
 	if *fix && itemID == "" {
 		return fail(drain.Usagef("why --fix needs one item"))
 	}
@@ -78,6 +86,9 @@ func whyFace(args []string) int {
 		return fail(drain.Usagef("why needs --store <path>"))
 	}
 	ctx := context.Background()
+	if *summary {
+		return whySummaryFace(ctx, *path, *root, *now, *all, *asJSON)
+	}
 	if err := drain.CheckTrunkWorktree(ctx, *root); err != nil {
 		return fail(err)
 	}
@@ -818,7 +829,7 @@ const whyMappingHelp = "Each row's reason is a hold reason; each reason maps man
 
 // whyUsage prints the why help: the flags, then the placement vocabulary.
 func whyUsage(fs *flag.FlagSet) {
-	fmt.Fprintf(fs.Output(), "Usage of tillr-drain why [item] [flags]\n\n%s\n", whyMappingHelp)
+	fmt.Fprintf(fs.Output(), "Usage: tillr-drain why [item] [flags]\n       tillr-drain why --summary [--all | --above-cutoff] [--json] [--root DIR | --store PATH]\n\nExamples:\n  tillr-drain why --summary          Show why lanes are idle without running the planner.\n  tillr-drain why --summary --all    Include items past the active cutoff.\n\n%s\n", whyMappingHelp)
 	fs.PrintDefaults()
 }
 

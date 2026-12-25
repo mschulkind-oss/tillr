@@ -3265,13 +3265,13 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
 func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
-	return milestoneCutoffHold(p.milestoneCutoff, item)
+	return MilestoneCutoffHold(p.milestoneCutoff, item)
 }
 
-// milestoneCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
+// MilestoneCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
 // continuation gate (pendingDecisionInternal, via HeldBehindMilestoneCutoffByID) both answer
 // through it, so a restarted loop holds exactly what `tillr-drain why` reports.
-func milestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
+func MilestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
 	if cutoff == nil || cutoff.Rank == "" {
 		return ""
 	}
@@ -3316,7 +3316,7 @@ func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 	}
 	for _, it := range items {
 		if it.ItemID == itemID {
-			return milestoneCutoffHold(state.Cutoff, it), nil
+			return MilestoneCutoffHold(state.Cutoff, it), nil
 		}
 	}
 	return "", nil
@@ -3340,7 +3340,7 @@ func BelowMilestoneCutoffIDs(r *store.Reader) (below map[string]bool, active boo
 	}
 	below = map[string]bool{}
 	for _, it := range items {
-		if milestoneCutoffHold(state.Cutoff, it) != "" {
+		if MilestoneCutoffHold(state.Cutoff, it) != "" {
 			below[it.ItemID] = true
 		}
 	}

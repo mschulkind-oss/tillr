@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -66,6 +67,23 @@ func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
 	return !changed, err
 }
 
+// ReadQueueDispositionSnapshot reads the last published plan without implying it is current.
+func ReadQueueDispositionSnapshot(r *store.Reader) (*QueueDisposition, error) {
+	var raw string
+	err := r.QueryRow(`SELECT payload FROM queue_disposition WHERE singleton=1`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) || IsMissingTable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var p QueueDisposition
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
 // ReadQueueDisposition returns a partition only if the full pass is still current
 // and has an explicit classification for every queued candidate on this read.
 func ReadQueueDisposition(r *store.Reader, ids []string) (QueueSummary, *int64, error) {
@@ -79,16 +97,8 @@ func ReadQueueDisposition(r *store.Reader, ids []string) (QueueSummary, *int64, 
 // age check.
 func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (QueueSummary, *int64, time.Duration, error) {
 	const maxAge = 5 * time.Minute
-	var raw string
-	err := r.QueryRow(`SELECT payload FROM queue_disposition WHERE singleton=1`).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) || IsMissingTable(err) {
-		return QueueSummary{}, nil, 0, nil
-	}
-	if err != nil {
-		return QueueSummary{}, nil, 0, err
-	}
-	var p QueueDisposition
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+	p, err := ReadQueueDispositionSnapshot(r)
+	if err != nil || p == nil {
 		return QueueSummary{}, nil, 0, err
 	}
 	if !p.Complete {
@@ -151,4 +161,33 @@ func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (Queue
 		return a.Kind < b.Kind
 	})
 	return out, &p.InputSeq, age, nil
+}
+
+// QueuedDispositionItem contains the live fields used to scope a cached plan.
+type QueuedDispositionItem struct {
+	ItemID, Rank, RoadmapMilestone string
+	Express, Active                bool
+}
+
+// ReadQueuedDispositionItems returns the in-queue items and flags those with active runs.
+func ReadQueuedDispositionItems(r *store.Reader) ([]QueuedDispositionItem, error) {
+	rows, err := r.Query(`WITH active_items AS MATERIALIZED (
+		SELECT DISTINCT item_id FROM runs WHERE state IN ('staged','running','stopping') AND item_id IS NOT NULL
+	)
+	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), COALESCE(i.express, 0), a.item_id IS NOT NULL
+	FROM items i LEFT JOIN active_items a ON a.item_id = i.item_id
+	WHERE i.state = ? ORDER BY i.item_id`, itemmeta.StateInQueue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QueuedDispositionItem
+	for rows.Next() {
+		var it QueuedDispositionItem
+		if err := rows.Scan(&it.ItemID, &it.Rank, &it.RoadmapMilestone, &it.Express, &it.Active); err != nil {
+			return nil, err
+		}
+		items = append(items, it)
+	}
+	return items, rows.Err()
 }
