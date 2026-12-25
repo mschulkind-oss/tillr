@@ -1,6 +1,13 @@
 {
   "declarations": [
     {
+      "file": "tools/tillr-drain/internal/planner/plan_perf_test.go",
+      "snippet": "if elapsed >= maxElapsed {",
+      "kind": "backlog",
+      "reason": "pre-existing 2s gross-slowdown ceiling on one planner pass, kept in the same file as TestPrincipleZeroDrainHotPathScaleInvariance; the structural checks above it enforce active-only planning",
+      "repair": "replace the ceiling with the fastest-of-20 interleaved bound in scaleBoundError (see docs/design/constant-time-critical-paths.md, Wall-time sampling), or drop it once the structural checks cover the case"
+    },
+    {
       "file": "tests/pi-profile-live.test.mjs",
       "snippet": "assert.ok(performance.now()-start<CHILD_START_CEILING_MS,mode);",
       "kind": "backlog",

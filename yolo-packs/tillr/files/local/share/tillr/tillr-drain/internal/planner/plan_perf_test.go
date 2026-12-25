@@ -384,24 +384,70 @@ func TestReadPlanningItemsKeepsTerminalWorkRecurrenceAndRepair(t *testing.T) {
 	}
 }
 
+// scaleRounds is how many interleaved rounds each store runs in the scale-invariance test.
+const scaleRounds = 20
+
+// scaleBoundError fails when the fastest large-store sample exceeds the greater of
+// 2x the fastest small-store sample and 5ms. Load can only add time to a run, so the
+// fastest sample is the closest reading of what the pass costs. See
+// docs/design/constant-time-critical-paths.md, "Wall-time sampling" (D-CT3).
+func scaleBoundError(small, large []time.Duration) error {
+	smallBest, largeBest := minDuration(small), minDuration(large)
+	limit := max(2*smallBest, 5*time.Millisecond)
+	if largeBest > limit {
+		return fmt.Errorf("fastest large sample %v exceeds %v (2x fastest small %v, 5ms floor)", largeBest, limit, smallBest)
+	}
+	return nil
+}
+
+func TestScaleBoundErrorDirections(t *testing.T) {
+	ms := time.Millisecond
+	cases := []struct {
+		name         string
+		small, large []time.Duration
+		wantErr      bool
+	}{
+		{"undisturbed large sample among slow ones passes", []time.Duration{10 * ms, 11 * ms}, []time.Duration{90 * ms, 14 * ms, 80 * ms}, false},
+		{"large list slow throughout fails", []time.Duration{10 * ms, 11 * ms}, []time.Duration{90 * ms, 70 * ms, 80 * ms}, true},
+		{"floor keeps sub-millisecond small store from failing on jitter", []time.Duration{100_000}, []time.Duration{4 * ms}, false},
+		{"growth past the floor and 2x fails", []time.Duration{1 * ms}, []time.Duration{6 * ms}, true},
+		{"exactly 2x the small store passes", []time.Duration{10 * ms}, []time.Duration{20 * ms}, false},
+	}
+	for _, tc := range cases {
+		err := scaleBoundError(tc.small, tc.large)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: err=%v, wantErr=%v", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
 func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
 	_ = event.Register(item.AddKind, "tillr-item")
 	ctx := context.Background()
-	measure := func(terminal int) (rows, states, readTxs int, elapsed time.Duration) {
+	type scaleStore struct {
+		st      *store.Store
+		pol     *policyPkg.Policy
+		root    string
+		now     time.Time
+		def     definition.Definition
+		readTxs int
+	}
+	open := func(terminal int) *scaleStore {
 		t.Helper()
 		st, pol, root, now := setupPerfStore(t, 10, 10, terminal)
-		var def definition.Definition
+		s := &scaleStore{st: st, pol: pol, root: root, now: now}
 		if err := st.ReadTx(ctx, func(r *store.Reader) error {
 			d, err := definition.ForReader(r)
 			if err == nil {
-				def = d.Parsed
+				s.def = d.Parsed
 			}
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
+		var rows, states int
 		if err := st.ReadTx(ctx, func(r *store.Reader) error {
-			items, facts, _, err := readPlanningItems(r, def)
+			items, facts, _, err := readPlanningItems(r, s.def)
 			if err != nil {
 				return err
 			}
@@ -413,42 +459,61 @@ func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
 		if rows != 20 || states != 20 {
 			t.Fatalf("terminal=%d hydrated rows=%d state facts=%d, want 20 active rows and facts", terminal, rows, states)
 		}
+		return s
+	}
+	// pass plans once and returns its wall time and the read transactions it used.
+	pass := func(s *scaleStore, terminal int) (time.Duration, int) {
+		t.Helper()
+		before := s.readTxs
 		countingReadTx := func(fn func(*store.Reader) error) error {
-			readTxs++
-			return st.ReadTx(ctx, fn)
+			s.readTxs++
+			return s.st.ReadTx(ctx, fn)
 		}
-		tick := Pass{Now: now.Format(time.RFC3339Nano), Root: root}
-		best := time.Duration(1<<63 - 1)
-		for i := 0; i < 3; i++ {
-			start := time.Now()
-			envs, err := planDefinitionWith(countingReadTx, nil, tick, pol, staticPerfQuestions{}, def)
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("terminal=%d Plan: %v", terminal, err)
-			}
-			if len(envs) != 20 {
-				t.Fatalf("terminal=%d decisions=%d, want 20", terminal, len(envs))
-			}
-			if elapsed < best {
-				best = elapsed
-			}
+		tick := Pass{Now: s.now.Format(time.RFC3339Nano), Root: s.root}
+		start := time.Now()
+		envs, err := planDefinitionWith(countingReadTx, nil, tick, s.pol, staticPerfQuestions{}, s.def)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("terminal=%d Plan: %v", terminal, err)
 		}
-		if readTxs > 75 {
-			t.Fatalf("terminal=%d Plan read transactions=%d, want <= 75 across 3 passes", terminal, readTxs)
+		if len(envs) != 20 {
+			t.Fatalf("terminal=%d decisions=%d, want 20", terminal, len(envs))
 		}
-		return rows, states, readTxs, best
+		return elapsed, s.readTxs - before
 	}
 
-	smallRows, smallStates, smallReads, smallElapsed := measure(100)
-	largeRows, largeStates, largeReads, largeElapsed := measure(3000)
-	if smallRows != largeRows || smallStates != largeStates || smallReads != largeReads {
-		t.Fatalf("structural work changed with terminal growth: small=(rows %d, states %d, readTx %d) large=(rows %d, states %d, readTx %d)",
-			smallRows, smallStates, smallReads, largeRows, largeStates, largeReads)
+	small := open(100)
+	large := open(3000)
+	smallSamples := make([]time.Duration, 0, scaleRounds)
+	largeSamples := make([]time.Duration, 0, scaleRounds)
+	// Every round runs each store once, so the samples for one store are spread across the run.
+	for round := 0; round < scaleRounds; round++ {
+		smallElapsed, smallReads := pass(small, 100)
+		largeElapsed, largeReads := pass(large, 3000)
+		if smallReads != largeReads {
+			t.Fatalf("round %d: structural work changed with terminal growth: small readTx=%d large readTx=%d", round, smallReads, largeReads)
+		}
+		if smallReads > 25 {
+			t.Fatalf("round %d: Plan read transactions=%d, want <= 25 per pass", round, smallReads)
+		}
+		smallSamples = append(smallSamples, smallElapsed)
+		largeSamples = append(largeSamples, largeElapsed)
 	}
-	if largeElapsed > 5*smallElapsed {
-		t.Fatalf("30x terminal growth exceeded 5x timing bound: 100=%v 3000=%v", smallElapsed, largeElapsed)
+	if err := scaleBoundError(smallSamples, largeSamples); err != nil {
+		t.Fatalf("30x terminal growth: %v", err)
 	}
-	t.Logf("planner 20 active items: terminal 100=%v, terminal 3000=%v; hydrated=%d state-facts=%d readTx=%d", smallElapsed, largeElapsed, largeRows, largeStates, largeReads)
+	t.Logf("planner 20 active items over %d rounds: fastest terminal 100=%v, fastest terminal 3000=%v; readTx per pass=%d",
+		scaleRounds, minDuration(smallSamples), minDuration(largeSamples), small.readTxs/scaleRounds)
+}
+
+func minDuration(samples []time.Duration) time.Duration {
+	best := samples[0]
+	for _, s := range samples[1:] {
+		if s < best {
+			best = s
+		}
+	}
+	return best
 }
 
 func BenchmarkPlan600Items(b *testing.B) {

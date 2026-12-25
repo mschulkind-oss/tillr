@@ -16,9 +16,58 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// scaleRounds is how many interleaved rounds each store runs in the scale-invariance test.
+const scaleRounds = 20
+
+// scaleBoundError fails when the fastest large-store sample exceeds the greater of
+// 2x the fastest small-store sample and 5ms. Load can only add time to a run, so the
+// fastest sample is the closest reading of what the pass costs. See
+// docs/design/constant-time-critical-paths.md, "Wall-time sampling" (D-CT3).
+func scaleBoundError(small, large []time.Duration) error {
+	smallBest, largeBest := minDuration(small), minDuration(large)
+	limit := max(2*smallBest, 5*time.Millisecond)
+	if largeBest > limit {
+		return fmt.Errorf("fastest large sample %v exceeds %v (2x fastest small %v, 5ms floor)", largeBest, limit, smallBest)
+	}
+	return nil
+}
+
+func minDuration(samples []time.Duration) time.Duration {
+	best := samples[0]
+	for _, s := range samples[1:] {
+		if s < best {
+			best = s
+		}
+	}
+	return best
+}
+
+func TestScaleBoundErrorDirections(t *testing.T) {
+	ms := time.Millisecond
+	cases := []struct {
+		name         string
+		small, large []time.Duration
+		wantErr      bool
+	}{
+		{"undisturbed large sample among slow ones passes", []time.Duration{10 * ms, 11 * ms}, []time.Duration{90 * ms, 14 * ms, 80 * ms}, false},
+		{"large list slow throughout fails", []time.Duration{10 * ms, 11 * ms}, []time.Duration{90 * ms, 70 * ms, 80 * ms}, true},
+		{"floor keeps sub-millisecond small store from failing on jitter", []time.Duration{100_000}, []time.Duration{4 * ms}, false},
+		{"growth past the floor and 2x fails", []time.Duration{1 * ms}, []time.Duration{6 * ms}, true},
+		{"exactly 2x the small store passes", []time.Duration{10 * ms}, []time.Duration{20 * ms}, false},
+	}
+	for _, tc := range cases {
+		err := scaleBoundError(tc.small, tc.large)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: err=%v, wantErr=%v", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
 func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
 	ctx := context.Background()
-	measure := func(terminal int) (hydrated int, elapsed time.Duration) {
+	// build seeds one store with 20 blocked rows and the given terminal history, and
+	// returns a run that times one releaseTrunkAcquittals pass over it.
+	build := func(terminal int) func() (int, time.Duration) {
 		t.Helper()
 		f, l := passFixture(t, "active")
 		fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -45,33 +94,41 @@ func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
 			}
 			return nil
 		})
-		defer func() { releaseTrunkHydratedRows = nil }()
-		releaseTrunkHydratedRows = func(n int) { hydrated = n }
-		best := time.Duration(1<<63 - 1)
-		for i := 0; i < 3; i++ {
+		return func() (int, time.Duration) {
+			var hydrated int
+			releaseTrunkHydratedRows = func(n int) { hydrated = n }
+			defer func() { releaseTrunkHydratedRows = nil }()
 			start := time.Now()
 			if err := l.releaseTrunkAcquittals(ctx); err != nil {
 				t.Fatalf("terminal=%d releaseTrunkAcquittals: %v", terminal, err)
 			}
+			elapsed := time.Since(start)
 			if hydrated != 20 {
 				t.Fatalf("terminal=%d hydrated blocked rows=%d, want 20", terminal, hydrated)
 			}
-			if current := time.Since(start); current < best {
-				best = current
-			}
+			return hydrated, elapsed
 		}
-		return hydrated, best
 	}
 
-	smallRows, smallElapsed := measure(100)
-	largeRows, largeElapsed := measure(3000)
-	if smallRows != 20 || largeRows != 20 {
-		t.Fatalf("release rows scale with history: 100=%d 3000=%d", smallRows, largeRows)
+	runSmall := build(100)
+	runLarge := build(3000)
+	smallSamples := make([]time.Duration, 0, scaleRounds)
+	largeSamples := make([]time.Duration, 0, scaleRounds)
+	// Every round runs each store once, so the samples for one store are spread across the run.
+	for round := 0; round < scaleRounds; round++ {
+		smallRows, smallElapsed := runSmall()
+		largeRows, largeElapsed := runLarge()
+		if smallRows != 20 || largeRows != 20 {
+			t.Fatalf("round %d: release rows scale with history: 100=%d 3000=%d", round, smallRows, largeRows)
+		}
+		smallSamples = append(smallSamples, smallElapsed)
+		largeSamples = append(largeSamples, largeElapsed)
 	}
-	if largeElapsed > 5*smallElapsed {
-		t.Fatalf("30x terminal growth exceeded 5x timing bound: 100=%v 3000=%v", smallElapsed, largeElapsed)
+	if err := scaleBoundError(smallSamples, largeSamples); err != nil {
+		t.Fatalf("30x terminal growth: %v", err)
 	}
-	t.Logf("releaseTrunkAcquittals 20 blocked items: terminal 100=%v, terminal 3000=%v; hydrated=%d", smallElapsed, largeElapsed, largeRows)
+	t.Logf("releaseTrunkAcquittals 20 blocked items over %d rounds: fastest terminal 100=%v, fastest terminal 3000=%v; hydrated=20",
+		scaleRounds, minDuration(smallSamples), minDuration(largeSamples))
 }
 
 func TestReleaseTrunkAcquittalsDoesNotHydrateInertTerminalHistory(t *testing.T) {
