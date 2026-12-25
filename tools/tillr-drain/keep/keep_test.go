@@ -251,6 +251,12 @@ func waitForKeeperPIDFile(t *testing.T, pidFile string, keeper *exec.Cmd, outPat
 	return pid
 }
 
+// awaitExitObservedHook runs after the helper sees the keeper or its loop exit and
+// before it re-reads the file. Tests set it to model the writer producing its file
+// just before exiting; it is nil outside tests that need that ordering. Tests that
+// set it must not run in parallel.
+var awaitExitObservedHook func()
+
 func awaitDetachedKeeperFile(timeout time.Duration, path string, justOut string, check func([]byte) error) ([]byte, error) {
 	keeperPID := parseStartedKeeperPID(justOut)
 	keeperLog := parseStartedKeeperLog(justOut)
@@ -264,23 +270,43 @@ func awaitDetachedKeeperFile(timeout time.Duration, path string, justOut string,
 		}
 		return string(raw)
 	}
+	// acceptable returns the file's contents when it exists and passes check.
+	acceptable := func() ([]byte, bool) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, false
+		}
+		if check != nil && check(data) != nil {
+			return nil, false
+		}
+		return data, true
+	}
 	deadline := time.Now().Add(timeout)
 	for {
-		if data, err := os.ReadFile(path); err == nil {
-			if check == nil {
-				return data, nil
-			}
-			if checkErr := check(data); checkErr == nil {
-				return data, nil
-			}
+		if data, ok := acceptable(); ok {
+			return data, nil
 		}
 		if keeperPID > 0 {
 			if info, ok := Process(keeperPID); !ok || info.State == "Z" {
+				// The writer may have finished between the read above and this exit check.
+				if awaitExitObservedHook != nil {
+					awaitExitObservedHook()
+				}
+				if data, ok := acceptable(); ok {
+					return data, nil
+				}
 				return nil, fmt.Errorf("keeper pid %d exited before %s appeared\nkeeper log (%s):\n%s\njust output:\n%s", keeperPID, path, keeperLog, readKeeperLog(), justOut)
 			}
 		}
 		if keeperLog != "" && keeperLog != path {
 			if logText := readKeeperLog(); strings.Contains(logText, "keeper: loop exited") {
+				// The loop may have written the file and exited after the read above.
+				if awaitExitObservedHook != nil {
+					awaitExitObservedHook()
+				}
+				if data, ok := acceptable(); ok {
+					return data, nil
+				}
 				return nil, fmt.Errorf("keeper's loop child exited before %s appeared\nkeeper log (%s):\n%s\njust output:\n%s", path, keeperLog, logText, justOut)
 			}
 		}
@@ -2243,5 +2269,61 @@ func TestKeepDropsOverriddenPolicyFlagsOnceSeatProfileSaved(t *testing.T) {
 	// Adopted loop also drops boot --profile when seat_profile is saved.
 	if got := LaunchExtraForAttempt(root, []string{"--profiles", "a,b"}, sessionStart, true, 0); len(got) != 0 {
 		t.Fatalf("adopted with seat_profile: got %q, want empty", got)
+	}
+}
+
+// A loop that writes its file and exits between the helper's first read and its
+// exit check must still be reported as having produced the file.
+func TestAwaitDetachedKeeperFileAcceptsFileWrittenBeforeLoopExit(t *testing.T) {
+	work := t.TempDir()
+	target := filepath.Join(work, "drain.log")
+	keeperLog := filepath.Join(work, "keeper.log")
+	if err := os.WriteFile(keeperLog, []byte("keeper: started loop 1\nkeeper: loop exited; restart in 60s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	justOut := fmt.Sprintf("restart: started keeper; log: %s\n", keeperLog)
+	awaitExitObservedHook = func() {
+		if err := os.WriteFile(target, []byte("loop --root x\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { awaitExitObservedHook = nil })
+
+	data, err := awaitDetachedKeeperFile(hangGuard, target, justOut, nil)
+	if err != nil {
+		t.Fatalf("file written before loop exit was reported lost: %v", err)
+	}
+	if string(data) != "loop --root x\n" {
+		t.Fatalf("data = %q", data)
+	}
+}
+
+// A keeper that writes its file and exits between the helper's first read and its
+// exit check must still be reported as having produced the file.
+func TestAwaitDetachedKeeperFileAcceptsFileWrittenBeforeKeeperExit(t *testing.T) {
+	work := t.TempDir()
+	target := filepath.Join(work, "drain.log")
+	keeperLog := filepath.Join(work, "keeper.log")
+	if err := os.WriteFile(keeperLog, []byte("keeper: started loop 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exited := exec.Command("true")
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
+	}
+	justOut := fmt.Sprintf("restart: started keeper %d; log: %s\n", exited.Process.Pid, keeperLog)
+	awaitExitObservedHook = func() {
+		if err := os.WriteFile(target, []byte("loop --root x\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { awaitExitObservedHook = nil })
+
+	data, err := awaitDetachedKeeperFile(hangGuard, target, justOut, nil)
+	if err != nil {
+		t.Fatalf("file written before keeper exit was reported lost: %v", err)
+	}
+	if string(data) != "loop --root x\n" {
+		t.Fatalf("data = %q", data)
 	}
 }
