@@ -462,6 +462,7 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 	for _, name := range []string{
 		"bin", "binDir", "gateBin", "itemBin", "wrapperBin", "viewBin",
 		"testBinPath", "testDefaultTraceDir", "testRepoRoot", "charterTemplateDir",
+		"judgeCandidateRoot",
 	} {
 		if !lazySet[name] {
 			strVars = append(strVars, name)
