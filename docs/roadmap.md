@@ -297,6 +297,14 @@ Verify these core reliability fixes in full drains.
   `tokens` checks on `agy` and `cost usd` checks on USD-reporting backends (`aue1`, zero
   open-question waits).
 
+- [Add safe recovery guidance to trunk rewrite holds](design/trunk-rewrite-hold-guidance.md)
+  ([build plan](design/trunk-rewrite-hold-guidance-plan.md)): a `trunk-rewritten` hold says that it
+  also stops the next workflow step of started items, and gives three conditional recovery routes
+  with the lost tip filled in. When the hold does not record which branch moved, its text stays
+  neutral and offers no trunk command. `tillr drain why` comes first (`trhg1`), then `tillr-view`
+  (`trhg2`). No hold or ancestry check changes, and nothing runs automatically (Flapboard
+  `TILLR-496`, no open questions).
+
 ### Additional reliability and consumer work
 
 1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
