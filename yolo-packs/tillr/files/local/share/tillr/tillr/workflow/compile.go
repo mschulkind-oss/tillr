@@ -173,6 +173,10 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 	if err != nil {
 		return nil, err
 	}
+	stages, err = resolveDescriptionFiles(stages, opts, defs.DescriptionFileInlineLimitBytes, source)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateTOMLStages(stages, scopes, source); err != nil {
 		return nil, err
 	}

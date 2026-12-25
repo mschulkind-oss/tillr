@@ -29,15 +29,20 @@ func expandCheckStages(stages []Stage, edges []Edge, source string) ([]Stage, []
 		// The parent keeps its CheckSpec: checkloop reads it from the declared stage.
 		out = append(out, s)
 		out = append(out, Stage{
-			ID:                   checkID,
-			Kind:                 "check",
-			Seat:                 spec.Seat,
-			Access:               spec.Access,
-			Scope:                s.Scope,
-			Check:                spec,
-			CheckTimeout:         s.CheckTimeout,
-			CheckTimeoutDuration: s.CheckTimeoutDuration,
-			Needs:                []string{s.ID},
+			ID:                      checkID,
+			Kind:                    "check",
+			Seat:                    spec.Seat,
+			Access:                  spec.Access,
+			Scope:                   s.Scope,
+			Check:                   spec,
+			Prompt:                  spec.Prompt,
+			DescriptionFile:         spec.DescriptionFile,
+			ResolvedDescriptionFile: spec.ResolvedDescriptionFile,
+			PromptMode:              spec.PromptMode,
+			PromptBytes:             spec.PromptBytes,
+			CheckTimeout:            s.CheckTimeout,
+			CheckTimeoutDuration:    s.CheckTimeoutDuration,
+			Needs:                   []string{s.ID},
 		})
 		for i := range outEdges {
 			e := &outEdges[i]
