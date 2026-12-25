@@ -456,13 +456,16 @@ function laneRowCells(lane: TillrStatuslineLane, live?: TillrLiveClock): LaneRow
 }
 
 function laneColumnWidths(rows: LaneRowCells[], width: number): LaneColumnWidths {
-	const cap = (values: string[], limit: number) => Math.min(limit, Math.max(1, ...values.map(visibleWidth)));
+	// Each column starts at a fixed minimum so the row does not shift as values roll over
+	// (for example 9m59s to 10m00s); it grows only when a row value exceeds that minimum, up to the limit.
+	const fit = (values: string[], min: number, limit: number) =>
+		Math.min(limit, Math.max(min, ...values.map(visibleWidth)));
 	const widths: LaneColumnWidths = {
-		seat: cap(rows.map((row) => row.seat), 10),
-		elapsed: cap(rows.map((row) => row.elapsed || "0s"), 8),
-		turn: cap(rows.map((row) => row.turn || "t0"), 4),
-		cost: cap(rows.map((row) => row.cost || "$0"), 7),
-		activity: cap(rows.map((row) => row.activity || "active 0s"), 13),
+		seat: fit(rows.map((row) => row.seat), 7, 10),
+		elapsed: fit(rows.map((row) => row.elapsed || "0s"), 6, 8),
+		turn: fit(rows.map((row) => row.turn || "t0"), 3, 4),
+		cost: fit(rows.map((row) => row.cost || "$0"), 6, 7),
+		activity: fit(rows.map((row) => row.activity || "active 0s"), 13, 13),
 		title: 0,
 	};
 	const fixed = Object.values(widths).reduce((sum, value) => sum + value, 0);

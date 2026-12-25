@@ -878,19 +878,19 @@ test("formatStatuslineWidget counts elapsed and activity age up from the payload
 	const at = (nowMs) => formatStatuslineWidget(payload, 300, theme, undefined, { nowMs, receivedAtMs: 1_000 })[1];
 
 	const first = at(1_000);
-	assert.match(first, /<dim>4m28s<\/dim>/);
+	assert.match(first, /<dim>4m28s\s*<\/dim>/);
 	assert.match(first, /<dim>t23<\/dim>/);
-	assert.match(first, /<dim>\$0\.04<\/dim>/);
-	assert.match(first, /<success>tool 3s<\/success>/);
+	assert.match(first, /<dim>\$0\.04\s*<\/dim>/);
+	assert.match(first, /<success>tool 3s\s*<\/success>/);
 	assert.doesNotMatch(first, /bash go test|item-1|running/);
 	assert.doesNotMatch(first, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
 
 	const later = at(6_000);
-	assert.match(later, /<dim>4m33s<\/dim>/);
-	assert.match(later, /<success>tool 8s<\/success>/);
+	assert.match(later, /<dim>4m33s\s*<\/dim>/);
+	assert.match(later, /<success>tool 8s\s*<\/success>/);
 
-	assert.match(at(1_000 + 27_000), /<dim>quiet 30s<\/dim>/);
-	assert.match(at(1_000 + 57_000), /<warning>quiet 1m00s<\/warning>/);
+	assert.match(at(1_000 + 27_000), /<dim>quiet 30s\s*<\/dim>/);
+	assert.match(at(1_000 + 57_000), /<warning>quiet 1m00s\s*<\/warning>/);
 });
 
 test("formatStatuslineWidget formats elapsed with zero-padded seconds", () => {
@@ -899,8 +899,8 @@ test("formatStatuslineWidget formats elapsed with zero-padded seconds", () => {
 			nowMs: 0,
 			receivedAtMs: 0,
 		})[1];
-	assert.match(row(42_000), /<dim>42s<\/dim>/);
-	assert.match(row(245_000), /<dim>4m05s<\/dim>/);
+	assert.match(row(42_000), /<dim>42s\s*<\/dim>/);
+	assert.match(row(245_000), /<dim>4m05s\s*<\/dim>/);
 	assert.match(row(3_852_000), /<dim>1h04m12s<\/dim>/);
 });
 
@@ -965,4 +965,49 @@ test("formatStatuslineWidget aligns lane columns and cleans redundant identifier
 	assert.doesNotMatch(lines.slice(1).join("\n"), /item-request-|running|gating|bash cd|\.tillr\/lanes/);
 	assert.match(lines[1], /active 2s/);
 	assert.match(lines[2], /quiet 44s/);
+});
+
+test("lane columns keep fixed minimum widths so a single row does not shift at elapsed or activity rollovers", () => {
+	const laneAt = (elapsedMs, activityMs) => ({
+		lane: "lane-1", item_id: "item-request-abc", title: "Implement footer", seat: "build",
+		elapsed_ms: elapsedMs, turns: 2, spent: "$0.04", state: "running", last_activity_ms: activityMs,
+	});
+	const offsetsAt = (elapsedMs, activityMs) => {
+		const line = formatStatuslineWidget(
+			{ ...SAMPLE_ACTIVE_PAYLOAD, lanes: [laneAt(elapsedMs, activityMs)] },
+			200,
+			undefined,
+			undefined,
+			{ nowMs: 0, receivedAtMs: 0 },
+		)[1];
+		return { title: line.indexOf("Implement footer"), activity: line.search(/active|quiet/), line };
+	};
+
+	// Minimums: seat 7, elapsed 6, turn 3, cost 6, activity 13, plus two-space prefix and five separators.
+	const expected = 2 + 7 + 6 + 3 + 6 + 13 + 5;
+	assert.equal(offsetsAt(42_000, 2_000).title, expected);
+	assert.equal(offsetsAt(42_000, 2_000).activity, expected - 13 - 1);
+
+	for (const elapsedMs of [59_000, 60_000, 599_000, 600_000]) {
+		for (const activityMs of [9_000, 10_000, 60_000]) {
+			const { title, activity, line } = offsetsAt(elapsedMs, activityMs);
+			assert.equal(title, expected, `title offset moved at elapsed ${elapsedMs}ms, activity ${activityMs}ms: ${line}`);
+			assert.equal(activity, expected - 14, `activity offset moved at elapsed ${elapsedMs}ms, activity ${activityMs}ms: ${line}`);
+		}
+	}
+});
+
+test("lane columns expand only when a value exceeds its fixed minimum", () => {
+	const line = formatStatuslineWidget(
+		{
+			...SAMPLE_ACTIVE_PAYLOAD,
+			lanes: [{ lane: "lane-1", item_id: "item-request-abc", title: "Implement footer", seat: "verifier", elapsed_ms: 42_000, turns: 2, spent: "$0.04", state: "running", last_activity_ms: 2_000 }],
+		},
+		200,
+		undefined,
+		undefined,
+		{ nowMs: 0, receivedAtMs: 0 },
+	)[1];
+	// Seat "verifier" is 8 characters, one over its minimum of 7, so only the seat column grows by one.
+	assert.equal(line.indexOf("Implement footer"), 2 + 8 + 6 + 3 + 6 + 13 + 5);
 });
