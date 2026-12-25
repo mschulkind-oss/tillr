@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
@@ -34,7 +35,9 @@ func ambientWorkerEnv(environ []string) []string {
 	s := subprocenv.WorkerIsolated(environ)
 	s.StripPrefixes = append(s.StripPrefixes, "TILLR_", "BOARD_DRAIN_")
 	s.StripKeys = append(s.StripKeys, "BASH_ENV")
-	s.KeepKeys = append(s.KeepKeys, testinputs.LandlockPolicyEnv)
+	// proctest sets this process-local mark in init, before TestMain scrubs the
+	// environment; detached test children need it after their parent exits.
+	s.KeepKeys = append(s.KeepKeys, testinputs.LandlockPolicyEnv, proctest.OwnerEnv)
 	env := s.Build()
 	for i, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
@@ -118,6 +121,7 @@ func TestAmbientWorkerEnvScrubsWorkerIdentity(t *testing.T) {
 	environ := []string{
 		"HOME=/home/worker",
 		"KEEP_ME=yes",
+		proctest.OwnerEnv + "=42",
 		"TILLR_REPO_ROOT=/lane/worktree",
 		"TILLR_RUN_ID=run-1",
 		"TILLR_SCRATCH_DIR=" + scratch,
@@ -140,6 +144,9 @@ func TestAmbientWorkerEnvScrubsWorkerIdentity(t *testing.T) {
 	}
 	if vals["HOME"] != "/home/worker" || vals["KEEP_ME"] != "yes" {
 		t.Errorf("host variables changed: HOME=%q KEEP_ME=%q", vals["HOME"], vals["KEEP_ME"])
+	}
+	if vals[proctest.OwnerEnv] != "42" {
+		t.Fatalf("proctest owner mark was scrubbed: %q", vals[proctest.OwnerEnv])
 	}
 	if vals[testinputs.LandlockPolicyEnv] != "/scratch/landlock-policy.json" {
 		t.Errorf("Landlock marker was scrubbed: %q", vals[testinputs.LandlockPolicyEnv])

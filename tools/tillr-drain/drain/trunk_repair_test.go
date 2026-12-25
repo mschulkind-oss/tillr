@@ -1386,11 +1386,27 @@ func TestReplayOffBaseCandidateConflictRoutesToConflictFix(t *testing.T) {
 	if len(steps.gated) != 0 {
 		t.Fatalf("gate ran on an off-base candidate: %+v", steps.gated)
 	}
-	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != c.HeadSHA {
-		t.Fatalf("lane head %s, want the candidate's %s restored", shortSHA(got), shortSHA(c.HeadSHA))
+	assertConflictLaneResetAndPinned(t, f, l, c, c.BaseSHA)
+	if !hasRefusalStep(t, f, c.ItemID, RefusalConflict) {
+		t.Fatalf("off-base replay did not record a conflict refusal for %s", c.ItemID)
 	}
 	if !strings.Contains(report.String(), "does not replay onto its base") {
 		t.Fatalf("missing conflict report line:\n%s", report.String())
+	}
+}
+
+// Conflict routing pins the producer's candidate before making the lane reusable.
+func assertConflictLaneResetAndPinned(t *testing.T, f refusalLoopFixture, l *Loop, c Candidate, tip string) {
+	t.Helper()
+	assertLaneClean(t, c.Worktree, tip)
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		raw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), name))
+		if err != nil || strings.TrimSpace(string(raw)) != tip {
+			t.Fatalf("%s = %q (%v), want trunk tip %s", name, raw, err, tip)
+		}
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/runs/"+c.RunID); got != c.HeadSHA {
+		t.Fatalf("pinned run head %s, want candidate %s", got, c.HeadSHA)
 	}
 }
 

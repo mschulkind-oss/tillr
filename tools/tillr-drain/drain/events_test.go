@@ -201,12 +201,8 @@ func TestTheLoopRecordsItsJudgmentsAsEvents(t *testing.T) {
 	}
 }
 
-// A step that runs twice appends its judgment once.
-//
-// The guard is the object: a judgment is one event about one run, and the second call finds
-// the first. This is the case a replayed tick or a re-run step would break, and it asserts the
-// count rather than the absence of an error, because a second and third append are exactly
-// what an idempotency claim that is only documented leaves behind.
+// Replaying publication of a single execution's judgment is idempotent. A fresh
+// gate execution for the same run starts a new epoch and earns its own judgment.
 func TestAGateStepThatRunsTwiceAppendsOneJudgment(t *testing.T) {
 	t.Parallel()
 	dir := scratch(t, "replay")
@@ -227,22 +223,29 @@ func TestAGateStepThatRunsTwiceAppendsOneJudgment(t *testing.T) {
 	}
 	candidate := drain.Candidate{
 		ItemID: "item_071", LaneID: laneName(1), RunID: "run-item_071-20261113T062156Z", TickID: "tick-20261113T062156Z-abc",
-		Worktree: worktree, BaseSHA: "b1", HeadSHA: "h1",
+		Worktree: worktree, BaseSHA: "b1", HeadSHA: "h1", DeferGateJudgment: true,
 	}
-	for attempt := 1; attempt <= 2; attempt++ {
-		if outcome, err := steps.Gate(context.Background(), candidate); err != nil {
-			t.Fatalf("attempt %d of the gate step failed: %v", attempt, err)
-		} else if outcome.Outcome != drain.GatePassed {
-			t.Fatalf("attempt %d answered %q, want %q", attempt, outcome.Outcome, drain.GatePassed)
+	ctx := context.Background()
+	for execution := 1; execution <= 2; execution++ {
+		outcome, err := steps.Gate(ctx, candidate)
+		if err != nil || outcome.Outcome != drain.GatePassed || outcome.Finish == nil {
+			t.Fatalf("execution %d: outcome %q, err %v, deferred judgment available: %t", execution, outcome.Outcome, err, outcome.Finish != nil)
 		}
-	}
-	counts := map[string]int{}
-	for _, e := range eventsOf(t, path) {
-		counts[e.Kind]++
-	}
-	if counts[drain.GatePlanKind] != 1 || counts[drain.GateVerdictKind] != 1 {
-		t.Fatalf("two runs of one gate step appended %d gate.plan and %d gate.verdict event(s), want 1 and 1",
-			counts[drain.GatePlanKind], counts[drain.GateVerdictKind])
+		for publication := 1; publication <= 2; publication++ {
+			// Call Finish directly to exercise store idempotency, not the in-memory
+			// once-only guard in FinishJudgment.
+			if err := outcome.Finish(outcome); err != nil {
+				t.Fatalf("execution %d, publication %d: %v", execution, publication, err)
+			}
+			counts := map[string]int{}
+			for _, e := range eventsOf(t, path) {
+				counts[e.Kind]++
+			}
+			if counts[drain.GateStartedKind] != execution || counts[drain.GatePlanKind] != execution || counts[drain.GateVerdictKind] != execution {
+				t.Fatalf("execution %d, publication %d: %d gate.started, %d gate.plan and %d gate.verdict events, want %d each",
+					execution, publication, counts[drain.GateStartedKind], counts[drain.GatePlanKind], counts[drain.GateVerdictKind], execution)
+			}
+		}
 	}
 }
 

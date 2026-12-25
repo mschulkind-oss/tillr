@@ -878,12 +878,7 @@ func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T)
 	}
 	drainOwned(t, l, res2)
 
-	candRuns := 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns := steps.workerRunsFor(candID)
 	if candRuns != 1 {
 		t.Fatalf("candID worker runs = %d, want 1 (no new worker run)", candRuns)
 	}
@@ -948,12 +943,7 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 	}
 	drainOwned(t, l, res1)
 
-	candRuns := 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns := steps.workerRunsFor(candID)
 	if candRuns != 1 {
 		t.Fatalf("after pass 1: candID worker runs = %d, want 1", candRuns)
 	}
@@ -1067,12 +1057,7 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 	}
 	drainOwned(t, l, res2)
 
-	candRuns = 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns = steps.workerRunsFor(candID)
 	if candRuns != 1 {
 		t.Fatalf("after pass 2: candID worker runs = %d, want 1 (no new worker run)", candRuns)
 	}
@@ -1174,12 +1159,7 @@ func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t 
 	}
 	drainOwned(t, l, res2)
 
-	candRuns := 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns := steps.workerRunsFor(candID)
 	if candRuns != 1 {
 		t.Fatalf("after pass 2: candID worker runs = %d, want 1 (no new worker run)", candRuns)
 	}

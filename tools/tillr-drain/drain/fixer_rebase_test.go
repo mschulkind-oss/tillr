@@ -129,18 +129,20 @@ func TestAFixerWhoseRebaseConflictsIsResolvedWhenItsCheckPassesOnTheTip(t *testi
 func TestAFixerWhoseRebaseConflictsIsALandingConflictWhenStillNeeded(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f, l, c, _, report := conflictingFixer(t)
-	for i := 0; i < 2; i++ { // the second pass finds the same conflict, again without a fault
-		_, err := l.preRebaseFixer(ctx, c)
-		conflict := asFixerRebaseConflict(err)
-		if conflict == nil {
-			t.Fatalf("a conflicting fixer rebase answered %v", err)
-		}
-		assertLaneClean(t, c.Worktree, c.HeadSHA)
-		stop, landed, err := l.fixerRebaseConflicted(ctx, c, conflict, &LoopResult{}, &PassTiming{})
-		if err != nil || stop != "" || landed {
-			t.Fatalf("attempt %d: a fixer conflict stopped the loop: %q/%v/%v", i, stop, landed, err)
-		}
+	f, l, c, tip, report := conflictingFixer(t)
+	_, err := l.preRebaseFixer(ctx, c)
+	conflict := asFixerRebaseConflict(err)
+	if conflict == nil {
+		t.Fatalf("a conflicting fixer rebase answered %v", err)
+	}
+	assertLaneClean(t, c.Worktree, c.HeadSHA)
+	stop, landed, err := l.fixerRebaseConflicted(ctx, c, conflict, &LoopResult{}, &PassTiming{})
+	if err != nil || stop != "" || landed {
+		t.Fatalf("a fixer conflict stopped the loop: %q/%v/%v", stop, landed, err)
+	}
+	assertConflictLaneResetAndPinned(t, f, l, c, tip)
+	if got := runGit(t, f.root, "rev-parse", preservedPrefix+c.RunID+"^1"); got != c.HeadSHA {
+		t.Fatalf("preserved work parent %s, want fixer candidate %s", got, c.HeadSHA)
 	}
 	if got := fixerState(t, f, c.ItemID); got == StateResolvedElsewhere {
 		t.Fatal("a fixer with no tip proof was resolved")

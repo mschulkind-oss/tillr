@@ -28,7 +28,7 @@ type testFixSteps struct {
 	obstacleRequestSteps
 	mu        sync.Mutex
 	gateCalls []Candidate
-	runIDs    []string
+	requests  []run.Request
 	gateFn    func(c Candidate) (GateOutcome, error)
 	replays   map[string]ReplayOutcome
 	commitSeq int
@@ -38,7 +38,7 @@ func (s *testFixSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	s.mu.Lock()
 	s.commitSeq++
 	seq := s.commitSeq
-	s.runIDs = append(s.runIDs, req.RunID)
+	s.requests = append(s.requests, req)
 	s.mu.Unlock()
 	if req.ItemID != "" && !IsTrunkFixer(req.ItemID) {
 		target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
@@ -51,6 +51,18 @@ func (s *testFixSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		runGit(s.t, target, "commit", "-qm", "candidate commit "+req.ItemID)
 	}
 	return s.obstacleRequestSteps.Run(ctx, req)
+}
+
+func (s *testFixSteps) workerRunsFor(itemID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for _, req := range s.requests {
+		if req.ItemID == itemID {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *testFixSteps) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
@@ -125,7 +137,6 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 			"\n"+
 			"goroutine 1 [running]:\n")
 
-	var candRuns, fixerRuns int
 	var candGates, fixerGates []Candidate
 	steps := &testFixSteps{
 		obstacleRequestSteps: obstacleRequestSteps{
@@ -166,15 +177,9 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 	}
 	drainOwned(t, l, res1)
 
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		} else if strings.Contains(rid, fixerID) {
-			fixerRuns++
-		}
-	}
+	candRuns := steps.workerRunsFor(candID)
 	if candRuns != 1 || len(candGates) != 1 {
-		t.Fatalf("after pass 1: candRuns=%d candGates=%d (runs=%v, report=%s), want 1 and 1", candRuns, len(candGates), steps.runIDs, report.String())
+		t.Fatalf("after pass 1: candRuns=%d candGates=%d (runs=%v, report=%s), want 1 and 1", candRuns, len(candGates), steps.requests, report.String())
 	}
 	if got := fixerState(t, f, candID); got != StateBlocked {
 		t.Fatalf("after pass 1: candidate state = %s, want %s", got, StateBlocked)
@@ -219,14 +224,9 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 	}
 	drainOwned(t, l, res3)
 
-	candRuns = 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns = steps.workerRunsFor(candID)
 	if candRuns != 1 {
-		t.Fatalf("candidate worker runs = %d, want 1 (no new worker run after fixer landed)", candRuns)
+		t.Fatalf("candidate worker runs = %d, want 1 (no new worker run after fixer landed); runs=%v report:\n%s", candRuns, steps.requests, report.String())
 	}
 	if len(candGates) != 2 {
 		t.Fatalf("candidate gate calls = %d, want 2", len(candGates))
@@ -845,14 +845,9 @@ func TestClosingTestFixItemWithoutLandingHoldsCandidateAndKeepsLoopRunning(t *te
 	if got := fixerState(t, f, candID); got != StateBlocked {
 		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateBlocked)
 	}
-	candRuns := 0
-	for _, rid := range steps.runIDs {
-		if strings.Contains(rid, candID) {
-			candRuns++
-		}
-	}
+	candRuns := steps.workerRunsFor(candID)
 	if candRuns != 1 {
-		t.Fatalf("candID worker runs = %d, want 1", candRuns)
+		t.Fatalf("candID worker runs = %d, want 1; runs=%v", candRuns, steps.requests)
 	}
 
 	wantCmd := retryCommand(candID, candRunID, RetryAckGateFailed)
@@ -998,12 +993,7 @@ func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
 			}
 			drainOwned(t, l, res2)
 
-			candRuns := 0
-			for _, rid := range steps.runIDs {
-				if strings.Contains(rid, candID) {
-					candRuns++
-				}
-			}
+			candRuns := steps.workerRunsFor(candID)
 			if candRuns != 1 {
 				t.Fatalf("candID worker runs = %d, want 1 (no new worker run)", candRuns)
 			}
@@ -1118,7 +1108,7 @@ func TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding(t *testing.T) {
 	drainOwned(t, l, res1)
 
 	if got := fixerState(t, f, "item-a"); got != StateBlocked {
-		t.Fatalf("after pass 1: item-a state = %s, want %s (runs=%v, report=%s)", got, StateBlocked, steps.runIDs, report.String())
+		t.Fatalf("after pass 1: item-a state = %s, want %s (runs=%v, report=%s)", got, StateBlocked, steps.requests, report.String())
 	}
 	var wait *item.WaitingOn
 	fixtureRead(t, f, func(r *store.Reader) error {
