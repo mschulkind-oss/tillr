@@ -219,7 +219,7 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 				want = append(want, conflictCharge{i, i, drain.ReasonReturned})
 			}
 			budget.requireCharges(t, want)
-			requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip)
+			requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip, runhistory.CircuitBreakerReset{})
 		})
 	}
 }
@@ -230,6 +230,7 @@ type conflictBudgetStager struct {
 	drain.Stager
 	storePath string
 	charges   []conflictCharge
+	reset     runhistory.CircuitBreakerReset
 	readErr   error
 }
 
@@ -257,8 +258,11 @@ func (s *conflictBudgetStager) observeDispatch(ctx context.Context, spec drain.S
 			return err
 		}
 		cb := states[spec.ItemID]
-		if cb.Tripped || cb.Reset != (runhistory.CircuitBreakerReset{}) {
-			return fmt.Errorf("%s dispatched with a tripped or reset breaker: %+v", spec.RunID, cb)
+		if cb.ItemID != "" && len(s.charges) == 0 {
+			s.reset = cb.Reset
+		}
+		if cb.Tripped || cb.Reset.SupersededRunID != "" || cb.Reset != s.reset {
+			return fmt.Errorf("%s dispatched with a tripped breaker or an unexpected reset: %+v (initial reset %+v)", spec.RunID, cb, s.reset)
 		}
 		charge := conflictCharge{total: cb.TotalAttempts, failed: cb.FailedAttempts}
 		if err := r.QueryRow(`SELECT reason FROM dispatches WHERE item_id=? AND run_id=? AND action='dispatch' ORDER BY rowid DESC LIMIT 1`, spec.ItemID, spec.RunID).Scan(&charge.reason); err != nil {
@@ -284,7 +288,7 @@ func (s *conflictBudgetStager) requireCharges(t *testing.T, want []conflictCharg
 	}
 }
 
-func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, result drain.LoopResult, id, lastRun string, attempts int, trippedBy string) {
+func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, result drain.LoopResult, id, lastRun string, attempts int, trippedBy string, reset runhistory.CircuitBreakerReset) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenRead(ctx, f.store)
@@ -298,8 +302,8 @@ func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, resu
 			return err
 		}
 		cb := states[id]
-		if cb.ItemID != id || cb.TotalAttempts != attempts || cb.FailedAttempts != attempts || cb.Tripped != (trippedBy != "") || cb.TrippedBy != trippedBy || cb.Reset != (runhistory.CircuitBreakerReset{}) {
-			return fmt.Errorf("final breaker = %+v, want %d charged conflicts, trip %q and no reset", cb, attempts, trippedBy)
+		if cb.ItemID != id || cb.TotalAttempts != attempts || cb.FailedAttempts != attempts || cb.Tripped != (trippedBy != "") || cb.TrippedBy != trippedBy || cb.Reset != reset {
+			return fmt.Errorf("final breaker = %+v, want %d charged conflicts, trip %q and reset %+v", cb, attempts, trippedBy, reset)
 		}
 		conflicts, err := item.ReadConflictsForItems(r, []string{id})
 		if err != nil {

@@ -158,6 +158,11 @@ func TestParseDesignAnswerPreservesBoundedNoAmendmentGuidance(t *testing.T) {
 		t.Fatalf("single-line compatibility changed: %+v", answer)
 	}
 
+	report := "# run report\ntokens: 0\n---\nNO-AMENDMENT: request stands as written\nRESULT: done\n"
+	if answer := ParseDesignAnswer(nil, nil, report); answer.Kind != SettleNoChange || answer.NoChangeReason != "request stands as written" {
+		t.Fatalf("answer = %+v, want the inline reason without report metadata", answer)
+	}
+
 	bounded := ParseDesignAnswer(nil, nil, "NO-AMENDMENT:\n"+strings.Repeat("x", noAmendmentGuidanceBytes+500)+"\nRESULT: done\n")
 	if bounded.Kind != SettleNoChange || len(bounded.NoChangeReason) > noAmendmentGuidanceBytes {
 		t.Fatalf("NO-AMENDMENT guidance was not byte-bounded: kind=%s bytes=%d", bounded.Kind, len(bounded.NoChangeReason))

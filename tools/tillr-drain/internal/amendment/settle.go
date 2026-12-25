@@ -405,7 +405,7 @@ func noAmendmentReportBoundary(line string) bool {
 		strings.EqualFold(strings.TrimSuffix(trimmed, "."), "completed") {
 		return true
 	}
-	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") {
+	if trimmed == "---" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") {
 		return true
 	}
 	for _, prefix := range []string{"RESULT:", "NEXT-ACTOR:", "OBSTACLE:", "QUESTION:", "NO-AMENDMENT:", "NO-AMENDMENT"} {

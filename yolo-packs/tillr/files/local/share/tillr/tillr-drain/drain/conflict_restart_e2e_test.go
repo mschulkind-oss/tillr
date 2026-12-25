@@ -208,5 +208,5 @@ esac
 		{3, 3, drain.ReasonReturned},
 		{4, 3, "workflow-next-node"},
 	})
-	requireLandingConflictHold(t, f, steps.Now(), result, "item-041", stage.specs[5].RunID, 4, "attempts")
+	requireLandingConflictHold(t, f, steps.Now(), result, "item-041", stage.specs[5].RunID, 4, "attempts", budget.reset)
 }

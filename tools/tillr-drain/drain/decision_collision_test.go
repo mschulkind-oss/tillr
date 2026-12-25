@@ -57,10 +57,19 @@ func TestConflictDesignSettlesAfterAnsweredWorkerAndLandingRepair(t *testing.T) 
 func conflictDesignAfterLandingRepair(t *testing.T, passedReviewAttempt int) {
 	t.Helper()
 	ctx := context.Background()
-	f, l := designSeatFixture(t)
+	f, l := passFixture(t)
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	at := l.cfg.Now()
-	const id = "item-a"
+	const id, bodyRef = "item-a", "docs/work.md#work"
+	// Publish the body ref in the initial definition event, not just in the projection.
+	// Otherwise the next state update appears to change the definition and resets the breaker.
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	seedRefusalItemWithBodyRef(t, s, id, at, bodyRef)
 	finish := func(tx *store.Tx, runID, lane string) error {
 		return applyTerminal(tx, run.Record{RunID: runID, ItemID: id, LaneID: lane, Backend: "fixture",
 			State: run.StateExited, ExitCode: code(0), StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
@@ -78,7 +87,7 @@ func conflictDesignAfterLandingRepair(t *testing.T, passedReviewAttempt int) {
 			return err
 		}
 		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-first", ItemID: id, RunID: attemptRunID(id, 10),
-			BodyRef: "docs/work.md#work", Text: "The conflict is answered.", Status: "answered", WaitingOn: "build"}, at)
+			BodyRef: bodyRef, Text: "The conflict is answered.", Status: "answered", WaitingOn: "build"}, at)
 	})
 	claim := func(p plannedApplication) *pendingWork {
 		t.Helper()
@@ -139,7 +148,7 @@ func conflictDesignAfterLandingRepair(t *testing.T, passedReviewAttempt int) {
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-repair", ItemID: id, RunID: req.RunID,
-			BodyRef: "docs/work.md#work", Text: "The repair conflicted again.", Status: "raised", WaitingOn: "design"}, at)
+			BodyRef: bodyRef, Text: "The repair conflicted again.", Status: "raised", WaitingOn: "design"}, at)
 	})
 
 	p = decisionFor(t, l, id)

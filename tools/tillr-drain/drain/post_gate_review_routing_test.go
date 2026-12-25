@@ -1184,7 +1184,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 			return `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"design-doc-tradeoffs","rule_quote":"names what it rejected beside what it chose","file":"` + file + `","place":"` + place + `","line_quote":"` + line + `","why":"missing rejected alternative"}]}`
 		}
 
-		t.Run("brand-new design doc allows 1 repair round then stops for owner on repeat", func(t *testing.T) {
+		t.Run("brand-new design doc returns new findings and stops for owner on repeat", func(t *testing.T) {
 			p := newPGFixture(t, "design-spin")
 			p.l.cfg.reviewBooks = []reviewrules.Rulebook{tradeoffsBook}
 			doc := "docs/design/spin.md"
@@ -1204,8 +1204,7 @@ func TestPostGateReviewRouting(t *testing.T) {
 				t.Fatalf("attempt 1 postGateReview = %v, %v; want return for 1st repair round", advance, err)
 			}
 
-			// Attempt 2: compliance complains about a different section under the same rule
-			// and file; repeated (policy, heading, file) stops for the owner without a round cap.
+			// A different line under the same rule and file is a new finding, not a repeat.
 			head2 := p.commit(t, "add rejected alternative in section 2", map[string]string{
 				doc: "---\nstage: DESIGN\n---\n# Spin\n\n## Section 2\nWe choose A and reject Z.\n\n## Section 4\nWe choose B.\n",
 			})
@@ -1214,11 +1213,22 @@ func TestPostGateReviewRouting(t *testing.T) {
 			c2.Kind = "design"
 			advance, err = p.l.postGateReview(ctx, c2, &LoopResult{})
 			if err != nil || advance {
-				t.Fatalf("attempt 2 postGateReview = %v, %v; want owner stop", advance, err)
+				t.Fatalf("attempt 2 postGateReview = %v, %v; want return for the new finding", advance, err)
+			}
+
+			// Leave the same finding untouched in the next candidate.
+			head3 := p.commit(t, "add design context", map[string]string{
+				doc: "---\nstage: DESIGN\n---\n# Spin\n\nDesign context.\n\n## Section 2\nWe choose A and reject Z.\n\n## Section 4\nWe choose B.\n",
+			})
+			c3 := p.candidate("design-spin", "run-design-spin-3", p.base, head3)
+			c3.Kind = "design"
+			advance, err = p.l.postGateReview(ctx, c3, &LoopResult{})
+			if err != nil || advance {
+				t.Fatalf("attempt 3 postGateReview = %v, %v; want owner stop", advance, err)
 			}
 			routes := p.routes(t, "design-spin")
-			if len(routes) != 2 || routes[0].Action != postgatereview.ActionReturn || routes[1].Action != postgatereview.ActionOwnerStop || len(routes[1].Repeats) != 1 || len(routes[1].Advisory) != 0 {
-				t.Fatalf("routes = %+v, want [return, owner-stop+1 repeat]", routes)
+			if len(routes) != 3 || routes[0].Action != postgatereview.ActionReturn || routes[1].Action != postgatereview.ActionReturn || len(routes[1].Repeats) != 0 || routes[2].Action != postgatereview.ActionOwnerStop || len(routes[2].Repeats) != 1 || len(routes[2].Advisory) != 0 {
+				t.Fatalf("routes = %+v, want [return, return, owner-stop+1 repeat]", routes)
 			}
 			if p.refusal(t, "design-spin", ReasonJudgeBlocked) == "" {
 				t.Fatal("repeat owner stop recorded no judge-blocked hold")

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -155,7 +156,7 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 				charges = append(charges, conflictCharge{i, i, drain.ReasonReturned})
 			}
 			budget.requireCharges(t, charges)
-			requireLandingConflictHold(t, f, steps.Now(), result, "item-landing", refusals[want-1].runID, want, trip)
+			requireLandingConflictHold(t, f, steps.Now(), result, "item-landing", refusals[want-1].runID, want, trip, runhistory.CircuitBreakerReset{})
 			if conflict {
 				returned, restarted := stage.specs[1], stage.specs[3]
 				if returned.Returned == nil || returned.Returned.Cause != drain.RefusalConflict || restarted.Conflict != nil || restarted.Returned == nil || !restarted.Returned.Restart || refusals[0].fixRunID != "" {
