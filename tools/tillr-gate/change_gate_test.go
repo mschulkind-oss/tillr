@@ -445,3 +445,67 @@ func TestChangeGateMaterializesPriorGoVerdictsForTheRun(t *testing.T) {
 		t.Fatalf("ordinary run was handed an input: %s", logged)
 	}
 }
+
+// TestChangeGateHeadPreconditionDiagnostics pins the exit-4 head refusals the drain
+// classifies as deterministic candidate-binding faults: an unresolvable --head, an
+// unresolvable HEAD on an unborn checkout, and a --head that is not checked out. Each
+// must name the refused ref so the drain can report it without re-gating the pair.
+func TestChangeGateHeadPreconditionDiagnostics(t *testing.T) {
+	bin := buildTillrGateBinary(t)
+	repo := t.TempDir()
+	base, head := initTestRepo(t, repo)
+
+	cases := []struct {
+		name string
+		dir  string
+		args []string
+		want string
+	}{
+		{
+			name: "unresolvable head",
+			dir:  repo,
+			args: []string{"--base", base, "--head", "no-such-head-ref"},
+			want: "--head no-such-head-ref could not be resolved",
+		},
+		{
+			name: "head not checked out",
+			dir:  repo,
+			args: []string{"--base", base, "--head", base},
+			want: "--head is not checked out",
+		},
+	}
+	unborn := t.TempDir()
+	if out, err := exec.Command("git", "-C", unborn, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init unborn: %v: %s", err, out)
+	}
+	cases = append(cases, struct {
+		name string
+		dir  string
+		args []string
+		want string
+	}{
+		name: "unresolvable HEAD",
+		dir:  unborn,
+		args: []string{"--base", base, "--head", head},
+		want: "HEAD could not be resolved",
+	})
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"change-gate"}, tc.args...)
+			args = append(args, "--runner", bin, "--logs", filepath.Join(t.TempDir(), "logs"))
+			cmd := exec.Command(bin, args...)
+			cmd.Dir = tc.dir
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			err := cmd.Run()
+			ee, ok := err.(*exec.ExitError)
+			if !ok || ee.ExitCode() != 4 {
+				t.Fatalf("change-gate %v: want exit 4, got err=%v stderr=%s", tc.args, err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("change-gate stderr = %q, want it to contain %q", stderr.String(), tc.want)
+			}
+		})
+	}
+}

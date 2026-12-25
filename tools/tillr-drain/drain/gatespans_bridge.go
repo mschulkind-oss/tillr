@@ -318,7 +318,14 @@ func detachedGateDoneMatches(d detachedGateDone, candidate Candidate) bool {
 	return d.RunID == candidate.RunID && d.BaseSHA == candidate.BaseSHA && d.HeadSHA == candidate.HeadSHA
 }
 
-// gateRecordBindingConflict wraps gatespans.RecordBindingConflict for candidate's binding.
-func gateRecordBindingConflict(candidate Candidate, runDir string) string {
-	return gatespans.RecordBindingConflict(runDir, candidate.BaseSHA, candidate.HeadSHA, candidate.Worktree)
+// gateRecordBindingConflict wraps gatespans.RecordBindingConflict for candidate's binding,
+// resolving the candidate tree in its worktree and then in root.
+func gateRecordBindingConflict(candidate Candidate, runDir, root string) string {
+	return gatespans.RecordBindingConflict(runDir, candidate.BaseSHA, candidate.HeadSHA, candidate.Worktree, root)
+}
+
+// gateVerdictBindingConflict names how a gate.verdict.json binding (verdictBase, verdictTree)
+// differs from candidate's binding, or "" when it binds the candidate or carries nothing to compare.
+func gateVerdictBindingConflict(candidate Candidate, root, verdictBase, verdictTree string) string {
+	return gatespans.VerdictBindingConflict(candidate.BaseSHA, candidate.HeadSHA, candidate.Worktree, root, verdictBase, verdictTree)
 }

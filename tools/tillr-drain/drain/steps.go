@@ -1244,7 +1244,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 	}
 	bindingErr := ""
 	if s.Root != "" && (classified.Outcome == checkresult.Pass || classified.Outcome == checkresult.Fail) {
-		bindingErr = gateRecordBindingConflict(candidate, RunDir(s.Root, candidate.RunID))
+		bindingErr = gateRecordBindingConflict(candidate, RunDir(s.Root, candidate.RunID), s.Root)
 	}
 	switch {
 	case bindingErr != "":
@@ -1280,7 +1280,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 		if s.Root != "" {
 			runDir := RunDir(s.Root, candidate.RunID)
 			wrapperWholeLog := ""
-			for _, c := range gateFailingChecks(runDir, candidate.RunID) {
+			for _, c := range gateFailingChecksForCandidate(runDir, candidate, s.Root) {
 				if c.LogRef == "" {
 					continue
 				}
@@ -2237,7 +2237,7 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 	watches := map[string][]string{}
 	if s.Root != "" && candidate.RunID != "" {
 		runDir := RunDir(s.Root, candidate.RunID)
-		if conflict := gateRecordBindingConflict(candidate, runDir); conflict != "" {
+		if conflict := gateRecordBindingConflict(candidate, runDir, s.Root); conflict != "" {
 			return nil, nil, nil, Externalf("gate record from another candidate binding: %s", conflict)
 		}
 		verdictPath := filepath.Join(runDir, GateVerdictRecord)

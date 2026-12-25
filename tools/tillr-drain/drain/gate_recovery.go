@@ -576,6 +576,16 @@ func (s *ProcessSteps) GateWithBinary(ctx context.Context, candidate Candidate, 
 		DurationMS: span.FinishedAtMS - span.StartedAtMS,
 	}
 	if classified.Outcome == checkresult.Pass {
+		// A pass is recorded only when the verdict the candidate-built gate wrote binds
+		// this candidate; a verdict bound to another base or tree is never accepted.
+		bindingErr := ""
+		if s.Root != "" {
+			bindingErr = gateRecordBindingConflict(candidate, RunDir(s.Root, candidate.RunID), s.Root)
+		}
+		if bindingErr != "" {
+			outcome.ErrorDetail = "gate record from another candidate binding: " + bindingErr
+			return outcome, nil
+		}
 		outcome.Outcome = GatePassed
 		if s.Root != "" {
 			if raw, err := os.ReadFile(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); err == nil {

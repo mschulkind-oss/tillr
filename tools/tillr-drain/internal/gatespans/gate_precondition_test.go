@@ -5,10 +5,15 @@ import (
 	"testing"
 )
 
-func TestGatePreconditionErrorClassifiesHeadRefusals(t *testing.T) {
+// TestGatePreconditionErrorClassifiesHeadAndBaseRefusals covers the deterministic exit-4
+// binding refusals: a missing or unresolvable HEAD, an unresolvable --base, and the
+// existing --head refusals. Signal kills and non-ancestor refusals are never preconditions.
+func TestGatePreconditionErrorClassifiesHeadAndBaseRefusals(t *testing.T) {
 	for _, stderr := range []string{
 		"change-gate: could not judge: --head is not checked out",
 		"change-gate: could not judge: --head deadbeef could not be resolved: exit status 128",
+		"change-gate: could not judge: HEAD could not be resolved: exit status 128",
+		"change-gate: could not judge: --base 1234abcd could not be resolved: exit status 128",
 	} {
 		if !GatePreconditionError(stderr, "") {
 			t.Errorf("GatePreconditionError(%q) = false, want true", stderr)
@@ -19,6 +24,8 @@ func TestGatePreconditionErrorClassifiesHeadRefusals(t *testing.T) {
 		{"", "--head deadbeef could not be resolved\nkilled by a signal"},
 		{"change-gate: could not judge: exit status 1", ""},
 		{"--base must resolve to an ancestor of --head", ""},
+		{"change-gate: could not judge: HEAD could not be resolved\nkilled by a signal", ""},
+		{"", "change-gate: could not judge: --base 1234abcd could not be resolved\nkilled by a signal"},
 	} {
 		if GatePreconditionError(tc.stderr, tc.triage) {
 			t.Errorf("GatePreconditionError(%q, %q) = true, want false", tc.stderr, tc.triage)

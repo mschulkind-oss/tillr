@@ -21,6 +21,14 @@ func GateFailingChecks(runDir, runID string) []runhistory.EndingCheck {
 // GateFailingChecksWith is GateFailingChecks with the check classifier named; nil
 // means the drain's shared classifier.
 func GateFailingChecksWith(runDir, runID string, classify func(checkresult.Observation) checkresult.Result) []runhistory.EndingCheck {
+	return GateFailingChecksBound(runDir, runID, classify, nil)
+}
+
+// GateFailingChecksBound is GateFailingChecksWith for one candidate. accept, when non-nil,
+// judges the base_sha and tree_sha a gate.verdict.json carries; a verdict it rejects is
+// ignored, so a run's check logs from another candidate's binding never answer for this one.
+// A nil accept reads every verdict, as candidate-less callers expect.
+func GateFailingChecksBound(runDir, runID string, classify func(checkresult.Observation) checkresult.Result, accept func(verdictBase, verdictTree string) bool) []runhistory.EndingCheck {
 	if classify == nil {
 		classify = drainmodel.ClassifyCheck
 	}
@@ -32,7 +40,9 @@ func GateFailingChecksWith(runDir, runID string, classify func(checkresult.Obser
 		}
 		var file struct {
 			Payload struct {
-				Checks []struct {
+				BaseSHA string `json:"base_sha"`
+				TreeSHA string `json:"tree_sha"`
+				Checks  []struct {
 					CheckID       string                    `json:"check_id"`
 					Result        string                    `json:"result"`
 					LogRef        string                    `json:"log_ref"`
@@ -42,6 +52,9 @@ func GateFailingChecksWith(runDir, runID string, classify func(checkresult.Obser
 			} `json:"payload"`
 		}
 		if json.Unmarshal(body, &file) != nil {
+			continue
+		}
+		if name == "gate.verdict.json" && accept != nil && !accept(file.Payload.BaseSHA, file.Payload.TreeSHA) {
 			continue
 		}
 		for _, check := range file.Payload.Checks {

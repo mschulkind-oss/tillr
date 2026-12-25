@@ -81,15 +81,15 @@ func TestGateRecordBindingConflictRejectsForeignBinding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := gateRecordBindingConflict(c, dir); got != "" {
+	if got := gateRecordBindingConflict(c, dir, ""); got != "" {
 		t.Fatalf("no records: conflict %q, want none", got)
 	}
 	write(map[string]any{"base_sha": "base-old", "result": "pass"})
-	if got := gateRecordBindingConflict(c, dir); !strings.Contains(got, "base-old") {
+	if got := gateRecordBindingConflict(c, dir, ""); !strings.Contains(got, "base-old") {
 		t.Fatalf("foreign base: conflict %q, want base-old named", got)
 	}
 	write(map[string]any{"result": "pass"})
-	if got := gateRecordBindingConflict(c, dir); got != "" {
+	if got := gateRecordBindingConflict(c, dir, ""); got != "" {
 		t.Fatalf("minimal record without binding: conflict %q, want none", got)
 	}
 }

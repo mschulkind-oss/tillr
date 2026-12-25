@@ -8,18 +8,26 @@ import (
 const (
 	gateHeadNotCheckedOutSignature = "--head is not checked out"
 	gateHeadUnresolvedFragment     = "--head "
-	gateHeadUnresolvedWord         = "could not be resolved"
+	gateHeadWord                   = "head could not be resolved"
+	gateBaseUnresolvedFragment     = "--base "
+	gateUnresolvedWord             = "could not be resolved"
 	gatePreconditionDetailPrefix   = "gate precondition refused: candidate head_sha "
 )
 
-// gatePreconditionLine reports the first line of src carrying a head precondition
-// refusal: "--head is not checked out", or a "--head ... could not be resolved" message.
+// gatePreconditionLine reports the first line of src carrying a binding precondition
+// refusal (case-insensitive): "--head is not checked out", an unresolvable "--head" or
+// "HEAD", or an unresolvable "--base". The non-ancestor "--base must resolve to an
+// ancestor" message is not a precondition here; it has its own classifier.
 func gatePreconditionLine(src string) string {
 	for _, raw := range strings.Split(src, "\n") {
 		line := strings.TrimSpace(raw)
 		lower := strings.ToLower(line)
-		if strings.Contains(lower, gateHeadNotCheckedOutSignature) ||
-			(strings.Contains(lower, gateHeadUnresolvedFragment) && strings.Contains(lower, gateHeadUnresolvedWord)) {
+		unresolved := strings.Contains(lower, gateUnresolvedWord)
+		switch {
+		case strings.Contains(lower, gateHeadNotCheckedOutSignature),
+			unresolved && strings.Contains(lower, gateHeadUnresolvedFragment),
+			unresolved && strings.Contains(lower, gateHeadWord),
+			unresolved && strings.Contains(lower, gateBaseUnresolvedFragment):
 			return line
 		}
 	}
@@ -28,8 +36,8 @@ func gatePreconditionLine(src string) string {
 
 // GatePreconditionError reports whether stderr or triage carries a deterministic
 // candidate-binding refusal the gate makes before any verdict exists: "--head is not
-// checked out" or an unresolvable "--head" (case-insensitive). Signal kills are never
-// preconditions.
+// checked out", an unresolvable "--head" or "HEAD", or an unresolvable "--base"
+// (case-insensitive). Signal kills are never preconditions.
 func GatePreconditionError(stderr, triage string) bool {
 	if strings.Contains(strings.ToLower(stderr), "killed by a signal") ||
 		strings.Contains(strings.ToLower(triage), "killed by a signal") {

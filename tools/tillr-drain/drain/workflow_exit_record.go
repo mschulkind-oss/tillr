@@ -272,8 +272,9 @@ func (l *Loop) completeNoChangeExit(ctx context.Context, d Decision, c Candidate
 	return err
 }
 
-func stampGateFailingChecks(runDir, runID string, gate GateOutcome) []EndingCheck {
-	if checks := gateFailingChecks(runDir, runID); len(checks) > 0 {
+func stampGateFailingChecks(runDir string, candidate Candidate, root string, gate GateOutcome) []EndingCheck {
+	runID := candidate.RunID
+	if checks := gateFailingChecksForCandidate(runDir, candidate, root); len(checks) > 0 {
 		return checks
 	}
 	byID := map[string]EndingCheck{}
@@ -478,7 +479,7 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 		HeadSHA:  stampHead,
 	}
 	if !changed {
-		if priorChecks := gateFailingChecks(RunDir(l.cfg.Root, stampCand.RunID), stampCand.RunID); len(priorChecks) > 0 {
+		if priorChecks := gateFailingChecksForCandidate(RunDir(l.cfg.Root, stampCand.RunID), stampCand, l.cfg.Root); len(priorChecks) > 0 {
 			stampCand.RequiredFailures = priorChecks
 			stampCand.RefusalDetail = stampGateRefusalDetail(docPath, GateFailed, priorChecks)
 			if err := l.refuse(ctx, stampCand, result, RefusalGate); err != nil {
@@ -492,7 +493,7 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 		return false, Candidate{}, err
 	}
 	if gate.Outcome == GateFailed {
-		checks := stampGateFailingChecks(RunDir(l.cfg.Root, stampCand.RunID), stampCand.RunID, gate)
+		checks := stampGateFailingChecks(RunDir(l.cfg.Root, stampCand.RunID), stampCand, l.cfg.Root, gate)
 		stampCand.RequiredFailures = checks
 		stampCand.RefusalDetail = stampGateRefusalDetail(docPath, gate.Outcome, checks)
 		if err := l.refuse(ctx, stampCand, result, RefusalGate); err != nil {

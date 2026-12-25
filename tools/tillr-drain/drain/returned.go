@@ -193,7 +193,7 @@ func (l *Loop) endingEvidence(ctx context.Context, c Candidate, step string) ([]
 	case RefusalGate:
 		checks := c.RequiredFailures
 		if len(checks) == 0 {
-			checks = gateFailingChecks(RunDir(l.cfg.Root, c.RunID), c.RunID)
+			checks = gateFailingChecksForCandidate(RunDir(l.cfg.Root, c.RunID), c, l.cfg.Root)
 		}
 		if c.EvidenceKey != "" {
 			return checks, c.EvidenceKey
@@ -211,6 +211,15 @@ func (l *Loop) endingEvidence(ctx context.Context, c Candidate, step string) ([]
 
 func gateFailingChecks(runDir, runID string) []EndingCheck {
 	return gateFailingChecksWith(runDir, runID, nil)
+}
+
+// gateFailingChecksForCandidate is gateFailingChecks for candidate's own binding: a
+// gate.verdict.json whose base_sha or tree_sha conflicts with candidate is ignored, with
+// root as the fallback that resolves the candidate's tree.
+func gateFailingChecksForCandidate(runDir string, candidate Candidate, root string) []EndingCheck {
+	return steps.GateFailingChecksBound(runDir, candidate.RunID, classifyCheck, func(verdictBase, verdictTree string) bool {
+		return gateVerdictBindingConflict(candidate, root, verdictBase, verdictTree) == ""
+	})
 }
 
 func gateFailingChecksWith(runDir, runID string, classify func(checkresult.Observation) checkresult.Result) []EndingCheck {

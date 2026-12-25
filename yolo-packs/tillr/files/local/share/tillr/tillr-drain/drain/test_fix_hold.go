@@ -172,7 +172,7 @@ func failingTestsForGate(root string, candidate Candidate, gate GateOutcome) []s
 	}
 	var verdictChecks []EndingCheck
 	if root != "" && candidate.RunID != "" {
-		verdictChecks = gateFailingChecks(RunDir(root, candidate.RunID), candidate.RunID)
+		verdictChecks = gateFailingChecksForCandidate(RunDir(root, candidate.RunID), candidate, root)
 		for _, vc := range verdictChecks {
 			if vc.CheckID != "" && vc.LogRef != "" && checkLogs[vc.CheckID] == "" {
 				checkLogs[vc.CheckID] = vc.LogRef
@@ -887,7 +887,7 @@ func (l *Loop) resolveProvedTestFixes(ctx context.Context, proofs []checkProof) 
 						base = work.Candidate.BaseSHA
 					}
 					if work.Candidate.RunID != "" {
-						for _, check := range gateFailingChecks(RunDir(l.cfg.Root, work.Candidate.RunID), work.Candidate.RunID) {
+						for _, check := range gateFailingChecksForCandidate(RunDir(l.cfg.Root, work.Candidate.RunID), *work.Candidate, l.cfg.Root) {
 							if check.CheckID != "" {
 								o.checks = appendUniqueStrings(o.checks, check.CheckID)
 							}
