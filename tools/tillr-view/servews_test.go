@@ -705,19 +705,34 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 			got = append(got, readInvalidation(t, conn, hangGuard))
 		}
 
-		h.appendEvent("item.record", "item", "item-seed-02")
+		// wake hands the relay the wake hint for the write just committed. In notify
+		// mode the frame arrives only through that hint: notify.Publish drops a hint
+		// that misses its 5 ms budget, and this mode has no fallback tick, so a lost
+		// hint stalls the read until hangGuard. PublishContext must reach the relay.
+		wake := func(topic string) {
+			if noNotify {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := notify.PublishContext(ctx, h.store, notify.Frame{Topic: topic}); err != nil {
+				t.Fatalf("relay did not accept %s wake hint: %v", topic, err)
+			}
+		}
+
+		h.appendEventRaw("item.record", "item", "item-seed-02")
+		wake(notify.TopicQueueChanged)
 		advance()
 
-		h.exec(`UPDATE items SET title = 'parity-title' WHERE item_id = 'item-seed-02'`)
+		h.execRaw(`UPDATE items SET title = 'parity-title' WHERE item_id = 'item-seed-02'`)
+		wake(notify.TopicQueueChanged)
 		advance()
 
 		logPath := filepath.Join(h.laneRoot, "lane-a", "run-2.log")
 		if err := os.WriteFile(logPath, []byte("grown log line\n"), 0o644); err != nil {
 			t.Fatalf("writing run log: %v", err)
 		}
-		if !noNotify {
-			_ = notify.Publish(h.store, notify.Frame{Topic: notify.TopicResync})
-		}
+		wake(notify.TopicResync)
 		advance()
 		return got
 	}
