@@ -153,6 +153,39 @@ func TestDesignStatementsSurviveLRUGCBetweenN1AndN2(t *testing.T) {
 	}
 }
 
+func TestActivePendingWorkForCollectionDoesNotReserveAbandonedConflictChecks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*store.Tx, n1Settlement) error
+	}{
+		{"independent owner wait", func(tx *store.Tx, s n1Settlement) error {
+			_, err := item.SetState(context.Background(), tx, s.itemID, "blocked", time.Now().UTC(), item.WaitingOn{Waiter: "owner", Reason: "operator hold"})
+			return err
+		}},
+		{"check failed to start", func(tx *store.Tx, s n1Settlement) error {
+			_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,?,?,?,?,?,?,?)`,
+				s.n2, s.itemID, s.itemID, "fixture", run.StateFailedToStart, 1, 2, 1)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newN1Settlement(t, "Split feature X and feature Y.\n", rewriteSplitFile, nil)
+			fixtureWrite(t, s.f, func(tx *store.Tx) error { return tc.change(tx, s) })
+			fixtureRead(t, s.f, func(r *store.Reader) error {
+				works, _, err := readPendingHistory(r)
+				if err != nil {
+					return err
+				}
+				active, abandoned, err := activePendingWorkForCollection(r, works, nil)
+				if err == nil && (active[s.itemID] != nil || !abandoned[s.itemID]) {
+					t.Errorf("pending check classified as active=%t abandoned=%t, want abandoned", active[s.itemID] != nil, abandoned[s.itemID])
+				}
+				return err
+			})
+		})
+	}
+}
+
 // TestMalformedN1SplitIsRefusedWithoutDurableCopy pins that a split statement n1 settlement cannot
 // parse is refused and is never copied into nodeOutputsDir.
 func TestMalformedN1SplitIsRefusedWithoutDurableCopy(t *testing.T) {

@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -1051,9 +1052,17 @@ func activePendingWorkForCollection(r *store.Reader, works map[string]*pendingWo
 		if w.Decision.RunRequest != nil {
 			runID = w.Decision.RunRequest.RunID
 		}
-		isAbandoned, err := lanestate.AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, faults[w.Decision.ItemID].Reason)
+		faultReason := faults[w.Decision.ItemID].Reason
+		isAbandoned, err := lanestate.AbandonedPendingWork(r, w.Decision.ItemID, runID, w.Candidate != nil, faultReason)
 		if err != nil {
 			return nil, nil, err
+		}
+		if isAbandoned && faultReason == "" {
+			awaitingCheck, err := awaitingConflictCheckForCollection(r, w, runID)
+			if err != nil {
+				return nil, nil, err
+			}
+			isAbandoned = !awaitingCheck
 		}
 		if isAbandoned {
 			abandoned[w.Decision.ItemID] = true
@@ -1062,6 +1071,30 @@ func activePendingWorkForCollection(r *store.Reader, works map[string]*pendingWo
 		}
 	}
 	return active, abandoned, nil
+}
+
+// An awaiting conflict blocks the ordinary item, not its queued answer check.
+// Keep the predecessor while the check still needs to dispatch on that lane.
+func awaitingConflictCheckForCollection(r *store.Reader, w *pendingWork, runID string) (bool, error) {
+	d := w.Decision
+	if !w.Ready || w.LaneReleased || w.Candidate != nil || runID == "" || w.ParentRunID == "" || w.ParentRunID != d.AnswerRunID {
+		return false, nil
+	}
+	conflicts, err := item.ReadConflictsForItems(r, []string{d.ItemID})
+	if err != nil {
+		return false, err
+	}
+	c := conflicts[d.ItemID]
+	if c.Status != "awaiting" || c.WaitingOn != "design" || (c.DesignRunID != "" && c.DesignRunID != d.AnswerRunID) {
+		return false, nil
+	}
+	waiting, _, err := item.ReadWaitingOn(r, d.ItemID)
+	if err != nil || waiting == nil || c.HasIndependentWait(waiting) {
+		return false, err
+	}
+	var notStaged bool
+	err = r.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM runs WHERE run_id = ?)`, runID).Scan(&notStaged)
+	return notStaged, err
 }
 
 func (l *Loop) isItemLaneInUseNowWithChecker(ctx context.Context, laneID, itemID string, hasLiveProcess func(string) bool, collecting *idleWorktreeCandidate) (bool, error) {
