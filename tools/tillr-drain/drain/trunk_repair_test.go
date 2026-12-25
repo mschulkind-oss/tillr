@@ -434,7 +434,7 @@ func TestPreRebaseTreeChangeInvalidatesSavedJudgmentAndRejudges(t *testing.T) {
 	runGit(t, lane, "commit", "-qm", "feat: work v1")
 	rebasedFrom := runGit(t, lane, "rev-parse", "HEAD")
 
-	// Advance trunk and create a rebased candidate whose tree changed.
+	// Use a second lane commit to represent a candidate whose tree changed during rebase.
 	writeForkFile(t, filepath.Join(lane, "tools/item-a/work.txt"), "work v2\n")
 	runGit(t, lane, "add", ".")
 	runGit(t, lane, "commit", "-qm", "feat: work v2")
@@ -449,6 +449,7 @@ func TestPreRebaseTreeChangeInvalidatesSavedJudgmentAndRejudges(t *testing.T) {
 		HeadSHA:         head,
 		RebasedFromHead: rebasedFrom,
 		Workflow:        "scout-then-build@v1",
+		Writers:         []JudgeWriter{{NodeID: "work", RunID: "run-rebased-1", SessionID: "writer-session", Backend: "fixture", Route: "fixture"}},
 		Evaluator:       &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-rebased-1-judge", Backend: "reviewer", NodeID: "evaluate", Workflow: "scout-then-build@v1"},
 		Judge: &JudgeReceipt{
 			JudgedBase: oldBase,
@@ -486,6 +487,9 @@ func TestPreRebaseTreeChangeInvalidatesSavedJudgmentAndRejudges(t *testing.T) {
 	}
 	if checked.Judge == nil || checked.Judge.Request.RunID == "run-rebased-1-judge" {
 		t.Fatalf("expected fresh judge run, got %+v", checked.Judge)
+	}
+	if got := checked.Judge.Options.JudgedActor; got != "run=run-rebased-1;session=writer-session" {
+		t.Fatalf("fresh judgment attributed the work to %q instead of the writer", got)
 	}
 }
 

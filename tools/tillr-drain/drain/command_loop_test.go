@@ -1,9 +1,12 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,27 +28,21 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if s.firstHead == "" {
 		s.firstHead = runGit(s.t, target, "rev-parse", "HEAD")
 	}
+	if req.Backend == "command" && !s.escapeCommit {
+		return s.runCommand(ctx, req)
+	}
 	st, err := store.Open(ctx, s.f.storePath, true)
 	if err != nil {
 		return run.Record{}, "", err
 	}
 	defer st.Close()
 	if req.Backend == "command" {
-		if s.escapeCommit {
-			writeForkFile(s.t, filepath.Join(target, "tools/item-a/generated.txt"), "generated\n")
-			runGit(s.t, target, "add", ".")
-			runGit(s.t, target, "commit", "-qm", "regenerate")
-			rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: "command", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", EndCause: run.EndNormalExit}
-			err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
-			return rec, "", err
-		}
-		env, execErr := run.Exec(ctx, st, req, run.ExecOptions{LaneRoot: s.f.laneRoot, BackendsDir: filepath.Join(s.f.root, "absent-backends"), Now: time.Now()})
-		if len(env.Payload) == 0 {
-			return run.Record{}, "", execErr
-		}
-		var rec run.Record
-		err = json.Unmarshal(env.Payload, &rec)
-		return rec, logTail(rec.ArtifactRefs), err
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/generated.txt"), "generated\n")
+		runGit(s.t, target, "add", ".")
+		runGit(s.t, target, "commit", "-qm", "regenerate")
+		rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: "command", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", EndCause: run.EndNormalExit}
+		err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		return rec, "", err
 	}
 	contents := "built\n"
 	if strings.HasSuffix(req.RunID, "-n4") || (s.repairThird && strings.HasSuffix(req.RunID, "-n3")) {
@@ -62,6 +59,59 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: path}}}
 	err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	return rec, report, err
+}
+
+// Like tillr-run exec in production, run.Exec needs a separate process: its Linux
+// subreaper must not reap the stage Git processes of concurrent drain tests.
+func (s *commandSteps) runCommand(ctx context.Context, req run.Request) (run.Record, string, error) {
+	request, err := json.Marshal(req)
+	if err != nil {
+		return run.Record{}, "", err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return run.Record{}, "", err
+	}
+	cmd := exec.CommandContext(ctx, self, "-test.run=^TestCommandWorkflowExecHelper$")
+	cmd.Env = append(os.Environ(), "TILLR_TEST_COMMAND_STORE="+s.f.storePath, "TILLR_TEST_COMMAND_LANES="+s.f.laneRoot, "TILLR_TEST_COMMAND_BACKENDS="+filepath.Join(s.f.root, "absent-backends"))
+	cmd.Stdin = bytes.NewReader(request)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return run.Record{}, "", fmt.Errorf("command workflow executor: %w\n%s%s", err, out, stderr.String())
+	}
+	var rec run.Record
+	if err := json.Unmarshal(out, &rec); err != nil {
+		return run.Record{}, "", fmt.Errorf("decode command workflow record: %w\n%s%s", err, out, stderr.String())
+	}
+	return rec, logTail(rec.ArtifactRefs), nil
+}
+
+func TestCommandWorkflowExecHelper(t *testing.T) {
+	path := os.Getenv("TILLR_TEST_COMMAND_STORE")
+	if path == "" {
+		return
+	}
+	var req run.Request
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, execErr := run.Exec(t.Context(), st, req, run.ExecOptions{LaneRoot: os.Getenv("TILLR_TEST_COMMAND_LANES"), BackendsDir: os.Getenv("TILLR_TEST_COMMAND_BACKENDS"), Now: time.Now()})
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Payload) == 0 {
+		t.Fatalf("command executor returned no record: %v", execErr)
+	}
+	if _, err := os.Stdout.Write(env.Payload); err != nil {
+		t.Fatal(err)
+	}
+	os.Exit(0) // Keep the test runner's PASS line out of the record.
 }
 
 func commandLoopFixture(t *testing.T, mode, access string, commandFirst bool) (refusalLoopFixture, *Loop, *commandSteps) {
@@ -136,6 +186,8 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 				access = "write"
 			}
 			f, l, steps := commandLoopFixture(t, mode, access, false)
+			report := &lockedBuffer{}
+			l.cfg.Report = report
 			base := runGit(t, f.root, "rev-parse", "HEAD")
 			count := runGit(t, f.root, "rev-list", "--count", "HEAD")
 			result := &LoopResult{}
@@ -159,19 +211,22 @@ func TestCommandWorkflowOutcomesAndPreservation(t *testing.T) {
 			for {
 				pass()
 				settled := good && result.Landed > 0
-				if !good && len(steps.runs) >= 2 {
+				if !settled {
 					for _, p := range mustPlan(t, l) {
-						if p.decision.ItemID == "item-a" && p.decision.Action == ActionHold && p.decision.Reason == want {
-							settled = true
-							break
+						if p.decision.ItemID != "item-a" || p.decision.Action != ActionHold {
+							continue
 						}
+						if p.decision.Reason == ReasonStageFailed {
+							t.Fatalf("unexpected staging hold:\n%s", report.String())
+						}
+						settled = !good && len(steps.runs) >= 2 && p.decision.Reason == want
 					}
 				}
 				if settled {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("command workflow did not settle: runs %+v result %+v", steps.runs, result)
+					t.Fatalf("command workflow did not settle: runs %+v result %+v\n%s", steps.runs, result, report.String())
 				}
 			}
 			pass()

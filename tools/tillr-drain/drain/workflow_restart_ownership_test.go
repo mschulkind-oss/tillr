@@ -292,12 +292,12 @@ func TestWorkflowRestartBeforeStagingDoesNotClaimUnownedCommits(t *testing.T) {
 			p := mustPlan(t, l)[0]
 			deadOwnerClaim(t, f, l, p)
 			next := replaceGraphLoop(t, f, l, steps)
-			graphPass(t, next, result)
+			report := graphRestartPassResult(t, next, result)
 			if unowned {
 				// The lane's own unlanded commit takes it out of rotation; it is not an
 				// infrastructure failure (lane_rotation.go).
 				if len(steps.runs) != 0 || result.InfraFailures != 0 || next.laneConditions["lane-1"] == nil || !next.laneConditions["lane-1"].out {
-					t.Fatalf("unowned lane was reused or not taken out of rotation: %+v %+v", steps.runs, result)
+					t.Fatalf("unowned lane was reused or not taken out of rotation: %+v %+v\n%s", steps.runs, result, report)
 				}
 				if !strings.Contains(runGit(t, target, "ls-files"), "unowned.txt") {
 					t.Fatal("unowned commit discarded")
@@ -307,7 +307,7 @@ func TestWorkflowRestartBeforeStagingDoesNotClaimUnownedCommits(t *testing.T) {
 					t.Fatalf("ordinary refusal changed: %v", err)
 				}
 			} else if len(steps.runs) != 1 || steps.runs[0].RunID != "run-item-a-a1-n1-restart" {
-				t.Fatalf("unstaged node not replayed: %+v", steps.runs)
+				t.Fatalf("unstaged node not replayed: %+v\n%s", steps.runs, report)
 			}
 		})
 	}
