@@ -1,0 +1,23 @@
+# Condition-cleared dead-man alarms, human-readable alert surfacing, bounded visible silences, and whale re-escalation
+
+## Owner Intent (2026-12-22)
+Eliminate the failure mode where the whale settles a `tillr-watch` alert by linking a fix item and goes quiet while the live machine remains wedged (e.g., `/tmp` 100% full, `0` landings for hours, `0/N` ordinary lanes, red trunk with no active fixer). Prose in `SKILL.md` is not enough; make recovery pressure **mechanical** and make live alerts **plain-English and visible to humans**.
+
+## 1. Two Alert Classes in `tillr-watch`
+- **One-shot incident alerts** (e.g., `gate-fail-then-pass`, `resolved-elsewhere`): settled by linking a fix item (current behavior).
+- **Live-condition / dead-man (absence-of-health) alarms** (e.g., `/tmp < 50%` warn / `< 25%` critical, `0` landings in 60m with queued work, `0/N` ordinary lanes or loop stopped with actionable work, trunk red > 2h with no active fixer):
+  - **Cannot be permanently silenced by `settle`.** Linking a fix item only **snoozes** the alarm for a bounded TTL (e.g., 30–60m).
+  - **Clears only when the live condition actually recovers.**
+  - **Auto-re-fires into the whale's face** when the snooze expires and the live condition is still broken, incrementing an explicit escalation counter (`attempt #2`, `#3`…), and instructing/requiring a fresh cold recovery subagent with the live-condition payload.
+  - **Hard human escalation:** after `N` failed snooze/recovery cycles (e.g., 2–3), escalate prominently to the human operator rather than letting the whale re-snooze indefinitely.
+
+## 2. False-Positive Handling (Bounded, Visible Silence)
+- A false-positive live-condition rule is a bug in `tools/tillr-watch/rules/`.
+- While the rule-fix item is landing, allow an explicit bounded silence (`--until <ttl> --fix <item> --reason <why>`) that:
+  - **Stays visible** in the footer and Observatory (`1 silenced`) — never invisible,
+  - **Auto-expires** if the rule-fix item hasn't landed, and
+  - Reserves permanent rule disable to `--by owner`.
+
+## 3. Human-Readable Alert Surfacing Everywhere
+- **Footer (`tillr-view statusline`):** Stop showing only an opaque count (`⚠ 6 alarms`). Spell out the highest-priority live alert in plain words right in the footer (e.g., `⚠ /tmp 8% free (+2)` or `⚠ 0 landings 60m`), plus `N silenced` if any silences are active.
+- **Observatory & Pi popup dialog (`item-idea-31c93e33e1`):** Show the full plain-English alert list (what is broken, since when, snooze/attempt count, linked fix item, and active silences).

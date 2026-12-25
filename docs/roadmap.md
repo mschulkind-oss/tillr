@@ -436,6 +436,18 @@ Eighth: these report what sections 3 and 4 repair.
   infrastructure fault. The alert still arrives when the full disk stops the `state.db` write
   (`dh1`–`dh4`, zero open-question waits).
 
+- [Condition-cleared dead-man alarms, human-readable alert surfacing, bounded visible silences, and whale re-escalation](design/condition-cleared-dead-man-alarms.md)
+  ([plan seed](design/condition-cleared-dead-man-alarms-plan.md)): keeps an alarm about a machine
+  that is still broken from going quiet when someone links a fix item. The link only snoozes it,
+  and each failed recovery cycle wakes the whale again with a higher attempt number. Adds rules for
+  low `/tmp`, no landings, no lanes, and a red trunk with no live fixer; keeps silences bounded and
+  visible; and names the top alert in plain words in the footer, Observatory and the Pi popup
+  (`item-idea-31c93e33e1`). Its `/tmp` rules share one group with the disk headroom rule above, so
+  one full disk does not wake the whale several times. Waits on
+  [`OQ-DMA1`](design/condition-cleared-dead-man-alarms.md#OQ-DMA1),
+  [`OQ-DMA2`](design/condition-cleared-dead-man-alarms.md#OQ-DMA2) and
+  [`OQ-DMA3`](design/condition-cleared-dead-man-alarms.md#OQ-DMA3).
+
 64. [The watch rules not yet shipped](design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../tools/tillr-watch/rules/).
 
@@ -1839,6 +1851,7 @@ are not listed.
 | 16 | **Queue rescue release from the [Icebox](#icebox).** [`OQ-QR1`](design/tillr-queue-rescue.md#OQ-QR1) to [`OQ-QR3`](design/tillr-queue-rescue.md#OQ-QR3) are settled (2026-12-02). | Owner decides whether to release it. | [Queue rescue](design/tillr-queue-rescue.md#decision-ledger) | The owner's step, not a design question |
 | 17 | **[`OQ-PFR1`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) to [`OQ-PFR7`](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR7): Scope of `accept-partial`, non-blocking re-review follow-ups, repeat size check after `no-split`, banking at the retry breaker, non-test heavy-red forward fix or quarantine, donor carry-over after amendments, and receipt reuse across conflict fixes.** | See the questions in the source. | [Partial delivery and forward-progress ratchets](design/partial-delivery-and-forward-progress-ratchets.md#OQ-PFR1) | All ratchet mechanisms except the roll ratchet |
 | 18 | **[`OQ-KR1`](design/known-red-ledger.md#OQ-KR1) and [`OQ-KR2`](design/known-red-ledger.md#OQ-KR2): Authoritative storage home for the unified Known-Red ledger, and whether a repo policy toggle may allow related candidates to ship past a still-failing regression.** | See the questions in the source. | [Known-Red ledger](design/known-red-ledger.md#OQ-KR1) | Unifying disabled tests and known-red trunk checks on top of test-runner adapters |
+| 19 | **[`OQ-DMA1`](design/condition-cleared-dead-man-alarms.md#OQ-DMA1) to [`OQ-DMA3`](design/condition-cleared-dead-man-alarms.md#OQ-DMA3): Whether a machine that stays broken after repeated recovery attempts pages the owner even while a whale is attached (narrowing [`OQ-WO2`](reference/whale-operating-model-and-alert-escalation.md#OQ-WO2)), how to enforce a fresh recovery subagent on each re-fire, and how far a silence filed by anyone but the owner may hold back escalation.** | See the questions in the source. | [Condition-cleared dead-man alarms](design/condition-cleared-dead-man-alarms.md#OQ-DMA1) | All build slices of [condition-cleared dead-man alarms](design/condition-cleared-dead-man-alarms.md) |
 
 [`OQ-QB5`](design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07), amended only for the 45-minute worker timeout by the 2026-12-18 no-short-timeout ruling, and is not listed. Its build tasks `qb7` and `qb8` are built.
 
