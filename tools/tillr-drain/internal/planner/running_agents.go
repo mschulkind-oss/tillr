@@ -350,8 +350,17 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 		if lane == "" || drainmodel.IsExpressLane(lane) || strings.HasPrefix(lane, "desk-") {
 			continue
 		}
-		if !leasedLanes[lane] && (heldReadyItems[itemID] || len(condWaits[itemID]) > 0) {
-			continue
+		if !leasedLanes[lane] {
+			if heldReadyItems[itemID] || len(condWaits[itemID]) > 0 {
+				continue
+			}
+			paused, err := UnleasedWorkflowPausedByDispatchScope(r, work, liveRuns)
+			if err != nil {
+				return nil, nil, err
+			}
+			if paused {
+				continue
+			}
 		}
 		if _, held := faults[itemID]; held {
 			if work.Ready && !leasedLanes[lane] {
@@ -491,6 +500,39 @@ func CollectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[str
 	}
 
 	return active, mechanic, nil
+}
+
+// UnleasedWorkflowPausedByDispatchScope reports whether an unleased continuation
+// keeps its checkout but holds no capacity. Scope holds are report-only, so the
+// dispatch history alone cannot establish whether the continuation is paused.
+func UnleasedWorkflowPausedByDispatchScope(r *store.Reader, work *PendingWork, liveRuns map[string]bool) (bool, error) {
+	d := work.Decision
+	if d.Workflow == nil || d.NodeIndex < 1 || d.LaneID == "" || work.Candidate != nil {
+		return false, nil
+	}
+	if !work.Ready {
+		if d.RunRequest == nil || !evaluatorNode(d) {
+			return false, nil
+		}
+		// A finished evaluator can settle even while intake is paused.
+		if rec, err := runhistory.TerminalRecord(r, d.RunRequest.RunID); err != nil || rec != nil {
+			return false, err
+		}
+	}
+	for _, node := range ParallelNodes(d) {
+		if node.RunRequest == nil {
+			continue
+		}
+		runID := node.RunRequest.RunID
+		if liveRuns[runID] {
+			return false, nil
+		}
+		if live, err := runHasProvablyLiveRunner(r, runID, work); err != nil || live {
+			return false, err
+		}
+	}
+	reason, err := HeldByDispatchScope(r, d.ItemID)
+	return reason != "", err
 }
 
 // runHoldsNoPoolBerth reports whether a leased run must not count against an

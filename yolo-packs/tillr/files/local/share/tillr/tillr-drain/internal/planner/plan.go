@@ -683,6 +683,16 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			if abandoned || unleasedKeptWithoutWorktree(tick, work, leasedLanes[work.Decision.LaneID]) {
 				continue
 			}
+			// An item directory can stay kept without reserving a reusable pool checkout.
+			if tick.ItemWorktrees && !leasedLanes[work.Decision.LaneID] {
+				paused, err := UnleasedWorkflowPausedByDispatchScope(r, work, tick.LiveRunIDs)
+				if err != nil {
+					return err
+				}
+				if paused {
+					continue
+				}
+			}
 			lanes[work.Decision.LaneID] = true
 			deskOwners[work.Decision.LaneID] = work.Decision.ItemID
 		}

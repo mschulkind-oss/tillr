@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
@@ -452,10 +453,9 @@ func reservationHolders(works map[string]*pendingWork, tick Pass, lane string, i
 	return ids
 }
 
-// idlePendingWork names the items whose unfinished work holds no lane because the item is
-// owner-blocked or fault-held with no run to continue and no examination under way, the
-// same rule the planner applies when it reserves lanes for pending work.
-func idlePendingWork(r *store.Reader, works map[string]*pendingWork) (map[string]bool, error) {
+// idlePendingWork names the items whose unfinished work holds no lane, using
+// the same reservation rules as the planner without changing checkout state.
+func idlePendingWork(r *store.Reader, works map[string]*pendingWork, leasedLanes map[string]bool, tick Pass) (map[string]bool, error) {
 	var ids []string
 	for _, w := range works {
 		if !w.Done && !w.LaneReleased && !w.Examining && w.Examiner == nil {
@@ -468,7 +468,20 @@ func idlePendingWork(r *store.Reader, works map[string]*pendingWork) (map[string
 	}
 	idle := map[string]bool{}
 	for id, w := range works {
-		if w.Done || w.LaneReleased || w.Examining || w.Examiner != nil {
+		if w.Done || w.LaneReleased {
+			continue
+		}
+		if tick.ItemWorktrees && !leasedLanes[w.Decision.LaneID] {
+			paused, err := internalplanner.UnleasedWorkflowPausedByDispatchScope(r, w, tick.LiveRunIDs)
+			if err != nil {
+				return nil, readFailure(err)
+			}
+			if paused {
+				idle[id] = true
+				continue
+			}
+		}
+		if w.Examining || w.Examiner != nil {
 			continue
 		}
 		runID := ""
@@ -759,7 +772,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	if err != nil {
 		return answer, err
 	}
-	idle, err := idlePendingWork(r, works)
+	idle, err := idlePendingWork(r, works, busy, tick)
 	if err != nil {
 		return answer, err
 	}
