@@ -391,6 +391,12 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		if !active && !out.Loop.Stale && out.Loop.StopReason == "fault" && (out.Loop.SessionState == sessionStateStopped || out.Loop.SessionState == sessionStateNone) {
 			out.Loop.SessionState = sessionStateFault
 		}
+		// A live owner whose heartbeat stalled is a session fault, not the older stop
+		// record: when an un-ended session is newer than that record, name the session.
+		if !active && session != nil && session.EndedAtMS == nil && out.Loop.SessionState == sessionStateFault &&
+			!stop.Env.CreatedAt.IsZero() && stop.Env.CreatedAt.UnixMilli() < max(session.StartedAtMS, session.RefreshedAtMS) {
+			out.Loop.StopReason, out.Loop.StopNote, out.Loop.RecordedAt = "", "", nil
+		}
 		if err := reconcileRunningOrphans(&out, domain, storePath); err != nil {
 			return err
 		}
@@ -1007,6 +1013,9 @@ func loopLine(p runningPayload) string {
 			time.UnixMilli(s.RefreshedAtMS).UTC().Format(time.RFC3339Nano))
 	}
 	if p.Loop.SessionState == sessionStateOwnerDead && p.Loop.SessionNote != "" {
+		return "loop: " + p.Loop.SessionNote
+	}
+	if p.Loop.SessionState == sessionStateFault && p.Loop.StopReason == "" && p.Loop.SessionNote != "" {
 		return "loop: " + p.Loop.SessionNote
 	}
 	if p.Loop.StopReason != "" {

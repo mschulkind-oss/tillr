@@ -1,0 +1,62 @@
+package drain
+
+import (
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// A breaker hold on an item outside the active dispatch scope is parked intake, not
+// a run the whale must resolve, so it opens no whale escalation. An item the scope
+// admits still opens one.
+func TestWhaleEscalationOpensOnlyForItemsInsideDispatchScope(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sources []string
+		want    int
+	}{
+		{name: "item outside the active scope opens nothing", sources: []string{"request"}, want: 0},
+		{name: "item inside the active scope opens one", sources: []string{"alert-triage"}, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "breaker-item")
+			ctx := t.Context()
+			at := l.cfg.Now()
+			const id = "breaker-item"
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = ?`, "alert-triage", id)
+				return err
+			})
+			if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, tc.sources, "whale", at, false); err != nil {
+				t.Fatal(err)
+			}
+			var plans []plannedApplication
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				r := tx.Reader()
+				states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{id})
+				if err != nil {
+					return err
+				}
+				d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonRetryCircuitBreaker + ": retry ceiling", Attempt: 4}
+				generation := states[id].Reset
+				d.BreakerGeneration = &generation
+				p := plannedApplication{decision: d}
+				p.version, err = inputVersion(r, p.decision)
+				plans = append(plans, p)
+				return err
+			})
+			if err := l.reconcileWhaleEscalations(ctx, plans, at); err != nil {
+				t.Fatal(err)
+			}
+			var got int
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return tx.Reader().QueryRow(`SELECT count(*) FROM whale_escalations WHERE item_id = ?`, id).Scan(&got)
+			})
+			if got != tc.want {
+				t.Fatalf("whale escalations opened for %s = %d, want %d", id, got, tc.want)
+			}
+		})
+	}
+}

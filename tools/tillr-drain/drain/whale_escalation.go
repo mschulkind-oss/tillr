@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -148,6 +149,15 @@ func reconcileWhaleEscalations(tx *store.Tx, plans []plannedApplication, at time
 			return err
 		}
 		if !current {
+			continue
+		}
+		// An item outside the active dispatch scope or paused intake is parked by the
+		// owner's queue control, not a failure the whale must resolve: open no duty.
+		heldByScope, err := internalplanner.HeldByDispatchScope(r, id)
+		if err != nil {
+			return err
+		}
+		if heldByScope != "" {
 			continue
 		}
 		version, err := inputVersion(r, d)

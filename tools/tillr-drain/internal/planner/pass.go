@@ -1,8 +1,8 @@
 package planner
 
 import (
-	"database/sql"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
