@@ -122,6 +122,10 @@ func (DefaultHandlers) MechanicIsUnavailable(_ context.Context, in TriageBreaker
 	return !in.MechanicAvailable, nil
 }
 
+func (DefaultHandlers) MechanicRearmIsDenied(_ context.Context, in TriageBreakerInput) (bool, error) {
+	return in.RearmDenied, nil
+}
+
 func (DefaultHandlers) DispatchMechanic(_ context.Context, _ TriageBreakerInput) (TriageBreakerOutput, error) {
 	return TriageBreakerOutput{Action: string(StateMechanicTriaging)}, nil
 }

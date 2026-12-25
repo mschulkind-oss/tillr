@@ -639,6 +639,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var repeatedUnfixed map[string]VerifyRepeatedUnfixed
 	var breakerTriages map[string]BreakerTriage
+	var breakerInvalid map[string][]BreakerInvalid
 	var circuitBreakers map[string]runhistory.CircuitBreakerState
 	var auxiliaryAttempts map[string]map[string]int
 	var splits map[string]item.SplitStatement
@@ -779,7 +780,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		breakerTriages, err = readBreakerTriages(r)
+		breakerTriages, breakerInvalid, err = ReadBreakerLedger(r)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1270,6 +1271,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			repeatedUnfixed:         repeatedUnfixed,
 			circuitBreakers:         circuitBreakers,
 			breakerTriages:          breakerTriages,
+			breakerInvalid:          breakerInvalid,
 			auxiliaryAttempts:       auxiliaryAttempts,
 			splitStatements:         splits,
 			SplitParts:              splitParts,
@@ -3037,6 +3039,7 @@ type Planner struct {
 	pendingLeftUndone       map[string][]item.LeftUndoneEntry
 	repeatedUnfixed         map[string]VerifyRepeatedUnfixed
 	breakerTriages          map[string]BreakerTriage
+	breakerInvalid          map[string][]BreakerInvalid
 	circuitBreakers         map[string]runhistory.CircuitBreakerState
 	auxiliaryAttempts       map[string]map[string]int
 	splitStatements         map[string]item.SplitStatement

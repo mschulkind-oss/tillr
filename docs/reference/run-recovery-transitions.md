@@ -36,6 +36,7 @@ stateDiagram-v2
     run_ended --> fresh_attempt: settle_repeating [MayStartFreshAttempt] / RepeatingCallCount < 1
     run_ended --> repeating_call_held: exhausted (RepeatingCallCount >= 1) / escalate_effect HoldExhaustedRepeatingCall
     run_ended --> repeating_call_held: settle_repeating [RepeatingCallMustHold]
+    retry_breaker_held --> escalate_whale: triage_breaker [MechanicRearmIsDenied]
     retry_breaker_held --> mechanic_triaging: triage_breaker [MechanicIsAvailable] / CompletedTriages < 1
     retry_breaker_held --> escalate_whale: exhausted (CompletedTriages >= 1) / escalate_effect EscalateBreaker
     retry_breaker_held --> escalate_whale: triage_breaker [MechanicIsUnavailable]
@@ -94,12 +95,13 @@ Selects the four planner hold sinks and their terminal recovery handoffs.
 
 ### breaker_triage
 
-Spend one automatic diagnosis per item, then require a whale on any later trip.
+Spend one automatic diagnosis per item on a valid verdict, re-arm the mechanic only after an infra-invalid ending when its environment changes, and require a whale otherwise (D-MC12).
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain` | — |
-| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicRearmIsDenied` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain` | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
 | `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain` | — |
 | `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain` | — |
 | `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain` | — |

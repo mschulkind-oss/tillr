@@ -185,7 +185,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	}
 	v, err := run.DecodeMechanicVerdict(summary)
 	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
-		v = run.MechanicVerdict{Verdict: string(runrecovery.StateEscalateWhale), Diagnosis: "mechanic ended without a valid verdict (" + rec.State + ")"}
+		return l.settleInfraInvalidTriage(ctx, d, rec, at)
 	}
 	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.State, error) {
 		result, err := runrecovery.Step(ctx, runrecovery.StateMechanicTriaging, runrecovery.EventSettleMechanic,
@@ -211,13 +211,15 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 		return laneOutcome{err: err}
 	}
 	defer db.Close()
-	var recorded int
+	var recorded bool
 	if err := db.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND object_id = ?`, internalplanner.BreakerTriageKind, d.ItemID).Scan(&recorded)
+		var err error
+		recorded, err = internalplanner.ValidBreakerTriageRecorded(r, d.ItemID)
+		return err
 	}); err != nil {
 		return laneOutcome{err: err}
 	}
-	if recorded == 0 && disposition == runrecovery.StateFileDefectAndWait {
+	if !recorded && disposition == runrecovery.StateFileDefectAndWait {
 		defect, err := l.fileDefectItem(ctx, d.ItemID, obstacle)
 		if err != nil {
 			return laneOutcome{err: err}
@@ -226,7 +228,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 			return laneOutcome{err: err}
 		}
 	}
-	if recorded == 0 {
+	if !recorded {
 		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
 			switch disposition {
 			case runrecovery.StateCloseObsolete:
@@ -253,6 +255,39 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 		}
 	}
 	return laneOutcome{stop: l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), "breaker mechanic diagnosis recorded")}
+}
+
+// settleInfraInvalidTriage records a mechanic run that ended without a valid verdict, such as
+// exit code 2 (refused-by-check). It is one infra-invalid ending: it records
+// drain.breaker-triage-invalid once per run, spends none of the item's mechanic allowance, and
+// the planner decides whether the mechanic may run again (D-MC12). The environment is the one
+// captured at dispatch; an unrecorded environment is unknown.
+func (l *Loop) settleInfraInvalidTriage(ctx context.Context, d Decision, rec run.Record, at time.Time) laneOutcome {
+	var env internalplanner.MechanicEnvironment
+	if d.BreakerEnvironment != nil {
+		env = *d.BreakerEnvironment
+	}
+	reason := "mechanic ended without a valid verdict (" + rec.State
+	if rec.ExitCode != nil {
+		reason += ", exit " + strconv.Itoa(*rec.ExitCode)
+	}
+	reason += ")"
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	defer db.Close()
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		recorded, err := internalplanner.InfraInvalidRecorded(tx.Reader(), rec.RunID)
+		if err != nil || recorded {
+			return err
+		}
+		return appendEffectOn(tx, internalplanner.BreakerTriageInvalidKind, "item", d.ItemID,
+			internalplanner.BreakerTriageInvalid{RunID: rec.RunID, Attempt: d.Attempt, Reason: reason, Environment: env}, at)
+	}); err != nil {
+		return laneOutcome{err: err}
+	}
+	return laneOutcome{stop: l.abandon(ctx, d.LaneID, rec.RunID, l.headOf(ctx, d.LaneID), "breaker mechanic ended without a verdict")}
 }
 
 func (l *Loop) breakerCommitOnTrunk(ctx context.Context, sha string) bool {

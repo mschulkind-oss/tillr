@@ -66,7 +66,7 @@ event settle_repeating
   output { Action string, Reason string, Route string, NextBackend string }
 
 event triage_breaker
-  input { CompletedTriages int, MechanicAvailable bool }
+  input { CompletedTriages int, MechanicAvailable bool, RearmDenied bool }
   output { Action string }
 
 event settle_mechanic
@@ -127,7 +127,12 @@ subsystem planner_disposition
     actor  drain
 
 subsystem breaker_triage
-  rationale: Spend one automatic diagnosis per item, then require a whale on any later trip.
+  rationale: Spend one automatic diagnosis per item on a valid verdict, re-arm the mechanic only after an infra-invalid ending when its environment changes, and require a whale otherwise (D-MC12).
+
+  from retry_breaker_held on triage_breaker -> escalate_whale
+    guard  MechanicRearmIsDenied
+    effect EscalateBreaker
+    actor  drain
 
   from retry_breaker_held on triage_breaker -> mechanic_triaging
     guard   MechanicIsAvailable

@@ -2,8 +2,12 @@ package planner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
@@ -15,15 +19,30 @@ import (
 )
 
 const BreakerTriageKind = "drain.breaker-triage"
+
+// BreakerTriageInvalidKind records a mechanic run that ended without a valid verdict. It
+// spends none of the item's mechanic allowance (D-MC12).
+const BreakerTriageInvalidKind = "drain.breaker-triage-invalid"
 const BreakerTriageNode = "breaker-triage"
+
+// MaxInfraInvalidEndings is the number of mechanic endings without a verdict after which an
+// item's mechanic is never re-armed (D-MC12).
+const MaxInfraInvalidEndings = 3
+
+// legacyNoVerdictPrefix opens the generated diagnosis that older drains wrote, as a spent
+// drain.breaker-triage, for a mechanic run that ended without a valid verdict.
+const legacyNoVerdictPrefix = "mechanic ended without a valid verdict ("
 
 func init() {
 	if err := event.Register(BreakerTriageKind, drainmodel.Utility); err != nil {
 		panic(err)
 	}
+	if err := event.Register(BreakerTriageInvalidKind, drainmodel.Utility); err != nil {
+		panic(err)
+	}
 }
 
-// BreakerTriage records the one diagnosis across retry and amendment generations.
+// BreakerTriage records the one valid diagnosis across retry and amendment generations.
 type BreakerTriage struct {
 	RunID       string            `json:"run_id"`
 	Attempt     int               `json:"attempt"`
@@ -31,25 +50,120 @@ type BreakerTriage struct {
 	Diagnosis   string            `json:"diagnosis"`
 }
 
-func readBreakerTriages(r *store.Reader) (map[string]BreakerTriage, error) {
-	rows, err := r.Query(`SELECT object_id, payload FROM events WHERE kind = ? ORDER BY seq`, BreakerTriageKind)
+// MechanicEnvironment is what could make the same mechanic run end differently: the running
+// drain binary, the backend chosen for the run, and a hash of that backend's policy entry. An
+// empty Digest is unknown, and an unknown digest never counts as a change.
+type MechanicEnvironment struct {
+	Digest     string `json:"digest,omitempty"`
+	Backend    string `json:"backend,omitempty"`
+	PolicyHash string `json:"policy_hash,omitempty"`
+}
+
+// BreakerTriageInvalid is the drain.breaker-triage-invalid payload: one run, once.
+type BreakerTriageInvalid struct {
+	RunID       string              `json:"run_id"`
+	Attempt     int                 `json:"attempt"`
+	Reason      string              `json:"reason"`
+	Environment MechanicEnvironment `json:"environment"`
+}
+
+// BreakerInvalid is one infra-invalid ending of an item's mechanic. A legacy ending carries no
+// recorded environment.
+type BreakerInvalid struct {
+	RunID       string
+	Environment MechanicEnvironment
+}
+
+// isLegacyNoVerdict reports whether a drain.breaker-triage event is the generated no-verdict
+// diagnosis of an older drain. Such an event is an infra-invalid ending, not a spent verdict.
+func isLegacyNoVerdict(t BreakerTriage) bool {
+	if t.Disposition != runrecovery.StateEscalateWhale || !strings.HasPrefix(t.Diagnosis, legacyNoVerdictPrefix) {
+		return false
+	}
+	rest, ok := strings.CutSuffix(strings.TrimPrefix(t.Diagnosis, legacyNoVerdictPrefix), ")")
+	return ok && !strings.ContainsAny(rest, "()")
+}
+
+// ReadBreakerLedger reads each item's mechanic history: its valid triage (the one that spends
+// the allowance) and its infra-invalid endings, in event order.
+func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]BreakerInvalid, error) {
+	rows, err := r.Query(`SELECT kind, object_id, payload FROM events WHERE kind IN (?, ?) ORDER BY seq`, BreakerTriageKind, BreakerTriageInvalidKind)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
-	out := map[string]BreakerTriage{}
+	valid := map[string]BreakerTriage{}
+	invalid := map[string][]BreakerInvalid{}
 	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			return nil, err
+		var kind, id, raw string
+		if err := rows.Scan(&kind, &id, &raw); err != nil {
+			return nil, nil, err
+		}
+		if kind == BreakerTriageInvalidKind {
+			var t BreakerTriageInvalid
+			if err := json.Unmarshal([]byte(raw), &t); err != nil {
+				return nil, nil, err
+			}
+			invalid[id] = append(invalid[id], BreakerInvalid{RunID: t.RunID, Environment: t.Environment})
+			continue
 		}
 		var t BreakerTriage
 		if err := json.Unmarshal([]byte(raw), &t); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		out[id] = t
+		if isLegacyNoVerdict(t) {
+			invalid[id] = append(invalid[id], BreakerInvalid{RunID: t.RunID})
+			continue
+		}
+		valid[id] = t
 	}
-	return out, rows.Err()
+	return valid, invalid, rows.Err()
+}
+
+// ValidBreakerTriageRecorded reports whether an item already has a valid, spent mechanic verdict.
+func ValidBreakerTriageRecorded(r *store.Reader, itemID string) (bool, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq`, BreakerTriageKind, itemID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	recorded := false
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var t BreakerTriage
+		if err := json.Unmarshal([]byte(raw), &t); err != nil {
+			return false, err
+		}
+		if !isLegacyNoVerdict(t) {
+			recorded = true
+		}
+	}
+	return recorded, rows.Err()
+}
+
+// InfraInvalidRecorded reports whether a run already has its infra-invalid ending recorded.
+func InfraInvalidRecorded(r *store.Reader, runID string) (bool, error) {
+	var n int
+	err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND json_extract(payload, '$.run_id') = ?`, BreakerTriageInvalidKind, runID).Scan(&n)
+	return n > 0, err
+}
+
+// MechanicRearmAllowed reports whether the mechanic may run again after infra-invalid endings.
+// The current environment must be identified and differ from the environment of every earlier
+// ending, and the item must have fewer than MaxInfraInvalidEndings of them (D-MC12).
+func MechanicRearmAllowed(cur MechanicEnvironment, invalid []BreakerInvalid) bool {
+	if cur.Digest == "" || len(invalid) >= MaxInfraInvalidEndings {
+		return false
+	}
+	for _, e := range invalid {
+		if e.Environment == cur {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Planner) BreakerRetryBrief(id string) string {
@@ -69,6 +183,29 @@ func (p *Planner) MechanicResetSince(id string, attempt int) bool {
 	return ok && t.Disposition == runrecovery.StateRetryWithBrief && attempt <= t.Attempt
 }
 
+// mechanicEnvironment is the environment a mechanic run on backend would start in. It is
+// unknown (empty) when no backend resolved.
+func (p *Planner) mechanicEnvironment(backend string, resolved bool) MechanicEnvironment {
+	var env MechanicEnvironment
+	if !resolved {
+		return env
+	}
+	if p.Tick.Build != nil {
+		env.Digest = p.Tick.Build.Digest
+	}
+	env.Backend = backend
+	if p.Policy != nil {
+		if entry, ok := p.Policy.Backends[backend]; ok {
+			raw, err := json.Marshal(entry)
+			if err == nil {
+				sum := sha256.Sum256(raw)
+				env.PolicyHash = hex.EncodeToString(sum[:])
+			}
+		}
+	}
+	return env
+}
+
 func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend bool) Decision {
 	d := p.BreakerHoldDecision(row.ItemID, reason)
 	if d.Action == "" {
@@ -85,12 +222,20 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	if used {
 		completed++
 	}
+	invalid := p.breakerInvalid[row.ItemID]
 	var backends []string
 	if p.Policy != nil {
 		backends = p.Policy.SeatList(item.SeatMechanic)
 	}
+	var backend string
+	var backendOK bool
+	if len(backends) > 0 {
+		backend, _, backendOK = policy.ResolveStepBackend(p.Policy, row.ItemID, item.SeatMechanic, backends[0], p.Shut)
+	}
+	env := p.mechanicEnvironment(backend, backendOK)
+	rearmDenied := len(invalid) > 0 && !MechanicRearmAllowed(env, invalid)
 	routed, err := runrecovery.Step(context.Background(), runrecovery.StateRetryBreakerHeld, runrecovery.EventTriageBreaker,
-		runrecovery.TriageBreakerInput{CompletedTriages: completed, MechanicAvailable: len(backends) > 0}, runrecovery.DefaultHandlers{})
+		runrecovery.TriageBreakerInput{CompletedTriages: completed, MechanicAvailable: len(backends) > 0, RearmDenied: rearmDenied}, runrecovery.DefaultHandlers{})
 	if err != nil {
 		p.runRecoveryErr = fmt.Errorf("planning %s: triage breaker: %w", row.ItemID, err)
 		return Decision{ItemID: row.ItemID}
@@ -98,6 +243,8 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	if routed.To == runrecovery.StateEscalateWhale {
 		if used {
 			d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
+		} else if rearmDenied {
+			d.Reason += "; mechanic returned no verdict (" + strconv.Itoa(len(invalid)) + " infra-invalid ending(s)); it runs again only after the mechanic environment changes, and never after " + strconv.Itoa(MaxInfraInvalidEndings)
 		}
 		identifyDecision(&d)
 		return d
@@ -105,8 +252,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	if p.heldBehindMilestoneCutoff(row) != "" || (p.Tick.MaxDispatches != nil && p.Dispatched >= *p.Tick.MaxDispatches) {
 		return d
 	}
-	backend, _, ok := policy.ResolveStepBackend(p.Policy, row.ItemID, item.SeatMechanic, backends[0], p.Shut)
-	if !ok || !p.Policy.SeatMayStart(row.ItemID, item.SeatMechanic, backend, p.Shut) {
+	if !backendOK || !p.Policy.SeatMayStart(row.ItemID, item.SeatMechanic, backend, p.Shut) {
 		return d
 	}
 	if reason, deferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); reason != "" {
@@ -133,6 +279,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	d.Action, d.From, d.To = drainmodel.ActionDispatch, "queued", "running"
 	d.LaneID, d.Seat, d.SelectSeat = lane, item.SeatMechanic, true
 	d.BreakerTriage, d.BreakerMayAmend = true, mayAmend
+	d.BreakerEnvironment = &env
 	d.RunRequest = p.request(row.ItemID, lane, backend)
 	d.RunRequest.Node = BreakerTriageNode
 	stage := workflow.WorkflowStage{ID: BreakerTriageNode, Ending: string(workflow.EndingMechanic)}

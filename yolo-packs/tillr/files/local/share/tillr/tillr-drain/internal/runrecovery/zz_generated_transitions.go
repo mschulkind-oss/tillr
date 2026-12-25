@@ -260,6 +260,7 @@ type SettleRepeatingOutput struct {
 type TriageBreakerInput struct {
 	CompletedTriages  int
 	MechanicAvailable bool
+	RearmDenied       bool
 }
 
 type TriageBreakerOutput struct {
@@ -326,6 +327,7 @@ type Handlers interface {
 	RecordedRepeatingHold(ctx context.Context, in EvaluateRepeatingInput) (bool, error)
 	MayStartFreshAttempt(ctx context.Context, in SettleRepeatingInput) (bool, error)
 	RepeatingCallMustHold(ctx context.Context, in SettleRepeatingInput) (bool, error)
+	MechanicRearmIsDenied(ctx context.Context, in TriageBreakerInput) (bool, error)
 	MechanicIsAvailable(ctx context.Context, in TriageBreakerInput) (bool, error)
 	MechanicIsUnavailable(ctx context.Context, in TriageBreakerInput) (bool, error)
 	MechanicClosesObsolete(ctx context.Context, in SettleMechanicInput) (bool, error)
@@ -343,8 +345,8 @@ type Handlers interface {
 	StartFreshAttempt(ctx context.Context, in SettleRepeatingInput) (SettleRepeatingOutput, error)
 	HoldExhaustedRepeatingCall(ctx context.Context, in SettleRepeatingInput) (SettleRepeatingOutput, error)
 	HoldRepeatingCall(ctx context.Context, in SettleRepeatingInput) (SettleRepeatingOutput, error)
-	DispatchMechanic(ctx context.Context, in TriageBreakerInput) (TriageBreakerOutput, error)
 	EscalateBreaker(ctx context.Context, in TriageBreakerInput) (TriageBreakerOutput, error)
+	DispatchMechanic(ctx context.Context, in TriageBreakerInput) (TriageBreakerOutput, error)
 	CloseObsolete(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
 	RetryWithBrief(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
 	AmendOrSplit(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
@@ -595,6 +597,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 			in, err := asTriageBreakerInput(input)
 			if err != nil {
 				return TransitionResult{}, err
+			}
+			if ok, err := h.MechanicRearmIsDenied(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.EscalateBreaker(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "MechanicRearmIsDenied", Effect: "EscalateBreaker", Actor: "drain", Output: out}, nil
 			}
 			if ok, err := h.MechanicIsAvailable(ctx, in); err != nil {
 				return TransitionResult{}, err
