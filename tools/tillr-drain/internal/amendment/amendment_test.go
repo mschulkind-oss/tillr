@@ -113,6 +113,49 @@ func TestFormatWorkerAndVerifierAmendmentSections(t *testing.T) {
 	}
 }
 
+func TestParseDesignAnswerPreservesBoundedNoAmendmentGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		log  string
+		want []string
+	}{
+		{
+			name: "guidance before answer",
+			log:  "The standard acceptance criteria remain mandatory.\nDo not put standard criteria in LEFT-UNDONE.\n\nNO-AMENDMENT: request stands as written\nRESULT: done\n",
+			want: []string{"The standard acceptance criteria remain mandatory.", "Do not put standard criteria in LEFT-UNDONE.", "request stands as written"},
+		},
+		{
+			name: "guidance block after answer",
+			log:  "## Resolution\n\nNO-AMENDMENT:\n- Omit LEFT-UNDONE for standard criteria.\n- Use left_undone only for a genuinely failing live run.\n\n## Evidence\nNot answer guidance.\n",
+			want: []string{"Omit LEFT-UNDONE for standard criteria.", "Use left_undone only for a genuinely failing live run."},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := ParseDesignAnswer(nil, nil, tc.log)
+			if answer.Kind != SettleNoChange {
+				t.Fatalf("answer = %+v, want no-change", answer)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(answer.NoChangeReason, want) {
+					t.Fatalf("NO-AMENDMENT guidance missing %q:\n%s", want, answer.NoChangeReason)
+				}
+			}
+			if strings.Contains(answer.NoChangeReason, "Not answer guidance.") {
+				t.Fatalf("guidance crossed a report section boundary:\n%s", answer.NoChangeReason)
+			}
+		})
+	}
+
+	if answer := ParseDesignAnswer(nil, nil, "NO-AMENDMENT: request is clear as written\nRESULT: done\n"); answer.Kind != SettleNoChange || answer.NoChangeReason != "request is clear as written" {
+		t.Fatalf("single-line compatibility changed: %+v", answer)
+	}
+
+	bounded := ParseDesignAnswer(nil, nil, "NO-AMENDMENT:\n"+strings.Repeat("x", noAmendmentGuidanceBytes+500)+"\nRESULT: done\n")
+	if bounded.Kind != SettleNoChange || len(bounded.NoChangeReason) > noAmendmentGuidanceBytes {
+		t.Fatalf("NO-AMENDMENT guidance was not byte-bounded: kind=%s bytes=%d", bounded.Kind, len(bounded.NoChangeReason))
+	}
+}
+
 func TestParseDesignAnswerCoversAllFourAnswers(t *testing.T) {
 	t.Parallel()
 	if a := ParseDesignAnswer([]byte(`{"reasons":[{"flaw":"F2","evidence":"ev"}]}`), nil, ""); a.Kind != SettleAmended {

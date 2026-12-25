@@ -190,11 +190,18 @@ func TestRecordObstacleNoAmendmentAndRefusal(t *testing.T) {
 		if !strings.Contains(refused.Text, "dispatched again on the next pass") || strings.Contains(refused.Text, "resubmit") {
 			t.Fatalf("refusal names no correction the loop accepts: %q", refused.Text)
 		}
-		answered, err := RecordObstacleNoAmendment(ctx, tx, refused, "run-d2", "request stands as written", now.Add(time.Minute))
+		parsed := ParseDesignAnswer(nil, nil, "Keep standard criteria in scope.\nDo not emit left_undone for them.\n\nNO-AMENDMENT: request stands as written\nRESULT: done\n")
+		if parsed.Kind != SettleNoChange {
+			t.Fatalf("parse no-amendment: %+v", parsed)
+		}
+		answered, err := RecordObstacleNoAmendment(ctx, tx, refused, "run-d2", parsed.NoChangeReason, now.Add(time.Minute))
 		if err != nil {
 			return err
 		}
-		if answered.Status != "answered" || answered.WaitingOn != "build" || answered.AnswerHead != "" || !strings.Contains(answered.AnswerDetail, "NO-AMENDMENT: request stands as written") {
+		if answered.Status != "answered" || answered.WaitingOn != "build" || answered.AnswerHead != "" ||
+			!strings.Contains(answered.AnswerDetail, "NO-AMENDMENT: Keep standard criteria in scope.") ||
+			!strings.Contains(answered.AnswerDetail, "Do not emit left_undone for them.") ||
+			!strings.Contains(answered.AnswerDetail, "request stands as written") {
 			t.Fatalf("unexpected no-amendment conflict: %+v", answered)
 		}
 		return nil

@@ -169,6 +169,7 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			RunID  string
 			Detail string
 		}
+		leftUndoneInvalid bool
 		latestAmendmentAt time.Time
 	)
 
@@ -217,6 +218,9 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				recordQuestion(c.RunID, obs.Field("QUESTION"))
 			} else if q := loopOwnerQuestion(c.Text); q != "" {
 				recordQuestion(c.RunID, q)
+			}
+			if strings.Contains(c.Text, "refused at "+RefusalLeftUndoneInvalid) {
+				leftUndoneInvalid = true
 			}
 			if c.QuestionRef != "" && c.AnswerHead != "" && (c.Status == "answered" || c.Status == "closed") {
 				if _, ok := vantageAnsweredAt[c.ConflictID]; !ok {
@@ -381,6 +385,21 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			return readFailure(err)
 		}
 		dRows.Close()
+
+		var leftUndoneRefusal bool
+		err = r.QueryRow(
+			`SELECT EXISTS(
+			   SELECT 1 FROM events
+			    WHERE kind = ? AND object_type = 'run'
+			      AND json_extract(payload, '$.item_id') = ?
+			      AND json_extract(payload, '$.step') = ?
+			 )`,
+			RefusalKind, itemID, RefusalLeftUndoneInvalid,
+		).Scan(&leftUndoneRefusal)
+		if err != nil {
+			return readFailure(err)
+		}
+		leftUndoneInvalid = leftUndoneInvalid || leftUndoneRefusal
 
 		err = r.QueryRow(
 			`SELECT COALESCE(object_id, ''), COALESCE(json_extract(payload, '$.detail'), '')
@@ -647,6 +666,10 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			fmt.Fprintf(&b, "\n- **Obstacle answered**%s (at `%s`; %s):\n%s\n",
 				runLabel, a.At, a.Via, quoteBriefLines(a.Answer))
 		}
+	}
+	if leftUndoneInvalid {
+		b.WriteString("\n## Left-undone guardrail\n\n")
+		b.WriteString("Standard criteria cannot be listed in `LEFT-UNDONE` / `left_undone`. Omit `LEFT-UNDONE` / `left_undone` unless a live-run criterion genuinely applies.\n")
 	}
 	if detail := strings.TrimSpace(latestJudgeFindings.Detail); detail != "" {
 		b.WriteString("\n## Latest judge findings\n\n")

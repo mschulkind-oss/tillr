@@ -15,6 +15,48 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestRetryBriefRemindsAfterLeftUndoneInvalidConflict(t *testing.T) {
+	f, _ := generatedFixture(t)
+	id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"tools/loader/loader.go"})
+	at := time.Date(2026, 11, 19, 12, 30, 0, 0, time.UTC)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, RefusalKind, "run-left-undone", refusalPayload{
+			Step:   RefusalLeftUndoneInvalid,
+			ItemID: id,
+			Detail: "standard criterion c1 was listed in left_undone",
+		}, at); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:  "conflict-left-undone",
+			ItemID:      id,
+			RunID:       "run-left-undone",
+			Text:        IdenticalRepeatPrefix + " run run-left-undone ended (refused at left-undone-invalid) with the same evidence as the prior run.",
+			Status:      "answered",
+			WaitingOn:   "build",
+			DesignRunID: "run-design-left-undone",
+			AnswerDetail: "NO-AMENDMENT: Keep the standard criterion in scope.\n" +
+				"Do not emit LEFT-UNDONE for it.",
+		}, at.Add(time.Second))
+	})
+
+	guidance, err := itemGuidanceBrief(context.Background(), f.storePath, id, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Design answers",
+		"Do not emit LEFT-UNDONE for it.",
+		"## Left-undone guardrail",
+		"Standard criteria cannot be listed in `LEFT-UNDONE` / `left_undone`.",
+		"Omit `LEFT-UNDONE` / `left_undone` unless a live-run criterion genuinely applies.",
+	} {
+		if !strings.Contains(guidance, want) {
+			t.Fatalf("guidance missing %q:\n%s", want, guidance)
+		}
+	}
+}
+
 func TestReviewedAmendmentSupersedesEarlierRetryReason(t *testing.T) {
 	f, l := generatedFixture(t)
 	id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"tools/loader/loader.go"})

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 
@@ -312,16 +313,105 @@ func stripMarkdownEmphasis(s string) string {
 	return strings.TrimSpace(s)
 }
 
+const (
+	noAmendmentGuidanceLines = 20
+	noAmendmentGuidanceBytes = 4000
+)
+
+// parseNoAmendmentReport returns the marker's bounded report block. Design reports commonly put
+// the useful instruction immediately before or after the terminal answer line; retaining that
+// paragraph prevents a no-change answer from becoming a one-line, context-free signal.
 func parseNoAmendmentReport(log string) (bool, string) {
-	for _, line := range strings.Split(log, "\n") {
-		trimmed := stripMarkdownEmphasis(line)
-		for _, prefix := range []string{"NO-AMENDMENT:", "no-amendment:"} {
-			if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
-				return true, strings.TrimSpace(trimmed[len(prefix):])
-			}
+	lines := strings.Split(strings.ReplaceAll(log, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		value, ok, section := noAmendmentMarker(line)
+		if !ok {
+			continue
 		}
+
+		before := boundedNoAmendmentLines(lines, i, -1)
+		after := boundedNoAmendmentLines(lines, i, 1)
+		if !section {
+			// Keep the terminal marker's inline reason exactly as before for the common case.
+			value = strings.TrimSpace(value)
+		}
+		parts := append(before, value)
+		if value == "" {
+			parts = before
+		}
+		if len(after) > 0 {
+			parts = append(parts, strings.Join(after, "\n"))
+		}
+		return true, strings.TrimSpace(boundedNoAmendmentText(parts))
 	}
 	return false, ""
+}
+
+func noAmendmentMarker(line string) (value string, found, section bool) {
+	trimmed := strings.TrimSpace(line)
+	trimmed = strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+	trimmed = stripMarkdownEmphasis(trimmed)
+	if len(trimmed) >= len("NO-AMENDMENT:") && strings.EqualFold(trimmed[:len("NO-AMENDMENT:")], "NO-AMENDMENT:") {
+		return strings.TrimSpace(trimmed[len("NO-AMENDMENT:"):]), true, false
+	}
+	if strings.EqualFold(trimmed, "NO-AMENDMENT") {
+		return "", true, true
+	}
+	return "", false, false
+}
+
+func boundedNoAmendmentLines(lines []string, marker, direction int) []string {
+	var out []string
+	for i := marker + direction; i >= 0 && i < len(lines) && len(out) < noAmendmentGuidanceLines; i += direction {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			if direction < 0 {
+				if len(out) > 0 {
+					break
+				}
+			}
+			continue
+		}
+		if noAmendmentReportBoundary(line) {
+			break
+		}
+		out = append(out, line)
+	}
+	if direction < 0 {
+		for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+			out[left], out[right] = out[right], out[left]
+		}
+	}
+	return out
+}
+
+func noAmendmentReportBoundary(line string) bool {
+	trimmed := stripMarkdownEmphasis(line)
+	if strings.EqualFold(strings.TrimSuffix(trimmed, "."), "done") ||
+		strings.EqualFold(strings.TrimSuffix(trimmed, "."), "completed") {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") {
+		return true
+	}
+	for _, prefix := range []string{"RESULT:", "NEXT-ACTOR:", "OBSTACLE:", "QUESTION:", "NO-AMENDMENT:", "NO-AMENDMENT"} {
+		if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func boundedNoAmendmentText(parts []string) string {
+	text := strings.Join(parts, "\n")
+	if len(text) <= noAmendmentGuidanceBytes {
+		return text
+	}
+	limit := noAmendmentGuidanceBytes
+	for limit > 0 && !utf8.ValidString(text[:limit]) {
+		limit--
+	}
+	return strings.TrimSpace(text[:limit])
 }
 
 func parseOwnerEscalation(log string) (bool, string) {
