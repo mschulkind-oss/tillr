@@ -1038,3 +1038,103 @@ func readFaultsForTest(t *testing.T, r *store.Reader) map[string]ItemFault {
 	}
 	return faults
 }
+
+// TestMissingWorktreeSettleFaultClearsOncePerRun drives the planner across the D-OD14 bound:
+// the first automatic clear of a missing-worktree settle fault lets the ended run be
+// examined again, and the returning fault for that same run stays held so the planner
+// does not offer the item again.
+func TestMissingWorktreeSettleFaultClearsOncePerRun(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	plan := mustPlan(t, l)[0]
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, plan, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("apply: %v / %v", ok, err)
+	}
+	d := plan.decision
+	wt := l.laneTarget(d.LaneID)
+	_ = os.RemoveAll(wt)
+	detail := "run: run boundary before: resolving " + wt + ": lstat " + wt + ": no such file or directory: a boundary snapshot cannot be taken"
+	hold := func() {
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}, ReasonSettleFailed, detail); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+	}
+	// The run has ended, so its examination is what the planner must re-offer.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().Format("2006-01-02T15:04:05Z07:00")
+		return applyTerminal(tx, run.Record{
+			RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: at, FinishedAt: at,
+			ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit,
+		})
+	})
+
+	hold()
+	if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+		t.Fatalf("first release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)[d.ItemID]; held {
+			t.Fatalf("first boundary-before fault still active")
+		}
+		return nil
+	})
+	offered := false
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == d.ItemID {
+			offered = p.decision.Action == ActionSettle
+		}
+	}
+	if !offered {
+		t.Fatalf("plan after first clear does not re-examine %s", d.ItemID)
+	}
+
+	hold()
+	if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+		t.Fatalf("second release: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if _, held := readFaultsForTest(t, r)[d.ItemID]; !held {
+			t.Fatalf("returning fault for the same run was cleared again")
+		}
+		return nil
+	})
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == d.ItemID && p.decision.Action != ActionHold {
+			t.Fatalf("plan after retained fault = action %s reason %s, want the item held", p.decision.Action, p.decision.Reason)
+		}
+	}
+}
+
+// TestAutoClearRecordedIgnoresEmptyActor checks the run-less lane fallback of the D-OD14 bound:
+// a clear with an empty actor does not reset the bound, while a named non-drain actor does.
+func TestAutoClearRecordedIgnoresEmptyActor(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	at := l.cfg.Now()
+	fault := ItemFault{ItemID: "item-a", LaneID: "lane-x", Reason: ReasonSettleFailed}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return clearItemFaultWith(tx, fault, at, "drain", map[string]any{
+			autoClearField:      missingWorktreeAutoClearKind,
+			"effective_run_id":  "",
+			"effective_lane_id": "lane-x",
+		})
+	})
+	check := func(label string, want bool) {
+		fixtureRead(t, f, func(r *store.Reader) error {
+			got, err := autoClearRecorded(r, missingWorktreeAutoClearKind, "item-a", "", "lane-x")
+			if err != nil {
+				return err
+			}
+			if got != want {
+				t.Fatalf("%s: autoClearRecorded = %v, want %v", label, got, want)
+			}
+			return nil
+		})
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return clearItemFaultWith(tx, fault, at, "", nil) })
+	check("after empty-actor clear", true)
+	fixtureWrite(t, f, func(tx *store.Tx) error { return clearItemFaultWith(tx, fault, at, "operator", nil) })
+	check("after operator clear", false)
+}
