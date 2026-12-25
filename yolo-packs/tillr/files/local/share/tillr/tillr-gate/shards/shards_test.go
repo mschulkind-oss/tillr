@@ -1030,9 +1030,11 @@ func TestDrainNameParity(t *testing.T) {
 	}
 	listCmd := exec.Command("go", "list", "-json", "./...")
 	listCmd.Dir = drainAbs
+	var listStderr bytes.Buffer
+	listCmd.Stderr = &listStderr
 	listOut, err := listCmd.Output()
 	if err != nil {
-		t.Fatalf("go list -json ./... failed: %v", err)
+		t.Fatalf("go list -json ./... failed: %v\n%s", err, &listStderr)
 	}
 	packages, err := parseGoListStream(listOut, false)
 	if err != nil {

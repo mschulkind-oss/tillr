@@ -719,8 +719,9 @@
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
-      "tools/tillr-cli/": [
+      "tools/statemap/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -730,11 +731,29 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
+        "TestSelectAffectedPackagesContractConsumers",
+        "TestSelectionRules"
+      ],
+      "tools/tillr-cli/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
+        "TestCrossModuleSourceScanningEdges",
+        "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
+        "TestDrainSubpackageIsolation",
+        "TestEdgeDigestCacheMatchesUncached",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestHeavyFailuresReplay",
+        "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
+        "TestNarrowedModuleLoadingMatchesFullGraph",
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-drain/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -744,11 +763,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-gate/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -758,11 +779,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-item/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -772,11 +795,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-land/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -786,11 +811,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-loop/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -800,6 +827,7 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
@@ -808,6 +836,7 @@
       ],
       "tools/tillr-roll/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -817,11 +846,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-run/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -831,6 +862,7 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
@@ -839,6 +871,7 @@
       ],
       "tools/tillr-store/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -848,11 +881,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-trace/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -862,11 +897,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-bridge/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -876,11 +913,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-view/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -890,11 +929,13 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr-watch/": [
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -904,12 +945,14 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
       "tools/tillr/": [
         "TestCandidateGateFailsOnUndeclaredGoModule",
         "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
         "TestCrossModuleSourceScanningEdges",
         "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
         "TestDrainSubpackageIsolation",
@@ -919,6 +962,7 @@
         "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
         "TestNarrowedModuleLoadingMatchesFullGraph",
         "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
@@ -936,6 +980,7 @@
       "tools/gate/checks/",
       "tools/gate/go-test-edges.json",
       "tools/go-test-durations.json",
+      "tools/statemap/",
       "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
@@ -968,6 +1013,11 @@
     "read_tests": {
       "tools/gate/go-test-edges.json": [
         "TestResolveLandlockEdgePathsGrantsRepoGateNoPythonHooks",
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
+        "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
+      ],
+      "tools/statemap/": [
+        "TestDrainNameParity",
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
@@ -1032,6 +1082,7 @@
     "reads": [
       "tools/gate/go-test-edges.json",
       "tools/go-test-durations.json",
+      "tools/statemap/",
       "tools/tillr-bridge/",
       "tools/tillr-cli/",
       "tools/tillr-drain/",
@@ -1457,7 +1508,7 @@
         "TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder",
         "TestClaudeFooterRunGetsNoDeliveryServer",
         "TestClaudeRefusedReplayRecordsCallNotHeldWithoutMessageFallback",
-        "TestCommandRunUsesAndRemovesPerRunTmpDir",
+        "TestCommandRunPinsTempDirsToScratchAndReleasesRunTmpDir",
         "TestDefaultBriefTemplateHasNoRepoSpecificRules",
         "TestEachAdapterPreflightAcceptsABracePairStagingStated",
         "TestEveryAdapterDeclaresPauseKindAndREADMEAgrees",
@@ -1480,9 +1531,9 @@
         "TestPiLastTurnProviderErrorIsAFailedRun",
         "TestPiPauseAtGapAndStraggler",
         "TestPiRecoveredProviderErrorIsAnOrdinaryExit",
+        "TestPiRunPinsTempDirsToScratchAndReleasesRunTmpDir",
         "TestPiRunPreservesOuterTmpDirWhenNested",
         "TestPiRunRemovesTmpDirOnNonZeroExit",
-        "TestPiRunUsesAndRemovesPerRunTmpDir",
         "TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter",
         "TestPolicyAdapterNamesUseInstalledExecutables",
         "TestPolicyAdapterSourceAndExplicitPaths",

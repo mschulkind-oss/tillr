@@ -118,7 +118,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 		installWantRO = append(installWantRO, filepath.Join(repoRoot, "tools", program.Module))
 	}
 
-	shardsWantRO := []string{filepath.Join(repoRoot, "tools/gate/go-test-edges.json")}
+	// The graph includes tillr modules that replace statemap with a local module.
+	shardsWantRO := []string{
+		filepath.Join(repoRoot, "tools/gate/go-test-edges.json"),
+		filepath.Join(repoRoot, "tools/statemap"),
+	}
 	for _, m := range mods {
 		shardsWantRO = append(shardsWantRO, filepath.Join(repoRoot, m))
 	}
@@ -242,10 +246,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			wantRO:      shardsWantRO,
 		},
 		{
-			name:        "tillr-gate/goaffected narrowed to TestSelectionRules reads tools/tillr-roll",
+			name:        "tillr-gate/goaffected narrowed to TestSelectionRules reads statemap and tillr-roll",
 			importPath:  "github.com/mschulkind-oss/tillr-gate/goaffected",
 			activeTests: []string{"TestSelectionRules"},
 			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
 				filepath.Join(repoRoot, "tools/tillr-roll"),
 			},
 		},
@@ -270,10 +275,11 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
-			name:        "tillr-gate/shards narrowed to TestDrainNameParity reads tools/tillr-roll",
+			name:        "tillr-gate/shards narrowed to TestDrainNameParity reads statemap and tillr-roll",
 			importPath:  "github.com/mschulkind-oss/tillr-gate/shards",
 			activeTests: []string{"TestDrainNameParity"},
 			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
 				filepath.Join(repoRoot, "tools/tillr-roll"),
 			},
 		},
