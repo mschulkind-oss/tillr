@@ -576,7 +576,7 @@ func TestRecoverClearedSettleFaultCandidatesSkipsInertHistory(t *testing.T) {
 		return appendEffect(tx, candidateSupersededKind, "run-superseded", map[string]string{}, l.cfg.Now())
 	})
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		args := []any{itemFaultClearedKind, StateInQueue, ReasonSettleFailed, candidateSupersededKind, examinationDoneKind, RefusalKind}
+		args := []any{itemFaultClearedKind, StateInQueue, ReasonSettleFailed, candidateSupersededKind, examinationDoneKind, RefusalKind, itemTerminalSettledKind}
 		plan, err := r.Query("EXPLAIN QUERY PLAN "+recoverableSettleFaultClearsSQL, args...)
 		if err != nil {
 			return err

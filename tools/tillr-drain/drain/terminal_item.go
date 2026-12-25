@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -29,7 +30,7 @@ import (
 const (
 	// ReasonItemAlreadyTerminal is the settle decision for such a run.
 	ReasonItemAlreadyTerminal = "item-already-terminal"
-	itemTerminalSettledKind   = "drain.item-already-terminal"
+	itemTerminalSettledKind   = runhistory.ItemTerminalSettledKind
 	runEndedItemClosedKind    = "drain.run-ended-item-closed"
 )
 
@@ -284,6 +285,17 @@ func (l *Loop) settleTerminalItem(ctx context.Context, work *pendingWork, found 
 			body.Detail = fmt.Sprintf("%s was already %s when run %s's landing finished: the trunk carries the change, and the item's state and verdicts were left as they were", d.ItemID, state, runID)
 		}
 		at := l.cfg.Now().UTC()
+		// A settle-failed hold on this item is stale once the item is terminal: clear it
+		// here, before the settlement is recorded, so the run is settled and not held.
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		if f, held := faults[d.ItemID]; held && f.Reason == ReasonSettleFailed {
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+		}
 		if err := appendEffect(tx, examinationDoneKind, runID, struct{}{}, at); err != nil {
 			return err
 		}
@@ -632,4 +644,65 @@ func isHexSHA(s string) bool {
 		}
 	}
 	return true
+}
+
+// releaseTerminalSettleFaults clears active settle-failed holds whose item is already
+// lifecycle-finished, closed included. Such a hold only refuses a settlement the finished
+// item no longer takes. Clearing it leaves the item in its finished state: nothing is reopened.
+func (l *Loop) releaseTerminalSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for id, f := range faults {
+			if f.Reason == ReasonSettleFailed {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		slices.Sort(ids)
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			state, kind, err := readItemStateAndKind(tx.Reader(), id)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !lifecycleFor(declared.Parsed, kind).IsFinished(state) {
+				continue
+			}
+			f := faults[id]
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range cleared {
+		l.reportf("loop: cleared stale %s hold on finished item %s; the item stays finished\n", f.Reason, f.ItemID)
+	}
+	return nil
 }

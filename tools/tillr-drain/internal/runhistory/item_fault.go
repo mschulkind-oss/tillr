@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	ItemFaultKind              = faults.HeldKind
-	ItemFaultClearedKind       = faults.ClearedKind
+	ItemFaultKind        = faults.HeldKind
+	ItemFaultClearedKind = faults.ClearedKind
+	// ItemTerminalSettledKind records that a run was settled as item-already-terminal:
+	// its item was already terminal when the run was examined, so nothing was gated or landed.
+	ItemTerminalSettledKind    = "drain.item-already-terminal"
 	ReasonCandidateMismatch    = "candidate-record-mismatch"
 	ReasonDefinitionSyncFailed = "definition-sync-failed"
 	ReasonLandHarnessError     = "land-harness-error"
@@ -137,4 +140,11 @@ func ClearUnrunNode(ctx context.Context, storePath, runID string) error {
 		_, err = tx.Exec(`DELETE FROM node_runs WHERE run_id=? AND outcome='running'`, runID)
 		return err
 	})
+}
+
+// RunTerminalSettled reports whether runID was settled as item-already-terminal.
+func RunTerminalSettled(r *store.Reader, runID string) (bool, error) {
+	var found int
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_id = ? AND kind = ?)`, runID, ItemTerminalSettledKind).Scan(&found)
+	return found != 0, err
 }

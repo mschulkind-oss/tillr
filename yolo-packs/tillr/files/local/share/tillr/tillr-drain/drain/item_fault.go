@@ -925,7 +925,9 @@ const recoverableSettleFaultClearsSQL = `SELECT i.item_id, e.payload
 	  AND NOT EXISTS (SELECT 1 FROM events s
 		WHERE s.object_id=json_extract(e.payload, '$.run_id') AND s.kind=?)
 	  AND NOT EXISTS (SELECT 1 FROM events s
-		WHERE s.object_id=json_extract(e.payload, '$.run_id') AND s.kind IN (?, ?) AND s.seq>e.seq)`
+		WHERE s.object_id=json_extract(e.payload, '$.run_id') AND s.kind IN (?, ?) AND s.seq>e.seq)
+	  AND NOT EXISTS (SELECT 1 FROM events t
+		WHERE t.object_id=json_extract(e.payload, '$.run_id') AND t.kind=?)`
 
 // recoverClearedSettleFaultCandidates restores a cleared settle-failed fault's
 // pinned, verified candidate for settlement when its candidate record was not
@@ -949,7 +951,7 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 			return nil
 		}
 		rows, err := r.Query(recoverableSettleFaultClearsSQL, itemFaultClearedKind, def.Parsed.Ready, ReasonSettleFailed,
-			candidateSupersededKind, examinationDoneKind, RefusalKind)
+			candidateSupersededKind, examinationDoneKind, RefusalKind, itemTerminalSettledKind)
 		if err != nil {
 			return err
 		}

@@ -758,16 +758,27 @@ func FoldPendingHistoryWithMeta(r *store.Reader, seq int64, s *PendingHistorySta
 				work.GateStall = nil
 			}
 			if fault.Reason == runhistory.ReasonSettleFailed && fault.RunID != "" {
-				clearedSettleFault[fault.RunID] = true
-				if work := byRun[fault.RunID]; work != nil && work.Candidate != nil {
-					work.Examining = false
-					work.Examiner = nil
-					work.ExaminationStartedAt = time.Time{}
-					work.Gated = false
-					if work.Done {
-						work.Done = false
-						work.LaneReleased = true
-						markHydrate(work)
+				// A run settled as item-already-terminal stays settled: clearing its hold
+				// never reopens its examination.
+				terminal := false
+				if r != nil {
+					var err error
+					if terminal, err = runhistory.RunTerminalSettled(r, fault.RunID); err != nil {
+						return err
+					}
+				}
+				if !terminal {
+					clearedSettleFault[fault.RunID] = true
+					if work := byRun[fault.RunID]; work != nil && work.Candidate != nil {
+						work.Examining = false
+						work.Examiner = nil
+						work.ExaminationStartedAt = time.Time{}
+						work.Gated = false
+						if work.Done {
+							work.Done = false
+							work.LaneReleased = true
+							markHydrate(work)
+						}
 					}
 				}
 			}
