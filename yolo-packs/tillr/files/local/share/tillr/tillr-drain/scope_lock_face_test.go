@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -148,7 +149,7 @@ func stopScopeLoop(t *testing.T, p *scopeLoopProcess) {
 	}
 	p.stopped = true
 	// Stop both the drain and its blocked probe before closing the FIFO.
-	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	_ = procgroup.Kill(p.cmd.Process.Pid)
 	if p.probe != nil {
 		_ = p.probe.Close()
 	}
