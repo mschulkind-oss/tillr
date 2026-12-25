@@ -3126,14 +3126,16 @@
     ],
     "read_tests": {
       ".justfile": [
-        "TestCheckRollingEnabled"
+        "TestCheckRollingEnabled",
+        "TestWhaleOperatingManualFreshness"
       ],
       ".tillr.toml": [
         "TestAgentsGuideLinksResolve"
       ],
       "AGENTS.md": [
         "TestAgentsGuideLinksResolve",
-        "TestAgentsGuideStaysWithinBriefingBudget"
+        "TestAgentsGuideStaysWithinBriefingBudget",
+        "TestWhaleOperatingManualFreshness"
       ],
       "config/tillr/backend-policy.json": [
         "TestAgentsGuideLinksResolve"
@@ -3144,7 +3146,8 @@
       ],
       "docs/": [
         "TestAgentsGuideLinksResolve",
-        "TestCheckRollingEnabled"
+        "TestCheckRollingEnabled",
+        "TestWhaleOperatingManualFreshness"
       ],
       "docs/reference/tillr-consumer-contract.md": [
         "TestConsumerContractStaticPositiveAndNegative"
@@ -3174,7 +3177,8 @@
         "TestNoFlagTable",
         "TestRefusedPushDocumented",
         "TestSeedRetirementDocumented",
-        "TestWorkerRefusalSessionDocumented"
+        "TestWorkerRefusalSessionDocumented",
+        "TestWhaleOperatingManualFreshness"
       ],
       "tools/tillr-gate/": [
         "TestCallout",
@@ -3189,7 +3193,8 @@
         "TestCommentIntakeDocumented",
         "TestConsumerContractStaticPositiveAndNegative",
         "TestNoFlagTable",
-        "TestSeedRetirementDocumented"
+        "TestSeedRetirementDocumented",
+        "TestWhaleOperatingManualFreshness"
       ],
       "tools/tillr-land/": [
         "TestCallout",
@@ -3247,7 +3252,8 @@
       ],
       "tools/tillr/": [
         "TestCheckRollingEnabled",
-        "TestConsumerContractStaticPositiveAndNegative"
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestWhaleOperatingManualFreshness"
       ],
       "yolo-packs/tillr/README.md": [
         "TestCheckRollingEnabled",

@@ -4,6 +4,8 @@ Docs: [charter](docs/charter.md), [operating principles](docs/operating-principl
 
 **The whale** ([defined in the authority reference](./docs/reference/authority-not-approval.md#terms)) is the coordinating AI session that operates tillr on the owner's behalf - steering the drain, filing items, and clearing faults - distinct from a lane worker, which builds one item in one lane.
 
+**Operating the drain? Start with the [whale operating manual](./docs/reference/whale-operating-manual.md).** Run its live inspection before explaining lane counts, item stops, or drain health.
+
 Standing owner rulings and core decision principles live in [`docs/reference/operating-rulings.md`](./docs/reference/operating-rulings.md); read them before changing queue priority, holds, dispatch, or escalation.
 
 ## Landing a lane: verified candidates
