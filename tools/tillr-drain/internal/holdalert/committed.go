@@ -69,6 +69,13 @@ type committedPayload struct {
 	Since     string `json:"since,omitempty"`
 }
 
+const (
+	// offerCheckKind and endingCallFailedKind are the tillr-run events a worker's in-session
+	// land refusals record.
+	offerCheckKind       = "run.offer-check"
+	endingCallFailedKind = "run.ending-call-failed"
+)
+
 // LiveCommittedRun is one running run eligible for run-committed observation.
 type LiveCommittedRun struct {
 	RunID     string
@@ -79,6 +86,10 @@ type LiveCommittedRun struct {
 	// LastActivityMS is the newest run.activity or run.progress timestamp the run has
 	// recorded, in Unix milliseconds, or zero when it has none.
 	LastActivityMS int64
+	// OfferRetrying is true while the run's newest offer-check evidence is a refusal: a
+	// run.ending-call-failed, or a run.offer-check whose result is not pass. The worker is
+	// still retrying its ending call in-session, so it is not idle on its commit.
+	OfferRetrying bool
 }
 
 // CommittedSnapshot holds the store state needed to plan run-committed changes
@@ -124,6 +135,11 @@ FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'
 	}
 	for i := range live {
 		live[i].LastActivityMS = activity[live[i].RunID]
+		retrying, err := offerCheckRetrying(r, live[i].RunID)
+		if err != nil {
+			return CommittedSnapshot{}, err
+		}
+		live[i].OfferRetrying = retrying
 	}
 
 	open := map[string]string{}
@@ -146,6 +162,23 @@ FROM runs r LEFT JOIN items i ON i.item_id = r.item_id WHERE r.state = 'running'
 		return CommittedSnapshot{}, err
 	}
 	return CommittedSnapshot{Live: live, Open: open, OpenSinceMS: openSince}, nil
+}
+
+// offerCheckRetrying reports whether a run's newest offer-check evidence is a refusal. A
+// run.ending-call-failed, or a run.offer-check whose result is not "pass", counts; a passing
+// check recorded after a refusal clears it, so the watchdog re-arms.
+func offerCheckRetrying(r *store.Reader, runID string) (bool, error) {
+	var kind, result string
+	err := r.QueryRow(`SELECT kind, COALESCE(json_extract(payload, '$.result'), '') FROM events
+WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
+		runID, offerCheckKind, endingCallFailedKind).Scan(&kind, &result)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return kind == endingCallFailedKind || result != "pass", nil
 }
 
 // newestActivity returns, for each running run, the newest run.activity or run.progress
@@ -175,6 +208,10 @@ func PlanCommittedSnapshot(snap CommittedSnapshot, inspectLane func(laneID strin
 	var changes []CommittedChange
 	active := map[string]bool{}
 	for _, x := range snap.Live {
+		if x.OfferRetrying {
+			// A worker retrying a refused ending call is alive and in-session, not idle.
+			continue
+		}
 		st, err := inspectLane(x.LaneID)
 		if err != nil {
 			continue
