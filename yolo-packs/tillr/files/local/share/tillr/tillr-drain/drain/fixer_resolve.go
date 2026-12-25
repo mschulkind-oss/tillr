@@ -1528,21 +1528,23 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 	checkedTip = currentTip
 	work, releaseWork, err := l.acquireDetachedWorktree(ctx, checkedTip)
 	if err != nil {
+		detail := fmt.Sprintf("pre-dispatch tip worktree checkout at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, err)
 		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
 			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
-			fmt.Sprintf("pre-dispatch tip worktree checkout at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, err),
+			detail,
 			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "error": err.Error()})
-		return false, checkedTip, nil
+		return false, checkedTip, Externalf("%s", detail)
 	}
 	defer releaseWork()
 
 	disabledAtTip, disabledErr := fixer.DisabledSelectorsAtDir(work)
 	if disabledErr != nil {
+		detail := fmt.Sprintf("pre-dispatch disabled-tests read at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, disabledErr)
 		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
 			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
-			fmt.Sprintf("pre-dispatch disabled-tests read at %s for %s failed: %v", shortSHA(checkedTip), d.ItemID, disabledErr),
+			detail,
 			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "error": disabledErr.Error()})
-		return false, checkedTip, nil
+		return false, checkedTip, Externalf("%s", detail)
 	}
 
 	// A check the tip no longer declares in any tier or scope (retired, or never declared)
@@ -1652,13 +1654,14 @@ func (l *Loop) verifyTrunkFixerBeforeDispatch(ctx context.Context, d Decision) (
 		}
 	}
 
-	// Outcome 5a: machinery error or stall -> never resolve as green, keep queued, record replay-unknown alarm.
+	// Outcome 5a: machinery error or stall -> never resolve as green, hold item with stage-failed, record replay-unknown alarm.
 	if len(machineryErrors) > 0 {
+		detail := fmt.Sprintf("pre-dispatch tip verification for %s at %s could not judge: %s", d.ItemID, shortSHA(checkedTip), strings.Join(machineryErrors, "; "))
 		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
 			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
-			fmt.Sprintf("pre-dispatch tip verification for %s at %s could not judge: %s", d.ItemID, shortSHA(checkedTip), strings.Join(machineryErrors, "; ")),
+			detail,
 			map[string]any{"fixer_item": d.ItemID, "checked_tip": checkedTip, "errors": machineryErrors})
-		return false, checkedTip, nil
+		return false, checkedTip, Externalf("%s", detail)
 	}
 
 	l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)

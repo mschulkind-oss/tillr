@@ -247,7 +247,7 @@ func JudgeRequired(ctx context.Context, cfg HeavyJudgeConfig, dir, id, base, hea
 			return JudgeHeavy(ctx, cfg, dir, id)
 		case check.Scope == "tree" && check.Tier == "fast":
 			return judgeDeclaration(ctx, cfg, dir, id, "--fast-tree", "", "", meta)
-		case check.Scope == "change" && check.Tier == "heavy":
+		case check.Scope == "change" && (check.Tier == "heavy" || check.Tier == "fast"):
 			if base == "" || head == "" {
 				return nil, drainmodel.Externalf("required change check %s has no bound base/head", id)
 			}

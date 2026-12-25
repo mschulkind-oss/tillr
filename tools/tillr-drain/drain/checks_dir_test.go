@@ -231,6 +231,8 @@ func TestProcessStepsJudgeRequiredRoutesManifestChecks(t *testing.T) {
 	}
 	writeForkFile(t, filepath.Join(root, checks, "go-affected.json"),
 		`{"id":"go-affected","label":"Affected Go tests","scope":"change","tier":"heavy","timeout_ms":3000,"reads":["src/"],"command":`+string(command)+`}`)
+	writeForkFile(t, filepath.Join(root, checks, "change-fast.json"),
+		`{"id":"change-fast","label":"Fast change check","scope":"change","tier":"fast","budget_ms":1000,"reads":["src/"],"command":`+string(command)+`}`)
 	writeForkFile(t, filepath.Join(root, "src/app.go"), "package src\nconst Version = 2\n")
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-qm", "new checks and source")
@@ -242,6 +244,7 @@ func TestProcessStepsJudgeRequiredRoutesManifestChecks(t *testing.T) {
 	}{
 		{name: "tree fast fails", id: "format", want: "fail"},
 		{name: "change heavy gets range", id: "go-affected", base: base, head: head, want: "pass"},
+		{name: "change fast gets range", id: "change-fast", base: base, head: head, want: "pass"},
 		{name: "tree heavy unchanged", id: "heavy-check", want: "pass"},
 		{name: "missing base", id: "go-affected", head: head, errText: "no bound base/head"},
 		{name: "missing head", id: "go-affected", base: base, errText: "no bound base/head"},

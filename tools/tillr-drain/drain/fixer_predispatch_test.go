@@ -538,7 +538,7 @@ func TestPreDispatchTipVerification_PartialPassStillFailAbsentAndErrors(t *testi
 		writeForkFile(t, filepath.Join(f.root, "base.txt"), "broken build\n")
 		runGit(t, f.root, "commit", "-qam", "break build")
 
-		// First: machinery error -> must NOT close, must keep queued (0 staged), must record TrunkReplayUnknown alarm.
+		// First: machinery error -> must NOT close, must hold with stage-failed (0 staged), must record TrunkReplayUnknown alarm.
 		l.cfg.Steps = &predispatchTestSteps{
 			Steps: l.cfg.Steps,
 			fn: func(ctx context.Context, dir, checkID, selector string) (HeavyCheck, error) {
@@ -553,6 +553,13 @@ func TestPreDispatchTipVerification_PartialPassStillFailAbsentAndErrors(t *testi
 		gotAlarms := activeAlarmKinds(t, f.storePath)
 		if _, ok := gotAlarms[alarms.TrunkReplayUnknown]; !ok {
 			t.Fatalf("expected %s alarm on machinery error, got %+v", alarms.TrunkReplayUnknown, gotAlarms)
+		}
+		var faultReason string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.reason'), '') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, itemFaultKind, fixerID).Scan(&faultReason)
+		})
+		if faultReason != ReasonStageFailed {
+			t.Fatalf("active item fault reason = %q, want %q (must hold instead of hot-looping)", faultReason, ReasonStageFailed)
 		}
 
 		// Second: compile error -> dispatches with compiler output in brief.
