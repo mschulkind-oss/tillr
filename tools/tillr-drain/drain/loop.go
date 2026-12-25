@@ -4506,7 +4506,10 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		if err := l.recordBackendWindow(ctx, record); err != nil {
 			return laneOutcome{err: err}
 		}
-		l.countInfrastructureFailure(result, request.ItemID)
+		if !isStaleSessionEnding(decision, record, log) {
+			// A stale resumed session is not a backend failure, so it does not extend the streak.
+			l.countInfrastructureFailure(result, request.ItemID)
+		}
 		held, err := l.recordInfrastructureFailure(ctx, decision, record, log)
 		if err != nil {
 			return laneOutcome{err: err}

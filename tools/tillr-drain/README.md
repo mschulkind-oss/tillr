@@ -973,6 +973,11 @@ failure (backend, end cause and normalized error words) holds the item as
 `infrastructure-repeat` until `tillr drain clear-fault`. No automatic probe or timer spends
 work on a closed backend.
 
+A run that resumed a session the harness no longer has ends with the same "no conversation
+found" diagnostic every time. That ending is not a repeat of an infrastructure failure: it
+never holds the item, it does not extend the infrastructure streak, and the retry starts a
+fresh session with the full brief.
+
 ```sh
 tillr-drain probe-backend --store .tillr/state.db --backend <name> [--policy <path> | --profile <name>] [--route <model>]
 tillr-drain probe-backend --store .tillr/state.db --backend <name> -- <smoke-check-command> <args>

@@ -243,3 +243,61 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 		t.Fatalf("alarm text still contains ': ---': %q", text)
 	}
 }
+
+// A resumed session the harness no longer has ends with the same diagnostic every time.
+// That is the item's stale session, not a broken backend, so two such endings are not a
+// repeat of an infrastructure failure and never hold the item as infrastructure-repeat.
+func TestStaleResumedSessionEndingsNeverRepeatInfrastructureHold(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	const stale = "62043222-24f6-4f6f-bea9-5aa0b4e1e7d8"
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{SessionTurn: true, Backend: "claude"}}
+	ending := func(id string) run.Record {
+		return run.Record{RunID: id, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "claude", Route: "model",
+			State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+			StderrTail: "No conversation found with session ID: " + stale + "\n"}
+	}
+	for i, id := range []string{"run-stale-1", "run-stale-1-restart"} {
+		held, err := l.recordInfrastructureFailure(context.Background(), d, ending(id), "")
+		if err != nil || held {
+			t.Fatalf("stale-session ending %d = (%v, %v), want recoverable without a repeat hold", i+1, held, err)
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault := faults[d.ItemID]; fault.Reason != "" {
+			t.Fatalf("stale-session endings left item fault %+v", fault)
+		}
+		return nil
+	})
+}
+
+// The retry after a stale-session ending starts a new session with the full brief instead
+// of resuming the session the harness no longer has.
+func TestStaleResumedSessionRetryStartsFresh(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	const stale = "62043222-24f6-4f6f-bea9-5aa0b4e1e7d8"
+	prior := run.Record{
+		RunID: "failed-stale", ItemID: "item-a", LaneID: "lane-1", Backend: "claude", Route: "model",
+		State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit, StartedAt: "2026-12-25T10:00:00Z", FinishedAt: "2026-12-25T10:00:01Z",
+		StderrTail: "No conversation found with session ID: " + stale + "\n",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, prior) })
+	req := run.Request{RunID: "retry", ItemID: "item-a", LaneID: "lane-1", Backend: "claude", Command: []string{"run-claude", "--model", "model"}, SessionTurn: true}
+	d := Decision{InfrastructureFrom: prior.RunID, RunRequest: &req, WorkerSessionReason: "resumed-worker"}
+	spec := StageSpec{SessionID: stale}
+	if err := l.stageInfrastructureSession(context.Background(), &d, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if !req.FreshSession || req.SessionTurn || req.ResumePrompt != "" {
+		t.Fatalf("stale-session retry request = %+v, want a fresh full-brief session", req)
+	}
+	if spec.SessionID != "" {
+		t.Fatalf("stale-session retry kept session %q", spec.SessionID)
+	}
+	if d.WorkerSessionReason != "session-missing" {
+		t.Fatalf("worker session reason = %q, want session-missing", d.WorkerSessionReason)
+	}
+}

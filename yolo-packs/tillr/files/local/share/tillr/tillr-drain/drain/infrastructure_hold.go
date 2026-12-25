@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -193,6 +194,20 @@ func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec
 		d.WorkerSessionReason = "session-collision"
 		return nil
 	}
+	if isStaleSessionRecord(rec) {
+		// The harness no longer has the recorded session, so resuming it repeats the ending.
+		// A fresh session with the full brief replaces it, as a colliding one does.
+		d.RunRequest.FreshSession = true
+		d.RunRequest.SessionTurn = false
+		d.RunRequest.ResumePrompt = ""
+		spec.SessionID = ""
+		d.DesignerSessionID = ""
+		if strings.HasPrefix(d.DesignerReason, "resumed-") {
+			d.DesignerReason = "resume-failed"
+		}
+		d.WorkerSessionReason = "session-missing"
+		return nil
+	}
 	if d.RunRequest.SessionTurn {
 		return nil
 	}
@@ -233,6 +248,7 @@ type infrastructureFailure struct {
 	Detail       string `json:"detail"`
 	Collision    bool   `json:"session_collision,omitempty"`
 	FreshSession bool   `json:"fresh_session,omitempty"`
+	StaleSession bool   `json:"stale_session,omitempty"`
 }
 
 func readRecordedInfrastructureFailure(r *store.Reader, itemID, field, value string) (infrastructureFailure, error) {
@@ -259,6 +275,22 @@ func isBackendFailureFor(d Decision, rec run.Record, log string) bool {
 	return classifyDecisionAttempt(d, rec, log) == AttemptInfrastructure && (!refusal || reset.IsZero())
 }
 
+// isStaleSessionEnding reports whether a run that resumed a recorded session ended because
+// the harness no longer has that session. Retrying the same id repeats the same ending, so it
+// is the item's stale session, not a broken backend: it is never a repeat of an infrastructure
+// failure, and it is not counted toward the infrastructure streak.
+func isStaleSessionEnding(d Decision, rec run.Record, log string) bool {
+	if d.RunRequest == nil || d.RunRequest.FreshSession || !(d.RunRequest.Resume || d.RunRequest.SessionTurn) {
+		return false
+	}
+	return internalplanner.IsMissingSessionFailure(rec, log)
+}
+
+// isStaleSessionRecord reports whether a saved ending that the retry resumes is a stale session.
+func isStaleSessionRecord(rec *run.Record) bool {
+	return rec != nil && internalplanner.IsMissingSessionFailure(*rec, logTail(rec.ArtifactRefs))
+}
+
 // Record the measured words at settlement. Compare failures of the same execution
 // slot, not unrelated nodes. Clearing the item fault starts a new comparison.
 func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec run.Record, log string) (bool, error) {
@@ -278,6 +310,7 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 		RunID: rec.RunID, Backend: rec.Backend, Node: d.Seat,
 		Cause: rec.State + ":" + rec.EndCause, Words: normalizeEvidence(infrastructureWords(rec, log), rec.RunID),
 		Detail: infrastructureDetail(rec, log), Collision: isSessionIDCollisionRecord(&rec) || isSessionIDCollision(log),
+		StaleSession: isStaleSessionEnding(d, rec, log),
 	}
 	if d.RunRequest != nil {
 		failure.Node += ":" + d.RunRequest.Node
@@ -315,6 +348,11 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 		}
 		if err := appendEffectOn(tx, infrastructureFailureKind, "item", d.ItemID, failure, l.cfg.Now()); err != nil {
 			return err
+		}
+		if failure.StaleSession {
+			// The retry starts a fresh session (stageInfrastructureSession), so this ending
+			// is recoverable and never a repeat of the one before it.
+			return nil
 		}
 		if failure.Collision && (!failure.FreshSession || !prior.Collision) {
 			return nil
