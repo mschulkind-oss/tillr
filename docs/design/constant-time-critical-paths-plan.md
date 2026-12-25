@@ -2,7 +2,7 @@
 title: "Constant-time critical paths across tillr: implementation plan"
 status: accepted
 stage: BUILT
-updated: 2026-12-24
+updated: 2026-12-25
 planning-actions: none
 depends-on:
   - ./constant-time-critical-paths.md
@@ -20,6 +20,8 @@ vantage:
 Tasks `ct0` through `ct6` are built. `active_item_work`, `active_item_pending_events`, `active_item_faults`, `heavy_proof_summary`, and `control_room_rollups` are maintained incrementally; state, filesystem, Git, watch, Observatory, and landing reads now use the designed bounded shapes. The final Principle Zero suite registers the migrated critical queries in the fast gate and compares deterministic work for `100` versus `100,000` historical rows in the heavy gate.
 
 All code-build parent decisions ([`OQ-CT1`](./constant-time-critical-paths.md#OQ-CT1) through [`OQ-CT5`](./constant-time-critical-paths.md#OQ-CT5) and [`D-CT1`](./constant-time-critical-paths.md#D-CT1)) are settled and built, and [`D-CT2`](./constant-time-critical-paths.md#D-CT2) scopes graduation strictly to `docs/` without Go source edits. No planning actions remain.
+
+[`D-CT3`](./constant-time-critical-paths.md#D-CT3) (2026-12-25) later changed how the `ct6` scale test samples wall time. The filed request that reported the flaky test carries that change, so this plan adds no task for it. The work is in `tools/tillr/store/critical_path_guard_test.go` and its synchronized mirror under `yolo-packs/`; the gate registrations do not change.
 
 ## Ground truth on HEAD
 
@@ -135,6 +137,6 @@ Create the repository-wide critical-query registry required by [`OQ-CT5`](./cons
 - **Waits on questions:** none
 - **Criteria:**
   - **c1:** The query registry covers the migrated critical SQL in `tools/tillr/`, `tools/tillr-drain/`, `tools/tillr-view/`, `tools/tillr-watch/`, `tools/tillr-item/`, and `tools/tillr-land/`; failures identify the query and plan step.
-  - **c2:** Deterministic row/entry counters are the hard assertion for equivalent active state at `100` and `100,000` historical rows; the wall-time ratio is secondary, uses at most the designed `2x` bound, and applies the `5 ms` floor in the heavy suite only.
+  - **c2:** Deterministic row/entry counters are the hard assertion for equivalent active state at `100` and `100,000` historical rows; the wall-time ratio is secondary, uses at most the designed `2x` bound, and applies the `5 ms` floor in the heavy suite only. (How the time is sampled was later changed by [`D-CT3`](./constant-time-critical-paths.md#D-CT3).)
   - **c3:** Gate registrations place the plan suite in fast pre-gate and the synthetic scale suite in the heavy gate, with no whole-module wrapper added to a lane criterion.
   - **c4:** Targeted fast guard tests and the named heavy scale test pass, and touched Go mirrors are synchronized with `just pack-sync` in each implementation commit.

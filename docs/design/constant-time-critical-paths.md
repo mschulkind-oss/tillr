@@ -2,7 +2,7 @@
 title: "Constant-time critical paths across tillr: eliminating history-scaled queries, walks, and folds"
 status: accepted
 stage: BUILT
-updated: 2026-12-24
+updated: 2026-12-25
 tags: [design, performance, complexity, sqlite, drain, view, watch, land, gate]
 summary: "Built algorithmic-complexity architecture for tillr's scheduling, reconciliation, watch, landing, filesystem, and Observatory paths, with fast EXPLAIN QUERY PLAN guards and a heavy 100-versus-100,000 scale-invariance suite."
 next: "Keep the Principle Zero query registry and scale guard current as critical paths evolve."
@@ -12,7 +12,7 @@ vantage:
 
 # Constant-time critical paths across `tillr`: eliminating history-scaled queries, walks, and folds
 
-**Status:** 2026-12-24. Built. Tasks `ct0` through `ct6` are complete: the migrated critical paths use active-set projections and indexes, bounded filesystem and Git walks, keyset archive pages, and the fast query-plan plus heavy scale-invariance guards. The audit was originally refreshed against commit `bc43aaf041a8`; implementation ownership was re-surveyed at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8`, confirmed at `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57`, and reconciled for `state.db` projection package ownership at `b56b8f21b53d` (following the initial `c69af0f8` audit).
+**Status:** 2026-12-24. Built. Tasks `ct0` through `ct6` are complete: the migrated critical paths use active-set projections and indexes, bounded filesystem and Git walks, keyset archive pages, and the fast query-plan plus heavy scale-invariance guards. The audit was originally refreshed against commit `bc43aaf041a8`; implementation ownership was re-surveyed at `91e69daa9f8993ab85c4a6c8056c3f832db6d0e8`, confirmed at `ce3e85189473323ec1e0b05d5e91c3fd1a70ec57`, and reconciled for `state.db` projection package ownership at `b56b8f21b53d` (following the initial `c69af0f8` audit). On 2026-12-25 [`D-CT3`](#D-CT3) changed how the scale guard samples wall time; the ledger's Built column says whether that change has shipped.
 
 > **In short.** `tillr`'s critical paths now use active work or recent deltas instead of total repository history. Incremental projections, cursor-based reads, covering and partial indexes, Tier-2 telemetry, active-set directory indexes, keyset-paginated [Observatory](../reference/observatory-redesign.md) (`tillr-view`) archives, and bounded Git walks make runtime independent of store age; mechanical `EXPLAIN QUERY PLAN` and synthetic `100k`-row scale-invariance tests prevent regressions from landing again.
 
@@ -24,7 +24,7 @@ vantage:
 
 **Start at** [Section 2](#2-complexity-inventory-verified-wrong-scaling-offenders) for the verified audit, then [Section 3](#3-target-architecture-five-mechanisms-for-o1-and-odelta-critical-paths) and [Section 4](#4-principle-zero-mechanical-regression-guards).
 
-**Needs your ruling:** None - two owner rulings ([`OQ-CT1`](#OQ-CT1), [`OQ-CT5`](#OQ-CT5)) and five designer's decisions ([`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4), [`D-CT1`](#D-CT1), [`D-CT2`](#D-CT2); owner may overturn) are recorded in the [Decision Ledger](#decision-ledger).
+**Needs your ruling:** None - two owner rulings ([`OQ-CT1`](#OQ-CT1), [`OQ-CT5`](#OQ-CT5)) and six designer's decisions ([`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4), [`D-CT1`](#D-CT1), [`D-CT2`](#D-CT2), [`D-CT3`](#D-CT3); owner may overturn) are recorded in the [Decision Ledger](#decision-ledger).
 
 **Reads with:** [Companion implementation plan](./constant-time-critical-paths-plan.md) (surveyed implementation slices; the first task profiles the incident before choosing a seam), [Tiered storage and semantic event compaction](./tiered-storage-and-event-compaction.md) (accepted companion design owning `.tillr/telemetry.db`, `history.db`, and `.tillr/archive/`), [Own-process write bytes and in-memory SQLite temporary storage](./loop-pass-write-volume.md) (prior SQLite temp-file fix), [Read-face timing sampler](../reference/tillr-read-face-timing.md) (live latency monitoring), [Landing principles](./landing-principles.md) (the settled rule that cost must not rise with trunk activity), and [the tillr roadmap](../roadmap.md).
 
@@ -188,9 +188,27 @@ An indexed query can still scale linearly if it scans all rows of a growing kind
   - **Small store**: `100` historical landed items, `100` historical runs, `100` historical landings, `100` historical alerts, `500` historical events, `10` historical `.tillr/lanes/` entries.
   - **Large store**: `100,000` historical events (including `50,000` high-churn telemetry rows and `20,000` `drain.started` / `gate.verdict` / `drain.refusal` rows), `5,000` historical landed items, `5,000` historical runs, `5,000` historical landings, `5,000` resolved alerts, and `2,500` historical `.tillr/lanes/` entries.
 - Execute each critical path (`passPlans`, `Why`, `statepartition.ReadSnapshot`, `collectIdleWorktrees`, `TillrStoreSource.ReadWindow` + `Project`, `control_room` payload, `land.Proof`) against both stores and assert:
-  1. **Bounded row/entry visits**: SQLite row reads (via a read counter or `eventRowsRead`), `os.ReadDir` entry counts, and `/proc` scan counts on the Large store stay within `2x` of the Small store (and strictly $O(1)$ in historical row count).
-  2. **Bounded wall-time ratio**: Median wall time on the Large store stays within `2x` of the Small store (with a generous floor of `5 ms` to avoid timer-jitter flakes).
+  1. **Bounded row/entry visits**: SQLite row reads (via a read counter or `eventRowsRead`), `os.ReadDir` entry counts, and `/proc` scan counts on the Large store stay within `2x` of the Small store (and strictly $O(1)$ in historical row count). The store's counter, `SQLRowsRead`, counts the rows a query returns, not the rows SQLite visits to find them.
+  2. **Bounded wall-time ratio**: The fastest wall time on the Large store stays within `2x` of the fastest on the Small store, with a floor of `5 ms`. This stays a failing assertion, because a query that visits all of history but returns the same few rows does not move the counter above. How the time is sampled is set out in [Wall-time sampling](#wall-time-sampling).
 - Per [`OQ-CT5`](#OQ-CT5), the millisecond `EXPLAIN QUERY PLAN` no-full-`SCAN` suite runs in the fast pre-gate and the `100k`-row synthetic scale-invariance suite runs in the heavy gate.
+
+#### Wall-time sampling
+
+*Designer's decision [`D-CT3`](#D-CT3), 2026-12-25; the owner may overturn it. Not built when this was written: `TestPrincipleZeroScaleInvariance` in [`tools/tillr/store/critical_path_guard_test.go`](../../tools/tillr/store/critical_path_guard_test.go) then compared the median of three back-to-back runs per store.*
+
+A filed request recorded that test failing once and then passing on the same tree, with a small-store median of `83.969us`, a large-store median of `9.275946ms` and `5ms` allowed. A median of three fails when two neighboring runs are slowed, so one short burst of machine load is enough. Load can only add time to a run. The fastest of many runs is therefore the closest reading of what the query itself costs, and a query that really visits all of history is slow in every run, including its fastest.
+
+The test samples wall time this way:
+
+- Run `20` rounds. Each round runs every critical path once on the Small store and once on the Large store, so the samples for one path are spread across the whole measurement instead of sitting next to each other.
+- For each path, compare the fastest Large sample with the fastest Small sample. Fail when Large exceeds the greater of `2x` Small and `5 ms`.
+- Always run all `20` rounds. Do not stop early on a pass, and do not measure again after a failure.
+- Compare outputs in every round, and keep the largest row and entry count seen in any round.
+- Make the comparison a function of two lists of samples, so that a unit test with fixed durations covers both directions without a clock: one undisturbed Large sample among slow ones passes, and a Large list that is slow throughout fails.
+
+If all `120` large-store runs (six paths, `20` rounds) and all `120` small-store runs took the recorded `9.3 ms`, sampling would add about `2.2` seconds, against the check's `120` second limit.
+
+Two limits remain. Growth that costs less than `5 ms` at `100,000` rows passes, as it did before; the query-plan suite in [Section 4.1](#41-automated-explain-query-plan-no-full-scan-gate) is the guard for that. A cost that appears only in some runs no longer fails this test.
 
 ---
 
@@ -219,7 +237,7 @@ On first writable open after upgrade, `store.migrate` applies the `state.db` ind
 | Projection drift between source rows and materialized tables | Maintain each projection atomically in the same database transaction as its source (`store.Tx` for state projections; the telemetry transaction for `control_room_rollups`), verify parity and rollback in tests, and ship `tillr-store rebuild-projections` with independent database-local watermarks and crash recovery. |
 | Added indexes slow down write transactions | Use narrow partial indexes (`WHERE state NOT IN (...)`) so terminal rows are never indexed, keeping index B-trees tiny and write overhead negligible. |
 | `lane_dirs` table drifts from on-disk `.tillr/lanes/` after manual deletion or crash | Treat `ENOENT` on reclamation as already removed, and reconcile any untracked on-disk directories during startup migration or `tillr-store rebuild-projections`. |
-| Scale-invariance wall-time assertions flake on noisy CI hosts | Assert deterministic work counters (SQLite rows scanned, `/proc` scans, `ReadDir` entries) as the hard gate, and use wall-time ratio only with a `5 ms` floor inside the dedicated heavy-gate suite ([`OQ-CT5`](#OQ-CT5)). |
+| Scale-invariance wall-time assertions flake on noisy CI hosts | Assert deterministic work counters (SQLite rows returned, `/proc` scans, `ReadDir` entries) first. Keep the wall-time ratio as a second failing assertion, only inside the dedicated heavy-gate suite ([`OQ-CT5`](#OQ-CT5)), with a `5 ms` floor and the fastest of `20` interleaved samples per store ([`D-CT3`](#D-CT3)). |
 
 ### Observable done state
 
@@ -248,7 +266,7 @@ None. See the [Decision Ledger](#decision-ledger).
 
 ## Decision Ledger
 
-In the ledger below, [`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) are **owner rulings** (quoted verbatim from 2026-12-09). [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4), [`D-CT1`](#D-CT1), and [`D-CT2`](#D-CT2) are **designer's decisions** applying standing operating rulings ([Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), the accepted [tiered storage design](./tiered-storage-and-event-compaction.md), and standard engineering practice - not owner rulings; the owner may overturn any of them.
+In the ledger below, [`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) are **owner rulings** (quoted verbatim from 2026-12-09). [`OQ-CT2`](#OQ-CT2), [`OQ-CT3`](#OQ-CT3), [`OQ-CT4`](#OQ-CT4), [`D-CT1`](#D-CT1), [`D-CT2`](#D-CT2), and [`D-CT3`](#D-CT3) are **designer's decisions** applying standing operating rulings ([Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)), the accepted [tiered storage design](./tiered-storage-and-event-compaction.md), and standard engineering practice - not owner rulings; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -259,3 +277,4 @@ In the ledger below, [`OQ-CT1`](#OQ-CT1) and [`OQ-CT5`](#OQ-CT5) are **owner rul
 | <a id="OQ-CT5"></a>[OQ-CT5](#OQ-CT5) | **Owner ruling:** Run the millisecond `EXPLAIN QUERY PLAN` no-full-`SCAN` suite in the fast pre-gate and run the `100k`-row synthetic scale-invariance suite in the heavy gate (rejected: running the `100k`-row fixture in the fast pre-gate on every landing, which adds fixture-generation latency, or running it only as a nightly/manual check, which lets scale regressions land): *"heavy"* | 2026-12-09 | [Section 4.2](#42-synthetic-scale-invariance-tests-100-vs-100000-historical-rows) | Yes |
 | <a id="D-CT1"></a>[D-CT1](#D-CT1) | **Designer's decision (settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn):** Keep [`tools/tillr-drain/internal/pendingprojection`](../../tools/tillr-drain/internal/pendingprojection/projection.go) as the owner of the normalized schema-v10 `active_item_work` and `active_item_pending_events` tables (landed in `b56b8f21b53d`) and use the existing `store.RegisterAppendHook`, `store.RegisterDDL`, and `store.RegisterTableBackfill` substrate for all `state.db` projections. Have public leaf package `tools/tillr-drain/projections` (registered via [`tools/tillr-drain/schema/schema.go`](../../tools/tillr-drain/schema/schema.go)) own `active_item_faults` and `heavy_proof_summary` with independent per-table backfill registrations (`"active_item_faults"` and `"heavy_proof_summary"`), plus the unified one-transaction `projections.Rebuild` entry point that delegates `active_item_work` and `active_item_pending_events` to `pendingprojection.Rebuild` and records only `meta.projection_head_seq` (rejected: replacing `active_item_work` with a denormalized `events_json` blob schema or introducing a parallel `store.RegisterEventProjector` registry and SQL-prefix interception in `store.Tx.Exec`, which collides with live schema-v10 planner reads, drops event `revision`, and complicates leaf-package ownership). | 2026-12-24 | [Section 3.1](#31-mechanism-1-incremental-materialized-projections-with-one-writer-discipline) | Yes |
 | <a id="D-CT2"></a>[D-CT2](#D-CT2) | **Designer's decision (settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn):** Scope design graduation strictly to Markdown files under `docs/` — retiring this page and [`constant-time-critical-paths-plan.md`](./constant-time-critical-paths-plan.md) as `status: superseded`, `stage: GRADUATED` redirect stubs and rewriting live inbound Markdown links — without editing Go source comments in [`tools/tillr/telemetry/control_room.go`](../../tools/tillr/telemetry/control_room.go) or its pack mirror [`yolo-packs/tillr/files/local/share/tillr/tillr/telemetry/control_room.go`](../../yolo-packs/tillr/files/local/share/tillr/tillr/telemetry/control_room.go) (rejected: rewriting Go comments during graduation, which pulls unrelated `tools/tillr/` Go module checks such as [`tools/gate/checks/drain-architecture.json`](../../tools/gate/checks/drain-architecture.json) into a docs graduation without being required by Markdown citation checks). | 2026-12-24 | [Graduation scope](#graduation-scope) | No |
+| <a id="D-CT3"></a>[D-CT3](#D-CT3) | **Designer's decision (settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn):** Keep the scale suite's wall-time bound (`2x`, `5 ms` floor) as a failing assertion, and compare the fastest of `20` interleaved samples per store instead of the median of three back-to-back runs (rejected: logging wall time without failing, because the row counter sees only returned rows and would miss a history-sized scan; raising the floor, which hides more real growth and still fails under a longer burst of load; measuring again only after a failure, which lets a second run erase a red result; and process CPU time, which includes the test process's own background work and leaves out time spent waiting on the disk). | 2026-12-25 | [Wall-time sampling](#wall-time-sampling) | No |
