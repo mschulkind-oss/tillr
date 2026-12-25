@@ -391,6 +391,10 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		}
 		return "", err
 	}
+	// This wait is still part of the pass and may last until an outside event.
+	if err := l.refreshQueueDisposition(ctx); err != nil {
+		return "", err
+	}
 	wait := l.triggerWaitDuration(ctx, leases, at)
 	var timerC <-chan time.Time
 	var stopTimer func()
@@ -436,6 +440,10 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		l.mu.Unlock()
 		if stop != "" || err != nil || advanced {
 			return true, stop, err
+		}
+		// The pass is staying in this wait after writing settlement state.
+		if err := l.refreshQueueDisposition(ctx); err != nil {
+			return true, "", err
 		}
 		// The handoff began this item's examination. Keep listening for its
 		// answer on completions without letting the handoff's own store writes

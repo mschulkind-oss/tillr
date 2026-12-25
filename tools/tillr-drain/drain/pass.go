@@ -4124,6 +4124,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if handled || err != nil {
 		return stop, err
 	}
+	// Apply and settlement can invalidate the planning-time publication. Refresh
+	// after the pass's writes, including on successful early returns.
+	defer func() {
+		if err == nil && stop != StopOperatorStop {
+			err = l.refreshQueueDisposition(ctx)
+		}
+	}()
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
 		return "", err
 	}

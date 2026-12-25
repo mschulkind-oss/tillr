@@ -26,6 +26,40 @@ func queueDispositionFromPlans(plans []plannedApplication, inputSeq int64) readi
 	return p
 }
 
+// refreshQueueDisposition re-reads the planner after lifecycle writes, without
+// applying another plan. A racing actor can still invalidate both attempts;
+// leave the snapshot unavailable rather than certify a stale classification.
+func (l *Loop) refreshQueueDisposition(ctx context.Context) error {
+	if l.cfg.Store == "" || ctx.Err() != nil {
+		return nil
+	}
+	defer l.startPassPhase("refresh_queue_disposition")()
+	var current bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		_, seq, err := readiness.ReadQueueDisposition(r, nil)
+		current = seq != nil
+		return err
+	}); err != nil || current {
+		return err
+	}
+
+	l.endedLanes.planCollectionMu.Lock()
+	defer l.endedLanes.planCollectionMu.Unlock()
+	for range 2 {
+		var p readiness.QueueDisposition
+		if _, _, err := l.passPlansModeWithHousekeeping(ctx, l.cfg.Now().UTC(), nil, false, &p); err != nil {
+			return err
+		}
+		if !p.Complete {
+			return nil
+		}
+		if published, err := l.publishQueueDisposition(ctx, p); published || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // publishQueueDisposition reports false when a readiness change requires a fresh plan.
 func (l *Loop) publishQueueDisposition(ctx context.Context, p readiness.QueueDisposition) (bool, error) {
 	s, err := store.Open(ctx, l.cfg.Store, true)

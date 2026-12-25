@@ -1,57 +1,87 @@
 package drain
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestLoopPassRefreshesMigratedQueueDispositionBeforeDispatch(t *testing.T) {
+func TestLoopPassRefreshesQueueDispositionAfterDispatchAndSettlement(t *testing.T) {
 	f, l := passFixture(t, "item-a")
-	// The reopened, migrated store already holds a snapshot from an earlier pass.
+	l.cfg.Lanes = []string{"lane-1"}
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
+	finishRun := make(chan struct{})
+	l.cfg.Steps = &stageLaunchTestSteps{
+		store: f.storePath,
+		onRun: func(run.Request) {
+			select {
+			case <-finishRun:
+			case <-ctx.Done():
+			}
+		},
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO queue_disposition (singleton,payload)
 VALUES (1,'{"input_seq":0,"complete":true,"items":{}}')`)
 		return err
 	})
-	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionDispatch {
-		t.Fatalf("fixture did not offer a dispatch: %+v", d)
+	result := &LoopResult{}
+	pass := func() {
+		t.Helper()
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
-		t.Fatal(err)
+	assertCurrentAfter := func(kind string) {
+		t.Helper()
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var raw string
+			if err := r.QueryRow(`SELECT payload FROM queue_disposition WHERE singleton=1`).Scan(&raw); err != nil {
+				return err
+			}
+			var p readiness.QueueDisposition
+			if err := json.Unmarshal([]byte(raw), &p); err != nil {
+				return err
+			}
+			var seq int64
+			if err := r.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=?`, kind).Scan(&seq); err != nil {
+				return err
+			}
+			current, err := readiness.QueueDispositionCurrent(r, p.InputSeq)
+			if seq == 0 || p.InputSeq < seq || !p.Complete || !current {
+				t.Errorf("after %s at %d: disposition input_seq=%d complete=%t current=%t", kind, seq, p.InputSeq, p.Complete, current)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	s, err := store.OpenRead(t.Context(), f.storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := s.ReadTx(t.Context(), func(r *store.Reader) error {
-		var raw string
-		if err := r.QueryRow(`SELECT payload FROM queue_disposition WHERE singleton=1`).Scan(&raw); err != nil {
-			return err
-		}
-		var p readiness.QueueDisposition
-		if err := json.Unmarshal([]byte(raw), &p); err != nil {
-			return err
-		}
-		var claimSeq int64
-		if err := r.QueryRow(`SELECT MIN(seq) FROM events WHERE kind='run.allocate'`).Scan(&claimSeq); err != nil {
-			return err
-		}
-		if !p.Complete || !p.Items["item-a"].Runnable || p.InputSeq <= 0 || p.InputSeq >= claimSeq {
-			t.Errorf("expected a refreshed runnable disposition before claim %d, got %+v", claimSeq, p)
-		}
-		_, seq, err := readiness.ReadQueueDisposition(r, []string{"item-a"})
-		if seq != nil {
-			t.Errorf("dispatch must invalidate the pre-claim disposition, got input seq %d", *seq)
-		}
+	pass()
+	assertCurrentAfter(run.AllocateKind)
+	close(finishRun)
+	worker := receiveHandoffCompletion(t, l)
+	l.pushCompletion(worker)
+	// Close the item externally so examination settles the finished run and
+	// releases its lane without starting another attempt.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, "item-a", "done elsewhere", "owner", l.cfg.Now())
 		return err
-	}); err != nil {
-		t.Fatal(err)
+	})
+	pass() // Takes the run completion and launches settlement.
+	settlement := receiveHandoffCompletion(t, l)
+	if settlement.step != ActionSettle {
+		t.Fatalf("expected settlement, got %s", settlement.step)
 	}
+	l.pushCompletion(settlement)
+	pass() // Takes the examination completion after it released the lane.
+	assertCurrentAfter(laneReleasedKind)
 }
 
 func TestPublishQueueDispositionDoesNotAdvanceStalePlan(t *testing.T) {
