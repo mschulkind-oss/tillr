@@ -6,6 +6,8 @@ tags: [tillr, correctness, testing]
 
 # C1: Evidence for 18 historical reliability incidents
 
+This is a historical record. The [active recovery plan](../tasks/recovery-plan.md) tracks remaining work.
+
 The [campaign](./reliability-campaign.md#c1-historical-replay-adversarial-exploration-and-proof-audit)
 tracks **nine structural exclusions, six recoveries and three detections**. These provisional
 classifications describe the first effective safeguard for each original failure. A structural
@@ -228,7 +230,7 @@ fixed lanes; desks still use this path. Availability here does not rule out star
 
 For a missing worktree, [`ensureWorktreeWithWarmRelease`](../../tools/tillr-drain/drain/stage.go) bounds `WarmPool.Acquire` (default
 30 seconds). A local timeout with a live parent permits dedicated creation. Other errors
-return. Source review: [`TestLanePoolStageFallsBackWhenPoolFull`](../../tools/tillr-drain/drain/warm_lane_pool_test.go) occupies the sole slot and
+return. Source review: `TestLanePoolStageFallsBackWhenPoolFull` occupies the sole slot and
 checks the dedicated directory. Acquisition must honor cancellation. The test measures
 neither a competing lock waiter nor elapsed time; dedicated creation can itself block.
 
@@ -247,8 +249,8 @@ The inverse must pass the fast gate and every check attributed to the original l
 If trunk advances during gating, [`revertLanding`](../../tools/tillr-drain/drain/heavy_revert.go)
 lets `landWithActions` try a squash only if at least one attributed check still fails on the
 advanced trunk. If all pass there, the loop drops the revert. Restoring only the original-tip equality
-veto refused the clean case in [`TestHeavyRevertsOntoAdvancedTrunkWhenClean`](../../tools/tillr-drain/drain/heavy_moved_red_test.go) and hid the genuine
-squash conflict in [`TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer`](../../tools/tillr-drain/drain/heavy_moved_red_test.go). Both passed intact
+veto refused the clean case in `TestHeavyRevertsOntoAdvancedTrunkWhenClean` and hid the genuine
+squash conflict in `TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer`. Both passed intact
 and restored. The clean case checks parent, unrelated work, landing row and green pointer
 when trunk moves during gating, not progress under continuous change.
 
@@ -316,8 +318,8 @@ Disabling promotion restarted valid work while the absent case passed. Ignoring 
 errors **survived** both: missing output fails before parsing.
 [`TestClassifyStepWithBareStringDeliveryAndNoResultLineIsUnreadReport`](../../tools/tillr-drain/drain/unread_report_test.go) (landed as `0c184cdff`)
 killed the early mutation but **survived** removal of late validation.
-[`TestPlanDeliveryBareStringReturnsToSameSession`](../../tools/tillr-drain/drain/delivery_parse_return_test.go) caught that late mutation. The invalid case
-in [`TestClassifyBudgetExhaustedWithoutValidDeliveryStillUnjudged`](../../tools/tillr-drain/drain/classify_delivery_completion_test.go) also caught the early one.
+`TestPlanDeliveryBareStringReturnsToSameSession` caught that late mutation. The invalid case
+in `TestClassifyBudgetExhaustedWithoutValidDeliveryStillUnjudged` also caught the early one.
 
 ### Stale stop
 

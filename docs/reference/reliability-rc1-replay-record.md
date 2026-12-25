@@ -1,6 +1,6 @@
 # Reliability RC1 replay record
 
-Tracked record for task rc1 (`docs/tasks/reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules`).
+Tracked record for task rc1 (`docs/archive/reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules`).
 
 ## Method and revision
 

@@ -12,7 +12,7 @@ tags: [tillr, correctness]
 # Build plan: replay drain recovery at controlled boundaries
 
 **Written against `6de28191c`, 2026-12-14.** [Approved design](./drain-deterministic-simulation.md),
-[campaign B5 and B6](../tasks/reliability-campaign.md#b5-shared-deterministic-simulation-and-replay).
+[campaign B5 and B6](../archive/reliability-campaign.md#b5-shared-deterministic-simulation-and-replay).
 Start with [task 1](#task-1-fixed-git-receipt-replay). No production change.
 
 **Gap confirmed by inspection:** `rg 'Fuzz.*Schedule|Replay.*Schedule|Schedule.*Replay|internal/dst' tools/tillr-drain -g '*.go'`
@@ -54,7 +54,7 @@ only test files import that package. No public API, production imports or new de
 | 7 | `drain/testdata/dst/<case-id>.json` | New resolved cases for promoted regressions, one file per confirmed defect |
 | 7 | `drain/testdata/fuzz/FuzzDSTSchedule/<hash>` | New retained Go inputs for those defects only |
 | 7 | [README.md](../../tools/tillr-drain/README.md#test) | Fixed checks, targeted reproduction and opt-in exploration |
-| 7 | [docs/tasks/reliability-campaign.md](../tasks/reliability-campaign.md) | B5/B6 commands, evidence, limits and uncovered work |
+| 7 | [docs/archive/reliability-campaign.md](../archive/reliability-campaign.md) | B5/B6 commands, evidence, limits and uncovered work |
 | 7 | [docs/design/drain-deterministic-simulation.md](./drain-deterministic-simulation.md) | Replace the unbuilt claim and stale next step with verified scope |
 | 7 | [docs/design/drain-deterministic-simulation-plan.md](./drain-deterministic-simulation-plan.md) | Record build state only after the named gates pass |
 
@@ -639,7 +639,7 @@ times. Retain compact per-run coverage and full failure artifacts, not unbounded
 
 ```bash
 go -C tools/tillr-drain test ./drain -count=1 -parallel=1 -run '^(TestResumeRestartAfterLandingReceipt|TestHookCompletionRestartAfterMove|TestDST.*|FuzzDSTSchedule)$'
-uvx vantage-check tools/tillr-drain/README.md docs/tasks/reliability-campaign.md docs/design/drain-deterministic-simulation.md docs/design/drain-deterministic-simulation-plan.md
+uvx vantage-check tools/tillr-drain/README.md docs/archive/reliability-campaign.md docs/design/drain-deterministic-simulation.md docs/design/drain-deterministic-simulation-plan.md
 ```
 
 ```bash
@@ -676,7 +676,7 @@ leaving only four schedule families and six seeds in `dst_schedule_fuzz_test.go`
 `drain/dst_delivery_test.go` (reusing `fixtureWriteError` now located in
 `tools/tillr-drain/drain/git_helpers_test.go`) and its `dst_schedule_fuzz_test.go` wiring is
 assigned to
-[Task rc1](../tasks/reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules).
+[Task rc1](../archive/reliability-campaign-plan.md#task-rc1-re-prove-the-combined-reliability-harness-and-fixed-schedules).
 
 ## Mutation evidence
 

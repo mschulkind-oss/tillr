@@ -410,7 +410,7 @@ summary: owner-waiting 12; parked 2; next [drain=14]
  4  item-design-design-example             parked         queue  icebox: "Example" in docs/roadmap.md
 ```
 
-**`tillr drain why <item>`.** For a design item, document facts precede loop-wide holds: `icebox`, then `question-open` / `questions-unknown`, then `waits-on-pieces`, then loop-wide holds such as `trunk-broken`. Movers always read `<who>; <act>` with `owner` spelled `owner`:
+**`tillr drain why <item>`.** For a design item, document facts take precedence: `icebox`, then `question-open` / `questions-unknown`, then `waits-on-pieces`, then any other reason that applies to that item. Report a named prerequisite or candidate-specific fault with its evidence. Trunk redness alone does not hold the item or stop ordinary work. Movers always read `<who>; <act>` with `owner` spelled `owner`:
 
 ```text
 question-open    owner; answer OQ-DR1, OQ-DR2 in docs/design/tillr-diff-review.md

@@ -1,15 +1,16 @@
 ---
 title: "Reliability roadmap repair order: implementation plan"
-status: accepted
-stage: DECIDED
+status: deprecated
+stage: SUPERSEDED
 planning-actions: none
 depends-on:
   - reliability-roadmap-audit.md
-next: "Repair the two stale P0 regressions, then record one disposition row per P0 trigger."
 tags: [tillr, reliability, testing]
 ---
 
 # Reliability roadmap repair order: implementation plan
+
+This is a historical record. The [active recovery plan](../tasks/recovery-plan.md) tracks remaining work.
 
 **Design:** [Reliability campaign: roadmap repair order](./reliability-roadmap-audit.md).
 **Written against:** `58651e7b9f17fe92f41b36d2d17249e4bbd78770`, 2026-12-24.
@@ -197,7 +198,7 @@ Commit: `docs(reliability): settle P0 trigger dispositions`.
   - **c2:** A passing case never settles an unanswered trigger in the same row group, and the
     malformed amendment in R2 has its own disposition.
   - **c3:** The ledger's blocker list is linked from the C2 section of
-    `docs/tasks/reliability-campaign.md`, whose blocked status this task does not change.
+    `docs/archive/reliability-campaign.md`, whose blocked status this task does not change.
 
 ### Task p1-p2-dispositions: Record residual P1 and P2 risks
 

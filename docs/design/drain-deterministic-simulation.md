@@ -9,7 +9,7 @@ tags: [tillr, correctness]
 # Replay drain failures with deterministic simulation
 
 **Decision:** 2026-12-14. The owner approved controlled replay boundaries for
-[reliability campaign B5 and B6](../tasks/reliability-campaign.md) and authorized the build.
+[reliability campaign B5 and B6](../archive/reliability-campaign.md) and authorized the build.
 The shared driver, fixed adapters and bounded schedule selector now exist in the test tree.
 
 A child process lands a change and exits before the drain settles the item. The next loop

@@ -1,14 +1,16 @@
 ---
-title: "Restore the drain after the jail restart"
+title: "Drain recovery plan"
 status: active
 stage: CURRENT
-summary: "Pi policy launches now work and runtime services are live; settlement, continuation, startup capacity, and binary lag still need repair."
+summary: "Verify post-relaunch recovery, keep ordinary work independent of trunk proof, and close the remaining reliability evidence gaps."
 ---
 
-# Post-relaunch drain recovery
+# Drain recovery plan
 
-Date: 2026-12-22, EST. Revision: 4. Current batch: settle preserved work and repair continuation.
-Next responsible roles: settlement and continuation workers; whale verifies the normal roll.
+Revision 5 consolidates the 2026-12-22 to 2026-12-25 recovery records. The next actor is the
+whale: inspect the current drain through the [operating manual](../reference/whale-operating-manual.md),
+reconcile the open checks below, and retire any instruction that would restart heavy cadence on red.
+The dated observations below are baselines, not a current live readback.
 
 ## Owner Intent & End-State Contract
 
@@ -22,12 +24,15 @@ and shared Go caches. Do not kill workers or move trunk backward. The parent own
 - [x] Policy-bearing Pi launches succeed before closed backends reopen.
 - [ ] Current trunk proof passes, or each failure has a targeted active repair.
 - [ ] High-priority holds recover without losing completed worker output.
+- [ ] An ordinary worker starts and an unrelated candidate lands with a bound receipt on red or
+  unproved trunk, including after restart. Affected candidates still need ordinary gate evidence.
+- [ ] With two named red checks, a full proof stays ineligible until both have landed passing
+  evidence. The timer, commit count, manual request and obsolete-proof cancellation cannot bypass it.
 - [x] Observatory answers HTTP on port 4318.
 
 ## What Is Not Working & Dated Evidence
 
-At 2:51 AM EST, `tillr-drain keep --root /workspace -- --policy
-/home/agent/.config/tillr/backend-policy.copilot-bedrock-floor.json` restored the
+On 2026-12-22 at 2:51 AM EST, `tillr-drain keep` with the saved fallback policy restored the
 keeper and loop on the existing installed build. `just observatory 4318` restored
 the UI; HTTP GET `/` returned 200. Process inspection confirmed both services.
 The drain still reports `4408bf52+dirty`; checkout advanced to `63715f8b`.
@@ -49,6 +54,16 @@ against targets 10 and 2. `tillr-drain workers` independently showed 26 live
 workers and one ended worker. Startup restarted many orphaned workflows before
 normal express admission began refusing excess occupancy. The existing startup
 capacity repair now carries this fresh evidence; no worker was signaled.
+
+The [December 25 recovery record](../archive/whale-groundhog-day-recovery-plan.md) identified a
+saved cadence request and outdated prose that could reintroduce a global pause. It did not prove
+current queue state or a live regression. Check both before changing anything.
+
+On 2026-12-15, `just done --fast --since eaa5a06d0` passed 28 checks locally in 736 seconds
+without task-limit or out-of-memory events. This was one local plan, not exact-revision hosted
+or native macOS evidence. On 2026-12-23 the [RC1 replay record](../reference/reliability-rc1-replay-record.md#verification-checks)
+recorded the focused drain suite passing in 319.994 seconds and all nine fixed schedule seeds
+passing. Fixed seeds do not prove fresh exploration or all production schedules.
 
 ## What We Have Tried
 
@@ -84,12 +99,12 @@ capacity repair now carries this fresh evidence; no worker was signaled.
   A subsequent review produced a verdict; a later rebase conflict now trips the
   item's circuit breaker. That separate hold remains, without another blind retry.
 - Emergency scratch pressure came from concurrent focused Go replays, not a missing
-  cleanup defer. On 2026-12-22 EST, `df -h /tmp` showed 99% used, 122 MiB free.
+  cleanup defer. On 2026-12-22 EST, `df -h` on the system temporary filesystem showed 99% used, 122 MiB free.
   Inspection of `/proc/*/cmdline` found 35 lifetime supervisors owned by loop
   PID 3009581, running focused scenario tests. Referenced `th-3009581-*`
   directories disappeared as tests ended. `JudgeHeavyGo` bypassed the shared
   coordinator that bounds declaration suites, so dozens of live replays each
-  held hundreds of MiB. Both scratch creators also hardcoded `/tmp`, bypassing
+  held hundreds of MiB. Both scratch creators also hardcoded the system temporary directory, bypassing
   ephemeral-root selection and low-headroom spillover.
 - Settlement still rejects retained rebased-base ancestry metadata after successful
   workers. Consumer recurrence reopened the settlement ticket to in-progress.
@@ -136,16 +151,16 @@ capacity repair now carries this fresh evidence; no worker was signaled.
      closed tickets. No watchers were started.
 
 5. Stop emergency scratch pressure before further recovery work.
-   - [x] Before: `/tmp` 99% used; focused replays bypassed the existing heavy-run slot.
+   - [x] Before: the system temporary filesystem 99% used; focused replays bypassed the existing heavy-run slot.
    - [x] Local proof: regression tests fail without slot acquisition and ephemeral
      parent selection; full `gatespans`, gate root, and gate library tests pass.
    - [x] After: normal roll and restart adopt the fix; retired-loop scratch has
-     no process references and `/tmp` has headroom. All live worker paths preserved.
+     no process references and the system temporary filesystem has headroom. All live worker paths preserved.
    - At 11:59 PM EST on 2026-12-22, `just tillr-roll --no-request` and
      `just tillr-restart` succeeded. `go version -m` reported installed drain
      revision `63d8a1f2`, matching HEAD, with `vcs.modified=false`. Keeper and loop
      PIDs were 539029 and 539048; Observatory GET `/` returned HTTP 200.
-   - `df -h /tmp` improved from 99% used, 122 MiB free to 7% used, 7.3 GiB free.
+   - `df -h` on the system temporary filesystem improved from 99% used, 122 MiB free to 7% used, 7.3 GiB free.
      PID 3009581 was absent. A `/proc` scan of command arguments, environment,
      memory maps, cwd, executable, root and open FDs found no references to its
      scratch. No matching directories remained; this worker deleted none.
@@ -183,8 +198,55 @@ capacity repair now carries this fresh evidence; no worker was signaled.
      Live keeper/loop PIDs 2807825/2807843 and Observatory HTTP 200 were observed;
      the installed revision was `460787bb` with modified sources, not current
      HEAD. Statusline showed 1/10 ordinary lanes, 1 express, 254 queued,
-     405 blocked, red trunk and five alarms. `df -h /tmp` showed 24% used,
+     405 blocked, red trunk and five alarms. `df -h` on the system temporary filesystem showed 24% used,
      6.1 GiB free. Recovery remains incomplete.
+
+7. Retire contradictory work orders and check their sources.
+   - [ ] Before: use `tillr item show` and `tillr-drain why` to read
+     `item-request-re-prove-red-trunk-promptly` and its lane. Check queued, held and resumable
+     briefs for the same instruction.
+   - [ ] After: close any superseded cadence instruction with a recorded reason. Preserve saved
+     work. Keep a separate replay-ID repair only if `replay_go_affected_test.go` and the declared
+     check IDs in `heavy_steps.go` reproduce it. Read back the original and any replacement.
+   - Check source and generated ordinary and repair briefs for global freezes, mandatory full
+     proofs and unqualified unproved-base claims. Run `go test -C tools/tillr ./tillrdocs`,
+     document evidence checks, `just pack-sync` and `just pack-sync-test`. See the archived
+     [source checklist](../archive/whale-groundhog-day-recovery-plan.md#phase-1-retire-the-contradictory-instructions)
+     for the files to inspect. Report named red checks, actual item holds and proof still owed
+     separately. A change to cadence or release policy requires owner authority.
+8. Verify dispatch, gate, landing and proof separately.
+   - [ ] Before: seed a live fixer, a named red check and ordinary work in throwaway stores.
+   - [ ] After: an unrelated worker continues, another starts, and an unrelated candidate lands
+     with a bound receipt on red and unproved bases, including after restart with a saved red hold.
+     A real prerequisite, candidate regression and wrong tree binding still stop the affected item.
+   - Audit saved waits, inherited failures and hinted verdict replay; a hint cannot replace a
+     full candidate verdict. In the heavy-cadence suite exercise the two-check contract above;
+     the first repair must not start a full proof. Use the [focused checks and controls](../archive/whale-groundhog-day-recovery-plan.md#phase-2-prove-the-ordinary-path-is-independent)
+     on source and synced pack. Use an isolated red fixture when no check is red live.
+9. Finish reliability work in milestone pairs.
+   - [ ] Before: reconcile the [roadmap](../roadmap.md), the live admission readback, and the
+     [trigger ledger](../reference/reliability-trigger-ledger.md). Deduplicate consumer cases and
+     keep one disposition per trigger. A proposed candidate or local replay is not delivery.
+   - [ ] After: record tests, live readback and remaining owner questions for each pair before
+     advancing. Start with Milestones 1–2; pull forward only the latency plumbing needed for their
+     exit checks. The [milestone verification checklist](../archive/whale-groundhog-day-recovery-plan.md#phase-3-finish-two-milestones-at-a-time)
+     retains test scopes and budgets. Do not invoke release stabilization or lower lane targets.
+   - Confirm gate coverage, cleanup, elapsed and CPU time under the campaign's 8 GiB / 256-task
+     budget, including fallback discovery and a one-CPU control. Check exact-revision hosted
+     Linux and native macOS cases independently of the local run. Verify consumer fixes one at a
+     time against the [paused campaign's cases and controls](../archive/reliability-campaign.md#next-deliver-consumer-repairs).
+10. Finish the remaining replay, exploration and rollout evidence.
+    - [ ] Before: compare the fixed replays with the [18-incident proof matrix](../archive/reliability-incident-evidence.md#proof-matrix),
+      including external-hook receipt recovery, collection, owner holds and notification orders.
+    - [ ] After: review non-Git conformance under the shared replay where applicable, close
+      parallel replay and further schedule gaps, and run a declared bounded fault search. Preserve
+      original failing inputs and resolved cases before reduction. Verify selected defenses by
+      removing them in fixtures, and record survivors and missing coverage. Resolve the
+      record-envelope fuzz counter plateau before crediting that result.
+    - Review confirmed blockers, exact-revision gates, preserved live work, and the replayable
+      corpus before any campaign rollout. The [archived rollout criteria](../archive/reliability-campaign.md#c2-controlled-rollout-and-attended-restart)
+      are historical evidence; standing restart authority governs current operations. Keep
+      unrelated eligible work moving while evidence is outstanding.
 
 ## Evaluation Protocol & Stop Rules
 

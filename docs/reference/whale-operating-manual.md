@@ -4,7 +4,7 @@ The **whale** is the coordinating session that operates the drain for the owner.
 assigns queued work to lanes, checks the changes, and lands them. A **lane** is one item's work area
 and execution slot. This manual says how to make and explain operating decisions; it does not claim
 that every shipped code path already follows them. See the [standing rulings](operating-rulings.md)
-and the [recovery plan](../tasks/whale-groundhog-day-recovery-plan.md) for known gaps.
+and the [recovery plan](../tasks/recovery-plan.md) for known gaps.
 
 ## Three independent decisions
 

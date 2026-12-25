@@ -1,15 +1,16 @@
 ---
 title: "Reliability campaign: implementation and proof plan"
-status: accepted
-stage: DECIDED
+status: deprecated
+stage: SUPERSEDED
 planning-actions: none
 depends-on:
   - reliability-campaign.md
-next: "Execute the remaining bounded proofs in priority order and keep restart blocked until C2 is complete."
 tags: [tillr, reliability, testing]
 ---
 
 # Reliability campaign: implementation and proof plan
+
+This is a historical record. The [active recovery plan](../tasks/recovery-plan.md) tracks remaining work.
 
 **Companion to:** [Reliability campaign: repair, simulate, fuzz, and prove](./reliability-campaign.md).
 **Tree surveyed at:** `29e5addd2cfc68ba05a19c0ad9bad2ad4389e3b6`, rechecked at

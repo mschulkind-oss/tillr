@@ -9,7 +9,7 @@ tags: [research, reliability, state-of-the-world]
 **Point-in-time record, not a roadmap or current plan.** This preserves the 24-hour review
 delivered at 17:36 UTC on December 15, 2026. Later changes and results are not reflected.
 Use the [roadmap](../roadmap.md) for current priorities and the
-[reliability campaign](../tasks/reliability-campaign.md) for active evidence and restart criteria.
+[active recovery plan](../tasks/recovery-plan.md) for remaining checks and current restart guidance.
 
 ---
 
@@ -132,7 +132,7 @@ We also established where responsibility belongs:
 
 The historical evidence is now documented, with an independent audit covering 44 tests and 66 links.
 
-📄 [Reliability incident evidence](../tasks/reliability-incident-evidence.md)
+📄 [Reliability incident evidence](../archive/reliability-incident-evidence.md)
 
 ---
 
@@ -434,7 +434,7 @@ The full roadmap audit grouped the 53 entries into:
 
 These are groups of related risks, not counts of fixed bugs.
 
-📄 [Reliability roadmap audit](../tasks/reliability-roadmap-audit.md)
+📄 [Reliability roadmap audit](../archive/reliability-roadmap-audit.md)
 
 ### The ten P0 groups
 

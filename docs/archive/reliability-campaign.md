@@ -1,12 +1,13 @@
 ---
 title: "Reliability campaign: repair, simulate, fuzz, and prove"
-status: accepted
-stage: DECIDED
-next: "Verify the combined gate under the existing limits, then deliver confirmed consumer repairs individually. Keep restart blocked pending C2."
+status: deprecated
+stage: SUPERSEDED
 tags: [tillr, correctness, testing]
 ---
 
 # Reliability campaign: repair, simulate, fuzz, and prove
+
+This is a historical record. The [active recovery plan](../tasks/recovery-plan.md) tracks remaining work.
 
 **Revised:** 2026-12-15. This document tracks campaign scope, progress and completion
 criteria. The [controlled replay design](../design/drain-deterministic-simulation.md) and

@@ -649,7 +649,7 @@ designer's decision, the owner may overturn this):**
    - active charter references in the 8 non-design files under `docs/` (`docs/charter.md`,
      `docs/glossary.md`, `docs/guide/charters.md`, `docs/reference/item-store-transitions.md`,
      `docs/reference/tillr-item-states.md`, `docs/reference/tillr-principles.md`,
-     `docs/roadmap.md`, `docs/tasks/reliability-campaign.md`),
+     `docs/roadmap.md`, `docs/archive/reliability-campaign.md`),
      `tools/tillr/definition/README.md`, and `config/tillr/charters/software-dev/README.md`.
    Historical dated rulings and headings (including Section 8.6's 2026-12-17 ruling and its
    `#86-owner-ruling-2026-12-17-git-lean-is-the-sole-charter` anchor) stay verbatim, and no

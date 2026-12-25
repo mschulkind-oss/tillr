@@ -5,9 +5,9 @@ title: "Reliability trigger ledger: P0 evidence"
 # Reliability trigger ledger: P0 evidence
 
 This ledger keeps independent restart risks open when a neighboring regression passes.
-It implements [task p0-trigger-ledger](../tasks/reliability-roadmap-audit-plan.md#task-p0-trigger-ledger-record-one-row-for-every-p0-trigger)
-against the [P0 design](../tasks/reliability-roadmap-audit.md#p0-five-critical-consumer-reports),
-including [R6 to R10 and the additional R5 ownership paragraph](../tasks/reliability-roadmap-audit.md#p0-risks-outside-the-critical-rows).
+It implements [task p0-trigger-ledger](../archive/reliability-roadmap-audit-plan.md#task-p0-trigger-ledger-record-one-row-for-every-p0-trigger)
+against the [P0 design](../archive/reliability-roadmap-audit.md#p0-five-critical-consumer-reports),
+including [R6 to R10 and the additional R5 ownership paragraph](../archive/reliability-roadmap-audit.md#p0-risks-outside-the-critical-rows).
 It records evidence only: no product repair, new regression, exclusion decision or restart authorization.
 
 ## Inventory and disposition rules
@@ -28,19 +28,19 @@ Partial evidence is explicitly marked and never inherits a verified disposition.
 control in the executed test. It does not claim that this audit repaired code or established a
 red-before-repair history. Restart-level dispositions, including red-before-repair evidence
 and exclusion controls, remain with
-[p0-dispositions](../tasks/reliability-roadmap-audit-plan.md#task-p0-dispositions-settle-every-p0-row-for-the-restart-review).
+[p0-dispositions](../archive/reliability-roadmap-audit-plan.md#task-p0-dispositions-settle-every-p0-row-for-the-restart-review).
 Every unresolved row names the missing observation and its owner:
-[rp1](../tasks/reliability-campaign-plan.md#task-rp1-verify-the-five-critical-consumer-reports)
+[rp1](../archive/reliability-campaign-plan.md#task-rp1-verify-the-five-critical-consumer-reports)
 for R1 to R5, or
-[rp2](../tasks/reliability-campaign-plan.md#task-rp2-challenge-cross-cutting-p0-restart-risks)
+[rp2](../archive/reliability-campaign-plan.md#task-rp2-challenge-cross-cutting-p0-restart-risks)
 for R6 to R10. These rows remain open for the C2 review; this document does not change C2 status.
 
 The malformed-amendment identity is `TILLR-22-conflict-answer-malformed-amendment-deadlock`,
-as restored by the [plan's source-gap note](../tasks/reliability-roadmap-audit-plan.md#two-gaps-in-the-source-documents).
+as restored by the [plan's source-gap note](../archive/reliability-roadmap-audit-plan.md#two-gaps-in-the-source-documents).
 The roadmap's **H9** (generated defect dedupe and whole-suite-blocked defects) remains **P1,
 unresolved**, sourced to the [Wave 2 index](../roadmap.md#wave-2-consumer-reliability--bug-index).
 It is not H7 and is not counted as P0 here; its detailed row belongs to
-[p1-p2-dispositions](../tasks/reliability-roadmap-audit-plan.md#task-p1-p2-dispositions-record-residual-p1-and-p2-risks).
+[p1-p2-dispositions](../archive/reliability-roadmap-audit-plan.md#task-p1-p2-dispositions-record-residual-p1-and-p2-risks).
 Parallel-reader controls belong to H3, not the R8 writer rows.
 
 The design's B5/B6 controls (both orders of competing operations and varied inputs/schedules)
@@ -131,8 +131,8 @@ Before rerunning, this audit searched for existing case results with:
 
 ```sh
 rg -n 'rp1|rp2|R[1-9][ .·:-]|R10[ .·:-]' \
-  docs/reference/reliability* docs/tasks/reliability-campaign* \
-  docs/tasks/reliability-roadmap-audit*
+  docs/reference/reliability* docs/archive/reliability-campaign* \
+  docs/archive/reliability-roadmap-audit*
 ```
 
 Within that document scope, the matches were design/plan requirements and the plan's older

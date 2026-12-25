@@ -1,12 +1,13 @@
 ---
 title: "Reliability campaign: roadmap repair order"
-status: accepted
-stage: DECIDED
-next: "Challenge the five critical consumer reports and the five cross-cutting risks before restart."
+status: deprecated
+stage: SUPERSEDED
 tags: [tillr, reliability, testing]
 ---
 
 # Reliability campaign: roadmap repair order
+
+This is a historical record. The [active recovery plan](../tasks/recovery-plan.md) tracks remaining work.
 
 On 2026-12-15 we reviewed the full [roadmap](../roadmap.md) at `d4fa3d3cc`, including
 its older numbered backlog, promoted entries and Icebox. The [campaign](./reliability-campaign.md)

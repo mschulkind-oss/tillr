@@ -24,7 +24,7 @@ passes before and after it lands ([`tools/tillr-gate`](https://github.com/mschul
 ## Ordering basis
 
 The first rule that separates two entries decides. For reliability defects, use the
-[campaign repair order](https://github.com/mschulkind-oss/tillr/blob/main/docs/tasks/reliability-roadmap-audit.md) before document order.
+[campaign repair order](https://github.com/mschulkind-oss/tillr/blob/main/docs/archive/reliability-roadmap-audit.md) before document order.
 The campaign cases in the Wave 2 index identify the tests to run, not additional tickets.
 A row can contain both a defect and a feature. Only the defect inherits the case priority.
 
@@ -236,7 +236,7 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 
 ## Wave 2: Consumer Reliability, Self-Healing Holds & Unblockers
 
-1. **P0: Protect work and its evidence.** Use the [repair order](https://github.com/mschulkind-oss/tillr/blob/main/docs/tasks/reliability-roadmap-audit.md) to distinguish current authority from stale evidence. Verify dispatch scope after restart, bind final receipts to the exact reviewed candidate, and protect verifiers and staged runners from premature collection. Preserve owner holds, pending reader results and unlanded work. Check the [delivery record](https://github.com/mschulkind-oss/tillr/blob/main/docs/tasks/reliability-campaign.md#delivery-order-after-the-pause) before assigning a new reproduction.
+1. **P0: Protect work and its evidence.** Use the [repair order](https://github.com/mschulkind-oss/tillr/blob/main/docs/archive/reliability-roadmap-audit.md) to distinguish current authority from stale evidence. Verify dispatch scope after restart, bind final receipts to the exact reviewed candidate, and protect verifiers and staged runners from premature collection. Preserve owner holds, pending reader results and unlanded work. Check the [delivery record](https://github.com/mschulkind-oss/tillr/blob/main/docs/archive/reliability-campaign.md#delivery-order-after-the-pause) before assigning a new reproduction.
 
 2. **P1: Holds — self-heal or eliminate.** Audit every hold reason in `tillr-drain`, remove holds that do not need to exist, and make every remaining transient/infra hold self-heal automatically so full drains stop stranding items on mechanical holds:
    - Automatically requeue `run-unjudged` runs terminated by container relaunch or `SIGTERM`, automatically retry `judge-unreadable` when a `backend-window` quota alarm was active during the judge run, and exclude `judge-unreadable` and infra judge re-runs from the worker retry circuit breaker. The `test-fix-open` auto-close is **shipped**: `304e168f` and `5edd858c` close proved defects after a named test passes on newer trunk code.
@@ -312,7 +312,7 @@ On 2026-12-14, `go -C tools/tillr-trace run . --store /workspace/.tillr/state.db
 
 ## Wave 2.5: Deterministic replay and fuzzing foundation
 
-4. **P2.5: Replay known failures and search for omitted cases before restart.** Extend the [existing Git receipt replay](https://github.com/mschulkind-oss/tillr/blob/main/docs/tasks/reliability-campaign.md#b5-shared-deterministic-simulation-and-replay) to non-Git completion, delayed delivery, cleanup during dispatch and owner holds during review. The [campaign](https://github.com/mschulkind-oss/tillr/blob/main/docs/tasks/reliability-campaign.md) places shared deterministic simulation testing (DST) in B5 and input/schedule fuzzing in B6. Generate variations only after replay is stable, retain failing schedules, and check that deliberately removing a defense makes its test fail. Keep actual process and filesystem tests for behavior the simulator cannot faithfully represent.
+4. **P2.5: Replay known failures and search for omitted cases before restart.** Extend the [existing Git receipt replay](https://github.com/mschulkind-oss/tillr/blob/main/docs/archive/reliability-campaign.md#b5-shared-deterministic-simulation-and-replay) to non-Git completion, delayed delivery, cleanup during dispatch and owner holds during review. The [campaign](https://github.com/mschulkind-oss/tillr/blob/main/docs/archive/reliability-campaign.md) places shared deterministic simulation testing (DST) in B5 and input/schedule fuzzing in B6. Generate variations only after replay is stable, retain failing schedules, and check that deliberately removing a defense makes its test fail. Keep actual process and filesystem tests for behavior the simulator cannot faithfully represent.
 
 ## Wave 3: Consumer Features, Cross-Repo Workflows & Ergonomics
 

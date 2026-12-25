@@ -49,7 +49,7 @@ Create `tools/tillr/statemachine` (pure declaration model, SQLite `CHECK` and `R
 
 ### Task sm2: Add read-only cross-table reconciler and shared snapshot partition in shadow mode
 
-Create `tools/tillr-drain/internal/statepartition` (with an integer `// tillr-arch:` header in `doc.go` and zero new fields on `struct Loop`) implementing the read-only cross-table tuple reconciler and mutually exclusive snapshot partition (`terminal`, `active`, `settling`, `held`, `ready`, `not-ready`, `invalid-tuple`), and shadow it in `tillr-drain` and `tillr-view` without halting admission ([The reconciler and the shared snapshot partition](./tillr-state-machines.md#the-reconciler-and-the-shared-snapshot-partition), [`D2`](./tillr-state-machines.md#D2), [`D3`](./tillr-state-machines.md#D3), [`D7`](./tillr-state-machines.md#D7)). Obey `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Create `tools/tillr-drain/internal/statepartition` (with an integer `// tillr-arch:` header in `doc.go` and zero new fields on `struct Loop`) implementing the read-only cross-table tuple reconciler and snapshot partition that keeps lifecycle facts and recorded reasons separate from the five-bucket operator projection, and shadow it in `tillr-drain` and `tillr-view` without halting admission ([The reconciler and the shared snapshot partition](./tillr-state-machines.md#the-reconciler-and-the-shared-snapshot-partition), [`D2`](./tillr-state-machines.md#D2), [`D3`](./tillr-state-machines.md#D3), [`D7`](./tillr-state-machines.md#D7)). Obey `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -58,7 +58,7 @@ Create `tools/tillr-drain/internal/statepartition` (with an integer `// tillr-ar
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/statepartition -run 'TestReconcile|TestPartition' && go -C tools/tillr-view test . -run 'TestShadowStatePartition'`
 - **Criteria:**
   - **c1:** `ReconcileSnapshot` in `tools/tillr-drain/internal/statepartition` reads one consistent SQLite snapshot without mutating rows and flags contradictory cross-table tuples (`blocked` or `paused` item with an active `running` attempt or `leased` checkout, `landed` item lacking a `final` landed receipt, `final` landed receipt on a non-terminal open/running item, and `active` revision-bound hold violated by a newer `running` attempt) while passing legitimate in-flight transitions (worker running, candidate awaiting `verify`, `early` landing on an open item, and restart examination).
-  - **c2:** `PartitionSnapshot` assigns every item in the snapshot to exactly one bucket in `{terminal, active, settling, held, ready, not-ready, invalid-tuple}` with its structured reason and evidence reference.
+  - **c2:** `PartitionSnapshot` preserves terminal, running and settling lifecycle facts separately. Each other unfinished item projects to exactly one operator bucket (`ready`, `waiting`, `deferred`, `needs-owner`, `faulted`) with its structured reason and evidence reference. An invalid tuple projects as `faulted`, not a separate display bucket.
   - **c3:** `tillr-drain` pass observation and `tillr-view` shadow-evaluate `PartitionSnapshot` and emit structured mismatch diagnostics (registered in `contract.json`) without changing dispatch admission or blocking queue progress; `TestArchitecture` passes and `just pack-sync` is clean.
 
 ### Task sm3: Unify Run and Lane worktree-lease transitions under epoch guards
