@@ -2,11 +2,11 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-24
+updated: 2026-12-25
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
-summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built (s1 is retired from dispatch as of 2026-12-24), s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is already satisfied by the global refusal of non-empty per-seat escalation lists."
+summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built (s1 is retired from dispatch as of 2026-12-24), s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is retired via Cancelled by ruling as of 2026-12-25 because Policy.CheckEscalate already refuses every non-empty per-seat escalation list."
 
 vantage:
   status-chip: true
@@ -21,7 +21,7 @@ vantage:
 
 [`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for fixed-threshold repair escalation that neither stops unrelated progress nor creates an owner hold by count. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) and [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) remain pruned Option A design decisions. The 2026-12-22 ruling removes automatic threshold dispatch of revert, so `s5` exposes only an explicitly invoked, gated `mechanic-revert`; targeted fix-forward repair remains the automatic post-gate path. Former [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) is settled by the global refusal of non-empty per-seat `escalate` lists. Every remaining engineering detail is a designer decision the owner may overturn.
 
-Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1` also carries a `Cancelled by ruling:` marker so sync does not queue it again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is satisfied by existing `Policy.CheckEscalate` behavior and owns no dispatch.
+Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1` and `s9` carry `Cancelled by ruling:` markers so sync closes any open stored item and does not queue them again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is already satisfied by `Policy.CheckEscalate` (`3ec96100`) and owns no code change or dispatch.
 
 Key live-tree invariants that every task must preserve:
 
@@ -158,3 +158,13 @@ Implement the queue-reordering clause of ability 5 in [`D-MC6`](./tillr-mechanic
 - **Criteria:**
   - **c1:** Locks in [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) Option A: keeps stored queue order strictly owner-owned (`tillr item dep --add` + trunk-red priority only, refusing direct queue-rank mutation commands from `TILLR_SEAT=mechanic`).
   - **c2:** Records `drain.mechanic-action` (`ability: "reorder-item"`, `"ok"` or `"refused"`) for dependency-derived blocker promotion and refused rank-mutation calls, and keeps `TestArchitecture` and `just pack-sync` green.
+
+### Task s9: Apply the ruled `SeatMechanic` profile escalation policy
+
+**Retired; nothing is left to build.** In `3482b454`, former [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) was superseded by the repository-wide no-seat-escalation policy ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5), `3ec96100`), and the `### Task s9` heading was deleted from this plan without a cancellation marker, leaving the previously imported `item-tillr-mechanic-escalation-s9` open in the store with stale Option A/Option B criteria. Restoring the task heading with `- **Cancelled by ruling:**` preserves its `#task-s9-apply-the-ruled-seatmechanic-profile-escalation-policy` anchor and instructs `tillr item sync` to close the open item, leave a finished item alone, and never create it on a fresh sync. No mechanic-specific escalation exception exists: `Policy.CheckEscalate` ([`tools/tillr-drain/internal/policy/seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go), invoked by `Policy.Check` in [`tools/tillr-drain/internal/policy/policy.go`](../../tools/tillr-drain/internal/policy/policy.go) and pinned by `TestPolicyCheckRejectsNonEmptyEscalate` in [`tools/tillr-drain/internal/policy/seat_escalation_test.go`](../../tools/tillr-drain/internal/policy/seat_escalation_test.go)) already refuses every non-empty `escalate.<seat>` entry with exit code `2`, and [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json) maps `"mechanic"` directly to `"pi-designer"` with no `"escalate"` key.
+
+- **Seat:** build
+- **Workflow:** planned-build@v1
+- **After:** none
+- **Waits on questions:** none
+- **Cancelled by ruling:** `docs/design/tillr-mechanic-escalation.md#D-MC8` - designer's reconciliation on 2026-12-25 (not an owner ruling; the owner may overturn it): [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) is superseded by the repository-wide no-seat-escalation policy ([`OQ-JL5`](../reference/tillr-judge-and-lifecycle.md#OQ-JL5), `3ec96100`); `Policy.CheckEscalate` already rejects every non-empty per-seat `escalate` list with exit code `2` and `config/tillr/backend-policy.json` maps `"mechanic"` directly to `"pi-designer"` with no `"escalate"` key, leaving no repository change for this task.
