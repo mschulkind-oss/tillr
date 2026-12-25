@@ -256,16 +256,9 @@ func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRest
 			return ref, names, refs, sourceOperator, "seat_profile", skippedRungs(sourceOperator), nil
 		}
 	}
-	if inPlaceRestart && hasCLI {
-		ref, names, refs, src, det, err := resolveCLIRung(explicit, cliPolicy, cliProfile, cliProfiles)
-		if err != nil {
-			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
-		}
-		if err := refuseHeldOrExample(root, ref, names, refs); err != nil {
-			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
-		}
-		return ref, names, refs, src, det, skippedRungs(src), nil
-	}
+	// An in-place restart re-passes the boot argv, which is not a fresh-start option
+	// (D-LD10): once seat_profile is absent the inherited --policy/--profile must not
+	// resurrect an override the operator cleared, so the lower rungs decide.
 	ref, names, refs, src, det, handled, err := resolveSettingsAndEnvRungs(root, s)
 	if err != nil {
 		stop := 3

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -235,5 +236,28 @@ func TestSeatProfileStartupPrecedence(t *testing.T) {
 	_, names, _, src, _, _, err = resolvePolicyAndProfileOptionsWithStore(root, storePath, true, map[string]bool{"profile": true}, "", "cli", "", s)
 	if err != nil || src != sourceOperator || len(names) != 1 || names[0] != "op" {
 		t.Fatalf("in-place restart: src=%q names=%v err=%v", src, names, err)
+	}
+}
+
+// A row cleared by `config --reset policy` must not come back from inherited boot
+// argv on an in-place restart that still names the old option.
+func TestClearedSeatProfileDoesNotResurrectBootOptionOnRestart(t *testing.T) {
+	root, cfg := rungFixture(t)
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	writeCfg(t, cfg, "backend-policy.cli.json", profileDoc(""))
+	writeCfg(t, cfg, "backend-policy.toml.json", profileDoc(""))
+
+	if _, _, err := drain.SaveSeatProfile(context.Background(), storePath, policy.SeatProfileSelection{Profile: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.Reset(context.Background(), storePath, runtimeconfig.Groups["policy"], "whale", time.Now().UTC(), false); err != nil {
+		t.Fatal(err)
+	}
+	s := settings.Settings{}
+	s.Drain.Profile = "toml"
+
+	_, names, _, src, _, _, err := resolvePolicyAndProfileOptionsWithStore(root, storePath, true, map[string]bool{"profile": true}, "", "cli", "", s)
+	if err != nil || src == sourceOption || len(names) != 1 || names[0] != "toml" {
+		t.Fatalf("in-place restart after clear: src=%q names=%v err=%v, want lower rung toml", src, names, err)
 	}
 }
