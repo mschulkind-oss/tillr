@@ -422,6 +422,13 @@ Eighth: these report what sections 3 and 4 repair.
   adds a bounded `--until` window, or keeps watch reopening intact while suppressing only
   autonomous LLM triage re-dispatch.
 
+- [Monitor `/tmp` and workspace disk headroom and raise immediate ENOSPC watch alerts](design/disk-headroom-and-enospc-alerts.md)
+  ([build plan](design/disk-headroom-and-enospc-alerts-plan.md)): sample free space in the drain,
+  show low headroom in the statusline and Observatory, wake the operator when `/tmp` runs low, and
+  classify "no space left on device" in gate, heavy-proof and staging failures as an
+  infrastructure fault. The alert still arrives when the full disk stops the `state.db` write
+  (`dh1`–`dh4`, zero open-question waits).
+
 64. [The watch rules not yet shipped](design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../tools/tillr-watch/rules/).
 
