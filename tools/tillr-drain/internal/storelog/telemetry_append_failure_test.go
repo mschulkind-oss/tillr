@@ -60,6 +60,8 @@ func injectAppendFailure(t *testing.T, ctx context.Context, statePath string) {
 // TestBusyTelemetryAppendFailureIsReportedAndNotRetried: the sampler surfaces the
 // append failure to its caller on the first failing sample and stops, rather than
 // retrying into the write path.
+// tillr:serial counts firings of the process-wide sampleInsertAttempts counter, which the
+// sibling append-failure test also resets and increments.
 func TestBusyTelemetryAppendFailureIsReportedAndNotRetried(t *testing.T) {
 	ctx := context.Background()
 	statePath := filepath.Join(t.TempDir(), "state.db")
@@ -79,6 +81,8 @@ func TestBusyTelemetryAppendFailureIsReportedAndNotRetried(t *testing.T) {
 
 // TestBusyWriteContinuesAfterTelemetryAppendFailure: a committed state.db write
 // with a failing telemetry append still returns nil, so the operational loop continues.
+// tillr:serial asserts an exact count on the process-wide sampleInsertAttempts counter, which
+// the sibling append-failure test also resets and increments.
 func TestBusyWriteContinuesAfterTelemetryAppendFailure(t *testing.T) {
 	ctx := context.Background()
 	statePath := filepath.Join(t.TempDir(), "state.db")

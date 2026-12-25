@@ -70,6 +70,7 @@ func recordTestGateRun(
 }
 
 func TestSlowCheckDriftCPUSourceAndExecutionFiltering(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	storePath := filepath.Join(root, "state.db")
@@ -137,6 +138,7 @@ func TestSlowCheckDriftCPUSourceAndExecutionFiltering(t *testing.T) {
 }
 
 func TestSlowCheckDriftWallTargetTriggersAcrossAllExecutedRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	storePath := filepath.Join(root, "state.db")
@@ -180,6 +182,7 @@ func TestSlowCheckDriftWallTargetTriggersAcrossAllExecutedRuns(t *testing.T) {
 }
 
 func TestSlowCheckDriftDeduplicationRefreshAndSequence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	storePath := filepath.Join(root, "state.db")
@@ -493,6 +496,7 @@ func TestEvaluateSlowCheckDriftPreGateBudgetPackagePressure(t *testing.T) {
 }
 
 func TestStageSlowProfileCopiesProfileIntoScratch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	profDir := filepath.Join(root, ".tillr", "profiles")
@@ -522,6 +526,7 @@ func TestStageSlowProfileCopiesProfileIntoScratch(t *testing.T) {
 }
 
 func TestSlowCheckDriftDocumentsParallelContentionWithinBudget(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	storePath := filepath.Join(root, "state.db")

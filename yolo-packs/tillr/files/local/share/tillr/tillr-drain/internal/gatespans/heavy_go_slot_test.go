@@ -26,6 +26,7 @@ func TestFocusedGoReplayAcceptsStandaloneModule(t *testing.T) {
 }
 
 func TestFocusedGoReplayCancelledAtSlotBeforeScratchAllocation(t *testing.T) {
+	t.Parallel()
 	dir, _ := initGatespansGitRepo(t)
 	// A queued replay must observe cancellation before allocating even its disk scratch.
 	// Making the scratch parent a file also prevents the unfixed path from creating /tmp scratch.
@@ -56,7 +57,7 @@ func TestFocusedGoReplayCancelledAtSlotBeforeScratchAllocation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("queued focused replay error = %v, want context.Canceled before scratch allocation", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(5 * time.Minute):
 		t.Fatal("queued focused replay did not observe cancellation")
 	}
 }

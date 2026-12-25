@@ -9,6 +9,7 @@ import (
 // binding refusals: a missing or unresolvable HEAD, an unresolvable --base, and the
 // existing --head refusals. Signal kills and non-ancestor refusals are never preconditions.
 func TestGatePreconditionErrorClassifiesHeadAndBaseRefusals(t *testing.T) {
+	t.Parallel()
 	for _, stderr := range []string{
 		"change-gate: could not judge: --head is not checked out",
 		"change-gate: could not judge: --head deadbeef could not be resolved: exit status 128",
@@ -34,6 +35,7 @@ func TestGatePreconditionErrorClassifiesHeadAndBaseRefusals(t *testing.T) {
 }
 
 func TestGatePreconditionDetailNamesHeadAndRemedy(t *testing.T) {
+	t.Parallel()
 	detail := GatePreconditionDetail("baseaaa", "headbbb", "change-gate: could not judge: --head is not checked out", "")
 	for _, want := range []string{"headbbb", "baseaaa", "--head is not checked out", "restage", "tillr drain retry"} {
 		if !strings.Contains(detail, want) {

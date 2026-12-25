@@ -72,6 +72,7 @@ func TestGoSuiteProofIDs(t *testing.T) {
 }
 
 func TestDeclarationGoSuiteFailuresAndJudgeHeavySplitting(t *testing.T) {
+	t.Parallel()
 	dir, rev := initGatespansGitRepo(t)
 	laneRoot := t.TempDir()
 	scriptDir := t.TempDir()
@@ -191,6 +192,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"f
 }
 
 func TestDeclarationGoSuiteFailuresKeepsMixedShardPackagesSeparate(t *testing.T) {
+	t.Parallel()
 	dir, _ := initGatespansGitRepo(t)
 	holdrulesDir := filepath.Join(dir, "tools", "tillr-drain", "holdrules")
 	if err := os.MkdirAll(holdrulesDir, 0o755); err != nil {
@@ -252,6 +254,7 @@ func TestDeclarationGoSuiteFailuresKeepsMixedShardPackagesSeparate(t *testing.T)
 }
 
 func TestDeclarationGoSuiteFailuresDoesNotClaimUndefinedTestByFooter(t *testing.T) {
+	t.Parallel()
 	dir, _ := initGatespansGitRepo(t)
 	const module = "github.com/mschulkind-oss/tillr-drain"
 	for _, d := range []string{"drain", "holdrules"} {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestTicketBridgeOutboxKeysIncludeEachLink(t *testing.T) {
+	t.Parallel()
 	_, st := openTestStore(t)
 	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	itemID := seedInboundItem(t, st, "fb", "T-ONE", now)
@@ -37,6 +38,7 @@ func TestTicketBridgeOutboxKeysIncludeEachLink(t *testing.T) {
 }
 
 func TestTicketBridgeResolvedWithoutCommitRollsBack(t *testing.T) {
+	t.Parallel()
 	_, st := openTestStore(t)
 	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	itemID := seedInboundItem(t, st, "fb", "T-NO-SHA", now)

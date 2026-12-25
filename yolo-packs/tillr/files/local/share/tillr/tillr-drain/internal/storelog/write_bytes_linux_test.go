@@ -72,6 +72,8 @@ func TestLoopPassChildWriterHelper(t *testing.T) {
 	}
 }
 
+// tillr:serial asserts zero deltas on the process-wide RUSAGE_SELF/RUSAGE_CHILDREN write
+// counters, which parallel sibling tests in this process would inflate.
 func TestLoopPassExcludesWaitedChildWrites(t *testing.T) {
 	const childBytes = 8 << 20 // 8 MiB
 	diskDir := diskBackedTempDir(t)
@@ -135,6 +137,8 @@ func TestLoopPassExcludesWaitedChildWrites(t *testing.T) {
 	}
 }
 
+// tillr:serial measures the process-wide RUSAGE_SELF write counter, which parallel sibling
+// tests in this process would inflate.
 func TestSelfWriteBytesPreservesExitedLockOSThreadWrites(t *testing.T) {
 	const threadBytes = 2 << 20 // 2 MiB
 	diskDir := diskBackedTempDir(t)
@@ -165,11 +169,17 @@ func TestSelfWriteBytesPreservesExitedLockOSThreadWrites(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	// Allow the runtime a moment to exit the locked OS thread and fold its oublock into sig->oublock.
-	time.Sleep(10 * time.Millisecond)
-
-	after := selfWriteBytes()
-	if delta := after - before; delta < threadBytes {
-		t.Fatalf("selfWriteBytes delta after locked OS thread exit = %d, want >= %d", delta, threadBytes)
+	// The runtime folds the exited locked OS thread's oublock into the process counters
+	// asynchronously, so wait on that condition instead of a fixed delay.
+	deadline := time.NewTimer(5 * time.Minute)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for selfWriteBytes()-before < threadBytes {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("selfWriteBytes delta after locked OS thread exit = %d, want >= %d", selfWriteBytes()-before, threadBytes)
+		}
 	}
 }

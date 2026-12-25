@@ -17,6 +17,7 @@ import (
 )
 
 func TestRecordLaneCPUAndReadLaneCPUSummary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "repo")
@@ -98,6 +99,7 @@ func TestRecordLaneCPUAndReadLaneCPUSummary(t *testing.T) {
 }
 
 func TestLaneCPUAccumulator(t *testing.T) {
+	t.Parallel()
 	ctx, acc := drainmodel.WithLaneCPUAccumulator(context.Background())
 	if total, ok := acc.Total(); ok || total != 0 {
 		t.Fatalf("empty accumulator = (%d, %v), want (0, false)", total, ok)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordSlotIdleTransitions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)

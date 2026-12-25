@@ -9,6 +9,7 @@ import (
 )
 
 func TestRemoveAllForceHandlesReadOnlyTreeAndMissingPath(t *testing.T) {
+	t.Parallel()
 	if err := RemoveAllForce(""); err != nil {
 		t.Fatalf("RemoveAllForce empty path: %v", err)
 	}
@@ -47,6 +48,7 @@ func TestRemoveAllForceHandlesReadOnlyTreeAndMissingPath(t *testing.T) {
 }
 
 func TestSweepStaleDirsRespectsLocksGraceSymlinksAndMissingRoot(t *testing.T) {
+	t.Parallel()
 	if err := SweepStaleDirs(filepath.Join(t.TempDir(), "missing-root"), []string{"Test"}, time.Now(), DefaultStaleGrace); err != nil {
 		t.Fatalf("SweepStaleDirs missing root: %v", err)
 	}
@@ -147,6 +149,7 @@ func TestSweepStaleDirsRespectsLocksGraceSymlinksAndMissingRoot(t *testing.T) {
 }
 
 func TestSweepStaleDirsConcurrent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stale := filepath.Join(root, "sibling-cache-stale")
 	if err := os.MkdirAll(stale, 0o755); err != nil {

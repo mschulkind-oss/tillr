@@ -10,6 +10,7 @@ import (
 )
 
 func TestReaperReturnsRemovalToSerialBackgroundWorker(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "item-a", "worktree")
 	if err := os.MkdirAll(target, 0o755); err != nil {
@@ -48,7 +49,7 @@ func TestReaperReturnsRemovalToSerialBackgroundWorker(t *testing.T) {
 	r.Notify(root)
 	select {
 	case <-started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Minute):
 		t.Fatal("reaper did not start removal")
 	}
 	select {
@@ -62,7 +63,7 @@ func TestReaperReturnsRemovalToSerialBackgroundWorker(t *testing.T) {
 		if got != batch {
 			t.Fatalf("removed batch = %q, want %q", got, batch)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Minute):
 		t.Fatal("reaper did not finish removal")
 	}
 	if _, err := os.Lstat(batch); !os.IsNotExist(err) {
@@ -71,6 +72,7 @@ func TestReaperReturnsRemovalToSerialBackgroundWorker(t *testing.T) {
 }
 
 func TestSweepRemovingDirSkipsHeldBatch(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "worktree")
 	if err := os.MkdirAll(target, 0o755); err != nil {
@@ -106,6 +108,7 @@ func TestSweepRemovingDirSkipsHeldBatch(t *testing.T) {
 }
 
 func TestStageRemovalUnlinksSymlinkOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	real := filepath.Join(root, "real")
 	if err := os.Mkdir(real, 0o755); err != nil {

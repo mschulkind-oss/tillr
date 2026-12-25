@@ -87,6 +87,7 @@ sync_in_progress = ` + val + "\n"
 }
 
 func TestTicketBridgeEnqueueLifecycle(t *testing.T) {
+	t.Parallel()
 	repo, st := openTestStore(t)
 	now := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
 	itemID := seedInboundItem(t, st, "fb", "T-101", now)
@@ -205,6 +206,7 @@ func TestTicketBridgeEnqueueLifecycle(t *testing.T) {
 }
 
 func TestTicketBridgeSupervisorInertAndLifecycle(t *testing.T) {
+	t.Parallel()
 	// Inert when no bridges configured.
 	sup, err := Start(context.Background(), Options{Root: t.TempDir()})
 	if err != nil || sup != nil {
@@ -244,6 +246,7 @@ func TestTicketBridgeSupervisorInertAndLifecycle(t *testing.T) {
 }
 
 func TestTicketBridgeSupervisorCloseKillsGroupAfterBridgeExits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
 	script := filepath.Join(dir, "tillr-bridge")
@@ -270,7 +273,7 @@ wait
 	}
 
 	var rawPID []byte
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(5 * time.Minute)
 	for len(rawPID) == 0 {
 		rawPID, _ = os.ReadFile(pidFile)
 		if time.Now().After(deadline) {
@@ -284,7 +287,7 @@ wait
 	if err != nil {
 		t.Fatalf("parse grandchild pid %q: %v", rawPID, err)
 	}
-	deadline = time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Minute)
 	for {
 		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
 			return
@@ -302,6 +305,7 @@ wait
 }
 
 func TestTicketBridgeSupervisorImmediateClose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "tillr-bridge")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {

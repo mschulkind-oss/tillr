@@ -62,6 +62,7 @@ func readOutbox(t *testing.T, st *store.Store) []outboxRow {
 // TestOutboundProducersQueueRedactedCommentsAndHashedKeys drives the four drain producers
 // (in-progress, needs-info, resolved, wontfix) and reads the rows they actually write.
 func TestOutboundProducersQueueRedactedCommentsAndHashedKeys(t *testing.T) {
+	t.Parallel()
 	repo, st := openTestStore(t)
 	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	itemID := seedInboundItem(t, st, "fb", "T-201", now)
@@ -168,6 +169,7 @@ func TestOutboundProducersQueueRedactedCommentsAndHashedKeys(t *testing.T) {
 // TestNeedsInfoAndWontfixRedactionIsPerCall pins that redaction runs on each producer's own
 // prose: a bare item ID in a question never reaches the queued comment unchanged.
 func TestNeedsInfoAndWontfixRedactionIsPerCall(t *testing.T) {
+	t.Parallel()
 	repo, st := openTestStore(t)
 	now := time.Date(2026, 12, 25, 9, 30, 0, 0, time.UTC)
 	itemID := seedInboundItem(t, st, "fb", "T-202", now)

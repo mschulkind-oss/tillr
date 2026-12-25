@@ -11,6 +11,7 @@ import (
 // from the ambient environment are stripped, while the explicit item identity and
 // extra entries are kept.
 func TestReplayChildEnvScrubsWorkerIdentity(t *testing.T) {
+	t.Parallel()
 	cfg := ReplayConfig{
 		ItemID: "item-replay",
 		CheckProcessEnv: func(base []string, extra ...string) []string {

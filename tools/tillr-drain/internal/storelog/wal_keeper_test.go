@@ -11,6 +11,7 @@ import (
 )
 
 func TestWALKeeperWaitsForLongAndBackToBackReaders(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	seed, err := store.InitFixture(ctx, path)
@@ -98,6 +99,7 @@ func TestWALKeeperWaitsForLongAndBackToBackReaders(t *testing.T) {
 }
 
 func TestWALKeeperFencesConcurrentReadersAndRestarts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	seed, err := store.InitFixture(ctx, path)

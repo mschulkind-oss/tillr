@@ -176,6 +176,7 @@ func TestRecordGateTimingOmitsCPUWhenUnmeasured(t *testing.T) {
 }
 
 func TestMedianFastGateTimingReadsLegacyEventsWithoutKindIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.InitFixture(ctx, path)

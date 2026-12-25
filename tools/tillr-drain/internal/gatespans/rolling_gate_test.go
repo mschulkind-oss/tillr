@@ -91,6 +91,7 @@ func waitForRollingGate(t *testing.T, ready string, done <-chan struct{}) {
 }
 
 func TestJudgeHeavySupersedesOlderRollingSHAAndBoundsConcurrency(t *testing.T) {
+	t.Parallel()
 	repo, shas := initRollingGateTestRepo(t)
 	oldSHA, newSHA := shas[0], shas[1]
 
@@ -195,6 +196,7 @@ printf '%%s\n' '%s'
 }
 
 func TestJudgeHeavyBoundsConcurrencyUnderRapidHEADAdvances(t *testing.T) {
+	t.Parallel()
 	repo, shas := initRollingGateTestRepo(t)
 	laneRoot := t.TempDir()
 	worktrees := make([]string, len(shas))
@@ -288,6 +290,7 @@ printf '%%s\n' '%s'
 }
 
 func TestRollingGateAcquireLockBackoff(t *testing.T) {
+	t.Parallel()
 	laneRoot := t.TempDir()
 	slotsDir := filepath.Join(laneRoot, ".rolling", "slots")
 	if err := os.MkdirAll(slotsDir, 0o755); err != nil {

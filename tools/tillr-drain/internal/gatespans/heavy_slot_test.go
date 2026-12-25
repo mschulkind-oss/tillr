@@ -10,6 +10,7 @@ import (
 // different revisions in one process never hold the slot at once: the second run waits until
 // the first releases it, instead of starting beside it.
 func TestRollingGateSlotCapsHeavyRunsAtOne(t *testing.T) {
+	t.Parallel()
 	c := newRollingGateCoordinator()
 	ctx := context.Background()
 	_, releaseFirst, err := c.acquire(ctx, "", t.TempDir(), "check-a", "rev-a", false)
@@ -40,6 +41,7 @@ func TestRollingGateSlotCapsHeavyRunsAtOne(t *testing.T) {
 
 // A waiter cancelled while the slot is taken leaves no active entry behind.
 func TestRollingGateSlotCancelledWaiterLeavesNoEntry(t *testing.T) {
+	t.Parallel()
 	c := newRollingGateCoordinator()
 	_, releaseFirst, err := c.acquire(context.Background(), "", t.TempDir(), "check-a", "rev-a", false)
 	if err != nil {

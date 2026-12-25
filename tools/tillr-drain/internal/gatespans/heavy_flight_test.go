@@ -10,6 +10,7 @@ import (
 )
 
 func TestHeavyFlightCoalescesSameHEADDuplicates(t *testing.T) {
+	t.Parallel()
 	g := newHeavyFlightGroup()
 	key := heavyFlightKey{dir: "/wt", rev: "abc", only: "unit"}
 	var runs atomic.Int32
@@ -58,6 +59,7 @@ func TestHeavyFlightCoalescesSameHEADDuplicates(t *testing.T) {
 }
 
 func TestHeavyFlightSeparatesDifferentHEADsAndChecks(t *testing.T) {
+	t.Parallel()
 	g := newHeavyFlightGroup()
 	var runs atomic.Int32
 	judge := func() ([]HeavyCheck, error) {
@@ -82,6 +84,7 @@ func TestHeavyFlightSeparatesDifferentHEADsAndChecks(t *testing.T) {
 // A whole-tree judgement recurses into one judgement per check. The two keys differ, so the
 // child never joins its own parent: the parent must not wait on itself.
 func TestHeavyFlightWholeTreeAndCheckKeysDoNotJoinEachOther(t *testing.T) {
+	t.Parallel()
 	g := newHeavyFlightGroup()
 	whole := heavyFlightKey{dir: "/wt", rev: "abc", only: ""}
 	child := heavyFlightKey{dir: "/wt", rev: "abc", only: "unit"}
@@ -99,6 +102,7 @@ func TestHeavyFlightWholeTreeAndCheckKeysDoNotJoinEachOther(t *testing.T) {
 }
 
 func TestHeavyFlightFollowersRecoverFromFailedLeaderWithOneRun(t *testing.T) {
+	t.Parallel()
 	g := newHeavyFlightGroup()
 	key := heavyFlightKey{dir: "/wt", rev: "abc", only: "unit"}
 	started := make(chan struct{})

@@ -35,6 +35,7 @@ func gitCommit(t *testing.T, dir string) string {
 // TestCandidateTreeSHARootFallback resolves a candidate's tree in its worktree and falls back
 // to the drain's root when the worktree is empty or cannot resolve the commit.
 func TestCandidateTreeSHARootFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	head := gitCommit(t, root)
 	wantTree := CandidateTreeSHA(root, head)
