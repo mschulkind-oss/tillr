@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -94,6 +95,21 @@ func TestWorkersFaceListsFixtureRunWhoseProcessHasGoneAndLiveWorker(t *testing.T
 		}
 		_ = child.Wait()
 	})
+
+	// A just-started child is not necessarily discoverable on the first /proc read.
+	procDir := filepath.Join("/proc", strconv.Itoa(child.Process.Pid))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, err := presence.RunProcessEnvironment(procDir, uint32(os.Geteuid()))
+		markers := strings.Split(string(raw), "\x00")
+		if err == nil && slices.Contains(markers, "TILLR_RUN_ID=run-live") && slices.Contains(markers, "TILLR_LOOP_STORE="+identity) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture child %d did not expose its run and store markers: %v", child.Process.Pid, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// JSON output via --root (default store resolution) while no loop is running.
 	code, out := invoke(t, "workers", "--root", dir, "--json")
