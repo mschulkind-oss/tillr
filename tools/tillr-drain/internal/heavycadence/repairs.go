@@ -227,9 +227,16 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	}
 	st, stateErr := ReadState(dir)
 	var run heavy.HeavyRun
+	redRun := false
 	if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
-		if json.Unmarshal(raw, &run) == nil && run.Result == "red" && run.TipSHA != "" {
-			st.LastResult, st.LastTipSHA = run.Result, run.TipSHA
+		if json.Unmarshal(raw, &run) == nil && run.TipSHA != "" {
+			// A red run always becomes the red record. An unknown run does too when cadence is
+			// already red: RecordRun skips unknown runs, so without this the red record stays at an
+			// older tip and the gate can never see the failed or errored checks it recorded.
+			if run.Result == "red" || (run.Result == "unknown" && st.LastResult == "red" && hasUnresolvedCheck(ctx, run)) {
+				st.LastResult, st.LastTipSHA = "red", run.TipSHA
+				redRun = true
+			}
 		}
 	}
 	if st.LastResult != "red" && stateErr != nil {
@@ -239,7 +246,7 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	if err != nil && st.LastResult != "red" {
 		return true, "green-unavailable"
 	}
-	cleared := st.LastResult == "red" && run.Result == "red" && run.TipSHA == st.LastTipSHA &&
+	cleared := st.LastResult == "red" && redRun && run.TipSHA == st.LastTipSHA &&
 		redChecksProved(ctx, root, dir, storePath, tip, run)
 	due, reason, err := ShouldRun(ctx, root, policy, st, greenSHA, tip, cleared, now)
 	if err != nil {
@@ -248,8 +255,27 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	return due, reason
 }
 
+// unresolvedCheck reports whether a heavy check word records a failure or an error:
+// the checks a red record must see proved green before the gate clears.
+func unresolvedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
+	result := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{
+		Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+	})
+	return result.Outcome == checkresult.Fail || result.Detail == checkresult.DetailError
+}
+
+// hasUnresolvedCheck reports whether a heavy run recorded any failed or errored check.
+func hasUnresolvedCheck(ctx context.Context, run heavy.HeavyRun) bool {
+	for _, check := range run.Checks {
+		if unresolvedCheck(ctx, check) {
+			return true
+		}
+	}
+	return false
+}
+
 // redChecksProved requires a green proof after the red run, on the ancestry of
-// the proposed tip, for each failed check in the durable run record.
+// the proposed tip, for each failed or errored check in the durable run record.
 func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run heavy.HeavyRun) bool {
 	wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
 	if err != nil {
@@ -257,10 +283,7 @@ func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run 
 	}
 	found := false
 	for _, check := range run.Checks {
-		result := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{
-			Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
-		})
-		if result.Outcome != checkresult.Fail {
+		if !unresolvedCheck(ctx, check) {
 			continue
 		}
 		found = true
