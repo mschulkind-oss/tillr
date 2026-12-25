@@ -166,9 +166,11 @@ One line per step, with the program that owns it.
 11. **End state.** The item moves to `landed`; other ends are `resolved-elsewhere` with a pointer,
     `closed` with a reason, and `blocked` with a waiter
     ([state.go](../../tools/tillr-item/item/state.go)).
-12. **Rolling tier and trunk fixer.** After landings a rolling check runs over the trunk range; a
-    red trunk files a fixer item and holds the rest as `trunk-broken`
-    ([trunk.go](../../tools/tillr-drain/drain/trunk.go)).
+12. **Rolling tier and trunk fixer.** After landings an optional rolling check can run over the
+    trunk range; a failing trunk check files a targeted fixer item while unrelated ordinary work
+    continues, judged by its own candidate gate and base-replay evidence rather than a board-wide
+    red-trunk pause ([trunk.go](../../tools/tillr-drain/drain/trunk.go),
+    [Whale operating manual](../reference/whale-operating-manual.md#three-independent-decisions)).
 13. **Conflicts.** A squash conflict returns to the worker that produced the candidate
     ([conflict.go](../../tools/tillr-drain/drain/conflict.go)).
 14. **Trunk observation.** The drain records each observed trunk tip, holds on a rewritten trunk,
@@ -333,7 +335,7 @@ The choices the build rests on:
 A store declared not to land avoids four things:
 
 - **Holds only landing raises:** among them `candidate-no-op`, `gate-failed`, `land-refused`,
-  `trunk-broken`, `trunk-path-dirty`, `trunk-rewritten` and the conflict holds.
+  `trunk-path-dirty`, `trunk-rewritten`, scoped landing prerequisites and the conflict holds.
 - **Git at the loop's start:** the trunk read, the startup sync, trunk history, the rolling tier,
   and roll and push after a landing.
 - **Staging:** a Git worktree and a base commit (staging a plain `<lane>/work` directory instead via [plain_stage.go](../../tools/tillr-drain/drain/plain_stage.go)).

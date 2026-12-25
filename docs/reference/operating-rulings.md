@@ -114,15 +114,19 @@ rules:
 *Settled 2026-12-02.* Never wait for an in-flight after-merge heavy proof (`--tillr-heavy-proof`)
 to finish when it is proving an older pre-fix commit that is already known to fail because a fix
 has landed on `main`. Terminate the stale heavy-proof process immediately (never a `tillr-run`
-worker) so the loop starts proving the fixed `HEAD` right away instead of burning 15–20 minutes
-on a doomed red run.
+worker) instead of waiting for it to finish; canceling does not authorize launching a replacement
+proof. Terminate the stale heavy-proof process immediately (never a `tillr-run`
+worker) instead of burning 15–20 minutes on a doomed red run.
 
 *Enforced by:* operator convention (until `tillr-drain` cancels superseded red heavy proofs
 automatically).
 
-While the last completed heavy proof is red, neither elapsed time nor commit count can
-trigger another heavy proof. Wait until landed fixes prove every check that failed in
-that record green, or until the operator explicitly requests a proof.
+While the last completed heavy proof is red, neither elapsed time, commit count, nor manual request
+can trigger another full heavy proof while any check from that red proof lacks landed passing
+evidence. Wait until landed fixes prove every check that failed in that record green. Canceling an
+obsolete pre-fix proof never authorizes launching a replacement full suite on a timer, commit count,
+or manual request. Release stabilization is an explicit opt-in stage (Stage 2 of release mode), not
+automatic red-trunk policy.
 
 ### 1.7 Interrupt-driven dispatch scope
 *Settled 2026-12-07.* When operating in interrupt-driven ticket mode, the whale configures
