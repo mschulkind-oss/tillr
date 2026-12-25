@@ -634,9 +634,9 @@ func nodeSessionDecisionIdentity(d *Decision) (nodeID, seat string, ok bool) {
 // stageNodeSession is a staging-time safety net for decisions produced before
 // the planner-side binding read, and for direct stage paths used by restarts.
 func (l *Loop) stageNodeSession(ctx context.Context, d *Decision, spec *StageSpec) error {
-	// An operator retry explicitly starts a fresh attempt from the retained
-	// candidate. It must not inherit a node binding from the superseded run.
-	if d != nil && (d.Action == ActionRetry || (d.Returned != nil && d.WorkerSessionReason != "resumed-worker")) {
+	// A retry authorized by the operator or mechanic must not inherit a node
+	// binding from the superseded attempt, even when staging a later node.
+	if d != nil && (d.Action == ActionRetry || d.BreakerRetryBrief != "" || (d.Returned != nil && d.WorkerSessionReason != "resumed-worker")) {
 		return nil
 	}
 	nodeID, seat, ok := nodeSessionDecisionIdentity(d)

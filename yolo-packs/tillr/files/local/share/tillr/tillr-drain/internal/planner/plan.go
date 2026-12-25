@@ -2607,6 +2607,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					decision.BreakerRetryBrief = p.BreakerRetryBrief(item.ItemID)
 					if decision.BreakerRetryBrief != "" {
 						resumeNode, reused = 0, nil
+						if req := decision.RunRequest; req != nil {
+							req.Resume, req.SessionTurn, req.ResumePrompt = false, false, ""
+							decision.WorkerSessionReason = ""
+						}
 					}
 				}
 				conflictWorkflow := false
@@ -7105,9 +7109,9 @@ func bindNodeSession(r *store.Reader, root string, d *Decision) error {
 	if !ok {
 		return nil
 	}
-	// An operator-authorized retry and an in-flight same-run Resume are
-	// explicit fresh/continuity decisions, not graph-round reuse.
-	if d.Action == drainmodel.ActionRetry || d.RunRequest.FreshSession || d.RunRequest.Resume {
+	// Authorized retries start a fresh attempt. An in-flight same-run Resume
+	// continues its own session. Neither may reuse an earlier graph binding.
+	if d.Action == drainmodel.ActionRetry || d.BreakerRetryBrief != "" || d.RunRequest.FreshSession || d.RunRequest.Resume {
 		return nil
 	}
 	if d.Returned != nil && d.WorkerSessionReason != "resumed-worker" {

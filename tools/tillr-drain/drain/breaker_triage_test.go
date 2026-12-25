@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -58,6 +59,96 @@ func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
+	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	declareWorkerResumeFixture(t, l)
+	l.cfg.Policy.Seats[item.SeatMechanic] = "fixture"
+	const diagnosis = "Keep the rejected commit as evidence. Rebuild the validation from trunk."
+	steps := &breakerRetrySteps{
+		workThenJudgeNormalFailSteps: &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1},
+		diagnosis:                    diagnosis,
+	}
+	l.cfg.Steps = steps
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
+		return err
+	})
+
+	result := &LoopResult{}
+	pass := func() {
+		t.Helper()
+		if _, err := l.pass(t.Context(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	for i := 0; i < 6 && steps.judgeCallCount() < 1; i++ {
+		pass()
+	}
+	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
+		t.Fatalf("runs before the breaker = %+v, want work then judge", steps.runs)
+	}
+	work := steps.runs[0]
+	priorSession, err := ReadSessionID(RunDir(f.root, work.RunID))
+	if err != nil || priorSession == "" {
+		t.Fatalf("read prior worker session: %q, %v", priorSession, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// Trip the usage breaker without spending more failed attempts.
+		if _, err := tx.Exec(`UPDATE runs SET usage_tokens=16000000 WHERE run_id=?`, work.RunID); err != nil {
+			return err
+		}
+		return flowgraph.WriteNodeSession(tx, flowgraph.NodeSessionBinding{
+			ItemID: work.ItemID, NodeID: work.NodeID, Seat: work.Seat, Backend: work.Backend, Route: work.Route(),
+			SessionID: priorSession, LastRunID: work.RunID, TranscriptLocator: "work.log", UpdatedAt: 1,
+		})
+	})
+
+	for i := 0; i < 12 && len(steps.workBriefs) < 2; i++ {
+		pass()
+	}
+	if len(steps.runs) < 4 || steps.runs[2].Node != internalplanner.BreakerTriageNode || steps.runs[3].NodeID != "work" || len(steps.workBriefs) != 2 {
+		t.Fatalf("runs = %+v, want work, judge, mechanic, work; detail: %s", steps.runs, result.Detail)
+	}
+	retry := steps.runs[3]
+	if retry.Resume || retry.SessionTurn || retry.ResumePrompt != "" {
+		t.Fatalf("retry would resume the old worker instead of reading its brief: %+v", retry)
+	}
+	retrySession, err := ReadSessionID(RunDir(f.root, retry.RunID))
+	if err != nil || retrySession == "" || retrySession == priorSession {
+		t.Fatalf("retry session = %q, err = %v; want a fresh handle, not %q", retrySession, err, priorSession)
+	}
+	if !strings.Contains(steps.workBriefs[1], diagnosis) {
+		t.Fatalf("retry brief omitted the mechanic's diagnosis:\n%s", steps.workBriefs[1])
+	}
+	if trunk := runGit(t, f.root, "rev-parse", TrunkRef); steps.firstHead != trunk {
+		t.Fatalf("retry started on %s, want trunk %s", steps.firstHead, trunk)
+	}
+}
+
+type breakerRetrySteps struct {
+	*workThenJudgeNormalFailSteps
+	diagnosis string
+}
+
+func (s *breakerRetrySteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if req.Node != internalplanner.BreakerTriageNode {
+		return s.workThenJudgeNormalFailSteps.Run(ctx, req)
+	}
+	s.runs = append(s.runs, req)
+	rec := run.Record{
+		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+		State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
+		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z",
+		StatedEnding: &run.StatedEnding{
+			Cause: "pass", Source: run.MechanicFinishSource,
+			Evidence: mustJSON(run.MechanicVerdict{Verdict: string(runrecovery.StateRetryWithBrief), Diagnosis: s.diagnosis}),
+		},
+	}
+	fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, "", nil
 }
 
 func TestBreakerMechanicSettlement(t *testing.T) {
