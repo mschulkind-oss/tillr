@@ -246,7 +246,13 @@ func buildStageFromTOML(s tomlStep, defs Defaults, vars map[string]string, sourc
 		}
 	}
 
-	checkTimeout, checkTimeoutDuration := defs.CheckTimeout, defs.CheckTimeoutDuration
+	// Only check_group steps inherit the default liveness timeout; an ordinary step
+	// gains one only by declaring its own check_timeout.
+	var checkTimeout string
+	var checkTimeoutDuration time.Duration
+	if kind == "check_group" {
+		checkTimeout, checkTimeoutDuration = defs.CheckTimeout, defs.CheckTimeoutDuration
+	}
 	if s.CheckTimeout != "" {
 		d, err := time.ParseDuration(s.CheckTimeout)
 		if err != nil || d <= 0 {
@@ -513,9 +519,21 @@ func validateCompiledWorkflow(w *Workflow) error {
 		}
 	}
 
-	// Validate edges and topological acyclicity.
+	// Validate edges and topological acyclicity. Each edge orders its target after
+	// its source, and each requires_passed entry orders the target after that stage.
+	// A (from, to) pair counts once.
 	indegree := map[string]int{}
 	next := map[string][]string{}
+	seenPair := map[[2]string]bool{}
+	addDependency := func(from, to string) {
+		pair := [2]string{from, to}
+		if seenPair[pair] {
+			return
+		}
+		seenPair[pair] = true
+		indegree[to]++
+		next[from] = append(next[from], to)
+	}
 	for _, e := range w.Edges {
 		if e.WhenOutcome != "" && e.WhenOutcome != "pass" && e.WhenOutcome != "fail" && e.WhenOutcome != "skip" {
 			return fmt.Errorf("workflow-outcome: %s: %s", e.To, e.WhenOutcome)
@@ -523,8 +541,13 @@ func validateCompiledWorkflow(w *Workflow) error {
 		if !ids[e.From] || !ids[e.To] {
 			return fmt.Errorf("workflow-unknown-node: %s -> %s", e.From, e.To)
 		}
-		indegree[e.To]++
-		next[e.From] = append(next[e.From], e.To)
+		addDependency(e.From, e.To)
+		for _, r := range e.RequiresPassed {
+			if !ids[r] {
+				return fmt.Errorf("workflow-unknown-node: requires_passed %q on %s -> %s names no step", r, e.From, e.To)
+			}
+			addDependency(r, e.To)
+		}
 	}
 	ordered := make([]Stage, 0, len(w.Stages))
 	taken := map[string]bool{}
