@@ -104,7 +104,7 @@ func Latest(r *store.Reader) (LatestState, error) {
 func readNewest(r *store.Reader) (Attempt, int64, bool, error) {
 	var seq int64
 	var payload string
-	err := r.QueryRow(`SELECT seq, payload FROM events INDEXED BY events_by_kind
+	err := r.QueryRow(`SELECT seq, payload FROM events
 		WHERE kind = ? ORDER BY seq DESC LIMIT 1`, EventKind).Scan(&seq, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attempt{}, 0, false, nil
@@ -118,7 +118,7 @@ func readNewest(r *store.Reader) (Attempt, int64, bool, error) {
 
 func readAt(r *store.Reader, seq int64) (Attempt, bool, error) {
 	var payload string
-	err := r.QueryRow(`SELECT payload FROM events INDEXED BY events_by_kind
+	err := r.QueryRow(`SELECT payload FROM events
 		WHERE kind = ? AND seq = ?`, EventKind, seq).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attempt{}, false, nil

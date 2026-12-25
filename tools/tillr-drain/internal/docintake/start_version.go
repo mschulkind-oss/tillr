@@ -388,11 +388,10 @@ func readItemContentVersions(r *store.Reader, _ VersionSchema, only *string) (ma
 	}
 	items := map[string]*itemContent{}
 	// Conflicts are event-backed on trunk. Use the latest transition for the
-	// item, as ReadConflicts does. Pin the object index: the kind index would
-	// make SQLite search other items' conflicts for each row in a bulk read.
+	// item, as ReadConflicts does.
 	itemArgs := append([]any{item.ConflictKind}, args...)
 	err := readContentRows(r, `SELECT i.item_id, json_array(`+strings.Join(fields, ", ")+`),
-		COALESCE((SELECT e.payload FROM events e INDEXED BY events_by_object
+		COALESCE((SELECT e.payload FROM events e
 		WHERE e.object_id = i.item_id AND e.object_type = 'item' AND e.kind = ?
 		ORDER BY e.seq DESC LIMIT 1), 'null')
 		FROM items i`+where, itemArgs, func(rows *sql.Rows) error {

@@ -242,7 +242,7 @@ func ReconcileOrphanedBaseReplays(ctx context.Context, storePath, currentSession
 	var orphans []openStart
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(
-			`SELECT kind, seq, ts, payload FROM events INDEXED BY events_by_kind WHERE kind IN (?, ?) ORDER BY seq ASC`,
+			`SELECT kind, seq, ts, payload FROM events WHERE kind IN (?, ?) ORDER BY seq ASC`,
 			BaseReplayStartedKind, BaseReplayEndedKind,
 		)
 		if err != nil {

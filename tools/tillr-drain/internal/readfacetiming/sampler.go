@@ -39,9 +39,9 @@ const (
 )
 
 // MedianQuery reads at most the 11 newest earlier successful samples for one
-// read face via events_by_object so its cost never grows with the event log.
+// read face using an object/kind index when present.
 const MedianQuery = `SELECT json_extract(payload, '$.wall_ms')
-	FROM events INDEXED BY events_by_object
+	FROM events
 	WHERE object_id = ? AND object_type = 'read_face' AND kind = ?
 	  AND json_extract(payload, '$.exit_code') = 0
 	ORDER BY seq DESC LIMIT 11`

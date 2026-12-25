@@ -93,18 +93,18 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, e
 	return resolved, nil
 }
 
-// readDirtyBoundaryChecks reads only non-clean boundary.check events after since via
-// the partial index events_boundary_dirty so clean checks are never scanned.
+const (
+	dirtyBoundarySelect    = `SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events`
+	dirtyBoundaryWhere     = ` WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`
+	dirtyBoundaryIndexHint = ` INDEXED BY events_boundary_dirty`
+)
+
+// SQLite otherwise prefers the general kind/seq index, scanning clean checks.
+// A pre-migration store falls back to the same query without the optional index.
 func readDirtyBoundaryChecks(r *store.Reader, since int64) ([]event.Event, error) {
-	rows, err := r.Query(
-		`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events INDEXED BY events_boundary_dirty WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`,
-		since,
-	)
-	if err != nil && strings.Contains(err.Error(), "no such index") {
-		rows, err = r.Query(
-			`SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`,
-			since,
-		)
+	rows, err := r.Query(dirtyBoundarySelect+dirtyBoundaryIndexHint+dirtyBoundaryWhere, since)
+	if err != nil && strings.Contains(err.Error(), "no such index: events_boundary_dirty") {
+		rows, err = r.Query(dirtyBoundarySelect+dirtyBoundaryWhere, since)
 	}
 	if err != nil {
 		return nil, err

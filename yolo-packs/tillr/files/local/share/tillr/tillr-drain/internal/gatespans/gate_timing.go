@@ -168,25 +168,15 @@ func medianFastGateTiming(ctx context.Context, path string, wallMS int64) (*int6
 		return nil, err
 	}
 	defer s.Close()
-	var walls []int64
+	var median *int64
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT json_extract(payload, '$.wall_ms') FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 19`, storelog.FastGateTimingKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var ms int64
-			if err := rows.Scan(&ms); err != nil {
-				return err
-			}
-			walls = append(walls, ms)
-		}
-		return rows.Err()
+		var err error
+		median, err = medianFastGateTimingFromEvents(r, wallMS)
+		return err
 	}); err != nil {
 		return nil, err
 	}
-	return medianFastGateTimingWindow(wallMS, walls), nil
+	return median, nil
 }
 
 func recentFastGateWalls(samples []telemetrydb.Sample, limit int) []int64 {
@@ -216,32 +206,28 @@ func medianFastGateTimingWindow(wallMS int64, previous []int64) *int64 {
 }
 
 func MedianFastGateTiming(tx *store.Tx, wallMS int64) (*int64, error) {
-	rows, err := tx.Query(`SELECT json_extract(payload, '$.wall_ms')
-		FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 19`, storelog.FastGateTimingKind)
+	return medianFastGateTimingFromEvents(tx.Reader(), wallMS)
+}
+
+func medianFastGateTimingFromEvents(r *store.Reader, wallMS int64) (*int64, error) {
+	rows, err := r.Query(`SELECT json_extract(payload, '$.wall_ms')
+		FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 19`, storelog.FastGateTimingKind)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	window := make([]int64, 1, 20)
-	window[0] = wallMS
+	var walls []int64
 	for rows.Next() {
 		var ms int64
 		if err := rows.Scan(&ms); err != nil {
 			return nil, err
 		}
-		window = append(window, ms)
+		walls = append(walls, ms)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(window) < 20 {
-		return nil, nil
-	}
-	slices.Sort(window)
-	// The measured durations are nonnegative; this floors their mean without
-	// overflowing when the two middle values are added.
-	median := window[9] + (window[10]-window[9])/2
-	return &median, nil
+	return medianFastGateTimingWindow(wallMS, walls), nil
 }
 
 // ReadGateTimingChecks reads per-check execution and wall timing from gate handoffs.

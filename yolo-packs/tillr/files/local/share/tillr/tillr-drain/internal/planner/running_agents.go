@@ -1357,7 +1357,7 @@ func CandidateHasFailedVerdict(r *store.Reader, runID string) (bool, error) {
 	}
 	var payload []byte
 	err := r.QueryRow(
-		`SELECT payload FROM events INDEXED BY events_by_object WHERE object_id = ? AND object_type = 'run' AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
+		`SELECT payload FROM events WHERE object_id = ? AND object_type = 'run' AND kind IN (?, ?) ORDER BY seq DESC LIMIT 1`,
 		runID, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind,
 	).Scan(&payload)
 	if err == sql.ErrNoRows {
@@ -1604,7 +1604,7 @@ func CollectExclusiveState(r *store.Reader, at time.Time, works, byRun map[strin
 
 func AppendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*PendingWork, exclusiveByID, gateRunsSeen map[string]bool, activeExclusive, busyBlockers *[]ExclusiveBlocker) error {
 	rows, err := r.Query(
-		`SELECT seq, ts, COALESCE(object_id, ''), payload FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 32`,
+		`SELECT seq, ts, COALESCE(object_id, ''), payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 32`,
 		storelog.GateStartedKind,
 	)
 	if err != nil {
@@ -1643,7 +1643,7 @@ func AppendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*
 		}
 		var ended bool
 		err := r.QueryRow(
-			`SELECT EXISTS(SELECT 1 FROM events INDEXED BY events_by_object WHERE object_id = ? AND seq > ? AND kind IN (?, ?, ?, ?))`,
+			`SELECT EXISTS(SELECT 1 FROM events WHERE object_id = ? AND seq > ? AND kind IN (?, ?, ?, ?))`,
 			c.runID, c.seq, storelog.GateVerdictKind, storelog.LegacyGateVerdictKind, runhistory.ExaminationDoneKind, runhistory.ExaminationReleasedKind,
 		).Scan(&ended)
 		if err != nil {
@@ -1682,14 +1682,14 @@ func AppendStoreBaseReplayBlockers(r *store.Reader, cutoffMS int64, inFlight []E
 	var minIdleSeq int64
 	var idleCreatedAt int64
 	err := r.QueryRow(
-		`SELECT seq, ts FROM events INDEXED BY events_by_kind WHERE kind = ? AND json_valid(payload) AND COALESCE(json_extract(payload, '$.active_replays'), 0) = 0 ORDER BY seq DESC LIMIT 1`,
+		`SELECT seq, ts FROM events WHERE kind = ? AND json_valid(payload) AND COALESCE(json_extract(payload, '$.active_replays'), 0) = 0 ORDER BY seq DESC LIMIT 1`,
 		storelog.BaseReplayEndedKind,
 	).Scan(&minIdleSeq, &idleCreatedAt)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
 	rows, err := r.Query(
-		`SELECT seq, ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
+		`SELECT seq, ts, payload FROM events WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
 		storelog.BaseReplayStartedKind, minIdleSeq,
 	)
 	if err != nil {
@@ -1737,7 +1737,7 @@ func AppendStoreBaseReplayBlockers(r *store.Reader, cutoffMS int64, inFlight []E
 		return nil
 	}
 	endRows, err := r.Query(
-		`SELECT ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
+		`SELECT ts, payload FROM events WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
 		storelog.BaseReplayEndedKind, minIdleSeq,
 	)
 	if err != nil {
@@ -1803,7 +1803,7 @@ func AppendStoreTrunkProofBlockers(r *store.Reader, cutoffMS int64, inFlightTip 
 	var createdAt int64
 	var raw []byte
 	err := r.QueryRow(
-		`SELECT ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 1`,
+		`SELECT ts, payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`,
 		heavyrun.HeavyProgressKind,
 	).Scan(&createdAt, &raw)
 	if err == sql.ErrNoRows {

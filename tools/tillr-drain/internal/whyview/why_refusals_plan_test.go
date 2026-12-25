@@ -50,12 +50,6 @@ func TestScopedHotEventQueriesUsePartialAndCoveringIndexes(t *testing.T) {
 			args:      []any{"item-a"},
 			wantIndex: "USING INDEX events_graph_changed_item",
 		},
-		{
-			name:      "faults dirty boundary.check lookup",
-			query:     `SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events INDEXED BY events_boundary_dirty WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`,
-			args:      []any{0},
-			wantIndex: "USING INDEX events_boundary_dirty",
-		},
 	}
 
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {

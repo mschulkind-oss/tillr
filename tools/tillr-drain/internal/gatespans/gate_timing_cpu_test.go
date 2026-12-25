@@ -174,3 +174,36 @@ func TestRecordGateTimingOmitsCPUWhenUnmeasured(t *testing.T) {
 		t.Fatalf("expected nil total_cpu_ms in gate.timing.jsonl when unmeasured, got %v", *obs.TotalCPUMS)
 	}
 }
+
+func TestMedianFastGateTimingReadsLegacyEventsWithoutKindIndex(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DROP INDEX events_by_kind`); err != nil {
+			return err
+		}
+		for i := range 19 {
+			if _, err := tx.Exec(`INSERT INTO events (ts, kind, payload) VALUES (0, ?, json_object('wall_ms', ?))`, storelog.FastGateTimingKind, i*2); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	median, err := medianFastGateTiming(ctx, path, 38)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if median == nil || *median != 19 {
+		t.Fatalf("median = %v, want 19 ms", median)
+	}
+}

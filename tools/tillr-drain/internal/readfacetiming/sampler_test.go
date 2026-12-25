@@ -534,7 +534,7 @@ func TestMedian12AppearsOn12thSuccessAndIgnoresFailures(t *testing.T) {
 	}
 }
 
-func TestExplainQueryPlanUsesEventsByObject(t *testing.T) {
+func TestMedianQueryPlanSeeksObjectAndKind(t *testing.T) {
 	t.Parallel()
 	storePath := openTestStore(t)
 	s, err := store.OpenRead(context.Background(), storePath)
@@ -565,8 +565,9 @@ func TestExplainQueryPlanUsesEventsByObject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("explain query plan: %v", err)
 	}
-	if !strings.Contains(plan, "events_by_object") {
-		t.Fatalf("query plan did not use events_by_object: %s", plan)
+	if !strings.Contains(plan, "SEARCH events USING INDEX idx_events_object_kind_seq (object_id=? AND kind=?)") ||
+		strings.Contains(plan, "USE TEMP B-TREE") {
+		t.Fatalf("median query should seek by object and kind without sorting: %s", plan)
 	}
 }
 

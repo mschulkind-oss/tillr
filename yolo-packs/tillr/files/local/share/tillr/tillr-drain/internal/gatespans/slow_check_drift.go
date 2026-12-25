@@ -184,7 +184,7 @@ func EvaluateSlowCheckDrift(ctx context.Context, root, storePath, runID string, 
 			}
 		}
 	} else if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, qErr := r.Query(`SELECT object_id FROM events INDEXED BY events_by_kind
+		rows, qErr := r.Query(`SELECT object_id FROM events
 			WHERE kind = ? AND object_id IS NOT NULL AND object_id != ''
 			ORDER BY seq DESC LIMIT ?`, storelog.FastGateTimingKind, scanLimit)
 		if qErr != nil {

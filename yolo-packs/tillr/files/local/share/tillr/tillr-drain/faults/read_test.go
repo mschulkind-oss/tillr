@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -331,5 +334,28 @@ func BenchmarkReadItemFaultsCached(b *testing.B) {
 		}); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestDirtyBoundaryQueryPlanUsesPartialIndex(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var id, parent, unused int
+		var plan string
+		if err := r.QueryRow("EXPLAIN QUERY PLAN "+dirtyBoundarySelect+dirtyBoundaryIndexHint+dirtyBoundaryWhere, 0).
+			Scan(&id, &parent, &unused, &plan); err != nil {
+			return err
+		}
+		if !strings.Contains(plan, "SEARCH events USING INDEX events_boundary_dirty") {
+			t.Errorf("dirty boundary plan does not seek the partial index: %s", plan)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

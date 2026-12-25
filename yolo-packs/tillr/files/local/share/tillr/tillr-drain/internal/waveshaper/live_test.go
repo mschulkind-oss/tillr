@@ -50,6 +50,26 @@ func latest(t *testing.T, st *store.Store) (LatestState, error) {
 	return out, err
 }
 
+func TestLatestReadsWithoutEventsByKindIndex(t *testing.T) {
+	st := openTestStore(t)
+	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`DROP INDEX events_by_kind`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	recordAttempt(t, st, Attempt{Outcome: OutcomeAccepted, EndedAt: now})
+	recordAttempt(t, st, Attempt{Outcome: OutcomeFailed, EndedAt: now.Add(time.Second)})
+	got, err := latest(t, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Found || got.Newest.Outcome != OutcomeFailed || got.Accepted == nil || got.Accepted.Outcome != OutcomeAccepted {
+		t.Fatalf("did not load both attempts: %+v", got)
+	}
+}
+
 func TestWaveShaperLiveHints(t *testing.T) {
 	t0 := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	ttl := 2 * time.Hour

@@ -1768,7 +1768,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		// Check identity outlives a red tip, but an active item fault can prevent
 		// even an in-queue fixer from running. Read only active holds in this write
 		// transaction so a faulted fixer is neither updated nor merged away.
-		holdRows, err := tx.Query(`SELECT item_id FROM holds INDEXED BY holds_active WHERE state='active' AND cause=?`, item.HoldCauseItemFault)
+		holdRows, err := tx.Query(`SELECT item_id FROM holds WHERE state='active' AND cause=?`, item.HoldCauseItemFault)
 		if err != nil {
 			return err
 		}
