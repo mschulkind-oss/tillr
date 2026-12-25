@@ -602,6 +602,11 @@ func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
 				RunID  string `json:"run_id"`
 			}
 			_ = json.Unmarshal([]byte(payload), &peek)
+			if kind == loopEndedKind && objType == "session" {
+				// Each scenario has a different loop session UUID. Keep the
+				// shutdown event in the comparison, but not its local identity.
+				objID = ""
+			}
 			snap.Events = append(snap.Events, parityEvent{
 				Kind:       kind,
 				ObjectType: objType,

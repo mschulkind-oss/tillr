@@ -105,16 +105,21 @@ fi
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = s.cmd.Process.Signal(syscall.SIGCONT) })
-		// Take the writer while freezing so the loop cannot be stopped mid-write,
-		// which would leave the store locked when RequestPause runs below.
-		if err := st.WriteTx(ctx, func(*store.Tx) error {
-			if err := s.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
-				return err
-			}
-			s.waitFor(t, "loop to stop before pausing the evaluator", func() bool {
-				return strings.HasPrefix(procStatus(t, s.cmd.Process.Pid, "State"), "T")
+		// Freeze the loop while holding both locks, in the reaper's lock order.
+		// The SQLite writer alone would still let us stop the loop holding the
+		// run-start lock, which the explicit resume needs to start its run face.
+		freezeCtx, cancelFreeze := context.WithTimeout(ctx, hangGuard)
+		defer cancelFreeze()
+		if err := drain.WithRunStartLockForTest(freezeCtx, s.f.store, func() error {
+			return st.WriteTx(freezeCtx, func(*store.Tx) error {
+				if err := s.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+					return err
+				}
+				s.waitFor(t, "loop to stop before pausing the evaluator", func() bool {
+					return strings.HasPrefix(procStatus(t, s.cmd.Process.Pid, "State"), "T")
+				})
+				return nil
 			})
-			return nil
 		}); err != nil {
 			st.Close()
 			t.Fatal(err)

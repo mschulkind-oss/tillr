@@ -28,6 +28,8 @@ func runTestCleanups() {
 	}
 }
 
+var WithRunStartLockForTest = withRunStartLock
+
 func (l *Loop) ReconcileLandedItemsForTest(ctx context.Context) error {
 	return l.reconcileLandedItems(ctx, l.cfg.Now())
 }
