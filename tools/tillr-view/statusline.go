@@ -662,10 +662,11 @@ func readStatuslineCutoffStarvation(ctx context.Context, storePath, cutoff strin
 // faults separate. Filter for lifecycle events before LIMIT so check progress
 // cannot push a proof or a run's start out of the result.
 func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, error) {
+	const visibleProgress = ` FROM events WHERE kind = 'drain.heavy-progress' AND ts <= ? AND `
 	const progress = `SELECT seq, ts, COALESCE(json_extract(payload, '$.tip_sha'), ''),
-		json_extract(payload, '$.phase'), COALESCE(json_extract(payload, '$.outcome'), '')
-		FROM events WHERE kind = 'drain.heavy-progress' AND ts <= ? AND `
+		json_extract(payload, '$.phase'), COALESCE(json_extract(payload, '$.outcome'), '')` + visibleProgress
 	const phase = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$.phase') END`
+	const ended = phase + ` = 'ended' AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.outcome') END`
 	const latest = ` ORDER BY seq DESC LIMIT 1`
 	isAbsent := func(err error) bool { return errors.Is(err, sql.ErrNoRows) || isMissingTable(err) }
 	readProgress := func(filter string) (int64, string, *statuslineProof, error) {
@@ -679,10 +680,18 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 		return seq, phase, &proof, err
 	}
 
-	proofSeq, _, lastProof, err := readProgress(phase + ` = 'ended' AND
-		CASE WHEN json_valid(payload) THEN json_extract(payload, '$.outcome') END IN ('red', 'green')`)
+	proofSeq, _, lastProof, err := readProgress(ended + ` IN ('red', 'green')`)
 	if err != nil {
 		return nil, err
+	}
+	if lastProof != nil && lastProof.Outcome == "red" {
+		// Sequence defines the episode; its first red event supplies the displayed age.
+		err := r.QueryRow(`SELECT ts`+visibleProgress+ended+` = 'red' AND seq > COALESCE((
+			SELECT seq`+visibleProgress+ended+` = 'green'`+latest+`), 0)
+			ORDER BY seq LIMIT 1`, now.UnixMilli(), now.UnixMilli()).Scan(&lastProof.SinceMS)
+		if err != nil {
+			return nil, err
+		}
 	}
 	_, boundary, currentRun, err := readProgress(phase + ` IN ('started', 'ended')`)
 	if err != nil {
@@ -707,6 +716,11 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 			return nil, err
 		}
 		if faultSeq > clearedSeq {
+			err := r.QueryRow(`SELECT ts FROM events WHERE kind = 'drain.heavy-fault' AND ts <= ? AND seq > ?
+				ORDER BY seq LIMIT 1`, now.UnixMilli(), clearedSeq).Scan(&fault.SinceMS)
+			if err != nil {
+				return nil, err
+			}
 			fault.Stale = proofSeq > faultSeq
 			lastFault = &fault
 		}

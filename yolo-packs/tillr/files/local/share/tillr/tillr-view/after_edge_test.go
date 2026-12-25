@@ -260,9 +260,10 @@ func TestServeDerivedFromFilteredFromSchedulingEdgesAndUnblocks(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM item_edges`)
 	h.exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES
-		('item-parent', 'Parent', 'closed', 100),
+		('item-parent', 'Parent', 'in-queue', 100),
 		('item-child', 'Child', 'in-queue', 100),
-		('item-blocker', 'Blocker', 'in-queue', 100)`)
+		('item-blocker', 'Blocker', 'in-queue', 100);
+		UPDATE items SET state = 'closed' WHERE item_id = 'item-parent'`)
 	h.exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES
 		('item-child', 'item-parent', 'derived_from'),
 		('item-child', 'item-blocker', 'blocked_by')`)

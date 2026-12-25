@@ -24,7 +24,7 @@ func seedEventWindow(t *testing.T) string {
 	path := fixture(t)
 	var records []record.Envelope
 	for i := 1; i <= 5; i++ {
-		records = append(records, envelope(t, "item.record", fmt.Sprintf("r-%d", i), &record.Subject{Kind: "item", ID: fmt.Sprintf("item_%03d", i)}))
+		records = append(records, envelope(t, "view-test.cursor", fmt.Sprintf("r-%d", i), &record.Subject{Kind: "item", ID: fmt.Sprintf("item_%03d", i)}))
 	}
 	seed(t, path, records...)
 	return path

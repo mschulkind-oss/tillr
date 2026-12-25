@@ -52,7 +52,8 @@ func setNonLandingDefinition(t *testing.T, storePath string) {
 
 func TestCharterFinishedStateProjectsAsFinishedOnItemPage(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`UPDATE items SET state = 'confirmed' WHERE item_id = 'item-seed-02'`)
+	// The alternate definition's states are not edges in the stock item machine.
+	h.exec(`DROP TRIGGER items_sm_update; UPDATE items SET state = 'confirmed' WHERE item_id = 'item-seed-02'`)
 	h.exec(`UPDATE items SET state = 'rejected' WHERE item_id = 'item-seed-06'`)
 	setNonLandingDefinition(t, h.store)
 
@@ -164,7 +165,8 @@ func TestCommandRunWithoutWorkflowNotDrawnAsAgentNode(t *testing.T) {
 
 func TestNonLandingCompletesAndFinishedByState(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`UPDATE items SET state = 'confirmed' WHERE item_id = 'item-seed-02'`)
+	// The alternate definition's states are not edges in the stock item machine.
+	h.exec(`DROP TRIGGER items_sm_update; UPDATE items SET state = 'confirmed' WHERE item_id = 'item-seed-02'`)
 	h.exec(`UPDATE items SET state = 'rejected' WHERE item_id = 'item-seed-06'`)
 	// Ensure no items are in 'landed' so its finished_by_state count must be zero-seeded.
 	h.exec(`UPDATE items SET state = 'in-queue' WHERE state = 'landed'`)

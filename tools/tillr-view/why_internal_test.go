@@ -145,8 +145,7 @@ func TestWhyAPIAndWaitingShowTheLiveResumedWorker(t *testing.T) {
 	}
 	var count int
 	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 2 && fields[1] == "a" {
+		if strings.Contains(line, "  a  ") {
 			count++
 			if !strings.Contains(line, "moving (running)") || !strings.Contains(line, why) || !strings.Contains(line, mover) {
 				t.Errorf("waiting must show running, location and next mover on one row: %s", line)

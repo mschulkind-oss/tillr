@@ -139,6 +139,7 @@ func TestDisabledTestsStatusAndAPI(t *testing.T) {
 
 func TestDisabledTestsReadsOnDiskWithoutGitHead(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
 	if err := os.WriteFile(filepath.Join(root, "tillr-disabled-tests.json"), []byte(`{"version":1,"disabled":[{"selector":"fast-sample","source":"hand"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

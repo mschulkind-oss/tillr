@@ -58,7 +58,8 @@ func TestTwoKindFinishedProjectionsAndKindSurfacing(t *testing.T) {
 	// Clear seeded items and insert two-kind test items + untyped legacy item.
 	h.exec(`DELETE FROM item_edges`)
 	h.exec(`DELETE FROM runs`)
-	h.exec(`DELETE FROM items`)
+	// These kinds use their own initial states rather than the stock item machine.
+	h.exec(`DROP TRIGGER items_sm_delete; DROP TRIGGER items_sm_insert; DELETE FROM items`)
 	nowMS := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC).UnixMilli()
 	h.exec(`INSERT INTO items(item_id, kind, title, state, updated_at) VALUES
 		('finding-confirmed', 'finding', 'Confirmed finding', 'confirmed', ?),

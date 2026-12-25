@@ -70,7 +70,7 @@ func seedOwedProofStore(t *testing.T, edgeKind string) (*serveHarness, string, s
 
 	l1 := "1111111111111111111111111111111111111111"
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM item_criteria; DELETE FROM items; DELETE FROM runs; DELETE FROM lanes; DELETE FROM events`); err != nil {
+		if _, err := tx.Exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM item_criteria; DROP TRIGGER IF EXISTS items_sm_delete; DELETE FROM items; DELETE FROM runs; DELETE FROM lanes; DELETE FROM events`); err != nil {
 			return err
 		}
 		if err := ensureTestColumn(tx, "item_criteria", "claim_class", "TEXT NOT NULL DEFAULT 'verification-only'"); err != nil {
@@ -103,9 +103,10 @@ func seedOwedProofStore(t *testing.T, edgeKind string) (*serveHarness, string, s
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES
-			('item-protocol-step', 'Protocol step', 'landed', 1000),
+			('item-protocol-step', 'Protocol step', 'in-queue', 1000),
 			('item-consumer-call', 'Consumer call', 'in-queue', 2000),
-			('item-transitive-call', 'Transitive call', 'in-queue', 3000)`); err != nil {
+			('item-transitive-call', 'Transitive call', 'in-queue', 3000);
+			UPDATE items SET state = 'landed' WHERE item_id = 'item-protocol-step'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state, claim_class, live_check) VALUES
@@ -324,7 +325,7 @@ func TestOwedProofOrderingWatermarkAndLegacyStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM item_criteria; DELETE FROM items; DELETE FROM events`); err != nil {
+		if _, err := tx.Exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM item_criteria; DROP TRIGGER IF EXISTS items_sm_delete; DELETE FROM items; DELETE FROM events`); err != nil {
 			return err
 		}
 		if err := ensureTestColumn(tx, "item_criteria", "claim_class", "TEXT NOT NULL DEFAULT 'verification-only'"); err != nil {
@@ -353,10 +354,11 @@ func TestOwedProofOrderingWatermarkAndLegacyStore(t *testing.T) {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at) VALUES
-			('item-newer', 'Newer', 'landed', 2000),
-			('item-older', 'Older', 'landed', 1000),
+			('item-newer', 'Newer', 'in-queue', 2000),
+			('item-older', 'Older', 'in-queue', 1000),
 			('item-failed', 'Failed', 'in-queue', 3000),
-			('item-dep-failed', 'Dep failed', 'in-queue', 4000)`); err != nil {
+			('item-dep-failed', 'Dep failed', 'in-queue', 4000);
+			UPDATE items SET state = 'landed' WHERE item_id IN ('item-newer', 'item-older')`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state, claim_class, live_check) VALUES

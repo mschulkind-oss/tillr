@@ -1091,13 +1091,136 @@ func TestStatuslineTrunkSeparatesLastProofStaleFaultAndCurrentRun(t *testing.T) 
 		t.Fatalf("cancelled run replaced the last completed proof or still looks active: %q", got.Text)
 	}
 	appendFact("drain.heavy-fault", "ddddddd", "", "", now.Add(-time.Minute))
-	if got := read(); !strings.Contains(got.Text, "✗ red 1m (proof 1h)") {
+	if got := read(); !strings.Contains(got.Text, "✗ red 1d (proof 1h)") {
 		t.Fatalf("new fault obscured the last proof or was marked stale: %q", got.Text)
 	}
 	appendFact("drain.heavy-progress", "eeeeeee", "ended", "red", now)
 	if got := read(); !strings.Contains(got.Text, "✗ red 0s") {
 		t.Fatalf("old fault obscured the new red proof: %q", got.Text)
 	}
+}
+
+func TestReadStatuslineTrunkRedProofEpisodes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		events    []trunkEpisodeEvent
+		wantSince int
+		wantTip   string
+	}{
+		{
+			name: "repeated red closes active run without resetting age",
+			events: []trunkEpisodeEvent{
+				{at: -60, phase: "ended", outcome: "green", tip: "green"},
+				{at: -20, phase: "ended", outcome: "red", tip: "red-a"},
+				{at: -10, phase: "started", tip: "red-b"},
+				{at: 0, phase: "ended", outcome: "red", tip: "red-b"},
+			},
+			wantSince: -20, wantTip: "red-b",
+		},
+		{
+			name: "green resets red episode",
+			events: []trunkEpisodeEvent{
+				{at: -90, phase: "ended", outcome: "red", tip: "red-a"},
+				{at: -20, phase: "ended", outcome: "green", tip: "green"},
+				{at: -30, phase: "ended", outcome: "red", tip: "red-b"},
+			},
+			wantSince: -30, wantTip: "red-b",
+		},
+		{
+			name: "no preceding green and future proofs ignored",
+			events: []trunkEpisodeEvent{
+				{at: 1, phase: "ended", outcome: "red", tip: "future-onset"},
+				{at: -5, phase: "ended", outcome: "red", tip: "red-a"},
+				{at: -15, phase: "ended", outcome: "red", tip: "red-b"},
+				{at: 2, phase: "ended", outcome: "green", tip: "future-green"},
+				{at: 3, phase: "ended", outcome: "red", tip: "future-red"},
+				{at: 4, phase: "started", tip: "future-run"},
+			},
+			wantSince: -5, wantTip: "red-b",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now, appendEvent, read := newTrunkEpisodeFixture(t)
+			for _, event := range tc.events {
+				appendEvent(event)
+			}
+			got := read()
+			want := statuslineProof{SinceMS: now.Add(time.Duration(tc.wantSince) * time.Minute).UnixMilli(), TipSHA: tc.wantTip, Outcome: "red"}
+			if got == nil || got.LastProof == nil || *got.LastProof != want || got.CurrentRun != nil {
+				t.Fatalf("trunk = %+v, want last proof %+v and no active run", got, want)
+			}
+		})
+	}
+}
+
+func TestReadStatuslineTrunkFaultEpisodes(t *testing.T) {
+	now, appendEvent, read := newTrunkEpisodeFixture(t)
+	assertFault := func(at int, tip string, stale bool) {
+		t.Helper()
+		got := read()
+		want := statuslineHeavyFault{SinceMS: now.Add(time.Duration(at) * time.Minute).UnixMilli(), TipSHA: tip, Stale: stale}
+		if got == nil || got.Fault == nil || *got.Fault != want {
+			if got != nil {
+				t.Fatalf("fault = %+v, want %+v", got.Fault, want)
+			}
+			t.Fatalf("trunk absent, want fault %+v", want)
+		}
+	}
+	appendEvent(trunkEpisodeEvent{at: 1, kind: "drain.heavy-fault", tip: "future-onset"})
+	appendEvent(trunkEpisodeEvent{at: -40, kind: "drain.heavy-fault", tip: "fault-a"})
+	appendEvent(trunkEpisodeEvent{at: -30, phase: "ended", outcome: "red", tip: "red-a"})
+	assertFault(-40, "fault-a", true)
+	appendEvent(trunkEpisodeEvent{at: -35, kind: "drain.heavy-fault", tip: "fault-b"})
+	appendEvent(trunkEpisodeEvent{at: 2, kind: "drain.heavy-fault", tip: "future-fault"})
+	appendEvent(trunkEpisodeEvent{at: 3, kind: "drain.heavy-fault-cleared"})
+	assertFault(-40, "fault-b", false) // The proof is newer than A, but not B.
+	appendEvent(trunkEpisodeEvent{at: -20, phase: "ended", outcome: "red", tip: "red-b"})
+	assertFault(-40, "fault-b", true) // Staleness uses the latest red proof, not its onset.
+	appendEvent(trunkEpisodeEvent{at: -15, kind: "drain.heavy-fault-cleared"})
+	if got := read(); got == nil || got.Fault != nil {
+		t.Fatalf("trunk = %+v, want proof with no fault after clear", got)
+	}
+	appendEvent(trunkEpisodeEvent{at: -5, kind: "drain.heavy-fault", tip: "fault-c"})
+	assertFault(-5, "fault-c", false)
+}
+
+type trunkEpisodeEvent struct {
+	at                        int // Minutes relative to the fixture clock.
+	kind, phase, outcome, tip string
+}
+
+func newTrunkEpisodeFixture(t *testing.T) (time.Time, func(trunkEpisodeEvent), func() *statuslineTrunk) {
+	t.Helper()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	storePath := newEmptyStatuslineStore(t)
+	s, err := store.Open(t.Context(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	appendEvent := func(event trunkEpisodeEvent) {
+		t.Helper()
+		if event.kind == "" {
+			event.kind = "drain.heavy-progress"
+		}
+		at := now.Add(time.Duration(event.at) * time.Minute).UnixMilli()
+		if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events (kind, ts, payload) VALUES (?, ?, json_object('phase', ?, 'outcome', ?, 'tip_sha', ?))`,
+				event.kind, at, event.phase, event.outcome, event.tip)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() *statuslineTrunk {
+		t.Helper()
+		got, err := readStatusline(t.Context(), storePath, "", "", "", now, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Trunk
+	}
+	return now, appendEvent, read
 }
 
 func TestStatuslineStarvationUsesPlannerCountsAboveCutoff(t *testing.T) {

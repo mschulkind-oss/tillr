@@ -24,7 +24,7 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seedItems(t, db, item.SeedItem{ItemID: "judged", Title: "Finished change", State: "in-progress", UpdatedAt: 1000})
+	seedItems(t, db, item.SeedItem{ItemID: "judged", Title: "Finished change", State: item.StateInQueue, UpdatedAt: 1000})
 	for _, q := range []string{
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795248000000,'run.finish','run','down','{"run_id":"down","backend":"fixture","state":"exited","exit_code":2}')`,
 		`INSERT INTO backend_outcomes SELECT seq,'infrastructure',1 FROM events WHERE object_id='down'`,

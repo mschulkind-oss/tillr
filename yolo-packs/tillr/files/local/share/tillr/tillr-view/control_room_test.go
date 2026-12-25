@@ -63,16 +63,18 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 	// 8. Running fixer item (started 45m ago -> long-running fixer anomaly)
 	// 9. Queued fix item for alert
 	h.seed(
-		item.SeedItem{ItemID: "item-ready-1", Title: "Ready M1 item", State: "ready", Rank: "a", DesignDoc: ""},
-		item.SeedItem{ItemID: "item-oq-held", Title: "Needs OQ ruling", State: "ready", Rank: "b", DesignDoc: "docs/design/test-oq.md"},
-		item.SeedItem{ItemID: "item-ready-2", Title: "Second M1 item", State: "ready", Rank: "c"},
-		item.SeedItem{ItemID: "item-m2-1", Title: "M2 item", State: "ready", Rank: "d"},
+		item.SeedItem{ItemID: "item-ready-1", Title: "Ready M1 item", State: item.StateInQueue, Rank: "a", DesignDoc: ""},
+		item.SeedItem{ItemID: "item-oq-held", Title: "Needs OQ ruling", State: item.StateInQueue, Rank: "b", DesignDoc: "docs/design/test-oq.md"},
+		item.SeedItem{ItemID: "item-ready-2", Title: "Second M1 item", State: item.StateInQueue, Rank: "c"},
+		item.SeedItem{ItemID: "item-m2-1", Title: "M2 item", State: item.StateInQueue, Rank: "d"},
 		item.SeedItem{ItemID: "item-feat-landed", Title: "Shipped feature", State: "landed", Rank: "e"},
 		item.SeedItem{ItemID: "item-fix-landed", Title: "Shipped fix", State: "landed", Rank: "f"},
-		item.SeedItem{ItemID: "item-spin", Title: "Spinning item", State: "ready", Rank: "g"},
-		item.SeedItem{ItemID: "fixer-trunk-1", Title: "Fix red trunk", State: "running", Rank: "h"},
-		item.SeedItem{ItemID: "item-alert-queued", Title: "Queued alert fix", State: "ready", Rank: "i"},
+		item.SeedItem{ItemID: "item-spin", Title: "Spinning item", State: item.StateInQueue, Rank: "g"},
+		item.SeedItem{ItemID: "fixer-trunk-1", Title: "Fix red trunk", State: item.StateInQueue, Rank: "h"},
+		item.SeedItem{ItemID: "item-alert-queued", Title: "Queued alert fix", State: item.StateInQueue, Rank: "i"},
 	)
+	// The populated room also covers legacy alert links whose item row carries running state.
+	h.exec(`DROP TRIGGER items_sm_update; UPDATE items SET state = 'running' WHERE item_id = 'fixer-trunk-1'`)
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M1' WHERE item_id IN ('item-ready-1', 'item-oq-held', 'item-ready-2', 'item-feat-landed')`)
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M2' WHERE item_id = 'item-m2-1'`)
 	h.exec(`UPDATE items SET category = 'fix', roadmap_milestone = 'Fixer' WHERE item_id IN ('item-fix-landed', 'fixer-trunk-1', 'item-alert-queued')`)
@@ -106,8 +108,8 @@ func TestControlRoomPopulatedStore(t *testing.T) {
 
 	// Events spanning > 7d so windows are complete, plus drain.capacity, drain.ci-run, drain.fast-gate-timing, land.landing, item.record, and alerts.
 	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
-		(1, 'item.record', 'item', 'item-ready-1', '{"item_id":"item-ready-1","state":"ready"}', ?),
-		(2, 'item.record', 'item', 'item-feat-landed', '{"item_id":"item-feat-landed","state":"ready"}', ?),
+		(1, 'item.record', 'item', 'item-ready-1', '{"item_id":"item-ready-1","state":"in-queue"}', ?),
+		(2, 'item.record', 'item', 'item-feat-landed', '{"item_id":"item-feat-landed","state":"in-queue"}', ?),
 		(10, 'land.landing', 'landing', 'land-feat', '{"landing_id":"land-feat"}', ?),
 		(11, 'land.landing', 'landing', 'land-fix', '{"landing_id":"land-fix"}', ?),
 		(12, 'drain.fast-gate-timing', 'run', 'run-feat', '{"total_cpu_ms":1200}', ?),
@@ -354,7 +356,7 @@ func TestControlRoomVantageUnavailable(t *testing.T) {
 	if err := os.WriteFile(docPath, []byte("# Existing Design\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.seed(item.SeedItem{ItemID: "item-doc", Title: "Doc item", State: "ready", DesignDoc: "docs/design/existing.md"})
+	h.seed(item.SeedItem{ItemID: "item-doc", Title: "Doc item", State: item.StateInQueue, DesignDoc: "docs/design/existing.md"})
 
 	code, _, raw := h.get("/api/v1/control-room?now=2026-12-06T12:00:00Z")
 	if code != http.StatusOK {
@@ -467,8 +469,8 @@ func TestControlRoomMilestoneBurndown(t *testing.T) {
 	// Fixer: 1 item without item.record history that landed 30m ago.
 	h.seed(
 		item.SeedItem{ItemID: "m1-a", Title: "M1 A", State: "landed", Rank: "a"},
-		item.SeedItem{ItemID: "m1-b", Title: "M1 B", State: "ready", Rank: "b"},
-		item.SeedItem{ItemID: "m2-a", Title: "M2 A", State: "ready", Rank: "c"},
+		item.SeedItem{ItemID: "m1-b", Title: "M1 B", State: item.StateInQueue, Rank: "b"},
+		item.SeedItem{ItemID: "m2-a", Title: "M2 A", State: item.StateInQueue, Rank: "c"},
 		item.SeedItem{ItemID: "fix-1", Title: "Fix 1", State: "landed", Rank: "d"},
 	)
 	h.exec(`UPDATE items SET roadmap_milestone = 'M1' WHERE item_id IN ('m1-a', 'm1-b')`)
@@ -487,10 +489,10 @@ func TestControlRoomMilestoneBurndown(t *testing.T) {
 		('land-fix-1', 'fix-1', 'run-2', 'v2', 'landed', '', 'b2', 'h2', 't1', 't2', 5)`)
 
 	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES
-		(1, 'item.record', 'item', 'm1-a', '{"item_id":"m1-a","state":"ready"}', ?),
-		(2, 'item.record', 'item', 'm1-b', '{"item_id":"m1-b","state":"ready"}', ?),
+		(1, 'item.record', 'item', 'm1-a', '{"item_id":"m1-a","state":"in-queue"}', ?),
+		(2, 'item.record', 'item', 'm1-b', '{"item_id":"m1-b","state":"in-queue"}', ?),
 		(3, 'land.landing', 'landing', 'land-m1-a', '{"landing_id":"land-m1-a"}', ?),
-		(4, 'item.record', 'item', 'm2-a', '{"item_id":"m2-a","state":"ready"}', ?),
+		(4, 'item.record', 'item', 'm2-a', '{"item_id":"m2-a","state":"in-queue"}', ?),
 		(5, 'land.landing', 'landing', 'land-fix-1', '{"landing_id":"land-fix-1"}', ?)`,
 		t20hAgo, t20hAgo, t10hAgo, t3hAgo, t30mAgo,
 	)
@@ -615,7 +617,7 @@ func TestControlRoomParallelHeatmap(t *testing.T) {
 		h1Start+30*60*1000,
 	)
 
-	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES (1, 'item.record', 'item', 'item-m1-a', '{"item_id":"item-m1-a","state":"ready"}', ?)`, t10dAgo)
+	h.exec(`INSERT INTO events (seq, kind, object_type, object_id, payload, ts) VALUES (1, 'item.record', 'item', 'item-m1-a', '{"item_id":"item-m1-a","state":"in-queue"}', ?)`, t10dAgo)
 
 	code, _, raw := h.get("/api/v1/control-room?now=" + now.Format(time.RFC3339))
 	if code != http.StatusOK {
@@ -708,7 +710,7 @@ func TestControlRoomQueueFrontAndLandedVelocity(t *testing.T) {
 
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	nowMS := now.UnixMilli()
-	h.exec(`DELETE FROM items`)
+	h.exec(`DROP TRIGGER items_sm_delete; DELETE FROM items`)
 
 	// Insert 28 in-order items across milestones, plus finished/parked items that must be excluded.
 	// Top 25 ranks (r01..r25):
@@ -720,9 +722,7 @@ func TestControlRoomQueueFrontAndLandedVelocity(t *testing.T) {
 	var seeds []item.SeedItem
 	for i := 1; i <= 10; i++ {
 		state := "in-queue"
-		if i == 1 {
-			state = "working"
-		} else if i == 2 || i == 3 {
+		if i == 2 || i == 3 {
 			state = "blocked"
 		}
 		seeds = append(seeds, item.SeedItem{ItemID: fmt.Sprintf("item-m1-%02d", i), Title: fmt.Sprintf("M1 item %d", i), State: state, Rank: fmt.Sprintf("r%02d", i)})
@@ -759,7 +759,9 @@ func TestControlRoomQueueFrontAndLandedVelocity(t *testing.T) {
 	h.exec(`UPDATE items SET category = 'feature', roadmap_milestone = 'M0' WHERE item_id = 'item-parked'`)
 	h.exec(`UPDATE items SET category = 'feature' WHERE item_id LIKE 'item-unm-%'`)
 
-	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-fix-1', 'defect-fix-01', 'lane-1', 'pi-build', 'running', ?, 0)`, nowMS-10*60*1000)
+	h.exec(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES
+		('run-m1-1', 'item-m1-01', 'lane-2', 'pi-build', 'running', ?, 0),
+		('run-fix-1', 'defect-fix-01', 'lane-1', 'pi-build', 'running', ?, 0)`, nowMS-10*60*1000, nowMS-10*60*1000)
 
 	h.exec(`CREATE TABLE IF NOT EXISTS landings (
 		landing_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL,

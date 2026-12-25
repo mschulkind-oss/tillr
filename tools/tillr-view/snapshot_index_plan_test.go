@@ -174,6 +174,7 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 		`DELETE FROM candidates`,
 		`DELETE FROM runs`,
 		`DELETE FROM lanes`,
+		`DROP TRIGGER IF EXISTS items_sm_delete`,
 		`DELETE FROM items`,
 		`DELETE FROM drain_sessions`,
 		`DELETE FROM events`,
@@ -220,7 +221,7 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 		itemID := fmt.Sprintf("item-active-%02d", i)
 		runID := fmt.Sprintf("run-active-%02d", i)
 		if _, err := tx.Exec(
-			`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)`,
+			`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, ?, 'in-queue', ?, ?)`,
 			itemID, fmt.Sprintf("Active item %d", i), "docs/plan.md", fmt.Sprintf("r%02d", i), nowMS,
 		); err != nil {
 			t.Fatal(err)
@@ -251,9 +252,12 @@ func TestQueryPlanRunningAndSnapshotStayFastWith50kEvents(t *testing.T) {
 		finMS := nowMS - int64(i)*60_000
 		startMS := finMS - 30_000
 		if _, err := tx.Exec(
-			`INSERT INTO items (item_id, title, body_ref, state, updated_at) VALUES (?, ?, ?, 'landed', ?)`,
+			`INSERT INTO items (item_id, title, body_ref, state, updated_at) VALUES (?, ?, ?, 'in-queue', ?)`,
 			itemID, fmt.Sprintf("Finished item %d", i), "docs/plan.md", finMS,
 		); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, itemID); err != nil {
 			t.Fatal(err)
 		}
 		finishPayload := `{"usage":{"details":{"models":[{"input":100,"cache_read":900,"cache_write":0}]}}}`
@@ -408,7 +412,7 @@ func TestSnapshotActiveQueriesUsePartialAndCoveringIndexesAfterAnalyze(t *testin
 		t.Fatal(err)
 	}
 	for i := 0; i < 500; i++ {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'landed', 1000)`, fmt.Sprintf("hist-item-%d", i), "Hist"); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO items (item_id, title, state, updated_at) VALUES (?, ?, 'in-queue', 1000)`, fmt.Sprintf("hist-item-%d", i), "Hist"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES (?, ?, 'lane-1', 'codex', 'finished', ?, ?)`, fmt.Sprintf("hist-run-%d", i), fmt.Sprintf("hist-item-%d", i), 1000+i, 2000+i); err != nil {
@@ -423,6 +427,9 @@ func TestSnapshotActiveQueriesUsePartialAndCoveringIndexesAfterAnalyze(t *testin
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO landing_attempts (attempt_id, candidate_id, verdict_id, result, trunk_before, trunk_after) VALUES (?, ?, 'v0', 'landed', 'b0', 'b1')`, fmt.Sprintf("hist-att-%d", i), fmt.Sprintf("hist-cand-%d", i)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id GLOB 'hist-item-*'`); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO items (item_id, title, state, updated_at) VALUES ('act-1', 'Active', 'in-queue', 2000)`); err != nil {
 		t.Fatal(err)
@@ -581,6 +588,7 @@ func TestSnapshotScalesOActiveItemsWith10kTerminalItems(t *testing.T) {
 		`DELETE FROM dispatches`,
 		`DELETE FROM runs`,
 		`DELETE FROM lanes`,
+		`DROP TRIGGER IF EXISTS items_sm_delete`,
 		`DELETE FROM items`,
 		`DELETE FROM drain_sessions`,
 		`DELETE FROM events`,
@@ -588,7 +596,7 @@ func TestSnapshotScalesOActiveItemsWith10kTerminalItems(t *testing.T) {
 		_, _ = tx.Exec(stmt)
 	}
 
-	itemStmt, err := tx.Prepare(`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, 'docs/plan.md', ?, '', ?)`)
+	itemStmt, err := tx.Prepare(`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at) VALUES (?, ?, 'docs/plan.md', 'in-queue', '', ?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +620,10 @@ func TestSnapshotScalesOActiveItemsWith10kTerminalItems(t *testing.T) {
 		} else if i >= 9800 {
 			state = "resolved-elsewhere"
 		}
-		if _, err := itemStmt.Exec(itemID, "Terminal item", state, nowMS-100_000); err != nil {
+		if _, err := itemStmt.Exec(itemID, "Terminal item", nowMS-100_000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, state, itemID); err != nil {
 			t.Fatal(err)
 		}
 		runID := fmt.Sprintf("run-term-%05d", i)

@@ -510,7 +510,9 @@ func TestRunningAcceptsRootFlag(t *testing.T) {
 	if env.Kind != "view.running" {
 		t.Fatalf("running --root --json emitted kind %q, want view.running", env.Kind)
 	}
-	if _, code := runningFace([]string{"--root", t.TempDir()}); code != record.ExitUsage {
+	outside := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outside))
+	if _, code := runningFace([]string{"--root", outside}); code != record.ExitUsage {
 		t.Fatalf("running --root without --store exited %d, want %d", code, record.ExitUsage)
 	}
 }

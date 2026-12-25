@@ -253,9 +253,10 @@ func TestTraceHTTPEndpoints(t *testing.T) {
 	// Seed two items + a split parent/child + a blocked_by edge.
 	childID := splitPartID("item-seed-02", "part-a")
 	perfExec(t, h, `INSERT OR REPLACE INTO items(item_id,title,state,updated_at) VALUES
-		('item-seed-02','Expensive neon item','working',2000),
-		('item-seed-03','Cheap flash item','landed',3000),
-		(?, 'Split child A', 'queued', 2500)`, childID)
+		('item-seed-02','Expensive neon item','in-queue',2000),
+		('item-seed-03','Cheap flash item','in-queue',3000),
+		(?, 'Split child A', 'in-queue', 2500)`, childID)
+	perfExec(t, h, `UPDATE items SET state = 'landed' WHERE item_id = 'item-seed-03'`)
 	perfExec(t, h, `INSERT OR REPLACE INTO item_splits(parent_id, statement) VALUES
 		('item-seed-02', '{"parts":[{"label":"part-a","title":"Split child A","share":"half"}]}')`)
 	perfExec(t, h, `INSERT INTO item_edges(item_id, blocked_by) VALUES ('item-seed-02', 'item-seed-03')`)

@@ -77,7 +77,7 @@ func runView(t *testing.T, args ...string) (int, []byte) {
 	cmd := exec.Command(viewBinPath(t), args...)
 	// Run outside the repository: default store discovery must not find the checkout's store.
 	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
+	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(cmd.Dir))
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), out
@@ -342,8 +342,8 @@ func TestStatusExitsThreeForAnUnsupportedSchema(t *testing.T) {
 func TestEventsReadsAfterTheCursor(t *testing.T) {
 	path := fixture(t)
 	seed(t, path,
-		envelope(t, "item.record", "r-1", &record.Subject{Kind: "item", ID: "item_042"}),
-		envelope(t, "item.record", "r-2", &record.Subject{Kind: "item", ID: "item_043"}),
+		envelope(t, "view-test.cursor", "r-1", &record.Subject{Kind: "item", ID: "item_042"}),
+		envelope(t, "view-test.cursor", "r-2", &record.Subject{Kind: "item", ID: "item_043"}),
 	)
 
 	code, out := runView(t, "events", "--store", path, "--since", "0")

@@ -27,9 +27,9 @@ func TestLanesSeatPrecedenceHistoryAndNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := item.SeedItems(db,
-		item.SeedItem{ItemID: "item-1", Title: "t1", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-1"},
-		item.SeedItem{ItemID: "item-2", Title: "t2", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-2"},
-		item.SeedItem{ItemID: "item-3", Title: "t3", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-3"},
+		item.SeedItem{ItemID: "item-1", Title: "t1", BodyRef: "b", State: item.StateInQueue, UpdatedAt: 1, Seat: "item-seat-1"},
+		item.SeedItem{ItemID: "item-2", Title: "t2", BodyRef: "b", State: item.StateInQueue, UpdatedAt: 1, Seat: "item-seat-2"},
+		item.SeedItem{ItemID: "item-3", Title: "t3", BodyRef: "b", State: item.StateInQueue, UpdatedAt: 1, Seat: "item-seat-3"},
 	); err != nil {
 		t.Fatal(err)
 	}

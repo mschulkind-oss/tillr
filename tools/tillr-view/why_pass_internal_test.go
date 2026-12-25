@@ -130,7 +130,7 @@ func TestWhyQueuedItemsBehindBusyLanesShowLaneWaitInsteadOfNotYetPlanned(t *test
 	// Configure 2 ordinary lanes and 1 express lane on the live session, plus rank and express columns on items.
 	h.exec(fmt.Sprintf(`UPDATE drain_sessions SET refreshed_at = %d, next_pass_at = %d, lanes = '["lane-1","lane-2","express-1"]' WHERE session_id = 'live'`, now, now+3600_000))
 
-	h.exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM runs; DELETE FROM lanes; DELETE FROM items; DELETE FROM drain_passes`)
+	h.exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM runs; DELETE FROM lanes; DROP TRIGGER items_sm_delete; DELETE FROM items; DELETE FROM drain_passes`)
 	h.exec(fmt.Sprintf(`INSERT INTO drain_passes(tick_id,started_at,stage_ms,dispatch_ms,gate_ms,land_ms,gate_budget_ms,gate_over_budget) VALUES ('tick-9', %d, 12, 4, 3, 5, 0, '')`, now-30_000))
 
 	// All 3 lanes (lane-1, lane-2, express-1) are busy, and there are more queued items than lanes:
