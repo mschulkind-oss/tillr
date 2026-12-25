@@ -15,9 +15,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/stallwatch"
 	"golang.org/x/sys/unix"
 )
 
@@ -569,12 +571,31 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(rollDst, "roll"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"go.mod", "go.sum", "main.go", "roll/failure.go", "roll/lifecycle.go", "roll/prebuild.go", "roll/ratchet.go", "roll/roll.go", "roll/types.go", "roll/web.go", "roll/zz_generated_transitions.go"} {
+	for _, rel := range []string{"go.mod", "go.sum", "main.go", "roll/failure.go", "roll/lifecycle.go", "roll/prebuild.go", "roll/ratchet.go", "roll/roll.go", "roll/scenario_watch.go", "roll/types.go", "roll/web.go", "roll/zz_generated_transitions.go"} {
 		data, err := os.ReadFile(filepath.Join(rollSrc, rel))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(rollDst, rel), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The roll module shares the process-accounting watchdog with the gate.
+	sharedDst := filepath.Join(root, "tools", "tillr")
+	if err := os.MkdirAll(sharedDst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(filepath.Join(repoRoot, "tools", "tillr", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sharedDst, rel), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pkg := range []string{"stallwatch", "procgroup"} {
+		if err := copyDir(filepath.Join(repoRoot, "tools", "tillr", pkg), filepath.Join(sharedDst, pkg)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1266,6 +1287,161 @@ func TestRollInstallsTillrBridgeAndFlapboardAdapter(t *testing.T) {
 	}
 }
 
+func scenarioPipe(t *testing.T) (string, <-chan *os.File) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "scenario.pipe")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writer := make(chan *os.File, 1)
+	go func() {
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			writer <- nil
+			return
+		}
+		writer <- f
+	}()
+	return path, writer
+}
+
+func TestScenarioWatchStopsAStallAndRetainsNamedEvidence(t *testing.T) {
+	ready, readyWriter := scenarioPipe(t)
+	block, _ := scenarioPipe(t)
+	ticks := make(chan time.Time, scenarioSilentSamples+1)
+	for i := 0; i < scenarioSilentSamples+1; i++ {
+		ticks <- time.Now()
+	}
+	var synchronized *os.File
+	sources := &stallwatch.Sources{
+		Ticks: func() (<-chan time.Time, func()) { return ticks, func() {} },
+		Sample: func(_ int, log *os.File) (stallwatch.Sample, error) {
+			if synchronized == nil {
+				synchronized = <-readyWriter
+				if synchronized == nil {
+					return stallwatch.Sample{}, fmt.Errorf("open readiness pipe")
+				}
+				_, _ = fmt.Fprintln(synchronized, "ready")
+				_ = synchronized.Close()
+			}
+			body, err := os.ReadFile(log.Name())
+			if err != nil || !strings.Contains(string(body), "retained drain log for blocked case") {
+				return stallwatch.Sample{}, fmt.Errorf("child did not retain its drain log: %w", err)
+			}
+			return stallwatch.Sample{CPUTimeNS: 1}, nil
+		},
+	}
+	result, state, err := runScenarioCommand([]string{
+		"sh", "-c", `echo '=== RUN   TestScenarioConflictRepair/blocked'; echo 'retained drain log for blocked case'; read ignored < "$1"; exec cat "$2"`, "sh", ready, block,
+	}, RunOpts{}, t.TempDir(), sources, &Deps{Stdout: io.Discard})
+	if err == nil || !state.Stalled() {
+		t.Fatalf("stall result = state %+v, err %v, want progress watchdog refusal", state, err)
+	}
+	if !strings.Contains(result.Stdout, "=== RUN   TestScenarioConflictRepair/blocked") ||
+		!strings.Contains(result.Stdout, "retained drain log for blocked case") {
+		t.Fatalf("stall output lost retained case evidence:\n%s", result.Stdout)
+	}
+	detail := scenarioFailureDetail(result.Stdout, FailureDetail(err), state.Stalled())
+	for _, want := range []string{
+		"scenario stalled: no output or process CPU progress for 15m",
+		"running tests: TestScenarioConflictRepair/blocked",
+		"scenario output:",
+		"retained drain log for blocked case",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("stall refusal missing %q:\n%s", want, detail)
+		}
+	}
+}
+
+func TestScenarioWatchLetsQuietParallelBackendsOutliveSharedBudget(t *testing.T) {
+	pipeA, writerA := scenarioPipe(t)
+	pipeB, writerB := scenarioPipe(t)
+	ticks := make(chan time.Time, stallwatch.SilentSamples+5)
+	for i := 0; i < stallwatch.SilentSamples+5; i++ {
+		ticks <- time.Now()
+	}
+	var openedA, openedB *os.File
+	var samples int
+	sources := &stallwatch.Sources{
+		Ticks: func() (<-chan time.Time, func()) { return ticks, func() {} },
+		Sample: func(_ int, _ *os.File) (stallwatch.Sample, error) {
+			if openedA == nil {
+				openedA = <-writerA
+				openedB = <-writerB
+				if openedA == nil || openedB == nil {
+					return stallwatch.Sample{}, errors.New("open backend pipes")
+				}
+			}
+			samples++
+			if samples == stallwatch.SilentSamples+5 {
+				_ = openedA.Close()
+				_ = openedB.Close()
+			}
+			return stallwatch.Sample{CPUTimeNS: 1}, nil
+		},
+	}
+	result, state, err := runScenarioCommand([]string{
+		"sh", "-c", `echo '=== RUN   TestScenarioPieces/parallel'; cat "$1" & cat "$2" & wait; echo '--- PASS: TestScenarioPieces/parallel (0.20s)'`, "sh", pipeA, pipeB,
+	}, RunOpts{}, t.TempDir(), sources, &Deps{Stdout: io.Discard})
+	if err != nil || state.Stalled() {
+		t.Fatalf("quiet healthy parallel backends were refused: state %+v, err %v\n%s", state, err, result.Stdout)
+	}
+	if samples <= stallwatch.SilentSamples {
+		t.Fatalf("quiet sample count = %d, want more than shared threshold %d", samples, stallwatch.SilentSamples)
+	}
+	if samples >= scenarioSilentSamples {
+		t.Fatalf("quiet parallel case unexpectedly reached scenario threshold %d", scenarioSilentSamples)
+	}
+}
+
+func TestScenarioWatchRefusesWhenAccountingBecomesUnavailable(t *testing.T) {
+	ready, readyWriter := scenarioPipe(t)
+	block, _ := scenarioPipe(t)
+	sources := &stallwatch.Sources{
+		Sample: func(_ int, log *os.File) (stallwatch.Sample, error) {
+			writer := <-readyWriter
+			if writer == nil {
+				return stallwatch.Sample{}, fmt.Errorf("open readiness pipe")
+			}
+			_, _ = fmt.Fprintln(writer, "ready")
+			_ = writer.Close()
+			body, err := os.ReadFile(log.Name())
+			if err != nil || !strings.Contains(string(body), "retained output before accounting loss") {
+				return stallwatch.Sample{}, fmt.Errorf("child output was not retained: %w", err)
+			}
+			return stallwatch.Sample{}, errors.New("process accounting disappeared")
+		},
+	}
+	result, state, err := runScenarioCommand([]string{
+		"sh", "-c", `echo '=== RUN   TestScenarioPieces/accounting-loss'; echo 'retained output before accounting loss'; read ignored < "$1"; exec cat "$2"`, "sh", ready, block,
+	}, RunOpts{}, t.TempDir(), sources, &Deps{Stdout: io.Discard})
+	if err == nil || !strings.Contains(state.Unavailable, "process accounting disappeared") {
+		t.Fatalf("accounting loss result = state %+v, err %v; want unavailable refusal", state, err)
+	}
+	if state.Stalled() {
+		t.Fatalf("accounting loss misreported as a silent-process stall: %+v", state)
+	}
+	if !strings.Contains(result.Stdout, "retained output before accounting loss") {
+		t.Fatalf("accounting refusal lost output:\n%s", result.Stdout)
+	}
+	detail := scenarioFailureDetail(result.Stdout, FailureDetail(err), state.Stalled())
+	for _, want := range []string{"watchdog unavailable: process accounting disappeared", "running tests: TestScenarioPieces/accounting-loss", "retained output before accounting loss"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("accounting refusal missing %q:\n%s", want, detail)
+		}
+	}
+}
+
+func TestScenarioFailureDetailIgnoresMalformedStatus(t *testing.T) {
+	detail := scenarioFailureDetail("=== RUN   TestScenarioPieces/active\n--- FAIL: \u00a0", "original refusal", false)
+	for _, want := range []string{"running tests: TestScenarioPieces/active", "original refusal"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("malformed status detail missing %q:\n%s", want, detail)
+		}
+	}
+}
+
 func TestRollAndPriorCommitRerollExcludeScenarios(t *testing.T) {
 	t.Setenv("TILLR_ROLL_VERIFICATION", "full")
 	root, live, git := setupRollFixture(t, t.TempDir(), "")
@@ -1298,14 +1474,25 @@ func TestRollAndPriorCommitRerollExcludeScenarios(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	var sharedRuns int
+	var sharedRuns, scenarioRuns, admissions int
 	deps := &Deps{
 		Stdout: io.Discard,
 		Stderr: io.Discard,
 		Run: func(args []string, opts RunOpts) (CmdResult, error) {
-			if len(args) >= 2 && ((args[0] == "go" && args[1] == "test") || args[1] == "scenario-admitted") {
-				t.Errorf("unexpected roll command: %v", args)
-				return CmdResult{}, errors.New("unexpected roll command")
+			if len(args) >= 6 && args[0] == "go" && args[1] == "test" && args[5] == "./scenario" {
+				if got := flagValue(args, "-timeout"); got != scenarioGoTimeout {
+					t.Errorf("scenario timeout = %q, want %q", got, scenarioGoTimeout)
+				}
+				mu.Lock()
+				scenarioRuns++
+				mu.Unlock()
+				return CmdResult{}, nil
+			}
+			if len(args) >= 2 && args[1] == "scenario-admitted" {
+				mu.Lock()
+				admissions++
+				mu.Unlock()
+				return CmdResult{}, nil
 			}
 			if len(args) >= 2 && args[0] == "go" && args[1] == "build" && filepath.Base(flagValue(args, "-o")) == "tillr-gate-roll-units" {
 				if opts.Dir != filepath.Join(root, "tools/tillr-gate") {
@@ -1348,5 +1535,8 @@ func TestRollAndPriorCommitRerollExcludeScenarios(t *testing.T) {
 	}
 	if sharedRuns != 2 {
 		t.Fatalf("shared module verification ran %d times, want one per roll", sharedRuns)
+	}
+	if scenarioRuns != 2 || admissions != 2 {
+		t.Fatalf("scenario admission ran %d times and recorded %d admissions, want two of each", scenarioRuns, admissions)
 	}
 }

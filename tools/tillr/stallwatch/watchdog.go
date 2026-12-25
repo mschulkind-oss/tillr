@@ -57,13 +57,14 @@ func resolveStallDetector(explicit string) (string, error) {
 // a hard wall-clock kill deadline on the child's process group (SIGTERM then SIGKILL).
 // A nil sampler requests the kernel CPU clock, initialized before the child runs.
 type watchSources struct {
-	Context   context.Context
-	Now       func() time.Time
-	Ticks     func() (<-chan time.Time, func())
-	Sample    func(int, *os.File) (watchSample, error)
-	Command   func([]string) *exec.Cmd
-	Timeout   time.Duration
-	TermGrace time.Duration
+	Context       context.Context
+	Now           func() time.Time
+	Ticks         func() (<-chan time.Time, func())
+	Sample        func(int, *os.File) (watchSample, error)
+	Command       func([]string) *exec.Cmd
+	Timeout       time.Duration
+	TermGrace     time.Duration
+	SilentSamples int // zero uses the shared one-minute gate threshold
 }
 type watchSample struct {
 	Bytes, CPUTimeMS int64
@@ -90,7 +91,7 @@ type watchdogState struct {
 	OutputReadError string
 }
 
-func (s *watchdogState) observe(sample watchSample, err error) bool {
+func (s *watchdogState) observe(sample watchSample, err error, silentSamples int) bool {
 	if sample.OutputReadError != "" && s.OutputReadError == "" {
 		s.OutputReadError = sample.OutputReadError
 	}
@@ -113,7 +114,10 @@ func (s *watchdogState) observe(sample watchSample, err error) bool {
 		s.SilentSamples++
 	}
 	s.Previous = sample
-	return s.SilentSamples >= WatchdogSilentSamples
+	if silentSamples <= 0 {
+		silentSamples = WatchdogSilentSamples
+	}
+	return s.SilentSamples >= silentSamples
 }
 func realWatchSources() *watchSources {
 	return &watchSources{Now: time.Now, Ticks: func() (<-chan time.Time, func()) {
@@ -153,8 +157,9 @@ func defaultTimeoutTermGrace(timeout time.Duration) time.Duration {
 	return grace
 }
 
-// Only sixty consecutive complete observations without output or CPU growth kill
-// the process group as stalled. When sources.Timeout > 0, exceeding the wall-clock
+// Only the configured number of consecutive complete observations without output
+// or CPU growth kills the process group as stalled (sixty by default). When
+// sources.Timeout > 0, exceeding the wall-clock
 // timeout sends SIGTERM then SIGKILL to the process group. Unavailable accounting
 // is reported immediately, not only when a potentially unbounded check finally exits.
 // Our warning cannot count as progress: accounting failure has already permanently
@@ -163,7 +168,7 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 	state := watchdogState{}
 	observe := func(sample watchSample, err error) bool {
 		before := state.Unavailable
-		stalled := state.observe(sample, err)
+		stalled := state.observe(sample, err, sources.SilentSamples)
 		if before == "" && state.Unavailable != "" {
 			fmt.Fprintln(log, state.Unavailable)
 		}

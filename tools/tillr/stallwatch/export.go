@@ -34,7 +34,7 @@ type (
 
 // Observe folds one sample into the state and reports whether the group is stalled.
 func (s *State) Observe(sample Sample, err error) bool {
-	return s.observe(sample, err)
+	return s.observe(sample, err, 0)
 }
 
 // ResolveDetector returns the detector named explicitly, or from the environment, or the default.

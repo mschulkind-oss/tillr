@@ -30,6 +30,11 @@ const (
 	DefaultVerificationJobs    = 3
 )
 
+// scenarioGoTimeout disables Go's suite-wide clock. Scenario cases retain their
+// per-case hang guards while the roll runner observes output and process CPU to
+// stop a suite only when the whole process has stopped making progress.
+const scenarioGoTimeout = "0"
+
 func verificationTimeout(deps *Deps) string {
 	if deps != nil && deps.VerificationTimeout != "" {
 		return deps.VerificationTimeout
@@ -825,6 +830,110 @@ func shortHex(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// RunScenarios runs the scenario suite in source against the staged binaries in stage
+// and returns the admitting scenario run ID on success.
+func RunScenarios(root, source, stage, work, tip, store string, buildEnv []string, deps *Deps) (string, error) {
+	scenarioDir := filepath.Join(source, "tools/tillr/scenario")
+	if !isDir(scenarioDir) {
+		return "", nil
+	}
+	drainDigest, err := Digest(filepath.Join(stage, DrainProgram))
+	if err != nil {
+		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: err.Error()}
+	}
+	scenarioRun := fmt.Sprintf("scenario-%s-%s", shortHex(tip), shortHex(drainDigest))
+	scenarioEnv := withEnvVar(buildEnv, "TILLR_SCENARIO_BIN_DIR", stage)
+	args := []string{"go", "test", "-v", "-timeout", scenarioGoTimeout, "./scenario"}
+	opts := RunOpts{Dir: filepath.Join(source, "tools/tillr"), Env: scenarioEnv}
+	var result CmdResult
+	var stalled bool
+	if err := deps.stepped("scenario suite", func() error {
+		// Keep injected command runners available to roll lifecycle fixtures. The
+		// production path below owns the process and supervises its progress.
+		if deps != nil && deps.Run != nil {
+			var err error
+			result, err = deps.run(args, opts)
+			return err
+		}
+		var err error
+		var state scenarioWatchState
+		result, state, err = runScenarioCommand(args, opts, work, nil, deps)
+		stalled = state.Stalled()
+		return err
+	}); err != nil {
+		detail := scenarioFailureDetail(result.Stdout+"\n"+result.Stderr, FailureDetail(err), stalled)
+		return "", &RollFailedError{Step: "scenario suite", Cause: err, Detail: detail}
+	}
+	return scenarioRun, nil
+}
+
+// Keep named running cases and the watchdog diagnosis ahead of the flattened
+// failure: the roll-failed face carries only this diagnostic, not the raw log.
+func scenarioFailureDetail(output, failure string, stalled bool) string {
+	detail := []string{"scenario timeout: disabled; guarded by 15-minute progress watchdog"}
+	if stalled {
+		detail = append(detail, "scenario stalled: no output or process CPU progress for 15m")
+	}
+	var running []string
+	alarm, inRunning := false, false
+	active := make(map[string]bool)
+	var order []string
+	for _, line := range strings.Split(output, "\n") {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "=== RUN   ") {
+			name := strings.TrimSpace(strings.TrimPrefix(text, "=== RUN   "))
+			if name != "" && !active[name] {
+				active[name] = true
+				order = append(order, name)
+			}
+		}
+		for _, prefix := range []string{"--- PASS: ", "--- FAIL: ", "--- SKIP: "} {
+			if strings.HasPrefix(text, prefix) {
+				fields := strings.Fields(strings.TrimPrefix(text, prefix))
+				if len(fields) > 0 && strings.HasPrefix(fields[0], "Test") {
+					delete(active, fields[0])
+				}
+			}
+		}
+		switch {
+		case strings.HasPrefix(line, "panic: test timed out after "):
+			detail = append(detail, text)
+			alarm = true
+		case alarm && text == "running tests:":
+			inRunning = true
+		case inRunning && strings.HasPrefix(text, "Test") && text != line:
+			running = append(running, text)
+		case inRunning:
+			inRunning = false
+		}
+	}
+	for _, name := range order {
+		if active[name] {
+			running = append(running, name)
+		}
+	}
+	if len(running) > 0 {
+		detail = append(detail, "running tests: "+strings.Join(uniqueStrings(running), " "))
+	}
+	detail = append(detail, failure)
+	if trimmed := strings.TrimSpace(output); trimmed != "" {
+		detail = append(detail, "scenario output:\n"+trimmed)
+	}
+	return strings.Join(detail, "\n")
+}
+
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 // Roll rolls one commit: the named commit, or HEAD at the moment the lock is acquired.
