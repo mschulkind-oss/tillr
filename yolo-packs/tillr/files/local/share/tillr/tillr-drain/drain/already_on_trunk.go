@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -234,19 +235,48 @@ func (l *Loop) resolvePreflightElsewhere(ctx context.Context, itemID, runID, bas
 		if baseSHA == "" {
 			via = "item:" + itemID
 		}
-		_, err := item.SetStateWithReceipt(ctx, tx, itemID, StateResolvedElsewhere, l.cfg.Now().UTC(), item.MoveReceipt{
+		at := l.cfg.Now().UTC()
+		_, err := item.SetStateWithReceipt(ctx, tx, itemID, StateResolvedElsewhere, at, item.MoveReceipt{
 			ResolvesVia: via,
 			Reason:      "pre-dispatch trunk preflight: " + reason,
 			By:          Utility,
 		})
 		if rejection, ok := item.RejectionOf(err); ok && rejection.Rule == "already-landed" {
-			_, err = item.SetState(ctx, tx, itemID, StateLanded, l.cfg.Now().UTC())
+			// The item already has a current final landed receipt, so it is landed, not resolved
+			// elsewhere. A plain landed move would also demand every criterion done and fail the
+			// stage while one is open; the receipt-backed finish is the declared in-queue -> landed
+			// path (as reconcileLandedItems uses) and writes no criterion verdict.
+			err = finishPreflightWithFinalReceipt(ctx, tx, itemID, reason, at, err)
 		}
 		if err != nil {
 			return err
 		}
 		return endItemUnfinishedRunsInTx(ctx, tx, itemID, runID, l.cfg.Now().UTC())
 	})
+}
+
+// finishPreflightWithFinalReceipt moves an item that already has a current final landed
+// receipt to landed, citing that receipt's trunk commit. It returns refusal unchanged when no
+// usable receipt is found, so the caller reports the original already-landed rejection.
+func finishPreflightWithFinalReceipt(ctx context.Context, tx *store.Tx, itemID, reason string, at time.Time, refusal error) error {
+	landing, err := item.CurrentLanding(tx.Reader(), itemID)
+	if err != nil {
+		return err
+	}
+	if landing == nil || !isHexSHA(landing.TrunkAfter) {
+		return refusal
+	}
+	receiptReason := "pre-dispatch trunk preflight: " + reason
+	if landing.LandingID != "" {
+		receiptReason += " " + landing.LandingID
+	}
+	_, err = item.SetStateWithReceipt(ctx, tx, itemID, StateLanded, at, item.MoveReceipt{
+		FinishExistingLanding: true,
+		By:                    Utility,
+		Reason:                receiptReason,
+		ResolvesVia:           "commit:" + landing.TrunkAfter,
+	})
+	return err
 }
 
 // candidateDiffEmpty reports whether baseSHA..headSHA changes no path. Identical commits
