@@ -717,9 +717,13 @@ cut per-run token spend, eliminate duplicate work, and keep expensive seats focu
 and judgment:
 
 1. [What a designer reads itself and what goes to scouts](design/tillr-designer-scouts.md):
-   design and plan sessions use cheap scouts for search. Tasks `rs1`–`rs4` (`D-RD1`–`D-RD5`) are
-   built; [`OQ-RD1`](design/tillr-designer-scouts.md#OQ-RD1)–[`OQ-RD3`](design/tillr-designer-scouts.md#OQ-RD3)
-   settled under the open-question gate, unblocking remaining enforcement Tasks `rs5` and `rs6`.
+   design and plan sessions use cheap scouts for search. Tasks `rs1`–`rs5` are built.
+   Four tasks in [the companion plan](design/tillr-designer-scouts-plan.md) remain, and none waits on an
+   open question: `rs6` (plan-seat bounds, [`OQ-RD3`](design/tillr-designer-scouts.md#OQ-RD3)), `rs7` (the
+   rest of the partly built [`D-RD6`](design/tillr-designer-scouts.md#D-RD6)), `rs8` (the Pi child
+   ceiling, [`D-RD7`](design/tillr-designer-scouts.md#D-RD7)) and `rs9` (the subagent hook exemption,
+   [`D-RD8`](design/tillr-designer-scouts.md#D-RD8)). [`OQ-SD1`](design/tillr-designer-scouts.md#OQ-SD1)
+   is open for the owner and holds only the `scouted-design@v1` stopgap.
 
 2. [Who chooses an item's seat, and what the plan step is for](design/tillr-plan-step-and-seat-selection.md):
    replaces the upfront plan step and the restart after a failed verify
