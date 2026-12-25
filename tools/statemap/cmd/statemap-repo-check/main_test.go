@@ -223,3 +223,18 @@ func TestRepoCheckLiveness(t *testing.T) {
 		t.Errorf("strict: exit %d: %s %s", code, out.String(), stderr.String())
 	}
 }
+
+func TestRepoCheckLiveConsumersIndependentOfLiveness(t *testing.T) {
+	root := initTempRepo(t)
+	trackFile(t, root, "flow.sm", validSampleSpec)
+	trackFile(t, root, ".statemap.json", `{"specs":[{"spec":"flow.sm","skip_go":true,"live_consumers":{"commands":["."]}}]}`)
+	trackFile(t, root, "go.mod", "module example.com/consumer\n\ngo 1.24\n")
+	trackFile(t, root, "main.go", "package main\nfunc main() {}\n")
+	var out, stderr bytes.Buffer
+	if code := run([]string{root}, &out, &stderr); code != 0 {
+		t.Fatalf("without flag: exit %d: %s %s", code, out.String(), stderr.String())
+	}
+	if code := run([]string{root, "--live-consumers", "--json"}, &out, &stderr); code != 1 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "state idle on event start") || !strings.Contains(out.String(), "missing live production consumer") || stderr.Len() != 0 {
+		t.Fatalf("with flag: exit %d: %s %s", code, out.String(), stderr.String())
+	}
+}

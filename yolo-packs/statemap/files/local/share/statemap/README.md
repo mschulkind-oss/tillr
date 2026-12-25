@@ -165,7 +165,20 @@ statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <na
 - `--liveness`: enable `SM010` for this run. Set `"liveness": true` at the top level of `.statemap.json` to require it on every verification run.
 - `--json`: emit structured JSON results.
 
-`statemap-repo-check` accepts the same flags and runs the same verification engine.
+`statemap-repo-check` accepts the same flags and adds `--live-consumers`. This check is
+independent of `--liveness`. To opt in, add `"live_consumers": {"commands": ["cmd/example"]}`
+to a spec's manifest entry. Each command is a repository-relative Go `main` package.
+The verifier follows the production call graph from those commands. It looks for calls to
+this spec's generated `Step` with a resolved source and event, including calls through
+wrappers that forward the arguments. Test files, generated call sites, and enum references
+do not count. Terminal destinations do count; self-loops do not.
+
+For edges implemented outside `Step`, add a `durable` entry under `live_consumers` with
+`from`, `event`, `to`, optional `guard`, and fully qualified `caller` and `handoff` Go symbols.
+The caller must be reachable from a configured command and directly call the handoff.
+Reviewers must verify that the handoff actually implements the edge. For guarded alternatives,
+use focused tests for each outcome: the static check can prove the router has a caller, not
+that a guard is satisfiable or that every runtime path reaches the call.
 
 ---
 

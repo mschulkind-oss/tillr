@@ -10,8 +10,8 @@ import (
 )
 
 func TestPlannerBreakerHoldUsesRunRecovery(t *testing.T) {
-	old := runRecoveryStep
-	runRecoveryStep = func(_ context.Context, state runrecovery.State, event runrecovery.Event, input any, _ runrecovery.Handlers) (runrecovery.TransitionResult, error) {
+	old := runRecoveryStepOverride
+	runRecoveryStepOverride = func(_ context.Context, state runrecovery.State, event runrecovery.Event, input any, _ runrecovery.Handlers) (runrecovery.TransitionResult, error) {
 		if state != runrecovery.StateRunEnded || event != runrecovery.EventEvaluateBreaker {
 			t.Fatalf("Step called with state/event %s/%s", state, event)
 		}
@@ -24,7 +24,7 @@ func TestPlannerBreakerHoldUsesRunRecovery(t *testing.T) {
 			Output: runrecovery.EvaluateBreakerOutput{Action: drainmodel.ActionHold, Reason: in.BreakerReason},
 		}, nil
 	}
-	t.Cleanup(func() { runRecoveryStep = old })
+	t.Cleanup(func() { runRecoveryStepOverride = old })
 
 	p := Planner{}
 	decision := p.BreakerHoldDecision("item-a", "retry-circuit-breaker: auxiliary ceiling")
@@ -34,11 +34,11 @@ func TestPlannerBreakerHoldUsesRunRecovery(t *testing.T) {
 }
 
 func TestPlannerRunRecoveryRouterErrorIsFatal(t *testing.T) {
-	old := runRecoveryStep
-	runRecoveryStep = func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error) {
+	old := runRecoveryStepOverride
+	runRecoveryStepOverride = func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error) {
 		return runrecovery.TransitionResult{}, runrecovery.ErrUndeclaredTransition
 	}
-	t.Cleanup(func() { runRecoveryStep = old })
+	t.Cleanup(func() { runRecoveryStepOverride = old })
 
 	decision, err := runRecoveryDecision("item-a", runrecovery.EventEvaluateRun, runrecovery.EvaluateRunInput{
 		MissingRun: true,
@@ -53,10 +53,10 @@ func TestPlannerRunRecoveryRouterErrorIsFatal(t *testing.T) {
 }
 
 func TestRunRecoveryDecisionRejectsInvalidDisposition(t *testing.T) {
-	old := runRecoveryStep
-	t.Cleanup(func() { runRecoveryStep = old })
+	old := runRecoveryStepOverride
+	t.Cleanup(func() { runRecoveryStepOverride = old })
 	for _, state := range []runrecovery.State{runrecovery.StateRunEnded, "not-declared", runrecovery.StateFreshAttempt} {
-		runRecoveryStep = func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error) {
+		runRecoveryStepOverride = func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error) {
 			return runrecovery.TransitionResult{To: state, Output: runrecovery.EvaluateRunOutput{Action: drainmodel.ActionHold, Reason: "valid-looking hold"}}, nil
 		}
 		decision, err := runRecoveryDecision("item-a", runrecovery.EventEvaluateRun, runrecovery.EvaluateRunInput{})

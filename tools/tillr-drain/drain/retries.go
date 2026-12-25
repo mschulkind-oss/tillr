@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -505,42 +506,19 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		Reason:          req.Why,
 		RequestedAt:     at,
 	}
-	var existingItemID, existingRunID string
-	rowErr := tx.QueryRow(
-		`SELECT item_id, supersedes_run_id FROM retries WHERE retry_id = ?`, retry.RetryID,
-	).Scan(&existingItemID, &existingRunID)
-	if rowErr != nil && !errors.Is(rowErr, sql.ErrNoRows) {
-		return Retry{}, readFailure(rowErr)
+	breakers, err := runhistory.ReadCircuitBreakerStatesForItems(tx.Reader(), []string{req.ItemID})
+	if err != nil {
+		return Retry{}, err
 	}
-	if rowErr == nil {
-		// Keep one authorization per run. The only replacement is an explicit gate
-		// acknowledgment when the existing authorization does not cover the verdict.
-		replace := false
-		if existingItemID == req.ItemID && existingRunID == retry.SupersedesRunID && req.Acknowledge == RetryAckGateFailed {
-			acks, err := readRetryAcks(tx.Reader())
-			if err != nil {
-				return Retry{}, err
-			}
-			replace = acks[retry.RetryID] != RetryAckGateFailed
-		}
-		if !replace {
-			return Retry{}, Usagef("run %q is already authorized for retry: the authorization %q survives in the store. %s", req.RunID, retry.RetryID, noRetryCommand("the loop moves: its next pass dispatches the retry, or holds it naming why (tillr drain why)"))
-		}
-		if _, err := tx.Exec(
-			`UPDATE retries SET requested_by = ?, reason = ?, requested_at = ? WHERE retry_id = ?`,
-			retry.RequestedBy, retry.Reason, retry.RequestedAt.UnixMilli(), retry.RetryID,
-		); err != nil {
-			return Retry{}, Internalf("recording the retry for %q: %v", req.ItemID, err)
-		}
+	if breakers[req.ItemID].Tripped {
+		_, err = runrecovery.Step(ctx, runrecovery.StateRetryBreakerHeld, runrecovery.EventRecover,
+			runrecovery.RecoverInput{ItemID: req.ItemID},
+			breakerRetryHandlers{tx: tx, req: req, retry: retry})
 	} else {
-		if _, err := tx.Exec(
-			`INSERT INTO retries (retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			retry.RetryID, retry.ItemID, retry.SupersedesRunID, retry.RequestedBy, retry.Reason,
-			retry.RequestedAt.UnixMilli(),
-		); err != nil {
-			return Retry{}, Internalf("recording the retry for %q: %v", req.ItemID, err)
-		}
+		err = recordBuildRetry(tx, req, retry)
+	}
+	if err != nil {
+		return Retry{}, err
 	}
 	if req.RaiseTokenCeiling > 0 {
 		body, err := json.Marshal(struct {
@@ -764,6 +742,60 @@ func RegateEnvelope(regate Regate) (record.Envelope, error) {
 		CreatedAt:     regate.RequestedAt.UTC(),
 		Payload:       payload,
 	}, nil
+}
+
+// breakerRetryHandlers clears the generation by recording the same durable
+// authorization as an ordinary build retry, in the operator's transaction.
+type breakerRetryHandlers struct {
+	runrecovery.DefaultHandlers
+	tx    *store.Tx
+	req   RetryRequest
+	retry Retry
+}
+
+func (h breakerRetryHandlers) ClearHeldRecovery(_ context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
+	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(h.tx, h.req, h.retry)
+}
+
+func recordBuildRetry(tx *store.Tx, req RetryRequest, retry Retry) error {
+	var existingItemID, existingRunID string
+	rowErr := tx.QueryRow(
+		`SELECT item_id, supersedes_run_id FROM retries WHERE retry_id = ?`, retry.RetryID,
+	).Scan(&existingItemID, &existingRunID)
+	if rowErr != nil && !errors.Is(rowErr, sql.ErrNoRows) {
+		return readFailure(rowErr)
+	}
+	if rowErr == nil {
+		// Keep one authorization per run. The only replacement is an explicit gate
+		// acknowledgment when the existing authorization does not cover the verdict.
+		replace := false
+		if existingItemID == req.ItemID && existingRunID == retry.SupersedesRunID && req.Acknowledge == RetryAckGateFailed {
+			acks, err := readRetryAcks(tx.Reader())
+			if err != nil {
+				return err
+			}
+			replace = acks[retry.RetryID] != RetryAckGateFailed
+		}
+		if !replace {
+			return Usagef("run %q is already authorized for retry: the authorization %q survives in the store. %s", req.RunID, retry.RetryID, noRetryCommand("the loop moves: its next pass dispatches the retry, or holds it naming why (tillr drain why)"))
+		}
+		if _, err := tx.Exec(
+			`UPDATE retries SET requested_by = ?, reason = ?, requested_at = ? WHERE retry_id = ?`,
+			retry.RequestedBy, retry.Reason, retry.RequestedAt.UnixMilli(), retry.RetryID,
+		); err != nil {
+			return Internalf("recording the retry for %q: %v", req.ItemID, err)
+		}
+	} else {
+		if _, err := tx.Exec(
+			`INSERT INTO retries (retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			retry.RetryID, retry.ItemID, retry.SupersedesRunID, retry.RequestedBy, retry.Reason,
+			retry.RequestedAt.UnixMilli(),
+		); err != nil {
+			return Internalf("recording the retry for %q: %v", req.ItemID, err)
+		}
+	}
+	return nil
 }
 
 // AuthorizeRegate records an operator's authorization to gate a refused candidate's

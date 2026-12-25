@@ -1,0 +1,22 @@
+{
+  "id": "statemap-live-consumers",
+  "label": "Opted-in statemaps have production ingress for state-changing edges",
+  "command": [
+    "go",
+    "run",
+    "-C",
+    "tools/statemap",
+    "./cmd/statemap-repo-check",
+    "--live-consumers"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 120000,
+  "reads": [
+    "."
+  ],
+  "tools": [
+    "go",
+    "git"
+  ]
+}

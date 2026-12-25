@@ -32,6 +32,14 @@ summary: "Moves the six remaining planner, settlement, and fault-hold sinks behi
 
 The completed ownership guarantee is observable: `TestArchitecture` scans production Go under `internal/planner` and `drain` and rejects a direct migrated `Reason` selection outside the generated adapters. Only categorized compatibility uses remain: constants, tests, diagnostics, persisted-event decoding, and generated output adapters. The statemap repository check is the corresponding graph guarantee: `go -C tools/statemap run ./cmd/statemap-repo-check --liveness` proves the reachable graphs and every held-state recovery path on 2026-12-24.
 
+The separate `statemap-live-consumers` gate opts in `run-recovery.sm`. Build retry records
+its durable authorization through `EventRecover` when the breaker is tripped. The same
+retry write is the registered exit for a repeating-call hold, an acknowledged unjudged
+attempt, or an unclassified finished run. Retry cannot repair a missing run row or authorize
+a run that is still live. `hold-lifecycle.sm` is not opted in: reauthorization from
+`retry_refused` and dispatch from `retry_authorized` are declared edges but the existing
+fault-state classifier cannot supply either source to those callers.
+
 ## 1. Audit of the remaining hand-coded paths
 
 Before the migration, on 2026-12-24, `fd -e sm . tools/ | sort` found 16 tracked `.sm` specifications. Across those files, a literal audit for the six named reasons found only `adapter-refused`, in `hold-lifecycle.sm`. At that point, `adapter-refused` was classified into `triage_fault_held`, but `holdItemFault` still appended the fault directly instead of entering through generated `raise_fault` routing.

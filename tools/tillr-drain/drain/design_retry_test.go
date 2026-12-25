@@ -177,6 +177,17 @@ func TestRetryCircuitBreakerAcceptsLatestAnsweredConflictDesignRun(t *testing.T)
 	if retry.SupersedesRunID != design || retry.ReraisesConflict != "" {
 		t.Fatalf("breaker retry = %+v, want a build-generation retry of %q", retry, design)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		breakers, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{"item-a"})
+		if err != nil {
+			return err
+		}
+		got := breakers["item-a"]
+		if got.Tripped || got.Reset.SupersededRunID != design {
+			t.Fatalf("persisted breaker = %+v, want a generation reset at run %s", got, design)
+		}
+		return nil
+	})
 	if next := decisionFor(t, l, "item-a").decision; next.Action != ActionDispatch {
 		t.Fatalf("post-retry decision = %+v, want dispatch after breaker generation reset", next)
 	}

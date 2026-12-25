@@ -1,0 +1,28 @@
+{
+  "discover": true,
+  "specs": [
+    {
+      "spec": "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
+      "live_consumers": {
+        "commands": ["tools/tillr-drain"],
+        "durable": [
+          {
+            "from": "run_link_missing_held", "event": "recover", "to": "generation_cleared",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "run_unjudged_held", "event": "recover", "to": "generation_cleared",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "repeating_call_held", "event": "recover", "to": "generation_cleared",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          }
+        ]
+      }
+    }
+  ]
+}

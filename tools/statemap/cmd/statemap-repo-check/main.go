@@ -32,14 +32,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	goFile := fs.String("go-file", "", "default filename for generated Go files (default zz_generated_transitions.go)")
 	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
 	liveness := fs.Bool("liveness", false, "require bounded retries or monotonic input witnesses on wait or lock cycles (SM010)")
+	liveConsumers := fs.Bool("live-consumers", false, "require production ingress for state-changing edges of opted-in specs")
 	var excludes stringList
 	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true, "live-consumers": true})); err != nil {
 		return 2
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]")
+		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--live-consumers] [--json] [repo-root]")
 		return 2
 	}
 
@@ -52,12 +53,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	res, err := verify.Run(verify.Options{
-		Root:       root,
-		ConfigPath: *configFlag,
-		Liveness:   *liveness,
-		Exclude:    excludes,
-		MDDir:      *mdDir,
-		GoFile:     *goFile,
+		Root:          root,
+		ConfigPath:    *configFlag,
+		Liveness:      *liveness,
+		LiveConsumers: *liveConsumers,
+		Exclude:       excludes,
+		MDDir:         *mdDir,
+		GoFile:        *goFile,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "statemap: could not judge: %v\n", err)

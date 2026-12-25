@@ -3847,6 +3847,27 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		!(docintake.HasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !desk.ItemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.DocumentRoot, item.DesignDoc)] != "") {
 		questions = p.questionState(item)
 	}
+	var breakerDisposition runRecoveryDisposition
+	breakerHolds := func() bool {
+		if retry != nil {
+			return false
+		}
+		tripped := p.circuitBreakerTripped(item)
+		if !tripped && p.LatestFinished[item.ItemID] == "" {
+			return false
+		}
+		var reason string
+		if tripped {
+			reason = p.circuitBreakerReason(item.ItemID)
+		}
+		var ok bool
+		breakerDisposition, ok = p.routeRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
+			BreakerTripped: tripped,
+			BreakerReason:  reason,
+		})
+		return !ok || breakerDisposition.action == drainmodel.ActionHold
+	}
+
 	switch {
 	case p.isBlocked(item, edges):
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonBlocked
@@ -3885,15 +3906,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		// operator is the mover (holdrules "repeating-call").
 		decision.Action, decision.Reason = repeatedDisposition.action, repeatedDisposition.reason
 		decision.SupersedesRunID = repeated.RunID
-	case retry == nil && p.circuitBreakerTripped(item):
-		routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
-			BreakerTripped: true,
-			BreakerReason:  p.circuitBreakerReason(item.ItemID),
-		})
-		if !ok {
-			return decision
+	case breakerHolds():
+		if breakerDisposition.action == "" {
+			return decision // The router error makes the pass fail.
 		}
-		decision.Action, decision.Reason = routed.Action, routed.Reason
+		decision.Action, decision.Reason = breakerDisposition.action, breakerDisposition.reason
 		decision.SupersedesRunID = p.Latest[item.ItemID]
 		if p.LatestFinished[item.ItemID] != "" {
 			decision.SupersedesRunID = p.LatestFinished[item.ItemID]

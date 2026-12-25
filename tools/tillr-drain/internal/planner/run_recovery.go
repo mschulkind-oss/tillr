@@ -9,7 +9,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 )
 
-var runRecoveryStep = runrecovery.Step
+var runRecoveryStepOverride func(context.Context, runrecovery.State, runrecovery.Event, any, runrecovery.Handlers) (runrecovery.TransitionResult, error)
 
 type runRecoveryDisposition struct {
 	action      string
@@ -19,7 +19,13 @@ type runRecoveryDisposition struct {
 }
 
 func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDisposition, error) {
-	res, err := runRecoveryStep(context.Background(), runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+	var res runrecovery.TransitionResult
+	var err error
+	if runRecoveryStepOverride != nil {
+		res, err = runRecoveryStepOverride(context.Background(), runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+	} else {
+		res, err = runrecovery.Step(context.Background(), runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+	}
 	if err != nil {
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)
 	}

@@ -32,28 +32,30 @@ type Config struct {
 
 // SpecConfig configures verification and output targets for a single .sm spec.
 type SpecConfig struct {
-	Spec     string `json:"spec"`
-	MD       string `json:"md,omitempty"`
-	Template string `json:"template,omitempty"`
-	Go       string `json:"go,omitempty"`
-	Pkg      string `json:"pkg,omitempty"`
-	Prefix   string `json:"prefix,omitempty"`
-	SQL      string `json:"sql,omitempty"`
-	JSON     string `json:"json,omitempty"`
-	SkipMD   bool   `json:"skip_md,omitempty"`
-	SkipGo   bool   `json:"skip_go,omitempty"`
-	SkipSQL  bool   `json:"skip_sql,omitempty"`
-	SkipJSON bool   `json:"skip_json,omitempty"`
+	LiveConsumers *LiveConsumerConfig `json:"live_consumers,omitempty"`
+	Spec          string              `json:"spec"`
+	MD            string              `json:"md,omitempty"`
+	Template      string              `json:"template,omitempty"`
+	Go            string              `json:"go,omitempty"`
+	Pkg           string              `json:"pkg,omitempty"`
+	Prefix        string              `json:"prefix,omitempty"`
+	SQL           string              `json:"sql,omitempty"`
+	JSON          string              `json:"json,omitempty"`
+	SkipMD        bool                `json:"skip_md,omitempty"`
+	SkipGo        bool                `json:"skip_go,omitempty"`
+	SkipSQL       bool                `json:"skip_sql,omitempty"`
+	SkipJSON      bool                `json:"skip_json,omitempty"`
 }
 
 // Options configures a repository-wide verification run.
 type Options struct {
-	Liveness   bool
-	Root       string
-	ConfigPath string
-	Exclude    []string
-	MDDir      string
-	GoFile     string
+	LiveConsumers bool
+	Liveness      bool
+	Root          string
+	ConfigPath    string
+	Exclude       []string
+	MDDir         string
+	GoFile        string
 }
 
 // Finding represents a single spec defect or output drift finding.
@@ -174,7 +176,7 @@ func Run(opts Options) (Result, error) {
 			continue
 		}
 
-		if !sc.SkipGo {
+		if !sc.SkipGo || (opts.LiveConsumers && sc.LiveConsumers != nil) {
 			goRel := sc.Go
 			if goRel == "" {
 				targetGoFile := goFile
@@ -185,25 +187,30 @@ func Run(opts Options) (Result, error) {
 			} else {
 				goRel = filepath.ToSlash(filepath.Clean(goRel))
 			}
-			goAbs := filepath.Join(root, filepath.FromSlash(goRel))
-			pkg := sc.Pkg
-			if pkg == "" {
-				pkg = m.Package
+			if opts.LiveConsumers && sc.LiveConsumers != nil {
+				findings = append(findings, liveConsumerFindings(root, rel, goRel, m, sc.LiveConsumers)...)
 			}
-			_, goStatErr := os.Stat(goAbs)
-			if sc.Go != "" || pkg != "" || goStatErr == nil {
-				generated, err := codegen.GenerateGo(m, codegen.Options{Package: pkg, Prefix: sc.Prefix})
-				if err != nil {
-					findings = append(findings, Finding{
-						Spec:    rel,
-						Message: fmt.Sprintf("gen --go: %v", err),
-					})
-				} else if err := codegen.CheckDrift(goAbs, generated); err != nil {
-					findings = append(findings, Finding{
-						Spec:    rel,
-						Target:  goRel,
-						Message: err.Error(),
-					})
+			if !sc.SkipGo {
+				goAbs := filepath.Join(root, filepath.FromSlash(goRel))
+				pkg := sc.Pkg
+				if pkg == "" {
+					pkg = m.Package
+				}
+				_, goStatErr := os.Stat(goAbs)
+				if sc.Go != "" || pkg != "" || goStatErr == nil {
+					generated, err := codegen.GenerateGo(m, codegen.Options{Package: pkg, Prefix: sc.Prefix})
+					if err != nil {
+						findings = append(findings, Finding{
+							Spec:    rel,
+							Message: fmt.Sprintf("gen --go: %v", err),
+						})
+					} else if err := codegen.CheckDrift(goAbs, generated); err != nil {
+						findings = append(findings, Finding{
+							Spec:    rel,
+							Target:  goRel,
+							Message: err.Error(),
+						})
+					}
 				}
 			}
 		}
