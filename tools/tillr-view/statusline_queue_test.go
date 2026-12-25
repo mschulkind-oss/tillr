@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	runddl "github.com/mschulkind-oss/tillr-run/schema/ddl"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -240,6 +241,27 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 				t.Fatalf("unexpected disposition: %+v", p)
 			}
 		})
+	}
+}
+
+func TestStatuslineQueueDispositionAfterBuildStarted(t *testing.T) {
+	path := newEmptyStatuslineStore(t)
+	execStatuslineStore(t, path, runddl.RunDDL, queuedItemSQL("dispatched", "a"), queuedItemSQL("ready", "b"), queuedItemSQL("held", "c"))
+	seedStatuslineDisposition(t, path, true, map[string]string{"dispatched": "", "ready": "", "held": tokenBreakerReason})
+	before := statuslineBoth(t, path)
+	if before.Queued != 3 || queueSegment(before.Text) != "2 ready (1 held)" {
+		t.Fatalf("unexpected queue before dispatch: %+v", before)
+	}
+
+	execStatuslineStore(t, path,
+		fmt.Sprintf(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at)
+			VALUES ('run-build','dispatched','lane-1','pi','running',%d,0)`, statuslineQueueNow.UnixMilli()),
+		fmt.Sprintf(`INSERT INTO events (ts,kind,object_type,object_id,payload)
+			VALUES (%d,'drain.build-started','build','drain-1','{"role":"drain","pid":1}')`, statuslineQueueNow.UnixMilli()))
+	after := statuslineBoth(t, path)
+	if after.Queued != 2 || after.RunnableQueued != 1 || after.HeldQueued != 1 || queueSegment(after.Text) != "1 ready (1 held)" ||
+		after.QueueInputSeq == nil || before.QueueInputSeq == nil || *after.QueueInputSeq != *before.QueueInputSeq {
+		t.Fatalf("unexpected queue after drain.build-started: %+v", after)
 	}
 }
 

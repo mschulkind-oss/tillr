@@ -45,8 +45,9 @@ func PlannerQueueDisposition(action, reason string) (QueueDispositionItem, bool)
 	}
 }
 
-// QueueDispositionCurrent rejects changes after the snapshot, except bookkeeping
-// that cannot affect planning. Unknown event kinds invalidate by default.
+// QueueDispositionCurrent rejects changes after the snapshot, except bookkeeping.
+// A build-started fact records the running binary, not a queue or hold transition.
+// Unknown event kinds invalidate by default.
 func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
 	var changed bool
 	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE seq > ?
@@ -54,7 +55,7 @@ func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
   AND kind NOT IN ('drain.loop-pass','drain.ready-step-held','drain.capacity','drain.slot-idle','drain.slot-idle-cleared',
    'drain.process-cpu','drain.tmp-usage','drain.store-busy','drain.read-face-timing',
    'drain.checkpoint-not-restarted','drain.run-scratch-process','whale.duty.decided',
-   'whale.duty.delivered','whale.escalation'))`, inputSeq).Scan(&changed)
+   'whale.duty.delivered','whale.escalation','drain.build-started'))`, inputSeq).Scan(&changed)
 	return !changed, err
 }
 
