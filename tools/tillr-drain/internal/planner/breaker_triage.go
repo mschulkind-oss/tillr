@@ -60,6 +60,15 @@ func (p *Planner) BreakerRetryBrief(id string) string {
 	return ""
 }
 
+// MechanicResetSince reports whether a mechanic retry_with_brief settled after the attempt
+// that produced a worker session. That session predates the diagnosis and its worktree
+// was reset to base, so it must not be resumed. A session with an unknown attempt (0)
+// counts as pre-mechanic: a fresh session is the safe answer when provenance is missing.
+func (p *Planner) MechanicResetSince(id string, attempt int) bool {
+	t, ok := p.breakerTriages[id]
+	return ok && t.Disposition == runrecovery.StateRetryWithBrief && attempt <= t.Attempt
+}
+
 func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend bool) Decision {
 	d := p.BreakerHoldDecision(row.ItemID, reason)
 	if d.Action == "" {

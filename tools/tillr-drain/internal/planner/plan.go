@@ -4242,7 +4242,14 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			if returned.WorkerSession != nil && lane != returned.WorkerSession.LaneID && !(decision.ConflictID != "" && conflict.ObjectorHeadSHA != "") {
 				decision.WorkerSessionReason = "lane-unavailable"
 			}
-			if decision.WorkerSessionReason == drainmodel.ReasonSessionLost {
+			if returned.WorkerSession != nil && decision.RunRequest != nil && p.MechanicResetSince(item.ItemID, returned.WorkerSession.Attempt) {
+				// A mechanic retry_with_brief reset the worktree after this session ran. Start a
+				// fresh session so the worker reads the diagnosis instead of resuming its rejected work.
+				decision.WorkerSessionReason = "mechanic-reset"
+				decision.RunRequest.SessionTurn = false
+				decision.RunRequest.ResumePrompt = ""
+				decision.RunRequest.FreshSession = true
+			} else if decision.WorkerSessionReason == drainmodel.ReasonSessionLost {
 				// Recover lost worker session by starting a fresh session with the returned brief.
 				decision.RunRequest.SessionTurn = false
 				decision.RunRequest.ResumePrompt = ""
