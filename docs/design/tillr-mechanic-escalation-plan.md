@@ -6,7 +6,7 @@ updated: 2026-12-25
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
-summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built (s1 is retired from dispatch as of 2026-12-24), s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is retired via Cancelled by ruling as of 2026-12-25 because Policy.CheckEscalate already refuses every non-empty per-seat escalation list."
+summary: "Companion implementation plan reconciled 2026-12-22: s1-s3 are built (s1 retired from dispatch 2026-12-24; s3 retired from dispatch 2026-12-25), s4-s8 remain question-free, s5 exposes explicit gated mechanic-revert without restoring automatic revert dispatch, and s9 is retired via Cancelled by ruling as of 2026-12-25 because Policy.CheckEscalate already refuses every non-empty per-seat escalation list."
 
 vantage:
   status-chip: true
@@ -21,7 +21,7 @@ vantage:
 
 [`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for fixed-threshold repair escalation that neither stops unrelated progress nor creates an owner hold by count. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1) and [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2) remain pruned Option A design decisions. The 2026-12-22 ruling removes automatic threshold dispatch of revert, so `s5` exposes only an explicitly invoked, gated `mechanic-revert`; targeted fix-forward repair remains the automatic post-gate path. Former [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) is settled by the global refusal of non-empty per-seat `escalate` lists. Every remaining engineering detail is a designer decision the owner may overturn.
 
-Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1` and `s9` carry `Cancelled by ruling:` markers so sync closes any open stored item and does not queue them again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is already satisfied by `Policy.CheckEscalate` (`3ec96100`) and owns no code change or dispatch.
+Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1`, `s3`, and `s9` carry `Cancelled by ruling:` markers so sync closes any open stored item and does not queue them again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is already satisfied by `Policy.CheckEscalate` (`3ec96100`) and owns no code change or dispatch.
 
 Key live-tree invariants that every task must preserve:
 
@@ -74,18 +74,21 @@ Implement [`D-MC4`](./tillr-mechanic-escalation.md#D-MC4), [`D-MC7`](./tillr-mec
 
 ### Task s3: Build `mechanic-logs`, isolated sharded `mechanic-suite`, whole-tree scope, and `drain.mechanic-action`
 
-Implement abilities 1, 2, and 3 of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) and `drain.mechanic-action` of [`D-MC9`](./tillr-mechanic-escalation.md#D-MC9) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6), [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability), and [Section 5.2](./tillr-mechanic-escalation.md#52-escalation-and-ability-store-events-drainescalated-and-drainmechanic-action-d-mc9)). Register `drain.mechanic-action` in `event.Register` and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json), add `tillr drain mechanic-logs` and `tillr drain mechanic-suite`, and bypass piece `write_scope` fences on `seat == "mechanic"`.
+**Already built in `ab4baa3f`; nothing is left to build.** The marker below retires the task: sync creates no item for it, leaves a finished item alone, and closes an unfinished one. The close is refused while another open item still depends on this one, so `s4` and `s5` no longer name `s3` under `After:`. A later change (`b0322f9d`) moved `mechanic-suite` worktree staging from `<lane-root>/<item-id>/nodes/suite-<seq>/worktree` onto `detachedpool.Pool` ([`tools/tillr-drain/internal/detachedpool/pool.go`](../../tools/tillr-drain/internal/detachedpool/pool.go)), and `discoverAllowedLogRoots` resolves loop run directories through `drainmodel.LoopDir` (defaulting to `.tillr/loop/run-*/` or honoring configured Tier-2 storage). The rest of this entry records what `ab4baa3f` was asked to do.
+
+Implement abilities 1, 2, and 3 of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC6) and `drain.mechanic-action` of [`D-MC9`](./tillr-mechanic-escalation.md#D-MC9) ([Section 4.1](./tillr-mechanic-escalation.md#41-summary-of-the-seven-abilities-their-limits-and-their-store-records-d-mc6), [Section 4.2](./tillr-mechanic-escalation.md#42-behavioral-rules-for-each-ability), and [Section 5.2](./tillr-mechanic-escalation.md#52-escalation-and-ability-store-events-drainescalated-and-drainmechanic-action-d-mc9)). Register `drain.mechanic-action` in `event.Register` (`event.Register(ActionKind, drainmodel.Utility)` in [`tools/tillr-drain/internal/mechanic/action.go`](../../tools/tillr-drain/internal/mechanic/action.go)) and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json), add `tillr drain mechanic-logs` and `tillr drain mechanic-suite`, and bypass piece `write_scope` fences on `seat == "mechanic"`.
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** s2
+- **After:** none
 - **Waits on questions:** none
+- **Cancelled by ruling:** `docs/design/tillr-mechanic-escalation.md#D-MC6` - designer's reconciliation on 2026-12-25 (not an owner ruling; the owner may overturn it): all four criteria (`c1`–`c4`, covering `D-MC6` abilities 1–3 and `D-MC9` `drain.mechanic-action`) already landed on trunk in `ab4baa3f`, leaving no repository change for this task.
 - **Verify:** `go test -C tools/tillr ./event ./eventcontract ./tillrdocs ./packsync && go test -C tools/tillr-drain . ./internal/mechanic ./internal/boundary ./drain -run 'TestArchitecture|Test.*Mechanic'`
 - **Criteria:**
-  - **c1:** `drain.mechanic-action` is registered in `event.Register` and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json) (`provider: "tillr-drain"`, `owner: "drain"`), recording both `"outcome": "ok"` and `"outcome": "refused"` invocations with `mechanic_run_id`, `item_id`, `ability`, `usage_in_run`, and `limit_in_run`.
-  - **c2:** `tillr drain mechanic-logs` provides read-only paged inspection (`--run`, `--item`, `--proof`, `--check`, `--after-byte`, `--max-bytes <= 262144`) over `<lane-root>/*/scratch/`, `<lane-root>/.rolling/logs/`, `.tillr/loop/run-*/`, and `.tillr/heavy/` (coupled with `MS_RDONLY` mounts where `CLONE_NEWNS` is active and `CompareRunObserved` conviction on any cross-lane write).
-  - **c3:** `tillr drain mechanic-suite` stages an isolated node worktree `<lane-root>/<item-id>/nodes/suite-<seq>/worktree`, enforces the `3`-invocations-per-run cap, applies `GOMAXPROCS=1` / `-p 1` per shard and `repair` vs `worker` cgroup/`nice` placement per [`gate-test-capacity.md`](../reference/gate-test-capacity.md), never writes `gate.verdict` or `refs/tillr/green`, and removes `suite-<seq>` on pass, fail, or cancellation.
-  - **c4:** `seat == "mechanic"` bypasses planned-piece `write_scope` restrictions while keeping `DenyListViolation` and `MechanicBoundaryViolation` active, [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) documents `mechanic-logs` and `mechanic-suite` (`tillr-docs-check`), and `just pack-sync` passes.
+  - **c1:** `drain.mechanic-action` is registered in `event.Register` (`event.Register(ActionKind, drainmodel.Utility)` in [`tools/tillr-drain/internal/mechanic/action.go`](../../tools/tillr-drain/internal/mechanic/action.go)) and [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json) (`provider: "tillr-drain"`, `owner: "drain"`), recording both `"outcome": "ok"` and `"outcome": "refused"` invocations with `mechanic_run_id`, `item_id`, `ability`, `usage_in_run`, and `limit_in_run`.
+  - **c2:** `tillr drain mechanic-logs` provides read-only paged inspection (`--run`, `--item`, `--proof`, `--check`, `--after-byte`, `--max-bytes <= 262144`) over `<lane-root>/*/scratch/`, `<lane-root>/.rolling/logs/`, loop run directories (`.tillr/loop/run-*/` by default, resolved via `drainmodel.LoopDir`), and `.tillr/heavy/` (coupled with `MS_RDONLY` mounts where `CLONE_NEWNS` is active and `CompareRunObserved` conviction on attributed cross-lane writes).
+  - **c3:** `tillr drain mechanic-suite` stages an isolated worktree (originally `<lane-root>/<item-id>/nodes/suite-<seq>/worktree` in `ab4baa3f`; unified onto `detachedpool.Pool` in `b0322f9d`), enforces the `3`-invocations-per-run cap, applies `GOMAXPROCS=1` / `-p 1` per shard and `repair` vs `worker` cgroup/`nice` placement per [`gate-test-capacity.md`](../reference/gate-test-capacity.md), never writes `gate.verdict` or `refs/tillr/green`, and releases/cleans up its staged worktree and temporary scratch on pass, fail, or cancellation.
+  - **c4:** `seat == "mechanic"` bypasses planned-piece `write_scope` restrictions while keeping `DenyListViolation`, `MechanicBoundaryViolation`, and repository `[scope] owns` active, [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) documents `mechanic-logs` and `mechanic-suite` (`tillr-docs-check`), and `just pack-sync` passes.
 
 ### Task s4: Build `mechanic-pause`, deduplicated defect filing, splitting, and digest-guarded `restart`
 
@@ -93,7 +96,7 @@ Implement abilities 5, 6, and 7 of [`D-MC6`](./tillr-mechanic-escalation.md#D-MC
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** s3
+- **After:** none
 - **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr ./eventcontract ./tillrdocs ./packsync && go test -C tools/tillr-item ./item -run 'Test.*Request|Test.*Dep|Test.*Split' && go test -C tools/tillr-drain . ./holdrules ./restart ./internal/mechanic ./drain -run 'TestArchitecture|TestContract|TestEveryReasonConstantHasAHoldRule|Test.*Mechanic|Test.*Split|Test.*Restart' && go test -C tools/tillr-view . -run 'TestWaitingEveryDrainReasonHasARule'`
 - **Criteria:**
@@ -108,7 +111,7 @@ Implement ability 4 (`revert-landing`) of [`D-MC6`](./tillr-mechanic-escalation.
 
 - **Seat:** build
 - **Workflow:** planned-build@v1
-- **After:** s3
+- **After:** none
 - **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr ./tillrdocs ./packsync && go test -C tools/tillr-drain . ./internal/mechanic ./drain -run 'TestArchitecture|Test.*Revert|Test.*Mechanic'`
 - **Criteria:**
