@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -962,9 +963,57 @@ func TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart(t *testing.T) {
 	}
 }
 
+func TestWithPollReaderModeYieldsToWALCheckpoint(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	l.enablePollReader()
+	defer l.disableAndClosePollReader()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+
+	poll := func(ctx context.Context) error {
+		return l.withPollReaderMode(ctx, nil, func(r *store.Reader, _ *store.Store) error {
+			var n int
+			return r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+		})
+	}
+	if err := poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writeMetaFrameForTest(t, f.storePath, "poll-reader-restart")
+	l.beforeCheckpoint = func() {
+		// The drain's fence is already closed, but SQLite's first beat has not started.
+		pollCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		defer cancel()
+		if err := poll(pollCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("poll during the checkpoint window: %v, want it to wait at the fence", err)
+		}
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want one restart without a fence timeout", cycles)
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, hangGuard)
+	defer cancel()
+	if err := poll(pollCtx); err != nil {
+		t.Fatalf("poll did not resume after checkpoint: %v", err)
+	}
+}
+
 // holdStuckReadForTest opens a read transaction on the loop's store and keeps it open until
 // release closes, standing for a defective caller that never ends a read. Once the cycle
-// begins (cycleBegan closed) it runs short poll reads on its own goroutine until the cycle
+// begins (cycleBegan closed) it runs short reads on its own goroutine until the cycle
 // ends (cycleDone closed): a goroutine that already holds a read passes a closed fence, so
 // those reads reach the fence's record deterministically. started closes once the read holds
 // its snapshot; the returned channel closes when the goroutine has finished.
@@ -981,6 +1030,13 @@ func holdStuckReadForTest(t *testing.T, l *Loop, started chan<- struct{}, cycleB
 			return
 		}
 		defer r.Close()
+		short, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			t.Error(err)
+			close(started)
+			return
+		}
+		defer short.Close()
 		err = r.ReadTx(ctx, func(rd *store.Reader) error {
 			var n int
 			if err := rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
@@ -997,7 +1053,9 @@ func holdStuckReadForTest(t *testing.T, l *Loop, started chan<- struct{}, cycleB
 					}
 				default:
 				}
-				if _, err := l.stopRequested(ctx); err != nil {
+				if err := short.ReadTx(ctx, func(r *store.Reader) error {
+					return r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+				}); err != nil {
 					return err
 				}
 			}
@@ -1080,14 +1138,14 @@ func TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint(t *testing.T) {
 	if stuck == nil || stuck.Kind != "read_tx" || stuck.Count != 1 {
 		t.Fatalf("open_reads = %+v, want one read_tx at holdStuckReadForTest", fact.OpenReads)
 	}
-	var poll *store.ReadStartSite
+	var shortReads *store.ReadStartSite
 	for i := range fact.ReadStarts {
-		if strings.Contains(fact.ReadStarts[i].Site, "withPollReader") {
-			poll = &fact.ReadStarts[i]
+		if strings.Contains(fact.ReadStarts[i].Site, "holdStuckReadForTest") {
+			shortReads = &fact.ReadStarts[i]
 		}
 	}
-	if poll == nil || poll.Starts < 5 || fact.ReadStartsTotal < 5 {
-		t.Errorf("read_starts = %+v (total %d), want withPollReader with at least 5 starts", fact.ReadStarts, fact.ReadStartsTotal)
+	if shortReads == nil || shortReads.Starts < 5 || fact.ReadStartsTotal < 5 {
+		t.Errorf("read_starts = %+v (total %d), want at least 5 short reads from holdStuckReadForTest", fact.ReadStarts, fact.ReadStartsTotal)
 	}
 
 	releaseOnce.Do(func() { close(release) })

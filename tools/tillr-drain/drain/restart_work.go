@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -93,6 +94,14 @@ func (l *Loop) withPollReaderMode(ctx context.Context, scope *pollReaderScope, f
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Keep polls out of the entire checkpoint window, including the interval
+	// between SQLite's two fence beats. Wait before taking pollReaderMu or a connection.
+	return storelog.ReadWALFenced(ctx, l.cfg.Store, func() error {
+		return l.readPollStore(ctx, scope, fn)
+	})
+}
+
+func (l *Loop) readPollStore(ctx context.Context, scope *pollReaderScope, fn func(r *store.Reader, persistentStore *store.Store) error) error {
 	l.pollReaderMu.RLock()
 	if l.pollReaderEnabled && l.pollReader != nil {
 		r := l.pollReader

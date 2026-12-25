@@ -53,7 +53,7 @@ const CheckpointAllowance = 30 * time.Second
 // missing the log's restart reports it, and again each time the frame count doubles.
 const LogReportFrames = 16384
 
-// WALReadFenceWait gives in-flight planner reads time to finish before a heartbeat's
+// WALReadFenceWait gives in-flight planner and poll reads time to finish before a heartbeat's
 // checkpoint starts. It is deliberately longer than a normal pass-plans transaction but
 // still bounds a defective reader.
 const WALReadFenceWait = 5 * time.Second
@@ -157,7 +157,7 @@ func (f *walReadFence) acquireWriter(ctx context.Context) (func(), error) {
 		case <-timer.C:
 			// A stuck reader must not hold the heartbeat forever. Let SQLite's own
 			// checkpoint fence make its bounded attempt, while this fence keeps new
-			// planner readers behind the checkpoint.
+			// planner and poll readers behind the checkpoint.
 			f.mu.Lock()
 			if f.writerPending {
 				f.writerPending = false
@@ -181,9 +181,8 @@ acquired:
 	}, nil
 }
 
-// ReadWALFenced keeps a planner transaction's read lease ahead of a checkpoint only
-// while that transaction is active. Once a checkpoint requests the fence, new planner
-// reads wait so the in-flight transactions drain instead of being replaced forever.
+// ReadWALFenced lets an in-flight planner or poll read finish before a checkpoint.
+// Once a checkpoint requests the fence, new reads wait until the cycle ends.
 func ReadWALFenced(ctx context.Context, path string, read func() error) error {
 	if path == "" {
 		return read()

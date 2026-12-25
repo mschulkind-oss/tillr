@@ -17,7 +17,8 @@ wall_ms = 120000
 [rule.when]
 group_by = "slowest_step"
 pattern = "predicate_match"
-match = 'event.wall_ms > threshold.wall_ms'
+# Waiting for a trigger is idle time between passes, not slow pass work.
+match = 'event.wall_ms > threshold.wall_ms and event.slowest_step != "wait_for_trigger"'
 window = "1h"
 
 [rule.guidance]

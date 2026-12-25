@@ -64,6 +64,10 @@ func TestDrainPassStepSlowRuleNamesTheStep(t *testing.T) {
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("a boundary pass and an out-of-window pass alerted: %+v", notices)
 	}
+	appendPass(now, 631800, "wait_for_trigger", map[string]int64{"wait_for_trigger": 630000}, nil)
+	if notices := pending(); len(notices) != 0 {
+		t.Fatalf("an idle wait alerted: %+v", notices)
+	}
 	appendPass(now, 631800, "finish_run_step", map[string]int64{"drain_completions": 627918, "plan": 3516},
 		map[string]int64{"finish_run_step": 627918, "take_completion": 236})
 	notices := pending()
