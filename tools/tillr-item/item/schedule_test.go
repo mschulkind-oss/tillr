@@ -104,6 +104,11 @@ func restorePreScheduleShape(t *testing.T, path string, prevVersion int) {
 		t.Fatalf("opening %s: %v", path, err)
 	}
 	defer db.Close()
+	// The plannable-terminal index names recur_interval_ms, so SQLite refuses to drop the
+	// column until the index is gone; the previous schema did not have that index.
+	if _, err := db.Exec(`DROP INDEX IF EXISTS items_plannable_terminal`); err != nil {
+		t.Fatalf("dropping items_plannable_terminal: %v", err)
+	}
 	for _, col := range []string{"due_at", "recur_interval_ms"} {
 		if _, err := db.Exec(`ALTER TABLE items DROP COLUMN ` + col); err != nil {
 			t.Fatalf("dropping items.%s: %v", col, err)
