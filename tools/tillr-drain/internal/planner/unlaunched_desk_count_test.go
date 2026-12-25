@@ -6,6 +6,7 @@ import "testing"
 // a lane lease and a pool berth: an idle held desk remains exclusive to its owner, but only
 // a live agent or a new assignment occupies running-agent capacity.
 func TestDocumentDeskCountUsesLiveOrNewlyAssignedAgents(t *testing.T) {
+	t.Parallel()
 	const idle = "desk-idle"
 	const live = "desk-live"
 	const assigned = "desk-assigned"

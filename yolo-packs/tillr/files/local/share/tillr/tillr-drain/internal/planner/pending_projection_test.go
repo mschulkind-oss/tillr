@@ -15,6 +15,7 @@ import (
 )
 
 func TestPendingProjectionColdReadParityAndTerminalEviction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(ctx, path, true)
@@ -94,6 +95,7 @@ func TestPendingProjectionColdReadParityAndTerminalEviction(t *testing.T) {
 }
 
 func TestPendingProjectionRollbackAndMigrationIdempotence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(ctx, path, true)
@@ -151,6 +153,7 @@ func TestPendingProjectionRollbackAndMigrationIdempotence(t *testing.T) {
 }
 
 func TestPendingProjectionMigrationBackfillIsIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(ctx, path, true)
@@ -203,6 +206,7 @@ func TestPendingProjectionMigrationBackfillIsIdempotent(t *testing.T) {
 }
 
 func TestPendingProjectionQueryWorkIsActiveBounded(t *testing.T) {
+	// Sequential: it takes deltas of the process-wide runhistory.PendingEventsFolded counter.
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

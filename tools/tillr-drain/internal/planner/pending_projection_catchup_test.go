@@ -137,6 +137,7 @@ func (s projectionStore) wantStoredRows(step string, want int) {
 }
 
 func TestPendingProjectionReopenedItemKeepsEarlierHistory(t *testing.T) {
+	t.Parallel()
 	s := newProjectionStore(t, "item-a", "item-b")
 	s.start("item-a", "run-a1")
 	s.start("item-b", "run-b1")
@@ -160,6 +161,7 @@ func TestPendingProjectionReopenedItemKeepsEarlierHistory(t *testing.T) {
 }
 
 func TestPendingProjectionReopenedItemReachesWarmCache(t *testing.T) {
+	t.Parallel()
 	s := newProjectionStore(t, "item-a", "item-b")
 	s.start("item-a", "run-a1")
 	s.start("item-b", "run-b1")
@@ -186,6 +188,7 @@ func TestPendingProjectionReopenedItemReachesWarmCache(t *testing.T) {
 }
 
 func TestPendingProjectionCatchesUpUnhookedEvents(t *testing.T) {
+	t.Parallel()
 	s := newProjectionStore(t, "item-a", "item-b")
 	s.start("item-a", "run-a1")
 	s.unhooked("gate.verdict", "run", "run-a1", `{}`)
@@ -199,6 +202,7 @@ func TestPendingProjectionCatchesUpUnhookedEvents(t *testing.T) {
 }
 
 func TestPendingProjectionCatchesUpUnhookedReopen(t *testing.T) {
+	t.Parallel()
 	s := newProjectionStore(t, "item-a", "item-b", "item-c")
 	s.start("item-a", "run-a1")
 	s.start("item-c", "run-c1")
@@ -215,6 +219,7 @@ func TestPendingProjectionCatchesUpUnhookedReopen(t *testing.T) {
 // A store written before the projection caught up unhooked events can have a row whose head
 // has already passed them. The first read sees them, the first append rebuilds once.
 func TestPendingProjectionHealsIncompleteRowsOnce(t *testing.T) {
+	t.Parallel()
 	s := newProjectionStore(t, "item-a", "item-b")
 	s.start("item-a", "run-a1")
 	s.unhooked("land.landing", "landing", "landing-a1", `{"run_id":"run-a1"}`)
@@ -247,6 +252,7 @@ func TestPendingProjectionHealsIncompleteRowsOnce(t *testing.T) {
 }
 
 func TestPendingProjectionBackfillsOnlyOutstandingTerminalDispatches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")
 	st, err := store.Open(ctx, path, true)

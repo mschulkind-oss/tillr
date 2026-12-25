@@ -12,6 +12,7 @@ import (
 )
 
 func TestPostGateConflictSuperseded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "tillr.db")
 	s, err := store.Open(ctx, storePath, true)
@@ -140,6 +141,7 @@ func TestPostGateConflictSuperseded(t *testing.T) {
 // can publish a late objection. An opaque landing run leaves only event order;
 // an old attempt first recorded after landing leaves only attempt order.
 func TestPostGateConflictSupersededEvidence(t *testing.T) {
+	t.Parallel()
 	const (
 		itemID = "item-request-534cee3641"
 		a3     = "run-" + itemID + "-a3-n2"

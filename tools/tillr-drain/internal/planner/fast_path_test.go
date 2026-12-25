@@ -366,6 +366,7 @@ func workThenJudgeFixture(seat string) *flowgraph.Workflow {
 // TestRoutineAnchoredBuildFastPath pins which items on a work-then-judge selection lose the
 // synchronous judge: only a path-anchored build item selected by the repository default.
 func TestRoutineAnchoredBuildFastPath(t *testing.T) {
+	t.Parallel()
 	const id = "item-request-routine"
 	const judged = "work-then-judge@v1"
 	for _, tc := range []struct {

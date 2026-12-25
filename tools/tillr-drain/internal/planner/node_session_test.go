@@ -15,6 +15,7 @@ import (
 )
 
 func TestGraphSeatsReuseNodeSessionsAcrossRounds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {
@@ -58,6 +59,7 @@ func TestGraphSeatsReuseNodeSessionsAcrossRounds(t *testing.T) {
 }
 
 func TestConflictAnswerSessionContinuationIncludesNewConflictPayload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {
@@ -102,6 +104,7 @@ func TestConflictAnswerSessionContinuationIncludesNewConflictPayload(t *testing.
 }
 
 func TestNodeSessionRouteChangeGetsCompactHandoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {
@@ -123,6 +126,7 @@ func TestNodeSessionRouteChangeGetsCompactHandoff(t *testing.T) {
 }
 
 func TestNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {
@@ -150,6 +154,7 @@ func TestNodeSessionContinuationNamesCurrentVerdictPath(t *testing.T) {
 }
 
 func TestAmendedRequestDoesNotRebindVerifierSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

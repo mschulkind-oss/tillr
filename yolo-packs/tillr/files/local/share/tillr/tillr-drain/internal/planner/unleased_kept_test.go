@@ -11,6 +11,7 @@ import (
 // a kept candidate with no live lease and no item worktree on disk must not hold its
 // lane for dispatch, while any one of the three facts restoring the hold must keep it.
 func TestUnleasedKeptWithoutWorktreeReleasesLaneHold(t *testing.T) {
+	t.Parallel()
 	kept := &PendingWork{Decision: Decision{ItemID: "item-a", LaneID: "item-a"}, Candidate: &judgesettle.Candidate{}, LaneKeepReason: "boundary violation needs the original checkout for inspection"}
 	onDisk := &worktreebudget.Snapshot{Items: map[string]worktreebudget.ItemUsage{"item-a": {LaneID: "item-a", HasWorktree: true}}}
 	gone := &worktreebudget.Snapshot{Items: map[string]worktreebudget.ItemUsage{}}

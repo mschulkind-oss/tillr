@@ -25,6 +25,7 @@ import (
 )
 
 func TestPriorConflictDesignEndedOnTrunk(t *testing.T) {
+	t.Parallel()
 	const itemID = "item-a"
 	const objectorRun = "run-item-a-a1-n1"
 	const designRun = "run-item-a-a2-n1"

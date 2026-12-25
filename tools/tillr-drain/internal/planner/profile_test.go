@@ -13,6 +13,7 @@ import (
 )
 
 func TestPlanProfileSeparatesQuestionChildWait(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "doc.md"), []byte("# doc\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -34,6 +35,7 @@ func TestPlanProfileSeparatesQuestionChildWait(t *testing.T) {
 }
 
 func TestPlanProfileAttributionBoundaries(t *testing.T) {
+	t.Parallel()
 	st, pol, root, now := setupPerfStore(t, 250, 350, 200)
 	profile := &PlanProfile{}
 	var def definition.Definition

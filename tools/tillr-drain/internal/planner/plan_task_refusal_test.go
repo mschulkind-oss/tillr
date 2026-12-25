@@ -11,6 +11,7 @@ import (
 // retry classification is plan-wrong (the plan step runs again), not boundary-scope-escape.
 // A real boundary fence refusal keeps its boundary classification.
 func TestRetryHoldReasonPlanTaskInvalidFenceIsPlanWrong(t *testing.T) {
+	t.Parallel()
 	const detail = "plan-task-invalid: docs/design/foo-plan.md:12 (Task s1): task s1 names no criteria"
 	planFor := func(detail string) *planner {
 		return &planner{

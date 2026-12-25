@@ -10,6 +10,7 @@ import (
 )
 
 func TestRebindWorkThenJudgeSeatMovesWorkStageOnly(t *testing.T) {
+	t.Parallel()
 	pol := &policyPkg.Policy{Seats: map[string]string{"build": "pi-build", "review": "pi-review", "tricky": "pi-tricky"}}
 	snapshot := &flowgraph.Workflow{Name: "work-then-judge", Version: 1, Stages: []flowgraph.WorkflowStage{
 		{ID: "work", Kind: "agent", Access: "write", Seat: "build"},
@@ -28,6 +29,7 @@ func TestRebindWorkThenJudgeSeatMovesWorkStageOnly(t *testing.T) {
 }
 
 func TestRebindWorkThenJudgeSeatRejectsUnmappedSeat(t *testing.T) {
+	t.Parallel()
 	pol := &policyPkg.Policy{Seats: map[string]string{"build": "pi-build"}}
 	wf := &flowgraph.Workflow{Name: "work-then-judge-long", Version: 1, Stages: []flowgraph.WorkflowStage{{ID: "work", Seat: "build"}}}
 	if _, err := rebindWorkThenJudgeSeat(wf, "nosuch", pol); err == nil || !strings.Contains(err.Error(), "workflow-unknown-seat") {
@@ -36,6 +38,7 @@ func TestRebindWorkThenJudgeSeatRejectsUnmappedSeat(t *testing.T) {
 }
 
 func TestRebindWorkThenJudgeSeatLeavesOtherWorkflows(t *testing.T) {
+	t.Parallel()
 	wf := &flowgraph.Workflow{Name: "single-worker", Version: 1, Stages: []flowgraph.WorkflowStage{{ID: "work", Seat: "build"}}}
 	got, err := rebindWorkThenJudgeSeat(wf, "tricky", nil)
 	if err != nil || got != wf || got.Stages[0].Seat != "build" {
@@ -44,6 +47,7 @@ func TestRebindWorkThenJudgeSeatLeavesOtherWorkflows(t *testing.T) {
 }
 
 func TestConvergingBuilderSeatRequiresLateProgressAndDistinctTrickyBackend(t *testing.T) {
+	t.Parallel()
 	pol := &policyPkg.Policy{
 		Seats:    map[string]string{"build": "pi-build", "tricky": "pi-tricky"},
 		Backends: map[string]policyPkg.Backend{"pi-build": {}, "pi-tricky": {}},
@@ -69,6 +73,7 @@ func TestConvergingBuilderSeatRequiresLateProgressAndDistinctTrickyBackend(t *te
 }
 
 func TestRebindCurrentBuilderSeatClonesRetainedWorkflow(t *testing.T) {
+	t.Parallel()
 	wf := &flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{
 		{ID: "work", Seat: "build"},
 		{ID: "judge", Seat: "review"},

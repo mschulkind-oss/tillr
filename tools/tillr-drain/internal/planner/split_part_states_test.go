@@ -10,6 +10,7 @@ import (
 )
 
 func TestReadSplitPartStatesUsesRecordedIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {

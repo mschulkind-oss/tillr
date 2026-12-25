@@ -82,6 +82,7 @@ func coldPendingRead(t *testing.T, path string) (*PendingHistoryState, int64) {
 // without a projection watermark, a cold pending read must not fold terminal history from
 // seq 0, and it must still return the active item's work.
 func TestColdPendingReadOnLegacyStoreVisitsNoTerminalHistory(t *testing.T) {
+	// Sequential: it counts rows on the process-wide store.SQLRowsRead counter.
 	const terminal = 2000
 	path := seedColdHistoryStore(t, terminal, true)
 	state, rows := coldPendingRead(t, path)
@@ -99,6 +100,7 @@ func TestColdPendingReadOnLegacyStoreVisitsNoTerminalHistory(t *testing.T) {
 // TestColdPendingReadWorkIsBoundedByActiveState is the c7 fixture: 100 versus 100,000
 // historical terminal pending events must cost the same event-row work on a cold read.
 func TestColdPendingReadWorkIsBoundedByActiveState(t *testing.T) {
+	// Sequential: it counts rows on the process-wide store.SQLRowsRead counter.
 	if testing.Short() {
 		t.Skip("100000-event fixture is heavy-gate work")
 	}

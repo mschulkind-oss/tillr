@@ -18,6 +18,7 @@ import (
 )
 
 func TestCompactPayloadsSlimDrainStartedStagedAndInputs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)
@@ -249,6 +250,7 @@ func TestCompactPayloadsSlimDrainStartedStagedAndInputs(t *testing.T) {
 }
 
 func TestHydrateWorkflowPreservesLegacyInlinePrompts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)
@@ -295,6 +297,7 @@ func TestHydrateWorkflowPreservesLegacyInlinePrompts(t *testing.T) {
 }
 
 func TestCompactPayloadsBoundsOversizedInlineDetails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)
