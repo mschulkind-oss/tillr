@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -19,13 +18,11 @@ type statuslineQueueHold struct {
 	Kind   string `json:"kind,omitempty"`
 	Label  string `json:"label"`
 	Class  string `json:"class"`
+	Scope  string `json:"scope,omitempty"`
 	Count  int    `json:"count"`
 }
 
-// readStatuslineQueueHolds splits the queue into runnable and held items. It reads the
-// planner's recorded decisions and the current owner-only criteria by item ID, and leaves the
-// meaning of each hold to the readiness package. Owner criteria are read for every queued item:
-// an unanswered one holds its item before the planner has recorded any decision.
+// readStatuslineQueueHolds trusts only a current, complete planner projection.
 func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, out *statuslinePayload) error {
 	if len(queue) == 0 {
 		return nil
@@ -34,18 +31,11 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, out 
 	for i, it := range queue {
 		ids[i] = it.ItemID
 	}
-	decisions, err := readiness.ReadLatestDecisionsForItems(r, ids)
-	if err != nil {
+	summary, seq, err := readiness.ReadQueueDisposition(r, ids)
+	if err != nil || seq == nil {
 		return err
 	}
-	owed, err := ownercriteria.ReadOwnerCriteriaForItems(r, ids)
-	if err != nil {
-		return err
-	}
-	for i := range queue {
-		queue[i].OwnerOwed = owed[queue[i].ItemID] != nil
-	}
-	summary := readiness.ClassifyQueue(queue, decisions)
+	out.QueueInputSeq = seq
 	out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held
 	for _, h := range summary.Holds {
 		out.QueueHolds = append(out.QueueHolds, statuslineQueueHold(h))

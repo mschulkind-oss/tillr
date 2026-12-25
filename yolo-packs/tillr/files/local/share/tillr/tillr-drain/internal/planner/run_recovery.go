@@ -116,6 +116,8 @@ func (p *Planner) BreakerHoldDecision(itemID, reason string) Decision {
 	if !ok {
 		return Decision{ItemID: itemID}
 	}
+	generation := p.circuitBreakers[itemID].Reset
+	decision.BreakerGeneration = &generation
 	return decision
 }
 

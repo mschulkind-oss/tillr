@@ -50,6 +50,8 @@ func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	seedStatuslineDisposition(t, storePath, true, map[string]string{"above-1": "", "above-2": "", "below-1": "held behind milestone cutoff"})
+
 	var out bytes.Buffer
 	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z"}, &out); code != record.ExitOK {
 		t.Fatalf("statusline exit %d: %s", code, out.String())
@@ -333,7 +335,7 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	if gotText != got.Text {
 		t.Fatalf("text mode %q != json.text %q", gotText, got.Text)
 	}
-	for _, wantSub := range []string{"tillr 1/12 ord", "3 ready", "2 blocked", "green 12m"} {
+	for _, wantSub := range []string{"tillr 1/12 ord", "3 queued (readiness unavailable)", "2 blocked", "green 12m"} {
 		if !strings.Contains(gotText, wantSub) {
 			t.Errorf("statusline text %q missing %q", gotText, wantSub)
 		}
@@ -1470,7 +1472,7 @@ func TestStatuslineHumanTextPrioritizesCriticalCompactState(t *testing.T) {
 		Charter:      "git-lean",
 		RunningLanes: 2, TargetLanes: 10,
 		ExpressRunningLanes: 1, ExpressTargetLanes: 2,
-		Queued: 205, RunnableQueued: 202, HeldQueued: 3,
+		QueueInputSeq: new(int64), Queued: 205, RunnableQueued: 202, HeldQueued: 3,
 		Alarms: 1, CacheHitPct: 99, CongestionState: "headroom",
 		Trunk: &statuslineTrunk{
 			LastProof: &statuslineProof{TipSHA: "1234567890abcdef", SinceMS: now.Add(-25 * time.Minute).UnixMilli(), Outcome: "green"},

@@ -294,7 +294,8 @@
         "review.reader.unreadable",
         "review.reader.verdict",
         "whale.duty.decided",
-        "whale.duty.delivered"
+        "whale.duty.delivered",
+        "whale.escalation"
       ]
     },
     "tillr-gate": {

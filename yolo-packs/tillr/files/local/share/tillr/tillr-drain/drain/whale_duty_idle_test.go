@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
@@ -132,5 +135,117 @@ func TestWhaleDutyRecordsAreIdleTelemetry(t *testing.T) {
 	}
 	if isIdleTelemetryEvent("item.update", "item") {
 		t.Fatal("item.update must remain a non-telemetry event")
+	}
+}
+
+func TestReconcileWhaleEscalationsPreservesEpisodeUntilDurableDisposition(t *testing.T) {
+	f, l := passFixture(t, "breaker-item")
+	at := l.cfg.Now()
+	id := "breaker-item"
+	plan := func() plannedApplication {
+		d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonRetryCircuitBreaker + ": retry ceiling", Attempt: 4}
+		p := plannedApplication{decision: d}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			r := tx.Reader()
+			states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{id})
+			if err != nil {
+				return err
+			}
+			generation := states[id].Reset
+			p.decision.BreakerGeneration = &generation
+			p.version, err = inputVersion(r, p.decision)
+			return err
+		})
+		return p
+	}
+	reconcile := func(plans ...plannedApplication) {
+		t.Helper()
+		if err := l.reconcileWhaleEscalations(t.Context(), plans, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(total, active, closedEvents int) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var n, a, c int
+			r := tx.Reader()
+			if err := r.QueryRow(`SELECT count(*),count(*) FILTER (WHERE closed_at IS NULL) FROM whale_escalations`).Scan(&n, &a); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND json_extract(payload,'$.status')='closed'`, whaleEscalationKind).Scan(&c); err != nil {
+				return err
+			}
+			if n != total || a != active || c != closedEvents {
+				t.Errorf("episodes total=%d active=%d close events=%d; want %d/%d/%d", n, a, c, total, active, closedEvents)
+			}
+			return nil
+		})
+	}
+	first := plan()
+	reconcile(first)
+	reconcile(first)
+	check(1, 1, 0)
+	// Reopen the store with a fresh loop. A watch acknowledgement and a pass without
+	// this item are not dispositions, even after a restart.
+	l = f.loop(t, &recordingSteps{}, &itemContentStager{})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, "watch.alert.acknowledged", "alert", "breaker-item", struct{}{}, at)
+	})
+	reconcile()
+	reconcile(first)
+	check(1, 1, 0)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO retries(retry_id,item_id,supersedes_run_id,requested_by,reason,requested_at) VALUES ('retry-1',?,'run-1','owner','authorized reset',?)`, id, at.UnixMilli())
+		return err
+	})
+	reconcile(first)
+	check(1, 0, 1) // A stale plan may not reopen the old episode or open a new one.
+	reconcile(plan())
+	check(2, 1, 1)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, id)
+		return err
+	})
+	reconcile()
+	check(2, 0, 2)
+}
+
+func TestLoopPassPublishesPlannerBreakerDisposition(t *testing.T) {
+	f, l := passFixture(t, "breaker-item")
+	at := l.cfg.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens)
+ VALUES ('run-breaker-item-a1','breaker-item','lane-1','fixture',?,1,?,?,'[]',1,16000000)`, run.StateExited, at.Add(-2*time.Second).UnixMilli(), at.Add(-time.Second).UnixMilli())
+		return err
+	})
+	if d := decisionFor(t, l, "breaker-item").decision; d.BreakerGeneration == nil {
+		t.Fatalf("fixture did not trip the planner breaker: %+v", d)
+	}
+	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.OpenRead(t.Context(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(t.Context(), func(r *store.Reader) error {
+		summary, seq, err := readiness.ReadQueueDisposition(r, []string{"breaker-item"})
+		if err != nil {
+			return err
+		}
+		if seq == nil || summary.Held != 1 || summary.Runnable != 0 || len(summary.Holds) != 1 || summary.Holds[0].Reason != ReasonRetryCircuitBreaker {
+			t.Errorf("pass did not publish its breaker disposition: %+v (revision %v)", summary, seq)
+		}
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM whale_escalations WHERE item_id='breaker-item' AND closed_at IS NULL`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Errorf("pass opened %d duties for the breaker, want 1", n)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

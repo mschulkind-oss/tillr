@@ -67,7 +67,7 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		return objectType == "origin"
 	case "watch.alert.opened", "watch.alert.resolved":
 		return objectType == "alert"
-	case dutysched.EventDutyDecided, dutysched.EventDutyDelivered:
+	case dutysched.EventDutyDecided, dutysched.EventDutyDelivered, whaleEscalationKind:
 		// Whale duty records are advisory and dispatch nothing; they must not
 		// keep an idle loop from staying idle.
 		return objectType == "whale-duty"

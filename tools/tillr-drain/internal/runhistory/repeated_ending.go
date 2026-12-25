@@ -483,9 +483,6 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		return nil, storelog.ReadFailure(err)
 	}
 	rows.Close()
-	if len(allRuns) == 0 {
-		return out, nil
-	}
 
 	// 2. Read refusal and gate-verdict events for those runs to classify failed attempts.
 	refusalStep := map[string]string{}
@@ -633,205 +630,9 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		ceilingRows.Close()
 	}
 
-	// 3. Read latest generation reset per item (explicit retries or amendments).
-	resets := map[string]CircuitBreakerReset{}
-	updateReset := func(itemID string, cand CircuitBreakerReset) {
-		cur := resets[itemID]
-		if cand.AtMS > cur.AtMS || (cand.AtMS == cur.AtMS && cand.EventSeq > cur.EventSeq) {
-			if cand.SupersededRunID == "" {
-				cand.SupersededRunID = cur.SupersededRunID
-			}
-			resets[itemID] = cand
-		} else if cand.AtMS == cur.AtMS && cand.SupersededRunID != "" && cur.SupersededRunID == "" {
-			cur.SupersededRunID = cand.SupersededRunID
-			resets[itemID] = cur
-		}
-	}
-
-	if hasRetries, err := TableExists(r, "retries"); err == nil && hasRetries {
-		rRows, err := r.Query(
-			`SELECT item_id, supersedes_run_id, requested_at
-			   FROM retries
-			  WHERE item_id IN (SELECT value FROM json_each(?))
-			  ORDER BY requested_at, rowid`,
-			string(idsJSON),
-		)
-		if err != nil {
-			return nil, storelog.ReadFailure(err)
-		}
-		for rRows.Next() {
-			var itemID, sup string
-			var atRaw any
-			if err := rRows.Scan(&itemID, &sup, &atRaw); err != nil {
-				rRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			atMS, err := parseTimestampMS(atRaw)
-			if err != nil {
-				rRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, SupersededRunID: sup})
-		}
-		if err := rRows.Err(); err != nil {
-			rRows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		rRows.Close()
-	}
-
-	if hasAmends, err := TableExists(r, "request_amendments"); err == nil && hasAmends {
-		aRows, err := r.Query(
-			`SELECT item_id, created_at
-			   FROM request_amendments
-			  WHERE item_id IN (SELECT value FROM json_each(?))
-			  ORDER BY created_at`,
-			string(idsJSON),
-		)
-		if err != nil {
-			return nil, storelog.ReadFailure(err)
-		}
-		for aRows.Next() {
-			var itemID string
-			var atRaw any
-			if err := aRows.Scan(&itemID, &atRaw); err != nil {
-				aRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			atMS, err := parseTimestampMS(atRaw)
-			if err != nil {
-				aRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			updateReset(itemID, CircuitBreakerReset{AtMS: atMS})
-		}
-		if err := aRows.Err(); err != nil {
-			aRows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		aRows.Close()
-	}
-
-	if hasEvents {
-		const (
-			itemRequestAmendedKind = "item.request-amended"
-			itemEditedKind         = "item.edited"
-		)
-		eRows, err := r.Query(
-			`SELECT seq, object_id, ts FROM events
-			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?)
-			  ORDER BY seq`,
-			string(idsJSON), itemRequestAmendedKind, itemEditedKind, item.VerdictsWithdrawnKind,
-		)
-		if err != nil {
-			return nil, storelog.ReadFailure(err)
-		}
-		for eRows.Next() {
-			var seq int64
-			var itemID string
-			var atRaw any
-			if err := eRows.Scan(&seq, &itemID, &atRaw); err != nil {
-				eRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			atMS, err := parseTimestampMS(atRaw)
-			if err != nil {
-				eRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
-		}
-		if err := eRows.Err(); err != nil {
-			eRows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		eRows.Close()
-
-		// A sync-plan split can narrow or otherwise replace the definition of an existing
-		// sync item without writing an explicit amendment event. Compare item snapshots so
-		// those definition changes reset the breaker, while rank/state-only sync updates do
-		// not erase the existing generation.
-		definitionRows, err := r.Query(
-			`SELECT seq, kind, object_id, ts, payload FROM events
-			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?)
-			  ORDER BY seq`,
-			string(idsJSON), item.AddKind, item.UpdateKind,
-		)
-		if err != nil {
-			return nil, storelog.ReadFailure(err)
-		}
-		previous := map[string]circuitBreakerItemDefinition{}
-		for definitionRows.Next() {
-			var seq int64
-			var kind, itemID string
-			var atRaw any
-			var raw []byte
-			if err := definitionRows.Scan(&seq, &kind, &itemID, &atRaw, &raw); err != nil {
-				definitionRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			var current circuitBreakerItemDefinition
-			if err := json.Unmarshal(raw, &current); err != nil {
-				definitionRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			prior, havePrior := previous[itemID]
-			previous[itemID] = current
-			if kind != item.UpdateKind || !havePrior || circuitBreakerDefinitionEqual(prior, current) {
-				continue
-			}
-			atMS, err := parseTimestampMS(atRaw)
-			if err != nil {
-				definitionRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
-		}
-		if err := definitionRows.Err(); err != nil {
-			definitionRows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		definitionRows.Close()
-
-		// Design and stage retries carry item_id in their JSON payload.
-		dRows, err := r.Query(
-			`SELECT seq, ts, payload FROM events
-			  WHERE kind IN (?, ?)
-			    AND json_extract(payload, '$.item_id') IN (SELECT value FROM json_each(?))
-			  ORDER BY seq`,
-			DesignRetryKind, StageRetryKind, string(idsJSON),
-		)
-		if err != nil {
-			return nil, storelog.ReadFailure(err)
-		}
-		for dRows.Next() {
-			var seq int64
-			var atRaw any
-			var raw []byte
-			if err := dRows.Scan(&seq, &atRaw, &raw); err != nil {
-				dRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			atMS, err := parseTimestampMS(atRaw)
-			if err != nil {
-				dRows.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			var p struct {
-				ItemID          string `json:"item_id"`
-				SupersedesRunID string `json:"supersedes_run_id"`
-			}
-			if json.Unmarshal(raw, &p) == nil && p.ItemID != "" {
-				updateReset(p.ItemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq, SupersededRunID: p.SupersedesRunID})
-			}
-		}
-		if err := dRows.Err(); err != nil {
-			dRows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		dRows.Close()
+	resets, err := readCircuitBreakerResets(r, idsJSON, hasEvents)
+	if err != nil {
+		return nil, err
 	}
 
 	// 2b. Read node_runs and seat_dispatches metadata for attempt numbers and seats.
@@ -1052,7 +853,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		})
 	}
 	for _, id := range itemIDs {
-		if len(byItem[id]) == 0 {
+		if len(byItem[id]) == 0 && resets[id] == (CircuitBreakerReset{}) {
 			continue
 		}
 		maxTokens := tokenCeilings[id]
@@ -1062,6 +863,224 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		out[id] = EvaluateCircuitBreaker(id, byItem[id], resets[id], DefaultCircuitBreakerMaxFailedAttempts, maxTokens)
 	}
 	return out, nil
+}
+
+// ReadCircuitBreakerResetsForItems reads durable generation boundaries independently
+// of run history: a stage retry or an amendment can precede the first run.
+func ReadCircuitBreakerResetsForItems(r *store.Reader, ids []string) (map[string]CircuitBreakerReset, error) {
+	idsJSON, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	hasEvents, err := TableExists(r, "events")
+	if err != nil {
+		return nil, err
+	}
+	return readCircuitBreakerResets(r, idsJSON, hasEvents)
+}
+
+func readCircuitBreakerResets(r *store.Reader, idsJSON []byte, hasEvents bool) (map[string]CircuitBreakerReset, error) {
+	resets := map[string]CircuitBreakerReset{}
+	updateReset := func(itemID string, cand CircuitBreakerReset) {
+		cur := resets[itemID]
+		if cand.AtMS > cur.AtMS || (cand.AtMS == cur.AtMS && cand.EventSeq > cur.EventSeq) {
+			if cand.SupersededRunID == "" {
+				cand.SupersededRunID = cur.SupersededRunID
+			}
+			resets[itemID] = cand
+		} else if cand.AtMS == cur.AtMS && cand.SupersededRunID != "" && cur.SupersededRunID == "" {
+			cur.SupersededRunID = cand.SupersededRunID
+			resets[itemID] = cur
+		}
+	}
+
+	if hasRetries, err := TableExists(r, "retries"); err == nil && hasRetries {
+		rRows, err := r.Query(
+			`SELECT item_id, supersedes_run_id, requested_at
+			   FROM retries
+			  WHERE item_id IN (SELECT value FROM json_each(?))
+			  ORDER BY requested_at, rowid`,
+			string(idsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for rRows.Next() {
+			var itemID, sup string
+			var atRaw any
+			if err := rRows.Scan(&itemID, &sup, &atRaw); err != nil {
+				rRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				rRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, SupersededRunID: sup})
+		}
+		if err := rRows.Err(); err != nil {
+			rRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		rRows.Close()
+	}
+
+	if hasAmends, err := TableExists(r, "request_amendments"); err == nil && hasAmends {
+		aRows, err := r.Query(
+			`SELECT item_id, created_at
+			   FROM request_amendments
+			  WHERE item_id IN (SELECT value FROM json_each(?))
+			  ORDER BY created_at`,
+			string(idsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for aRows.Next() {
+			var itemID string
+			var atRaw any
+			if err := aRows.Scan(&itemID, &atRaw); err != nil {
+				aRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				aRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			updateReset(itemID, CircuitBreakerReset{AtMS: atMS})
+		}
+		if err := aRows.Err(); err != nil {
+			aRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		aRows.Close()
+	}
+
+	if hasEvents {
+		const (
+			itemRequestAmendedKind = "item.request-amended"
+			itemEditedKind         = "item.edited"
+		)
+		eRows, err := r.Query(
+			`SELECT seq, object_id, ts FROM events
+			  WHERE object_id IN (SELECT value FROM json_each(?))
+			    AND kind IN (?, ?, ?)
+			  ORDER BY seq`,
+			string(idsJSON), itemRequestAmendedKind, itemEditedKind, item.VerdictsWithdrawnKind,
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for eRows.Next() {
+			var seq int64
+			var itemID string
+			var atRaw any
+			if err := eRows.Scan(&seq, &itemID, &atRaw); err != nil {
+				eRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				eRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
+		}
+		if err := eRows.Err(); err != nil {
+			eRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		eRows.Close()
+
+		// A sync-plan split can narrow or otherwise replace the definition of an existing
+		// sync item without writing an explicit amendment event. Compare item snapshots so
+		// those definition changes reset the breaker, while rank/state-only sync updates do
+		// not erase the existing generation.
+		definitionRows, err := r.Query(
+			`SELECT seq, kind, object_id, ts, payload FROM events
+			  WHERE object_id IN (SELECT value FROM json_each(?))
+			    AND kind IN (?, ?)
+			  ORDER BY seq`,
+			string(idsJSON), item.AddKind, item.UpdateKind,
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		previous := map[string]circuitBreakerItemDefinition{}
+		for definitionRows.Next() {
+			var seq int64
+			var kind, itemID string
+			var atRaw any
+			var raw []byte
+			if err := definitionRows.Scan(&seq, &kind, &itemID, &atRaw, &raw); err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			var current circuitBreakerItemDefinition
+			if err := json.Unmarshal(raw, &current); err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			prior, havePrior := previous[itemID]
+			previous[itemID] = current
+			if kind != item.UpdateKind || !havePrior || circuitBreakerDefinitionEqual(prior, current) {
+				continue
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				definitionRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
+		}
+		if err := definitionRows.Err(); err != nil {
+			definitionRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		definitionRows.Close()
+
+		// Design and stage retries carry item_id in their JSON payload.
+		dRows, err := r.Query(
+			`SELECT seq, ts, payload FROM events
+			  WHERE kind IN (?, ?)
+			    AND json_extract(payload, '$.item_id') IN (SELECT value FROM json_each(?))
+			  ORDER BY seq`,
+			DesignRetryKind, StageRetryKind, string(idsJSON),
+		)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for dRows.Next() {
+			var seq int64
+			var atRaw any
+			var raw []byte
+			if err := dRows.Scan(&seq, &atRaw, &raw); err != nil {
+				dRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			atMS, err := parseTimestampMS(atRaw)
+			if err != nil {
+				dRows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			var p struct {
+				ItemID          string `json:"item_id"`
+				SupersedesRunID string `json:"supersedes_run_id"`
+			}
+			if json.Unmarshal(raw, &p) == nil && p.ItemID != "" {
+				updateReset(p.ItemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq, SupersededRunID: p.SupersedesRunID})
+			}
+		}
+		if err := dRows.Err(); err != nil {
+			dRows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		dRows.Close()
+	}
+
+	return resets, nil
 }
 
 // parseTimestampMS normalizes SQLite timestamp values stored either as Unix millisecond

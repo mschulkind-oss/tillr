@@ -1,0 +1,22 @@
+[[rule]]
+id = "whale-escalation"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["whale.escalation"]
+
+[rule.when]
+group_by = "object_id"
+pattern = "predicate_match"
+match = 'event.status == "open"'
+clear_when = 'event.status == "closed"'
+
+[rule.guidance]
+summary = "Item {{event.item_id}} needs a whale disposition: {{event.evidence}}."
+check = ["Inspect the recorded diagnosis with tillr drain why {{event.item_id}} --store <path>."]
+do = ["After diagnosing the hold, record a disposition: {{event.remediation}}."]
+
+[rule.delivery]
+remediation = "escalate"
+receiver = "operator-session"

@@ -191,7 +191,7 @@ func topicsForEvent(kind string, peek eventPayloadPeek) []string {
 	case "whale.duty.decided":
 		// Duty decisions are advisory bookkeeping and must not wake schedulers.
 		return nil
-	case "whale.duty.delivered":
+	case "whale.duty.delivered", "whale.escalation":
 		// Foreground watch waiters consume addressed handoffs, but this topic is
 		// distinct from queue.changed so the drain cannot wake itself.
 		return []string{notify.TopicWhaleDuty}

@@ -284,10 +284,11 @@ func (t Pass) PlansItem(id string, work *PendingWork) bool {
 
 // Decision is the drain.decision payload: design §5.5's field list.
 type Decision struct {
-	NodeSession         *flowgraph.NodeSessionBinding `json:"node_session,omitempty"`
-	SessionHandoff      string                        `json:"session_handoff,omitempty"`
-	WorkerSessionReason string                        `json:"worker_session_reason,omitempty"`
-	BackendMove         *policy.BackendMove           `json:"backend_move,omitempty"`
+	BreakerGeneration   *runhistory.CircuitBreakerReset `json:"breaker_generation,omitempty"`
+	NodeSession         *flowgraph.NodeSessionBinding   `json:"node_session,omitempty"`
+	SessionHandoff      string                          `json:"session_handoff,omitempty"`
+	WorkerSessionReason string                          `json:"worker_session_reason,omitempty"`
+	BackendMove         *policy.BackendMove             `json:"backend_move,omitempty"`
 	// Parallel lists sibling readers claimed with this node; the item retains one pending owner.
 	Parallel []Decision `json:"parallel,omitempty"`
 	// BuildRestartFrom is the interrupted reader whose face must end before this

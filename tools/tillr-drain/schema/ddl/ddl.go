@@ -21,6 +21,22 @@ CREATE INDEX IF NOT EXISTS lane_dirs_preserved ON lane_dirs(preserved, lane_id);
 `
 
 const DutyDDL = `
+CREATE TABLE IF NOT EXISTS whale_escalations (
+  item_id TEXT NOT NULL,
+  episode TEXT NOT NULL,
+  generation_at INTEGER NOT NULL,
+  generation_seq INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  closed_at INTEGER,
+  PRIMARY KEY (item_id, episode)
+);
+CREATE INDEX IF NOT EXISTS whale_escalations_open ON whale_escalations(item_id) WHERE closed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS queue_disposition (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  payload TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS whale_duties (
   responsibility TEXT PRIMARY KEY,
   responder TEXT NOT NULL DEFAULT '',

@@ -57,7 +57,7 @@ type statuslineLane struct {
 }
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
-// RunnableQueued and HeldQueued add up to Queued; QueueHolds groups the held items by reason.
+// When QueueInputSeq is present, RunnableQueued and HeldQueued add up to Queued.
 type statuslinePayload struct {
 	Text                string                `json:"text"`
 	Charter             string                `json:"charter,omitempty"`
@@ -65,6 +65,7 @@ type statuslinePayload struct {
 	TargetLanes         int                   `json:"target_lanes"`
 	ExpressRunningLanes int                   `json:"express_running_lanes"`
 	ExpressTargetLanes  int                   `json:"express_target_lanes"`
+	QueueInputSeq       *int64                `json:"queue_input_seq,omitempty"`
 	Queued              int                   `json:"queued"`
 	AdmittedQueued      *int                  `json:"admitted_queued,omitempty"`
 	RunnableQueued      int                   `json:"runnable_queued"`
@@ -663,12 +664,8 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 func statuslineQueuedCount(p statuslinePayload) string {
 	ready := p.RunnableQueued
 	held := p.HeldQueued
-	if ready == 0 && held == 0 && p.Queued > 0 {
-		ready = p.Queued
-		if p.AdmittedQueued != nil {
-			ready = *p.AdmittedQueued
-			held = p.Queued - ready
-		}
+	if p.QueueInputSeq == nil && p.Queued > 0 {
+		return fmt.Sprintf("%d queued (readiness unavailable)", p.Queued)
 	}
 	if ready == 0 && held == 0 {
 		return ""

@@ -3643,14 +3643,12 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
 		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item) {
-			routed, ok := p.holdFromRunRecovery(item.ItemID, runrecovery.EventEvaluateBreaker, runrecovery.EvaluateBreakerInput{
-				BreakerTripped: true,
-				BreakerReason:  p.circuitBreakerReason(item.ItemID),
-			})
-			if !ok {
+			routed := p.BreakerHoldDecision(item.ItemID, p.circuitBreakerReason(item.ItemID))
+			if routed.BreakerGeneration == nil {
 				return decision
 			}
 			decision.Action, decision.Reason = routed.Action, routed.Reason
+			decision.BreakerGeneration = routed.BreakerGeneration
 			decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
 			decision.SupersedesRunID = p.Latest[item.ItemID]
 			if p.LatestFinished[item.ItemID] != "" {
@@ -3911,6 +3909,8 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			return decision // The router error makes the pass fail.
 		}
 		decision.Action, decision.Reason = breakerDisposition.action, breakerDisposition.reason
+		generation := p.circuitBreakers[item.ItemID].Reset
+		decision.BreakerGeneration = &generation
 		decision.SupersedesRunID = p.Latest[item.ItemID]
 		if p.LatestFinished[item.ItemID] != "" {
 			decision.SupersedesRunID = p.LatestFinished[item.ItemID]

@@ -1266,6 +1266,7 @@ type plannedCutoffSnapshot struct {
 }
 
 type plannedApplication struct {
+	queueInputSeq       *int64
 	plannedWaits        map[string]item.WaitingOn
 	decision            Decision
 	work                *pendingWork
@@ -1528,6 +1529,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	var needLiveProcs bool
 	var hasQueueNodes bool
 	var holds *localHoldSnapshot
+	var queueInputSeq *int64
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		observed := append([]string(nil), l.lanes()...)
@@ -1633,6 +1635,13 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gs_queue_nodes')`).Scan(&hasQueueNodes); err != nil {
 			return readFailure(err)
+		}
+		if tick.ExamineItem == "" && len(tick.ExamineItems) == 0 {
+			seq, err := r.EventHeadSeq()
+			if err != nil {
+				return err
+			}
+			queueInputSeq = &seq
 		}
 		declaredSHA = declared.SHA256
 		declaredDef = declared.Parsed
@@ -1790,6 +1799,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			if held && holdEnabled(declaredDef, reason) {
 				decisions[i].Action, decisions[i].Reason, decisions[i].From, decisions[i].To = ActionHold, reason, "held", ""
 				decisions[i].LaneID, decisions[i].RunRequest = "", nil
+				decisions[i].BreakerGeneration = nil
 				identifyDecision(&decisions[i])
 			}
 			versions[i], err = inputVersionFrom(r, decisions[i], folds)
@@ -1883,7 +1893,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			}
 		}
 		*plans = append(*plans, plannedApplication{
-			decision: d, work: work, version: version, parentRunID: parent, start: start,
+			decision: d, work: work, version: version, parentRunID: parent, start: start, queueInputSeq: queueInputSeq,
 			plannedWaits:  plannedWaits,
 			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
@@ -4324,6 +4334,10 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 	}
+	queueDisposition := queueDispositionFromPlans(plans)
+	if err := l.reconcileWhaleEscalations(ctx, plans, at); err != nil {
+		return "", err
+	}
 	// A close or explicit finish can arrive while a run face still owns its lease.
 	// End only those runs, using normal interruption and recovery before settlement.
 	var finished map[string]bool
@@ -4693,6 +4707,11 @@ plans:
 		return l.reconcileReadyStepHolds(ctx, plans, at, timing.TickID)
 	}); err != nil {
 		return "", err
+	}
+	if busySkipped == 0 && queueDisposition != nil {
+		if err := l.publishQueueDisposition(ctx, *queueDisposition); err != nil {
+			return "", err
+		}
 	}
 	l.recordPassCapacity(ctx, plans, at)
 	if err := l.timePassPhase("observe_slot_idle", func() error { return l.observeSlotIdle(ctx, plans, at) }); err != nil {

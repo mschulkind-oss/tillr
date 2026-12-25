@@ -117,6 +117,7 @@ type QueueHoldSummary struct {
 	Kind   string
 	Label  string
 	Class  string
+	Scope  string
 	Count  int
 }
 

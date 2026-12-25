@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -32,8 +34,35 @@ func holdSQL(id, reason string) string {
 	return fmt.Sprintf(`INSERT INTO dispatches (decision_id, item_id, action, reason, dispatched_at) VALUES ('d-%s','%s','hold','%s',1)`, id, id, reason)
 }
 
-func ownerCriterionSQL(id, state string) string {
-	return fmt.Sprintf(`INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class) VALUES ('%s','c1','owner decides','%s','owner-only')`, id, state)
+func seedStatuslineDisposition(t *testing.T, storePath string, complete bool, reasons map[string]string) {
+	t.Helper()
+	s, err := store.Open(t.Context(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		seq, err := tx.Reader().EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		p := readiness.QueueDisposition{Complete: complete, InputSeq: seq, Items: map[string]readiness.QueueDispositionItem{}}
+		for id, reason := range reasons {
+			action := "hold"
+			if reason == "" {
+				action = "dispatch"
+			}
+			p.Items[id], _ = readiness.PlannerQueueDisposition(action, reason)
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT OR REPLACE INTO queue_disposition VALUES (1,?)`, string(raw))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func execStatuslineStore(t *testing.T, storePath string, statements ...string) {
@@ -79,7 +108,7 @@ func statuslineBoth(t *testing.T, storePath string) statuslinePayload {
 	for _, h := range p.QueueHolds {
 		sum += h.Count
 	}
-	if p.RunnableQueued+p.HeldQueued != p.Queued || sum != p.HeldQueued {
+	if p.QueueInputSeq != nil && (p.RunnableQueued+p.HeldQueued != p.Queued || sum != p.HeldQueued) {
 		t.Fatalf("queue partition does not add up: queued=%d runnable=%d held=%d holds=%+v", p.Queued, p.RunnableQueued, p.HeldQueued, p.QueueHolds)
 	}
 	return p
@@ -104,7 +133,7 @@ func dumpStatuslineTables(t *testing.T, storePath string) string {
 	defer s.Close()
 	var b strings.Builder
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		for _, table := range []string{"items", "item_criteria", "dispatches", "runs", "drain_runtime_config"} {
+		for _, table := range []string{"items", "item_criteria", "dispatches", "runs", "drain_runtime_config", "queue_disposition"} {
 			rows, err := r.Query(`SELECT * FROM ` + table + ` ORDER BY rowid`)
 			if isMissingTable(err) {
 				continue
@@ -157,13 +186,14 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 					statuslineQueueNow.Add(-time.Hour).UnixMilli(), statuslineQueueNow.UnixMilli(), statuslineQueueNow.Add(time.Minute).UnixMilli()))
 				prefix = "tillr 0/"
 			}
+			seedStatuslineDisposition(t, storePath, true, map[string]string{"hotpath-build": tokenBreakerReason, "hotpath-companion": tokenBreakerReason})
 			before := dumpStatuslineTables(t, storePath)
 
 			p := statuslineBoth(t, storePath)
 			if p.Queued != 2 || p.RunnableQueued != 0 || p.HeldQueued != 2 || p.AdmittedQueued != nil {
 				t.Errorf("queue counts = %+v", p)
 			}
-			want := []statuslineQueueHold{{Reason: "retry-circuit-breaker", Kind: "token-budget", Label: "token-budget", Class: "needs you", Count: 2}}
+			want := []statuslineQueueHold{{Reason: "retry-circuit-breaker", Kind: "token-budget", Label: "token-budget", Class: "needs you", Scope: "queue", Count: 2}}
 			if !reflect.DeepEqual(p.QueueHolds, want) {
 				t.Errorf("queue_holds = %+v, want %+v", p.QueueHolds, want)
 			}
@@ -185,94 +215,61 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 
 func TestStatuslineQueueHoldReasons(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		sql            []string
-		runnable, held int
-		labels         []string
-		segment        string
+		name        string
+		reasons     map[string]string
+		ready, held int
+		labels      []string
+		segment     string
 	}{
-		{
-			name:    "unanswered owner criterion before any planner decision",
-			sql:     []string{queuedItemSQL("a", "a"), ownerCriterionSQL("a", "")},
-			held:    1,
-			labels:  []string{"owner-only-owed"},
-			segment: "0 ready (1 held)",
-		},
-		{
-			name:     "answered owner criterion lifts a stale hold",
-			sql:      []string{queuedItemSQL("a", "a"), ownerCriterionSQL("a", "done"), holdSQL("a", "owner-only-owed")},
-			runnable: 1,
-			segment:  "1 ready",
-		},
-		{
-			name: "mixed held and runnable",
-			sql: []string{queuedItemSQL("a", "a"), queuedItemSQL("b", "b"), holdSQL("b", tokenBreakerReason),
-				queuedItemSQL("c", "c"), holdSQL("c", tokenBreakerReason)},
-			runnable: 1, held: 2,
-			labels:  []string{"token-budget"},
-			segment: "1 ready (2 held)",
-		},
-		{
-			name:     "healthy cutoff stays compact",
-			sql:      []string{statuslineCutoffM, queuedItemSQL("a", "a"), queuedItemSQL("b", "b"), queuedItemSQL("z", "z")},
-			runnable: 2, held: 1,
-			labels:  []string{"milestone-cutoff"},
-			segment: "2 ready (1 held)",
-		},
-		{
-			name: "cutoff with a held admitted item",
-			sql: []string{statuslineCutoffM, queuedItemSQL("a", "a"), queuedItemSQL("b", "b"), holdSQL("b", tokenBreakerReason),
-				queuedItemSQL("z", "z")},
-			runnable: 1, held: 2,
-			labels:  []string{"milestone-cutoff", "token-budget"},
-			segment: "1 ready (2 held)",
-		},
-		{
-			name:     "capacity waits are runnable supply",
-			sql:      []string{queuedItemSQL("a", "a"), holdSQL("a", "agent-limit"), queuedItemSQL("b", "b"), holdSQL("b", "no-lane")},
-			runnable: 2,
-			segment:  "2 ready",
-		},
-		{
-			name: "parked and not-due holds",
-			sql: []string{queuedItemSQL("a", "a"), holdSQL("a", "intake-source-paused: generated"),
-				queuedItemSQL("b", "b"), holdSQL("b", "not-due")},
-			held:    2,
-			labels:  []string{"intake-source-paused", "not-due"},
-			segment: "0 ready (2 held)",
-		},
-		{
-			name: "reasons past the third are summed",
-			sql: []string{queuedItemSQL("a", "a"), holdSQL("a", tokenBreakerReason), queuedItemSQL("b", "b"), holdSQL("b", tokenBreakerReason),
-				queuedItemSQL("c", "c"), holdSQL("c", "intake-source-paused: generated"), queuedItemSQL("d", "d"), holdSQL("d", "not-due"),
-				queuedItemSQL("e", "e"), holdSQL("e", "question-open"), queuedItemSQL("f", "f"), holdSQL("f", "trunk-broken")},
-			held:    6,
-			labels:  []string{"token-budget", "intake-source-paused", "not-due", "question-open", "trunk-broken"},
-			segment: "0 ready (6 held)",
-		},
+		{"mixed ready breaker backend and cutoff", map[string]string{"a": "", "b": tokenBreakerReason, "c": "backend-window", "d": "held behind milestone cutoff"}, 1, 3, []string{"backend-window", "milestone-cutoff", "token-budget"}, "1 ready (3 held)"},
+		{"all held", map[string]string{"a": "run-link-missing", "b": "repeating-call"}, 0, 2, []string{"repeating-call", "run-link-missing"}, "0 ready (2 held)"},
+		{"all ready including capacity waits", map[string]string{"a": "", "b": "agent-limit", "c": "no-lane"}, 3, 0, nil, "3 ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			storePath := newEmptyStatuslineStore(t)
-			// A live loop session, so a wrongly raised starvation alert would show.
-			execStatuslineStore(t, storePath, append(tc.sql, fmt.Sprintf(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at) VALUES ('sess-1', %d, %d, %d)`,
-				statuslineQueueNow.Add(-time.Hour).UnixMilli(), statuslineQueueNow.UnixMilli(), statuslineQueueNow.Add(time.Minute).UnixMilli()))...)
-			p := statuslineBoth(t, storePath)
-			if p.RunnableQueued != tc.runnable || p.HeldQueued != tc.held {
-				t.Errorf("runnable=%d held=%d, want %d and %d", p.RunnableQueued, p.HeldQueued, tc.runnable, tc.held)
+			path := newEmptyStatuslineStore(t)
+			for id := range tc.reasons {
+				execStatuslineStore(t, path, queuedItemSQL(id, id))
 			}
+			seedStatuslineDisposition(t, path, true, tc.reasons)
+			p := statuslineBoth(t, path)
 			var labels []string
 			for _, h := range p.QueueHolds {
 				labels = append(labels, h.Label)
 			}
-			if !reflect.DeepEqual(labels, tc.labels) {
-				t.Errorf("hold labels = %v, want %v", labels, tc.labels)
-			}
-			if got := queueSegment(p.Text); got != tc.segment {
-				t.Errorf("queue segment = %q, want %q", got, tc.segment)
-			}
-			if p.Starvation != nil {
-				t.Errorf("starvation = %+v, want none", p.Starvation)
+			if p.QueueInputSeq == nil || p.RunnableQueued != tc.ready || p.HeldQueued != tc.held || !reflect.DeepEqual(labels, tc.labels) || queueSegment(p.Text) != tc.segment {
+				t.Fatalf("unexpected disposition: %+v", p)
 			}
 		})
 	}
+}
+
+func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
+	path := newEmptyStatuslineStore(t)
+	execStatuslineStore(t, path, queuedItemSQL("a", "a"), queuedItemSQL("b", "b"), holdSQL("a", tokenBreakerReason))
+	check := func() {
+		t.Helper()
+		p := statuslineBoth(t, path)
+		if p.QueueInputSeq != nil || p.Queued != 2 || queueSegment(p.Text) != "" || !strings.Contains(p.Text, "2 queued (readiness unavailable)") {
+			t.Fatalf("unexpected queue: %+v", p)
+		}
+	}
+	check() // An old per-item hold is not a complete pass.
+	seedStatuslineDisposition(t, path, false, map[string]string{"a": "", "b": ""})
+	check()
+	seedStatuslineDisposition(t, path, true, map[string]string{"a": ""})
+	check()
+	seedStatuslineDisposition(t, path, true, map[string]string{"a": "", "b": ""})
+	s, err := store.Open(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id := "a"
+	if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: "item.update", ObjectType: "item", ObjectID: &id, At: statuslineQueueNow, Payload: []byte(`{}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

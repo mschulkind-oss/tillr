@@ -1,0 +1,202 @@
+package drain
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+const whaleEscalationKind = "whale.escalation"
+
+func init() {
+	if err := event.Register(whaleEscalationKind, "drain"); err != nil {
+		panic(err)
+	}
+}
+
+type whaleEscalation struct {
+	ItemID      string `json:"item_id"`
+	Episode     string `json:"episode"`
+	Status      string `json:"status"`
+	Trigger     string `json:"trigger"`
+	Attempt     int    `json:"attempt"`
+	RunID       string `json:"run_id,omitempty"`
+	Evidence    string `json:"evidence"`
+	Remediation string `json:"remediation"`
+	Disposition string `json:"disposition,omitempty"`
+}
+
+func whaleEscalationTrigger(d Decision) string {
+	if d.Action != ActionHold {
+		return ""
+	}
+	if d.BreakerGeneration != nil {
+		return holdrules.BaseReason(d.Reason)
+	}
+	rule := holdrules.For(d.Reason)
+	// The fallback classification is not a registered escalation.
+	if rule == holdrules.Unknown || rule.HandlerID != "rung:whale" {
+		return ""
+	}
+	// An explicit conflict already has a durable whale lifecycle and watch rule.
+	if holdrules.BaseReason(d.Reason) == "conflict-whale" {
+		return ""
+	}
+	return holdrules.BaseReason(d.Reason)
+}
+
+func (l *Loop) reconcileWhaleEscalations(ctx context.Context, plans []plannedApplication, at time.Time) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return l.writeTx(ctx, s, func(tx *store.Tx) error { return reconcileWhaleEscalations(tx, plans, at) })
+}
+
+func reconcileWhaleEscalations(tx *store.Tx, plans []plannedApplication, at time.Time) error {
+	r := tx.Reader()
+	candidates := map[string]plannedApplication{}
+	var ids []string
+	for _, p := range plans {
+		if !p.finished && whaleEscalationTrigger(p.decision) != "" {
+			id := p.decision.ItemID
+			if _, ok := candidates[id]; !ok {
+				ids = append(ids, id)
+			}
+			candidates[id] = p
+		}
+	}
+	type openDuty struct {
+		itemID, episode, state, payload string
+		at, seq                         int64
+		split                           bool
+	}
+	var open []openDuty
+	rows, err := r.Query(`SELECT e.item_id,e.episode,COALESCE(i.state,''),e.payload,e.generation_at,e.generation_seq,
+ EXISTS(SELECT 1 FROM item_splits sp WHERE sp.parent_id=e.item_id)
+ FROM whale_escalations e LEFT JOIN items i ON i.item_id=e.item_id WHERE e.closed_at IS NULL`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var d openDuty
+		if err := rows.Scan(&d.itemID, &d.episode, &d.state, &d.payload, &d.at, &d.seq, &d.split); err != nil {
+			rows.Close()
+			return err
+		}
+		open = append(open, d)
+		ids = append(ids, d.itemID)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return err
+	}
+	resets, err := runhistory.ReadCircuitBreakerResetsForItems(r, ids)
+	if err != nil {
+		return err
+	}
+	for _, d := range open {
+		reset := resets[d.itemID]
+		var disposition string
+		switch {
+		case closedState(declared.Parsed, d.state), finishedState(declared.Parsed, d.state):
+			disposition = "terminal item"
+		case d.split:
+			disposition = "filed split"
+		case reset.AtMS > d.at || (reset.AtMS == d.at && reset.EventSeq > d.seq):
+			disposition = "breaker generation reset"
+		default:
+			continue
+		}
+		var duty whaleEscalation
+		if err := json.Unmarshal([]byte(d.payload), &duty); err != nil {
+			return err
+		}
+		duty.Status = "closed"
+		duty.Disposition = disposition
+		if _, err := tx.ExecNoWake(`UPDATE whale_escalations SET closed_at=? WHERE item_id=? AND episode=?`, at.UnixMilli(), d.itemID, d.episode); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, whaleEscalationKind, "whale-duty", d.episode, duty, at); err != nil {
+			return err
+		}
+	}
+	for _, id := range ids {
+		p, ok := candidates[id]
+		if !ok {
+			continue
+		}
+		delete(candidates, id)
+		d := p.decision
+		current, err := currentDefinition(r, p)
+		if err != nil {
+			return err
+		}
+		if !current {
+			continue
+		}
+		version, err := inputVersion(r, d)
+		if err != nil {
+			return err
+		}
+		if version != p.version {
+			continue
+		}
+		var state string
+		var split bool
+		err = r.QueryRow(`SELECT state, EXISTS(SELECT 1 FROM item_splits WHERE parent_id=?) FROM items WHERE item_id=?`, id, id).Scan(&state, &split)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if split || closedState(declared.Parsed, state) || finishedState(declared.Parsed, state) {
+			continue
+		}
+		reset := resets[id]
+		if d.BreakerGeneration != nil && reset != *d.BreakerGeneration {
+			continue
+		}
+		trigger := whaleEscalationTrigger(d)
+		episode := fmt.Sprintf("%s/%s/%d/%d", id, trigger, reset.AtMS, reset.EventSeq)
+		remediation := fmt.Sprintf("tillr item close --item %s --store <path> --by <who> --reason <disposition>", id)
+		if d.SupersedesRunID != "" {
+			remediation = fmt.Sprintf("tillr drain retry --item %s --run %s --store <path> --by <who> --why <diagnosis>", id, d.SupersedesRunID)
+		}
+		duty := whaleEscalation{ItemID: id, Episode: episode, Status: "open", Trigger: trigger, Attempt: d.Attempt, RunID: d.SupersedesRunID, Evidence: d.Reason, Remediation: remediation}
+		payload, err := json.Marshal(duty)
+		if err != nil {
+			return err
+		}
+		row, err := tx.ExecNoWake(`INSERT INTO whale_escalations (item_id,episode,generation_at,generation_seq,payload) VALUES (?,?,?,?,?) ON CONFLICT(item_id,episode) DO NOTHING`, id, episode, reset.AtMS, reset.EventSeq, string(payload))
+		if err != nil {
+			return err
+		}
+		n, err := row.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			if err := appendEffectOn(tx, whaleEscalationKind, "whale-duty", episode, duty, at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

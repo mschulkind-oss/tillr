@@ -12,6 +12,7 @@ Item
 ItemDecision
 KnownHistory
 PassHold
+QueueCandidates
 QueueHoldSummary
 QueueItem
 QueueSummary
@@ -20,6 +21,7 @@ ReadForItems
 ReadItemDecision
 ReadLatestDecisions
 ReadLatestDecisionsForItems
+ReadQueueDisposition
 ReadStoppedRun
 ResolveHold
 ResolvePassHold
