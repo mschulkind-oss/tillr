@@ -26,6 +26,7 @@ drain.checkpoint-not-restarted
 drain.ci-probe-error
 drain.ci-probe-ok
 drain.ci-run
+drain.code-audit-reanchored
 drain.comment-reply-state
 drain.competition-round-settled
 drain.condition-probe-failed
@@ -38,6 +39,7 @@ drain.delivery-partial
 drain.design-quota-refused
 drain.design-unanswered
 drain.designer-compacted
+drain.detached-slot-recovery
 drain.diagnosis-ticket-closed
 drain.diagnosis-ticket-opened
 drain.diagnosis-ticket-updated
@@ -69,6 +71,7 @@ drain.gate-stall
 drain.gate-start-cleared
 drain.gate-start-failed
 drain.gate-verdict
+drain.gate.no-verdict
 drain.gated
 drain.generated-block
 drain.graph-changed
@@ -109,6 +112,7 @@ drain.missing-worktree-settled
 drain.no-change
 drain.no-change-closed
 drain.node-advanced
+drain.node-answer-consumed
 drain.node-ending
 drain.node-exception
 drain.node-output-accepted
@@ -117,6 +121,11 @@ drain.obstacle-hold-cleared
 drain.operator-hold
 drain.operator-hold-cleared
 drain.order-record
+drain.origin-diverged
+drain.origin-fast-forwarded
+drain.origin-fetch-failed
+drain.origin-watch-exited
+drain.origin-watch-line-skipped
 drain.orphaned
 drain.patch-move-acknowledged
 drain.pi-features
@@ -139,6 +148,7 @@ drain.remote-roll-claimed
 drain.remote-roll-pending
 drain.remote-sync-replay
 drain.remote-sync-staged
+drain.repair-cleared
 drain.repair-held
 drain.repeated-unfixed-criterion
 drain.repeated-unfixed-criterion-cleared
@@ -146,6 +156,7 @@ drain.repeating-call
 drain.restart-answer
 drain.restart-request
 drain.retirement
+drain.retry-token-ceiling
 drain.retry.ack
 drain.retry.design
 drain.retry.stage

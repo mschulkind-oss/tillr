@@ -435,7 +435,7 @@
     "reason": "gate-no-verdict",
     "class": "waits on the loop",
     "where": "gate",
-    "mover": "the loop gates the same candidate again when a lane is available",
+    "mover": "the loop retries the same candidate/base once, then holds it until that binding changes or is explicitly re-gated",
     "handler_kind": "drain",
     "handler_id": "drain:requeueGate"
   },

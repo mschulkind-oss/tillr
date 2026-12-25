@@ -114,6 +114,13 @@ func TestLaneDirsOneTimeBackfillAndFlatPerSweepWork(t *testing.T) {
 	if readDirs != 0 || stats != 1 {
 		t.Fatalf("filesystem work = ReadDir %d, Stat %d; want 0, 1 despite historical entries", readDirs, stats)
 	}
+	dirs, err = ReadLaneDirs(ctx, storePath, root)
+	if err != nil || len(dirs) != 1 || dirs[0].LaneID != "item-active" {
+		t.Fatalf("read-only dirs = %+v, %v", dirs, err)
+	}
+	if readDirs != 0 || stats != 2 {
+		t.Fatalf("read-only filesystem work = ReadDir %d, Stat %d; want 0, 1 additional Stat", readDirs, stats)
+	}
 }
 
 func TestLaneDirsBackfillIsDeterministicAndDropsENOENT(t *testing.T) {

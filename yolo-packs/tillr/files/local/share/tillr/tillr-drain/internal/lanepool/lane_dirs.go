@@ -171,8 +171,8 @@ VALUES(?,?,?,?,0,0,?)`, laneID, itemID, path, state, at); err != nil {
 	return err
 }
 
-// ReadLaneDirs answers the current index without migrating or reclaiming it.
-// Read-only faces use this path so answering a query cannot change the store.
+// ReadLaneDirs uses the index once this root has been backfilled. Before the
+// loop backfills it, discover immediate lane directories without writing to the store.
 func ReadLaneDirs(ctx context.Context, storePath, laneRoot string) ([]LaneDir, error) {
 	if storePath == "" {
 		return nil, fmt.Errorf("lane directory index needs a store")
@@ -182,13 +182,41 @@ func ReadLaneDirs(ctx context.Context, storePath, laneRoot string) ([]LaneDir, e
 		return nil, err
 	}
 	defer s.Close()
+	root, err := filepath.Abs(laneRoot)
+	if err != nil {
+		return nil, err
+	}
 	var out []LaneDir
+	var backfilled int
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		if laneRoot != "" {
+			if err := r.QueryRow(`SELECT count(*) FROM meta WHERE key=?`, laneDirsBackfillPrefix+root).Scan(&backfilled); err != nil {
+				return err
+			}
+			if backfilled == 0 {
+				return nil
+			}
+		}
 		var err error
 		out, err = listLaneDirs(ctx, r, laneRoot, false)
 		return err
 	})
-	return out, err
+	if err != nil || backfilled != 0 || laneRoot == "" {
+		return out, err
+	}
+	entries, err := laneDirReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+			out = append(out, LaneDir{LaneID: entry.Name(), Path: filepath.Join(root, entry.Name())})
+		}
+	}
+	return out, nil
 }
 
 // ListLaneDirs returns only the indexed lanes that still exist on disk. ENOENT

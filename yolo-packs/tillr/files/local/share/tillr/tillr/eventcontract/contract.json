@@ -123,6 +123,7 @@
         "drain.gate-start-cleared",
         "drain.gate-start-failed",
         "drain.gate-verdict",
+        "drain.gate.no-verdict",
         "drain.gated",
         "drain.generated-block",
         "drain.graph-changed",

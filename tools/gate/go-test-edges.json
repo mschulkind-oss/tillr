@@ -391,6 +391,20 @@
         "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
         "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds"
       ],
+      "tools/statemap/": [
+        "TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert",
+        "TestKeeperPropagatesInstallRootToLoopAndGateAdapter",
+        "TestRestartDrainWaitsForSlowLoopExitThenBuildsAndRelaunches",
+        "TestRestartInConsumerUsesPathProgramsWithoutTillrBuild",
+        "TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes",
+        "TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinaries",
+        "TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
+        "TestRestartWhenNoLoopIsRunningUsesRecordedLaunchAndSucceeds",
+        "TestStopAbsentIsNoopAndHelpDoesNotStart",
+        "TestStopLeavesAdoptedLoopAndPreventsSecondKeeper",
+        "TestStopLeavesLaunchedLoopRunning",
+        "TestWaitForKeeperPIDFileFailsFastOnImmediateExit"
+      ],
       "tools/tillr-drain/contract/keep/": [
         "TestKeepContractProcessAndStop"
       ],
@@ -404,6 +418,7 @@
     "reads": [
       ".justfile",
       "mise.toml",
+      "tools/statemap/",
       "tools/tillr-drain/contract/keep/",
       "tools/tillr-watch/rules/drain-unrequested-start.toml",
       "yolo-packs/tillr/programs/tillr-drain/run"
@@ -1762,6 +1777,10 @@
       "tools/gate/go-test-edges.json": [
         "TestArchitecture"
       ],
+      "tools/statemap/": [
+        "TestNotifyRelayColdStartsSerializeAcrossServers",
+        "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
+      ],
       "tools/tillr-drain/": [
         "TestArchitecture"
       ],
@@ -1827,6 +1846,7 @@
       "config/tillr/charters/",
       "config/tillr/workflows/",
       "tools/gate/go-test-edges.json",
+      "tools/statemap/",
       "tools/tillr-drain/",
       "tools/tillr-drain/contract/",
       "tools/tillr-gate/contract/",

@@ -729,29 +729,19 @@ func TestWebSocketNoNotifyAndParity(t *testing.T) {
 	}
 }
 
-// notifyRuntimeDir returns a short directory for a case's notify socket and
-// sets TILLR_NOTIFY_DIR to it. A Unix socket path holds at most 108 bytes on
-// Linux, so it nests under the inherited TILLR_NOTIFY_DIR when that is short,
-// else under os.TempDir() when that is short, else under /tmp.
-func notifyRuntimeDir(t *testing.T) string {
+// notifyRuntimeDir uses a short prefix under the admitted temp directory:
+// t.TempDir includes the full test name, which can overflow AF_UNIX sun_path.
+func notifyRuntimeDir(t *testing.T) {
 	t.Helper()
-	base := os.Getenv("TILLR_NOTIFY_DIR")
-	if base == "" || len(base) > 40 {
-		base = os.TempDir()
-	}
-	if len(base) > 40 {
-		base = "/tmp"
-	}
-	if err := os.MkdirAll(base, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	dir, err := os.MkdirTemp(base, "tn-*")
+	dir, err := os.MkdirTemp(os.TempDir(), "tn-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("TILLR_NOTIFY_DIR", dir)
-	return dir
+	if path, err := notify.SocketPath(filepath.Join(dir, "state.db")); err != nil || len(path) >= 108 {
+		t.Fatalf("notify socket path %q does not fit AF_UNIX (use a shorter TMPDIR): %v", path, err)
+	}
 }
 
 // TestNotifyRelayColdStartsSerializeAcrossServers verifies cross-process callers share
@@ -886,6 +876,7 @@ func TestNotifyRelayStartupFailureReapsChild(t *testing.T) {
 }
 
 func TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket(t *testing.T) {
+	notifyRuntimeDir(t)
 	tillrBin := sharedCliBinary.Path(t)
 
 	runCase := func(t *testing.T, plantStaleSocket bool) {
