@@ -4,7 +4,6 @@ status: accepted
 stage: BUILT
 next: "Maintain the generated route owners and the production-selection contract."
 updated: 2026-12-24
-planning-actions: none
 depends-on:
   - statemap-liveness.md
   - declarative-escalation-ladders-plan.md
