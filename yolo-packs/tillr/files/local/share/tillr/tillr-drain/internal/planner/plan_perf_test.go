@@ -135,9 +135,9 @@ func (staticPerfQuestions) DocumentPresence(path string) (docintake.DocumentQues
 	return docintake.DocumentQuestions{Present: true}, nil
 }
 
-func TestPlanPerformance600Items(t *testing.T) {
+func TestPlanPerformanceSkipsTwoThousandInertTerminalItems(t *testing.T) {
 	_ = event.Register(item.AddKind, "tillr-item")
-	st, pol, root, now := setupPerfStore(t, 250, 350, 200)
+	st, pol, root, now := setupPerfStore(t, 250, 350, 2000)
 	ctx := context.Background()
 
 	var def definition.Definition
@@ -147,6 +147,32 @@ func TestPlanPerformance600Items(t *testing.T) {
 			return err
 		}
 		def = d.Parsed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var baselineItems []ItemRow
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		all, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		selected, states, _, err := readPlanningItems(r, def)
+		if err != nil {
+			return err
+		}
+		if len(selected) != 600 {
+			t.Fatalf("hydrated items = %d, want 600 active rows", len(selected))
+		}
+		if len(states) != 2600 {
+			t.Fatalf("scalar state facts = %d, want 2600", len(states))
+		}
+		for _, row := range all {
+			if !docintake.FinishedState(def, row.State) {
+				baselineItems = append(baselineItems, row)
+			}
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -165,16 +191,42 @@ func TestPlanPerformance600Items(t *testing.T) {
 	start := time.Now()
 	envs, err := planDefinitionWith(readTx, nil, tick, pol, staticPerfQuestions{}, def)
 	elapsed := time.Since(start)
+	optimizedReadTxCount := readTxCount
 	if err != nil {
 		t.Fatalf("planDefinitionWith: %v", err)
 	}
-	t.Logf("planDefinitionWith over 800 items (250 queued, 350 blocked, 200 landed): elapsed=%v, readTxCount=%d, decisions=%d", elapsed, readTxCount, len(envs))
+	t.Logf("planDefinitionWith over 2600 items (250 queued, 350 blocked, 2000 inert landed): elapsed=%v, readTxCount=%d, decisions=%d", elapsed, readTxCount, len(envs))
 
-	if len(envs) != 800 {
-		t.Fatalf("decisions = %d, want 800", len(envs))
+	if len(envs) != 600 {
+		t.Fatalf("decisions = %d, want 600 active-item decisions", len(envs))
 	}
-	if readTxCount > 25 {
-		t.Fatalf("readTxCount = %d, want <= 25 (no per-item SQLite transaction fanout)", readTxCount)
+	baseline, err := planWithDetailsWith(readTx, nil, tick, pol, staticPerfQuestions{}, def, &planDetails{Items: baselineItems})
+	if err != nil {
+		t.Fatalf("baseline active-item plan: %v", err)
+	}
+	if len(baseline) != len(envs) {
+		t.Fatalf("baseline decisions = %d, optimized decisions = %d", len(baseline), len(envs))
+	}
+	baselinePayloads, optimizedPayloads := map[string]Decision{}, map[string]Decision{}
+	for _, env := range baseline {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			t.Fatal(err)
+		}
+		baselinePayloads[d.ItemID] = d
+	}
+	for _, env := range envs {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			t.Fatal(err)
+		}
+		optimizedPayloads[d.ItemID] = d
+	}
+	if !reflect.DeepEqual(optimizedPayloads, baselinePayloads) {
+		t.Fatal("optimized planner decisions differ from baseline active-item decisions")
+	}
+	if optimizedReadTxCount > 25 {
+		t.Fatalf("optimized readTxCount = %d, want <= 25 (no per-item SQLite transaction fanout)", optimizedReadTxCount)
 	}
 	if elapsed >= 500*time.Millisecond {
 		t.Fatalf("plan pass took %v, want < 500ms", elapsed)
@@ -208,8 +260,8 @@ func TestPlanPerformance600Items(t *testing.T) {
 	if queuedAgentLimit+queuedPriorHold != 246 {
 		t.Fatalf("queued holds = %d (agent-limit=%d, prior=%d), want 246", queuedAgentLimit+queuedPriorHold, queuedAgentLimit, queuedPriorHold)
 	}
-	if landedNotReady != 200 {
-		t.Fatalf("landed not-ready holds = %d, want 200", landedNotReady)
+	if landedNotReady != 0 {
+		t.Fatalf("inert landed items were evaluated: landed not-ready holds = %d", landedNotReady)
 	}
 	if blockedWaits != 350 {
 		t.Fatalf("blocked wait holds = %d, want 350", blockedWaits)
@@ -289,6 +341,46 @@ func TestPlanPerformance600Items(t *testing.T) {
 	}
 }
 
+func TestReadPlanningItemsKeepsTerminalWorkRecurrenceAndRepair(t *testing.T) {
+	st, _, _, _ := setupPerfStore(t, 0, 0, 4)
+	ctx := context.Background()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET state = 'running', finished_at = 0 WHERE item_id = 'item-landed-0000'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET recur_interval_ms = 60000 WHERE item_id = 'item-landed-0001'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET trunk_repair = 1 WHERE item_id = 'item-landed-0002'`); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		items, states, _, err := readPlanningItems(r, declared.Parsed)
+		if err != nil {
+			return err
+		}
+		if len(states) != 4 || len(items) != 3 {
+			t.Fatalf("states=%d hydrated=%d, want 4 and 3", len(states), len(items))
+		}
+		for _, row := range items {
+			if row.ItemID == "item-landed-0003" {
+				t.Fatal("inert terminal item was hydrated")
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func BenchmarkPlan600Items(b *testing.B) {
 	_ = event.Register(item.AddKind, "tillr-item")
 	st, pol, root, now := setupPerfStore(b, 250, 350, 200)
@@ -319,8 +411,8 @@ func BenchmarkPlan600Items(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if len(envs) != 800 {
-			b.Fatalf("decisions = %d, want 800", len(envs))
+		if len(envs) != 600 {
+			b.Fatalf("decisions = %d, want 600 active-item decisions", len(envs))
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -678,36 +679,59 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 	// recheck asks again, so the write runs none (gathered.go).
 	gctx, facts := gatheringFor(ctx)
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := readItems(r)
+		const blockedReleaseOrder = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHEN item_id LIKE 'item-comments-%' THEN 1 WHEN item_id LIKE 'rewrite-item-%' THEN 2 ELSE 3 END,
+			CASE WHEN item_id LIKE 'item-comments-%' THEN rowid ELSE 0 END,
+			COALESCE(rank, '') = '', COALESCE(rank, ''), item_id`
+		blockedRows, err := r.Query(`SELECT item_id, state FROM items WHERE state = ? `+blockedReleaseOrder, StateBlocked)
 		if err != nil {
-			return err
+			return storelog.ReadFailure(err)
 		}
+		blockedIDs := []string{}
+		rowState := map[string]string{}
+		for blockedRows.Next() {
+			var id, state string
+			if err := blockedRows.Scan(&id, &state); err != nil {
+				blockedRows.Close()
+				return storelog.ReadFailure(err)
+			}
+			blockedIDs = append(blockedIDs, id)
+			rowState[id] = state
+		}
+		if err := blockedRows.Err(); err != nil {
+			blockedRows.Close()
+			return storelog.ReadFailure(err)
+		}
+		blockedRows.Close()
 		works, err := readPending(r)
 		if err != nil {
 			return err
 		}
-		rowState := make(map[string]string, len(rows))
-		for _, row := range rows {
-			rowState[row.ItemID] = row.State
-			if row.State != StateBlocked {
-				continue
+		pendingStateIDs := make([]string, 0, len(works))
+		for id, w := range works {
+			if w != nil && !w.Done && w.Candidate != nil && w.Decision.RunRequest != nil {
+				pendingStateIDs = append(pendingStateIDs, id)
 			}
+		}
+		if err := readMissingItemStates(r, rowState, pendingStateIDs); err != nil {
+			return err
+		}
+		for _, id := range blockedIDs {
 			// A blocked item whose latest finished run is an unanswered claim-* run is held
 			// on its own: no release move is attempted, so the pass neither fails nor
 			// releases any other item.
-			claimed, err := unansweredClaimRun(r, row.ItemID)
+			claimed, err := unansweredClaimRun(r, id)
 			if err != nil {
 				return err
 			}
 			if claimed != "" {
 				continue
 			}
-			state, _, err := l.releasableItemWait(gctx, r, row.ItemID, works[row.ItemID])
+			state, _, err := l.releasableItemWait(gctx, r, id, works[id])
 			if err != nil {
 				return err
 			}
 			if state != "" {
-				ready = append(ready, row.ItemID)
+				ready = append(ready, id)
 			}
 		}
 		for _, id := range ready {

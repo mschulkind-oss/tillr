@@ -54,8 +54,8 @@ func TestPlanProfileAttributionBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(envs) != 800 {
-		t.Fatalf("decisions=%d want 800", len(envs))
+	if len(envs) != 600 {
+		t.Fatalf("decisions=%d want 600 active items", len(envs))
 	}
 
 	if profile.WallNS <= 0 {
@@ -71,7 +71,7 @@ func TestPlanProfileAttributionBoundaries(t *testing.T) {
 	if profile.Counters.StoreReadBoundaries == 0 || profile.Counters.StoreReadBoundaries != storeSeam.Operations {
 		t.Fatalf("store counters reads=%d seam=%d", profile.Counters.StoreReadBoundaries, storeSeam.Operations)
 	}
-	if profile.Counters.Items != 800 || profile.Counters.OpenItems != 600 || profile.Counters.Decisions != 800 {
+	if profile.Counters.Items != 600 || profile.Counters.OpenItems != 600 || profile.Counters.Decisions != 600 {
 		t.Fatalf("work counters=%+v", profile.Counters)
 	}
 	if profile.Counters.PendingEvents != 0 {

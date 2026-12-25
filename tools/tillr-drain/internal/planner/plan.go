@@ -62,8 +62,8 @@ import (
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
-// Plan computes one tick's decisions: one drain.decision record per item in the store, in
-// the queue's order (readItems), and nothing written.
+// Plan computes one tick's decisions for items that can participate, in queue order,
+// and nothing written. It keeps scalar state facts for inert terminal items without evaluating them.
 //
 // It is a pure function of the store's rows, the tick and the questions source, so two
 // calls with the same store and tick produce the same records — which is what makes the
@@ -195,6 +195,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	var shut, quotaShut map[string]bool
 	var items []ItemRow
+	var boardStates map[string]string
+	var boardFindings map[string]bool
 	var openItemIDs, openRunIDs []string
 	needsHelpReady := map[string]bool{}
 	var works, designHistory map[string]*PendingWork
@@ -218,7 +220,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if details != nil && details.Items != nil {
 			items = details.Items
 		} else {
-			items, err = readItems(r)
+			items, boardStates, boardFindings, err = readPlanningItems(r, def)
 			if err != nil {
 				return err
 			}
@@ -462,8 +464,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		return nil, storelog.ReadFailure(err)
 	}
 
-	states := make(map[string]string, len(items))
-	itemFindings := make(map[string]bool, len(items))
+	states := maps.Clone(boardStates)
+	if states == nil {
+		states = make(map[string]string, len(items))
+	}
+	itemFindings := maps.Clone(boardFindings)
+	if itemFindings == nil {
+		itemFindings = make(map[string]bool, len(items))
+	}
 	for _, itemRow := range items {
 		states[itemRow.ItemID] = itemRow.State
 		if itemRow.HasFinding || item.IsResolvedElsewhereClose(itemRow.State, itemRow.CloseReason) {
@@ -7249,6 +7257,90 @@ func applyKindDefaults(row *ItemRow, def definition.Definition) {
 	row.KindDefaultWorkflow = lc.DefaultWorkflow
 }
 
+type planningItemState struct {
+	state                    string
+	hasFinding, keepTerminal bool
+}
+
+// readPlanningItems retains a scalar state fact for every item, but hydrates full
+// item metadata only for rows that can still participate in a planning pass.
+// Terminal rows with active work, recurrence, or a repair flag remain evaluated.
+func readPlanningItems(r *store.Reader, def definition.Definition) ([]ItemRow, map[string]string, map[string]bool, error) {
+	facts, err := readPlanningItemStates(r)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	states := make(map[string]string, len(facts))
+	findings := make(map[string]bool, len(facts))
+	ids := make([]string, 0, len(facts))
+	for id, fact := range facts {
+		states[id] = fact.state
+		if fact.hasFinding {
+			findings[id] = true
+		}
+		if !docintake.FinishedState(def, fact.state) || fact.keepTerminal {
+			ids = append(ids, id)
+		}
+	}
+	items, err := readItemsByIDs(r, def, ids...)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return items, states, findings, nil
+}
+
+func readPlanningItemStates(r *store.Reader) (map[string]planningItemState, error) {
+	findingCol := "0"
+	if hasFinding, err := hasItemsColumn(r, "finding"); err != nil {
+		return nil, err
+	} else if hasFinding {
+		findingCol = `COALESCE(finding, '') != ''`
+	}
+	if hasCloseReason, err := hasItemsColumn(r, "close_reason"); err != nil {
+		return nil, err
+	} else if hasCloseReason {
+		resolved := `(state = 'closed' AND TRIM(COALESCE(close_reason, '')) IN ('resolved-elsewhere', 'resolved elsewhere'))`
+		if findingCol == "0" {
+			findingCol = resolved
+		} else {
+			findingCol = `(` + findingCol + ` OR ` + resolved + `)`
+		}
+	}
+	recurrenceCol := "0"
+	if hasInterval, err := hasItemsColumn(r, "recur_interval_ms"); err != nil {
+		return nil, err
+	} else if hasInterval {
+		recurrenceCol = `(recur_interval_ms IS NOT NULL)`
+	}
+	repairCol := "0"
+	if hasRepair, err := hasItemsColumn(r, "trunk_repair"); err != nil {
+		return nil, err
+	} else if hasRepair {
+		repairCol = `COALESCE(trunk_repair, 0) != 0`
+	}
+	activeRunCol := "0"
+	if hasRuns, err := runhistory.TableExists(r, "runs"); err != nil {
+		return nil, storelog.ReadFailure(err)
+	} else if hasRuns {
+		activeRunCol = `EXISTS (SELECT 1 FROM runs ru WHERE ru.item_id = items.item_id AND ru.state IN ('` + run.StateRunning + `','` + run.StatePaused + `','` + run.StateInterrupted + `'))`
+	}
+	rows, err := r.Query(`SELECT item_id, state, ` + findingCol + `, (` + recurrenceCol + ` OR ` + repairCol + ` OR ` + activeRunCol + `) FROM items`)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	defer rows.Close()
+	out := map[string]planningItemState{}
+	for rows.Next() {
+		var id, state string
+		var finding, keep bool
+		if err := rows.Scan(&id, &state, &finding, &keep); err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		out[id] = planningItemState{state: state, hasFinding: finding, keepTerminal: keep}
+	}
+	return out, rows.Err()
+}
+
 func readItems(r *store.Reader) ([]ItemRow, error) {
 	deliveries, err := boundary.ReadDeliveries(r)
 	if err != nil {
@@ -7317,6 +7409,46 @@ func readFixerPackages(r *store.Reader) (map[string][]string, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+func readFixerPackagesForItems(r *store.Reader, itemIDs []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if r == nil || len(itemIDs) == 0 {
+		return out, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch))
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := r.Query(`SELECT item_id, text FROM item_criteria WHERE criterion_id='trunk-green' AND item_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, text string
+			if err := rows.Scan(&id, &text); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if pkgs := fixer.FixerTargetPackages(text); len(pkgs) > 0 {
+				out[id] = pkgs
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
 }
 
 func dispatchClass(row ItemRow) int {
@@ -7608,11 +7740,11 @@ func hydrateItemRows(r *store.Reader, items []ItemRow, itemIDs []string) ([]Item
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
-	waits, err := item.ReadQuestionWaits(r)
+	waits, err := item.ReadQuestionWaitsForItems(r, itemIDs)
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
-	fixerPackages, err := readFixerPackages(r)
+	fixerPackages, err := readFixerPackagesForItems(r, itemIDs)
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}

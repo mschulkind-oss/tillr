@@ -74,7 +74,49 @@ type QuestionWaits struct {
 // metadata: item_question_waits rows plus `add` overrides minus `drop` overrides, where
 // the `*` drop removes every waits row. A store without the tables answers empty.
 func ReadQuestionWaits(r *store.Reader) (map[string]QuestionWaits, error) {
+	return readQuestionWaitsForItems(r, nil)
+}
+
+// ReadQuestionWaitsForItems is ReadQuestionWaits scoped to itemIDs.
+func ReadQuestionWaitsForItems(r *store.Reader, itemIDs []string) (map[string]QuestionWaits, error) {
+	return readQuestionWaitsForItems(r, itemIDs)
+}
+
+func readQuestionWaitsForItems(r *store.Reader, itemIDs []string) (map[string]QuestionWaits, error) {
 	out := map[string]QuestionWaits{}
+	var where string
+	var args []any
+	seen := map[string]bool{}
+	clean := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			clean = append(clean, id)
+		}
+	}
+	if itemIDs != nil && len(clean) == 0 {
+		return out, nil
+	}
+	if itemIDs != nil && len(clean) > 400 {
+		if len(clean) == 0 {
+			return out, nil
+		}
+		const chunk = 400
+		for start := 0; start < len(clean); start += chunk {
+			end := start + chunk
+			if end > len(clean) {
+				end = len(clean)
+			}
+			batch, err := readQuestionWaitsForItems(r, clean[start:end])
+			if err != nil {
+				return nil, err
+			}
+			for id, waits := range batch {
+				out[id] = waits
+			}
+		}
+		return out, nil
+	}
 	var have int
 	if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('item_question_waits','item_question_overrides')`).Scan(&have); err != nil {
 		return nil, err
@@ -84,7 +126,13 @@ func ReadQuestionWaits(r *store.Reader) (map[string]QuestionWaits, error) {
 	}
 	drops := map[string]map[string]bool{}
 	var adds = map[string][]QuestionRef{}
-	rows, err := r.Query(`SELECT item_id, ref_key, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason FROM item_question_waits ORDER BY rowid`)
+	if len(itemIDs) > 0 {
+		where = ` WHERE item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
+		for _, id := range itemIDs {
+			args = append(args, id)
+		}
+	}
+	rows, err := r.Query(`SELECT item_id, ref_key, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason FROM item_question_waits`+where+` ORDER BY rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +153,7 @@ func ReadQuestionWaits(r *store.Reader) (map[string]QuestionWaits, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	orows, err := r.Query(`SELECT item_id, ref_key, op, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason FROM item_question_overrides ORDER BY created_at, ref_key`)
+	orows, err := r.Query(`SELECT item_id, ref_key, op, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason FROM item_question_overrides`+where+` ORDER BY created_at, ref_key`, args...)
 	if err != nil {
 		return nil, err
 	}

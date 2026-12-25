@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,26 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestReleaseTrunkAcquittalsDoesNotHydrateInertTerminalHistory(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "active")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for i := 0; i < 2000; i++ {
+			id := fmt.Sprintf("terminal-history-%04d", i)
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, workflow_args, updated_at) VALUES (?, ?, 'in-queue', 'build', '{', 1)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err := l.releaseTrunkAcquittals(ctx); err != nil {
+		t.Fatalf("inert terminal history was hydrated or scanned: %v", err)
+	}
+}
 
 func TestTrunkAcquittalWaitsUntilTheSelectedBaseContainsTheRepair(t *testing.T) {
 	ctx := context.Background()
