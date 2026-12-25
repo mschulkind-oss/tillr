@@ -4287,17 +4287,24 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		endPlan := l.startPassPhase("plan")
 		l.endedLanes.planCollectionMu.Lock()
 		defer l.endedLanes.planCollectionMu.Unlock()
-		var disposition readiness.QueueDisposition
-		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition)
-		if err == nil {
+		defer endPlan()
+		for attempt := 0; ; attempt++ {
+			var disposition readiness.QueueDisposition
+			plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass && attempt == 0, &disposition)
+			if err != nil {
+				return nil, nil, err
+			}
 			l.protectPlannedWorktrees(protectedWorktrees, plans)
+			// Publish each full pass, including empty queues and in-pass replans.
+			if !disposition.Complete {
+				return plans, leases, nil
+			}
+			published, err := l.publishQueueDisposition(ctx, disposition)
+			if published || err != nil || attempt != 0 {
+				return plans, leases, err
+			}
+			// Re-read after an input change, but do not spin under sustained churn.
 		}
-		endPlan()
-		// Publish each full pass, including empty queues and in-pass replans.
-		if err == nil && disposition.Complete {
-			err = l.publishQueueDisposition(ctx, disposition)
-		}
-		return plans, leases, err
 	}
 	plans, leases, err := plan(ctx, at, &timing.TickID)
 	if err != nil {

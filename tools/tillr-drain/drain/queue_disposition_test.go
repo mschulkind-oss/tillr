@@ -3,6 +3,7 @@ package drain
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
@@ -46,6 +47,79 @@ VALUES (1,'{"input_seq":0,"complete":true,"items":{}}')`)
 		_, seq, err := readiness.ReadQueueDisposition(r, []string{"item-a"})
 		if seq != nil {
 			t.Errorf("dispatch must invalidate the pre-claim disposition, got input seq %d", *seq)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublishQueueDispositionDoesNotAdvanceStalePlan(t *testing.T) {
+	f, l := passFixture(t)
+	appendEvent := func(kind string) int64 {
+		t.Helper()
+		var seq int64
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,payload) VALUES (1,?,'run','{}')`, kind); err != nil {
+				return err
+			}
+			var err error
+			seq, err = tx.Reader().EventHeadSeq()
+			return err
+		})
+		return seq
+	}
+	storedSeq := func() int64 {
+		t.Helper()
+		var seq int64
+		if err := l.readStore(t.Context(), func(r *store.Reader) error {
+			return r.QueryRow(`SELECT json_extract(payload, '$.input_seq') FROM queue_disposition WHERE singleton=1`).Scan(&seq)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+	p := queueDispositionFromPlans(nil, appendEvent("item.add"))
+	telemetry := appendEvent("run.offer-check")
+	if published, err := l.publishQueueDisposition(t.Context(), p); err != nil || !published || storedSeq() != telemetry {
+		t.Fatalf("telemetry race did not publish at frontier %d: published=%t err=%v", telemetry, published, err)
+	}
+	appendEvent("item.update")
+	if published, err := l.publishQueueDisposition(t.Context(), p); err != nil || published || storedSeq() != telemetry {
+		t.Fatalf("item mutation advanced stale plan: published=%t err=%v", published, err)
+	}
+	latest := appendEvent("item.conflict")
+	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedSeq(); got < latest {
+		t.Fatalf("fresh pass with identical classifications stored frontier %d before item conflict %d", got, latest)
+	}
+}
+
+func TestLoopPassReplansQueueDispositionWhenItemChangesDuringPlanning(t *testing.T) {
+	f, l := passFixture(t)
+	var changed int64
+	hook := func(time.Duration) {
+		readPassPlansReadFinished.Store(nil)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,payload) VALUES (1,'item.update','item','{}')`); err != nil {
+				return err
+			}
+			var err error
+			changed, err = tx.Reader().EventHeadSeq()
+			return err
+		})
+	}
+	readPassPlansReadFinished.Store(&hook)
+	defer readPassPlansReadFinished.Store(nil)
+	if _, err := l.pass(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.readStore(t.Context(), func(r *store.Reader) error {
+		_, seq, err := readiness.ReadQueueDisposition(r, nil)
+		if changed == 0 || seq == nil || *seq < changed {
+			t.Errorf("same pass did not publish a fresh plan after item event %d: cursor %v", changed, seq)
 		}
 		return err
 	}); err != nil {

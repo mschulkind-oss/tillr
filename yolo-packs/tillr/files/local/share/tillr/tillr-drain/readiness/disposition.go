@@ -46,8 +46,8 @@ func PlannerQueueDisposition(action, reason string) (QueueDispositionItem, bool)
 }
 
 // QueueDispositionCurrent rejects changes after the snapshot, except bookkeeping.
-// A build-started fact records the running binary, not a queue or hold transition.
-// Unknown event kinds invalidate by default.
+// Runtime observations that only feed diagnostics do not invalidate readiness.
+// Run reservations, lifecycle changes, quota changes and unknown kinds do.
 func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
 	var changed bool
 	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE seq > ?
@@ -58,8 +58,9 @@ func QueueDispositionCurrent(r *store.Reader, inputSeq int64) (bool, error) {
    'whale.duty.delivered','whale.escalation','drain.build-started',
    'run.child-session','run.activity','run.progress','run.children-recorded','statemachine.transition',
    'drain.examination-claimed','drain.examination-released','drain.examination.owner',
-   'drain.lane-released','drain.inputs','boundary.check','drain.lane-cpu','drain.cgroup-pids',
-   'drain.fast-gate-timing','drain.heavy-progress'))`, inputSeq).Scan(&changed)
+   'boundary.check','drain.lane-cpu','drain.cgroup-pids',
+   'drain.fast-gate-timing','drain.heavy-progress','drain.run-committed','drain.run-committed-cleared',
+   'run.worker-started','run.offer-check'))`, inputSeq).Scan(&changed)
 	return !changed, err
 }
 

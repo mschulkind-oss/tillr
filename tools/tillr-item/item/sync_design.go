@@ -918,6 +918,31 @@ func settleAcceptedDecidedCompanionDesigns(out *designMirrorPlan, byPath map[str
 	}
 }
 
+func (out *designMirrorPlan) settleDesignStage(r *store.Reader, d definition.Definition, id, target, role string) error {
+	tr := designMirrorTransition{
+		id:      id,
+		toState: "resolved-elsewhere",
+		receipt: MoveReceipt{
+			ResolvesVia: "doc:" + target,
+			By:          "tillr-item/sync",
+			Reason:      "design stage reached " + role,
+		},
+	}
+	if d.Name == definition.GitLeanName {
+		landed, err := syncFinalLanding(r, id)
+		if err != nil {
+			return err
+		}
+		if landed {
+			tr.toState = "landed"
+			tr.receipt.ResolvesVia = ""
+			tr.receipt.reconcileSyncLanding = true
+		}
+	}
+	out.resolves = append(out.resolves, tr)
+	return nil
+}
+
 func removeDesignMirrorTransitions(in []designMirrorTransition, id string) []designMirrorTransition {
 	out := in[:0]
 	for _, tr := range in {
@@ -1183,15 +1208,9 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		desired := desiredDesignMirrorState(d, target, byPath[target].Content, role, false, unanswered, cp)
 		if desired.terminal {
 			if !finished(stored.State) {
-				out.resolves = append(out.resolves, designMirrorTransition{
-					id:      id,
-					toState: "resolved-elsewhere",
-					receipt: MoveReceipt{
-						ResolvesVia: "doc:" + target,
-						By:          "tillr-item/sync",
-						Reason:      "design stage reached " + role,
-					},
-				})
+				if err := out.settleDesignStage(r, d, id, target, role); err != nil {
+					return out, err
+				}
 			}
 			continue
 		}
@@ -1297,15 +1316,9 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		st, exists := held[id]
 		if role == vantage.StageRoleBuilt || role == vantage.StageRoleDone {
 			if exists && !finished(st.state) {
-				out.resolves = append(out.resolves, designMirrorTransition{
-					id:      id,
-					toState: "resolved-elsewhere",
-					receipt: MoveReceipt{
-						ResolvesVia: "doc:" + target,
-						By:          "tillr-item/sync",
-						Reason:      "design stage reached " + role,
-					},
-				})
+				if err := out.settleDesignStage(r, d, id, target, role); err != nil {
+					return out, err
+				}
 			}
 			continue
 		}

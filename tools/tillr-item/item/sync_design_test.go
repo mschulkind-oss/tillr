@@ -1019,6 +1019,51 @@ func TestSyncSkipsRoadmapLinkedReferenceAndCurrentDocsForGraduation(t *testing.T
 	}
 }
 
+func TestSyncBuiltDesignReconcilesFinalLandingReceipt(t *testing.T) {
+	s := syncStore(t)
+	const target = "docs/design/target.md"
+	const id = "item-design-design-target"
+	stages := map[string]string{"DESIGN": "open", "BUILT": "built"}
+	idx := indexForStages(stages, map[string]string{target: "DESIGN"})
+	roadmap := doc("docs/roadmap.md", "# Roadmap\n- [Target](design/target.md)\n")
+	syncWithIndex(t, s, idx, syncAt, roadmap, doc(target, "---\nstage: DESIGN\n---\n# Target\n"))
+	if st := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); st != "in-queue" {
+		t.Fatalf("fixture state = %q, want in-queue", st)
+	}
+	if err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		return land.SeedLandings(tx, land.SeedLanding{
+			LandingID: "landing-target_2", ItemID: id, RunID: "run-2", Result: land.ResultLanded,
+			TrunkAfter: "abc123", EventSeq: 42, Kind: land.KindFinal,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	idx = indexForStages(stages, map[string]string{target: "BUILT"})
+	built := doc(target, "---\nstage: BUILT\n---\n# Target\n")
+	report := syncWithIndex(t, s, idx, syncAt.Add(time.Minute), roadmap, built)
+	if !slices.Contains(report.Updated, id) || column(t, s, `SELECT state FROM items WHERE item_id=?`, id) != "landed" {
+		t.Fatalf("BUILT sync did not reconcile %s to landed: %+v", id, report)
+	}
+	if n := count(t, s, `SELECT count(*) FROM landings WHERE item_id=?`, id); n != 1 {
+		t.Fatalf("landing receipt count = %d, want 1", n)
+	}
+	if got := column(t, s, `SELECT landing_id || '|' || kind || '|' || result || '|' || trunk_after || '|' || event_seq FROM landings WHERE item_id=?`, id); got != "landing-target_2|final|landed|abc123|42" {
+		t.Fatalf("landing receipt changed: %q", got)
+	}
+	before := count(t, s, `SELECT count(*) FROM events`)
+	err := s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		_, err := item.SetState(t.Context(), tx, id, "in-queue", syncAt.Add(2*time.Minute))
+		return err
+	})
+	if rejection, ok := item.RejectionOf(err); !ok || rejection.Rule != "transition-reason-missing" {
+		t.Fatalf("unreceipted reopen error = %v, want transition-reason-missing", err)
+	}
+	report = syncWithIndex(t, s, idx, syncAt.Add(3*time.Minute), roadmap, built)
+	if after := count(t, s, `SELECT count(*) FROM events`); after != before || len(report.Created)+len(report.Updated) != 0 {
+		t.Fatalf("repeated sync added %d events: %+v", after-before, report)
+	}
+}
+
 func TestReopeningLandedDesignItemDemotesFinalLandingReceipt(t *testing.T) {
 	setupLandingsTable := func(t *testing.T, s *store.Store) {
 		t.Helper()

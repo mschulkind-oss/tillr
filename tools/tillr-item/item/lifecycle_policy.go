@@ -52,6 +52,8 @@ type MoveReceipt struct {
 	// reopenFinished permits tillr-item/sync to reopen a finished item-design-* row
 	// when its design document still has an outstanding stage role.
 	reopenFinished bool
+	// reconcileSyncLanding repairs the item state from a final receipt, not new verdicts.
+	reconcileSyncLanding bool
 }
 
 func itemDefinition(r *store.Reader) (definition.Definition, error) {

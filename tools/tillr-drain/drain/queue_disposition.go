@@ -26,15 +26,24 @@ func queueDispositionFromPlans(plans []plannedApplication, inputSeq int64) readi
 	return p
 }
 
-func (l *Loop) publishQueueDisposition(ctx context.Context, p readiness.QueueDisposition) error {
+// publishQueueDisposition reports false when a readiness change requires a fresh plan.
+func (l *Loop) publishQueueDisposition(ctx context.Context, p readiness.QueueDisposition) (bool, error) {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer s.Close()
-	return l.writeTx(ctx, s, func(tx *store.Tx) error {
-		current, err := readiness.QueueDispositionCurrent(tx.Reader(), p.InputSeq)
+	var current bool
+	err = l.writeTx(ctx, s, func(tx *store.Tx) error {
+		var err error
+		current, err = readiness.QueueDispositionCurrent(tx.Reader(), p.InputSeq)
 		if !current || err != nil {
+			return err
+		}
+		// Only bookkeeping raced this plan. Bind the publication to the current
+		// frontier without ever advancing an older, invalidated classification.
+		p.InputSeq, err = tx.Reader().EventHeadSeq()
+		if err != nil {
 			return err
 		}
 		body, err := json.Marshal(p)
@@ -45,4 +54,5 @@ func (l *Loop) publishQueueDisposition(ctx context.Context, p readiness.QueueDis
     ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload WHERE queue_disposition.payload<>excluded.payload`, string(body))
 		return err
 	})
+	return current && err == nil, err
 }

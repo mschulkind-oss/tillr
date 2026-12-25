@@ -8,7 +8,9 @@ import (
 )
 
 func TestReadQueueDispositionInvalidatesOnlyAfterRelevantEvents(t *testing.T) {
-	for _, kind := range []string{"item.update", "drain.hold-released", "drain.trunk-history-rewritten", "drain.quota-updated", "run.allocate", "run.finish"} {
+	for _, kind := range []string{"item.add", "item.update", "item.conflict", "drain.hold-released", "drain.trunk-history-rewritten", "drain.quota-updated",
+		"run.allocate", "run.finish", "run.resume", "drain.started", "drain.staged", "drain.examined", "drain.backend-outcome",
+		"drain.node-ending", "drain.lane-released", "drain.inputs", "unknown.kind"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
@@ -39,7 +41,8 @@ func TestReadQueueDispositionInvalidatesOnlyAfterRelevantEvents(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeEvents("run.child-session", "run.activity", "run.progress", "run.children-recorded", "statemachine.transition",
-				"drain.examination-claimed", "drain.examination-released", "drain.examination.owner", "drain.lane-released", "drain.inputs", "boundary.check")
+				"drain.examination-claimed", "drain.examination-released", "drain.examination.owner", "boundary.check",
+				"drain.run-committed", "drain.run-committed-cleared", "run.worker-started", "run.offer-check")
 			read := func(wantCurrent bool) {
 				t.Helper()
 				if err := s.ReadTx(ctx, func(r *store.Reader) error {

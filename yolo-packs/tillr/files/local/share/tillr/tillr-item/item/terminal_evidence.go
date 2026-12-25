@@ -7,9 +7,8 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// currentTerminalEvidence compares receipts to the latest actual landed-to-queue
-// transition, not wall-clock time. The item events carry the resulting state.
-func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
+// latestLandingReturn finds the event boundary after which terminal evidence counts.
+func latestLandingReturn(r *store.Reader, id string) (int64, error) {
 	var returned int64
 	err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM (
         SELECT seq, json_extract(payload, '$.state') AS state,
@@ -18,7 +17,15 @@ func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
         FROM events WHERE object_type='item' AND object_id=? AND kind IN ('item.add','item.update')
     ) WHERE state='in-queue' AND (previous='landed' OR action='state')`, id).Scan(&returned)
 	if err != nil {
-		return false, Internalf("checking landing returns: %v", err)
+		return 0, Internalf("checking landing returns: %v", err)
+	}
+	return returned, nil
+}
+
+func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
+	returned, err := latestLandingReturn(r, id)
+	if err != nil {
+		return false, err
 	}
 	var graph, hasLandings bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind='drain.graph-completed' AND json_extract(payload, '$.item_id')=? AND seq>?)`, id, returned).Scan(&graph); err != nil {
@@ -42,6 +49,20 @@ func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
 		return false, Internalf("checking landing receipts: %v", err)
 	}
 	return landed, nil
+}
+
+// syncFinalLanding requires an unreverted final receipt newer than any recorded
+// return to the queue. Graph completion alone cannot repair a landing projection.
+func syncFinalLanding(r *store.Reader, id string) (bool, error) {
+	landing, err := CurrentLanding(r, id)
+	if err != nil {
+		return false, Internalf("reading landings: %v", err)
+	}
+	if landing == nil {
+		return false, nil
+	}
+	returned, err := latestLandingReturn(r, id)
+	return returned == 0 || landing.EventSeq > returned, err
 }
 
 func checkLandedCriteria(id string, criteria []criterion) error {
@@ -68,6 +89,16 @@ func checkTerminalEvidence(r *store.Reader, d definition.Definition, id, from, t
 		return nil
 	}
 	if to == "landed" {
+		if receipt.reconcileSyncLanding {
+			current, err := syncFinalLanding(r, id)
+			if err != nil {
+				return err
+			}
+			if !current {
+				return Rejectionf("landed-receipt-missing", id, "item %q has no current final landing receipt", id)
+			}
+			return nil
+		}
 		if receipt.FinishExistingLanding {
 			return checkExistingLandingFinish(r, id, receipt)
 		}
