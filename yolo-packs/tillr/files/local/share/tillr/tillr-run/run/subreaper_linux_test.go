@@ -208,6 +208,20 @@ exit 19
 }
 
 func TestSubreaperReapsOrphanGrandchildrenDuringExec(t *testing.T) {
+	// PR_SET_CHILD_SUBREAPER and the final zombie census are process-wide. Other
+	// tests in this package can leave their own children unreaped in this process,
+	// so run the Exec scenario in an isolated subprocess where only it exists.
+	if os.Getenv("GO_WANT_ISOLATED_EXEC_SUBREAPER") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSubreaperReapsOrphanGrandchildrenDuringExec$")
+		cmd.Env = append(os.Environ(), "GO_WANT_ISOLATED_EXEC_SUBREAPER=1")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("isolated exec subreaper: %v", err)
+		}
+		return
+	}
 	dir := t.TempDir()
 	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
 	if err != nil {
