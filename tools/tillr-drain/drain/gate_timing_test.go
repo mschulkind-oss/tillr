@@ -152,8 +152,7 @@ EOF
 		t.Fatalf("final verdict overrode dedicated timing: %s", lines[0])
 	}
 	verdictPath := filepath.Join(dir, GateVerdictRecord)
-	verdictBeforeRetry, err := os.ReadFile(verdictPath)
-	if err != nil {
+	if _, err := os.Stat(verdictPath); err != nil {
 		t.Fatal(err)
 	}
 	stale := time.Now().Add(-time.Minute)
@@ -188,9 +187,8 @@ exit 2
 	if second.ExecutionID == first.ExecutionID || second.ExitCode != 2 || len(second.Checks) != 1 || partial.Execution != "ran" || partial.WallMS != nil {
 		t.Fatalf("unexpected second observation: %s", again[1])
 	}
-	verdictAfterRetry, err := os.ReadFile(verdictPath)
-	if err != nil || !bytes.Equal(verdictAfterRetry, verdictBeforeRetry) {
-		t.Fatalf("retry unexpectedly rewrote gate verdict: %s, %v", verdictAfterRetry, err)
+	if _, err := os.Stat(verdictPath); !os.IsNotExist(err) {
+		t.Fatalf("refused retry left a correctness verdict in place: %v", err)
 	}
 
 	s.GateProgram = filepath.Join(root, "missing")

@@ -847,8 +847,9 @@ func TestSelectionRules(t *testing.T) {
 		t.Fatalf("SelectAffectedPackages(selBuilds): %v", err)
 	}
 	byPkg = byImportPath(selBuilds)
-	if !slices.Equal(byPkg["github.com/mschulkind-oss/tillr-drain"].SelectedTests, []string{"TestRecordedVerdictExampleREADME"}) {
-		t.Fatalf("selBuilds tillr-drain should be narrowed to [TestRecordedVerdictExampleREADME]: %+v", byPkg["github.com/mschulkind-oss/tillr-drain"])
+	wantDrainRoot := []string{"TestArchitecture", "TestRecordedVerdictExampleREADME"}
+	if pkg := byPkg["github.com/mschulkind-oss/tillr-drain"]; !slices.Equal(pkg.SelectedTests, wantDrainRoot) {
+		t.Fatalf("selBuilds tillr-drain should be narrowed to %v: %+v", wantDrainRoot, pkg)
 	}
 	if byPkg[drainPkg].SelectedTests != nil {
 		t.Fatalf("selBuilds drain should not be narrowed: %+v", byPkg[drainPkg])

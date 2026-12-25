@@ -1033,37 +1033,37 @@ func TestSyncWithExistingCompanionPlanNeverRequestsAuthoringAndAdvancesOnComplet
 		t.Fatalf("sync: %v", err)
 	}
 
-	id := "item-design-design-existing-plan"
-	var c1 string
-	if err := l.readStore(context.Background(), func(r *store.Reader) error {
-		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id).Scan(&c1)
-	}); err != nil {
-		t.Fatalf("read c1: %v", err)
+	const designID = "item-design-design-existing-plan"
+	const taskID = "item-existing-plan-t1"
+	assertCompanionOwnsWork := func(wantState string) {
+		t.Helper()
+		var designExists bool
+		var taskState string
+		if err := l.readStore(context.Background(), func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE item_id=?)`, designID).Scan(&designExists); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT state FROM items WHERE item_id=?`, taskID).Scan(&taskState)
+		}); err != nil {
+			t.Fatalf("read synced items: %v", err)
+		}
+		if designExists || taskState != wantState {
+			t.Fatalf("design item exists=%v, companion task state=%q; want no duplicate design item and task state %q", designExists, taskState, wantState)
+		}
 	}
-	if strings.Contains(c1, "Author the companion") {
-		t.Fatalf("c1 = %q, must not request authoring an existing companion plan", c1)
-	}
-
-	if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonWaitsOnPieces {
-		t.Fatalf("with unfinished companion task: decision = %s / %s, want hold / %s", d.Action, d.Reason, ReasonWaitsOnPieces)
+	// Once the accepted companion plan supplies the work, sync must not file a
+	// second design item to author the plan or revive one after its tasks land.
+	assertCompanionOwnsWork("in-queue")
+	if d := decisionFor(t, l, taskID).decision; d.Action != ActionDispatch || d.RunRequest == nil {
+		t.Fatalf("companion task decision = %s / %s (req=%+v), want dispatch", d.Action, d.Reason, d.RunRequest)
 	}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-existing-plan-t1'`)
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, taskID)
 		return err
 	})
 	if _, err := steps.Sync(context.Background()); err != nil {
 		t.Fatalf("re-sync after companion task landed: %v", err)
 	}
-	if err := l.readStore(context.Background(), func(r *store.Reader) error {
-		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id).Scan(&c1)
-	}); err != nil {
-		t.Fatalf("read c1 after completion: %v", err)
-	}
-	if c1 != "Verify docs/design/existing-plan.md against HEAD and advance its stage to BUILT" {
-		t.Fatalf("c1 after completion = %q, want completion verification wording", c1)
-	}
-	if d := decisionFor(t, l, id).decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.NodeID != "plan" {
-		t.Fatalf("after companion task finishes: decision = %s / %s (req=%+v), want dispatch plan", d.Action, d.Reason, d.RunRequest)
-	}
+	assertCompanionOwnsWork("landed")
 }
