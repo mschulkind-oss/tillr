@@ -210,6 +210,7 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
 | :--- | :--- | :--- | :--- | :--- |
 | **One-command hold unblock ergonomics** | High (`triaged`) | P1 (Holds) + `tools/tillr-drain` | Provide one exact actionable command per hold class (`tillr drain unblock --item <id>` / `why --fix`) covering `lane-holds-unlanded-change`, `answered obstacles`, and `conflict-whale`; enforce the 15M token ceiling mid-run; add `--reset-attempts` and `--raise-token-ceiling` to `tillr drain retry`. | `R6`, `H1` |
 | **Auto-clear `waiting_on` on answered `open-questions`, retire graduated `stage-failed` & dropped `backend-closed`** | High (`triaged`) | `tools/tillr-item/` + `tools/tillr-drain/` | Clear `waiting_on` and return `sync-design` items to `in-queue` when `open-questions` reach zero, auto-retire `stage-failed` items/alerts when source docs graduate, and auto-retire `backend-closed` alarms for backends dropped from active policy. | `H2`, `H8` |
+- [**Add the Already-Resolved Evidence Scout**](design/pre-dispatch-already-resolved-check.md). Gather proof that queued work is already on trunk before a lane is spent on it, starting with the wave-shaper's `already_satisfied` hints. Keep the bounded zero-LLM screen, and settle `resolved-elsewhere` only after the independent read-only closing check. An item that reaches a free slot before the scout gets to it runs normally.
 
 ## Milestone 3 — Randomized Fault-Injection DST & Transcript Review
 
@@ -1339,7 +1340,6 @@ These hints never hold an item or add a required step. If they are missing, slow
 
 1. [**Build the Periodic Wave-Shaper**](design/periodic-wave-shaper.md) ([plan](design/periodic-wave-shaper-plan.md)). One detached, cheap, read-only session looks at the next 20 to 30 runnable items and recent commits, then writes strict JSON hints that expire: `already_satisfied`, `path_hints` for `fp-2`, `sequence_or_bundle` and `risk_tier`.
 
-2. [**Add the Already-Resolved Evidence Scout**](design/pre-dispatch-already-resolved-check.md). Gather proof that queued work is already on trunk before a lane is spent on it, starting with the wave-shaper's `already_satisfied` hints. Keep the bounded zero-LLM screen, and settle `resolved-elsewhere` only after the independent read-only closing check. An item that reaches a free slot before the scout gets to it runs normally.
 
 3. [**Compact hot context off the dispatch path (`pc20`)**](design/precomputed-context-and-incremental-digests-plan.md#task-pc20-wire-production-topic-overview-scout-compaction-and-queue-draining). `e127f780` wired the compaction queue, its lease and the scout that drains it. Check that work against the task's criteria, confirm on a live drain that hot topics get digests without delaying a launch, then close the task.
 
