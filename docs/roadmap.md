@@ -1134,8 +1134,10 @@ person who did not need to be asked.
     open-question gate; enabling `ephemeral_storage = "tmpfs"` waits on the separate repository's
     `yolo-jail.toml`).
 
-33. [Convergence](design/tillr-convergence.md): a cold machine rebuilds the queue from the
-    documents, drains it and shows every stopped item with the act that moves it.
+33. [Convergence](reference/tillr-convergence.md): built and graduated to reference. A cold
+    machine rebuilds the queue from the documents, drains it and shows every stopped item with
+    the act that moves it. Delivery of the pack from Git stays with the
+    [self-hosted build](design/tillr-selfhosted-build.md).
 
 34. [Every fallback in the drain, the run adapters and the gate](design/tillr-fallback-inventory.md):
     each path that runs because the intended one failed is removed with a loud failure, or kept

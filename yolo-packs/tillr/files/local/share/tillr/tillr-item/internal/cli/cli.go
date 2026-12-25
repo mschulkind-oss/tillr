@@ -409,7 +409,7 @@ func depFace(args []string) (record.Envelope, int) {
 
 // syncFace reads the item blocks of every tracked Markdown file under <root>/docs/ and writes
 // the items they declare through the one record→row mapping. It is the only intake from
-// documents (docs/design/tillr-convergence.md Section 3.1). --dry-run reads the same documents
+// documents (docs/reference/tillr-convergence.md). --dry-run reads the same documents
 // and store and prints the same report, writing nothing.
 //
 // The report is text by default, since a person runs this face to see what their documents

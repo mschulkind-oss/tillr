@@ -50,7 +50,7 @@ choice.
 an argument it does not know, as every adapter does.
 
 **Reads with:** [the backend adapter reference](./tillr-muse-backend.md) (what a
-backend is and the report shape), [the convergence design](../design/tillr-convergence.md) (where
+backend is and the report shape), [seat profiles](../design/tillr-seat-profiles.md) (where
 models are named), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)
 (why a refused run waits on its own backend), and
 [the adapter's README](../../tools/tillr-run/backends/claude/README.md).

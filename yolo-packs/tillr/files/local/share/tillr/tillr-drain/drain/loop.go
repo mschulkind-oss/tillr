@@ -208,8 +208,9 @@ type Steps interface {
 	ItemState(ctx context.Context, itemID, runID, state string, waiting ...item.WaitingOn) error
 	// Sync materializes the item blocks of the repository's tracked documents into the
 	// store, through item's sync face. The loop calls it before planning at each new trunk
-	// commit, so the queue it drains is the one the documents declare (docs/design/tillr-convergence.md
-	// Section 3.1). A block with a finding is the documents' defect, not the loop's: it comes
+	// commit, so the queue it drains is the one the documents declare (see
+	// docs/reference/tillr-convergence.md).
+	// A block with a finding is the documents' defect, not the loop's: it comes
 	// back in the outcome and the loop drains what was written. An error is a sync that could
 	// not run at all, which is a fault.
 	Sync(ctx context.Context) (SyncOutcome, error)

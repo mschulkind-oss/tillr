@@ -40,7 +40,7 @@ const SyncRecordKind = "item.sync"
 //	- **c1:** <criterion text>
 //
 // A directive counts only when its opening `<!--` is the first non-whitespace on its line and
-// the line is outside a fenced code block (D-TC1 in docs/design/tillr-convergence.md). Prose
+// the line is outside a fenced code block (D-TC1 in docs/reference/tillr-convergence.md). Prose
 // that writes the directive inside inline code never starts a line with it, so the forty-odd
 // mentions in the two queue-persistence documents are not blocks.
 var (

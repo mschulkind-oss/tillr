@@ -432,7 +432,7 @@ concerns a consumer that files into stores of its own.
    not fail (A1).
 2. It files confirmed bugs into the tested system's store "solely via `item apply`". In the tree as
    built, `tillr item sync` from landed document blocks is the only document-backed intake
-   ([tillr-convergence.md](../design/tillr-convergence.md)), alongside direct filed requests via
+   ([tillr-convergence.md](./tillr-convergence.md)), alongside direct filed requests via
    `tillr item request` (which carry no document block), and an undeclared item applied through
    `item apply` goes to triage for its block. Which intake path AutoQA should use is
    [OQ-FQ8](../design/tillr-autoqa.md#OQ-FQ8).

@@ -21,7 +21,7 @@ depends-on:
 
 **Status:** accepted and **partly built** as reconciled on 2026-12-22. Failure fingerprinting, `inputs_hash`, additive observation/ticket storage, ticket-referenced admission, fleet suspension, legacy timestamp migration, and Tier 1 pre-admission probes landed in `1bcd600b`, `b8aabc9f`, and `142a1819` (with later probe and cache corrections). The T1–T4 classifier is implemented as a tested helper but is not yet a production planner input: `rg -n 'diagnosis\.Classify|diagnosisClassify|ActionDiagnose' tools/tillr-drain -g '*.go'` finds only the helper and tests. One-design-run Tier 2 diagnosis, immediate Tier 3 escalation, automatic ticket completion, and the `"undiagnosed"` surface remain [`fd4`](./tillr-failure-diagnosis-plan.md#task-fd4-tier-2-design-seat-diagnosis-tier-3-escalation-ticket-clearing-undiagnosed-surface-and-end-to-end-tests).
 
-**Reads with:** [Landing principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [The item judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), [The escalation ladder](./escalation-ladder.md), and [Convergence](./tillr-convergence.md).
+**Reads with:** [Landing principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [The item judge and lifecycle reference](../reference/tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10), [The escalation ladder](./escalation-ladder.md), and [Convergence](../reference/tillr-convergence.md).
 
 ---
 
