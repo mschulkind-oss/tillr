@@ -3718,18 +3718,20 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 	// These design and filing runs dispatch before the switch below, so they must honor the
 	// milestone cutoff here: claimDispatch declines any dispatch the cutoff holds, and a planned
-	// dispatch it declines is replanned every pass.
-	cutoffHeld := p.heldBehindMilestoneCutoff(item) != ""
-	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
+	// dispatch it declines is replanned every pass. An active outside condition wait bars every
+	// new design or filing launch too: those calls fall through to the switch below, which holds
+	// the item on its question state first, then the condition.
+	launchBarred := p.heldBehindMilestoneCutoff(item) != "" || len(p.conditionWaits[item.ItemID]) > 0
+	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !launchBarred {
 		return p.splitCallDecision(item, sc)
 	}
-	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
+	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !launchBarred {
 		return p.rewriteCallDecision(item, rc, nil)
 	}
-	if ru, ok := p.repeatedUnfixed[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !cutoffHeld {
+	if ru, ok := p.repeatedUnfixed[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) && !launchBarred {
 		return p.repeatedUnfixedDecision(item, ru)
 	}
-	if !cutoffHeld && p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
+	if !launchBarred && p.needsFilingRead(item, lc.Ready, p.dependencyBlocked(edges)) {
 		return p.filingReadDecision(item)
 	}
 	breakerRetry := p.BreakerRetryBrief(item.ItemID)

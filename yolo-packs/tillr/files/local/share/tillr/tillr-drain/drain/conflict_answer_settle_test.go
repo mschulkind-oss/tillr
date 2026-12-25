@@ -1502,6 +1502,18 @@ func TestConflictAnswerConditionWaitAddedDuringCheckHoldsRedispatch(t *testing.T
 		return err
 	})
 
+	live := decisionFor(t, l, "item-a").decision
+	if live.Action == ActionDispatch || live.Action == ActionRetry || (live.RunRequest != nil && live.RunRequest.RunID != check.RunRequest.RunID) {
+		t.Fatalf("planning pass while check is live = %+v, want the live check %s left alone", live, check.RunRequest.RunID)
+	}
+	leased := ""
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(run_id,'') FROM lanes WHERE lane_id=?`, answer.LaneID).Scan(&leased)
+	})
+	if leased != check.RunRequest.RunID {
+		t.Fatalf("live check lease after planning pass: lane %s holds %q, want %s", answer.LaneID, leased, check.RunRequest.RunID)
+	}
+
 	contradiction := conflictcheck.Contradiction{
 		Category: conflictcheck.CategoryWrongSymbolOrType, Path: "briefs/item-a.md",
 		Claim: "c1 says MissingFunc exists", Checked: "tools/item-a/main.go#MissingFunc",
@@ -1548,5 +1560,96 @@ func TestConflictAnswerConditionWaitAddedDuringCheckHoldsRedispatch(t *testing.T
 	released := decisionFor(t, l, "item-a").decision
 	if released.Action != ActionDispatch || released.Workflow == nil || released.Workflow.Name != "conflict-answer" {
 		t.Fatalf("redispatch after condition answer = %+v, want conflict-answer dispatch", released)
+	}
+}
+
+// A condition wait recorded while the check runs must hold the next conflict-answer launch
+// even when the check's terminal record lands before the planner settles it.
+func TestConflictAnswerConditionWaitAddedDuringCheckHoldsUnsettledFinish(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.Steps = &landingDesignSteps{root: f.root, storePath: f.storePath}
+	answer, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+
+	lane := l.lanePath(answer.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** calls MissingFunc\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer")
+
+	answerRec := makeTerminalRunRecord(t, answer, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	if handled, err := l.settleNode(context.Background(), answer, answerRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, answer.LaneID)
+		return err
+	})
+
+	checkPlan := decisionFor(t, l, "item-a")
+	if checkPlan.decision.Action != ActionDispatch || checkPlan.decision.Workflow == nil || checkPlan.decision.Workflow.Name != "conflict-answer" || checkPlan.decision.NodeIndex != 1 {
+		t.Fatalf("expected active conflict-answer check dispatch, got %+v", checkPlan.decision)
+	}
+	ok, checkWork, err := l.applyPlan(context.Background(), checkPlan, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan check: ok=%v err=%v", ok, err)
+	}
+	check := checkWork.Decision
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{
+			ItemID: "item-a", Condition: "proxy-design-convergence-review", Reason: "hold after active review", Source: item.ConditionSourceHand, HeldRunID: check.RunRequest.RunID, By: "owner",
+		})
+		return err
+	})
+
+	contradiction := conflictcheck.Contradiction{
+		Category: conflictcheck.CategoryWrongSymbolOrType, Path: "briefs/item-a.md",
+		Claim: "c1 says MissingFunc exists", Checked: "tools/item-a/main.go#MissingFunc",
+		SymbolOrKey: "MissingFunc", Actual: "no such function exists",
+	}
+	verdict, err := json.Marshal(conflictcheck.Verdict{
+		Verdict: conflictcheck.OutcomeContradiction, ReadPaths: []string{"briefs/item-a.md", "tools/item-a/main.go"}, Contradictions: []conflictcheck.Contradiction{contradiction},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, check.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdictPath, verdict, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkRec := makeTerminalRunRecord(t, check, "RESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, checkRec) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, answer.LaneID)
+		return err
+	})
+
+	after := decisionFor(t, l, "item-a").decision
+	if after.Action == ActionDispatch || after.Action == ActionRetry || (after.RunRequest != nil && after.RunRequest.RunID != check.RunRequest.RunID) {
+		t.Fatalf("planning after unsettled check finish = %+v, want no conflict-answer launch while condition wait is active", after)
+	}
+}
+
+// A pending rewrite call is a design launch the planner offers before any build. An active
+// condition wait must hold that launch: the planner emits no run request for the item.
+func TestConditionWaitHoldsRewriteCallDesignDispatch(t *testing.T) {
+	f, l, itemID := splitFixture(t)
+	recordTestRewriteCall(t, l, itemID, item.RewriteCallerOperator, []string{"F2"}, "c5 asks for unrecorded cause")
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	if d := decisionFor(t, l, itemID).decision; d.Action != ActionDispatch || d.RunRequest == nil {
+		t.Fatalf("before the wait, pending design call planned as (%s, %q), want a dispatch", d.Action, d.Reason)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.WaitCondition(context.Background(), tx, item.WaitConditionRequest{
+			ItemID: itemID, Condition: "proxy-design-convergence-review", Reason: "hold before design", Source: item.ConditionSourceHand, By: "owner",
+		})
+		return err
+	})
+	d := decisionFor(t, l, itemID).decision
+	if d.Action != ActionHold || d.Reason != ReasonConditionWait || d.RunRequest != nil {
+		t.Fatalf("after the wait, design call planned as (%s, %q, run=%v), want condition-wait hold without a run request", d.Action, d.Reason, d.RunRequest != nil)
 	}
 }
