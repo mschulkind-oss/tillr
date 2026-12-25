@@ -806,6 +806,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, Internalf("creating run artifacts directory %q: %v", outputsDir, err)
 		}
 	}
+	// A pi run's child agents write their output files into their own pi-subagents directory
+	// (D-LS14); no other adapter has one, so it is pinned empty for them.
+	childOutputDir := ""
+	if req.Backend == "pi" || (len(req.Command) > 0 && filepath.Base(req.Command[0]) == "run-pi") {
+		childOutputDir = piChildOutputDir(callerDeployedPiAgentDir(), workDir)
+	}
 	env, err = InstallLaneShims(LaneShimSpec{
 		DurableDir:            durableDir,
 		RepoRoot:              repoRoot,
@@ -818,6 +824,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		LogDir:                filepath.Join(filepath.Dir(root), "loop", req.RunID),
 		GitLanding:            !nonLanding,
 		ProtectedPaths:        protectedPaths,
+		ChildOutputDir:        childOutputDir,
 		WholeSuiteTestCeiling: wholeSuite.TestCeiling,
 		WholeSuiteModules:     wholeSuite.Modules,
 		Access:                access,

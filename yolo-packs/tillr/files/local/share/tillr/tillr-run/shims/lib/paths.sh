@@ -229,6 +229,10 @@ shim_protected_path() {
             if [ -n "$__pp_target" ] && shim_within "$__pp" "$__pp_target"; then
                 return 1
             fi
+            # D-LS14: a pi child's own output directory, reached through the agent's sessions symlink.
+            if [ -n "${TILLR_CHILD_OUTPUT_DIR:-}" ] && shim_within "$__pp" "$TILLR_CHILD_OUTPUT_DIR"; then
+                return 1
+            fi
             SHIM_WHY="$__pp is in the repository root ($__pp_repo), outside this run's target directory"
             return 0
         fi

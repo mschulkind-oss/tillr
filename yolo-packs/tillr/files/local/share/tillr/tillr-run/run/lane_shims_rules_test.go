@@ -74,6 +74,13 @@ func newLaneRig(t *testing.T) *laneRig { return newLaneRigWith(t, true) }
 
 func newLaneRigWith(t *testing.T, landing bool) *laneRig {
 	t.Helper()
+	return newLaneRigMutated(t, landing, nil)
+}
+
+// newLaneRigMutated is newLaneRigWith with a hook that may set spec fields once the rig's layout
+// exists, so a test can name paths under the rig's repository root.
+func newLaneRigMutated(t *testing.T, landing bool, mutate func(*laneRig, *LaneShimSpec)) *laneRig {
+	t.Helper()
 	// Stage a private shim tree for this rig. The shared Tier-2 cache under TILLR_SCRATCH_DIR is
 	// keyed by payload hash, so a test that appends to config.env (as root can) would otherwise
 	// leak its override into every later rig in the package.
@@ -121,12 +128,16 @@ func newLaneRigWith(t *testing.T, landing bool) *laneRig {
 			env = append(env, k+"="+v)
 		}
 	}
-	env, err := InstallLaneShims(LaneShimSpec{
+	spec := LaneShimSpec{
 		DurableDir: r.scratch, RepoRoot: root, LaneRoot: filepath.Join(root, ".tillr", "lanes"), TargetDir: r.lane1,
 		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-constant",
 		WorkDir: r.lane1, LogDir: filepath.Join(base, "loop"), GitLanding: landing,
 		TillrRunBin: internalTillrRunBin.Path(t),
-	}, env)
+	}
+	if mutate != nil {
+		mutate(r, &spec)
+	}
+	env, err := InstallLaneShims(spec, env)
 	if err != nil {
 		t.Fatal(err)
 	}

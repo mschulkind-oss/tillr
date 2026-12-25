@@ -39,6 +39,7 @@ var alwaysPinnedLaneShimKeys = map[string]bool{
 	"TILLR_GO_WHOLE_SUITE_CEILING": true,
 	"TILLR_GO_WHOLE_SUITE_MODULES": true,
 	"TILLR_SPILL_TMPDIR":           true,
+	"TILLR_CHILD_OUTPUT_DIR":       true,
 }
 
 // LaneShimSpec names what one run's shim layer pins. Every path is made canonical (symlinks
@@ -57,6 +58,9 @@ type LaneShimSpec struct {
 	LogDir         string   // where shim-refusals.jsonl goes when TraceDir is empty
 	GitLanding     bool     // the run delivers by landing on a git trunk: the git shim's refusals apply
 	ProtectedPaths []string // additional protected paths from .tillr.toml [lanes] protected_paths (D-SIP1)
+	// ChildOutputDir is the pi-subagents output directory of this run's pi child agents
+	// (piChildOutputDir, D-LS14); empty for any other adapter. It is pinned even when empty.
+	ChildOutputDir string
 	// WholeSuiteTestCeiling and WholeSuiteModules come from .tillr.toml [lanes]
 	// whole_suite_test_ceiling and whole_suite_modules; a zero ceiling means the default.
 	WholeSuiteTestCeiling int64
@@ -156,6 +160,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_GO_WHOLE_SUITE_CEILING", strconv.FormatInt(wholeSuiteCeiling, 10)},
 		{"TILLR_GO_WHOLE_SUITE_MODULES", strings.Join(spec.WholeSuiteModules, " ")},
 		{"TILLR_SPILL_TMPDIR", activeSpillTMPDIR(spec.RepoRoot, env)},
+		{"TILLR_CHILD_OUTPUT_DIR", canonicalPathWithMissing(spec.ChildOutputDir)},
 	}
 	if spec.GitLanding {
 		pins = append(pins, struct{ key, val string }{"TILLR_GIT_LANDING", "1"})
@@ -538,6 +543,19 @@ func activeSpillTMPDIR(repoRoot string, env []string) string {
 		return ""
 	}
 	return tmp
+}
+
+// piChildOutputDir is the directory a pi-subagents child of a run in worktree writes its output
+// file into: <agent directory>/sessions/--<worktree>--/subagent-artifacts/outputs, where the
+// worktree is its physical path without the leading slash, each /, \\ and : written as -, the
+// same name run-pi gives its session directory. It is resolved with canonicalPathWithMissing
+// because the directory may not exist yet. An empty agentDir names nothing and yields "".
+func piChildOutputDir(agentDir, worktree string) string {
+	if agentDir == "" || worktree == "" {
+		return ""
+	}
+	name := strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimPrefix(canonicalPath(worktree), "/"))
+	return canonicalPathWithMissing(filepath.Join(agentDir, "sessions", "--"+name+"--", "subagent-artifacts", "outputs"))
 }
 
 func canonicalPath(p string) string {
