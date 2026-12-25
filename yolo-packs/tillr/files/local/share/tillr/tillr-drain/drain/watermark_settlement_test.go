@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -176,6 +177,42 @@ func TestSettleDetachedHeavyProofAdvancesWatermarksAndGreen(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "green-"+tip+".json")); err != nil {
 		t.Fatalf("green-%s.json missing: %v", tip, err)
 	}
+	// Both checks went green on a scheduled proof, so both must clear the
+	// drain-repair-refused alert that is keyed on repaired_checks.
+	if got := latestRepairClearedCheckIDs(t, h.path); !slices.Equal(got, []string{"chk-a", "chk-b"}) {
+		t.Fatalf("latest drain.repair-cleared repaired_checks = %v, want [chk-a chk-b]", got)
+	}
+}
+
+// latestRepairClearedCheckIDs returns the check IDs carried by the newest
+// drain.repair-cleared event in the store at storePath.
+func latestRepairClearedCheckIDs(t *testing.T, storePath string) []string {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var raw string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, repairWatermarkClearedKind).Scan(&raw)
+	}); err != nil {
+		t.Fatalf("read drain.repair-cleared event: %v", err)
+	}
+	var payload struct {
+		RepairedChecks []struct {
+			CheckID string `json:"check_id"`
+		} `json:"repaired_checks"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("decode drain.repair-cleared payload %q: %v", raw, err)
+	}
+	ids := make([]string, 0, len(payload.RepairedChecks))
+	for _, c := range payload.RepairedChecks {
+		ids = append(ids, c.CheckID)
+	}
+	return ids
 }
 
 func TestSettleDetachedHeavyProofPartialPassDerivesGlobalGreen(t *testing.T) {
@@ -244,6 +281,10 @@ func TestSettleDetachedHeavyProofPartialPassDerivesGlobalGreen(t *testing.T) {
 	}
 	if gp := readGreenJSON(t, dir); gp.Commit != mid {
 		t.Fatalf("green.json commit = %q, want %s", gp.Commit, mid)
+	}
+	// Only chk-a passed at tip; chk-b stayed red, so it must not clear its alert.
+	if got := latestRepairClearedCheckIDs(t, h.path); !slices.Equal(got, []string{"chk-a"}) {
+		t.Fatalf("latest drain.repair-cleared repaired_checks = %v, want [chk-a]", got)
 	}
 }
 

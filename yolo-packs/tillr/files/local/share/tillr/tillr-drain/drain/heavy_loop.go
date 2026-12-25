@@ -943,6 +943,26 @@ func (l *Loop) reportClearedRepairWatermarks(ctx context.Context, commit string,
 	}
 }
 
+// reportPassedRepairWatermarks reports the checks that passed in a settled
+// proof at commit, so a check recovered by a scheduled proof clears the repair
+// alert keyed on repaired_checks. It reports nothing when no check passed.
+func (l *Loop) reportPassedRepairWatermarks(ctx context.Context, commit string, checks []HeavyCheck) {
+	if ids := passedHeavyCheckIDs(ctx, checks); len(ids) > 0 {
+		l.reportClearedRepairWatermarks(ctx, commit, ids)
+	}
+}
+
+// passedHeavyCheckIDs returns the IDs of the checks whose recorded result classifies as a pass.
+func passedHeavyCheckIDs(ctx context.Context, checks []HeavyCheck) []string {
+	ids := []string{}
+	for _, check := range checks {
+		if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
+			ids = append(ids, check.CheckID)
+		}
+	}
+	return ids
+}
+
 func (l *Loop) recordFixerItemsWithLock(ctx context.Context, hold *heavyrun.LoopLock, sha string, checks []HeavyCheck) {
 	if l.cfg.Root == "" || hold == nil || len(checks) == 0 {
 		return
@@ -1483,12 +1503,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						if old == "" {
 							old = strings.Repeat("0", len(run.TipSHA))
 						}
-						passed := []string{}
-						for _, check := range run.Checks {
-							if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
-								passed = append(passed, check.CheckID)
-							}
-						}
+						passed := passedHeavyCheckIDs(ctx, run.Checks)
 						treeSHA, err := heavy.GitOutput(txCtx, l.cfg.Root, "rev-parse", run.TipSHA+"^{tree}")
 						if err != nil {
 							return err
@@ -1511,6 +1526,9 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						advanced = true
 						return nil
 					})
+					if err == nil {
+						l.reportPassedRepairWatermarks(sctx, run.TipSHA, run.Checks)
+					}
 					if err != nil {
 						settleErr = Externalf("green compare-and-swap refused: %v", err)
 						run.Result = "unknown"
@@ -1546,7 +1564,10 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 					})
 					if wmErr != nil {
 						l.reportf("loop: settling check watermarks at %s: %v\n", shortSHA(run.TipSHA), wmErr)
-					} else if derived != "" {
+					} else {
+						l.reportPassedRepairWatermarks(sctx, run.TipSHA, run.Checks)
+					}
+					if wmErr == nil && derived != "" {
 						if l.cfg.Store != "" {
 							l.recordTrunkProofState(sctx, derived, trunkproof.StateProved)
 						}
