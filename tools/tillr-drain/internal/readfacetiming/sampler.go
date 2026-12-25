@@ -78,6 +78,7 @@ type Config struct {
 	Executable    func() (string, error)
 	Stderr        io.Writer
 	OnSample      func(face string)
+	ShouldSample  func(face string) bool
 }
 
 // Run runs the single-flight sampler until ctx is cancelled. It returns
@@ -131,6 +132,9 @@ func Run(ctx context.Context, cfg Config) {
 		for _, face := range faces {
 			if ctx.Err() != nil {
 				return
+			}
+			if cfg.ShouldSample != nil && !cfg.ShouldSample(face) {
+				continue
 			}
 			p, ok := sampleOne(ctx, face, cfg, ceiling, now)
 			if !ok || ctx.Err() != nil {

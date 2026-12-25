@@ -1309,6 +1309,9 @@ func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
 					onSample(face)
 				}
 			},
+			ShouldSample: func(string) bool {
+				return !l.idleBackendWaitActive()
+			},
 		})
 	}()
 

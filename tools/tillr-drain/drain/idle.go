@@ -41,6 +41,7 @@ type idlePlanState struct {
 	policy        *Policy
 	held          map[string]string
 	nextExpiry    time.Time
+	backendWait   bool
 }
 
 func isIdleTelemetryEvent(kind, objectType string) bool {
@@ -497,10 +498,15 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		return nil
 	}
 
+	backendReset, backendWait := eligibleBackendWindowReset(l.currentPolicy(), windows, at)
 	var nextExpiry time.Time
-	for _, exp := range windows {
-		if exp.After(at) && (nextExpiry.IsZero() || exp.Before(nextExpiry)) {
-			nextExpiry = exp
+	if backendWait {
+		nextExpiry = backendReset
+	} else {
+		for _, exp := range windows {
+			if exp.After(at) && (nextExpiry.IsZero() || exp.Before(nextExpiry)) {
+				nextExpiry = exp
+			}
 		}
 	}
 	sawBackendHold := false
@@ -511,11 +517,13 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 				nextExpiry = dueAt
 			}
 		}
-		if !sawBackendHold && (h.BackendHoldCause != "" || h.Reason == ReasonBackendWindow) {
+		if !sawBackendHold && (h.BackendHoldCause != "" || h.Reason == ReasonBackendWindow || h.Reason == ReasonBackendClosed) {
 			sawBackendHold = true
-			probeAt := at.Add(QuotaProbeInterval)
-			if nextExpiry.IsZero() || probeAt.Before(nextExpiry) {
-				nextExpiry = probeAt
+			if !backendWait {
+				probeAt := at.Add(QuotaProbeInterval)
+				if nextExpiry.IsZero() || probeAt.Before(nextExpiry) {
+					nextExpiry = probeAt
+				}
 			}
 		}
 	}
@@ -547,7 +555,55 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		policy:        l.currentPolicy(),
 		held:          l.heldReasonsSnapshot(),
 		nextExpiry:    nextExpiry,
+		backendWait:   backendWait && sawBackendHold,
 	}
+}
+
+// eligibleBackendWindowReset answers when every backend the profile can
+// currently select next has a quota reset. Unreferenced configured backends
+// cannot shorten or widen this wait: they are not dispatch candidates. Policies
+// with no seat or override references fall back to the complete backend map.
+func eligibleBackendWindowReset(p *Policy, windows map[string]time.Time, at time.Time) (time.Time, bool) {
+	if p == nil {
+		return time.Time{}, false
+	}
+	eligible := make(map[string]bool)
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name != "" {
+			eligible[name] = true
+		}
+	}
+	add(p.DefaultBackend)
+	for _, name := range p.Seats {
+		add(name)
+	}
+	for seat := range p.SeatLists {
+		for _, name := range p.SeatList(seat) {
+			add(name)
+		}
+	}
+	for _, name := range p.Overrides {
+		add(name)
+	}
+	if len(eligible) == 0 {
+		for name := range p.Backends {
+			add(name)
+		}
+	}
+	if len(eligible) == 0 {
+		return time.Time{}, false
+	}
+	var earliest time.Time
+	for name := range eligible {
+		reset, ok := windows[name]
+		if !ok || !reset.After(at) {
+			return time.Time{}, false
+		}
+		if earliest.IsZero() || reset.Before(earliest) {
+			earliest = reset
+		}
+	}
+	return earliest, true
 }
 
 func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
@@ -611,6 +667,12 @@ func (l *Loop) advanceIdleEventSeq(snap *idlePlanState, latestSeq int64) {
 	if l.idleWait.snap == snap && latestSeq > snap.eventSeq {
 		snap.eventSeq = latestSeq
 	}
+}
+
+func (l *Loop) idleBackendWaitActive() bool {
+	l.idleWait.snapMu.RLock()
+	defer l.idleWait.snapMu.RUnlock()
+	return l.idleWait.snap != nil && l.idleWait.snap.backendWait
 }
 
 func (l *Loop) setIdleState(state *idlePlanState) {

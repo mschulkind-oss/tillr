@@ -22,6 +22,12 @@ import (
 // bounds observation latency, never the amount or duration of work.
 const DefaultFallbackPollInterval = 15 * time.Second
 
+// BackendWindowIdleHeartbeat is the lightweight reconciliation cadence while
+// every eligible backend is held until a known reset. Store, ref, profile and
+// reset deadlines wake the foreground wait sooner; this timer does not fan out
+// worktree/coordinator scans when the idle fingerprint is unchanged.
+const BackendWindowIdleHeartbeat = time.Minute
+
 const (
 	notifyReconnectInitial = 100 * time.Millisecond
 	notifyReconnectCap     = time.Second
@@ -344,16 +350,12 @@ func (l *Loop) idleTriggerUnchanged(ctx context.Context) bool {
 	return l.idleState != nil && l.idleUnchanged(ctx, l.cfg.Now().UTC())
 }
 
-func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (string, error) {
-	defer l.startPassPhase("wait_for_trigger")()
-	if err := l.checkStopRequested(ctx); err != nil {
-		if stoppedByOperator(ctx, err) {
-			result.Detail = "the loop was asked to stop while waiting for a trigger"
-			return StopOperatorStop, nil
-		}
-		return "", err
-	}
+func (l *Loop) triggerWaitDuration(ctx context.Context, leases []LaneLease, at time.Time) time.Duration {
+	backendWait := l.idleBackendWaitActive()
 	wait := l.cfg.StorePollInterval
+	if backendWait {
+		wait = BackendWindowIdleHeartbeat
+	}
 	for _, lease := range leases {
 		if !l.pollOnly && lease.LeasedUntil != nil {
 			until := lease.LeasedUntil.Sub(at)
@@ -376,6 +378,19 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 	if wait < 0 {
 		wait = 0
 	}
+	return wait
+}
+
+func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (string, error) {
+	defer l.startPassPhase("wait_for_trigger")()
+	if err := l.checkStopRequested(ctx); err != nil {
+		if stoppedByOperator(ctx, err) {
+			result.Detail = "the loop was asked to stop while waiting for a trigger"
+			return StopOperatorStop, nil
+		}
+		return "", err
+	}
+	wait := l.triggerWaitDuration(ctx, leases, at)
 	var timerC <-chan time.Time
 	var stopTimer func()
 	if l.triggerTimer != nil {
@@ -384,7 +399,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		timer := time.NewTimer(wait)
 		timerC, stopTimer = timer.C, func() { timer.Stop() }
 	}
-	defer stopTimer()
+	defer func() { stopTimer() }()
 
 	var notifyWake <-chan struct{}
 	passWake := l.actors.PassWakeChan()
@@ -485,6 +500,9 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
+			if l.idleBackendWaitActive() && l.idleTriggerUnchanged(ctx) {
+				continue
+			}
 			return "", nil
 		case <-passWake:
 			if err := l.checkStopRequested(ctx); err != nil {
@@ -499,15 +517,26 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-timerC:
-			if l.triggerTimer != nil {
-				l.signalAllCoordinatorFallbackWakes()
-			}
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
 					return StopOperatorStop, nil
 				}
 				return "", err
+			}
+			if l.idleBackendWaitActive() && l.idleTriggerUnchanged(ctx) {
+				stopTimer()
+				wait = l.triggerWaitDuration(ctx, leases, l.cfg.Now().UTC())
+				if l.triggerTimer != nil {
+					timerC, stopTimer = l.triggerTimer(wait)
+				} else {
+					timer := time.NewTimer(wait)
+					timerC, stopTimer = timer.C, func() { timer.Stop() }
+				}
+				continue
+			}
+			if l.triggerTimer != nil {
+				l.signalAllCoordinatorFallbackWakes()
 			}
 			return "", nil
 		case <-ctx.Done():
