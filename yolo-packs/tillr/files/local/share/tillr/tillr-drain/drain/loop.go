@@ -5427,9 +5427,15 @@ func (l *Loop) verifyOnly(ctx context.Context, prepared *Candidate, result *Loop
 var errGateRebasedRepaired = errors.New("gate rebased onto repaired trunk")
 
 func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming, skipLand bool) (string, bool, error) {
-	for rebasedRepaired := false; ; rebasedRepaired = true {
+	rebasedRepaired := false
+	for {
 		stop, landed, err := l.verifyStepOnce(ctx, prepared, result, timing, skipLand, rebasedRepaired)
+		if errors.Is(err, errHintedGateNeedsFullRun) && !prepared.SkipGateHints {
+			prepared.SkipGateHints = true
+			continue
+		}
 		if errors.Is(err, errGateRebasedRepaired) && !rebasedRepaired {
+			rebasedRepaired = true
 			continue
 		}
 		return stop, landed, err
@@ -6359,6 +6365,15 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			outcome, acquitted, err = l.settleTrunkAlreadyRed(ctx, &candidate, gate, result)
 		}
 		if err != nil {
+			if errors.Is(err, errHintedGateNeedsFullRun) {
+				if finishErr := gate.FinishJudgment(); finishErr != nil {
+					return "", false, finishErr
+				}
+				candidate.RefusalDetail = ""
+				candidate.ReplayCheckLogs = nil
+				clearGatedBinding(&candidate)
+				return "", false, err
+			}
 			if conflict := asCandidateRebaseConflict(err); conflict != nil {
 				if finishErr := gate.FinishJudgment(); finishErr != nil {
 					return "", false, finishErr

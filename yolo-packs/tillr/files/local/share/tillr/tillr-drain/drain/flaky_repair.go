@@ -538,6 +538,9 @@ func (l *Loop) tryPreGateFlakeQuarantine(ctx context.Context, candidate *Candida
 		}
 		return false, nil
 	}
+	if err := l.checkHintedGateVerdict(ctx, *candidate); err != nil {
+		return false, err
+	}
 	if err := l.quarantineJudgedFlakes(ctx, candidate.ItemID, candidate.RunID, candidate.BaseSHA, res); err != nil {
 		return false, err
 	}

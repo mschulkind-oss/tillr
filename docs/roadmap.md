@@ -932,11 +932,11 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
   questions ([`OQ-TG1`](design/per-check-targeted-green.md#OQ-TG1) through
   [`OQ-TG4`](design/per-check-targeted-green.md#OQ-TG4)) are settled as Option A; slices
-  `TG-B1` through `TG-B6` are built on `main`. One slice remains: `TG-B7`
-  ([`D-TG8`](design/per-check-targeted-green.md#D-TG8)) stops an ordinary candidate gate early
-  when it fails a check already known red on the trunk. Its
-  [implementation plan](design/per-check-targeted-green-plan.md) has three tasks, and nothing
-  blocks them.
+  `TG-B1` through `TG-B7` are built. The final slice, `TG-B7`
+  ([`D-TG8`](design/per-check-targeted-green.md#D-TG8)), stops an ordinary candidate gate early
+  when it fails a check already known red on the trunk. Hints are isolated per check, and a
+  hinted failure runs again in full before it can be inherited. All three tasks in its
+  [implementation plan](design/per-check-targeted-green-plan.md) are complete.
 
 7. **Attribute a red Go suite to its failing tests.** A declared Go suite (the `go-test-*.json`
    files under [`tools/gate/checks/`](../tools/gate/checks/)) reports one verdict for a whole

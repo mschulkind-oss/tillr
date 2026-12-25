@@ -28,6 +28,7 @@ type GatedPair struct {
 // carried here because the judgment events a step appends are correlated by run *and* tick,
 // and the step is handed nothing else that knows which tick it is serving.
 type Candidate struct {
+	SkipGateHints    bool                    `json:"-"` // re-gate the same candidate in full before inheriting a hinted failure
 	Judge            *JudgeReceipt           `json:"judge,omitempty"`
 	Evaluator        *run.Request            `json:"-"`
 	Writers          []flowgraph.JudgeWriter `json:"-"`

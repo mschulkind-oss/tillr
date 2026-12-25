@@ -862,6 +862,12 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		return detachedGateHandle{}, err
 	}
 	consumeDone := func() (detachedGateHandle, bool) {
+		// A full re-gate must not reuse the same binding's hinted result.
+		if candidate.SkipGateHints {
+			if _, err := os.Stat(filepath.Join(gateDir, gateHintsFile)); !os.IsNotExist(err) {
+				return detachedGateHandle{}, false
+			}
+		}
 		d, ok := readDetachedGateDone(gateDir)
 		if !ok || d.Interrupted || d.RunID != candidate.RunID || d.BaseSHA != candidate.BaseSHA || d.HeadSHA != candidate.HeadSHA {
 			return detachedGateHandle{}, false
@@ -902,6 +908,8 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 				return detachedGateHandle{}, Externalf("clearing preceding gate measurements: %v", err)
 			}
 		}
+		// The hints marker is best effort: an obstructed path must not refuse the gate.
+		_ = os.Remove(filepath.Join(RunDir(root, candidate.RunID), gateHintsFile))
 		env = append(env, "TILLR_GATE_SPANS_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateSpansFile),
 			"TILLR_FAST_VERDICT_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateFastVerdictFile))
 	}
@@ -936,6 +944,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 
 	normalizedCandidate := candidate
 	normalizedCandidate.Worktree = worktree
+	env = append(env, s.ordinaryGateHintEnv(ctx, root, gateDir, normalizedCandidate)...)
 	argv := s.commandArgv(program)
 	argv = append(argv, candidateArgs(normalizedCandidate, root)...)
 	var childArgv []string
@@ -948,7 +957,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 		stdinFile = absStdin
 	}
-	dropEnv := []string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}
+	dropEnv := append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, gateHintEnv...)
 	if s.isHookCommand(program) {
 		childArgv = append([]string(nil), argv...)
 		baseEnv := withoutProcessEnv(s.baseEnv(), dropEnv...)
@@ -2137,7 +2146,7 @@ func requireLaneWorktreeGit(dir, laneRoot string, args []string) error {
 // inherited marker would silently stop the loop's clean-checkout passes from being reused.
 var workerRunEnv = []string{"TILLR_RUN_ID", "TILLR_RUN_EXEC_ID"}
 
-var gateHintEnv = []string{"TILLR_GATE_FAIL_FAST", "TILLR_GATE_PRIORITY_UNITS"}
+var gateHintEnv = []string{"TILLR_GATE_FAIL_FAST", "TILLR_GATE_PRIORITY_UNITS", "TILLR_GATE_HINT_CHECKS", "TILLR_GATE_PRIORITY_UNITS_BY_CHECK"}
 
 // checkProcessEnv builds the environment for a replay, rolling or heavy check subprocess:
 // it strips the loop's own SQLite trace toggle and sets PYTHONDONTWRITEBYTECODE=1 so Python

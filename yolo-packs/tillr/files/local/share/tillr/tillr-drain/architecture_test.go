@@ -35,6 +35,7 @@ const (
 // drainAllowlist lists every non-test .go file permitted in tools/tillr-drain/drain
 // (excluding *_aliases.go and *_bridge.go) after E01.
 var drainAllowlist = map[string]bool{
+	"gate_hints.go":               true,
 	"adapter_build.go":            true,
 	"alert_triage.go":             true,
 	"already_on_trunk.go":         true,

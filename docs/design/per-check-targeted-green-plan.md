@@ -1,7 +1,7 @@
 ---
 title: "Per-check fail-fast hints for ordinary gates on a known-red trunk - implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-25
 planning-actions: none
 depends-on:
@@ -11,7 +11,7 @@ summary: "Build plan for slice TG-B7 (D-TG8) against 8391ab842b05: s1 routes hin
 
 # Implementation plan: per-check fail-fast hints for ordinary gates on a known-red trunk
 
-**Status:** 2026-12-25. Nothing in this plan is built. It covers slice `TG-B7` only; `TG-B1` through `TG-B6` are on `main`.
+**Status:** 2026-12-25. All three tasks are built, completing `TG-B7`. Tasks s1 and s2 supply per-check gate routing and the pure planner; s3 collects trunk evidence and re-gates hinted failures in full before inheritance. `TG-B1` through `TG-B6` are on `main`.
 
 **Design:** [`per-check-targeted-green.md`](./per-check-targeted-green.md), chiefly [Section 4.3](./per-check-targeted-green.md#43-ordinary-candidate-gates-on-a-known-red-trunk-d-tg8) and [`D-TG8`](./per-check-targeted-green.md#D-TG8)
 **Tree surveyed at:** `8391ab842b05312dbe3f1faab90a960640a59a20` (2026-12-25)
@@ -999,4 +999,4 @@ The throwaway code was removed and is not part of this commit.
 
 ## Blockers
 
-None. Every question the design raised is settled or withdrawn, and `s1` and `s2` can start now.
+None. Every question the design raised is settled or withdrawn, and all three tasks are built.

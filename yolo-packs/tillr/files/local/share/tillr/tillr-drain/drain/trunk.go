@@ -1245,6 +1245,9 @@ func (l *Loop) promoteVerdictPassInheritedWith(ctx context.Context, candidate Ca
 	if outcome != checkresult.Fail && !(allowPass && outcome == checkresult.Pass) {
 		return nil
 	}
+	if err := l.checkHintedGateFailure(ctx, candidate, payload); err != nil {
+		return err
+	}
 	redSet := map[string]bool{}
 	for _, c := range redChecks {
 		redSet[c] = true
