@@ -210,19 +210,8 @@ func PrepareClosedBackendAlert(
 				plan.WaitingBackoff = true
 			} else {
 				last := probes[len(probes)-1].Payload
-				if !last.Success && TransientProbeFailure(last) {
-					attempts := 0
-					for i := len(probes) - 1; i >= 0; i-- {
-						pr := probes[i].Payload
-						if pr.Actor != ProbeActorDrain || pr.InputsDigest != last.InputsDigest || pr.Trigger == ProbeTriggerFalsified {
-							break
-						}
-						attempts++
-					}
-					if attempts > 0 && attempts <= len(ClosedProbeBackoff) {
-						plan.WaitingBackoff = true
-					}
-				}
+				plan.WaitingBackoff = last.Actor == ProbeActorDrain && TransientProbeFailure(last) && !alarms.QuotaProbeFailure(last.Summary) &&
+					closedProbeFailures(probes, last.InputsDigest) <= 3
 			}
 		} else {
 			var ts int64

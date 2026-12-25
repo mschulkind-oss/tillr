@@ -22,23 +22,22 @@ const (
 	ProbeActorDrain = "drain"
 	// ProbeTriggerClosingOutcome is the one immediate probe per closing outcome.
 	ProbeTriggerClosingOutcome = "closing-outcome"
-	// ProbeTriggerBackoff is a bounded retry after a transient failure.
+	// ProbeTriggerBackoff is a retry after a bounded delay.
 	ProbeTriggerBackoff = "backoff"
+	// ProbeTriggerLoopChange is the fast path after restart or binary replacement.
+	ProbeTriggerLoopChange = "loop-change"
 	// ProbeTriggerInputChange is the one probe per distinct inputs digest.
 	ProbeTriggerInputChange = "input-change"
 	// ProbeTriggerFalsified records that a probe-reopened backend closed again.
 	ProbeTriggerFalsified = "falsified-by-repeat"
 )
 
-// ClosedProbeBackoff is the wait before each backoff probe that follows a
-// transient failure; once it is spent the backend waits for an input change.
-var ClosedProbeBackoff = []time.Duration{15 * time.Second, 60 * time.Second, 5 * time.Minute}
-
 // ClosedProbeConfig is what one pass of automatic probing needs from its loop.
 type ClosedProbeConfig struct {
-	Store, Root string
-	Policy      func() *Policy
-	Now         func() time.Time
+	Store, Root             string
+	LoopSession, LoopDigest string
+	Policy                  func() *Policy
+	Now                     func() time.Time
 	// RecordOutcomes saves unsaved run endings first; it must not hold a write transaction.
 	RecordOutcomes func(context.Context, string) error
 	// ReadClosed is the loop's projection of infrastructure-closed backends.
@@ -77,40 +76,49 @@ func TransientProbeFailure(p BackendProbePayload) bool {
 
 // decideClosedProbe says what the loop owes a closed backend now: a trigger to
 // probe with, a falsified closure to record, or how long until backoff is due.
-func decideClosedProbe(f closedProbeFacts, digest string, now time.Time) (trigger string, wait time.Duration) {
+func decideClosedProbe(f closedProbeFacts, digest, session, loopDigest string, now time.Time) (trigger string, wait time.Duration) {
 	if len(f.Probes) == 0 {
 		if f.Prior != nil && f.Prior.Digest == digest {
 			return ProbeTriggerFalsified, 0
 		}
 		return ProbeTriggerClosingOutcome, 0
 	}
-	seen := map[string]bool{}
-	for _, p := range f.Probes {
-		seen[p.Payload.InputsDigest] = true
+	last := f.Probes[len(f.Probes)-1]
+	if last.Payload.Success || alarms.QuotaProbeFailure(last.Payload.Summary) {
+		return "", 0
 	}
-	if !seen[digest] {
+	var seenInputs, seenLoop bool
+	for _, p := range f.Probes {
+		seenInputs = seenInputs || p.Payload.InputsDigest == digest
+		seenLoop = seenLoop || p.Payload.Actor == ProbeActorDrain && p.Payload.LoopSession == session && p.Payload.LoopDigest == loopDigest
+	}
+	if (session != "" || loopDigest != "") && !seenLoop {
+		return ProbeTriggerLoopChange, 0
+	}
+	if !seenInputs {
 		return ProbeTriggerInputChange, 0
 	}
-	last := f.Probes[len(f.Probes)-1]
-	if !TransientProbeFailure(last.Payload) {
+	attempts := closedProbeFailures(f.Probes, digest)
+	if attempts == 0 {
 		return "", 0
 	}
-	attempts := 0
-	for i := len(f.Probes) - 1; i >= 0; i-- {
-		p := f.Probes[i].Payload
-		if p.Actor != ProbeActorDrain || p.InputsDigest != last.Payload.InputsDigest || p.Trigger == ProbeTriggerFalsified {
-			break
-		}
-		attempts++
-	}
-	if attempts == 0 || attempts > len(ClosedProbeBackoff) {
-		return "", 0
-	}
-	due := last.At.Add(ClosedProbeBackoff[attempts-1])
+	due := last.At.Add(alarms.ClosedProbeRetryDelay(attempts))
 	if now.Before(due) {
 		return "", due.Sub(now)
 	}
 	return ProbeTriggerBackoff, 0
+}
+
+func closedProbeFailures(probes []probeFact, digest string) int {
+	attempts := 0
+	for i := len(probes) - 1; i >= 0; i-- {
+		p := probes[i].Payload
+		if p.Actor != ProbeActorDrain || p.InputsDigest != digest || p.Trigger == ProbeTriggerFalsified {
+			break
+		}
+		attempts++
+	}
+	return attempts
 }
 
 // RunClosedBackendProbes probes every closed backend that is owed a probe and
@@ -176,11 +184,12 @@ func runClosedProbe(ctx context.Context, cfg ClosedProbeConfig, p *Policy, f clo
 	if err != nil {
 		return 0, fmt.Errorf("closed backend %s: %w", f.Name, err)
 	}
-	trigger, wait := decideClosedProbe(f, prov.InputsDigest, now)
+	trigger, wait := decideClosedProbe(f, prov.InputsDigest, cfg.LoopSession, cfg.LoopDigest, now)
 	if trigger == "" {
 		return wait, nil
 	}
 	prov.Actor, prov.Trigger, prov.ExpectClosingSeq = ProbeActorDrain, trigger, f.Outcome.Seq
+	prov.LoopSession, prov.LoopDigest, prov.now = cfg.LoopSession, cfg.LoopDigest, cfg.Now
 	if trigger == ProbeTriggerFalsified {
 		return 0, recordFalsifiedProbe(ctx, cfg, f, prov, now)
 	}
@@ -194,7 +203,7 @@ func runClosedProbe(ctx context.Context, cfg ClosedProbeConfig, p *Policy, f clo
 	if err := probe(ctx, argv, prov, f.Name); err != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	// Re-read so a transient failure schedules its backoff without waiting for a wake.
+	// Re-read so a failed probe schedules its backoff without waiting for a wake.
 	return nextBackoff(ctx, cfg, p, f.Name)
 }
 
@@ -215,7 +224,7 @@ func nextBackoff(ctx context.Context, cfg ClosedProbeConfig, p *Policy, name str
 		if n := len(f.Probes); n > 0 {
 			digest = f.Probes[n-1].Payload.InputsDigest
 		}
-		if trig, wait := decideClosedProbe(f, digest, at); trig == "" {
+		if trig, wait := decideClosedProbe(f, digest, cfg.LoopSession, cfg.LoopDigest, at); trig == "" {
 			return wait, nil
 		}
 	}
@@ -234,7 +243,7 @@ func readClosedProbeFacts(ctx context.Context, cfg ClosedProbeConfig, p *Policy,
 		if err != nil || len(closed) == 0 {
 			return err
 		}
-		windows, err := ReadBackendWindows(r, now)
+		quotaShut, err := ReadQuotaOnlyShut(r, now, p)
 		if err != nil {
 			return err
 		}
@@ -244,7 +253,7 @@ func readClosedProbeFacts(ctx context.Context, cfg ClosedProbeConfig, p *Policy,
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if _, quota := windows[name]; quota || name == "command" {
+			if quotaShut[name] || name == "command" {
 				continue
 			}
 			if _, ok := p.Backends[name]; !ok {
@@ -336,7 +345,7 @@ func recordFalsifiedProbe(ctx context.Context, cfg ClosedProbeConfig, f closedPr
 		}
 		p := BackendProbePayload{
 			Actor: ProbeActorDrain, Trigger: ProbeTriggerFalsified, ClosingOutcomeSeq: seq, ClosingRunID: runID,
-			InputsDigest: prov.InputsDigest, Route: prov.Route,
+			InputsDigest: prov.InputsDigest, Route: prov.Route, LoopSession: prov.LoopSession, LoopDigest: prov.LoopDigest,
 			PreviousRunID: f.Prior.RunID, PreviousOutcomeSeq: f.Prior.ClosingSeq,
 			Summary: ProbeSummary(fmt.Sprintf("falsified by repeat: run %s closed backend %s again after an automatic probe reopened it following run %s under the same inputs; no non-infrastructure ending in between",
 				runID, f.Name, f.Prior.RunID)),

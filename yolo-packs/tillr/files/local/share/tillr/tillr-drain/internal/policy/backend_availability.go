@@ -140,7 +140,13 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	}); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	probeCtx := ctx
+	if prov.Actor == ProbeActorDrain {
+		var cancel context.CancelFunc
+		probeCtx, cancel = context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
 	cmd.Dir = root
 	subprocenv.WorkerIsolated(nil).Apply(cmd)
 	var out limitedBuffer
@@ -149,7 +155,7 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	started := time.Now()
 	probeErr := heavyrun.RunCheckGroupStarted(cmd, nil)
 	p := BackendProbePayload{Success: probeErr == nil, Actor: prov.Actor, Trigger: prov.Trigger, InputsDigest: prov.InputsDigest, Route: prov.Route,
-		DurationMS: time.Since(started).Milliseconds()}
+		DurationMS: time.Since(started).Milliseconds(), LoopSession: prov.LoopSession, LoopDigest: prov.LoopDigest}
 	if cmd.ProcessState != nil {
 		p.ExitCode = cmd.ProcessState.ExitCode()
 	} else if probeErr != nil {
@@ -177,6 +183,9 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 			return err
 		}
 	}
+	if prov.now != nil {
+		at = prov.now().UTC()
+	}
 	superseded := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
@@ -184,16 +193,25 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 		if p.ClosingOutcomeSeq, p.ClosingRunID, err = closingOutcome(tx, backend); err != nil {
 			return err
 		}
-		if prov.ExpectClosingSeq != 0 && p.ClosingOutcomeSeq != prov.ExpectClosingSeq {
-			superseded = true
-			return nil
+		if prov.ExpectClosingSeq != 0 {
+			// Infrastructure probes never lift quota windows, including one that
+			// closed while the smoke check was running.
+			var quotaClosed bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM backend_windows WHERE backend=? AND closure_state=? AND reset_at>?)`,
+				backend, BackendClosureClosed, at.UnixMilli()).Scan(&quotaClosed); err != nil {
+				return err
+			}
+			if p.ClosingOutcomeSeq != prov.ExpectClosingSeq || quotaClosed {
+				superseded = true
+				return nil
+			}
 		}
 		payload, err := json.Marshal(p)
 		if err != nil {
 			return err
 		}
 		seq, err := tx.Append(event.Event{Kind: BackendProbeKind, ObjectType: "run", ObjectID: &backend, Payload: payload, At: at})
-		if err != nil || probeErr != nil || !reopenOnSuccess {
+		if err != nil || probeErr != nil || !reopenOnSuccess || prov.ExpectClosingSeq != 0 {
 			return err
 		}
 		if observedGen > 0 {

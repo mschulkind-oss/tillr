@@ -526,6 +526,35 @@ func TestSubreaperReapsDoubleForkSetsidEmptyEnvTmpOrphan(t *testing.T) {
 	}
 }
 
+func TestExecPinsWorkerTempDirsToLaneScratch(t *testing.T) {
+	dir := scratch(t)
+	t.Setenv("TMPDIR", "/workspace/.yolo/durable/tmp")
+	t.Setenv("GOTMPDIR", "/workspace/.yolo/durable/tmp")
+	// An inherited root temp dir must not prevent scratch pinning.
+	t.Setenv("TILLR_RUN_TMPDIR", dir)
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seenPath := filepath.Join(dir, "seen.tmp")
+	res, err := run.Exec(context.Background(), st, run.Request{
+		RunID: "lane-temp-env", Backend: "command", WorkingDir: run.WorktreeDir,
+		Command: []string{"/bin/sh", "-c", `printf '%s\n' "$TILLR_SCRATCH_DIR" "$TMPDIR" "$GOTMPDIR" > "$1"`, "worker", seenPath},
+	}, run.ExecOptions{LaneRoot: filepath.Join(dir, "lanes"), Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := os.ReadFile(seenPath)
+	if err != nil {
+		t.Fatalf("reading spawned worker environment: %v (run: %v)", err, res)
+	}
+	got := strings.Split(strings.TrimSuffix(string(seen), "\n"), "\n")
+	if len(got) != 3 || got[0] == "" || got[0] == os.Getenv("TMPDIR") || got[1] != got[0] || got[2] != got[0] {
+		t.Fatalf("worker [scratch TMPDIR GOTMPDIR] = %q; want all three set to lane scratch", got)
+	}
+}
+
 func TestRootLineageAndRunAllocateRecordsExecIDAndTmpdir(t *testing.T) {
 	dir := scratch(t)
 	// Clear any inherited root markers so this test exercises root stamping.

@@ -63,7 +63,7 @@ Five dated statements of the owner bind the design verbatim:
 Probing the same backend is neither a fallback nor a cooldown:
 
 - **No fallback.** No item, step or judge moves off its configured backend. The closed backend is the one probed. If it answers, held work resumes on it; if not, it stays closed on an alarm.
-- **Bounded backoff for transient outages; immediate escalation for non-transient faults ([`OQ-BP1`](#OQ-BP1)).** A closing run was a full worker session. A minimal prompt against the same adapter and model tests whether the backend can answer at all. Transient external blips (network errors, 5xx responses, brief rate limits) recover without any local file changing, so the loop probes on a bounded exponential backoff (for example 15 s → 60 s → 5 m, alerting if still closed after the initial window) and also re-probes whenever the inputs digest changes. Auth, quota, and unrepairable failures escalate immediately without waiting out backoff, and the back-to-back guard ([§5.2](#52-the-back-to-back-guard)) stops endless reopen loops.
+- **Bounded backoff for transient outages; immediate escalation for non-transient faults ([`OQ-BP1`](#OQ-BP1)).** A closing run was a full worker session. A minimal prompt against the same adapter and model tests whether the backend can answer at all. Transient external failures can recover without any local file changing. The loop retries non-quota failures on a capped schedule and also runs a fresh probe when its inputs, loop session, or binary digest change. Auth, quota, and unrepairable failures escalate immediately without waiting out backoff, and the back-to-back guard ([§5.2](#52-the-back-to-back-guard)) stops endless reopen loops.
 
 This amends [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#a-failed-run-holds-with-its-cause-d-jl24), which names the operator as the only mover of a closed backend.
 
@@ -74,7 +74,7 @@ This amends [`D-JL24`](../reference/tillr-judge-and-lifecycle.md#a-failed-run-ho
 | Closure recording (`RecordBackendOutcomesWith` in [`internal/policy/backend_outcomes.go`](../../tools/tillr-drain/internal/policy/backend_outcomes.go)) | Classifies each non-`command` run ending and records `backend_outcomes` plus `drain.backend-outcome` (`terminal_seq`, `class`, `closes`, `cause`) | Pre-existing |
 | Probe recording and manual/derived probe ([`backend_probe.go`](../../tools/tillr-drain/backend_probe.go); [`backend_probe_derive.go`](../../tools/tillr-drain/internal/policy/backend_probe_derive.go); [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go); [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go)) | Runs either a caller-supplied command after `--` or a policy-derived adapter `--probe` / `Backend.Probe` command (`DeriveProbePlan` / `ProbeBackendDerivedWith`), captures up to `64 KiB` of combined stdout and stderr, redacts credentials, writes a mode-`0600` failure evidence file under `.tillr/loop/backend-probe/`, records `drain.backend-probe` with top-level `success` plus structured provenance (`inputs_digest`, `route`, `summary`, `evidence_path`), and reopens the backend (and any active quota refusal window) on exit 0 | Slices 1 (`2d20dfac`) and 2 (`682acc06`, `878f0fb2`, `1b393999`) |
 | Adapters ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`run-muse`](../../tools/tillr-run/backends/muse/run-muse), [`run-native`](../../tools/tillr-run/backends/native/run-native)) | Each supports `--probe` on the same binary, agent directory, environment, account, effort and model resolution path as a worker run, running sessionlessly with tools disabled and bounded wall time and validating non-error single-turn completion via [`preflight.sh`](../../tools/tillr-run/backends/preflight.sh) and [`probe_check.go`](../../tools/tillr-run/extract/probe_check.go) | Slice 2 (`682acc06`, `1b393999`) |
-| Automatic loop probing ([`closed_backend_probe.go`](../../tools/tillr-drain/internal/policy/closed_backend_probe.go)) | Serializes probes per backend outside SQLite write transactions, runs one closing-outcome probe, retries transient failures on `ClosedProbeBackoff` (15 s → 60 s → 5 m), re-probes on distinct `inputs_digest`, skips quota windows and auth/non-transient backoff, and records `falsified-by-repeat` without a subprocess under `D-BP4` | Slice 3 (`82b3d158`) |
+| Automatic loop probing ([`closed_backend_probe.go`](../../tools/tillr-drain/internal/policy/closed_backend_probe.go)) | Serializes probes per backend outside SQLite write transactions, runs one closing-outcome probe, retries non-quota failures up to an hourly cap, re-probes on input or loop changes, skips quota closures, and records `falsified-by-repeat` without a subprocess under `D-BP4` | Slice 3 (`82b3d158`) |
 | Movers ([`closed_mover.go`](../../tools/tillr-drain/alarms/closed_mover.go), [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`alarms.go`](../../tools/tillr-drain/alarms/alarms.go), [`tools/tillr-view/alarms.go`](../../tools/tillr-view/alarms.go), [`BackendAlarms.tsx`](../../tools/tillr-view/web/src/components/BackendAlarms.tsx)) | Projects the actual mover (`drain`, `triage`, `drain; <item_id>`, `operator-session`, or `owner`) and latest probe status and redacted summary from store events | Slice 4 (`a875195c`) |
 | Shipped watch rule ([`drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml)) | Opens an alert only on failed `drain.backend-probe` (`event.success == false`, `receiver = "triage"`) and clears on a passing `drain.backend-probe` or non-interrupted non-closing outcome | Slice 5 (`50aa0c94`) |
 | Reachability and escalation packet ([`closed_backend_escalation.go`](../../tools/tillr-drain/internal/policy/closed_backend_escalation.go), [`alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go), [`SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md)) | Enforces `SelfRepairBlockedSeats` (`D-BP6`), routes in-repo/host/owner failure classes (`D-BP7`), and emits the `FailedProbePacket` | Slice 6 (`4ab491a9`) |
@@ -106,14 +106,15 @@ The probe uses the closing run's model route where the backend rotates among sev
 
 ## 5. When the smoke probe runs, and when it refuses to repeat
 
-Automatic probing is governed by [`OQ-BP1`](#OQ-BP1) (amending `D-BP3`): transient closures are probed immediately and then on a bounded exponential backoff so brief external outages self-heal without human intervention, input changes trigger an immediate re-probe, and auth/quota/unrepairable faults escalate immediately.
+The loop owns the retry clock for infrastructure closures. Auth and unrepairable faults still escalate immediately under [`OQ-BP1`](#OQ-BP1); they do not have to wait for the next smoke check. Quota admission remains separate.
 
 ### 5.1 The triggers
 
 | Trigger | Precondition | Bound |
 | :--- | :--- | :--- |
-| **Closing outcome** | The backend is closed by an outcome, no probe has been recorded after it, no quota window is active, and the closure is not falsified ([§5.2](#52-the-back-to-back-guard)) | Runs immediately once for the closure; auth/quota failures escalate directly |
-| **Transient backoff** | A closing-outcome or prior backoff probe failed with a transient/external error (not auth, quota, or falsified-by-repeat) and the backend remains closed | Bounded exponential backoff (e.g. 15 s → 60 s → 5 m cap), alerting once the initial transient window is exceeded |
+| **Closing outcome** | No probe has been recorded after the outcome, quota admits the backend, and the closure is not falsified ([§5.2](#52-the-back-to-back-guard)) | Runs immediately once for the closure |
+| **Backoff** | An automatic smoke check failed for a non-quota reason and the backend is still closed | Retries after 1 m, 5 m, 15 m, then at most once per hour |
+| **Loop change** | A closed backend has not yet been probed by this loop session and running binary digest | Runs immediately, once for the closure per session and digest |
 | **Input change** | A failed probe exists after the closing outcome, and the current inputs digest differs from every digest already probed | Runs once per distinct inputs digest (such as a landed repair or a policy edit) |
 | **Manual** | A person or the operating session runs the command | Always runs when asked |
 
@@ -125,9 +126,9 @@ A provider can answer a ten-token prompt while failing every real run. Without a
 
 ### 5.3 What never triggers an automatic probe
 
-1. A falsified closure (`falsified-by-repeat`), until the inputs digest changes or a manual probe runs.
+1. A falsified closure (`falsified-by-repeat`) does not retry on a timer. A change of inputs, loop session or binary digest can trigger a new smoke check.
 2. A quota window: a refusal with a stated reset is governed by [`D-JL26`](../reference/tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26).
-3. An auth/credential/billing failure, which escalates directly to the owner rather than spinning on backoff.
+3. A smoke check that reports a quota, billing, or rate-limit refusal.
 4. An unrelated landing, which leaves the inputs digest unchanged.
 
 ## 6. How the probe result is recorded and shown

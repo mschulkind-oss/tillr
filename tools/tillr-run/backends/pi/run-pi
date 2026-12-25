@@ -767,7 +767,10 @@ cleanup_run_tmp() {
         rm -rf -- "$run_tmp_dir"
     fi
 }
-if [ -n "${TILLR_RUN_TMPDIR:-}" ]; then
+if [ -n "${TILLR_SCRATCH_DIR:-}" ] && [ "${TMPDIR:-}" = "$TILLR_SCRATCH_DIR" ]; then
+    # tillr-run owns this scratch directory; don't redirect or remove it here.
+    :
+elif [ -n "${TILLR_RUN_TMPDIR:-}" ]; then
     TMPDIR=$TILLR_RUN_TMPDIR
     mkdir -p -- "$TMPDIR" 2>/dev/null || true
     export TMPDIR
