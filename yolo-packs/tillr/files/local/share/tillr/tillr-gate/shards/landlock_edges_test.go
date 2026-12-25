@@ -364,6 +364,48 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 			},
 		},
 		{
+			name:        "tillr-cli unscoped statemap read reaches tillr-cli tests without repoRoot",
+			importPath:  "github.com/mschulkind-oss/tillr-cli",
+			activeTests: []string{"TestDoctorFailingChecks"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
+			},
+		},
+		{
+			name:        "tillr-drain/keep drain-building test reads statemap",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/keep",
+			activeTests: []string{"TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
+			},
+		},
+		{
+			name:        "tillr-drain/keep non-drain-building test does not read statemap",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/keep",
+			activeTests: []string{"TestKeepContractProcessAndStop"},
+			denyRO: []string{
+				filepath.Join(repoRoot, "tools/statemap"),
+			},
+		},
+		{
+			name:        "tillr-drain/drain codeAuditLoop test reads code-audit fixtures",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/drain",
+			activeTests: []string{"TestDetachedAuditEveryTenLandingsTakesNoLane"},
+			wantRO: []string{
+				filepath.Join(repoRoot, "config/tillr/loops/code-audit.json"),
+				filepath.Join(repoRoot, "config/tillr/playbooks/code-audit.md"),
+			},
+		},
+		{
+			name:        "tillr-drain/drain unrelated test does not read code-audit fixtures",
+			importPath:  "github.com/mschulkind-oss/tillr-drain/drain",
+			activeTests: []string{"TestWhaleDutyActorAddressesForegroundHandoff"},
+			denyRO: []string{
+				filepath.Join(repoRoot, "config/tillr/loops/code-audit.json"),
+				filepath.Join(repoRoot, "config/tillr/playbooks/code-audit.md"),
+			},
+		},
+		{
 			name:        "tillr-trace git-lean test reads config/tillr/charters",
 			importPath:  "github.com/mschulkind-oss/tillr-trace",
 			activeTests: []string{"TestGitLeanCharterStoreInspectsCleanly"},

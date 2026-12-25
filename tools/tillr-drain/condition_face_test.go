@@ -50,7 +50,20 @@ func TestAnswerConditionFaceUsageAndIdleRefusal(t *testing.T) {
 	}
 }
 
+// notifyRuntimeDir isolates notify sockets from the /tmp fallback, which
+// Landlock denies for detached proofs rooted under /tmp.
+func notifyRuntimeDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if len(filepath.Join(dir, strings.Repeat("0", 21))) > 108 {
+		t.Chdir(dir)
+		dir = "."
+	}
+	t.Setenv("TILLR_NOTIFY_DIR", dir)
+}
+
 func TestAnswerConditionFaceClearsWaitersAndWakesLoop(t *testing.T) {
+	notifyRuntimeDir(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	root, storePath := configFixture(t)

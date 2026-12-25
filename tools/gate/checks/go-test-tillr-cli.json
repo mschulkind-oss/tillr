@@ -11,6 +11,7 @@
   "timeout_ms": 3600000,
   "reads": [
     ".tillr.toml",
+    "config/tillr/charters/",
     "tools/gate/checks/go-test-tillr-cli.json",
     "tools/gate/disabled-tests.json",
     "tools/gate/go-test-edges.json",
@@ -24,6 +25,7 @@
     "tools/tillr-loop/",
     "tools/tillr-roll/",
     "tools/tillr-run/",
+    "tools/tillr-watch/",
     "tools/tillr/"
   ],
   "lane_gate_selects": [
