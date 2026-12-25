@@ -22,7 +22,7 @@ func stagedMechanicShims(t *testing.T, seat string) (repoRoot, storeDir string, 
 	}
 	// Stub real executables so forwarded commands succeed cleanly.
 	for _, tool := range []string{
-		"gh", "git", "sqlite3", "tillr", "tillr-gate", "tillr-item", "tillr-drain", "tillr-view", "tillr-store",
+		"gh", "git", "sqlite3", "tillr", "tillr-gate", "tillr-item", "tillr-drain", "tillr-view", "tillr-store", "tillr-watch", "tillr-trace",
 	} {
 		script := "#!/bin/sh\necho \"forwarded:$0:$*\"\n"
 		if tool == "git" {
@@ -179,6 +179,48 @@ func TestMechanicShimsAllowMediatedAndReadOnlyFaces(t *testing.T) {
 			}
 			if !strings.Contains(stdout, "forwarded:") {
 				t.Fatalf("%s -c %q did not forward: stdout=%q", shell, cmd, stdout)
+			}
+		}
+	}
+}
+
+func TestTriageShimsAllowRecordTriageAndRefuseMutations(t *testing.T) {
+	repoRoot, storeDir, env := stagedMechanicShims(t, "triage")
+	liveDB := filepath.Join(storeDir, "state.db")
+
+	allowed := []string{
+		"tillr watch record-triage --store " + liveDB + " alrt-1",
+		"tillr-watch record-triage --store " + liveDB + " alrt-1",
+		"tillr item request --store " + liveDB + " --title x",
+		"tillr store events --store " + liveDB,
+		"tillr item list --store " + liveDB,
+		"tillr view status --root " + repoRoot,
+	}
+	for _, shell := range []string{"bash", "/bin/sh"} {
+		for _, cmd := range allowed {
+			stdout, stderr, code := runIn(t, env, nil, shell, "-c", cmd)
+			if code != 0 {
+				t.Fatalf("%s -c %q failed (code=%d): stderr=%q stdout=%q", shell, cmd, code, stderr, stdout)
+			}
+			if !strings.Contains(stdout, "forwarded:") {
+				t.Fatalf("%s -c %q did not forward: stdout=%q", shell, cmd, stdout)
+			}
+		}
+	}
+
+	refused := []string{
+		"tillr item close --store " + liveDB + " item-1",
+		"tillr drain pause --store " + liveDB,
+		"tillr view serve --root " + repoRoot,
+	}
+	for _, shell := range []string{"bash", "/bin/sh"} {
+		for _, cmd := range refused {
+			_, stderr, code := runIn(t, env, nil, shell, "-c", cmd)
+			if code != 1 {
+				t.Fatalf("%s -c %q exited %d, want 1", shell, cmd, code)
+			}
+			if !strings.Contains(stderr, "tillr-shim") || !strings.Contains(stderr, "triage-live-store") {
+				t.Fatalf("%s -c %q stderr = %q, want tillr-shim triage-live-store refusal", shell, cmd, stderr)
 			}
 		}
 	}

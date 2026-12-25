@@ -236,6 +236,119 @@ shim__mechanic_cli_allow() {
     esac
 }
 
+# shim__triage_cli_allow <tool> args...: returns 0 if TILLR_SEAT=triage permits the command
+# against the live store (matching run/triage_guard.go); otherwise sets SHIM_WHY and returns 1.
+shim__triage_cli_allow() {
+    __tc_tool=$1
+    shift
+    __tc_group=
+    __tc_offset=0
+    case $__tc_tool in
+        tillr)
+            __tc_hit=$(shim__mechanic_first_pos 0 "$@") || {
+                SHIM_WHY="tillr with no subcommand is not permitted on the triage seat"
+                return 1
+            }
+            case $__tc_hit in
+                -h | --help | --version) return 0 ;;
+            esac
+            __tc_offset=${__tc_hit%% *}
+            __tc_group=${__tc_hit#* }
+            ;;
+        tillr-*)
+            __tc_group=${__tc_tool#tillr-}
+            __tc_offset=0
+            ;;
+        *)
+            SHIM_WHY="$__tc_tool is not permitted on the triage seat"
+            return 1
+            ;;
+    esac
+
+    __tc_vhit=$(shim__mechanic_first_pos "$__tc_offset" "$@") || __tc_vhit=""
+    __tc_verb=${__tc_vhit#* }
+    case $__tc_verb in
+        -h | --help | --version) return 0 ;;
+    esac
+
+    case $__tc_group in
+        view)
+            if [ "$__tc_verb" = serve ]; then
+                SHIM_WHY="tillr view serve is forbidden on the triage seat"
+                return 1
+            fi
+            return 0
+            ;;
+        item)
+            case $__tc_verb in
+                list | show | request) return 0 ;;
+                dep)
+                    if shim__mechanic_item_dep_ok "$@"; then
+                        return 0
+                    fi
+                    SHIM_WHY="tillr item dep on the triage seat requires --add and forbids --remove"
+                    return 1
+                    ;;
+                *)
+                    SHIM_WHY="tillr item $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        run)
+            case $__tc_verb in
+                status | lanes | pi-stop-at-gap | pi-compact | extract-report)
+                    return 0
+                    ;;
+                *)
+                    SHIM_WHY="tillr run $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        drain)
+            case $__tc_verb in
+                why | workers | policy | workflow) return 0 ;;
+                *)
+                    SHIM_WHY="tillr drain $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        watch)
+            case $__tc_verb in
+                status | lint | record-triage) return 0 ;;
+                *)
+                    SHIM_WHY="tillr watch $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        store)
+            case $__tc_verb in
+                inventory | charter | definition | check | events) return 0 ;;
+                *)
+                    SHIM_WHY="tillr store $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        trace)
+            case $__tc_verb in
+                tick | audit | run | cost | discrepancies | slow) return 0 ;;
+                *)
+                    SHIM_WHY="tillr trace $__tc_verb is forbidden on the triage seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        *)
+            SHIM_WHY="$__tc_tool $__tc_group is forbidden on the triage seat"
+            return 1
+            ;;
+    esac
+}
+
 shim_main_cli() {
     __cli_tool=$1
     shift
@@ -246,6 +359,13 @@ shim_main_cli() {
         fi
         shim_refuse "$__cli_tool" mechanic-live-store "$SHIM_WHY" \
             "use only the mediated mechanic CLI faces or read-only queries on the mechanic seat." "$SHIM_HIT" "$@"
+    fi
+    if [ "${TILLR_SEAT:-}" = triage ]; then
+        if shim__triage_cli_allow "$__cli_tool" "$@"; then
+            shim_forward "$__cli_tool" "$@"
+        fi
+        shim_refuse "$__cli_tool" triage-live-store "$SHIM_WHY" \
+            "use only the allowlisted triage CLI faces or read-only queries on the triage seat." "$SHIM_HIT" "$@"
     fi
     shim_guard "$__cli_tool" live-store "$SHIM_WHY" \
         "point it at a temporary store and root (--store <tmp>/state.db --root <tmp>) built under \$TILLR_SCRATCH_DIR; the live store belongs to the loop." "$SHIM_HIT" "$@"
