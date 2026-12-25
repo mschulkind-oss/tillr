@@ -1194,12 +1194,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			brief += splitGapsBrief(gaps)
 		}
 		brief += compactRouteHandoff(spec.SessionHandoff)
-		if ideaWords != nil {
-			// Append only after all node instructions and brief rewrites. Preflight
-			// excludes exactly these bytes through EOF from template checks, never
-			// any of the nine required sections or the node's instructions.
-			brief += fmt.Sprintf("\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
-		}
 		if requestWords != nil {
 			var ams []item.Amendment
 			var reps map[string][]item.CriterionReplacement
@@ -1217,8 +1211,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 			brief += formatWorkerAmendmentBrief(ams, reps)
 			brief += formatVerifierLeftUndoneBody(lu)
-			// The same byte-counted suffix as an idea's words, last, for the same reason.
-			brief += requestWordsSuffix(requestWords)
 		}
 	}
 	if spec.BreakerTrigger != "" {
@@ -1230,6 +1222,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	if spec.BreakerRetryBrief != "" {
 		brief += "\n## Mechanic diagnosis for this one authorized retry\n\n" + quoteBriefLines(spec.BreakerRetryBrief) + "\n"
+	}
+	// Adapter preflight expects the byte-counted words to extend exactly to EOF.
+	if ideaWords != nil {
+		brief += fmt.Sprintf("\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
+	}
+	if requestWords != nil {
+		brief += requestWordsSuffix(requestWords)
 	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
 	// is resumed from, and a lane with no session id is a run whose transcript nothing can

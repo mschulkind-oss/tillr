@@ -4334,7 +4334,12 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 	}
-	queueDisposition := queueDispositionFromPlans(plans)
+	// Publish before claims or other pass writes invalidate the planner's input snapshot.
+	if p := queueDispositionFromPlans(plans); p != nil {
+		if err := l.publishQueueDisposition(ctx, *p); err != nil {
+			return "", err
+		}
+	}
 	if err := l.reconcileWhaleEscalations(ctx, plans, at); err != nil {
 		return "", err
 	}
@@ -4707,11 +4712,6 @@ plans:
 		return l.reconcileReadyStepHolds(ctx, plans, at, timing.TickID)
 	}); err != nil {
 		return "", err
-	}
-	if busySkipped == 0 && queueDisposition != nil {
-		if err := l.publishQueueDisposition(ctx, *queueDisposition); err != nil {
-			return "", err
-		}
 	}
 	l.recordPassCapacity(ctx, plans, at)
 	if err := l.timePassPhase("observe_slot_idle", func() error { return l.observeSlotIdle(ctx, plans, at) }); err != nil {

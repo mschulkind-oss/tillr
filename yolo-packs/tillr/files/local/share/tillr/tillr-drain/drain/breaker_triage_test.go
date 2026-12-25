@@ -16,6 +16,40 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger, retry, heading string
+	}{
+		{"mechanic triage", "retry circuit breaker tripped", "", "## Retry breaker diagnosis (read-only)"},
+		{"authorized retry", "", "Use the recorded refusal to guide this attempt.", "## Mechanic diagnosis for this one authorized retry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := generatedFixture(t)
+			id := fileFixtureRequest(t, f, "build", item.SingleWorkerWorkflow, []string{"docs/notes.md"})
+			s := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+			if err := s.Stage(t.Context(), StageSpec{
+				ItemID: id, LaneID: "lane-1", RunID: "run-breaker-brief", Backend: "claude",
+				WorkingDir: WorktreeDir, BaseSHA: runGit(t, f.root, "rev-parse", TrunkRef),
+				BreakerTrigger: tc.trigger, BreakerRetryBrief: tc.retry,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			brief := filepath.Join(f.laneRoot, "lane-1", BriefFile)
+			if err := probePreflight(t, brief); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(brief)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix, ok := strings.CutSuffix(string(raw), requestWordsSuffix([]byte(requestWords)))
+			if !ok || !strings.Contains(prefix, tc.heading) {
+				t.Fatalf("brief does not carry %q before the exact saved words suffix:\n%s", tc.heading, raw)
+			}
+		})
+	}
+}
+
 func TestBreakerMechanicSettlement(t *testing.T) {
 	for _, tc := range []struct {
 		name, verdict, route string
