@@ -3,7 +3,7 @@ title: "Finish state-machine migrations without duplicating state"
 status: accepted
 stage: BUILT
 next: "Maintain the generated route owners and the production-selection contract."
-updated: 2026-12-24
+updated: 2026-12-25
 depends-on:
   - statemap-liveness.md
   - declarative-escalation-ladders-plan.md
@@ -178,3 +178,22 @@ The companion plan sequences these checks so each commit remains green. The poli
 | `D-SRM5` | Treat undeclared generated transitions as internal errors, never as a different hold fallback. | A generated graph must fail loudly rather than recreate the silent sink. |
 | `D-SRM6` | Bind held states to handlers through the `del` compiler and extraction path; do not duplicate policy in the router. | `.sm` owns topology while declarative policy owns executable movers. |
 | `D-SRM7` | Do not add synthetic waits, locks, or ceilings to make a graph pass. | Liveness annotations must describe runtime behavior, per D-SML8. |
+
+## 8. Graduating this document
+
+**Designer's decision, 2026-12-25; the owner may overturn it.** The graduation criterion says to "rewrite inbound links". For this document that means every live link to it or to its [companion plan](./statemap-remaining-migrations-plan.md). It does not include links in the pack's documentation snapshot: the dated copy of these documents under `yolo-packs/tillr/files/local/share/tillr/docs/`. This replaces any reading of the criterion that counts a link in that directory as unfinished work.
+
+The snapshot's copy of the roadmap, `yolo-packs/tillr/files/local/share/tillr/docs/tillr/roadmap.md`, has two GitHub links to this file, and both will stop resolving when this file is deleted. That is accepted until the snapshot is next refreshed, for three reasons:
+
+- **A hand edit fails the gate.** The `pack-sync-test` check runs `CaseDocsDelivered` in [`packsync.go`](../../tools/tillr/packsync/packsync.go). It requires each delivered copy to match, byte for byte, the text generated from the source version named in `snapshot.json`. The roadmap's source version there dates from 2026-12-20, so its links cannot change on their own.
+- **A lane must not refresh it.** `just pack-docs` rebuilds the whole snapshot from committed `HEAD`. Its comment in the [`.justfile`](../../.justfile) says it is run by hand, "never per landing". It would also read the roadmap as it stood before the graduation commit.
+- **Graduation policy already leaves it out.** [`D-BDG3`](./built-design-doc-graduation-scope.md#D-BDG3) names this directory as the prefix its link rule ignores, and [`D-BDG2`](./built-design-doc-graduation-scope.md#D-BDG2) keeps the `design` seat inside `docs/`. The setting that applies the prefix in sync and the gate is not built yet, but the policy is settled.
+
+The graduation is complete when all of these hold:
+
+1. The reference page exists under `docs/reference/`, describes the current tree, and keeps decisions `D-SRM1` through `D-SRM7`.
+2. This file and its companion plan are deleted, with no redirect left behind.
+3. [The roadmap](../roadmap.md) is updated, and this command finds no Markdown link to either deleted file: `rg -n "statemap-remaining-migrations(-plan)?\.md" --glob '*.md' --glob '!yolo-packs/tillr/files/local/share/tillr/docs/**' .` Links to the new reference page may match and are correct.
+4. Nothing under `yolo-packs/tillr/files/local/share/tillr/docs/` changes in the graduation commit.
+
+The next `just pack-docs` run after the graduation lands picks up the rewritten roadmap links. No separate item is needed.

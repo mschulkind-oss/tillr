@@ -128,6 +128,8 @@ Go comments, test strings, fenced examples and plain mentions therefore never cr
 
 **Setting.** `[sync] external_link_ignore_prefixes` is a list of directory prefixes, empty by default. This repository sets it to `yolo-packs/tillr/files/local/share/tillr/docs/`, the dated copy of the documents that `just pack-docs` writes and nobody edits by hand. Both callers read it only from the tracked `.tillr.toml`, never from a machine-local overlay, so they always use the same list.
 
+The same exclusion applies when a graduation item is judged. Its criterion to "rewrite inbound links" does not cover links under an ignored prefix, so a stale link in that dated copy is not a reason to refuse the graduation. The next `just pack-docs` run picks up the rewritten links. This holds now, before the setting is built.
+
 ---
 
 ## 4. The ordered chain (`D-BDG3`)
