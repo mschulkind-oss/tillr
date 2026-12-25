@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,58 +84,76 @@ func TestScopeLockDirConflictRefusesStartup(t *testing.T) {
 type scopeLoopProcess struct {
 	cmd     *exec.Cmd
 	output  bytes.Buffer
-	done    chan error
+	done    chan struct{}
+	waitErr error
+	probe   *os.File
 	stopped bool
 }
 
 func startScopeLoop(t *testing.T, root, storePath, itemStub, lockDir, tool string) *scopeLoopProcess {
 	t.Helper()
-	p := &scopeLoopProcess{done: make(chan error, 1)}
-	p.cmd = exec.Command(drainBin(t), loopToolArgs(root, storePath, itemStub, "--tool", tool, "--scope-lock-dir", lockDir)...)
+	// The CLI probes the gate after acquiring its scope lease. Hold it at that
+	// probe so unrelated loop work cannot release the lease during the assertions.
+	gate := filepath.Join(t.TempDir(), "gate")
+	fifo := gate + ".fifo"
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gate, []byte("#!/bin/sh\nread -r release < \"$0.fifo\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &scopeLoopProcess{done: make(chan struct{})}
+	p.cmd = exec.Command(drainBin(t), loopToolArgs(root, storePath, itemStub, "--tool", tool, "--scope-lock-dir", lockDir, "--gate", gate)...)
 	p.cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
+	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Stdout = &p.output
 	p.cmd.Stderr = &p.output
 	if err := p.cmd.Start(); err != nil {
 		t.Fatalf("starting %s drain in %s: %v", tool, root, err)
 	}
-	go func() { p.done <- p.cmd.Wait() }()
-	waitForScopeLease(t, p, lockDir, root, tool)
-	return p
-}
+	go func() {
+		p.waitErr = p.cmd.Wait()
+		close(p.done)
+	}()
+	t.Cleanup(func() { stopScopeLoop(t, p) })
 
-func waitForScopeLease(t *testing.T, p *scopeLoopProcess, lockDir, root, tool string) {
-	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
-	path := scopelock.LeasePath(lockDir, root, tool)
 	for time.Now().Before(deadline) {
 		select {
-		case err := <-p.done:
-			t.Fatalf("%s drain in %s exited before leasing %s: %v\n%s", tool, root, path, err, p.output.String())
+		case <-p.done:
+			t.Fatalf("%s drain in %s exited before reaching the gate probe: %v\n%s", tool, root, p.waitErr, p.output.String())
 		default:
 		}
-		if _, err := os.Stat(path); err == nil {
-			return
+		// A nonblocking writer can open only after the probe opens the read end.
+		// Keep the writer open and send nothing, so the probe cannot return.
+		probe, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			p.probe = probe
+			return p
+		}
+		if !errors.Is(err, syscall.ENXIO) {
+			t.Fatalf("opening gate probe FIFO: %v", err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s drain in %s to lease %s\n%s", tool, root, path, p.output.String())
+	stopScopeLoop(t, p)
+	t.Fatalf("timed out waiting for %s drain in %s to reach the gate probe\n%s", tool, root, p.output.String())
+	return nil
 }
 
 func stopScopeLoop(t *testing.T, p *scopeLoopProcess) {
 	t.Helper()
-	if p == nil || p.stopped {
+	if p.stopped {
 		return
+	}
+	p.stopped = true
+	// Stop both the drain and its blocked probe before closing the FIFO.
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	if p.probe != nil {
+		_ = p.probe.Close()
 	}
 	select {
 	case <-p.done:
-		p.stopped = true
-		return
-	default:
-	}
-	_ = p.cmd.Process.Kill()
-	select {
-	case <-p.done:
-		p.stopped = true
 	case <-time.After(10 * time.Second):
 		t.Fatalf("drain %d did not stop after kill", p.cmd.Process.Pid)
 	}
@@ -248,9 +268,7 @@ func landScopeCandidate(t *testing.T, root, store, base, head, verdict string, s
 func TestTwoFullClonesScopeOwnershipAcrossSharedLockDir(t *testing.T) {
 	alphaRoot, betaRoot, itemStub, alphaStore, betaStore, lockDir := cloneScopeFixture(t)
 	alpha := startScopeLoop(t, alphaRoot, alphaStore, itemStub, lockDir, "alpha")
-	defer stopScopeLoop(t, alpha)
 	beta := startScopeLoop(t, betaRoot, betaStore, itemStub, lockDir, "beta")
-	defer stopScopeLoop(t, beta)
 
 	for _, lease := range []struct{ root, tool string }{{alphaRoot, "alpha"}, {betaRoot, "beta"}} {
 		if _, err := os.Stat(scopelock.LeasePath(lockDir, lease.root, lease.tool)); err != nil {
@@ -259,7 +277,6 @@ func TestTwoFullClonesScopeOwnershipAcrossSharedLockDir(t *testing.T) {
 	}
 
 	stopScopeLoop(t, beta)
-	beta = nil
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, drainBin(t), loopToolArgs(betaRoot, betaStore, itemStub, "--tool", "overlap", "--scope-lock-dir", lockDir)...)
@@ -273,7 +290,6 @@ func TestTwoFullClonesScopeOwnershipAcrossSharedLockDir(t *testing.T) {
 	}
 
 	stopScopeLoop(t, alpha)
-	alpha = nil
 
 	base, head, tree := scopeCandidate(t, alphaRoot, "docs/shared.txt")
 	verdict := scopeVerdict(t, base, tree)
