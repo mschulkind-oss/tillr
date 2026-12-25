@@ -159,8 +159,14 @@ func readOutstandingItems(r *store.Reader) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	recorded, err := projectionHeadRecorded(r)
+	if err != nil {
+		return nil, err
+	}
 	var changes []dispatchChange
-	if head < through {
+	// Without a recorded head the gap is unknown; reading it would fold the log from seq 0
+	// and surface terminal items' claims. The stored claims are the projection's answer.
+	if recorded && head < through {
 		gap, err := queryEvents(r, `SELECT seq,ts,kind,object_type,object_id,revision,payload FROM events
 WHERE seq>? AND seq<=? AND kind IN (`+workSnapshotKinds+`,`+workSettlementKinds+`) AND json_valid(payload) ORDER BY seq`, head, through)
 		if err != nil {

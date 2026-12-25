@@ -2,10 +2,8 @@ package planner
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -137,18 +135,10 @@ func readProjectedPendingEvents(r *store.Reader, itemIDs, runIDs []string) ([]ev
 		objectIDs := append(append([]string(nil), itemIDs...), runIDs...)
 		return r.EventsForObjects(0, objectIDs, PendingHistoryKinds...)
 	}
-	var watermark string
-	err = r.QueryRow(`SELECT value FROM meta WHERE key='projection_head_seq'`).Scan(&watermark)
-	if err == nil {
-		// ReadEvents already read the unprojected tail. An empty result is not a
-		// reason to recover history for terminal items from the rest of the log.
-		return events, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	// Legacy databases without a projection watermark still use the log.
-	return r.EventsOfKind(0, PendingHistoryKinds...)
+	// The unscoped read is complete as ReadEvents returns it: the active items' work and their
+	// unprojected history, read per item. That holds even without a projection watermark, so
+	// the log is never folded from seq 0 here, which would revisit terminal history.
+	return events, nil
 }
 
 // ReadPendingHistory returns the folded pending-work maps keyed by item and by run.

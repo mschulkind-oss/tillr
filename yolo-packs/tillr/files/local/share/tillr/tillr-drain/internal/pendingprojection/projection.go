@@ -201,6 +201,14 @@ func hasTable(q querier, name string) (bool, error) {
 	return n > 0, err
 }
 
+// projectionHeadRecorded reports whether the store records a projection head at all. A store
+// without one predates the projection.
+func projectionHeadRecorded(q querier) (bool, error) {
+	var found bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM meta WHERE key='projection_head_seq')`).Scan(&found)
+	return found, err
+}
+
 // projectedHead answers the last event the projection covers, or 0 if none is recorded.
 func projectedHead(q querier) (int64, error) {
 	var value string
@@ -567,6 +575,10 @@ JOIN active_item_work a ON a.item_id=p.item_id WHERE 1=1`
 	if err != nil {
 		return nil, err
 	}
+	recorded, err := projectionHeadRecorded(r)
+	if err != nil {
+		return nil, err
+	}
 	through, err := r.EventHeadSeq()
 	if err != nil {
 		return nil, err
@@ -583,7 +595,9 @@ JOIN active_item_work a ON a.item_id=p.item_id WHERE 1=1`
 	if err != nil {
 		return nil, err
 	}
-	if head < through {
+	// Without a recorded head the gap is unknown, and reading it would fold the log from seq 0.
+	// The store is then unhealed, so the history of every active item was read above.
+	if recorded && head < through {
 		gap, err := gapEvents(r, head, through)
 		if err != nil {
 			return nil, err
