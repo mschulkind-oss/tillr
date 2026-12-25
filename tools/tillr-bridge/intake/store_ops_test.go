@@ -428,6 +428,13 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 	if upd.Status != contract.StatusTriaged || upd.TillrItemID != out.ItemID || upd.IdempotencyKey != outboxIdem {
 		t.Fatalf("unexpected outbox UpdateRequest: %+v", upd)
 	}
+	// D-ETB14: the queued triage comment names the door, never the internal item ID.
+	if want := "Triaged into tillr (request)."; upd.Comment != want {
+		t.Fatalf("triage comment = %q, want %q", upd.Comment, want)
+	}
+	if strings.Contains(upd.Comment, out.ItemID) {
+		t.Fatalf("triage comment names internal item %q: %q", out.ItemID, upd.Comment)
+	}
 }
 
 func TestIngestTicket3LayerDedupAndReopen(t *testing.T) {

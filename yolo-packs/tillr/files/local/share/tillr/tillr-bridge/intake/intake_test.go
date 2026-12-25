@@ -699,6 +699,25 @@ func TestRoutingRequestIdeaAndTriage(t *testing.T) {
 			t.Fatalf("outbox payload = %+v", upReq)
 		}
 
+		// D-ETB14: each queued triage comment names its door, never an internal item ID.
+		for extID, wantComment := range map[string]string{
+			"FAKE-1": "Triaged into tillr (request).",
+			"FAKE-2": "Triaged into tillr (idea).",
+			"FAKE-3": "Triaged into tillr (idea).",
+		} {
+			var raw string
+			if err := r.QueryRow(`SELECT payload_json FROM external_ticket_outbox WHERE external_id=? AND operation='update'`, extID).Scan(&raw); err != nil {
+				return err
+			}
+			var req contract.UpdateRequest
+			if err := json.Unmarshal([]byte(raw), &req); err != nil {
+				return err
+			}
+			if req.Comment != wantComment {
+				t.Fatalf("%s triage comment = %q, want %q", extID, req.Comment, wantComment)
+			}
+		}
+
 		var cursor string
 		if err := r.QueryRow(`SELECT cursor FROM external_ticket_cursors WHERE bridge_name='flapboard'`).Scan(&cursor); err != nil {
 			return err

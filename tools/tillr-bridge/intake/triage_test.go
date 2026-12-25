@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -106,6 +107,28 @@ func TestSemanticDuplicateUsesCurrentWork(t *testing.T) {
 	}
 	if items != 0 || updates != 1 {
 		t.Fatalf("duplicate items/updates = %d/%d, want 0/1", items, updates)
+	}
+	// The queued triage-route row is keyed by bridge, external ID, empty link and route version.
+	var routeKey, routeComment string
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		var raw string
+		if err := r.QueryRow(`SELECT idempotency_key, payload_json FROM external_ticket_outbox WHERE external_id = 'T-duplicate' AND operation = 'update'`).Scan(&routeKey, &raw); err != nil {
+			return err
+		}
+		var req contract.UpdateRequest
+		if err := json.Unmarshal([]byte(raw), &req); err != nil {
+			return err
+		}
+		routeComment = req.Comment
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := wantOutboundKey("triage-route", "fake", "T-duplicate", "", "1"); routeKey != want {
+		t.Fatalf("triage-route key = %q, want %q", routeKey, want)
+	}
+	if strings.Contains(routeComment, "item-7") {
+		t.Fatalf("triage-route comment names internal item: %q", routeComment)
 	}
 
 	candidates[0].Component = "roadmap sync"

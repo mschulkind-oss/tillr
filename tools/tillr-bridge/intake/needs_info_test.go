@@ -194,6 +194,16 @@ func TestNeedsInfoRoundTripUnblocking(t *testing.T) {
 	if inProgressOutbox != 1 {
 		t.Fatalf("inProgressOutbox = %d, want 1", inProgressOutbox)
 	}
+	// The in-progress row is keyed by the requester's reply comment, on the link's ID.
+	var inProgressKey string
+	if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT idempotency_key FROM external_ticket_outbox WHERE item_id = ? AND json_extract(payload_json, '$.status') = 'in_progress'`, itemID).Scan(&inProgressKey)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := wantOutboundKey("in-progress", "fb", "T-NI-1", "lnk-fb-T-NI-1-"+itemID, "c2"); inProgressKey != want {
+		t.Fatalf("in-progress key = %q, want %q", inProgressKey, want)
+	}
 
 	// 5. Re-syncing the same comment is idempotent (no duplicate addendum).
 	if _, err := eng.Sync(context.Background()); err != nil {
