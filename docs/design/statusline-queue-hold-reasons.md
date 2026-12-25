@@ -1,9 +1,10 @@
 ---
 title: "Add live hold reasons beside statusline queue counts"
 status: accepted
-stage: BUILT
-stage-since: 2026-12-24
-updated: 2026-12-24
+stage: DECIDED
+stage-since: 2026-12-25
+updated: 2026-12-25
+planning-actions: none
 tags:
   - tillr
   - tillr-view
@@ -12,7 +13,7 @@ tags:
   - readiness
   - queue
   - design
-summary: "Exposes live runnable supply, held counts, and grouped planner hold reasons beside queue inventory in tillr-view statusline text and --json by extending the contracted tools/tillr-drain/readiness and holdrules packages (item-scoped indexed dispatches reads plus pure queue classification and circuit-breaker detail labeling) and reading owner-only criteria for all queued items, without duplicating planner rules, changing starvation alerts, weakening any hold, scanning unindexed runs history, or changing dispatch, token ceilings, retry authorizations, session policy, or ordinary/express accounting."
+summary: "Exposes live runnable supply, held counts, and grouped planner hold reasons beside queue inventory in tillr-view statusline text and --json by extending the contracted tools/tillr-drain/readiness and holdrules packages (item-scoped indexed dispatches reads plus pure queue classification and circuit-breaker detail labeling) and reading owner-only criteria for all queued items, without duplicating planner rules, changing starvation alerts, weakening any hold, scanning unindexed runs history, or changing dispatch, token ceilings, retry authorizations, session policy, or ordinary/express accounting. Section 3.3 then replaces the word held in the rendered text with five queue buckets (ready, waiting, deferred, needs-owner, faulted) and labels capacity as lanes and express; that part is decided and not built."
 depends-on:
   - landing-principles.md
   - tillr-utility-contracts/tillr-view.md
@@ -23,9 +24,9 @@ vantage:
 
 # Add live hold reasons beside statusline queue counts
 
-**Status:** 2026-12-24. Built: `tools/tillr-drain/readiness/queue.go`, `holdrules.BaseReason`, and `tools/tillr-view/statusline_queue.go`. [Section 1](#1-diagnosis-on-20dbf2abccf35498371be25666e70e1df488079a) describes the tree before the change. Ground truth verified on `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, which is an ancestor of this design settlement) by inspecting `tools/tillr-view/statusline.go`, `tools/tillr-view/statusline_test.go`, `tools/tillr-drain/readiness/readiness.go`, `tools/tillr-drain/readiness/holds.go`, `tools/tillr-drain/holdrules/holdrules.go`, `tools/tillr-drain/ownercriteria/criteria.go`, `tools/tillr-drain/internal/runhistory/repeated_ending.go`, `tools/tillr-drain/internal/cutoffsplit/cutoffsplit.go`, `tools/tillr-item/schema/schema.go`, and `yolo-packs/tillr/files/extensions/tillr-status.ts`.
+**Status:** 2026-12-25. Built: `tools/tillr-drain/readiness/queue.go`, `holdrules.BaseReason`, and `tools/tillr-view/statusline_queue.go`. Not built: the five queue buckets and the `lanes`/`express` labels in [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6). A filed request carries that build, so this document sets `planning-actions: none` and no plan task is owed. After that build lands, the `design` seat sets `stage: BUILT` and removes `planning-actions`. [Section 1](#1-diagnosis-on-20dbf2abccf35498371be25666e70e1df488079a) describes the tree before the change. Ground truth verified on `20dbf2abccf35498371be25666e70e1df488079a` (the lane base, which is an ancestor of this design settlement) by inspecting `tools/tillr-view/statusline.go`, `tools/tillr-view/statusline_test.go`, `tools/tillr-drain/readiness/readiness.go`, `tools/tillr-drain/readiness/holds.go`, `tools/tillr-drain/holdrules/holdrules.go`, `tools/tillr-drain/ownercriteria/criteria.go`, `tools/tillr-drain/internal/runhistory/repeated_ending.go`, `tools/tillr-drain/internal/cutoffsplit/cutoffsplit.go`, `tools/tillr-item/schema/schema.go`, and `yolo-packs/tillr/files/extensions/tillr-status.ts`.
 
-**Design settlement:** This pass settles at `status: accepted`, `stage: DECIDED` with zero unanswered question directives under [Operating ruling 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents). The [companion build plan](./statusline-queue-hold-reasons-plan.md) is accepted at the same stage with `planning-actions: none` and defines two sequential single-module build slices (`slh1` in `tools/tillr-drain`, `slh2` in `tools/tillr-view`).
+**Design settlement:** The first pass settled at `status: accepted`, `stage: DECIDED` with zero unanswered question directives under [Operating ruling 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents). The [companion build plan](./statusline-queue-hold-reasons-plan.md) is accepted at the same stage with `planning-actions: none` and defines two sequential single-module build slices (`slh1` in `tools/tillr-drain`, `slh2` in `tools/tillr-view`).
 
 > **In short.** `tillr-view statusline` currently reports edge-unblocked `in-queue` inventory (`2 queued`) without consulting recorded planner holds or unanswered owner-only criteria — making a queue whose items are all held at the 15M generation token ceiling look like runnable supply. Routing compact queue classification through the established `tillr-drain/readiness`, `tillr-drain/holdrules`, and `tillr-drain/ownercriteria` contracts keeps queue inventory and existing starvation-alert behavior compatible while surfacing exact runnable supply, held counts, and grouped hold reasons (including generation token-budget holds) in both text and structured JSON using only bounded indexed reads.
 
@@ -33,7 +34,7 @@ vantage:
 
 **The shape.** One pure base-reason helper in [`tools/tillr-drain/holdrules`](../../tools/tillr-drain/holdrules/holdrules.go), one item-scoped indexed decision reader and pure queue-readiness classifier in [`tools/tillr-drain/readiness`](../../tools/tillr-drain/readiness/holds.go), and additive queue-hold fields plus compact text formatting in [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go) (paired with the existing indexed `ownercriteria.ReadOwnerCriteriaForItems` reader) — pinned on both sides of the utility boundary in `tools/tillr-drain/contract/` and `tools/tillr-view/contract/expects`.
 
-**Cost.** Adds two bounded indexed lookups inside `readStatusline`'s existing read-only transaction when `Queued > 0` (`dispatches` via `dispatches_item (item_id)` and `item_criteria` via `PRIMARY KEY (item_id, criterion_id)`, both in 400-ID chunks and issuing zero SQL queries when `Queued == 0`), plus three additive JSON fields on `statuslinePayload` (`runnable_queued`, `held_queued`, `queue_holds`). Zero changes to existing `starvation` alert policy, ANSI styling rules, dispatch, token ceilings, retry authorizations, session policy, ordinary/express lane accounting, or `yolo-packs/tillr/files/extensions/tillr-status.ts`.
+**Cost.** This paragraph describes the first build; [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) also edits `tillr-status.ts`. Adds two bounded indexed lookups inside `readStatusline`'s existing read-only transaction when `Queued > 0` (`dispatches` via `dispatches_item (item_id)` and `item_criteria` via `PRIMARY KEY (item_id, criterion_id)`, both in 400-ID chunks and issuing zero SQL queries when `Queued == 0`), plus three additive JSON fields on `statuslinePayload` (`runnable_queued`, `held_queued`, `queue_holds`). Zero changes to existing `starvation` alert policy, ANSI styling rules, dispatch, token ceilings, retry authorizations, session policy, ordinary/express lane accounting, or `yolo-packs/tillr/files/extensions/tillr-status.ts`.
 
 **Start at [Section 2](#2-drain-readiness-contract-for-queue-hold-classification-d-slh1-d-slh2)** — the contracted drain reader and pure classifier that keep planner rules out of `tillr-view`.
 
@@ -63,7 +64,7 @@ Inspecting the live tree establishes four concrete facts behind the `TILLR-489` 
    - `statusline` guarantees bounded indexed queries with no full-table scans (package doc of [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go)).
    - Inspecting `tools/tillr-run/schema/ddl/ddl.go` and `tools/tillr-drain/internal/runhistory/repeated_ending.go` (`ReadCircuitBreakerStatesForItems`) shows that `runs` has no `item_id` index and `ReadCircuitBreakerStatesForItems` executes a `json_extract(payload, '$.item_id')` query over `events`, while also importing `tillr-item/item` and `tillr-run/run`.
    - By contrast, `dispatches` is indexed on `item_id` (`dispatches_item`) and `item_criteria` has `PRIMARY KEY (item_id, criterion_id)`. Reading them via contracted `tools/tillr-drain/readiness` and `tools/tillr-drain/ownercriteria` keeps `statusline` strictly `O(queued_items)` using indexed 400-ID chunked lookups without duplicating planner breaker rules or importing `drain` (`D-GR47`).
-   - Also verified: `formatStatuslineWidget` in [`yolo-packs/tillr/files/extensions/tillr-status.ts`](../../yolo-packs/tillr/files/extensions/tillr-status.ts) splits `payload.text` on `" · "` directly and does not rebuild the queue segment from `queued`/`blocked`, so updating `statusline.go` automatically surfaces live hold reasons in the Pi footer without changing `tillr-status.ts`.
+   - Also verified: `formatStatuslineWidget` in [`yolo-packs/tillr/files/extensions/tillr-status.ts`](../../yolo-packs/tillr/files/extensions/tillr-status.ts) splits `payload.text` on `" · "` directly and does not rebuild the queue segment from `queued`/`blocked`, so updating `statusline.go` automatically surfaces live hold reasons in the Pi footer without changing `tillr-status.ts`. That held for the first build only: the segment order and colors in that file match on the old words, so [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) changes them.
 
 ---
 
@@ -172,6 +173,9 @@ On `statuslinePayload`:
 
 ### 3.2 Compact text rendering and unchanged starvation alert policy (`D-SLH4`)
 
+> [!NOTE]
+> [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) replaces the queue text below. The tree now renders `<ready> ready (<held> held)`, not the longer form recorded here; see `statuslineQueuedCount` in [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go).
+
 1. **Queue segment formatting (`statuslineQueuedCount` in [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go)):**
    - Base inventory prefix is unchanged: `"<Queued> queued"` when `AdmittedQueued == nil`, `"<Admitted>/<Queued> queued"` when `AdmittedQueued != nil`, `"0/0 queued"` when `Queued == 0 && AdmittedQueued != nil && *AdmittedQueued == 0`, and `""` when `Queued == 0 && AdmittedQueued == nil`.
    - **When to append the hold parenthetical:**
@@ -202,6 +206,60 @@ On `statuslinePayload`:
 2. **Utility contract expectations:**
    - Declare the new `symbol readiness ...` entries used by `tools/tillr-view` in [`tools/tillr-view/contract/expects`](../../tools/tillr-view/contract/expects) (where `symbol ownercriteria ReadOwnerCriteriaForItems` is already declared) so `TestContractExpectedReaderSymbols` in `tools/tillr-view/contract_test.go` passes.
 
+### 3.3 Five queue buckets and capacity labels (`D-SLH5`, `D-SLH6`)
+
+**Not built.** This section replaces the queue text and the starvation alert's wording in [Section 3.2](#32-compact-text-rendering-and-unchanged-starvation-alert-policy-d-slh4), and the rule in [Section 4](#4-state-ownership-concurrency-failure-modes-and-boundaries) against editing `tillr-status.ts`. The JSON fields in [Section 3.1](#31-additive-json-contract-d-slh3) do not change.
+
+"Held" says that an item is not running, but not who must act. The rendered line instead puts each queued item in exactly one of five **buckets** (a term coined here for the operator-facing groups):
+
+| Bucket | What it tells the operator |
+| :--- | :--- |
+| `ready` | The planner would start the item now, or as soon as a slot is free. |
+| `waiting` | Other work, a set time or the loop's next pass will move it. |
+| `deferred` | Someone chose to put it off: a milestone cutoff, the Icebox, a paused intake source, or an item not marked ready. |
+| `needs-owner` | Only the owner can move it. |
+| `faulted` | Something is broken or unexplained, and someone other than the owner must repair it. |
+
+**One mapping, in the drain (`D-SLH5`).** `holdrules.go` has eight display classes and no buckets, so the build adds `Bucket(reason string) string` to [`tools/tillr-drain/holdrules`](../../tools/tillr-drain/holdrules/holdrules.go). It looks the reason up with `For` and applies the first row that matches:
+
+| Order | The hold's rule | Bucket |
+| :--- | :--- | :--- |
+| 1 | `Class` is `parked`, or `HandlerID` is `rung:owner:parked` | `deferred` |
+| 2 | `Class` is `needs you` and `HandlerKind` is `HandlerOwner` | `needs-owner` |
+| 3 | `Class` is `waits on work`, `waits on the loop`, `ready` or `moving` | `waiting` |
+| 4 | anything else: `needs you` with another handler, `needs a cause`, `alarm`, or an unknown reason | `faulted` |
+
+- **`ready` is not a result of `Bucket`.** It is the existing `runnable_queued` count, so the text never claims more supply than the planner does. A hold whose class is `ready` or `moving` still needs another pass and counts as `waiting`.
+- **The buckets cannot overlap.** A queued item is either runnable or in one hold group, and each group's reason has one bucket.
+- **The bucket is computed when the line is read.** It is not saved in `queue_disposition`, so rows written by an older drain still classify.
+- **`needs you` splits by handler** because many of its rows, such as `node-failed` and `retry-circuit-breaker`, are cleared by the coordinating session or a designer. Calling those `needs-owner` would be false.
+- **`alarm` is `faulted`**, including `backend-window` (a model quota that is used up), because the display table already marks it as an alarm.
+
+**What the line shows (`D-SLH6`).**
+
+1. **Capacity:** `tillr <running>/<limit> lanes · <running>/<limit> express`. The existing rules for a missing limit, a count above the express limit and an unused express pool stay: `tillr 3 lanes`, `12 express`, and no express segment.
+2. **Current queue:** one segment per bucket, in the order `ready`, `waiting`, `deferred`, `needs-owner`, `faulted`. For example: `4 ready · 2 waiting · 1 needs-owner`.
+3. **Zero counts:** `ready` shows whenever a current partition covers a non-empty queue, including `0 ready`. The other four are left out at zero, so a missing bucket means zero. A comment on the formatter repeats this rule.
+4. **Blocked items:** the `<n> blocked` segment goes away and its count joins `waiting`, because those items wait for other items. With a current partition, the five counts add up to `queued + blocked`.
+5. **No current partition:** `<n> queued (readiness unavailable)` stays. An older partition reads `<n> queued (last planned 1m ago, 1 covered: 1 ready, 1 faulted)`, with commas inside the parentheses because ` · ` separates segments. In both cases, blocked items follow as their own `<n> waiting` segment. The formatter gets the older partition's hold groups through a Go field that is not written to JSON.
+6. **Starvation alert:** `starved: 0 ready (<item id>)`. The stuck count stays in the JSON, and the bucket segments beside the alert show where those items are. When the alert fires does not change.
+
+The cutoff segment (`cutoff v0.9 (5 past cutoff)`) does not change: it describes the cutoff, and the same items count as `deferred`.
+
+**JSON stays compatible.** `held_queued`, `queue_holds`, `blocked`, `stuck_held` and `queue_last_planned.held` keep their names and values, because they are a published contract. The ban on "held" covers the text people read: the `tillr-view statusline` line, the JSON `text` field that copies it, and the Pi footer. Item titles and ids are printed as written.
+
+**The Pi footer** splits `payload.text` into segments, then sorts and colors them, so [`tillr-status.ts`](../../yolo-packs/tillr/files/extensions/tillr-status.ts) needs three edits. `priority` recognizes `<n> express` at the old `exp` level. It gives the five bucket segments and any `<n> queued` segment the old queue level. `styleSegment` drops ` blocked` and ` held`, and paints `needs-owner` and `faulted` as warnings.
+
+**Tests the build owes:**
+
+- In `tools/tillr-drain/holdrules`: every row in `Rules`, plus `Unknown`, gets one of the four hold buckets, with one named example for each row of the mapping table.
+- In `tools/tillr-view`: all five buckets in one line, zero counts, blocked items, an older partition, the starvation alert, both capacity labels, and no "held" in any of those lines.
+- In [`tests/tillr-status.test.mjs`](../../tests/tillr-status.test.mjs): segment order and color for the new text, and no "held" in the footer.
+
+`Bucket` also joins `tools/tillr-drain/contract/readers/holdrules.txt` and `tools/tillr-view/contract/expects`, and the pack mirrors of both modules are synced.
+
+**Outside this change:** the rest of Milestone 5 in the [roadmap](../roadmap.md), including the wording of `why` and `status`.
+
 ---
 
 ## 4. State ownership, concurrency, failure modes, and boundaries
@@ -216,14 +274,17 @@ On `statuslinePayload`:
   - Unrecognized future hold reason in `dispatches`: falls back to `holdrules.Unknown` (`Class: "needs a cause"`) with trimmed raw reason string so it is never hidden as runnable.
   - Duplicate or multiple `dispatches` rows for one item: `ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY dispatched_at DESC, decision_id DESC) = 1` selects deterministically one latest non-audit decision.
 - **Explicit non-goals (forbidden changes):**
-  - Do **not** alter `out.Starvation` alert policy or `styleStatuslineText` ANSI styling rules.
+  - Do **not** alter `out.Starvation` alert policy (when the alert fires) or `styleStatuslineText` ANSI styling rules. [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) changes only the alert's wording.
   - Do **not** alter planner dispatch ordering, the `15_000_000`-token generation ceiling, `CircuitBreakerState` evaluation, retry authorizations, session policy, or ordinary/express lane accounting (`RunningLanes`, `TargetLanes`, `ExpressRunningLanes`, `ExpressTargetLanes`).
-  - Do **not** edit `yolo-packs/tillr/files/extensions/tillr-status.ts` (it already renders `payload.text` segments directly).
+  - **Replaced on 2026-12-25 by [`D-SLH6`](#D-SLH6) (designer):** the first build was told not to edit `yolo-packs/tillr/files/extensions/tillr-status.ts`. The [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) build makes the three edits listed there, and no others, in that file.
   - Do **not** touch `item-tillr-utility-contracts-t19` (`RI-04` migration of `status`/`waiting`/`why` readers).
 
 ---
 
 ## 5. What done looks like
+
+> [!NOTE]
+> [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) replaces the queue text in these examples. Their JSON values still apply.
 
 An operator (or automated test) inspecting `tillr-view statusline` and `tillr-view statusline --json` observes:
 
@@ -256,4 +317,6 @@ All entries below are **designer's decisions** (synthesized from the filed opera
 | <a id="D-SLH1"></a>`D-SLH1` | **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Add `holdrules.BaseReason(reason string) string` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) sharing one prefix-matching implementation with `holdrules.For`, and export it in `tools/tillr-drain/contract/readers/holdrules.txt`. **Rejected:** duplicating hold-reason prefix parsing inside `tools/tillr-view/statusline.go`. | 2026-12-24, designer, from filed request | [Section 2.1](#21-single-canonical-base-reason-extractor-in-holdrules-d-slh1) | Yes |
 | <a id="D-SLH2"></a>`D-SLH2` | **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Extend [`tools/tillr-drain/readiness`](../../tools/tillr-drain/readiness/holds.go) with chunked indexed `ReadLatestDecisionsForItems` (`dispatches_item` index, 400-ID chunks, zero queries on empty queue) and pure `ClassifyQueue` + `ClassifyCircuitBreakerKind` (cutoff precedence, `owner-only-owed` lift and no-decision owner-criterion parity, `ready`/`moving` and the live `agent-limit`/`no-lane` capacity waits falling through to `OwnerOwed` before runnable (while historical `capacity` remains held), breaker sub-kinds `"token-budget"` / `"attempts+token-budget"` / `"failed-attempts"` / `"design-churn"` / `"ping-pong"` / `"non-converging"`, deterministic `Count` DESC / `Label` ASC / `Reason` ASC / `Kind` ASC sort), pinned by contract readers, `contract/readiness/holds.json`, and a cross-check test against `runhistory.CircuitBreakerState.Reason()`. **Rejected:** calling `runhistory.ReadCircuitBreakerStatesForItems` on every statusline poll (unindexed `runs` and `json_extract` event scans violate statusline's bounded indexed-query contract and pull `tillr-item/item` + `tillr-run/run` into `readiness`), or adding `StuckHeld`/`StuckHeldIDs` fields to `QueueSummary` for a starvation alert change not requested by `TILLR-489` c2. | 2026-12-24, designer, from filed request | [Section 2.2](#22-item-scoped-indexed-decision-reader-and-pure-queue-classifier-in-readiness-d-slh2) | Yes |
 | <a id="D-SLH3"></a>`D-SLH3` | **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Extend `statuslinePayload` in [`tools/tillr-view/statusline.go`](../../tools/tillr-view/statusline.go) additively with `runnable_queued`, `held_queued`, and `queue_holds` (`{reason, kind?, label, class, count}`), preserving existing `queued`, `admitted_queued`, `blocked`, `starvation`, and ordinary/express lane semantics, enforcing `runnable_queued + held_queued == queued` and `sum(queue_holds.count) == held_queued` in one `s.ReadTx` snapshot, and querying `ownercriteria.ReadOwnerCriteriaForItems(r, queuedIDs)` (indexed PK lookup, 400-ID chunks) for all queued items whenever `len(queuedItems) > 0` so unanswered owner-only criteria are never miscounted as runnable before a planner pass writes `owner-only-owed`. **Rejected:** redefining `queued` to exclude held items (breaks queue-inventory compatibility), adding conflicting `admitted_held` counters whose text and JSON counts disagree, or gating `ReadOwnerCriteriaForItems` on an existing `owner-only-owed` decision in `dispatches` (which misreports owner-held items as runnable before the planner records a hold). | 2026-12-24, designer, from filed request | [Section 3.1](#31-additive-json-contract-d-slh3) | Yes |
-| <a id="D-SLH4"></a>`D-SLH4` | **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Render compact hold details beside queue inventory as `<base> (<runnable> runnable, <held> held: <top 3 count+label>[, +<rest> other])` whenever `HeldQueued > 0 && (AdmittedQueued == nil || RunnableQueued < *AdmittedQueued)` (keeping healthy `"N queued"` and healthy-cutoff `"M/N queued"` unchanged), while leaving `readStatusline`'s existing `out.Starvation` alert policy, `styleStatuslineText`, and `yolo-packs/tillr/files/extensions/tillr-status.ts` completely unchanged. **Rejected:** showing hold reasons only when a milestone cutoff is configured, or adding a non-cutoff `starved:` alert (or yellow warning styling) for valid generation token-budget holds beyond the requested queue display. | 2026-12-24, designer, from filed request | [Section 3.2](#32-compact-text-rendering-and-unchanged-starvation-alert-policy-d-slh4) | Yes |
+| <a id="D-SLH4"></a>`D-SLH4` | **Partly replaced by [`D-SLH6`](#D-SLH6) on 2026-12-25 (designer). The queue text is replaced: `statuslineQueuedCount` no longer renders the form below. The clause that leaves `tillr-status.ts` unchanged is replaced too: its `priority` and `styleSegment` match `exp`, `blocked` and `held`. The starvation alert conditions and `styleStatuslineText` stand.** **Designer's decision (from filed request `TILLR-489` c2); owner may overturn.** Render compact hold details beside queue inventory as `<base> (<runnable> runnable, <held> held: <top 3 count+label>[, +<rest> other])` whenever `HeldQueued > 0 && (AdmittedQueued == nil || RunnableQueued < *AdmittedQueued)` (keeping healthy `"N queued"` and healthy-cutoff `"M/N queued"` unchanged), while leaving `readStatusline`'s existing `out.Starvation` alert policy, `styleStatuslineText`, and `yolo-packs/tillr/files/extensions/tillr-status.ts` completely unchanged. **Rejected:** showing hold reasons only when a milestone cutoff is configured, or adding a non-cutoff `starved:` alert (or yellow warning styling) for valid generation token-budget holds beyond the requested queue display. | 2026-12-24, designer, from filed request | [Section 3.2](#32-compact-text-rendering-and-unchanged-starvation-alert-policy-d-slh4) | Yes |
+| <a id="D-SLH5"></a>`D-SLH5` | **Designer's decision (from the filed five-bucket footer request); owner may overturn.** Add `holdrules.Bucket`, which maps each hold reason to `waiting`, `deferred`, `needs-owner` or `faulted` from its rule's class and handler; `ready` is the existing runnable count. **Rejected:** mapping by class alone (it would call work for the coordinating session or a designer `needs-owner`), a mapping inside `tillr-view` (it would copy drain rules), and saving the bucket in `queue_disposition` (older rows would have none). | 2026-12-25, designer, from filed request | [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) | No |
+| <a id="D-SLH6"></a>`D-SLH6` | **Designer's decision (from the filed five-bucket footer request); owner may overturn.** Render capacity as `lanes` and `express`, and the queue as one segment per bucket. Always show `ready` for a current non-empty queue, leave out the other buckets at zero, count blocked items as `waiting`, and keep every JSON field. **Rejected:** renaming `held_queued` and `queue_holds` (it breaks a published contract), and showing all five buckets at zero (it crowds a line that is cut off at the right). | 2026-12-25, designer, from filed request | [Section 3.3](#33-five-queue-buckets-and-capacity-labels-d-slh5-d-slh6) | No |
