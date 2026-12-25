@@ -276,6 +276,28 @@ func TestExecColdStartWritesHarnessSessionReportAndUsage(t *testing.T) {
 	}
 }
 
+const pauseFileHangGuard = 5 * time.Minute
+
+// waitForPauseFile polls until exec has written the pause file. The limit is a hang
+// guard only: a normal wait ends in milliseconds, so a fixed short deadline would
+// flake on a loaded machine. On a hang it returns and the state assertions report it.
+func waitForPauseFile(path string) {
+	guard := time.NewTimer(pauseFileHangGuard)
+	defer guard.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		select {
+		case <-guard.C:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func TestExecPauseAtTurnGapAndResumeContinuesSameSession(t *testing.T) {
 	var (
 		mu          sync.Mutex
@@ -339,7 +361,7 @@ func TestExecPauseAtTurnGapAndResumeContinuesSameSession(t *testing.T) {
 	storePath := filepath.Join(tmp, "state.db")
 	laneRoot := filepath.Join(tmp, "lanes")
 	sessionID := "22222222-2222-4222-8222-222222222222"
-	stageNativeLane(t, laneRoot, "lane-1", sessionID)
+	laneDir, _, _ := stageNativeLane(t, laneRoot, "lane-1", sessionID)
 
 	ctx := context.Background()
 	s, err := store.Open(ctx, storePath, true)
@@ -359,12 +381,15 @@ func TestExecPauseAtTurnGapAndResumeContinuesSameSession(t *testing.T) {
 		WorkingDir: run.WorktreeDir,
 	}
 
-	// Request a pause as soon as turn 1 reaches the provider, then release turn 1.
+	// Request a pause as soon as turn 1 reaches the provider, then release turn 1 only
+	// once exec has written TILLR_PAUSE_REQUEST. A fixed sleep here raced exec's poll
+	// under load, so turn 1 could finish before the pause was visible and the run
+	// continued to a second provider call instead of pausing at the gap.
+	pausePath := filepath.Join(run.ScratchDir(laneDir, req.RunID), "pause-request")
 	go func() {
 		<-turn1Active
 		_ = run.RequestPause(ctx, s, req.RunID, 30*time.Second, time.Now().UTC())
-		// Wait briefly so exec observes run.pause-request and writes TILLR_PAUSE_REQUEST.
-		time.Sleep(150 * time.Millisecond)
+		waitForPauseFile(pausePath)
 		close(releaseTurn)
 	}()
 
