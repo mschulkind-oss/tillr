@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -140,7 +141,11 @@ func TestWatchdogSampleRule(t *testing.T) {
 }
 
 // A real child prints one line per injected clock sample; the sampler uses an
-// acknowledgment pipe, not sleeps or CPU work, to know the log has been written.
+// acknowledgment pipe, not sleeps, to know the child has printed. The child's output
+// reaches the log through exec's copier goroutine, which may land after the
+// acknowledgment, so each sample also waits for its own heartbeat bytes in the log.
+// Without that wait, a run of sixty samples that each stat before the copy lands is
+// indistinguishable from a silent child and trips the stall rule.
 func runHeartbeatCheck(t *testing.T, tier string, command []string) VerdictCheck {
 	t.Helper()
 	dir := scratch(t, "watchdog-heartbeats")
@@ -199,6 +204,25 @@ func runHeartbeatCheck(t *testing.T, tier string, command []string) VerdictCheck
 				if _, err := ackR.Read(ack[:]); err != nil {
 					inputW.Close()
 					return watchSample{}, err
+				}
+				// Each heartbeat line is exactly "heartbeat\n" (10 bytes).
+				want := n * int64(len("heartbeat\n"))
+				const hangGuard = 5 * time.Minute
+				deadline := time.Now().Add(hangGuard)
+				for {
+					info, err := log.Stat()
+					if err != nil {
+						inputW.Close()
+						return watchSample{}, err
+					}
+					if info.Size() >= want {
+						break
+					}
+					if time.Now().After(deadline) {
+						inputW.Close()
+						return watchSample{}, errors.New("heartbeat bytes never reached the log")
+					}
+					runtime.Gosched()
 				}
 			}
 			if n == 70 {
