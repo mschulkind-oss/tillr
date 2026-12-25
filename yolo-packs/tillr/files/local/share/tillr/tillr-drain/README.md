@@ -1015,8 +1015,12 @@ do not close a backend.
 An infrastructure failure holds the item as `backend-closed`, naming the backend in
 `deferred_by`. Recovery admits the work only on its original backend. A repeat of the same
 failure (backend, end cause and normalized error words) holds the item as
-`infrastructure-repeat` until `tillr drain clear-fault`. No automatic probe or timer spends
-work on a closed backend.
+`infrastructure-repeat`. The loop clears that hold itself once the recorded backend reopens
+on a passing probe or a later non-infrastructure run, with no failover to another backend
+and no timer or retry count. A returning repeat waits for a changed-inputs probe or a manual
+probe. `tillr drain clear-fault` stays the explicit override. The loop probes a closed backend
+on its own, after the closing outcome and on bounded transient backoff; the input-change
+re-probe and the `falsified-by-repeat` guard apply to those probes.
 
 A run that resumed a session the harness no longer has ends with the same "no conversation
 found" diagnostic every time. That ending is not a repeat of an infrastructure failure: it

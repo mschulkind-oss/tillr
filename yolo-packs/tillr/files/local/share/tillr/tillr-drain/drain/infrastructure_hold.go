@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -385,4 +386,351 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 			"identical infrastructure endings: "+prior.Detail+"; "+failure.Detail)
 	})
 	return held, err
+}
+
+// infraRecoveryEvidence is the qualifying post-failure evidence that reopened a backend.
+type infraRecoveryEvidence struct {
+	Kind  string // "backend-probe" or "backend-outcome"
+	Seq   int64
+	Probe policy.BackendProbePayload
+}
+
+// infraClearedFact is the part of an earlier item-fault clear this pass compares against.
+type infraClearedFact struct {
+	Seq                                        int64
+	By, AutoClear, Backend, Node, Cause, Words string
+	InputsDigest                               string
+	SessionCollision                           bool
+}
+
+// infraRecoveredClear is one active infrastructure-repeat fault whose backend has recovered.
+type infraRecoveredClear struct {
+	Fault    ItemFault
+	Failure  infrastructureFailure
+	Recovery infraRecoveryEvidence
+	Work     *pendingWork
+}
+
+// releaseRecoveredInfrastructureRepeatFaults clears an active infrastructure-repeat fault once its
+// recorded backend has reopened on qualifying evidence after the failing run (D-OD21). It never fails
+// over, never counts retries, and never reads elapsed time. A returning identical fault needs a
+// changed-inputs or manual probe; see infraRecoveryQualifies.
+func (l *Loop) releaseRecoveredInfrastructureRepeatFaults(ctx context.Context) error {
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	var candidates []infraRecoveredClear
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		var err error
+		candidates, err = l.recoveredInfrastructureClears(tx)
+		return err
+	})
+	r.Close()
+	if err != nil || len(candidates) == 0 {
+		return err
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []infraRecoveredClear
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := l.recoveredInfrastructureClears(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, c := range current {
+			f := c.Fault
+			extra := map[string]any{
+				autoClearField:      infrastructureRepeatAutoClearKind,
+				"effective_run_id":  f.RunID,
+				"effective_lane_id": f.LaneID,
+				"backend":           c.Failure.Backend,
+				"node":              c.Failure.Node,
+				"cause":             c.Failure.Cause,
+				"words":             c.Failure.Words,
+				"recovery_kind":     c.Recovery.Kind,
+				"recovery_seq":      c.Recovery.Seq,
+			}
+			if c.Failure.Collision {
+				extra["session_collision"] = true
+			}
+			if c.Recovery.Kind == "backend-probe" {
+				extra["inputs_digest"] = c.Recovery.Probe.InputsDigest
+			}
+			if err := clearItemFaultWith(tx, f, at, "drain", extra); err != nil {
+				return err
+			}
+			if err := l.releaseInactiveExaminationTx(tx, c.Work, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, c)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, c := range cleared {
+			l.reportf("loop: cleared %s hold on %s: backend %s recovered (%s)\n",
+				ReasonInfrastructureRepeat, c.Fault.ItemID, c.Failure.Backend, c.Recovery.Kind)
+		}
+	}
+	return err
+}
+
+// recoveredInfrastructureClears lists the active infrastructure-repeat faults that may clear now.
+// Faults with an explicit item clearing fact stay with clearLandedItemFaults.
+func (l *Loop) recoveredInfrastructureClears(r *store.Reader) ([]infraRecoveredClear, error) {
+	faults, err := ReadItemFaults(r)
+	if err != nil {
+		return nil, err
+	}
+	var open map[string]backendOutcome
+	var works map[string]*pendingWork
+	loaded := false
+	var out []infraRecoveredClear
+	for _, f := range faults {
+		if f.Reason != ReasonInfrastructureRepeat || (f.ClearKind != "" && f.ClearKind != "none") || f.RunID == "" {
+			continue
+		}
+		failure, err := readRecordedInfrastructureFailure(r, f.ItemID, "$.run_id", f.RunID)
+		if err != nil {
+			return nil, err
+		}
+		if failure.Backend == "" {
+			continue
+		}
+		if !loaded {
+			loaded = true
+			closed, err := readInfrastructureClosedFrom(r, nil)
+			if err != nil {
+				return nil, err
+			}
+			open = closed
+			works, err = readPending(r)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if _, isClosed := open[failure.Backend]; isClosed {
+			continue
+		}
+		afterSeq, err := runFinishSeq(r, f)
+		if err != nil {
+			return nil, err
+		}
+		recovery, ok, err := infraRecovery(r, f, failure, afterSeq)
+		if err != nil || !ok {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		w := works[f.ItemID]
+		runID, laneID := autoClearEffective(f, w)
+		again, err := autoClearRecorded(r, infrastructureRepeatAutoClearKind, f.ItemID, runID, laneID)
+		if err != nil {
+			return nil, err
+		}
+		if again {
+			// One marked clear per effective run: a returning fault on the same run stays held.
+			continue
+		}
+		out = append(out, infraRecoveredClear{Fault: f, Failure: failure, Recovery: recovery, Work: w})
+	}
+	return out, nil
+}
+
+// runFinishSeq is the sequence of the failing run's run.finish event, or the fault's own sequence
+// when that event is missing. A probe ending after this point is evidence about the failure.
+func runFinishSeq(r *store.Reader, f ItemFault) (int64, error) {
+	var seq int64
+	err := r.QueryRow(`SELECT seq FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, run.FinishKind, f.RunID).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return f.Seq, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+// infraRecovery returns the newest qualifying recovery evidence on the failure's backend.
+func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, afterSeq int64) (infraRecoveryEvidence, bool, error) {
+	returning, prior, err := infraPriorClears(r, f, failure)
+	if err != nil {
+		return infraRecoveryEvidence{}, false, err
+	}
+	// Read the passing probes before judging them: the judgement runs its own queries.
+	type probeRow struct {
+		seq int64
+		p   policy.BackendProbePayload
+	}
+	var probeRows []probeRow
+	probes, err := r.Query(`SELECT seq, payload FROM events WHERE kind=? AND object_id=? AND seq>? AND json_extract(payload,'$.success')=1 ORDER BY seq DESC`,
+		backendProbeKind, failure.Backend, afterSeq)
+	if err != nil {
+		return infraRecoveryEvidence{}, false, err
+	}
+	for probes.Next() {
+		var seq int64
+		var raw []byte
+		if err := probes.Scan(&seq, &raw); err != nil {
+			probes.Close()
+			return infraRecoveryEvidence{}, false, err
+		}
+		var p policy.BackendProbePayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			probes.Close()
+			return infraRecoveryEvidence{}, false, err
+		}
+		probeRows = append(probeRows, probeRow{seq: seq, p: p})
+	}
+	err = probes.Err()
+	probes.Close()
+	if err != nil {
+		return infraRecoveryEvidence{}, false, err
+	}
+	for _, row := range probeRows {
+		// A stale probe started for an earlier closure cannot clear a newer fault.
+		if row.p.ClosingOutcomeSeq != 0 && row.p.ClosingOutcomeSeq < afterSeq && row.seq <= f.Seq {
+			continue
+		}
+		ev := infraRecoveryEvidence{Kind: "backend-probe", Seq: row.seq, Probe: row.p}
+		ok, err := infraRecoveryQualifies(r, ev, f, failure, returning, prior)
+		if err != nil {
+			return infraRecoveryEvidence{}, false, err
+		}
+		if ok {
+			return ev, true, nil
+		}
+	}
+	if returning {
+		// A returning fault clears only on a probe with changed inputs or an explicit manual probe.
+		return infraRecoveryEvidence{}, false, nil
+	}
+	outcomes, err := r.Query(`SELECT seq, payload FROM events WHERE kind=? AND object_id=? AND seq>? AND json_extract(payload,'$.closes')=0 ORDER BY seq DESC`,
+		backendOutcomeKind, failure.Backend, afterSeq)
+	if err != nil {
+		return infraRecoveryEvidence{}, false, err
+	}
+	defer outcomes.Close()
+	for outcomes.Next() {
+		var seq int64
+		var raw []byte
+		if err := outcomes.Scan(&seq, &raw); err != nil {
+			return infraRecoveryEvidence{}, false, err
+		}
+		var o struct {
+			TerminalSeq int64               `json:"terminal_seq"`
+			Class       policy.AttemptClass `json:"class"`
+		}
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return infraRecoveryEvidence{}, false, err
+		}
+		if o.Class == policy.AttemptInfrastructure || o.Class == policy.AttemptInterrupted {
+			continue
+		}
+		if o.TerminalSeq != 0 && o.TerminalSeq <= afterSeq {
+			continue
+		}
+		return infraRecoveryEvidence{Kind: "backend-outcome", Seq: seq}, true, nil
+	}
+	return infraRecoveryEvidence{}, false, outcomes.Err()
+}
+
+// infraPriorClears reports whether an earlier matching automatic clear exists for this fault's
+// identity, and returns those clears so their digests can be refused. Only clears after the latest
+// non-drain clear of ReasonInfrastructureRepeat count, so an operator clear resets the guard.
+func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailure) (bool, []infraClearedFact, error) {
+	rows, err := r.Query(`SELECT seq, payload FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq`, itemFaultClearedKind, f.ItemID)
+	if err != nil {
+		return false, nil, err
+	}
+	defer rows.Close()
+	var all []infraClearedFact
+	boundary := int64(0)
+	for rows.Next() {
+		var seq int64
+		var raw []byte
+		if err := rows.Scan(&seq, &raw); err != nil {
+			return false, nil, err
+		}
+		var p struct {
+			Reason           string `json:"reason"`
+			By               string `json:"by"`
+			AutoClear        string `json:"auto_clear"`
+			Backend          string `json:"backend"`
+			Node             string `json:"node"`
+			Cause            string `json:"cause"`
+			Words            string `json:"words"`
+			InputsDigest     string `json:"inputs_digest"`
+			SessionCollision bool   `json:"session_collision"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return false, nil, err
+		}
+		if p.Reason == ReasonInfrastructureRepeat && p.By != "drain" {
+			boundary = seq
+		}
+		all = append(all, infraClearedFact{Seq: seq, By: p.By, AutoClear: p.AutoClear, Backend: p.Backend, Node: p.Node,
+			Cause: p.Cause, Words: p.Words, InputsDigest: p.InputsDigest, SessionCollision: p.SessionCollision})
+	}
+	if err := rows.Err(); err != nil {
+		return false, nil, err
+	}
+	var prior []infraClearedFact
+	for _, c := range all {
+		if c.Seq <= boundary || c.AutoClear != infrastructureRepeatAutoClearKind {
+			continue
+		}
+		if c.Backend != failure.Backend || c.Node != failure.Node || c.Cause != failure.Cause {
+			continue
+		}
+		if failure.Collision {
+			if !c.SessionCollision {
+				continue
+			}
+		} else if c.Words != failure.Words {
+			continue
+		}
+		prior = append(prior, c)
+	}
+	return len(prior) > 0, prior, nil
+}
+
+// infraRecoveryQualifies applies the D-OD21 guards to one passing probe. A changed-inputs probe is an
+// input-change probe with a digest, or a loop-change probe whose digest no earlier probe of the same
+// closure carries. A manual probe names a non-drain actor and trigger "manual".
+func infraRecoveryQualifies(r *store.Reader, ev infraRecoveryEvidence, f ItemFault, failure infrastructureFailure, returning bool, prior []infraClearedFact) (bool, error) {
+	p := ev.Probe
+	manual := p.Trigger == "manual" && p.Actor != "" && p.Actor != policy.ProbeActorDrain
+	changed := false
+	if p.InputsDigest != "" {
+		switch p.Trigger {
+		case policy.ProbeTriggerInputChange:
+			changed = true
+		case policy.ProbeTriggerLoopChange:
+			var seen int64
+			if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND seq<? AND json_extract(payload,'$.closing_outcome_seq')=? AND json_extract(payload,'$.inputs_digest')=?`,
+				backendProbeKind, failure.Backend, ev.Seq, p.ClosingOutcomeSeq, p.InputsDigest).Scan(&seen); err != nil {
+				return false, err
+			}
+			changed = seen == 0
+		}
+	}
+	if returning {
+		for _, c := range prior {
+			if changed && c.InputsDigest == p.InputsDigest {
+				return false, nil
+			}
+		}
+		return changed || manual, nil
+	}
+	if strings.HasPrefix(f.Detail, "adapter fault: ") || strings.HasPrefix(f.Detail, "session-id collision persisted after a fresh UUID: ") {
+		return changed || manual, nil
+	}
+	return true, nil
 }

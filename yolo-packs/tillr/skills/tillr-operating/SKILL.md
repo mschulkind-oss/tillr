@@ -131,8 +131,10 @@ run and cause in `tillr drain why` or `tillr view waiting`, repair the backend,
 then record a successful `tillr drain probe-backend --store .tillr/state.db --backend <name>`
 (which derives the adapter's `--probe` smoke check from the active policy, or accepts an
 explicit `-- <command>`). If the same failure
-recurs, `infrastructure-repeat` names both runs. Reopening the backend does not
-clear that item hold; repair the cause before using `tillr drain clear-fault`.
+recurs, `infrastructure-repeat` names both runs. The loop clears that hold when the
+recorded backend reopens on a passing probe or a later non-infrastructure run. A returning
+repeat waits for a changed-inputs probe or a manual probe. Repair the cause first;
+`tillr drain clear-fault` remains the explicit override.
 
 When `tillr-drain` probes a closed backend and the probe fails (after any bounded
 transient backoff), the `drain-backend-closed` alert routes by self-repair

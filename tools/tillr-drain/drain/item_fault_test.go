@@ -637,3 +637,13 @@ func TestRecoverClearedSettleFaultCandidatesSkipsInertHistory(t *testing.T) {
 		t.Fatalf("recovery entered pending history %d times without an eligible clear", got)
 	}
 }
+
+// An infrastructure-repeat hold waits for backend recovery, not a filed .tillr/log defect (D-OD21).
+func TestInfrastructureRepeatIsNotRoutineDefectEscalatable(t *testing.T) {
+	if isRoutineDefectEscalatable(ReasonInfrastructureRepeat) {
+		t.Fatalf("%s must not file a routine hold defect", ReasonInfrastructureRepeat)
+	}
+	if !isRoutineDefectEscalatable(ReasonSettleFailed) {
+		t.Fatalf("%s should stay escalatable", ReasonSettleFailed)
+	}
+}

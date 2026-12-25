@@ -4213,6 +4213,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
 		return "", err
 	}
+	if err := l.timePassPhase("release_recovered_infrastructure_repeat", func() error { return l.releaseRecoveredInfrastructureRepeatFaults(ctx) }); err != nil {
+		return "", err
+	}
 	if err := l.timePassPhase("unrelated_failure_stop", func() error { return l.fileUnrelatedFailureStop(ctx) }); err != nil {
 		l.reportf("loop: unrelated-failure stop check failed: %v\n", err)
 	}

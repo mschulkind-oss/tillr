@@ -218,7 +218,7 @@ func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
 
 func isRoutineDefectEscalatable(reason string) bool {
 	switch reason {
-	case ReasonStageFailed, ReasonSettleFailed, ReasonInfrastructureRepeat,
+	case ReasonStageFailed, ReasonSettleFailed,
 		ReasonCandidateRecordIncomplete, ReasonResumeFailed, ReasonJudgeUnreadable,
 		ReasonRunLinkMissing:
 		return true

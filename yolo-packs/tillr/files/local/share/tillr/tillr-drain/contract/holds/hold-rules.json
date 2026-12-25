@@ -515,9 +515,9 @@
     "reason": "infrastructure-repeat",
     "class": "waits on work",
     "where": "backend",
-    "mover": "drain; fail over backend or file a deduplicated defect item",
+    "mover": "drain; wait for the recorded backend to reopen on a passing probe, then recover; a returning repeat waits for a changed-inputs probe",
     "handler_kind": "drain",
-    "handler_id": "drain:failoverOrFileDefect"
+    "handler_id": "drain:recoverInfrastructureRepeat"
   },
   {
     "reason": "inputs-changed",

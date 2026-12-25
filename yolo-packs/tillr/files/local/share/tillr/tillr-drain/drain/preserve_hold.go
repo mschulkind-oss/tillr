@@ -467,6 +467,8 @@ const (
 	autoClearField               = "auto_clear"
 	missingWorktreeAutoClearKind = "missing-worktree-preserve"
 	staleItemBaseAutoClearKind   = "stale-item-base-settle"
+	// infrastructureRepeatAutoClearKind marks a clear made once a recorded backend recovered (D-OD21).
+	infrastructureRepeatAutoClearKind = "infrastructure-repeat-recovered"
 )
 
 // releaseInactiveExaminationTx releases the examination owner and lease of a pending work

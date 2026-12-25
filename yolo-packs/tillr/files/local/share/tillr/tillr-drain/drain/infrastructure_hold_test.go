@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -300,4 +303,94 @@ func TestStaleResumedSessionRetryStartsFresh(t *testing.T) {
 	if d.WorkerSessionReason != "session-missing" {
 		t.Fatalf("worker session reason = %q, want session-missing", d.WorkerSessionReason)
 	}
+}
+
+// appendBackendProbe records a backend probe the way the loop and the operator do.
+func appendBackendProbe(t *testing.T, f refusalLoopFixture, backend string, p policy.BackendProbePayload) {
+	t.Helper()
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{Kind: policy.BackendProbeKind, ObjectType: "run", ObjectID: &backend, Payload: raw, At: time.Now().UTC()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertInfrastructureRepeatHeld(t *testing.T, f refusalLoopFixture, itemID string, want bool) {
+	t.Helper()
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if got := faults[itemID].Reason == ReasonInfrastructureRepeat; got != want {
+			t.Fatalf("infrastructure-repeat held = %v, want %v; fault = %+v", got, want, faults[itemID])
+		}
+		return nil
+	})
+}
+
+func TestInfrastructureRepeatClearsOnlyAfterBackendRecovers(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{}}
+	adapterFault := run.Record{RunID: "run-adapter-1", ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", Route: "model",
+		State: run.StateExited, ExitCode: code(1), EndCause: run.EndAdapterFault, AdapterFault: "adapter rejected the call"}
+	held, err := l.recordInfrastructureFailure(ctx, d, adapterFault, "")
+	if err != nil || !held {
+		t.Fatalf("adapter fault = (%v, %v), want held", held, err)
+	}
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+	// A probe that reopens the backend with changed inputs clears the fault once.
+	appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain,
+		Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-2"})
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+}
+
+func TestReturningInfrastructureRepeatNeedsChangedInputsOrManualProbe(t *testing.T) {
+	f, _ := passFixture(t, "item-a")
+	failure := infrastructureFailure{Backend: "fixture", Node: "build:", Cause: "exited:1", Words: "same words"}
+	fault := ItemFault{ItemID: "item-a", Reason: ReasonInfrastructureRepeat, Detail: "identical infrastructure endings: x"}
+	prior := []infraClearedFact{{InputsDigest: "digest-1"}}
+	cases := []struct {
+		name string
+		p    policy.BackendProbePayload
+		want bool
+	}{
+		{"unchanged closing-outcome probe", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-2"}, false},
+		{"backoff probe", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerBackoff, InputsDigest: "digest-2"}, false},
+		{"legacy probe without provenance", policy.BackendProbePayload{Success: true}, false},
+		{"input-change with a digest already cleared", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-1"}, false},
+		{"input-change with a new digest", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-2"}, true},
+		{"explicit manual probe", policy.BackendProbePayload{Success: true, Actor: "operator", Trigger: "manual"}, true},
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		for _, c := range cases {
+			ev := infraRecoveryEvidence{Kind: "backend-probe", Seq: 1, Probe: c.p}
+			got, err := infraRecoveryQualifies(r, ev, fault, failure, true, prior)
+			if err != nil {
+				return err
+			}
+			if got != c.want {
+				t.Errorf("%s: qualifies = %v, want %v", c.name, got, c.want)
+			}
+		}
+		return nil
+	})
 }
