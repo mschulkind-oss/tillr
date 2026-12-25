@@ -1,19 +1,27 @@
 ---
 title: "statemap liveness, bounded-retry, and non-retryable-error checks"
 status: accepted
-stage: BUILT
-updated: 2026-12-19
+stage: DECIDED
+updated: 2026-12-25
+planning-actions: none
+next: "Build the automatic-recovery rules (SM011-SM013), then close the nine parked fault states"
 depends-on:
   - ../reference/statemap.md
   - tillr-state-machines.md
-summary: "Extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like  (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and retrofits runtime lock, held-sink, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs. All planned slices (sml-1–sml-8, with sml-6 closed by D-SML8) have landed on main."
+summary: "Two layers. Decided 2026-12-25 and not built: typed state roles and transition triggers, an automatic-only reachability check (SM011-SM013), and an automatic way out of the nine fault states that only an operator or a shutdown can leave today (section 8). Built: the first layer, which extends tools/statemap (.sm DSL, statemap check rules SM006–SM010, and Go + SQLite codegen) to express and statically verify liveness, lock-holding bounds, typed bounded retries, and non-retryable error escalation so unbounded retry loops like  (ReasonTrunkRewritten spinning while holding a lane lock) are caught before code lands, and retrofits runtime lock, held-sink, non-retryable error, and monotonic LeaseEpoch enforcement across tillr's 16 tracked .sm specs. All slices of that first layer (sml-1–sml-8, with sml-6 closed by D-SML8) have landed on main."
 ---
 
 # `statemap`: liveness, bounded-retry, and non-retryable-error checks
 
 **Companion plan:** [`statemap-liveness-plan.md`](./statemap-liveness-plan.md)
 **Reads with:** [`statemap.md`](../reference/statemap.md) (baseline `.sm` DSL, `SM001`–`SM005`, Go router and Markdown export) and [`tillr-state-machines.md`](./tillr-state-machines.md) (SQLite entity-table enforcement)
-**Status:** Built on `main` (verified at `14f465328c52`, 2026-12-19). Core `tools/statemap` support (`sml-1`–`sml-5`: `68e92c94`, `ece59498`, `bf86d475`, `ac51bdf2`, `c466e49d`, `dea0b38d`), the `--liveness` gate plus initial `candland`/`heavy` fixes (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`, closing task `sml-6` under [`D-SML8`](#D-SML8)), and the two remaining runtime-enforcement slices (`sml-7`: `ff16bf2b`; `sml-8`: `cc533acc`) have all landed on `main`. No further build work remains for this design; both this document and [`statemap-liveness-plan.md`](./statemap-liveness-plan.md) are at `stage: BUILT`, and the companion plan retires during graduation to `docs/reference/`. All decisions [`D-SML1`](#D-SML1) through [`D-SML8`](#D-SML8) are designer's decisions open to owner overturn; zero open questions remain.
+**Needs your ruling:** None.
+**Status:** 2026-12-25. Two layers, one built.
+
+- **Not built:** the automatic-recovery layer in [section 8](#8-every-fault-state-needs-an-automatic-way-out) (`SM011`–`SM013` and the exits for nine parked fault states), decided in [`D-SML9`](#D-SML9) through [`D-SML14`](#D-SML14). Start there.
+- **Built:** everything in sections 2 to 5, as described next.
+
+**First layer:** Built on `main` (verified at `14f465328c52`, 2026-12-19). Core `tools/statemap` support (`sml-1`–`sml-5`: `68e92c94`, `ece59498`, `bf86d475`, `ac51bdf2`, `c466e49d`, `dea0b38d`), the `--liveness` gate plus initial `candland`/`heavy` fixes (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`, closing task `sml-6` under [`D-SML8`](#D-SML8)), and the two remaining runtime-enforcement slices (`sml-7`: `ff16bf2b`; `sml-8`: `cc533acc`) have all landed on `main`. No build work remains in that layer. All decisions [`D-SML1`](#D-SML1) through [`D-SML14`](#D-SML14) are designer's decisions open to owner overturn; zero open questions remain.
 
 ---
 
@@ -245,12 +253,18 @@ All entries below are **designer's decisions**, which the owner may overturn.
 | <a id="D-SML6"></a>`D-SML6` | **Keep SQLite retry and non-retryable triggers opt-in via `retry_column` and `error_column`.** | Existing storage-mode specs generate byte-identical SQLite DDL until they opt into retry or error columns, avoiding unnecessary schema migrations on tables that do not retry. **Rejected:** forcing a synthetic `retry_count` column onto every storage table. | 2026-12-09, designer |
 | <a id="D-SML7"></a>`D-SML7` | **Gate strict witness-bypass rejection (`SM010`) behind `--liveness` until the 15-spec retrofit (`sml-6`) lands.** | Lets `sml-1` through `sml-5` land incrementally with a green `statemap` gate while existing specs still use prose `witness` strings, then flips `--liveness` on repo-wide in `sml-6`. **Rejected:** breaking all 15 specs in `sml-2` in a single big-bang commit. **Built:** `--liveness` is enabled in `tools/gate/checks/statemap.json` (`e683fdfe`). | 2026-12-09, designer |
 | <a id="D-SML8"></a>`D-SML8` | **Close task `sml-6` as satisfied by landed work; withdraw its `locks=lane_lock` and `bounded` requirements for `candidate-landing.sm`.** | A build worker on `sml-6` reported on 2026-12-16 that its criterion `c2` could not be met. Two of its parts are already on `main`: `state candidate_held terminal held` and `error trunk_rewritten non_retryable escalate=candidate_held` (`3258c16f`, covered by `TestResolveLandOutcomeHoldsBeforeGuards` in `tools/tillr-drain/internal/candland/candland_test.go`). The other two parts contradict the tree. First, `SM007` in `tools/statemap/check/liveness.go` reports `lock-holding state %q requires a timed wait escalating to a lock-free state` for any `locks=` state that is not a timed `wait`. `candidate_landing_routing` has no `wait` state because each landing attempt ends at a terminal conflict handoff (`dba1f548`), and the `split_parent_completion` wait states do not hold `lane_lock`. Second, neither subsystem has a production retry counter. The split cycles are progress-checked, not bounded: the structured witnesses `RefusalSeq > prev` and `PartCount > prev` (`7010acfa`) prove that each refusal or extension transition makes strict progress, and the `split_parent_completion` rationale in `candidate-landing.sm` states that a refusal settles a distinct active run with a new event sequence, not a bound on future attempts. Criteria `c1` and `c3` (every spec passes `--liveness`, and the gate runs it) are met by `e683fdfe`. `lane_lock` ownership moves to `lane-lease.sm` in `sml-8`, and the remaining `held` and `locks=` annotations move to `sml-7`. **Rejected:** adding a synthetic `wait` state or retry counter to `candidate-landing.sm` that production code does not have; relaxing `SM007` so non-wait states may declare `locks=`. **Built:** `sml-7` (`ff16bf2b`) and `sml-8` (`cc533acc`) landed on `main`. | 2026-12-18, designer |
+| <a id="D-SML9"></a>`D-SML9` | **Give each state a typed role: `role=operational`, `fault`, `owner-decision`, `idle`, `projection` or `storage-view` ([section 8.2](#82-state-roles)).** A non-terminal `held` or `human_wait` state must name its role. `owner-decision` is legal only on a `human_wait` state owned by `owner`, and `idle` is illegal on a held state. | The check must know which stops are failures. **Rejected:** inferring a fault from `held` alone (`retry_refused` is a fault and is not `held`; `owner_wait` is a wait and is not a fault); a silent default on held states, which would let a new parked fault pass unnoticed. **Not built.** | 2026-12-25, designer, from an operator request |
+| <a id="D-SML10"></a>`D-SML10` | **Map each actor to a trigger (`automatic`, `manual`, `shutdown`, `observation`) in the spec, with a per-transition override ([section 8.3](#83-transition-triggers)).** An actor with no mapping is an error. | `statemap` is a general tool and must not know the names `drain` or `operator`. The override is needed because one actor performs different kinds: `drain` both retries and shuts down. **Rejected:** a hard-coded actor list in the checker; a trigger on every transition with no actor default (the specs would repeat it on each edge). **Not built.** | 2026-12-25, designer, from an operator request |
+| <a id="D-SML11"></a>`D-SML11` | **Check recovery on automatic edges only, and require an assured exit from every fault (`SM011`–`SM013`, [section 8.5](#85-three-rules)).** Reachability alone is not enough: a fault whose automatic exits are all guarded fails. | A guarded retry that may never become true parks the state as surely as no edge. **Rejected:** changing `SM006` in place (it would redden specs before their exits exist); proving guards exhaustive (guards are opaque Go predicates). Rules switch on per machine, then for all, the staging [`D-SML7`](#D-SML7) used. **Not built.** | 2026-12-25, designer, from an operator request |
+| <a id="D-SML12"></a>`D-SML12` | **Admit investigations through the drain's existing hold-defect transaction and item store; add no store or table ([section 8.6](#86-admitting-an-investigation)).** Committed means the fault, the open investigation item, the hold and the `blocked_by` edge were written in one transaction. Anything less is failed and is retried on the next pass. | `appendItemFaultTx` already files or joins a deduplicated item in the fault's own transaction, but it drops a filing error and records the fault unlinked. **Rejected:** a separate investigations table (a second record of the same wait); counting an attempted filing as progress. **Not built.** | 2026-12-25, designer, from an operator request |
+| <a id="D-SML13"></a>`D-SML13` | **Close all nine parked states with the exits in [section 8.7](#87-the-exit-for-each-parked-state); none becomes an owner decision.** A stale-base investigation goes to the `mechanic` seat, which may run the guarded `restage-lane` command of [`D-OD22`](./operator-decisions-inside-tillr.md#D-OD22) under its own name. The loop never runs it, so that row stands unchanged. | Operating rulings [1.1, 1.9 and 3.6](../reference/operating-rulings.md) already require machinery holds to be settled inside tillr. **Rejected:** relabeling a state `owner-decision`; having the drain restage a stale lane itself, which `D-OD22` rejects; acknowledging a refused retry on the operator's behalf. **Not built.** | 2026-12-25, designer, from an operator request |
+| <a id="D-SML14"></a>`D-SML14` | **Reject any automatic cycle that cannot reach a goal, including a self-loop, and mark true resting states `idle` ([section 8.5](#85-three-rules)).** | A state that re-evaluates itself forever is parked while looking busy. The heavy-proof watermark and green-ref states cycle by design, so their resting states are declared goals instead of being exempted by name. **Rejected:** accepting a prose `witness` as proof of progress (it is what lets `evaluate_plan` self-loops pass today). **Not built.** | 2026-12-25, designer, from an operator request |
 
 ---
 
 ## 7. Build Order
 
-All planned tasks in the [companion implementation plan](./statemap-liveness-plan.md) have landed on `main` (verified at `14f465328c52`, 2026-12-19), advancing this design to `stage: BUILT`:
+The automatic-recovery layer is the remaining work; its order is in [section 8.8](#88-build-order-and-what-done-looks-like). Every task of the first layer has landed on `main` (verified at `14f465328c52`, 2026-12-19):
 
 1. **`sml-1` (`68e92c94`):** `.sm` AST and parser extensions (`locks=`, `held`, `error ... non_retryable`, `on_error`, `error_field`, `escalate_effect`, `retry_column`, `error_column`) in `tools/statemap/spec`.
 2. **`sml-2` (`ece59498`):** Static liveness, lock, bounded-retry, and non-retryable-error rules (`SM006`–`SM010`) in `tools/statemap/check`.
@@ -260,3 +274,202 @@ All planned tasks in the [companion implementation plan](./statemap-liveness-pla
 6. **`sml-6`, closed by [`D-SML8`](#D-SML8) (`3258c16f`, `dba1f548`, `7010acfa`, `3c9427aa`, `e683fdfe`):** `` non-retryable trunk refusal routing and structured split witnesses in `candidate-landing.sm`, cycle cleanup in `heavy-proof.sm`, and `--liveness` enforcement in `tools/gate/checks/statemap.json`.
 7. **`sml-7` (`ff16bf2b`):** Retrofitted `locks=`, `held`, and `on_error` metadata and runtime tests across `candidate-landing.sm` (`split_held`), `alert-triage.sm` (`claimed`, `escalated`), `heavy-proof.sm` (`running`, `faulted`), `roll-lifecycle.sm` (`failed`), and `hold-lifecycle.sm` (fault-held states and non-retryable `raise_fault` errors).
 8. **`sml-8` (`cc533acc`):** Modeled `lane_lock` ownership (`leased` as timed `wait ... locks=lane_lock`) and structured monotonic `LeaseEpoch > prev` witness enforcement in `lane-lease.sm`, `TxHandlers`, and drain callers.
+
+---
+
+## 8. Every fault state needs an automatic way out
+
+*Designer's decisions ([`D-SML9`](#D-SML9) to [`D-SML14`](#D-SML14)), from an operator request; not owner rulings. Nothing in this section is built. Tree facts were read at `b147968a` on 2026-12-25.*
+
+### 8.1 Nine fault states pass today and never move
+
+`checkLiveness` in `tools/statemap/check/liveness.go` walks every edge, so an edge that only an operator can fire counts as a way out. It also treats `human_wait` as a goal. Nine non-terminal fault states pass on those terms and then wait forever when nobody acts:
+
+| Spec | State | The only exits that leave the state today |
+| :--- | :--- | :--- |
+| `hold-lifecycle.sm` | `triage_fault_held` | `authorize_retry`, `authorize_regate`, `clear_fault`, all by `operator` |
+| `hold-lifecycle.sm` | `stale_base_fault_held` | `authorize_retry`, `clear_fault`, both by `operator` |
+| `hold-lifecycle.sm` | `non_retryable_fault_held` | `clear_fault` by `operator` |
+| `hold-lifecycle.sm` | `retry_refused` | `authorize_retry` by `operator` |
+| `run-recovery.sm` | `escalate_whale` | `recover` by `operator` |
+| `run-recovery.sm` | `run_link_missing_held` | `recover` by `operator` |
+| `run-recovery.sm` | `run_unjudged_held` | `recover` by `operator` |
+| `run-recovery.sm` | `repeating_call_held` | `recover` by `operator` |
+| `heavy-proof.sm` | `faulted` | `retire_lifecycle`, which is shutdown |
+
+None of the nine is the owner's decision. [Operating rulings](../reference/operating-rulings.md) 1.1, 1.9 and 3.6 require machinery holds to be settled inside tillr, send tripped breakers to the whale and not the owner, and require an executable handler for every non-terminal state.
+
+**Scope.** The check stays within one machine. It does not prove that an investigation item itself finishes; that item runs under its own machines. A state marked `terminal held` has finished its machine and is outside this rule. The `needs-owner` allowlist, the hold-rule state names and the regression guards in [Milestone 2](../roadmap.md#milestone-2--statemap-law-closed-needs-owner-contract--5-whys-ratchet) are separate work.
+
+### 8.2 State roles
+
+A **role** *(coined here)* says what a state means for recovery. It is not the state's owner and does not say who acts. It is an attribute on the `state` header, `role=<name>`:
+
+| Role | Meaning | Goal of the check? | Legal where |
+| :--- | :--- | :--- | :--- |
+| `operational` | Work is under way or waiting on something other than a person's decision | No | Router; the default for a state that is not `held` or `human_wait` |
+| `fault` | Something failed and the machine has stopped normal progress | No | Router |
+| `owner-decision` | Only the owner can choose | Yes for `SM013`; never for a fault under `SM012` | Router, on `human_wait` with `owner=owner` |
+| `idle` | At rest, and this machine owes no work | Yes | Router; never on a `held` or `human_wait` state |
+| `projection` | A read-only view of facts held elsewhere | Exempt | Router, when every edge into the state is an `observation` |
+| `storage-view` | A stored column value whose recovery belongs to a router | Exempt | Storage mode only, where it is the default and the only role |
+
+- **No silent default on a stop.** A non-terminal `held` or `human_wait` state in a router must name its role.
+- **Terminal states take no role.** A terminal state is a goal, except that `terminal held` does not count as recovery from a fault.
+- **An unknown or repeated role is a parse error**, like any unknown state attribute today.
+
+### 8.3 Transition triggers
+
+A **trigger** *(coined here)* says what makes a transition fire. It is not the event name.
+
+| Trigger | Fires because | In the automatic graph? |
+| :--- | :--- | :--- |
+| `automatic` | A running program takes the step without a person | Yes |
+| `manual` | A person, or the whale, chooses to act | No |
+| `shutdown` | The process or lifecycle is being retired | No |
+| `observation` | Something reads or re-evaluates state and changes nothing | No |
+
+A top-level `actor` stanza maps each actor name to a trigger. A `trigger` line inside a transition overrides it:
+
+```text
+actor drain    trigger=automatic
+actor operator trigger=manual
+actor view     trigger=observation
+
+  from faulted on retire_lifecycle -> retired
+    effect  RetireLifecycle
+    actor   drain
+    trigger shutdown
+```
+
+- Actors that are dispatched programs (`drain`, `roller`, `evaluator`, `hold_mover` and every `seat:*`) are `automatic`. `operator`, `whale` and `owner` are `manual`. `view` is `observation`.
+- Every actor used in the machine needs exactly one mapping. A transition with no actor needs its own `trigger` line.
+- A `wait` state's timeout edge is `automatic`. A `bounded` escalation has the trigger of the transition it belongs to.
+- In `hold-lifecycle.sm`, `explain_status` and the `evaluate_plan` self-loops become `observation`. The `evaluate_plan` edges into and on `retry_refused` name `operator` today although the planner takes them; their actor becomes `drain`.
+
+### 8.4 Admission edges
+
+An **investigation** *(coined here)* is an ordinary queue item that finds and removes the cause of a fault. **Admission** *(coined here)* is filing that item, or joining one already open for the same cause, and tying the faulted work to it. An alert or a log line is not an admission.
+
+The spec writes both outcomes as two transitions on one event:
+
+```text
+  from triage_fault_held on admit_investigation -> investigating
+    guard     InvestigationCommitted
+    actor     drain
+    admission committed
+
+  from triage_fault_held on admit_investigation -> triage_fault_held
+    guard     InvestigationNotCommitted
+    actor     drain
+    admission failed
+    witness   "admission_retried_next_pass"
+```
+
+- **`committed`** is the durable outcome of [section 8.6](#86-admitting-an-investigation). It is evidence of recovery only when its `failed` partner is present.
+- **`failed`** must be an automatic self-loop. It never counts as progress.
+- A pair is exactly one of each on the same state and event, with no third transition on that event.
+
+### 8.5 Three rules
+
+The **automatic graph** *(coined here)* holds only the edges whose trigger is `automatic`. Edges marked `admission failed` are left out. Walking it backward from its goals finds every state that can recover without a person.
+
+An **assured exit** *(coined here)* is an automatic way out that does not depend on a condition that may never hold. It is one of these, and nothing else:
+
+- an automatic transition to another state with no `guard` and no `on_error`, alone on its event;
+- the timeout edge of a `wait` state;
+- a complete admission pair.
+
+| Rule | Fails when |
+| :--- | :--- |
+| `SM011` **declarations** | A role, actor mapping, trigger or admission breaks a rule in [section 8.2](#82-state-roles), [section 8.3](#83-transition-triggers) or [section 8.4](#84-admission-edges). |
+| `SM012` **fault recovery** | A `fault` state has no assured exit, or no assured exit leads to recovery in the automatic graph. Recovery is an `idle` state, a `terminal` state that is not `held`, or a committed admission edge. An `owner-decision` state is not recovery. |
+| `SM013` **closed automatic cycle** | An `operational` state cannot reach a goal in the automatic graph. Goals are `terminal`, `idle` and `owner-decision` states. A state left with only self-loops, a closed group of states, and a state with no automatic exit all fail, and the finding lists the states in the cycle. |
+
+`SM012` messages say which case was found, because the fix differs: only manual exits, only shutdown exits, only self-loops, a conditional retry without a fallback, or an admission with no failed partner.
+
+`SM013` also covers a mislabeled fault. A state wrongly marked `operational` still needs an automatic route to a goal; it escapes only the assured-exit test. The required role on held states is what prevents that mislabeling for real holds.
+
+**Switching on.** The rules run only under `--liveness`. A router is checked once it has an `actor` stanza. The last build part removes that condition, so a router with no `actor` stanza then fails `SM011`. `SM001` to `SM010` do not change. Storage specs need no edits.
+
+### 8.6 Admitting an investigation
+
+**One path, one writer.** The drain admits, using the transaction it already uses to file a defect for a routine hold: `appendItemFaultTx` in `tools/tillr-drain/drain/item_fault.go`. That code files or joins an item by a deduplication key, records the fault with the item that clears it, and adds the `blocked_by` edge. The investigation therefore lives in the item store. Today that code covers a short list of reasons, runs only in a repository that holds the drain's source, and records the fault without an investigation when filing fails.
+
+**Committed** means one store transaction wrote all four of these:
+
+1. the active fault, naming the investigation as what clears it;
+2. the investigation item, open, either created or joined;
+3. the hold on the faulted item, with `drain` as its mover;
+4. the `blocked_by` edge from the faulted item to the investigation.
+
+**Failed** means any one of them was not written, including a `blocked_by` edge that was silently skipped. The transaction rolls back. The fault is then recorded without a link, the error is reported, and the state stays where it is. The next pass tries again, so there is no separate timer or retry count.
+
+The decision and the write are separate. A pure function takes the fault, the open items and the deduplication key and returns *create*, *join* or *already linked*. The transaction applies it. The router then steps on what the transaction returned, never on the attempt. A crash after the commit is harmless, because the state is read from the linked rows.
+
+| Case | What happens |
+| :--- | :--- |
+| Two items fault for the same cause | The second joins the open investigation. Store write transactions run one at a time. |
+| Joining would make a `blocked_by` cycle | A new investigation is created, keyed by the cause and the faulted item. |
+| The reason has its own automatic recovery (an owed retry, a closed-backend probe) | That recovery goes first. Admission follows on the first pass where none is pending. |
+| The repository does not hold the drain's source | The investigation goes to the `mechanic` seat, not to `build`. |
+| The faulted item is itself a repair or investigation item | It joins one shared investigation for the `design` seat. A fault on that shared item records the trunk tip and drain binary it failed on, and is released when either changes. |
+| Faults already open when this ships | The next pass admits them. No migration is needed. |
+
+**Settlement.** The sweep that clears faults from finished items (`Sweep` in `tools/tillr-drain/internal/itemfaultclear`) releases the fault when the investigation reaches any terminal state. Today a requested item that is closed without landing does not release it. A landed fix to the drain still waits for the binary roll first.
+
+**A returning fault.** If the cause is still there, the fault is raised again and admits a new investigation that names the previous one. The third investigation of one cause on one item goes to the `design` seat, matching the three-attempt ceiling in [operating ruling 1.8](../reference/operating-rulings.md).
+
+**What an operator sees.** `tillr drain why` names the investigation a held item waits on, or the error from the last failed admission.
+
+### 8.7 The exit for each parked state
+
+Each machine that admits gains an `operational` state for the wait: `investigating` in `hold-lifecycle.sm` and `run-recovery.sm`, and `fault_investigating` in `heavy-proof.sm`. Each leaves by an unguarded automatic `settle_investigation`. Every manual edge that exists today stays, and is also legal from the waiting state, so the operator or whale can still act first.
+
+| State | Automatic retry tried first | Assured exit | After settlement |
+| :--- | :--- | :--- | :--- |
+| `triage_fault_held` | None | Admission pair | `cleared` |
+| `non_retryable_fault_held` | None | Admission pair | `cleared` |
+| `stale_base_fault_held` | None | Admission pair, `mechanic` seat | `cleared`; see below |
+| `retry_refused` | None | Withdraw the refused retry | `unheld`, with no investigation |
+| `run_link_missing_held` | Existing self-heal retry | Admission pair | `generation_cleared` |
+| `run_unjudged_held` | Existing self-heal retry | Admission pair | `generation_cleared` |
+| `repeating_call_held` | None | Admission pair | `generation_cleared` |
+| `escalate_whale` | None; the mechanic has already had its one turn | Admission pair, `design` seat, with the mechanic's diagnosis | `generation_cleared` |
+| `faulted` (heavy proof) | A new trunk tip, or the one retry already owed | Admission pair | `fault_released`, a new `idle` state |
+
+**Two more hold states need the same fallback.** `transient_fault_held` and `candidate_fault_held` are `held`, so they must be marked `fault`. Their only automatic exits are guarded on a retry an operator authorized, which `SM012` rejects. They get the same admission pair. For `infrastructure-repeat`, a backend that is closed and awaiting its probe counts as a pending recovery, so [`D-OD21`](./operator-decisions-inside-tillr.md#D-OD21) keeps first claim on that reason.
+
+**Refused retry.** `retry_refused` means that a retry was authorized with an acknowledgment that does not match the run. The drain appends an event that withdraws that one authorization, and the planner ignores a withdrawn retry. If the operator has replaced it in the meantime, the withdrawal does nothing. The run is then judged on its own facts and takes its own path, such as `run_unjudged_held`. The drain never supplies the missing acknowledgment. The refusal text stays in the event.
+
+**Stale base.** Clearing this fault alone does not repair the lane: the next pass finds the same stale base and raises it again. The repair is the investigation's job, and the drain never moves the lane itself.
+
+- **The `mechanic` seat gets the investigation.** It reads the saved work and the lane, then runs the acting form of `tillr-drain restage-lane` with the three commits it checked, naming itself with `--by`. This gives that seat one ability beyond the list in [its own design](./tillr-mechanic-escalation.md). Every check in [`D-OD22`](./operator-decisions-inside-tillr.md#D-OD22) still applies.
+- **Why this fits `D-OD22`.** That decision has an operator start the command and keeps the loop from starting it. Its document also says that later owner rulings prevail where a row names the operator, and [operating ruling 1.1](../reference/operating-rulings.md) removes the operator as a routine mover. An agent assigned to the fault takes the step instead.
+- **When the command succeeds,** it clears the fault and authorizes the retry through the existing `authorize_retry` edge. The later settlement then finds nothing to release.
+- **When the command refuses,** the investigation deals with what the refusal names, such as uncommitted work, before it closes. If it closes with the base still stale, the next pass raises the fault again and admits a new investigation, under the returning-fault rule in [section 8.6](#86-admitting-an-investigation).
+
+**Run recovery.** Settlement authorizes one fresh attempt by `drain` that cites the investigation. Attempts before it no longer count toward the breaker; otherwise the breaker would trip again at once. The self-heal retry keeps its present limits in `SelfHealInterruptedRuns`, and is written in the spec as a guarded edge beside the admission pair.
+
+**Heavy proof.** The admission is written in the same transaction as the `drain.heavy-fault` event. It is keyed by the fault's cause and not by the tip, so later tips join it, and the `drain-heavy-fault` watch rule uses the same key so that its automatic item does not become a second one. Settlement resets the count of faults at that tip. While the investigation is open, a new trunk tip still gets its attempt.
+
+The automatic retry and the settlement both lead to `fault_released` and not back to `unjudged`. The spec already says that every attempt begins at `unjudged` and that none starts from an earlier verdict, so an edge back would describe a cycle through the lock-holding `running` state that the runner does not have.
+
+In the same spec, `retire_lifecycle` edges become `shutdown`. `green`, `red`, `unknown`, `superseded`, `wm_green` and `green_ref_at_tip` are `idle`. The first four are finished verdicts of one attempt, and the last two are the resting points of cycles that repeat by design. `unheld` is `idle` in `hold-lifecycle.sm`.
+
+### 8.8 Build order and what done looks like
+
+1. **Checker:** the syntax, the three rules, the generated and exported surfaces, and the unit tests. Nothing in the repository's specs changes, so the gate stays green.
+2. **Hold lifecycle:** the shared admission path and the exits in `hold-lifecycle.sm`.
+3. **Run recovery:** the exits in `run-recovery.sm`, using the admission path from part 2.
+4. **Heavy proof:** the exit in `heavy-proof.sm`, using the same path. Parts 3 and 4 can land in either order.
+5. **Enforcement:** annotate the other seven routers and make the declarations mandatory.
+
+Each part changes a spec and the code that performs its new edges together, so no spec claims a recovery that the drain does not perform. The [plan](./statemap-liveness-plan.md) has the file map and traps.
+
+It is done when:
+
+- `statemap-repo-check --liveness --live-consumers` passes with every router declaring its actors, and fails if any of the nine exits is removed.
+- A fault raised with no operator present ends in a settled investigation and a released item, in a test that uses the real store.
+- With item filing made to fail, the fault stays open and unlinked, `tillr drain why` shows the error, and the next pass with filing restored admits it.
+- No item is left held by a finished investigation.

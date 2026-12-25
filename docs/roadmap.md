@@ -171,7 +171,7 @@ switches.
    terminal-state tables, node-run outcome switches, and TypeScript board state constants onto one
    canonical state contract served in the snapshot payload. Check it against the writer inventory.
 
-7. **P4b: Finish [`statemap` liveness, bounded-retry, and lock checks](design/statemap-liveness.md).** The [remaining core lifecycle migrations](design/statemap-remaining-migrations.md) are shipped. Keep the liveness expansion and drift audit active independently of simulation and Quint, without reopening already generated route ownership.
+7. **P4b: Finish [`statemap` liveness, bounded-retry, and lock checks](design/statemap-liveness.md).** The [remaining core lifecycle migrations](design/statemap-remaining-migrations.md) are shipped. Its next layer, the [automatic way out of every fault state](design/statemap-liveness.md#8-every-fault-state-needs-an-automatic-way-out), is this milestone's typed-role check and the closing of the nine loopholes. Keep the liveness expansion and drift audit active independently of simulation and Quint, without reopening already generated route ownership.
 
 ### Tier 0: Queue, escalation, and graph correctness
 
