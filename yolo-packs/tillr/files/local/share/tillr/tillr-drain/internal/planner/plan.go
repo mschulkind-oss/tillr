@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
@@ -1997,6 +1998,21 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					decision.RunRequest = nil
 					decision.Parallel = nil
 					identifyDecision(&decision)
+				}
+			}
+			if decision.Action == runhistory.ActionJudge && work.Candidate != nil {
+				if err := p.withReader(func(r *store.Reader) error {
+					exhausted, err := gateNoVerdictExhausted(r, work.Candidate)
+					if err != nil {
+						return err
+					}
+					if exhausted {
+						decision.Action, decision.Reason, decision.From, decision.To = drainmodel.ActionHold, gatespans.ReasonGateNoVerdict, "candidate", ""
+						identifyDecision(&decision)
+					}
+					return nil
+				}); err != nil {
+					return nil, nil, storelog.ReadFailure(err)
 				}
 			}
 			// Assign a replacement lane only after every hold check (including

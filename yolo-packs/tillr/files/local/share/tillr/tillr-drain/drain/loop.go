@@ -6407,10 +6407,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			} else if acquitted {
 				return "", false, nil
 			}
-			// A machinery result that remains inconclusive after one immediate retry is
-			// not progress. Bound it as a harness fault instead of scheduling the same
-			// post-rewrite gate on every pass.
-			return "", false, l.gateFault(ctx, candidate, detail)
 		}
 		l.clearGateStartFailed(ctx)
 		return "", false, l.holdGateNoVerdict(ctx, candidate)

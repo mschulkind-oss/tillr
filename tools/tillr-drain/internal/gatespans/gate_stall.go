@@ -19,17 +19,16 @@ const (
 	ReasonGateStallRerun = "gate-stall-rerun"
 	ReasonGateStalled    = "gate-stalled"
 	GateStallHeldKind    = "drain.gate-stall"
-	// ReasonGateNoVerdict is the wait between a gate that answered "error" -- it ran and
-	// reached no verdict, so nothing about the candidate was judged -- and the next pass,
-	// which gates the same candidate again on the same lane (gate_no_verdict.go). It is
-	// uncounted and its mover is the loop, never a person.
+	// ReasonGateNoVerdict is the wait after a gate answered "error" without judging
+	// the candidate. The loop allows one automatic retry for the same candidate/base
+	// binding, then holds it until the binding changes or is explicitly re-gated.
 	ReasonGateNoVerdict = "gate-no-verdict"
 )
 
 var (
 	ErrGateStallHeld = errors.New("candidate waits for a gate stall rerun")
 	// ErrGateNoVerdict is the examination outcome of a gate that ran and answered "error":
-	// no verdict exists, so the candidate is kept on its lane and the next pass gates it again.
+	// no verdict exists, so the loop records the binding and applies its bounded retry.
 	ErrGateNoVerdict = errors.New("candidate waits for the gate to reach a verdict")
 )
 

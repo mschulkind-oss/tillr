@@ -41,6 +41,7 @@ func init() {
 	internalplanner.RegisterTerminalSettlementExcept(terminalSettlementExcept)
 	internalplanner.RegisterTestFixHeldWait(testFixHeldWait)
 	internalplanner.RegisterCandidateHeldWait(candidateHeldWait)
+	internalplanner.RegisterGateNoVerdictExhausted(gateNoVerdictExhausted)
 	internalplanner.RegisterPieceScopeReturn(pieceScopeReturn)
 	internalplanner.RegisterReadOnlyBoundaryReturn(readOnlyBoundaryReturn)
 	internalplanner.RegisterReadPendingVerifyRepeatedUnfixedForItems(readPendingVerifyRepeatedUnfixedForItems)

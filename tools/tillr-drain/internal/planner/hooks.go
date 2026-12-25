@@ -304,6 +304,7 @@ var (
 	terminalSettlementExceptFn              func(*store.Reader, *PendingWork, time.Time, string, string) (Decision, bool, error)
 	testFixHeldWaitFn                       func(item.WaitingOn) bool
 	candidateHeldWaitFn                     func(item.WaitingOn) bool
+	gateNoVerdictExhaustedFn                func(*store.Reader, *judgesettle.Candidate) (bool, error)
 	pieceScopeReturnFn                      func(*ReturnedEnding) bool
 	readOnlyBoundaryReturnFn                func(*ReturnedEnding) bool
 	readPendingVerifyRepeatedUnfixedItemsFn func(*store.Reader, []string) (map[string]VerifyRepeatedUnfixed, error)
@@ -362,6 +363,9 @@ func RegisterTerminalSettlementExcept(fn func(*store.Reader, *PendingWork, time.
 }
 func RegisterTestFixHeldWait(fn func(item.WaitingOn) bool)   { testFixHeldWaitFn = fn }
 func RegisterCandidateHeldWait(fn func(item.WaitingOn) bool) { candidateHeldWaitFn = fn }
+func RegisterGateNoVerdictExhausted(fn func(*store.Reader, *judgesettle.Candidate) (bool, error)) {
+	gateNoVerdictExhaustedFn = fn
+}
 func RegisterPieceScopeReturn(fn func(*ReturnedEnding) bool) { pieceScopeReturnFn = fn }
 func RegisterReadOnlyBoundaryReturn(fn func(*ReturnedEnding) bool) {
 	readOnlyBoundaryReturnFn = fn
@@ -521,6 +525,12 @@ func candidateHeldWait(wait item.WaitingOn) bool {
 		return candidateHeldWaitFn(wait)
 	}
 	return false
+}
+func gateNoVerdictExhausted(r *store.Reader, candidate *judgesettle.Candidate) (bool, error) {
+	if gateNoVerdictExhaustedFn != nil {
+		return gateNoVerdictExhaustedFn(r, candidate)
+	}
+	return false, nil
 }
 func pieceScopeReturn(e *ReturnedEnding) bool {
 	if pieceScopeReturnFn != nil {

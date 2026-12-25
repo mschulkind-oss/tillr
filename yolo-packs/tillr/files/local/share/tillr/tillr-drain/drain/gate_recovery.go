@@ -878,11 +878,54 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigg
 	return true, nil
 }
 
-// hasPriorGateNoVerdict reports whether this candidate binding already recorded a
-// gate-no-verdict hold. A prepared, carried or explicitly re-gated binding starts a
-// fresh retry boundary; an old pre-rewrite hold must not consume its one retry.
+func gateNoVerdictAttempts(r *store.Reader, c *Candidate) (int, error) {
+	if c == nil || c.ItemID == "" || c.BaseSHA == "" || c.HeadSHA == "" {
+		return 0, nil
+	}
+	var count int
+	err := r.QueryRow(
+		`SELECT COUNT(*) FROM events
+		 WHERE kind=? AND object_type='run'
+		   AND json_extract(payload, '$.item_id')=?
+		   AND json_extract(payload, '$.base_sha')=?
+		   AND json_extract(payload, '$.head_sha')=?
+		   AND ts > COALESCE((
+		     SELECT MAX(ts) FROM events
+		     WHERE object_type='run' AND object_id=? AND kind=?
+		   ), 0)`,
+		gateNoVerdictKind, c.ItemID, c.BaseSHA, c.HeadSHA, c.RunID, CandidateRegateKind,
+	).Scan(&count)
+	return count, err
+}
+
+func gateNoVerdictExhausted(r *store.Reader, c *Candidate) (bool, error) {
+	count, err := gateNoVerdictAttempts(r, c)
+	return count >= gateNoVerdictAttemptLimit, err
+}
+
+func (l *Loop) gateNoVerdictExhausted(ctx context.Context, c *Candidate) (bool, error) {
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	var exhausted bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		exhausted, err = gateNoVerdictExhausted(r, c)
+		return err
+	})
+	return exhausted, err
+}
+
+// hasPriorGateNoVerdict reports whether this exact candidate/base binding has
+// already reached no verdict since its last explicit re-gate. A same-tree
+// preparation or retirement does not erase an observed outcome.
 func (l *Loop) hasPriorGateNoVerdict(ctx context.Context, c Candidate) (bool, error) {
-	if l.cfg.Store == "" || c.ItemID == "" || c.RunID == "" {
+	if l.cfg.Store == "" {
 		return false, nil
 	}
 	s, err := store.OpenRead(ctx, l.cfg.Store)
@@ -892,16 +935,9 @@ func (l *Loop) hasPriorGateNoVerdict(ctx context.Context, c Candidate) (bool, er
 	defer s.Close()
 	var count int
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(
-			`SELECT COUNT(*) FROM dispatches
-			 WHERE item_id=? AND run_id=? AND action=? AND reason=?
-			 AND dispatched_at > COALESCE((
-			   SELECT MAX(ts) FROM events WHERE object_id=? AND kind IN (?, ?, ?, ?, ?)
-			 ), 0)`,
-			c.ItemID, c.RunID, ActionHold, ReasonGateNoVerdict, c.RunID,
-			candidateReadyKind, candidatePreparedKind, candidateRetirementKind,
-			candidateCarriedKind, CandidateRegateKind,
-		).Scan(&count)
+		var err error
+		count, err = gateNoVerdictAttempts(r, &c)
+		return err
 	})
 	return count > 0, err
 }

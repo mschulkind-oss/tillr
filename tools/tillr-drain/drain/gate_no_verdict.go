@@ -7,17 +7,22 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// holdGateNoVerdict records the wait after a gate that reached no verdict. The
-// examination may release the lane once the candidate pin is verified. The loop
-// gives the same binding one retry. Nothing is counted, acknowledged or newly
-// authorized; the first hold's mover is the next pass, while a second no-verdict
-// result becomes a gate-harness fault. The gate's answer is recorded as `gate.verdict` (result
-// "error"), which is the evidence a reader follows.
-//
-// The operator-held `gate-harness-error` remains for the one case re-gating cannot help:
-// the gate step itself failed (Steps.Gate returned an external error), so the drain could
-// not start the gate or read or record what it answered, and the same step would fail the
-// same way again until someone repairs it.
+const (
+	gateNoVerdictKind         = "drain.gate.no-verdict"
+	gateNoVerdictAttemptLimit = 2
+)
+
+type gateNoVerdictBinding struct {
+	ItemID  string `json:"item_id"`
+	RunID   string `json:"run_id"`
+	BaseSHA string `json:"base_sha"`
+	HeadSHA string `json:"head_sha"`
+}
+
+// holdGateNoVerdict records one inconclusive gate outcome bound to the exact
+// candidate and base. The planner permits one retry, then holds the same
+// binding so the released lane can serve other work. A changed base, changed
+// head, or explicit re-gate starts a fresh attempt budget.
 func (l *Loop) holdGateNoVerdict(ctx context.Context, c Candidate) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -40,6 +45,11 @@ func (l *Loop) holdGateNoVerdict(ctx context.Context, c Candidate) error {
 		if at.UnixMilli() <= bindingAt {
 			at = time.UnixMilli(bindingAt + 1).UTC()
 		}
+		if err := appendEffect(tx, gateNoVerdictKind, c.RunID, gateNoVerdictBinding{
+			ItemID: c.ItemID, RunID: c.RunID, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA,
+		}, at); err != nil {
+			return err
+		}
 		d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: ReasonGateNoVerdict, PassID: c.TickID}
 		identifyDecision(&d)
 		return recordDirtyDecision(tx, d, at)
@@ -47,6 +57,6 @@ func (l *Loop) holdGateNoVerdict(ctx context.Context, c Candidate) error {
 	if err != nil {
 		return err
 	}
-	l.reportf("loop: gate reached no verdict on %s (run %s, lane %s): %s; the next pass gates the same candidate again\n", c.ItemID, c.RunID, c.LaneID, ReasonGateNoVerdict)
+	l.reportf("loop: gate reached no verdict on %s (run %s, lane %s): %s; one automatic retry is allowed per candidate/base binding\n", c.ItemID, c.RunID, c.LaneID, ReasonGateNoVerdict)
 	return errGateNoVerdict
 }

@@ -155,6 +155,13 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		}
 	}
 	held, keep := retainLane(err)
+	if errors.Is(err, errGateNoVerdict) {
+		exhausted, exhaustedErr := l.gateNoVerdictExhausted(ctx, c)
+		if exhaustedErr != nil {
+			return laneOutcome{err: exhaustedErr}
+		}
+		keep = !exhausted
+	}
 	itemFault := errors.Is(err, errItemFaultHeld)
 	repairHeld := errors.Is(err, errRepairHeld)
 	if held {
@@ -984,6 +991,14 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 // without abandoning the lane or marking the work examined.
 func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, local *LoopResult, timing *PassTiming) laneOutcome {
 	c := *work.Candidate
+	if exhausted, err := l.gateNoVerdictExhausted(ctx, &c); err != nil {
+		return laneOutcome{err: err}
+	} else if exhausted {
+		// A stale coordinator claim may already be queued when the second
+		// no-verdict outcome releases this candidate. The release owns the lane;
+		// do not run the gate or release the same lane a second time here.
+		return laneOutcome{}
+	}
 	if err := l.attachWorkflowCandidateWriters(ctx, work.Decision, &c); err != nil {
 		return laneOutcome{err: err}
 	}

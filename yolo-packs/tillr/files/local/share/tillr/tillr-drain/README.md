@@ -1173,7 +1173,7 @@ survives a restart; none records a failing criterion verdict:
 | :--- | :--- | :--- |
 | `gate-stall-rerun` | The gate's first `stalled` answer (exit 6). | The loop: it gates the same head again with fewer gates in flight. |
 | `gate-stalled` | A second stall on the same head tree. | `clear-fault`, or a retry when the fix is on the trunk. |
-| `gate-no-verdict` | The gate ran and judged nothing. | The loop: it gates the same commit again. |
+| `gate-no-verdict` | The gate ran and judged nothing. | The loop: one retry for the same candidate/base, then hold until the binding changes or is explicitly re-gated. |
 | `gate-harness-error` | The gate could not start, or refused its own arguments. | The operator fixes the gate, then `clear-fault` or a retry. |
 | `host-boundary-violation` | A recorded boundary conviction. | `tillr drain acquit`. |
 | `candidate-record-mismatch` | The lane's HEAD differs from the recorded candidate. | `clear-fault` or a retry. |

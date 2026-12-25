@@ -48,8 +48,8 @@ func (s *noVerdictSteps) gatesOf(itemID string) []Candidate {
 
 // A gate that answers "error" reached no verdict, so nothing about the candidate was
 // judged. The loop gives the same binding one automatic retry -- same commit, same lane --
-// with no operator, no retry authorization and no count. A second inconclusive answer is
-// held as a harness fault rather than re-gated forever.
+// with no operator, no retry authorization and no count. A second inconclusive answer
+// leaves the candidate held as gate-no-verdict rather than re-gating it forever.
 func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	steps := &noVerdictSteps{errors: 1}
@@ -123,6 +123,55 @@ func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 	}
 }
 
+func TestGateNoVerdictExhaustionLetsAnotherItemDispatch(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &noVerdictSteps{errors: 100}
+	l.cfg.Steps = steps
+	candidate := prepareReadyCandidate(t, f, l, "item-a")
+	writeForkFile(t, filepath.Join(l.laneDirPath(candidate.LaneID), ItemFenceFile), "candidate.txt\n")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.Run(ctx)
+		done <- err
+	}()
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for !steps.ran("item-b") {
+		select {
+		case err := <-done:
+			t.Fatalf("loop stopped before item-b dispatched: %v", err)
+		case <-deadline.C:
+			cancel()
+			<-done
+			t.Fatal("exhausted gate-no-verdict candidate kept the only lane from item-b")
+		case <-ticker.C:
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := len(steps.gatesOf("item-a")); got != gateNoVerdictAttemptLimit {
+		t.Fatalf("item-a gates = %d, want %d", got, gateNoVerdictAttemptLimit)
+	}
+
+	plans := mustPlan(t, l)
+	for _, p := range plans {
+		if p.decision.ItemID == "item-a" {
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonGateNoVerdict {
+				t.Fatalf("item-a plan = %+v, want %s hold", p.decision, ReasonGateNoVerdict)
+			}
+			return
+		}
+	}
+	t.Fatal("planner omitted the exhausted item-a candidate")
+}
+
 func TestGateNoVerdictRetryBoundaryResetsOnCandidateCarry(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	candidate := prepareReadyCandidate(t, f, l, "item-a")
@@ -133,6 +182,20 @@ func TestGateNoVerdictRetryBoundaryResetsOnCandidateCarry(t *testing.T) {
 	prior, err := l.hasPriorGateNoVerdict(context.Background(), candidate)
 	if err != nil || !prior {
 		t.Fatalf("prior no-verdict = %v, %v; want true", prior, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, candidatePreparedKind, candidate.RunID, candidate, l.cfg.Now().Add(time.Second))
+	})
+	prior, err = l.hasPriorGateNoVerdict(context.Background(), candidate)
+	if err != nil || !prior {
+		t.Fatalf("same-binding preparation erased no-verdict history: prior=%v err=%v", prior, err)
+	}
+	if err := l.holdGateNoVerdict(context.Background(), candidate); !errors.Is(err, errGateNoVerdict) {
+		t.Fatalf("second holdGateNoVerdict = %v, want %v", err, errGateNoVerdict)
+	}
+	exhausted, err := l.gateNoVerdictExhausted(context.Background(), &candidate)
+	if err != nil || !exhausted {
+		t.Fatalf("same candidate binding exhausted=%v err=%v, want true", exhausted, err)
 	}
 
 	carried := candidate
@@ -147,6 +210,10 @@ func TestGateNoVerdictRetryBoundaryResetsOnCandidateCarry(t *testing.T) {
 	}
 	if prior {
 		t.Fatal("pre-rewrite gate-no-verdict consumed the carried binding's retry")
+	}
+	exhausted, err = l.gateNoVerdictExhausted(context.Background(), &carried)
+	if err != nil || exhausted {
+		t.Fatalf("changed candidate binding exhausted=%v err=%v, want fresh attempts", exhausted, err)
 	}
 }
 
@@ -180,16 +247,15 @@ func TestGateNoVerdictStopsAfterOneRetry(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		fault, ok := faults["item-a"]
-		if !ok || fault.Reason != StopGateHarnessError || fault.HeadSHA != candidate.HeadSHA {
-			t.Fatalf("fault = %+v (held %v), want %s bound to %s", fault, ok, StopGateHarnessError, candidate.HeadSHA)
+		if fault, held := faults["item-a"]; held {
+			t.Errorf("repeat no-verdict created an operator fault instead of a loop hold: %+v", fault)
 		}
-		var waits int
-		if err := r.QueryRow(`SELECT count(*) FROM dispatches WHERE item_id='item-a' AND reason=?`, ReasonGateNoVerdict).Scan(&waits); err != nil {
+		var outcomes int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload, '$.base_sha')=? AND json_extract(payload, '$.head_sha')=?`, gateNoVerdictKind, candidate.RunID, candidate.BaseSHA, candidate.HeadSHA).Scan(&outcomes); err != nil {
 			return err
 		}
-		if waits != 1 {
-			t.Errorf("gate-no-verdict waits = %d, want exactly 1 before the harness fault", waits)
+		if outcomes != gateNoVerdictAttemptLimit {
+			t.Errorf("gate-no-verdict outcomes = %d, want %d", outcomes, gateNoVerdictAttemptLimit)
 		}
 		return nil
 	})
