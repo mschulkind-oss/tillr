@@ -105,6 +105,32 @@ func (l *Loop) holdItemFaultClaim(ctx context.Context, c Candidate, reason, deta
 	return err
 }
 
+// holdSyncItemFault records a whole-document sync fault on an item. The terminal check runs in
+// the same write transaction that appends the fault, so an item that finishes after the sync
+// read it is skipped rather than held. It reports whether the fault was recorded.
+func (l *Loop) holdSyncItemFault(ctx context.Context, itemID, detail string) (bool, error) {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	recorded := false
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), itemID, ReasonDefinitionSyncFailed); err != nil {
+			if asItemTerminal(err) != nil {
+				return nil
+			}
+			return err
+		}
+		f := ItemFault{ItemID: itemID, Reason: ReasonDefinitionSyncFailed, Detail: detail}
+		f.DeclareClearingFact()
+		recorded = true
+		_, err := l.appendItemFaultTx(tx, f)
+		return err
+	})
+	return recorded, err
+}
+
 func (l *Loop) holdItemFaultTx(tx *store.Tx, c Candidate, reason, detail string) error {
 	f := ItemFault{ItemID: c.ItemID, RunID: c.RunID, LaneID: c.LaneID, HeadSHA: c.HeadSHA, WorkerHeadSHA: c.WorkerHeadSHA, Reason: reason, Detail: detail}
 	f.DeclareClearingFact()

@@ -213,7 +213,9 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 		}
 	}
 	for _, n := range append(p.Frozen, p.Findings...) {
-		if n.ItemID != "" {
+		// A finished item's stored definition stands by design, so its state-terminal note
+		// holds nothing: it is reported, not recorded as a sync fault.
+		if n.ItemID != "" && n.Rule != "state-terminal" {
 			if outcome.ItemFaults == nil {
 				outcome.ItemFaults = map[string]string{}
 			}

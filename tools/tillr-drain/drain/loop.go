@@ -1990,7 +1990,9 @@ func (l *Loop) syncDocuments(ctx context.Context, result *LoopResult) error {
 		l.recordSyncRefused(ctx, tip, fmt.Errorf("charter-sync-failed: %s", outcome.CharterSyncError))
 	}
 	for itemID, detail := range outcome.ItemFaults {
-		if err := l.holdItemFault(ctx, Candidate{ItemID: itemID}, ReasonDefinitionSyncFailed, detail); err != nil {
+		// A finished item is skipped inside the hold's own write, so a fault never lands on an
+		// item that went terminal after the sync read it.
+		if _, err := l.holdSyncItemFault(ctx, itemID, detail); err != nil {
 			return err
 		}
 	}

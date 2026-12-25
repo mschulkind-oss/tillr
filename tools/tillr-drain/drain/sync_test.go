@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -235,5 +236,54 @@ exec `+real+` "$@"`)
 	}
 	if n != 1 || !strings.Contains(detail, `item "item-new" after its source "item-src"`) {
 		t.Fatalf("recorded %d refusal(s), detail %q", n, detail)
+	}
+}
+
+// A whole-document sync that changes the block of a finished item whose criterion is judged
+// (it carries a state) is a state-terminal report, not a definition-sync-failed fault.
+func TestWholeDocumentSyncDoesNotHoldAFinishedJudgedItem(t *testing.T) {
+	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
+	fixtureAt(t, f.store, itemRecordSeatedWithCriterion("item-done", "resolved-elsewhere", ""), itemRecord("item-open", "in-queue"))
+	setRenamedLeanDefinition(t, f.store)
+	commitDocument(t, f, "docs/done.md", "### Done\n\nThe finished item's block changed.\n\n<!-- tillr: item id=\"item-done\" paths=\"candidate.txt\" -->\n- **c1:** The changed candidate exists.\n")
+	commitDocument(t, f, "docs/open.md", "### Open\n\nThe sibling remains dispatchable.\n\n<!-- tillr: item id=\"item-open\" paths=\"candidate.txt\" -->\n- **c1:** The candidate exists.\n")
+	var report bytes.Buffer
+	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
+	result, err := syncLoop(t, f, steps, &report, "docs/done.md", "docs/open.md").Run(context.Background())
+	if err != nil {
+		t.Fatalf("the loop failed: %v\n%s", err, &report)
+	}
+	if result.Sync == nil || !strings.Contains(strings.Join(result.Sync.Frozen, "\n"), "state-terminal") {
+		t.Fatalf("the sync did not report the finished item as state-terminal: %+v\n%s", result.Sync, &report)
+	}
+	if strings.Contains(strings.Join(result.Sync.Frozen, "\n"), "definition-frozen") {
+		t.Fatalf("the finished item was reported as a judged freeze: %+v", result.Sync.Frozen)
+	}
+	if fault := faultOf(t, f.store, "item-done"); fault.Reason != "" {
+		t.Fatalf("a finished item was held by the whole-document sync: %+v", fault)
+	}
+	if countMatching(lines(t, f.count), "gate --item item-done") != 0 {
+		t.Fatalf("the finished item reached the gate: %v", lines(t, f.count))
+	}
+}
+
+// setRenamedLeanDefinition declares the git-lean lifecycle under another name. The git-lean
+// name skips a stale resolved-elsewhere block before the sync reads its definition, so a
+// whole-document test of a finished item's freeze needs a definition that is not git-lean.
+func setRenamedLeanDefinition(t *testing.T, storePath string) {
+	t.Helper()
+	ctx := context.Background()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "charters", "git-lean", "definition.json"))
+	if err != nil {
+		t.Fatalf("read git-lean definition: %v", err)
+	}
+	raw = bytes.Replace(raw, []byte(`"definition": "git-lean"`), []byte(`"definition": "renamed-lean"`), 1)
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer s.Close()
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatalf("set the renamed lean definition: %v", err)
 	}
 }

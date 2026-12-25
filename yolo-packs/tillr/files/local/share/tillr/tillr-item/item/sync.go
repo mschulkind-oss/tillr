@@ -1203,6 +1203,13 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			report.Unchanged = append(report.Unchanged, desired.ItemID)
 			continue
 		}
+		// A finished item's stored definition stands whatever the block says, and it is
+		// reported as state-terminal, not as a judged freeze: the item cannot change anyway.
+		if finished(stored.State) && stored.State != d.Closed {
+			report.Frozen = append(report.Frozen, note(b, "state-terminal",
+				fmt.Sprintf("item %q is %q; its stored definition stands", stored.ItemID, stored.State)))
+			continue
+		}
 		// Class-only hardening does not rewrite what the judge read.
 		withoutClaims := desired
 		withoutClaims.Criteria = append([]criterion(nil), desired.Criteria...)
@@ -1228,11 +1235,6 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			desired = stored
 			desired.RoadmapMilestone = m
 			desired.Topics = withMilestoneTopic(stored.Topics, m)
-		}
-		if finished(stored.State) && stored.State != d.Closed {
-			report.Frozen = append(report.Frozen, note(b, "state-terminal",
-				fmt.Sprintf("item %q is %q; its stored definition stands", stored.ItemID, stored.State)))
-			continue
 		}
 		// The definition is the document's; everything the store learned is the store's.
 		desired.State = stored.State

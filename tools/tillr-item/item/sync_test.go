@@ -1,6 +1,7 @@
 package item_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -875,5 +877,45 @@ func TestReadSyncDocumentsIncludesRootRoadmap(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("ReadSyncDocuments(%q) omitted root roadmap.md: got %v", root, docs)
+	}
+}
+
+// A finished item whose criterion carries a state and whose block changed is reported
+// state-terminal, not definition-frozen: the finished item's definition stands for that reason.
+func TestSyncReportsAFinishedJudgedItemAsStateTerminal(t *testing.T) {
+	s := syncStore(t)
+	setRenamedLeanDefinition(t, s)
+	runSync(t, s, "", doc("docs/a.md", goodBlock))
+	exec(t, s, `UPDATE item_criteria SET state = 'done' WHERE item_id = 'item-build-thing'`)
+	exec(t, s, `UPDATE items SET state = 'resolved-elsewhere' WHERE item_id = 'item-build-thing'`)
+	events := count(t, s, `SELECT count(*) FROM events`)
+
+	report := runSync(t, s, "", doc("docs/a.md", strings.Replace(goodBlock, "The thing builds.", "The thing builds twice.", 1)))
+	if len(report.Frozen) != 1 || report.Frozen[0].Rule != "state-terminal" || report.Frozen[0].ItemID != "item-build-thing" {
+		t.Fatalf("frozen %+v", report.Frozen)
+	}
+	if len(report.Findings) != 0 || report.UpdatedCount != 0 {
+		t.Fatalf("findings %v updated %v", report.Findings, report.Updated)
+	}
+	if got := column(t, s, `SELECT text || '|' || state FROM item_criteria WHERE item_id = 'item-build-thing'`); got != "The thing builds.|done" {
+		t.Fatalf("the judged criterion moved: %s", got)
+	}
+	if n := count(t, s, `SELECT count(*) FROM events`); n != events {
+		t.Fatalf("a finished definition appended an event")
+	}
+}
+
+// setRenamedLeanDefinition declares the git-lean lifecycle under another name. The git-lean
+// name skips a stale resolved-elsewhere block before the sync reads its definition, so a test
+// of a finished item's freeze needs a definition that is not git-lean.
+func setRenamedLeanDefinition(t *testing.T, s *store.Store) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "charters", "git-lean", "definition.json"))
+	if err != nil {
+		t.Fatalf("read git-lean definition: %v", err)
+	}
+	raw = bytes.Replace(raw, []byte(`"definition": "git-lean"`), []byte(`"definition": "renamed-lean"`), 1)
+	if _, err := definition.Set(context.Background(), s, raw); err != nil {
+		t.Fatalf("set the renamed lean definition: %v", err)
 	}
 }
