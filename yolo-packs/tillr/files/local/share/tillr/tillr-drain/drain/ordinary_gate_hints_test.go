@@ -379,10 +379,27 @@ func TestOrdinaryGateFullRegateDoesNotReuseHintedDone(t *testing.T) {
 	if done.ExitCode != 1 {
 		t.Fatalf("hinted exit = %d", done.ExitCode)
 	}
+	// gate.done.json can be visible while the supervisor is still alive.
+	// Keep the old face live deterministically through the full re-gate.
+	pid, startTicks, err := heavySupervisorIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	face, ok := readDetachedGateFace(first.dir)
+	if !ok {
+		t.Fatal("missing hinted gate face")
+	}
+	face.PID, face.StartTicks = pid, startTicks
+	if err := writeJSONAtomic(filepath.Join(first.dir, GateFaceFile), face); err != nil {
+		t.Fatal(err)
+	}
 	c.SkipGateHints = true
 	full, err := s.startOrAttachDetachedGate(ctx, c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if full.face.PID == pid {
+		t.Fatal("full gate attached to completed hinted supervisor")
 	}
 	defer s.stopDetachedGate(full)
 	done, err = s.awaitDetachedGate(ctx, nil, full)

@@ -67,9 +67,9 @@ func TestWorkflowRestartTwiceBeforeRestagingKeepsOwnership(t *testing.T) {
 	p = mustPlan(t, next)[0]
 	deadOwnerClaim(t, f, next, p)
 	again := replaceGraphLoop(t, f, next, steps)
-	graphPass(t, again, result)
+	report := graphRestartPassResult(t, again, result)
 	if len(steps.runs) != 1 || steps.runs[0].RunID != "run-item-a-a1-n1-002-restart" || steps.heads[0] != head {
-		t.Fatalf("staging ownership lost across repeated restart: %+v %+v", steps.runs, result)
+		t.Fatalf("staging ownership lost across repeated restart: %+v %+v\n%s", steps.runs, result, report)
 	}
 }
 

@@ -860,12 +860,15 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if err := CheckTrunkWorktree(ctx, root); err != nil {
 		return detachedGateHandle{}, err
 	}
+	// A full re-gate cannot reuse a hinted result or attach to its supervisor.
+	replaceHinted := false
+	if candidate.SkipGateHints {
+		_, err := os.Stat(filepath.Join(gateDir, gateHintsFile))
+		replaceHinted = !os.IsNotExist(err)
+	}
 	consumeDone := func() (detachedGateHandle, bool) {
-		// A full re-gate must not reuse the same binding's hinted result.
-		if candidate.SkipGateHints {
-			if _, err := os.Stat(filepath.Join(gateDir, gateHintsFile)); !os.IsNotExist(err) {
-				return detachedGateHandle{}, false
-			}
+		if replaceHinted {
+			return detachedGateHandle{}, false
 		}
 		d, ok := readDetachedGateDone(gateDir)
 		if !ok || d.Interrupted || d.RunID != candidate.RunID || d.BaseSHA != candidate.BaseSHA || d.HeadSHA != candidate.HeadSHA {
@@ -881,14 +884,21 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if f, ok := readDetachedGateFace(gateDir); ok {
 		if f.RunID == candidate.RunID && f.BaseSHA == candidate.BaseSHA && f.HeadSHA == candidate.HeadSHA {
 			if running, err := heavySupervisorRunning(f.PID, f.StartTicks); err == nil && running {
-				if ownerPID, ownerStartTicks, idErr := heavySupervisorIdentity(); idErr == nil &&
-					(f.OwnerPID != ownerPID || f.OwnerStartTicks != ownerStartTicks) {
-					f.OwnerPID = ownerPID
-					f.OwnerStartTicks = ownerStartTicks
-					_ = writeJSONAtomic(filepath.Join(gateDir, GateFaceFile), f)
+				if !replaceHinted {
+					if ownerPID, ownerStartTicks, idErr := heavySupervisorIdentity(); idErr == nil &&
+						(f.OwnerPID != ownerPID || f.OwnerStartTicks != ownerStartTicks) {
+						f.OwnerPID = ownerPID
+						f.OwnerStartTicks = ownerStartTicks
+						_ = writeJSONAtomic(filepath.Join(gateDir, GateFaceFile), f)
+					}
+					_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
+					return detachedGateHandle{dir: gateDir, face: f, bind: candidate}, nil
 				}
-				_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
-				return detachedGateHandle{dir: gateDir, face: f, bind: candidate}, nil
+				// The done record is the supervisor's last write, but its PID can
+				// still be live. Stop it only if it could still write to this directory.
+				if d, ok := readDetachedGateDone(gateDir); !ok || !detachedGateDoneMatches(d, candidate) {
+					s.stopDetachedGate(detachedGateHandle{dir: gateDir, face: f, bind: candidate})
+				}
 			}
 			if h, ok := consumeDone(); ok {
 				return h, nil
@@ -907,8 +917,6 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 				return detachedGateHandle{}, Externalf("clearing preceding gate measurements: %v", err)
 			}
 		}
-		// The hints marker is best effort: an obstructed path must not refuse the gate.
-		_ = os.Remove(filepath.Join(RunDir(root, candidate.RunID), gateHintsFile))
 		env = append(env, "TILLR_GATE_SPANS_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateSpansFile),
 			"TILLR_FAST_VERDICT_OUT="+filepath.Join(RunDir(root, candidate.RunID), GateFastVerdictFile))
 	}
@@ -941,6 +949,9 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		}
 	}
 
+	// Clear the hints marker only after the previous outcome is gone. An
+	// obstructed marker path must not refuse the gate.
+	_ = os.Remove(filepath.Join(gateDir, gateHintsFile))
 	normalizedCandidate := candidate
 	normalizedCandidate.Worktree = worktree
 	env = append(env, s.ordinaryGateHintEnv(ctx, root, gateDir, normalizedCandidate)...)

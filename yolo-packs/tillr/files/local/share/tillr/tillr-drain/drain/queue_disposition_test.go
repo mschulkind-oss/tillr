@@ -91,7 +91,8 @@ VALUES (1,'{"input_seq":0,"complete":false,"items":{}}')`)
 func TestRefreshQueueDispositionDoesNotRetryUnderSustainedChurn(t *testing.T) {
 	var readsWithoutChurn int
 	for _, churn := range []bool{false, true} {
-		f, l := passFixture(t)
+		// Historical snapshots are only usable when they cover a requested item.
+		f, l := passFixture(t, "item-a")
 		reads := 0
 		hook := func(time.Duration) {
 			reads++
@@ -114,9 +115,9 @@ func TestRefreshQueueDispositionDoesNotRetryUnderSustainedChurn(t *testing.T) {
 			t.Fatalf("refresh read %d times under churn, want %d as without churn", reads, readsWithoutChurn)
 		}
 		if err := l.readStore(t.Context(), func(r *store.Reader) error {
-			_, seq, age, err := readiness.ReadQueueDispositionAt(r, nil, l.cfg.Now())
-			if seq == nil || (age != 0) != churn {
-				t.Errorf("churn=%t: stored snapshot cursor=%v age=%v", churn, seq, age)
+			summary, seq, age, err := readiness.ReadQueueDispositionAt(r, []string{"item-a"}, l.cfg.Now())
+			if seq == nil || (age != 0) != churn || summary.Total != 1 {
+				t.Errorf("churn=%t: stored snapshot cursor=%v age=%v summary=%+v", churn, seq, age, summary)
 			}
 			return err
 		}); err != nil {

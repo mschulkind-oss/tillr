@@ -408,9 +408,9 @@ func TestTrunkRewrittenPreStageHoldPreventsStagingAndDeduplicatesEvents(t *testi
 	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
 	l.cfg.Report = &changeOnIdleReport{done: make(chan struct{}), change: func() { l.actors.DocsGen.Add(1) }}
 	var result LoopResult
-	// The first pass records a new hold, then refreshes the disposition
-	// projection. The document change needs one replan; idle needs none.
-	for i, wantPlans := range []int64{2, 3, 3} {
+	// The first pass records a new hold from its single plan. The document
+	// change needs one replan; idle needs none.
+	for i, wantPlans := range []int64{1, 2, 2} {
 		if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
 			t.Fatalf("pass %d: stop=%q err=%v", i+1, stop, err)
 		}
