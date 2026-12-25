@@ -93,7 +93,15 @@ func TestAdminTableIndexListsEveryTableWithCounts(t *testing.T) {
 	counts := map[string]float64{}
 	for _, v := range body["data"].(map[string]any)["tables"].([]any) {
 		row := v.(map[string]any)
-		counts[row["name"].(string)] = row["rows"].(float64)
+		name, count := row["name"].(string), row["rows"].(float64)
+		counts[name] = count
+		if name == "item_definition_changes" {
+			// WITHOUT ROWID tables are listed but cannot be browsed or counted by rowid.
+			if row["browsable"] != false || row["estimated"] != true || count != 0 {
+				t.Fatalf("item_definition_changes metadata: %v", row)
+			}
+			continue
+		}
 		if row["estimated"] == true {
 			t.Fatalf("a small table must be counted exactly: %v", row)
 		}
@@ -101,7 +109,7 @@ func TestAdminTableIndexListsEveryTableWithCounts(t *testing.T) {
 	if counts["events"] != 30 || counts["items"] != 3 {
 		t.Fatalf("counts: %v", counts)
 	}
-	for _, name := range []string{"runs", "lanes", "item_criteria", "meta"} {
+	for _, name := range []string{"runs", "lanes", "item_criteria", "item_definition_changes", "meta"} {
 		if _, ok := counts[name]; !ok {
 			t.Fatalf("table %s missing from %v", name, counts)
 		}
