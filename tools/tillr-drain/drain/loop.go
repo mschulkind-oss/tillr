@@ -2943,7 +2943,8 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 		}
 		request := decision.RunRequest
-		if freshConflictAnswerStagesOnTrunk(decision) {
+		if isPoolLaneName(decision.LaneID) && isConflictAnswerNode(decision, "answer") && decision.BlockConflict != nil &&
+			decision.BlockConflict.ObjectorHeadSHA != "" && decision.NodeIndex == 0 && decision.DesignContinuationHead == "" {
 			decision.ConflictAnswerOnTrunk = true
 			decision.NodeBaseSHA = ""
 		}
@@ -3128,7 +3129,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					// A squash-landed conflict answer is a replay target, not the worker's
 					// preserved build candidate. Keep the objector head so the answered
 					// resume can rebase its build commits onto AnswerHead below.
-					if decision.Reason == ReasonConflictAnswered && conflict.ObjectorHeadSHA != "" && conflict.ObjectorHeadSHA != conflict.LastTakeInSHA {
+					if decision.Reason == ReasonConflictAnswered && conflict.AnswerHead != "" && conflict.AnswerHead != conflict.DesignBranchHeadSHA && conflict.ObjectorHeadSHA != conflict.LastTakeInSHA {
 						resumeHead = conflict.ObjectorHeadSHA
 					} else if resumeHead == "" {
 						resumeHead = conflict.ObjectorHeadSHA

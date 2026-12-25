@@ -1817,6 +1817,10 @@ func (l *Loop) restageAnsweredConflict(ctx context.Context, decision *Decision, 
 		}
 		conflict = &stored
 	}
+	if conflict != nil && spec.KeptHeadSHA != "" && (conflict.AnswerHead == "" || conflict.AnswerHead == conflict.DesignBranchHeadSHA) {
+		// A branch answer (or NEXT-ACTOR without a commit) keeps the original item base.
+		return false, nil
+	}
 	if conflict == nil || conflict.AnswerHead == "" {
 		freshAtTrunk()
 		return false, nil
