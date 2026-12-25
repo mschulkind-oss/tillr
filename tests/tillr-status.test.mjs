@@ -933,16 +933,16 @@ test("registerTillrStatus ticks renders each second without refetching and clean
 test("formatStatuslineWidget keeps urgent compact summary state before low-value noise", () => {
 	const payload = {
 		...SAMPLE_ACTIVE_PAYLOAD,
-		text: "tillr 2/10 ord · 1/2 exp · charter: git-lean · 202 ready (3 held) · ✗ red 2h (proof 25m abcdef12) · copilot-bedrock-floor (fallback) · cpu 96% · 99% cache · ⚠ 1 alarm",
+		text: "tillr 2/10 lanes · 1/2 express · charter: git-lean · 202 ready (3 held) · ✗ red 2h (proof 25m abcdef12) · copilot-bedrock-floor (fallback) · cpu 96% · 99% cache · ⚠ 1 alarm",
 	};
 	const line = formatStatuslineWidget(payload, 100)[0];
-	assert.ok(line.startsWith("⚠ 1 alarm · tillr 2/10 ord · 1/2 exp"), line);
+	assert.ok(line.startsWith("⚠ 1 alarm · tillr 2/10 lanes · 1/2 express"), line);
 	assert.match(line, /202 ready \(3 held\)/);
 	assert.match(line, /✗ red 2h \(proof 25m/);
 	assert.doesNotMatch(line, /charter:|99% cache|abcdef12/);
 	assert.ok(visibleWidth(line) <= 100, line);
 	const narrow = formatStatuslineWidget(payload, 36)[0];
-	assert.ok(narrow.startsWith("⚠ 1 alarm · tillr 2/10 ord"), narrow);
+	assert.ok(narrow.startsWith("⚠ 1 alarm · tillr 2/10 lanes"), narrow);
 	assert.ok(visibleWidth(narrow) <= 36, narrow);
 });
 
@@ -1023,7 +1023,7 @@ test("parseStatuslineOutput carries loop_active only when the payload states it"
 test("a stopped loop with active workers never looks healthy and always shows LOOP STOPPED", () => {
 	const stoppedWithWorkers = {
 		...SAMPLE_ACTIVE_PAYLOAD,
-		text: "tillr 2/4 ord",
+		text: "tillr 2/4 lanes",
 		running_lanes: 2,
 		target_lanes: 4,
 		queued: 0,
@@ -1035,14 +1035,14 @@ test("a stopped loop with active workers never looks healthy and always shows LO
 	const lines = formatStatuslineWidget(stoppedWithWorkers, 200, makeTheme());
 	assert.equal(lines.length, 1);
 	assert.match(lines[0], /<error>⚠ LOOP STOPPED<\/error>/);
-	assert.match(lines[0], /<warning>2\/4 ord<\/warning>/);
+	assert.match(lines[0], /<warning>2\/4 lanes<\/warning>/);
 	assert.doesNotMatch(lines[0], /<success>/, "a stopped loop must not render any success-colored segment");
-	assert.ok(lines[0].indexOf("LOOP STOPPED") < lines[0].indexOf("2/4 ord"), "LOOP STOPPED leads the line");
+	assert.ok(lines[0].indexOf("LOOP STOPPED") < lines[0].indexOf("2/4 lanes"), "LOOP STOPPED leads the line");
 });
 
 test("LOOP STOPPED survives a narrow width because it leads the summary line", () => {
 	const lines = formatStatuslineWidget(
-		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "tillr 2/4 ord · keeper dead (pid 1)", loop_active: false },
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "tillr 2/4 lanes · keeper dead (pid 1)", loop_active: false },
 		24,
 	);
 	assert.ok(lines[0].startsWith("⚠ LOOP STOPPED"), `got ${JSON.stringify(lines[0])}`);
@@ -1050,14 +1050,14 @@ test("LOOP STOPPED survives a narrow width because it leads the summary line", (
 
 test("LOOP STOPPED is added when the text omits it and never duplicated when it is present", () => {
 	const omitted = formatStatuslineWidget(
-		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "keeper dead (pid 1) · tillr 1/2 ord", loop_active: false, lanes: [] },
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "keeper dead (pid 1) · tillr 1/2 lanes", loop_active: false, lanes: [] },
 		200,
 		makeTheme(),
 	);
 	assert.match(omitted[0], /<error>⚠ LOOP STOPPED<\/error>/);
 
 	const present = formatStatuslineWidget(
-		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "⚠ LOOP STOPPED · tillr 2/4 ord", loop_active: false, lanes: [] },
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "⚠ LOOP STOPPED · tillr 2/4 lanes", loop_active: false, lanes: [] },
 		200,
 		makeTheme(),
 	);

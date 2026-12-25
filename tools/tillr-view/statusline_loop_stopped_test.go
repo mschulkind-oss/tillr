@@ -23,7 +23,7 @@ func TestFormatStatuslineTextLoopStoppedAlwaysLeadsWithAlarm(t *testing.T) {
 		{
 			name:    "stopped with active workers",
 			payload: statuslinePayload{RunningLanes: 2, TargetLanes: 4},
-			want:    "⚠ LOOP STOPPED · tillr 2/4 ord",
+			want:    "⚠ LOOP STOPPED · tillr 2/4 lanes",
 		},
 		{
 			name:    "stopped with nothing running",
@@ -34,12 +34,12 @@ func TestFormatStatuslineTextLoopStoppedAlwaysLeadsWithAlarm(t *testing.T) {
 			name:    "stopped with workers and a dead keeper",
 			payload: statuslinePayload{RunningLanes: 1, TargetLanes: 2},
 			stop:    "keeper dead (pid 1234)",
-			want:    "⚠ LOOP STOPPED · tillr 1/2 ord · keeper dead (pid 1234)",
+			want:    "⚠ LOOP STOPPED · tillr 1/2 lanes · keeper dead (pid 1234)",
 		},
 		{
 			name:    "stopped with an alarm keeps the alarm first",
 			payload: statuslinePayload{RunningLanes: 1, TargetLanes: 2, Alarms: 1},
-			want:    "⚠ 1 alarm · ⚠ LOOP STOPPED · tillr 1/2 ord",
+			want:    "⚠ 1 alarm · ⚠ LOOP STOPPED · tillr 1/2 lanes",
 		},
 	}
 	for _, tc := range cases {
@@ -57,18 +57,18 @@ func TestFormatStatuslineTextLiveLoopHasNoLoopStoppedAlarm(t *testing.T) {
 	if strings.Contains(got, "LOOP STOPPED") {
 		t.Fatalf("live loop text = %q, must not carry LOOP STOPPED", got)
 	}
-	if got != "tillr 2/4 ord" {
-		t.Fatalf("live loop text = %q, want %q", got, "tillr 2/4 ord")
+	if got != "tillr 2/4 lanes" {
+		t.Fatalf("live loop text = %q, want %q", got, "tillr 2/4 lanes")
 	}
 }
 
 func TestStyleStatuslineTextPaintsLoopStoppedRed(t *testing.T) {
-	styled := styleStatuslineText("⚠ LOOP STOPPED · tillr 2/4 ord")
+	styled := styleStatuslineText("⚠ LOOP STOPPED · tillr 2/4 lanes")
 	want := ansiPaint(ansiRed, "⚠ LOOP STOPPED")
 	if !strings.HasPrefix(styled, want) {
 		t.Fatalf("styled = %q, want prefix %q", styled, want)
 	}
-	if got := stripANSI(styled); got != "⚠ LOOP STOPPED · tillr 2/4 ord" {
+	if got := stripANSI(styled); got != "⚠ LOOP STOPPED · tillr 2/4 lanes" {
 		t.Fatalf("stripped styled text = %q", got)
 	}
 }

@@ -360,7 +360,7 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	if gotText != got.Text {
 		t.Fatalf("text mode %q != json.text %q", gotText, got.Text)
 	}
-	for _, wantSub := range []string{"tillr 1/12 ord", "3 queued (readiness unavailable)", "2 blocked", "green 12m"} {
+	for _, wantSub := range []string{"tillr 1/12 lanes", "3 queued (readiness unavailable)", "2 blocked", "green 12m"} {
 		if !strings.Contains(gotText, wantSub) {
 			t.Errorf("statusline text %q missing %q", gotText, wantSub)
 		}
@@ -970,7 +970,7 @@ func TestStatuslineFastPathSkipsDiscoverySchemaAndLeavesStoreUnchanged(t *testin
 func TestStatuslineKeeperDeadWithRunningLanesAndLivenessCases(t *testing.T) {
 	// Direct formatStatuslineText check when RunningLanes > 0 and !loopActive.
 	got := formatStatuslineText(statuslinePayload{RunningLanes: 1, TargetLanes: 2}, false, "keeper dead (pid 1234)", false, time.Now())
-	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 ord") {
+	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 lanes") {
 		t.Fatalf("formatStatuslineText with RunningLanes>0 = %q, want both lane count and keeper dead", got)
 	}
 
@@ -1356,49 +1356,49 @@ func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
 			name:    "ordinary only",
 			payload: statuslinePayload{RunningLanes: 2, TargetLanes: 4},
 			loop:    true,
-			want:    "tillr 2/4 ord",
+			want:    "tillr 2/4 lanes",
 		},
 		{
 			name:    "express only",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
 			loop:    true,
-			want:    "tillr 0/4 ord · 2/2 exp",
+			want:    "tillr 0/4 lanes · 2/2 express",
 		},
 		{
 			name:    "express exceeds nominal limit",
 			payload: statuslinePayload{TargetLanes: 10, ExpressRunningLanes: 12, ExpressTargetLanes: 2},
 			loop:    true,
-			want:    "tillr 0/10 ord · 12 exp",
+			want:    "tillr 0/10 lanes · 12 express",
 		},
 		{
 			name:    "mixed ordinary and express",
 			payload: statuslinePayload{RunningLanes: 3, TargetLanes: 4, ExpressRunningLanes: 1, ExpressTargetLanes: 2},
 			loop:    true,
-			want:    "tillr 3/4 ord · 1/2 exp",
+			want:    "tillr 3/4 lanes · 1/2 express",
 		},
 		{
 			name:    "express active without configured limit",
 			payload: statuslinePayload{RunningLanes: 1, TargetLanes: 4, ExpressRunningLanes: 1},
 			loop:    true,
-			want:    "tillr 1/4 ord · 1 exp",
+			want:    "tillr 1/4 lanes · 1 express",
 		},
 		{
 			name:    "express only while loop stopped stays out of the stopped branch",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "⚠ LOOP STOPPED · tillr 0/4 ord · 2/2 exp",
+			want:    "⚠ LOOP STOPPED · tillr 0/4 lanes · 2/2 express",
 		},
 		{
 			name:    "express configured while loop stopped with nothing running",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "⚠ LOOP STOPPED · tillr stopped · 0/2 exp",
+			want:    "⚠ LOOP STOPPED · tillr stopped · 0/2 express",
 		},
 		{
 			name:    "nothing running and no express configured",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4},
 			loop:    true,
-			want:    "tillr 0/4 ord",
+			want:    "tillr 0/4 lanes",
 		},
 	}
 	for _, tc := range cases {
@@ -1514,7 +1514,7 @@ func TestStatuslineHumanTextPrioritizesCriticalCompactState(t *testing.T) {
 	}
 
 	got := formatStatuslineText(payload, true, "", true, now)
-	want := "⚠ 1 alarm · tillr 2/10 ord · 1/2 exp · 202 ready (3 held) · ✗ red 2h (proof 25m) · copilot-bedrock-floor (fallback) · cpu 96%"
+	want := "⚠ 1 alarm · tillr 2/10 lanes · 1/2 express · 202 ready (3 held) · ✗ red 2h (proof 25m) · copilot-bedrock-floor (fallback) · cpu 96%"
 	if got != want {
 		t.Fatalf("compact statusline = %q, want %q", got, want)
 	}
@@ -1523,7 +1523,7 @@ func TestStatuslineHumanTextPrioritizesCriticalCompactState(t *testing.T) {
 			t.Errorf("compact statusline retained low-value noise %q: %q", noise, got)
 		}
 	}
-	if clipped := fitStatuslineWidth(got, 55); !strings.HasPrefix(clipped, "⚠ 1 alarm · tillr 2/10 ord") {
+	if clipped := fitStatuslineWidth(got, 55); !strings.HasPrefix(clipped, "⚠ 1 alarm · tillr 2/10 lanes") {
 		t.Errorf("narrow statusline clipped urgent prefix: %q", clipped)
 	}
 }

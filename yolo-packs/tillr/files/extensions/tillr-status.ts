@@ -540,7 +540,7 @@ export function formatStatuslineWidget(
 	const priority = (segment: string): number => {
 		if (segment.startsWith("⚠") || segment === "stale") return 0;
 		if (segment.startsWith("tillr ") || segment.startsWith("keeper dead") || segment.startsWith("starved:")) return 1;
-		if (/^\d+\/\d+ exp$|^\d+ exp$/.test(segment)) return 2;
+		if (/^\d+\/\d+ express$|^\d+ express$/.test(segment)) return 2;
 		if (/^(?:\d+ )?(?:ready|queued|blocked)$| held\)/.test(segment)) return 3;
 		if (segment.startsWith("✗ red") || segment.startsWith("✓ ") || /^(?:red|green|heavy fault|stale heavy fault)\b/.test(segment) || segment.startsWith("proof running")) return 4;
 		if (segment.startsWith("cpu ") || segment.endsWith("(fallback)") || /^profile: /.test(segment)) return 5;

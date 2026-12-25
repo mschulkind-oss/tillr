@@ -100,7 +100,7 @@ func TestStatuslineUsesConfiguredExpressTargetWhileIdle(t *testing.T) {
 	if status.ExpressRunningLanes != 0 || status.ExpressTargetLanes != 2 {
 		t.Fatalf("statusline express capacity = %d/%d, want 0/2", status.ExpressRunningLanes, status.ExpressTargetLanes)
 	}
-	if !strings.Contains(status.Text, "0/2 exp") {
+	if !strings.Contains(status.Text, "0/2 express") {
 		t.Fatalf("statusline text does not retain the saved express target: %q", status.Text)
 	}
 }

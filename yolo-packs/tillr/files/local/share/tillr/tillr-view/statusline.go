@@ -701,9 +701,9 @@ func statuslineQueuedCount(p statuslinePayload) string {
 func formatStatuslineExpress(running, target int) string {
 	switch {
 	case target > 0 && running <= target:
-		return fmt.Sprintf("%d/%d exp", running, target)
+		return fmt.Sprintf("%d/%d express", running, target)
 	case running > 0:
-		return fmt.Sprintf("%d exp", running)
+		return fmt.Sprintf("%d express", running)
 	}
 	return ""
 }
@@ -728,9 +728,9 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 			parts = append(parts, "tillr stopped")
 		}
 	} else if p.TargetLanes > 0 {
-		parts = append(parts, fmt.Sprintf("tillr %d/%d ord", p.RunningLanes, p.TargetLanes))
+		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
 	} else {
-		parts = append(parts, fmt.Sprintf("tillr %d ord", p.RunningLanes))
+		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
 	}
 	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
 		parts = append(parts, seg)
