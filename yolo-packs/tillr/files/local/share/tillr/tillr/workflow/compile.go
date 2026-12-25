@@ -99,6 +99,10 @@ func compileTOML(raw []byte, source string, opts CompileOptions) (*Workflow, err
 	if err != nil {
 		return nil, err
 	}
+	doc, err = resolveExtends(doc, source, opts.WorkflowLayers)
+	if err != nil {
+		return nil, err
+	}
 	if doc.Workflow == "" {
 		return nil, fmt.Errorf("workflow-identity: %s: workflow name is required", source)
 	}
