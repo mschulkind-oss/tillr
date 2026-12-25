@@ -123,8 +123,7 @@ test("formatStatuslineWidget formats active, idle, paused, and stale states with
 	assert.match(activeLines[0], /<warning>1 blocked<\/warning>/);
 	assert.match(activeLines[0], /<success>green 4m<\/success>/);
 	assert.match(activeLines[0], /<error>⚠ 1 alarm<\/error>/);
-	assert.match(activeLines[0], /gp 75%/);
-	assert.match(activeLines[0], /gate 1\.4s/);
+	assert.doesNotMatch(activeLines[0], /gp |gate |82% cache|steady/);
 
 	const idleLines = formatStatuslineWidget(
 		{
@@ -195,15 +194,13 @@ test("formatStatuslineWidget renders active lane rows beneath summary line", () 
 	const lines = formatStatuslineWidget(payload, 200, theme);
 	assert.equal(lines.length, 3);
 	assert.match(lines[0], /<accent>tillr<\/accent> <success>2\/4 lanes<\/success>/);
-	assert.match(lines[1], /^ {2}<accent>item-1<\/accent>/);
-	assert.match(lines[1], /<muted>build<\/muted>/);
-	assert.match(lines[1], /<success>running<\/success>/);
-	assert.match(lines[1], /<dim>1m<\/dim>/);
+	assert.match(lines[1], /^ {2}<accent>build\s*<\/accent>/);
+	assert.doesNotMatch(lines[1], /item-1|running/);
+	assert.match(lines[1], /<dim>1m\s*<\/dim>/);
 	assert.match(lines[1], /Implement statusline lanes/);
-	assert.match(lines[2], /^ {2}<accent>item-2<\/accent>/);
-	assert.match(lines[2], /<muted>verify<\/muted>/);
-	assert.match(lines[2], /<warning>gating<\/warning>/);
-	assert.match(lines[2], /<dim>42s<\/dim>/);
+	assert.match(lines[2], /^ {2}<accent>verify\s*<\/accent>/);
+	assert.doesNotMatch(lines[2], /item-2|gating/);
+	assert.match(lines[2], /<dim>42s\s*<\/dim>/);
 });
 
 test("formatStatuslineWidget bounds active lane rows and appends overflow line", () => {
@@ -217,9 +214,10 @@ test("formatStatuslineWidget bounds active lane rows and appends overflow line",
 	}));
 	const lines = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes }, 120);
 	assert.equal(lines.length, 8);
-	assert.match(lines[0], /^tillr 2\/4 lanes/);
-	assert.match(lines[1], /item-1/);
-	assert.match(lines[6], /item-6/);
+	assert.match(lines[0], /^⚠ 1 alarm · tillr 2\/4 lanes/);
+	assert.match(lines[1], /Task number 1/);
+	assert.match(lines[6], /Task number 6/);
+	assert.doesNotMatch(lines.slice(1, 7).join("\n"), /item-[1-6]/);
 	assert.equal(lines[7], "  +2 more");
 });
 
@@ -258,8 +256,9 @@ test("formatStatuslineWidget uses two columns when lanes > 6 on wide terminal", 
 	}
 	const joined = lines.slice(1).join("\n");
 	for (let idx = 1; idx <= 8; idx++) {
-		assert.match(joined, new RegExp(`item-${idx}\\b`));
+		assert.match(joined, new RegExp(`Task number ${idx}\\b`));
 	}
+	assert.doesNotMatch(joined, /item-[1-8]/);
 	assert.doesNotMatch(joined, /\+\d+ more/);
 	for (const line of lines) {
 		assert.ok(visibleWidth(line) <= 200, `expected <= 200 visible width, got ${visibleWidth(line)}`);
@@ -883,7 +882,7 @@ test("formatStatuslineWidget counts elapsed and activity age up from the payload
 	assert.match(first, /<dim>t23<\/dim>/);
 	assert.match(first, /<dim>\$0\.04<\/dim>/);
 	assert.match(first, /<success>tool 3s<\/success>/);
-	assert.match(first, /<dim>bash go test \.\/\.\.\.<\/dim>/);
+	assert.doesNotMatch(first, /bash go test|item-1|running/);
 	assert.doesNotMatch(first, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u);
 
 	const later = at(6_000);
@@ -929,4 +928,41 @@ test("registerTillrStatus ticks renders each second without refetching and clean
 	const after = ctx.renderRequests;
 	await new Promise((r) => setTimeout(r, 1_300));
 	assert.equal(ctx.renderRequests, after, "tick timer must stop on shutdown");
+});
+
+test("formatStatuslineWidget keeps urgent compact summary state before low-value noise", () => {
+	const payload = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "tillr 2/10 ord · 1/2 exp · charter: git-lean · 202 ready (3 held) · ✗ red 2h (proof 25m abcdef12) · copilot-bedrock-floor (fallback) · cpu 96% · 99% cache · ⚠ 1 alarm",
+	};
+	const line = formatStatuslineWidget(payload, 100)[0];
+	assert.ok(line.startsWith("⚠ 1 alarm · tillr 2/10 ord · 1/2 exp"), line);
+	assert.match(line, /202 ready \(3 held\)/);
+	assert.match(line, /✗ red 2h \(proof 25m/);
+	assert.doesNotMatch(line, /charter:|99% cache|abcdef12/);
+	assert.ok(visibleWidth(line) <= 100, line);
+	const narrow = formatStatuslineWidget(payload, 36)[0];
+	assert.ok(narrow.startsWith("⚠ 1 alarm · tillr 2/10 ord"), narrow);
+	assert.ok(visibleWidth(narrow) <= 36, narrow);
+});
+
+test("formatStatuslineWidget aligns lane columns and cleans redundant identifiers and shell prefixes", () => {
+	const lines = formatStatuslineWidget({
+		...SAMPLE_ACTIVE_PAYLOAD,
+		lanes: [
+			{
+				lane: "lane-1", item_id: "item-request-abcdef", title: "bash cd /workspace/.tillr/lanes/item-request-abcdef && Implement footer",
+				seat: "build", elapsed: "1m", turns: 2, spent: "$0.01", state: "running", last_activity_ms: 2_000,
+			},
+			{
+				lane: "lane-22", item_id: "item-request-123456", title: "Verify footer",
+				seat: "verify", elapsed: "12m34s", turns: 20, spent: "$12.30", state: "gating", last_activity_ms: 44_000,
+			},
+		],
+	}, 160);
+	assert.equal(lines.length, 3);
+	assert.equal(lines[1].indexOf("Implement footer"), lines[2].indexOf("Verify footer"));
+	assert.doesNotMatch(lines.slice(1).join("\n"), /item-request-|running|gating|bash cd|\.tillr\/lanes/);
+	assert.match(lines[1], /active 2s/);
+	assert.match(lines[2], /quiet 44s/);
 });

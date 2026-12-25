@@ -374,28 +374,19 @@ function styleSegment(segment: string, fg: (color: string, text: string) => stri
 	if (trimmed.startsWith("⚠")) {
 		return fg("error", trimmed);
 	}
-	if (trimmed === "red" || trimmed.startsWith("red ")) {
+	if (trimmed === "red" || trimmed.startsWith("red ") || trimmed.startsWith("✗ red")) {
 		return fg("error", trimmed);
 	}
-	if (trimmed === "green" || trimmed.startsWith("green ")) {
+	if (trimmed === "green" || trimmed.startsWith("green ") || trimmed.startsWith("✓ green")) {
 		return fg("success", trimmed);
 	}
-	if (trimmed === "congested") {
+	if (trimmed.startsWith("starved:") || trimmed === "congested") {
 		return fg("warning", trimmed);
 	}
-	if (trimmed === "headroom" || trimmed === "steady") {
-		return fg("dim", trimmed);
-	}
-	if (trimmed.endsWith(" blocked")) {
+	if (trimmed.endsWith(" blocked") || trimmed.endsWith(" held") || trimmed.endsWith(" (fallback)")) {
 		return fg("warning", trimmed);
 	}
 	return fg("muted", trimmed);
-}
-
-function formatWaitMs(ms: number): string {
-	if (ms < 1_000) return `${Math.round(ms)}ms`;
-	if (ms < 10_000) return `${(ms / 1_000).toFixed(1)}s`;
-	return `${Math.round(ms / 1_000)}s`;
 }
 
 function formatCompactElapsed(ms: number): string {
@@ -408,69 +399,107 @@ function formatCompactElapsed(ms: number): string {
 	return `${Math.floor(totalSeconds / 3_600)}h${pad(minutes)}m${pad(seconds)}s`;
 }
 
-function formatLaneState(state: string, fg: (color: string, text: string) => string): string {
-	const normalized = state.trim().toLowerCase();
-	if (normalized === "running" || normalized === "active" || normalized === "green") {
-		return fg("success", state);
-	}
-	if (
-		normalized === "gating" ||
-		normalized === "waiting" ||
-		normalized === "stalled" ||
-		normalized === "paused" ||
-		normalized === "blocked"
-	) {
-		return fg("warning", state);
-	}
-	if (normalized === "failed" || normalized === "error" || normalized === "red") {
-		return fg("error", state);
-	}
-	return fg("muted", state);
+interface LaneRowCells {
+	seat: string;
+	elapsed: string;
+	turn: string;
+	cost: string;
+	activity: string;
+	activityColor: string;
+	title: string;
 }
 
-function formatLaneRow(
-	lane: TillrStatuslineLane,
-	fg: (color: string, text: string) => string,
-	live?: TillrLiveClock,
-): string {
-	const sep = fg("dim", " · ");
-	const id = lane.item_id.trim() || lane.lane.trim() || "lane";
-	const parts: string[] = [fg("accent", id)];
-	if (lane.seat?.trim()) {
-		parts.push(fg("muted", lane.seat.trim()));
+interface LaneColumnWidths {
+	seat: number;
+	elapsed: number;
+	turn: number;
+	cost: number;
+	activity: number;
+	title: number;
+}
+
+function cleanLaneTitle(lane: TillrStatuslineLane): string {
+	let title = lane.title.trim();
+	if (!title) return lane.item_id.trim() || lane.lane.trim() || "lane";
+	title = title.replace(/^bash\s+cd\s+\S+(?:\s*(?:&&|;)\s*)?/i, "");
+	if (/^item-request-[\w-]+$/i.test(lane.item_id.trim())) {
+		title = title.replace(new RegExp(`^${lane.item_id.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(?:[:—-]\\s*)?`, "i"), "");
 	}
-	const state = lane.state.trim() || "running";
-	parts.push(formatLaneState(state, fg));
+	return title.trim() || lane.item_id.trim() || lane.lane.trim() || "lane";
+}
+
+function laneRowCells(lane: TillrStatuslineLane, live?: TillrLiveClock): LaneRowCells {
 	const sinceReceivedMs = live ? Math.max(0, live.nowMs - live.receivedAtMs) : 0;
 	const hasElapsedMs = typeof lane.elapsed_ms === "number" && Number.isFinite(lane.elapsed_ms);
 	const elapsed = live && hasElapsedMs
 		? formatCompactElapsed((lane.elapsed_ms as number) + sinceReceivedMs)
 		: lane.elapsed?.trim() || (hasElapsedMs ? formatCompactElapsed(lane.elapsed_ms as number) : "");
-	if (elapsed) {
-		parts.push(fg("dim", elapsed));
-	}
-	if (typeof lane.turns === "number") {
-		parts.push(fg("dim", `t${lane.turns}`));
-	}
-	const spent = lane.spent?.trim() || (typeof lane.cost_usd === "number" && lane.cost_usd > 0 ? `$${lane.cost_usd.toFixed(2)}` : "");
-	if (spent) {
-		parts.push(fg("dim", spent));
-	}
+	const cost = lane.spent?.trim() ||
+		(typeof lane.cost_usd === "number" && lane.cost_usd > 0 ? `$${lane.cost_usd.toFixed(2)}` : "");
+	let activity = "";
+	let activityColor = "dim";
 	if (typeof lane.last_activity_ms === "number" && Number.isFinite(lane.last_activity_ms)) {
 		const age = lane.last_activity_ms + sinceReceivedMs;
 		const label = age >= QUIET_AFTER_MS ? "quiet" : lane.activity?.trim() || "active";
-		const color = age >= STALLED_AFTER_MS ? "warning" : age < QUIET_AFTER_MS ? "success" : "dim";
-		parts.push(fg(color, `${label} ${formatCompactElapsed(age)}`));
-		const tool = lane.tool?.trim();
-		if (tool) {
-			const target = lane.tool_target?.trim();
-			parts.push(fg("dim", target ? `${tool} ${target}` : tool));
-		}
+		activity = `${label} ${formatCompactElapsed(age)}`;
+		activityColor = age >= STALLED_AFTER_MS ? "warning" : age < QUIET_AFTER_MS ? "success" : "dim";
 	}
-	if (lane.title?.trim()) {
-		parts.push(fg("dim", lane.title.trim()));
-	}
-	return `  ${parts.join(sep)}`;
+	return {
+		seat: lane.seat?.trim() || lane.lane.trim() || "lane",
+		elapsed,
+		turn: typeof lane.turns === "number" ? `t${lane.turns}` : "",
+		cost,
+		activity,
+		activityColor,
+		title: cleanLaneTitle(lane),
+	};
+}
+
+function laneColumnWidths(rows: LaneRowCells[], width: number): LaneColumnWidths {
+	const cap = (values: string[], limit: number) => Math.min(limit, Math.max(1, ...values.map(visibleWidth)));
+	const widths: LaneColumnWidths = {
+		seat: cap(rows.map((row) => row.seat), 10),
+		elapsed: cap(rows.map((row) => row.elapsed || "0s"), 8),
+		turn: cap(rows.map((row) => row.turn || "t0"), 4),
+		cost: cap(rows.map((row) => row.cost || "$0"), 7),
+		activity: cap(rows.map((row) => row.activity || "active 0s"), 13),
+		title: 0,
+	};
+	const fixed = Object.values(widths).reduce((sum, value) => sum + value, 0);
+	widths.title = Math.max(0, width - 2 - fixed - 5);
+	return widths;
+}
+
+function styledColumn(
+	fg: (color: string, text: string) => string,
+	color: string,
+	value: string,
+	width: number,
+): string {
+	const fitted = truncateToWidth(value, width);
+	return fg(color, fitted + " ".repeat(Math.max(0, width - visibleWidth(fitted))));
+}
+
+function formatLaneTable(
+	lanes: TillrStatuslineLane[],
+	width: number,
+	fg: (color: string, text: string) => string,
+	live?: TillrLiveClock,
+): string[] {
+	const rows = lanes.map((lane) => laneRowCells(lane, live));
+	const cols = laneColumnWidths(rows, width);
+	const sep = fg("dim", " ");
+	return rows.map((row) => {
+		const cells = [
+			styledColumn(fg, "accent", row.seat, cols.seat),
+			styledColumn(fg, "dim", row.elapsed, cols.elapsed),
+			styledColumn(fg, "dim", row.turn, cols.turn),
+			styledColumn(fg, "dim", row.cost, cols.cost),
+			styledColumn(fg, row.activityColor, row.activity, cols.activity),
+		];
+		if (cols.title > 0) cells.push(styledColumn(fg, "dim", row.title, cols.title));
+		return truncateToWidth(`  ${cells.join(sep)}`, width);
+	});
 }
 
 /**
@@ -494,24 +523,26 @@ export function formatStatuslineWidget(
 	const rawText = payload.text.trim();
 	if (!rawText) return [];
 
-	const segments = rawText
+	const priority = (segment: string): number => {
+		if (segment.startsWith("⚠") || segment === "stale") return 0;
+		if (segment.startsWith("tillr ") || segment.startsWith("keeper dead") || segment.startsWith("starved:")) return 1;
+		if (/^\d+\/\d+ exp$|^\d+ exp$/.test(segment)) return 2;
+		if (/^(?:\d+ )?(?:ready|queued|blocked)$| held\)/.test(segment)) return 3;
+		if (segment.startsWith("✗ red") || segment.startsWith("✓ ") || /^(?:red|green|heavy fault|stale heavy fault)\b/.test(segment) || segment.startsWith("proof running")) return 4;
+		if (segment.startsWith("cpu ") || segment.endsWith("(fallback)") || /^profile: /.test(segment)) return 5;
+		return 6;
+	};
+	const rawSegments = rawText
 		.split(" · ")
+		.map((part) => part.replace(/\s+[0-9a-f]{7,40}\b/gi, ""))
+		.filter((part) => {
+			return !/^charter: /.test(part) && !/^(?:\d+% cache|headroom|steady|congested|gate )/.test(part);
+		});
+	if (pollHealth?.status === "slow_probe") rawSegments.push("stale");
+	const segments = rawSegments
+		.sort((a, b) => priority(a) - priority(b))
 		.map((part) => styleSegment(part, fg))
 		.filter(Boolean);
-
-	if (payload.running_lanes > 0) {
-		if (payload.time_goodput_pct > 0) {
-			segments.push(fg("dim", `gp ${Math.round(payload.time_goodput_pct)}%`));
-		}
-		if (payload.gate_queue_wait_p50_ms > 0) {
-			segments.push(fg("dim", `gate ${formatWaitMs(payload.gate_queue_wait_p50_ms)}`));
-		}
-	}
-
-	if (pollHealth?.status === "slow_probe") {
-		segments.push(fg("warning", "stale"));
-	}
-
 	const lines = [truncateToWidth(segments.join(sep), width)];
 	const lanes = payload.lanes ?? [];
 	if (lanes.length > 0) {
@@ -522,33 +553,22 @@ export function formatStatuslineWidget(
 			const rightLanes = visible.slice(rows);
 			const leftWidth = Math.floor((width - 3) / 2);
 			const rightWidth = width - 3 - leftWidth;
+			const left = formatLaneTable(leftLanes, leftWidth, fg, live);
+			const right = formatLaneTable(rightLanes, rightWidth, fg, live);
 			const colSep = fg("dim", " │ ");
-
 			for (let i = 0; i < rows; i++) {
-				const rightLane = rightLanes[i];
-				if (rightLane) {
-					const left = truncateToWidth(formatLaneRow(leftLanes[i], fg, live), leftWidth);
-					const pad = " ".repeat(Math.max(0, leftWidth - visibleWidth(left)));
-					const right = truncateToWidth(formatLaneRow(rightLane, fg, live).trimStart(), rightWidth);
-					lines.push(truncateToWidth(`${left}${pad}${colSep}${right}`, width));
-				} else {
-					lines.push(truncateToWidth(formatLaneRow(leftLanes[i], fg, live), width));
-				}
+				const leftRow = left[i] ?? "";
+				const rightRow = right[i] ?? "";
+				const pad = " ".repeat(Math.max(0, leftWidth - visibleWidth(leftRow)));
+				lines.push(truncateToWidth(`${leftRow}${pad}${colSep}${rightRow.trimStart()}`, width));
 			}
-
 			const overflow = lanes.length - visible.length;
-			if (overflow > 0) {
-				lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
-			}
+			if (overflow > 0) lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
 		} else {
 			const visible = lanes.slice(0, MAX_VISIBLE_LANES);
-			for (const lane of visible) {
-				lines.push(truncateToWidth(formatLaneRow(lane, fg, live), width));
-			}
+			lines.push(...formatLaneTable(visible, width, fg, live));
 			const overflow = lanes.length - visible.length;
-			if (overflow > 0) {
-				lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
-			}
+			if (overflow > 0) lines.push(truncateToWidth(fg("dim", `  +${overflow} more`), width));
 		}
 	}
 	return lines;

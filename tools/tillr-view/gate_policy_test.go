@@ -118,8 +118,8 @@ func TestStatuslineGatePolicyHumanAndJSON(t *testing.T) {
 	if gotText != payload.Text {
 		t.Fatalf("text %q != json.text %q", gotText, payload.Text)
 	}
-	if !strings.Contains(gotText, "gate: post-gate 120m/30c cap=7") {
-		t.Errorf("statusline text %q missing gate-policy summary", gotText)
+	if strings.Contains(gotText, "gate:") {
+		t.Errorf("statusline human text %q retained low-priority gate policy", gotText)
 	}
 }
 

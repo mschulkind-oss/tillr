@@ -88,7 +88,7 @@ func statuslineBoth(t *testing.T, storePath string) statuslinePayload {
 // queueSegment is the text segment that reports queue inventory.
 func queueSegment(text string) string {
 	for _, seg := range strings.Split(text, " · ") {
-		if strings.Contains(seg, " queued") {
+		if strings.Contains(seg, "ready") {
 			return seg
 		}
 	}
@@ -142,7 +142,7 @@ func dumpStatuslineTables(t *testing.T, storePath string) string {
 	return b.String()
 }
 
-// TILLR-489 c2: two items above the generation token ceiling rendered as a bare "2 queued", so a
+// TILLR-489 c2: two items above the generation token ceiling rendered as a bare "2 ready", so a
 // fully held queue with 0 workers looked like runnable supply the drain was failing to dispatch.
 func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 	for _, active := range []bool{true, false} {
@@ -167,7 +167,7 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 			if !reflect.DeepEqual(p.QueueHolds, want) {
 				t.Errorf("queue_holds = %+v, want %+v", p.QueueHolds, want)
 			}
-			if got := queueSegment(p.Text); got != "2 queued (0 runnable, 2 held: 2 token-budget)" {
+			if got := queueSegment(p.Text); got != "0 ready (2 held)" {
 				t.Errorf("queue segment = %q", got)
 			}
 			if !strings.HasPrefix(p.Text, prefix) {
@@ -196,13 +196,13 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 			sql:     []string{queuedItemSQL("a", "a"), ownerCriterionSQL("a", "")},
 			held:    1,
 			labels:  []string{"owner-only-owed"},
-			segment: "1 queued (0 runnable, 1 held: 1 owner-only-owed)",
+			segment: "0 ready (1 held)",
 		},
 		{
 			name:     "answered owner criterion lifts a stale hold",
 			sql:      []string{queuedItemSQL("a", "a"), ownerCriterionSQL("a", "done"), holdSQL("a", "owner-only-owed")},
 			runnable: 1,
-			segment:  "1 queued",
+			segment:  "1 ready",
 		},
 		{
 			name: "mixed held and runnable",
@@ -210,14 +210,14 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 				queuedItemSQL("c", "c"), holdSQL("c", tokenBreakerReason)},
 			runnable: 1, held: 2,
 			labels:  []string{"token-budget"},
-			segment: "3 queued (1 runnable, 2 held: 2 token-budget)",
+			segment: "1 ready (2 held)",
 		},
 		{
 			name:     "healthy cutoff stays compact",
 			sql:      []string{statuslineCutoffM, queuedItemSQL("a", "a"), queuedItemSQL("b", "b"), queuedItemSQL("z", "z")},
 			runnable: 2, held: 1,
 			labels:  []string{"milestone-cutoff"},
-			segment: "2/3 queued",
+			segment: "2 ready (1 held)",
 		},
 		{
 			name: "cutoff with a held admitted item",
@@ -225,13 +225,13 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 				queuedItemSQL("z", "z")},
 			runnable: 1, held: 2,
 			labels:  []string{"milestone-cutoff", "token-budget"},
-			segment: "2/3 queued (1 runnable, 2 held: 1 milestone-cutoff, 1 token-budget)",
+			segment: "1 ready (2 held)",
 		},
 		{
 			name:     "capacity waits are runnable supply",
 			sql:      []string{queuedItemSQL("a", "a"), holdSQL("a", "agent-limit"), queuedItemSQL("b", "b"), holdSQL("b", "no-lane")},
 			runnable: 2,
-			segment:  "2 queued",
+			segment:  "2 ready",
 		},
 		{
 			name: "parked and not-due holds",
@@ -239,7 +239,7 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 				queuedItemSQL("b", "b"), holdSQL("b", "not-due")},
 			held:    2,
 			labels:  []string{"intake-source-paused", "not-due"},
-			segment: "2 queued (0 runnable, 2 held: 1 intake-source-paused, 1 not-due)",
+			segment: "0 ready (2 held)",
 		},
 		{
 			name: "reasons past the third are summed",
@@ -248,7 +248,7 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 				queuedItemSQL("e", "e"), holdSQL("e", "question-open"), queuedItemSQL("f", "f"), holdSQL("f", "trunk-broken")},
 			held:    6,
 			labels:  []string{"token-budget", "intake-source-paused", "not-due", "question-open", "trunk-broken"},
-			segment: "6 queued (0 runnable, 6 held: 2 token-budget, 1 intake-source-paused, 1 not-due, +2 other)",
+			segment: "0 ready (6 held)",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -34,7 +34,10 @@ func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
 			('above-1','Above one','in-queue',1,'a'),
 			('above-2','Above two','in-queue',2,'b'),
 			('below-1','Below one','in-queue',3,'z'),
-			('blocked','Blocked','blocked',4,'d')`); err != nil {
+			('blocked','Blocked','in-queue',4,'d')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'blocked'`); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
@@ -51,7 +54,7 @@ func TestStatuslineShowsCutoffAwareQueuedCount(t *testing.T) {
 	if code := statuslineFace([]string{"--store", storePath, "--now", "2026-04-20T12:00:00Z"}, &out); code != record.ExitOK {
 		t.Fatalf("statusline exit %d: %s", code, out.String())
 	}
-	if got := strings.TrimSpace(out.String()); !strings.Contains(got, "2/3 queued") {
+	if got := strings.TrimSpace(out.String()); !strings.Contains(got, "2 ready (1 held)") {
 		t.Fatalf("statusline = %q, want cutoff-aware queued count", got)
 	}
 
@@ -184,8 +187,8 @@ func TestStatuslineGitLeanCharter(t *testing.T) {
 		t.Fatalf("statusline exited %d, want 0", code)
 	}
 	gotText := strings.TrimSpace(textBuf.String())
-	if gotText != "tillr stopped · charter: git-lean" {
-		t.Fatalf("statusline text = %q, want charter on idle line", gotText)
+	if gotText != "tillr stopped" {
+		t.Fatalf("statusline text = %q, want compact idle line", gotText)
 	}
 
 	var jsonBuf bytes.Buffer
@@ -229,9 +232,12 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES
 		('item-q1', 'Queued 1', 'in-queue', ?),
 		('item-q2', 'Queued 2', 'in-queue', ?),
-		('item-b1', 'Blocked 1', 'blocked', ?),
+		('item-b1', 'Blocked 1', 'in-queue', ?),
 		('item-b2', 'Blocked by edge', 'in-queue', ?)`,
 		h.now.UnixMilli(), h.now.UnixMilli(), h.now.UnixMilli(), h.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-b1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-b2', 'item-q1')`); err != nil {
@@ -327,7 +333,7 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	if gotText != got.Text {
 		t.Fatalf("text mode %q != json.text %q", gotText, got.Text)
 	}
-	for _, wantSub := range []string{"tillr 1/12 lanes", "3 queued", "2 blocked", "green 12m", "95% cache", "headroom"} {
+	for _, wantSub := range []string{"tillr 1/12 ord", "3 ready", "2 blocked", "green 12m"} {
 		if !strings.Contains(gotText, wantSub) {
 			t.Errorf("statusline text %q missing %q", gotText, wantSub)
 		}
@@ -473,7 +479,7 @@ func TestStatuslineFallbackProfileAndResetRecovery(t *testing.T) {
 		got.Profile.SkippedProfiles[0].ResetAt == nil || !got.Profile.SkippedProfiles[0].ResetAt.Equal(resetAt) {
 		t.Fatalf("statusline fallback Profile = %+v", got.Profile)
 	}
-	for _, want := range []string{"fallback: copilot-gemini", "resets 2026-11-13T08:30:00Z"} {
+	for _, want := range []string{"copilot-gemini (fallback)"} {
 		if !strings.Contains(got.Text, want) {
 			t.Errorf("fallback statusline text %q missing %q", got.Text, want)
 		}
@@ -522,7 +528,7 @@ func TestStatuslineFallbackProfileAndResetRecovery(t *testing.T) {
 		len(restored.Profile.SkippedProfiles) != 0 {
 		t.Fatalf("restored statusline Profile = %+v", restored.Profile)
 	}
-	if !strings.Contains(restored.Text, "profile: claude-sub") {
+	if !strings.Contains(restored.Text, "claude-sub") {
 		t.Errorf("restored statusline text %q missing %q", restored.Text, "profile: claude-sub")
 	}
 	if strings.Contains(restored.Text, "fallback:") || strings.Contains(restored.Text, "resets ") {
@@ -937,7 +943,7 @@ func TestStatuslineFastPathSkipsDiscoverySchemaAndLeavesStoreUnchanged(t *testin
 func TestStatuslineKeeperDeadWithRunningLanesAndLivenessCases(t *testing.T) {
 	// Direct formatStatuslineText check when RunningLanes > 0 and !loopActive.
 	got := formatStatuslineText(statuslinePayload{RunningLanes: 1, TargetLanes: 2}, false, "keeper dead (pid 1234)", false, time.Now())
-	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 lanes") {
+	if !strings.Contains(got, "keeper dead (pid 1234)") || !strings.Contains(got, "tillr 1/2 ord") {
 		t.Fatalf("formatStatuslineText with RunningLanes>0 = %q, want both lane count and keeper dead", got)
 	}
 
@@ -1075,21 +1081,21 @@ func TestStatuslineTrunkSeparatesLastProofStaleFaultAndCurrentRun(t *testing.T) 
 		got.Trunk.Fault == nil || !got.Trunk.Fault.Stale || got.Trunk.Fault.TipSHA != "aaaaaaa" {
 		t.Fatalf("trunk fields do not distinguish proof, run and fault: %+v", got.Trunk)
 	}
-	for _, want := range []string{"last proof bbbbbbb", "green 1h", "proof running ccccccc 25m", "stale heavy fault aaaaaaa 1d"} {
+	for _, want := range []string{"✓ green 1h", "proof running 25m"} {
 		if !strings.Contains(got.Text, want) {
 			t.Errorf("statusline %q does not distinguish %q", got.Text, want)
 		}
 	}
 	appendFact("drain.heavy-progress", "ccccccc", "ended", "cancelled", now.Add(-2*time.Minute))
-	if got := read(); strings.Contains(got.Text, "proof running") || !strings.Contains(got.Text, "last proof bbbbbbb") {
+	if got := read(); strings.Contains(got.Text, "proof running") || !strings.Contains(got.Text, "✓ green 1h") {
 		t.Fatalf("cancelled run replaced the last completed proof or still looks active: %q", got.Text)
 	}
 	appendFact("drain.heavy-fault", "ddddddd", "", "", now.Add(-time.Minute))
-	if got := read(); strings.Contains(got.Text, "stale heavy fault") || !strings.Contains(got.Text, "heavy fault ddddddd") || !strings.Contains(got.Text, "last proof bbbbbbb") {
+	if got := read(); !strings.Contains(got.Text, "✗ red 1m (proof 1h)") {
 		t.Fatalf("new fault obscured the last proof or was marked stale: %q", got.Text)
 	}
 	appendFact("drain.heavy-progress", "eeeeeee", "ended", "red", now)
-	if got := read(); !strings.Contains(got.Text, "last proof eeeeeee") || !strings.Contains(got.Text, "stale heavy fault ddddddd") {
+	if got := read(); !strings.Contains(got.Text, "✗ red 0s") {
 		t.Fatalf("old fault obscured the new red proof: %q", got.Text)
 	}
 }
@@ -1136,7 +1142,10 @@ func TestStatuslineStarvationUsesPlannerCountsAboveCutoff(t *testing.T) {
 					}
 				}
 				if tc.blocked {
-					_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, rank) VALUES ('fixer-main-a','Blocked repair','blocked',1,'b')`)
+					if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, rank) VALUES ('fixer-main-a','Blocked repair','in-queue',1,'b')`); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'fixer-main-a'`)
 					return err
 				}
 				return nil
@@ -1197,43 +1206,43 @@ func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
 			name:    "ordinary only",
 			payload: statuslinePayload{RunningLanes: 2, TargetLanes: 4},
 			loop:    true,
-			want:    "tillr 2/4 lanes",
+			want:    "tillr 2/4 ord",
 		},
 		{
 			name:    "express only",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
 			loop:    true,
-			want:    "tillr 0/4 lanes · 2/2 express",
+			want:    "tillr 0/4 ord · 2/2 exp",
 		},
 		{
 			name:    "mixed ordinary and express",
 			payload: statuslinePayload{RunningLanes: 3, TargetLanes: 4, ExpressRunningLanes: 1, ExpressTargetLanes: 2},
 			loop:    true,
-			want:    "tillr 3/4 lanes · 1/2 express",
+			want:    "tillr 3/4 ord · 1/2 exp",
 		},
 		{
 			name:    "express active without configured limit",
 			payload: statuslinePayload{RunningLanes: 1, TargetLanes: 4, ExpressRunningLanes: 1},
 			loop:    true,
-			want:    "tillr 1/4 lanes · 1 express",
+			want:    "tillr 1/4 ord · 1 exp",
 		},
 		{
 			name:    "express only while loop stopped stays out of the stopped branch",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "tillr 0/4 lanes · 2/2 express",
+			want:    "tillr 0/4 ord · 2/2 exp",
 		},
 		{
 			name:    "express configured while loop stopped with nothing running",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "tillr stopped · 0/2 express",
+			want:    "tillr stopped · 0/2 exp",
 		},
 		{
 			name:    "nothing running and no express configured",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4},
 			loop:    true,
-			want:    "tillr 0/4 lanes",
+			want:    "tillr 0/4 ord",
 		},
 	}
 	for _, tc := range cases {
@@ -1329,4 +1338,72 @@ func TestStatuslineEmptyLogOmitsQuietAndClampsToElapsed(t *testing.T) {
 			t.Fatalf("stale log LastActivityMS = %v, want clamped to ElapsedMS (%d)", lane.LastActivityMS, *lane.ElapsedMS)
 		}
 	})
+}
+
+func TestStatuslineHumanTextPrioritizesCriticalCompactState(t *testing.T) {
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	cpu, idle := 96.4, 3.6
+	payload := statuslinePayload{
+		Charter:      "git-lean",
+		RunningLanes: 2, TargetLanes: 10,
+		ExpressRunningLanes: 1, ExpressTargetLanes: 2,
+		Queued: 205, RunnableQueued: 202, HeldQueued: 3,
+		Alarms: 1, CacheHitPct: 99, CongestionState: "headroom",
+		Trunk: &statuslineTrunk{
+			LastProof: &statuslineProof{TipSHA: "1234567890abcdef", SinceMS: now.Add(-25 * time.Minute).UnixMilli(), Outcome: "green"},
+			Fault:     &statuslineHeavyFault{TipSHA: "fedcba0987654321", SinceMS: now.Add(-2 * time.Hour).UnixMilli()},
+		},
+		Profile:    &profileSummary{Profile: "copilot-bedrock-floor", ProfileIndex: 1, Profiles: []string{"primary", "copilot-bedrock-floor"}},
+		CPUBusyPct: &cpu, IdleGapPct: &idle,
+	}
+
+	got := formatStatuslineText(payload, true, "", true, now)
+	want := "⚠ 1 alarm · tillr 2/10 ord · 1/2 exp · 202 ready (3 held) · ✗ red 2h (proof 25m) · copilot-bedrock-floor (fallback) · cpu 96%"
+	if got != want {
+		t.Fatalf("compact statusline = %q, want %q", got, want)
+	}
+	for _, noise := range []string{"charter:", "12345678", "fedcba09", "cache", "headroom", "idle 4%"} {
+		if strings.Contains(got, noise) {
+			t.Errorf("compact statusline retained low-value noise %q: %q", noise, got)
+		}
+	}
+	if clipped := fitStatuslineWidth(got, 55); !strings.HasPrefix(clipped, "⚠ 1 alarm · tillr 2/10 ord") {
+		t.Errorf("narrow statusline clipped urgent prefix: %q", clipped)
+	}
+}
+
+func TestStatuslineJSONSchemaKeepsExistingFields(t *testing.T) {
+	admitted := 2
+	cpu := 50.0
+	laneElapsed := int64(1)
+	turns := 1
+	cost := 0.1
+	activity := int64(2)
+	payload := statuslinePayload{
+		Text: "text", Charter: "git-lean", RunningLanes: 1, TargetLanes: 2,
+		ExpressRunningLanes: 1, ExpressTargetLanes: 2, Queued: 3, AdmittedQueued: &admitted,
+		RunnableQueued: 2, HeldQueued: 1, QueueHolds: []statuslineQueueHold{{Count: 1}}, Blocked: 1,
+		Starvation: &statuslineStarvation{}, Trunk: &statuslineTrunk{}, Alarms: 1,
+		CongestionState: "steady", CacheHitPct: 90, TimeGoodputPct: 80, GateQueueWaitP50MS: 10,
+		CPUBusyPct: &cpu, IdleGapPct: &cpu, Profile: &profileSummary{}, GatePolicy: &gatePolicySummary{},
+		Lanes: []statuslineLane{{Lane: "lane-1", ItemID: "item-1", Title: "Title", State: "running", ElapsedMS: &laneElapsed, Turns: &turns, CostUSD: &cost, LastActivityMS: &activity}},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"text", "charter", "running_lanes", "target_lanes", "express_running_lanes", "express_target_lanes",
+		"queued", "admitted_queued", "runnable_queued", "held_queued", "queue_holds", "blocked", "starvation",
+		"trunk", "alarms", "congestion_state", "cache_hit_pct", "time_goodput_pct", "gate_queue_wait_p50_ms",
+		"cpu_busy_pct", "idle_gap_pct", "profile", "gate_policy", "lanes",
+	} {
+		if _, ok := fields[name]; !ok {
+			t.Errorf("statusline JSON missing backward-compatible field %q: %s", name, raw)
+		}
+	}
 }

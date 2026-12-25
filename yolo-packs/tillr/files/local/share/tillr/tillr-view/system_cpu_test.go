@@ -136,16 +136,16 @@ func TestStatuslineSystemCPUOutput(t *testing.T) {
 	if payload.IdleGapPct == nil || *payload.IdleGapPct != 37.5 {
 		t.Fatalf("idle_gap_pct = %v, want 37.5", payload.IdleGapPct)
 	}
-	if !strings.Contains(payload.Text, "cpu 63% (idle 37%)") {
-		t.Fatalf("payload.Text = %q, want substring %q", payload.Text, "cpu 63% (idle 37%)")
+	if !strings.Contains(payload.Text, "cpu 63%") {
+		t.Fatalf("payload.Text = %q, want substring %q", payload.Text, "cpu 63%")
 	}
 
 	var textBuf bytes.Buffer
 	if code := statuslineFace([]string{"--store", storePath, "--now", now.Format(time.RFC3339)}, &textBuf); code != record.ExitOK {
 		t.Fatalf("statusline text exited %d, want 0", code)
 	}
-	if !strings.Contains(textBuf.String(), "cpu 63% (idle 37%)") {
-		t.Fatalf("statusline text = %q, want substring %q", textBuf.String(), "cpu 63% (idle 37%)")
+	if !strings.Contains(textBuf.String(), "cpu 63%") {
+		t.Fatalf("statusline text = %q, want substring %q", textBuf.String(), "cpu 63%")
 	}
 }
 

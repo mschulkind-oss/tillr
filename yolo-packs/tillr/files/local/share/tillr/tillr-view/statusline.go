@@ -718,21 +718,22 @@ func readStatuslineTrunk(r *store.Reader, now time.Time) (*statuslineTrunk, erro
 }
 
 func statuslineQueuedCount(p statuslinePayload) string {
-	if p.Queued == 0 {
-		if p.AdmittedQueued != nil && *p.AdmittedQueued == 0 {
-			return "0/0 queued"
+	ready := p.RunnableQueued
+	held := p.HeldQueued
+	if ready == 0 && held == 0 && p.Queued > 0 {
+		ready = p.Queued
+		if p.AdmittedQueued != nil {
+			ready = *p.AdmittedQueued
+			held = p.Queued - ready
 		}
+	}
+	if ready == 0 && held == 0 {
 		return ""
 	}
-	base := fmt.Sprintf("%d queued", p.Queued)
-	if p.AdmittedQueued != nil {
-		base = fmt.Sprintf("%d/%d queued", *p.AdmittedQueued, p.Queued)
+	if held > 0 {
+		return fmt.Sprintf("%d ready (%d held)", ready, held)
 	}
-	// The admitted/queued pair already explains a queue whose only holds are the cutoff's.
-	if p.HeldQueued == 0 || p.AdmittedQueued != nil && p.RunnableQueued >= *p.AdmittedQueued {
-		return base
-	}
-	return fmt.Sprintf("%s (%d runnable, %d held: %s)", base, p.RunnableQueued, p.HeldQueued, formatStatuslineQueueHolds(p.QueueHolds))
+	return fmt.Sprintf("%d ready", ready)
 }
 
 // formatStatuslineExpress is the express-lane segment, empty when no express lane is active or
@@ -740,9 +741,9 @@ func statuslineQueuedCount(p statuslinePayload) string {
 func formatStatuslineExpress(running, target int) string {
 	switch {
 	case target > 0:
-		return fmt.Sprintf("%d/%d express", running, target)
+		return fmt.Sprintf("%d/%d exp", running, target)
 	case running > 0:
-		return fmt.Sprintf("%d express", running)
+		return fmt.Sprintf("%d exp", running)
 	}
 	return ""
 }
@@ -750,6 +751,10 @@ func formatStatuslineExpress(running, target int) string {
 func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason string, hasThru bool, now time.Time) string {
 	var parts []string
 
+	// Put urgent state at the left edge: footer clipping always happens on the right.
+	if p.Alarms > 0 {
+		parts = append(parts, formatAlarmBadge(p.Alarms))
+	}
 	if !loopActive && p.RunningLanes == 0 && p.ExpressRunningLanes == 0 {
 		if strings.HasPrefix(stopReason, "keeper dead") {
 			parts = append(parts, stopReason)
@@ -758,45 +763,15 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		} else {
 			parts = append(parts, "tillr stopped")
 		}
-		if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
-			parts = append(parts, seg)
-		}
-		if p.Charter != "" {
-			parts = append(parts, "charter: "+p.Charter)
-		}
-		if line := statuslineQueuedCount(p); line != "" {
-			parts = append(parts, line)
-		}
-		if p.Blocked > 0 {
-			parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
-		}
-		if seg := formatStatuslineProfile(p.Profile); seg != "" {
-			parts = append(parts, seg)
-		}
-		if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
-			parts = append(parts, seg)
-		}
-		if seg := formatStatuslineSystemCPU(p.CPUBusyPct, p.IdleGapPct); seg != "" {
-			parts = append(parts, seg)
-		}
-		if p.Alarms > 0 {
-			parts = append(parts, formatAlarmBadge(p.Alarms))
-		}
-		return strings.Join(parts, " · ")
-	}
-
-	if p.TargetLanes > 0 {
-		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
+	} else if p.TargetLanes > 0 {
+		parts = append(parts, fmt.Sprintf("tillr %d/%d ord", p.RunningLanes, p.TargetLanes))
 	} else {
-		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+		parts = append(parts, fmt.Sprintf("tillr %d ord", p.RunningLanes))
 	}
 	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
 		parts = append(parts, seg)
 	}
-	if p.Charter != "" {
-		parts = append(parts, "charter: "+p.Charter)
-	}
-	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") {
+	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") && !strings.HasPrefix(parts[len(parts)-1], "keeper dead") {
 		parts = append(parts, stopReason)
 	}
 	if line := statuslineQueuedCount(p); line != "" {
@@ -807,58 +782,38 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	}
 	if p.Starvation != nil {
 		starved := fmt.Sprintf("starved: %d ready, %d held", p.Starvation.LoopReady, p.Starvation.StuckHeld)
-		if p.Starvation.Cutoff != "" {
-			starved += " above " + p.Starvation.Cutoff
-		}
 		if len(p.Starvation.StuckHeldIDs) > 0 {
-			starved += " (" + strings.Join(p.Starvation.StuckHeldIDs, ", ") + ")"
+			starved += " (" + p.Starvation.StuckHeldIDs[0] + ")"
 		}
 		parts = append(parts, starved)
 	}
 	if p.Trunk != nil {
 		age := func(ms int64) string { return formatCompactAge(now.Sub(time.UnixMilli(ms))) }
-		if proof := p.Trunk.LastProof; proof != nil {
-			parts = append(parts, fmt.Sprintf("%s %s (last proof%s)", proof.Outcome, age(proof.SinceMS), statuslineProofTip(proof.TipSHA)))
+		if fault := p.Trunk.Fault; fault != nil && !fault.Stale {
+			line := fmt.Sprintf("✗ red %s", age(fault.SinceMS))
+			if proof := p.Trunk.LastProof; proof != nil {
+				line += " (proof " + age(proof.SinceMS) + ")"
+			}
+			parts = append(parts, line)
+		} else if proof := p.Trunk.LastProof; proof != nil {
+			glyph := "✓"
+			if proof.Outcome == "red" {
+				glyph = "✗"
+			}
+			parts = append(parts, fmt.Sprintf("%s %s %s", glyph, proof.Outcome, age(proof.SinceMS)))
 		}
 		if run := p.Trunk.CurrentRun; run != nil {
-			parts = append(parts, fmt.Sprintf("proof running%s %s", statuslineProofTip(run.TipSHA), age(run.SinceMS)))
-		}
-		if fault := p.Trunk.Fault; fault != nil {
-			label := "heavy fault"
-			if fault.Stale {
-				label = "stale heavy fault"
-			}
-			parts = append(parts, fmt.Sprintf("%s%s %s", label, statuslineProofTip(fault.TipSHA), age(fault.SinceMS)))
-		}
-	}
-	if hasThru {
-		if p.CacheHitPct > 0 {
-			parts = append(parts, fmt.Sprintf("%d%% cache", int(math.Round(p.CacheHitPct))))
-		}
-		if p.CongestionState != "" {
-			parts = append(parts, p.CongestionState)
+			parts = append(parts, fmt.Sprintf("proof running %s", age(run.SinceMS)))
 		}
 	}
 	if seg := formatStatuslineProfile(p.Profile); seg != "" {
 		parts = append(parts, seg)
 	}
-	if seg := formatStatuslineGatePolicy(p.GatePolicy); seg != "" {
-		parts = append(parts, seg)
-	}
 	if seg := formatStatuslineSystemCPU(p.CPUBusyPct, p.IdleGapPct); seg != "" {
 		parts = append(parts, seg)
 	}
-	if p.Alarms > 0 {
-		parts = append(parts, formatAlarmBadge(p.Alarms))
-	}
+	_ = hasThru // Throughput remains in JSON; the human face keeps only operator-critical state.
 	return strings.Join(parts, " · ")
-}
-
-func statuslineProofTip(sha string) string {
-	if sha == "" {
-		return ""
-	}
-	return " " + sha[:min(len(sha), 8)]
 }
 
 func formatStatuslineSystemCPU(busyPct, idleGapPct *float64) string {
@@ -871,8 +826,7 @@ func formatStatuslineSystemCPU(busyPct, idleGapPct *float64) string {
 	} else if busy > 100 {
 		busy = 100
 	}
-	idle := 100 - busy
-	return fmt.Sprintf("cpu %d%% (idle %d%%)", busy, idle)
+	return fmt.Sprintf("cpu %d%%", busy)
 }
 
 func formatStatuslineProfile(prof *profileSummary) string {
@@ -884,13 +838,9 @@ func formatStatuslineProfile(prof *profileSummary) string {
 		return ""
 	}
 	if prof.isFallback() {
-		seg := "fallback: " + active
-		if resetAt := prof.primaryResetAt(); resetAt != nil {
-			seg += fmt.Sprintf(" (resets %s)", resetAt.UTC().Format(time.RFC3339))
-		}
-		return seg
+		return active + " (fallback)"
 	}
-	return "profile: " + active
+	return active
 }
 
 func formatAlarmBadge(n int) string {
@@ -931,11 +881,11 @@ func styleStatuslineText(text string) string {
 	segs := strings.Split(text, " · ")
 	for i, seg := range segs {
 		switch {
-		case seg == "red" || strings.HasPrefix(seg, "red ") || strings.HasPrefix(seg, "heavy fault "):
+		case seg == "red" || strings.HasPrefix(seg, "red ") || strings.HasPrefix(seg, "✗ red") || strings.HasPrefix(seg, "heavy fault "):
 			segs[i] = ansiPaint(ansiRed, seg)
-		case seg == "green" || strings.HasPrefix(seg, "green "):
+		case seg == "green" || strings.HasPrefix(seg, "green ") || strings.HasPrefix(seg, "✓ green"):
 			segs[i] = ansiPaint(ansiGreen, seg)
-		case seg == "tillr paused" || strings.HasPrefix(seg, "fallback: ") || strings.HasPrefix(seg, "starved: "):
+		case seg == "tillr paused" || strings.HasSuffix(seg, " (fallback)") || strings.HasPrefix(seg, "starved: "):
 			segs[i] = ansiPaint(ansiYellow, seg)
 		case strings.HasPrefix(seg, "⚠ "):
 			segs[i] = ansiPaint(ansiYellow, seg)
