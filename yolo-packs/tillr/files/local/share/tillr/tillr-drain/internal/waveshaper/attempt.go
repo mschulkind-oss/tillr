@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -132,19 +135,27 @@ func decodeAttempt(payload string) (Attempt, error) {
 	if err := json.Unmarshal([]byte(payload), &a); err != nil {
 		return Attempt{}, fmt.Errorf("wave-shaper: decoding attempt: %w", err)
 	}
-	return a, nil
+	switch a.Outcome {
+	case OutcomeAccepted, OutcomeFailed, OutcomeYielded, OutcomeDiscarded:
+		return a, nil
+	}
+	return Attempt{}, fmt.Errorf("wave-shaper: decoding attempt: unknown or missing outcome %q", a.Outcome)
 }
 
-// LiveHints returns the hints of an accepted attempt that still apply. A hint is dropped once the
-// attempt has expired, when its item is no longer ready or its fingerprint changed, and when a
-// sequence hint names an item that has finished or changed. Commit reachability on the trunk is
-// checked by callers, because this function runs no Git.
+// LiveHints returns the hints of an accepted attempt that still apply. Only an accepted attempt
+// carries live hints, and a corrupt hint is skipped while its valid siblings stay. A hint is dropped
+// once the attempt has expired, when its item is no longer ready or its fingerprint changed, and
+// when a sequence hint names an item that has finished or changed. Commit reachability on the trunk
+// is checked by callers, because this function runs no Git.
 func LiveHints(a Attempt, now time.Time, facts map[string]ItemFact) []Hint {
-	if !now.Before(a.ExpiresAt) {
+	if a.Outcome != OutcomeAccepted || !now.Before(a.ExpiresAt) {
 		return nil
 	}
 	var out []Hint
 	for _, h := range a.Hints {
+		if !wellFormed(h) {
+			continue
+		}
 		if !sameItem(h.ItemID, a, facts, true) {
 			continue
 		}
@@ -163,6 +174,63 @@ func LiveHints(a Attempt, now time.Time, facts map[string]ItemFact) []Hint {
 		out = append(out, h)
 	}
 	return out
+}
+
+// wellFormed reports whether a stored hint has a valid kind, reason and kind-specific fields. Only
+// its own kind's fields may be set, and the paths, commits, sequence and tier must pass the same
+// limits the report applies before a hint is stored.
+func wellFormed(h Hint) bool {
+	if n := utf8.RuneCountInString(h.Reason); n == 0 || n > maxReasonRunes {
+		return false
+	}
+	hasPaths, hasCommits := len(h.Paths) > 0, len(h.Commits) > 0
+	hasSeq := h.Relation != "" || len(h.Items) > 0
+	hasTier := h.Tier != ""
+	switch h.Kind {
+	case KindPathHints:
+		if hasCommits || hasSeq || hasTier || len(h.Paths) > maxPaths {
+			return false
+		}
+		for _, p := range h.Paths {
+			if !validPath(p) {
+				return false
+			}
+		}
+		return hasPaths
+	case KindAlreadySatisfied:
+		if hasPaths || hasSeq || hasTier || len(h.Commits) > maxHintCommits {
+			return false
+		}
+		for _, sha := range h.Commits {
+			if strings.TrimSpace(sha) == "" {
+				return false
+			}
+		}
+		return hasCommits
+	case KindSequenceOrBundle:
+		if hasPaths || hasCommits || hasTier {
+			return false
+		}
+		switch h.Relation {
+		case RelationAfter:
+			if len(h.Items) != 1 {
+				return false
+			}
+		case RelationBundle:
+			if len(h.Items) == 0 || len(h.Items) > maxBundleItems {
+				return false
+			}
+		default:
+			return false
+		}
+		return !slices.Contains(h.Items, h.ItemID)
+	case KindRiskTier:
+		if hasPaths || hasCommits || hasSeq {
+			return false
+		}
+		return slices.Contains(validTiers, h.Tier)
+	}
+	return false
 }
 
 // sameItem reports whether an item is still what the snapshot saw. When mustBeReady is set, it must

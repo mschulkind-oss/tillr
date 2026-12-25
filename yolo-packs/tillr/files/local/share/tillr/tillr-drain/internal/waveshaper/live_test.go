@@ -3,7 +3,9 @@ package waveshaper
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,17 +133,99 @@ func TestWaveShaperLiveHints(t *testing.T) {
 		t.Fatalf("a sequence hint kept after its predecessor finished: %+v", got)
 	}
 
-	// A newest event whose payload is valid JSON but not an attempt leaves Latest unable to answer,
-	// so the planner plans with no hints. The store is append-only, so the bad event is appended.
+	// A non-accepted attempt never yields live hints, even when it carries a valid one.
+	failedWithHint := attempt(OutcomeFailed, t0.Add(3*time.Hour+2*time.Minute), Hint{ItemID: "item-a", Kind: KindRiskTier, Tier: "fast", Reason: "failed"})
+	if got := LiveHints(failedWithHint, t0.Add(3*time.Hour+3*time.Minute), ready); len(got) != 0 {
+		t.Fatalf("a failed attempt yields live hints %+v, want none", got)
+	}
+
+	// Corrupt hints inside an accepted attempt are dropped, and their valid sibling is kept.
+	corrupt := []Hint{
+		{ItemID: "item-a", Kind: "bogus", Reason: "unknown kind"},
+		{ItemID: "item-a", Kind: KindRiskTier, Tier: "fast", Reason: ""},
+		{ItemID: "item-a", Kind: KindRiskTier, Tier: "fast", Reason: strings.Repeat("r", maxReasonRunes+1)},
+		{ItemID: "item-a", Kind: KindRiskTier, Tier: "urgent", Reason: "bad tier"},
+		{ItemID: "item-a", Kind: KindRiskTier, Tier: "fast", Paths: []string{"a.go"}, Reason: "cross-kind field"},
+		{ItemID: "item-a", Kind: KindPathHints, Paths: []string{"../escape.go"}, Reason: "bad path"},
+		{ItemID: "item-a", Kind: KindPathHints, Reason: "no paths"},
+		{ItemID: "item-a", Kind: KindAlreadySatisfied, Commits: []string{" "}, Reason: "blank sha"},
+		{ItemID: "item-a", Kind: KindAlreadySatisfied, Commits: []string{"a", "b", "c", "d"}, Reason: "too many commits"},
+		{ItemID: "item-a", Kind: KindSequenceOrBundle, Relation: RelationAfter, Items: []string{"item-a"}, Reason: "self reference"},
+		{ItemID: "item-a", Kind: KindSequenceOrBundle, Relation: "before", Items: []string{"item-b"}, Reason: "bad relation"},
+		{ItemID: "item-a", Kind: KindSequenceOrBundle, Relation: RelationAfter, Items: []string{"item-b", "item-c"}, Reason: "after two items"},
+	}
+	mixed := attempt(OutcomeAccepted, t0.Add(4*time.Hour), append(corrupt, Hint{ItemID: "item-c", Kind: KindRiskTier, Tier: "fast", Reason: "valid"})...)
+	recordAttempt(t, st, mixed)
+	if got := live(t, st, t0.Add(4*time.Hour+time.Minute), ready); len(got) != 1 || got[0].ItemID != "item-c" || got[0].Reason != "valid" {
+		t.Fatalf("an accepted attempt with corrupt hints yields %+v, want only the valid item-c hint", got)
+	}
+
+	// An accepted attempt whose hints are all corrupt yields none.
+	allCorrupt := attempt(OutcomeAccepted, t0.Add(5*time.Hour), corrupt...)
+	recordAttempt(t, st, allCorrupt)
+	if got := live(t, st, t0.Add(5*time.Hour+time.Minute), ready); len(got) != 0 {
+		t.Fatalf("an accepted attempt with only corrupt hints yields %+v, want none", got)
+	}
+
+	// A corrupt stored event is not an attempt: Latest fails, so readers see no hints. Each case is
+	// appended to its own store, because a corrupt newest event hides every event before it.
+	corruptEvents := map[string]string{
+		"a JSON string":      `"not an attempt"`,
+		"an unknown outcome": `{"outcome":"bogus","snapshot_id":"ws-x"}`,
+		"a missing outcome":  `{"snapshot_id":"ws-x"}`,
+		"a JSON null":        `null`,
+	}
+	for name, payload := range corruptEvents {
+		cs := openTestStore(t)
+		recordAttempt(t, cs, first)
+		appendRaw(t, cs, payload, t0.Add(6*time.Hour))
+		l, err := latest(t, cs)
+		if err == nil || l.Found || l.Accepted != nil {
+			t.Fatalf("%s: Latest = (%+v, %v), want an error with Found false and no accepted attempt", name, l, err)
+		}
+		if got := failOpenLive(t, cs, t0.Add(time.Hour), ready); len(got) != 0 {
+			t.Fatalf("%s: live hints %+v, want none", name, got)
+		}
+		if got := LiveHints(l.Newest, t0.Add(time.Hour), ready); len(got) != 0 {
+			t.Fatalf("%s: the empty LatestState yields live hints %+v", name, got)
+		}
+	}
+
+	// A failed event whose last_success_seq names a corrupt event also fails open.
+	cs := openTestStore(t)
+	corruptSeq := appendRaw(t, cs, `{"snapshot_id":"ws-x","outcome":"bogus"}`, t0)
+	appendRaw(t, cs, fmt.Sprintf(`{"snapshot_id":"ws-y","outcome":"failed","failures":1,"last_success_seq":%d}`, corruptSeq), t0.Add(time.Minute))
+	if l, err := latest(t, cs); err == nil || l.Found || l.Accepted != nil {
+		t.Fatalf("a failed event pointing at a corrupt accepted event: Latest = (%+v, %v), want an error", l, err)
+	}
+	if got := failOpenLive(t, cs, t0.Add(time.Hour), ready); len(got) != 0 {
+		t.Fatalf("a failed event pointing at a corrupt accepted event: live hints %+v, want none", got)
+	}
+}
+
+// appendRaw appends an event with a payload written by hand, bypassing Record, and returns its
+// sequence number.
+func appendRaw(t *testing.T, st *store.Store, payload string, at time.Time) int64 {
+	t.Helper()
+	var seq int64
 	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: EventKind, Payload: json.RawMessage(`"not an attempt"`), At: t0.Add(4 * time.Hour)})
+		var err error
+		seq, err = tx.Append(event.Event{Kind: EventKind, Payload: json.RawMessage(payload), At: at})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := latest(t, st); err == nil {
-		t.Fatal("a corrupt event decoded without error")
+	return seq
+}
+
+// failOpenLive reads live hints the way a planner does: a Latest error means no hints.
+func failOpenLive(t *testing.T, st *store.Store, now time.Time, facts map[string]ItemFact) []Hint {
+	t.Helper()
+	l, err := latest(t, st)
+	if err != nil || l.Accepted == nil {
+		return nil
 	}
+	return LiveHints(*l.Accepted, now, facts)
 }
 
 func TestWaveShaperReadItemText(t *testing.T) {
