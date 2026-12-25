@@ -565,6 +565,13 @@ rather than by operator memory.
 
 2. **Cache `siblings.selfDigest` across processes.** `489b980c` skips needless hashing and caches the digest inside one process. Each short-lived command that needs the digest still hashes the full binary once, so measure that cost and share the result between processes if it matters.
 
+3. [Absolute latency budgets and the slow-pass alarm](design/latency-budgets-and-slow-pass-slo.md)
+   ([build plan](design/latency-budgets-and-slow-pass-slo-plan.md)): time planning, dispatch, keeper
+   restart, the `tillr` build and focused test packages against fixed limits after merge, and alarm
+   when three of the last five recorded passes are slow instead of only above `120` seconds
+   (`lb1`–`lb5`, zero open-question waits). The existing growth checks cannot see a path that is slow
+   at every store size, so these limits tell the rest of this milestone whether its work was enough.
+
 #### Reliability campaign cases (Milestone 6)
 
 | Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
