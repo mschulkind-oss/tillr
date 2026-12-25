@@ -2069,8 +2069,14 @@ func (l *Loop) rebaseWorkflowLaneOntoTarget(ctx context.Context, decision *Decis
 	if err := l.restoreCandidateLane(ctx, cand, targetHead); err != nil {
 		return "", false, err
 	}
+	// Replay only the lane's own commits: when the lane's commit was cut from a trunk
+	// commit newer than itemBase, the exclusion base moves up to that commit (D-RCPB5).
+	exclusionBase, err := effectivebase.EffectiveBase(ctx, worktree, itemBase, targetHead, targetSHA)
+	if err != nil {
+		return "", false, err
+	}
 	rebase := func() error {
-		_, err := l.git(ctx, worktree, "rebase", "--onto", targetSHA, itemBase)
+		_, err := l.git(ctx, worktree, "rebase", "--onto", targetSHA, exclusionBase)
 		if err != nil && boundary.IsIndexLockError(err) {
 			_, _ = l.git(ctx, worktree, "rebase", "--abort")
 		}

@@ -2055,3 +2055,59 @@ func TestBetweenNodeConflictReturnsRetainedCheckoutToProducer(t *testing.T) {
 		})
 	}
 }
+
+// A between-node rebase replays only the lane's own commits. When the lane's commit was
+// cut from a trunk commit newer than the recorded item base, the older trunk commit is
+// already on the target; replaying it would conflict with a later trunk edit. The
+// exclusion base must move up to that commit, so the rebase is clean and records no
+// conflict refusal.
+func TestBetweenNodeRebaseSkipsTrunkCommitsTargetAlreadyContains(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, _, itemBase, _ := ordinaryCandidateFixture(t)
+	laneDir := l.laneDirPath("lane-1")
+	lane := l.laneTarget("lane-1")
+
+	// X: trunk commit newer than the recorded item base, adding shared.txt.
+	runGit(t, f.root, "reset", "-q", "--hard", itemBase)
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "x\n")
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "feat: x")
+	x := runGit(t, f.root, "rev-parse", "HEAD")
+
+	// H: the lane's own commit, cut from X.
+	runGit(t, lane, "reset", "-q", "--hard", x)
+	writeForkFile(t, filepath.Join(lane, "lane.txt"), "lane\n")
+	runGit(t, lane, "add", "lane.txt")
+	runGit(t, lane, "commit", "-qm", "feat: lane")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	// T: the target, which already contains X and changes shared.txt again, so replaying
+	// X onto T would add/add conflict.
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "t\n")
+	runGit(t, f.root, "commit", "-qam", "feat: t")
+	target := runGit(t, f.root, "rev-parse", "HEAD")
+
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(itemBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decision := &Decision{ItemID: "item-spare", LaneID: "lane-1", NodeBaseSHA: head}
+	result := &LoopResult{}
+	newHead, handled, err := l.rebaseWorkflowLaneOntoTarget(ctx, decision, nil, laneDir, lane, itemBase, target, "test trunk", "", result)
+	if err != nil {
+		t.Fatalf("rebaseWorkflowLaneOntoTarget: %v", err)
+	}
+	if handled {
+		t.Fatalf("rebase reported a conflict for trunk commits the target already contains")
+	}
+	if parent := runGit(t, lane, "rev-parse", "HEAD~1"); parent != target {
+		t.Fatalf("rebased parent = %s, want target %s (head %s, lane head %s)", parent, target, newHead, head)
+	}
+	if got := runGit(t, lane, "show", "HEAD:shared.txt"); got != "t" {
+		t.Fatalf("shared.txt = %q, want target content %q", got, "t")
+	}
+	if got := runGit(t, lane, "show", "HEAD:lane.txt"); got != "lane" {
+		t.Fatalf("lane.txt = %q, want lane content", got)
+	}
+}
