@@ -37,12 +37,12 @@ const ConflictAnswerWorkflow = "conflict-answer@v1"
 
 const DeliveryShape = `{"kind": "repo", "write_paths": ["<file>"]}, {"kind": "fork", "fork": "<name>"}, {"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}, or {"kind": "no-change", "explanation": "<why the request needs no repository change>", "evidence": "<concrete evidence>"}`
 
-const DeliveryPrompt = `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never use an empty repo or both write_paths list to mean no change. If the request is already satisfied, stale, or invalid, use kind "no-change" with non-empty explanation and concrete evidence fields, omit write_paths, and let settlement route it through no-change verification. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+const DeliveryPrompt = `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request; each topic is a plain tag of letters, digits and . _ : / - with no spaces (for example settle-failed-holds). Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never use an empty repo or both write_paths list to mean no change. If the request is already satisfied, stale, or invalid, use kind "no-change" with non-empty explanation and concrete evidence fields, omit write_paths, and let settlement route it through no-change verification. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
 
 // DeliveryPromptFor returns the classify task prompt. Repositories declare no forks,
 // so a delivery is either a repository change or an explicit no-change finding.
 func DeliveryPromptFor(_ map[string]bool) string {
-	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}, or {"kind": "no-change", "explanation": "<why the request needs no repository change>", "evidence": "<concrete evidence>"}. For repo, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never emit repo with empty write_paths to mean no change. If the request is already satisfied, stale, or invalid, use kind "no-change" with non-empty explanation and concrete evidence fields, omit write_paths, and let settlement route it through no-change verification. This repository declares no forks. Never infer the target from fence entries.`
+	return `Classify delivery from the item's words and repository. Decide the delivery target and write_paths only; do not run tests or diagnose, and never grep or search .tillr/. Optionally include a "topics" array of context tags inferred from the request; each topic is a plain tag of letters, digits and . _ : / - with no spaces (for example settle-failed-holds). Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}, or {"kind": "no-change", "explanation": "<why the request needs no repository change>", "evidence": "<concrete evidence>"}. For repo, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never emit repo with empty write_paths to mean no change. If the request is already satisfied, stale, or invalid, use kind "no-change" with non-empty explanation and concrete evidence fields, omit write_paths, and let settlement route it through no-change verification. This repository declares no forks. Never infer the target from fence entries.`
 }
 
 type DeliveryParseError struct{ Err error }
@@ -115,7 +115,11 @@ func ClassifyDeliveryAnswer(root string, artifacts []DeliveryArtifact, quickWay,
 			return nil, DeliveryParseError{err}
 		}
 		if len(d.Topics) > 0 {
-			normalized, err := item.NormalizeTopics(d.Topics)
+			spaced := make([]string, 0, len(d.Topics))
+			for _, t := range d.Topics {
+				spaced = append(spaced, spacedTopicToTag(t))
+			}
+			normalized, err := item.NormalizeTopics(spaced)
 			if err != nil {
 				return nil, DeliveryParseError{err}
 			}
@@ -589,6 +593,13 @@ func ReadDeliveriesForItems(r *store.Reader, itemIDs []string) (map[string]Deliv
 }
 
 // DeliveryDecision describes the planner's delivery target independently of path hints.
+// spacedTopicToTag joins the words of a topic with hyphens, so "settle-failed holds" becomes the
+// plain tag "settle-failed-holds". Only whitespace changes; any other malformed topic still fails
+// the tag check in item.NormalizeTopics and refuses the plan rather than being dropped.
+func spacedTopicToTag(topic string) string {
+	return strings.Join(strings.Fields(topic), "-")
+}
+
 type DeliveryDecision struct {
 	Kind string `json:"kind"`
 	Fork string `json:"fork,omitempty"`
