@@ -3978,6 +3978,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = drainmodel.ActionHold, retry.Refusal
 		decision.RetryID = retry.retryID
 		decision.SupersedesRunID = retry.SupersedesRunID
+		decision.RetryRequestedAt = retry.requestedAt
 	case repeated != nil && repeatedDisposition.action == drainmodel.ActionHold:
 		// Every backend this chain could reach repeated one identical call: the
 		// operator is the mover (holdrules "repeating-call").
@@ -5487,6 +5488,8 @@ func isPreVerifyS1Refusal(e RefusalPayload) bool {
 type retry struct {
 	retryID         string
 	SupersedesRunID string
+	// requestedAt is the authorization instance's version in ms.
+	requestedAt int64
 	// refusal is the hold's reason when the claim cannot be honoured, and "" when the
 	// item may be retried.
 	Refusal string
@@ -5514,7 +5517,7 @@ func (p *planner) retryFor(itemID string) *retry {
 			return nil
 		}
 	}
-	r := &retry{retryID: row.RetryID, SupersedesRunID: row.SupersedesRunID}
+	r := &retry{retryID: row.RetryID, SupersedesRunID: row.SupersedesRunID, requestedAt: row.RequestedAt.UnixMilli()}
 	latestMatches := p.Latest[itemID] == row.SupersedesRunID ||
 		(p.LatestFinished[itemID] != "" && p.LatestFinished[itemID] == row.SupersedesRunID)
 	if e := p.History.Endings[row.SupersedesRunID]; !latestMatches && e.Step == runhistory.ReasonEvalFailed && e.ItemID == itemID {

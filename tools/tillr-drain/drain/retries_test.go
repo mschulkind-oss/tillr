@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/statepartition"
@@ -458,4 +460,110 @@ func TestAuthorizeRetryRefusesWhenLiveOSWorkerRunning(t *testing.T) {
 			t.Fatalf("AuthorizeRetry err = %v, want %q", retryErr, want)
 		}
 	})
+}
+
+// refusedRetryDecision is the hold a plan returns for an authorization whose acknowledgment
+// does not match the run outcome.
+func refusedRetryDecision(itemID string, requestedAt time.Time) plannedApplication {
+	return plannedApplication{decision: Decision{
+		ItemID: itemID, Action: ActionHold, Reason: ReasonRetryJudged,
+		RetryID: "retry-refused", SupersedesRunID: "run-refused",
+		RetryRequestedAt: requestedAt.UnixMilli(),
+	}}
+}
+
+func TestWithdrawRefusedRetryAutomaticallyAndReplacementIsNoOp(t *testing.T) {
+	ctx := context.Background()
+	f, l, id := provenanceFixture(t, true, "build the thing")
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO retries(retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			"retry-refused", id, "run-refused", "owner", "why", at.UnixMilli(),
+		)
+		return err
+	})
+	if got := holdlifecycle.ClassifyFaultState(ReasonRetryJudged); got != holdlifecycle.StateRetryRefused {
+		t.Fatalf("retry-judged classifies as %q, want retry_refused", got)
+	}
+
+	// A replacement lands before the withdrawal: the planned version no longer matches.
+	replacedAt := at.Add(time.Minute)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE retries SET requested_at = ?, reason = ? WHERE retry_id = ?`,
+			replacedAt.UnixMilli(), "replacement", "retry-refused")
+		return err
+	})
+	if err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := runhistory.ReadRetriesForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		if row, ok := rows[id]; !ok || row.Reason != "replacement" {
+			t.Fatalf("replacement not active after stale withdrawal: %+v (present %v)", row, ok)
+		}
+		events, err := r.EventsOfKind(0, runhistory.RetryWithdrawKind)
+		if err != nil {
+			return err
+		}
+		if len(events) != 0 {
+			t.Fatalf("stale withdrawal wrote %d events, want 0", len(events))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// With the authorization still the one the plan refused, the drain withdraws it
+	// automatically, keeps the refusal text, supplies no acknowledgment, and both readers
+	// ignore it.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE retries SET requested_at = ?, reason = ? WHERE retry_id = ?`,
+			at.UnixMilli(), "why", "retry-refused")
+		return err
+	})
+	if err := l.withdrawRefusedRetries(ctx, []plannedApplication{refusedRetryDecision(id, at)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := runhistory.ReadRetries(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := rows[id]; ok {
+			t.Fatalf("ReadRetries still returns the withdrawn authorization: %+v", rows[id])
+		}
+		scoped, err := runhistory.ReadRetriesForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		if _, ok := scoped[id]; ok {
+			t.Fatalf("ReadRetriesForItems still returns the withdrawn authorization")
+		}
+		acks, err := runhistory.ReadRetryAcks(r)
+		if err != nil {
+			return err
+		}
+		if len(acks) != 0 {
+			t.Fatalf("withdrawal supplied an acknowledgment: %v", acks)
+		}
+		events, err := r.EventsOfKind(0, runhistory.RetryWithdrawKind)
+		if err != nil {
+			return err
+		}
+		if len(events) != 1 || !strings.Contains(string(events[0].Payload), ReasonRetryJudged) {
+			t.Fatalf("withdrawal events = %+v, want one carrying %q", events, ReasonRetryJudged)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

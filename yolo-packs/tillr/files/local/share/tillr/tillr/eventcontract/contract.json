@@ -218,6 +218,7 @@
         "drain.retry.ack",
         "drain.retry.design",
         "drain.retry.stage",
+        "drain.retry.withdraw",
         "drain.revert",
         "drain.revert-machinery-cleared",
         "drain.revert-machinery-failed",

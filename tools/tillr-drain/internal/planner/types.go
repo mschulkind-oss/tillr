@@ -430,6 +430,9 @@ type Decision struct {
 	// dispatch and every other hold leave both empty.
 	RetryID         string `json:"retry_id,omitempty"`
 	SupersedesRunID string `json:"supersedes_run_id,omitempty"`
+	// RetryRequestedAt is the refused authorization instance's requested_at in ms, the version
+	// the drain withdraws. It is in-memory only: the withdrawal runs in the same pass.
+	RetryRequestedAt int64 `json:"-"`
 	// DeferredBy names the resource hold's blocker, such as a fork owner,
 	// the trunk's fixer, or a closed backend.
 	DeferredBy string `json:"deferred_by,omitempty"`

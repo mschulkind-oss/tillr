@@ -33,8 +33,14 @@ const DesignRetryKind = "drain.retry.design"
 // run id held by an active stage-failed fault.
 const StageRetryKind = "drain.retry.stage"
 
+// RetryWithdrawKind is the event the drain appends when it withdraws a refused build
+// authorization (design section 8.7). It names one recorded instance: the retry id and the
+// authorization's requested_at, the version a replacement rewrites. It never carries an
+// acknowledgment.
+const RetryWithdrawKind = "drain.retry.withdraw"
+
 func init() {
-	for _, kind := range []string{RetryAckKind, DesignRetryKind, StageRetryKind} {
+	for _, kind := range []string{RetryAckKind, DesignRetryKind, StageRetryKind, RetryWithdrawKind} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)
 		}
@@ -53,6 +59,23 @@ const (
 
 type RetryAckPayload struct {
 	Acknowledge string `json:"acknowledge"`
+}
+
+// RetryWithdrawPayload names one refused authorization instance and keeps its refusal text.
+// RequestedAt is the instance's version in milliseconds: a replacement rewrites the row's
+// requested_at, so a withdrawal naming the replaced instance no longer matches anything.
+type RetryWithdrawPayload struct {
+	RetryID         string `json:"retry_id"`
+	ItemID          string `json:"item_id"`
+	SupersedesRunID string `json:"supersedes_run_id"`
+	RequestedAt     int64  `json:"requested_at"`
+	Refusal         string `json:"refusal"`
+}
+
+// retryVersion is one recorded authorization instance: its retry id and requested_at in ms.
+type retryVersion struct {
+	retryID     string
+	requestedAt int64
 }
 
 // Retry is one recorded authorization: the `drain.retry` payload and the `retries` row,
@@ -207,6 +230,10 @@ func ReadRetries(r *store.Reader) (map[string]RetryRow, error) {
 		return nil, storelog.ReadFailure(err)
 	}
 	defer rows.Close()
+	withdrawn, err := ReadRetryWithdrawals(r)
+	if err != nil {
+		return nil, err
+	}
 	retries := map[string]RetryRow{}
 	for rows.Next() {
 		var (
@@ -216,6 +243,9 @@ func ReadRetries(r *store.Reader) (map[string]RetryRow, error) {
 		)
 		if err := rows.Scan(&row.RetryID, &itemID, &row.SupersedesRunID, &row.RequestedBy, &row.Reason, &requestedAt); err != nil {
 			return nil, storelog.ReadFailure(err)
+		}
+		if withdrawn[retryVersion{row.RetryID, requestedAt}] {
+			continue
 		}
 		row.RequestedAt = time.UnixMilli(requestedAt).UTC()
 		row.Acknowledge = acks[row.RetryID]
@@ -259,6 +289,10 @@ func ReadRetriesForItems(r *store.Reader, itemIDs []string) (map[string]RetryRow
 	}
 	var collected []rawRetry
 	var retryIDs []string
+	withdrawn, err := ReadRetryWithdrawals(r)
+	if err != nil {
+		return nil, err
+	}
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
 		end := start + chunk
@@ -290,6 +324,9 @@ func ReadRetriesForItems(r *store.Reader, itemIDs []string) (map[string]RetryRow
 				rows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
+			if withdrawn[retryVersion{row.RetryID, requestedAt}] {
+				continue
+			}
 			row.RequestedAt = time.UnixMilli(requestedAt).UTC()
 			collected = append(collected, rawRetry{itemID: itemID, row: row})
 			retryIDs = append(retryIDs, row.RetryID)
@@ -312,6 +349,66 @@ func ReadRetriesForItems(r *store.Reader, itemIDs []string) (map[string]RetryRow
 		retries[entry.itemID] = entry.row
 	}
 	return retries, nil
+}
+
+// ReadRetryWithdrawals answers every recorded authorization instance the drain withdrew.
+func ReadRetryWithdrawals(r *store.Reader) (map[retryVersion]bool, error) {
+	events, err := r.EventsOfKind(0, RetryWithdrawKind)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	withdrawn := map[retryVersion]bool{}
+	for _, e := range events {
+		if e.Kind != RetryWithdrawKind || e.ObjectType != "retry" || e.ObjectID == nil {
+			continue
+		}
+		var payload RetryWithdrawPayload
+		if err := json.Unmarshal(e.Payload, &payload); err != nil || payload.RetryID != *e.ObjectID {
+			continue
+		}
+		withdrawn[retryVersion{payload.RetryID, payload.RequestedAt}] = true
+	}
+	return withdrawn, nil
+}
+
+// WithdrawRefusedRetry appends the withdrawal of one refused authorization instance inside tx.
+// It re-reads the row under the writer: when the instance was replaced (its requested_at or
+// superseded run no longer match), was consumed, or is already withdrawn, it writes nothing
+// and reports false.
+func WithdrawRefusedRetry(tx *store.Tx, p RetryWithdrawPayload, at time.Time) (bool, error) {
+	var requestedAt int64
+	var supersedes string
+	err := tx.QueryRow(
+		`SELECT requested_at, supersedes_run_id FROM retries WHERE retry_id = ? AND item_id = ?`,
+		p.RetryID, p.ItemID,
+	).Scan(&requestedAt, &supersedes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if requestedAt != p.RequestedAt || supersedes != p.SupersedesRunID {
+		return false, nil
+	}
+	withdrawn, err := ReadRetryWithdrawals(tx.Reader())
+	if err != nil {
+		return false, err
+	}
+	if withdrawn[retryVersion{p.RetryID, p.RequestedAt}] {
+		return false, nil
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		return false, drainmodel.Internalf("encoding the withdrawal of retry %q: %v", p.RetryID, err)
+	}
+	id := p.RetryID
+	if _, err := tx.Append(event.Event{
+		Kind: RetryWithdrawKind, ObjectType: "retry", ObjectID: &id, Payload: body, At: at,
+	}); err != nil {
+		return false, drainmodel.Internalf("recording the withdrawal of retry %q: %v", p.RetryID, err)
+	}
+	return true, nil
 }
 
 // ReadRetryAcksFor answers retry acknowledgments for the named retry IDs.

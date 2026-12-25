@@ -194,3 +194,112 @@ func TestReadItemFaultsForItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWithdrawnRefusedRetryIsIgnoredByBothReaders(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openRunHistoryTestStore(t)
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	version := at.UnixMilli()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO retries(retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			"retry-refused", "item-refused", "run-1", "owner", "why", version,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := "retry-judged"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		ok, err := WithdrawRefusedRetry(tx, RetryWithdrawPayload{
+			RetryID: "retry-refused", ItemID: "item-refused", SupersedesRunID: "run-1",
+			RequestedAt: version, Refusal: refusal,
+		}, at.Add(time.Second))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			t.Fatal("withdrawal of the current instance reported no-op")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		all, err := ReadRetries(r)
+		if err != nil || len(all) != 0 {
+			t.Fatalf("ReadRetries after withdrawal = %v, %v; want none", all, err)
+		}
+		scoped, err := ReadRetriesForItems(r, []string{"item-refused"})
+		if err != nil || len(scoped) != 0 {
+			t.Fatalf("ReadRetriesForItems after withdrawal = %v, %v; want none", scoped, err)
+		}
+		acks, err := ReadRetryAcks(r)
+		if err != nil || len(acks) != 0 {
+			t.Fatalf("withdrawal supplied an acknowledgment: %v, %v", acks, err)
+		}
+		events, err := r.EventsOfKind(0, RetryWithdrawKind)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("withdrawal events = %d, %v; want 1", len(events), err)
+		}
+		var payload RetryWithdrawPayload
+		if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Refusal != refusal || payload.RequestedAt != version {
+			t.Errorf("payload = %+v, want refusal %q at %d", payload, refusal, version)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplacedRetryBeforeWithdrawalIsNoOp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openRunHistoryTestStore(t)
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	old := at.UnixMilli()
+	replaced := at.Add(time.Minute).UnixMilli()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		// The operator replaced the refused authorization: same retry id, new requested_at.
+		_, err := tx.Exec(
+			`INSERT INTO retries(retry_id, item_id, supersedes_run_id, requested_by, reason, requested_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			"retry-refused", "item-refused", "run-1", "owner", "replacement", replaced,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		ok, err := WithdrawRefusedRetry(tx, RetryWithdrawPayload{
+			RetryID: "retry-refused", ItemID: "item-refused", SupersedesRunID: "run-1",
+			RequestedAt: old, Refusal: "retry-judged",
+		}, at)
+		if err != nil {
+			return err
+		}
+		if ok {
+			t.Fatal("withdrawal of a replaced instance wrote an event")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := ReadRetriesForItems(r, []string{"item-refused"})
+		if err != nil {
+			return err
+		}
+		row, ok := got["item-refused"]
+		if !ok || row.Reason != "replacement" || row.RequestedAt.UnixMilli() != replaced {
+			t.Errorf("replacement not active: %+v (present %v)", row, ok)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -806,6 +806,47 @@ func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry
 	return nil
 }
 
+// withdrawRefusedRetries withdraws each authorization this pass's plan refused with
+// retry_refused (design section 8.7): one event per refused instance, naming its version and
+// keeping its refusal text. It never supplies an acknowledgment. A replaced instance is no-op.
+func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplication) error {
+	var refused []runhistory.RetryWithdrawPayload
+	for _, p := range plans {
+		d := p.decision
+		if d.Action != ActionHold || d.RetryID == "" || d.RetryRequestedAt == 0 {
+			continue
+		}
+		if holdlifecycle.ClassifyFaultState(d.Reason) != holdlifecycle.StateRetryRefused {
+			continue
+		}
+		refused = append(refused, runhistory.RetryWithdrawPayload{
+			RetryID: d.RetryID, ItemID: d.ItemID, SupersedesRunID: d.SupersedesRunID,
+			RequestedAt: d.RetryRequestedAt, Refusal: d.Reason,
+		})
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	return st.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, w := range refused {
+			ok, err := runhistory.WithdrawRefusedRetry(tx, w, at)
+			if err != nil {
+				return err
+			}
+			if ok {
+				l.reportf("loop: withdrew refused retry %s for %s: %s\n", w.RetryID, w.ItemID, w.Refusal)
+			}
+		}
+		return nil
+	})
+}
+
 // AuthorizeRegate records an operator's authorization to gate a refused candidate's
 // unchanged head again without a worker run. It keeps any earlier gate.verdict in the
 // store and refuses when the lane no longer holds that head.

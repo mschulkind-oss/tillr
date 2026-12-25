@@ -4370,6 +4370,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
+	if err := l.withdrawRefusedRetries(ctx, plans); err != nil {
+		return "", err
+	}
 	if !l.nonLanding {
 		needSupersede := false
 		for _, p := range plans {
