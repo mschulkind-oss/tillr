@@ -129,6 +129,14 @@ func TestParseDesignAnswerPreservesBoundedNoAmendmentGuidance(t *testing.T) {
 			log:  "## Resolution\n\nNO-AMENDMENT:\n- Omit LEFT-UNDONE for standard criteria.\n- Use left_undone only for a genuinely failing live run.\n\n## Evidence\nNot answer guidance.\n",
 			want: []string{"Omit LEFT-UNDONE for standard criteria.", "Use left_undone only for a genuinely failing live run."},
 		},
+		{
+			name: "multi-paragraph body before answer",
+			log: "The design report: the rejected action repeats the same flaw.\n\n" +
+				"DO NOT emit LEFT-UNDONE / omit left_undone for standard c1-c4; they stay mandatory.\n\n" +
+				"Build the reported behavior from the stated criteria instead.\n\n" +
+				"NO-AMENDMENT: request stands as written\nRESULT: done\n",
+			want: []string{"The design report: the rejected action repeats the same flaw.", "DO NOT emit LEFT-UNDONE / omit left_undone for standard c1-c4", "Build the reported behavior", "request stands as written"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answer := ParseDesignAnswer(nil, nil, tc.log)
@@ -153,6 +161,14 @@ func TestParseDesignAnswerPreservesBoundedNoAmendmentGuidance(t *testing.T) {
 	bounded := ParseDesignAnswer(nil, nil, "NO-AMENDMENT:\n"+strings.Repeat("x", noAmendmentGuidanceBytes+500)+"\nRESULT: done\n")
 	if bounded.Kind != SettleNoChange || len(bounded.NoChangeReason) > noAmendmentGuidanceBytes {
 		t.Fatalf("NO-AMENDMENT guidance was not byte-bounded: kind=%s bytes=%d", bounded.Kind, len(bounded.NoChangeReason))
+	}
+
+	// An oversized body before the answer loses its oldest lines, never the answer line itself.
+	long := ParseDesignAnswer(nil, nil, "Oldest paragraph.\n\n"+strings.Repeat("y", noAmendmentGuidanceBytes)+"\n\nNewest instruction.\n\nNO-AMENDMENT: keep the reason\nRESULT: done\n")
+	if long.Kind != SettleNoChange || len(long.NoChangeReason) > noAmendmentGuidanceBytes ||
+		!strings.Contains(long.NoChangeReason, "Newest instruction.") || !strings.HasSuffix(long.NoChangeReason, "keep the reason") ||
+		strings.Contains(long.NoChangeReason, "Oldest paragraph.") {
+		t.Fatalf("oversized NO-AMENDMENT body lost the answer or kept stale lines: kind=%s bytes=%d", long.Kind, len(long.NoChangeReason))
 	}
 }
 

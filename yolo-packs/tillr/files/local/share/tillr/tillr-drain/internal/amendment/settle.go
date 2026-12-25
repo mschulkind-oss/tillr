@@ -343,8 +343,9 @@ const (
 )
 
 // parseNoAmendmentReport returns the marker's bounded report block. Design reports commonly put
-// the useful instruction immediately before or after the terminal answer line; retaining that
-// paragraph prevents a no-change answer from becoming a one-line, context-free signal.
+// the substantive answer in one or more paragraphs before the terminal answer line, and sometimes
+// add a short paragraph after it; retaining those paragraphs prevents a no-change answer from
+// becoming a one-line, context-free signal that the next build repeats.
 func parseNoAmendmentReport(log string) (bool, string) {
 	lines := strings.Split(strings.ReplaceAll(log, "\r\n", "\n"), "\n")
 	for i, line := range lines {
@@ -359,14 +360,7 @@ func parseNoAmendmentReport(log string) (bool, string) {
 			// Keep the terminal marker's inline reason exactly as before for the common case.
 			value = strings.TrimSpace(value)
 		}
-		parts := append(before, value)
-		if value == "" {
-			parts = before
-		}
-		if len(after) > 0 {
-			parts = append(parts, strings.Join(after, "\n"))
-		}
-		return true, strings.TrimSpace(boundedNoAmendmentText(parts))
+		return true, strings.TrimSpace(boundedNoAmendmentText(before, value, after))
 	}
 	return false, ""
 }
@@ -389,11 +383,7 @@ func boundedNoAmendmentLines(lines []string, marker, direction int) []string {
 	for i := marker + direction; i >= 0 && i < len(lines) && len(out) < noAmendmentGuidanceLines; i += direction {
 		line := strings.TrimSpace(lines[i])
 		if line == "" {
-			if direction < 0 {
-				if len(out) > 0 {
-					break
-				}
-			}
+			// Blank lines separate paragraphs of one report; they do not end the block.
 			continue
 		}
 		if noAmendmentReportBoundary(line) {
@@ -426,8 +416,23 @@ func noAmendmentReportBoundary(line string) bool {
 	return false
 }
 
-func boundedNoAmendmentText(parts []string) string {
-	text := strings.Join(parts, "\n")
+// boundedNoAmendmentText joins the report block around the terminal answer. When the block
+// exceeds the byte bound, the oldest lines before the answer are dropped first so the answer
+// line and the lines after it survive; only a single oversized tail is cut from its end.
+func boundedNoAmendmentText(before []string, value string, after []string) string {
+	var tail []string
+	if value != "" {
+		tail = append(tail, value)
+	}
+	if len(after) > 0 {
+		tail = append(tail, strings.Join(after, "\n"))
+	}
+	parts := append(append([]string{}, before...), tail...)
+	dropped := 0
+	for dropped < len(before) && len(strings.Join(parts[dropped:], "\n")) > noAmendmentGuidanceBytes {
+		dropped++
+	}
+	text := strings.Join(parts[dropped:], "\n")
 	if len(text) <= noAmendmentGuidanceBytes {
 		return text
 	}
