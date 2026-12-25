@@ -32,8 +32,10 @@ do = ["Establish which check grew and what change made it grow."]
 remediation = "auto-item"
 receiver = "triage"
 
-# D-TW43, docs/design/tillr-watch.md Section 5.5: 90 seconds starts above
-# the median, 65.4 seconds, in the 2026-11-21 ten-run baseline.
+# D-TW-FGMS2, docs/design/tillr-watch/fast-gate-median-slow-cpu.md Section 3: amends
+# D-TW43 and D-TW-DRT4 (item 2) backward-only to key the 20-run fast-gate median warning on
+# load-invariant accounted CPU time at the unchanged 90000 ms threshold. A run with no accounted
+# CPU measurement emits no median20_cpu_ms and neither matches nor clears this rule.
 [[rule]]
 id = "fast-gate-median-slow"
 scope = "core"
@@ -43,22 +45,22 @@ severity = "warning"
 events = ["drain.fast-gate-timing"]
 
 [rule.thresholds]
-median20_wall_ms = 90000
+median20_cpu_ms = 90000
 
 [rule.when]
 group_by = "global"
 pattern = "predicate_match"
-match = 'event.median20_wall_ms > threshold.median20_wall_ms'
-clear_when = 'event.median20_wall_ms <= threshold.median20_wall_ms'
+match = 'event.median20_cpu_ms > threshold.median20_cpu_ms'
+clear_when = 'event.median20_cpu_ms <= threshold.median20_cpu_ms'
 window = "24h"
 
 [rule.guidance]
-summary = "The median fast-gate time over the last twenty runs ({{event.median20_wall_ms}} ms) exceeded {{threshold.median20_wall_ms}} ms."
+summary = "The median fast-gate total CPU over the last twenty CPU-measured runs ({{event.median20_cpu_ms}} ms) exceeded {{threshold.median20_cpu_ms}} ms."
 check = [
-  "Read the newest drain.fast-gate-timing events and the per-run alerts for the slowest checks, then check gate.timing.jsonl in the runs' directories.",
-  "Run `tillr-trace slow --json` to inspect rolling p50/p95 phases, checks, and recurring slow tests.",
+  "Read the newest drain.fast-gate-timing events (total_cpu_ms, slowest_cpu_check, slowest_cpu_ms) and the per-run fast-gate-run-slow alerts, then inspect gate.timing.jsonl and gate.slowness-profile.json in the runs' directories for per-check cpu_time_ms, top_tests, and builds.",
+  "Run `tillr-trace slow --json` to inspect rolling p50/p95 check CPU, phases, and recurring slow tests.",
 ]
-do = ["Establish which checks grew and what changes made them grow."]
+do = ["Establish which checks grew in accounted CPU time and what changes made them grow."]
 
 [rule.delivery]
 remediation = "auto-item"

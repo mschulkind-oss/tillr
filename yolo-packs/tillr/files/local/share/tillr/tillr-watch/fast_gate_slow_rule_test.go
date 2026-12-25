@@ -38,6 +38,9 @@ func TestFastGateSlowRules(t *testing.T) {
 		return r
 	}
 	runRule := findRule("fast-gate-run-slow", watch.ConsecutiveCount, "slowest_cpu_check", 3, time.Hour, true)
+	if medianRuleThreshold := rules[slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == "fast-gate-median-slow" })].Thresholds["median20_cpu_ms"]; medianRuleThreshold != 90000 {
+		t.Fatalf("expected fast-gate-median-slow threshold median20_cpu_ms=90000, got %v", medianRuleThreshold)
+	}
 	if runRule.Thresholds["total_cpu_ms"] != 120000 {
 		t.Fatalf("expected fast-gate-run-slow threshold total_cpu_ms=120000, got %+v", runRule.Thresholds)
 	}
@@ -162,35 +165,42 @@ func TestFastGateSlowRules(t *testing.T) {
 
 	t.Run("median", func(t *testing.T) {
 		appendTiming, pending, openAlerts, now := fixture(t, medianRule)
-		appendTiming(now.Add(-25*time.Hour), map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90001})
+		appendTiming(now.Add(-25*time.Hour), map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 90001})
 		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x"})
-		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 89999})
-		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90000})
+		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 89999})
+		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 90000})
 		if notices := pending(); len(notices) != 0 {
-			t.Fatalf("absent, boundary, or out-of-window median alerted: %+v", notices)
+			t.Fatalf("absent, boundary, or out-of-window median CPU alerted: %+v", notices)
 		}
-		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90001})
+		// High wall time with low accounted CPU is contention, not slowness: stays silent.
+		appendTiming(now, map[string]any{"wall_ms": 200000, "slowest_check": "x", "median20_wall_ms": 112556, "median20_cpu_ms": 60000})
+		// High wall time with missing CPU must not masquerade as measured slowness.
+		appendTiming(now, map[string]any{"wall_ms": 200000, "slowest_check": "x", "median20_wall_ms": 112556})
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("high wall time with low or missing CPU alerted: %+v", notices)
+		}
+		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 90001})
 		notices := pending()
 		if len(notices) != 1 || notices[0].Bundle.Subject != "global" {
-			t.Fatalf("expected median alert: %+v", notices)
+			t.Fatalf("expected median CPU alert: %+v", notices)
 		}
 		firstID := notices[0].AlertID
 		if !strings.Contains(notices[0].Bundle.Guidance.Summary, "90001 ms") || !strings.Contains(notices[0].Bundle.Guidance.Summary, "exceeded 90000 ms") {
 			t.Fatalf("median summary missing observed or threshold value: %q", notices[0].Bundle.Guidance.Summary)
 		}
 		check := strings.Join(notices[0].Bundle.Guidance.Check, " ")
-		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "per-run") || !strings.Contains(check, "tillr-trace slow --json") {
+		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "fast-gate-run-slow") || !strings.Contains(check, "gate.timing.jsonl") || !strings.Contains(check, "gate.slowness-profile.json") || !strings.Contains(check, "tillr-trace slow --json") {
 			t.Fatalf("median guidance does not point to timing events, per-run alerts, and tillr-trace slow --json: %s", check)
 		}
 		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x"})
 		if notices := pending(); len(notices) != 1 || notices[0].AlertID != firstID {
-			t.Fatalf("absent median must not clear the alert: %+v", notices)
+			t.Fatalf("absent median CPU must not clear the alert: %+v", notices)
 		}
-		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90000})
+		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 90000})
 		if alerts := openAlerts(); len(alerts) != 0 {
-			t.Fatalf("median at threshold should resolve: %+v", alerts)
+			t.Fatalf("median CPU at threshold should resolve: %+v", alerts)
 		}
-		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90001})
+		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_cpu_ms": 90001})
 		alerts := openAlerts()
 		if len(alerts) != 1 || alerts[0].ID != firstID || alerts[0].OccurrenceCount != 2 {
 			t.Fatalf("subsequent rise should reuse unsettled episode in place: first=%s got=%+v", firstID, alerts)
@@ -209,7 +219,7 @@ total_cpu_ms = 420000
 [[override]]
 id = "fast-gate-median-slow"
 [override.thresholds]
-median20_wall_ms = 450000
+median20_cpu_ms = 450000
 
 [[override]]
 id = "drain-base-replay-slow"
@@ -309,7 +319,7 @@ threshold_duration = "7205s"
 		now := time.Date(2026, 11, 27, 1, 36, 0, 0, time.UTC)
 		e := watch.Evaluator{Store: s, Rules: []watch.Rule{byID["fast-gate-median-slow"]}, Clock: func() time.Time { return now }}
 		appendMedian := func(run string, medianMS int64) {
-			body, _ := json.Marshal(map[string]any{"wall_ms": 1000, "slowest_check": "x", "median20_wall_ms": medianMS})
+			body, _ := json.Marshal(map[string]any{"wall_ms": 1000, "slowest_check": "x", "median20_cpu_ms": medianMS})
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{Kind: wire.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: now, Payload: body})
 				return err

@@ -22,6 +22,10 @@ import (
 
 const GateTimingFile = "gate.timing.jsonl"
 
+// cpuSourceUnavailable marks a check whose accounted CPU time could not be measured; such a
+// check contributes neither to total_cpu_ms nor to the slowest-CPU check.
+const cpuSourceUnavailable = "unavailable"
+
 const (
 	GateExecutionRan    = "ran"
 	GateExecutionReused = "reused"
@@ -54,6 +58,7 @@ type FastGateTimingPayload struct {
 	SlowestCPUCheck string `json:"slowest_cpu_check,omitempty"`
 	SlowestCPUMS    *int64 `json:"slowest_cpu_ms,omitempty"`
 	Median20WallMS  *int64 `json:"median20_wall_ms,omitempty"`
+	Median20CPUMS   *int64 `json:"median20_cpu_ms,omitempty"`
 	QueueWaitMS     *int64 `json:"queue_wait_ms,omitempty"`
 }
 
@@ -79,7 +84,7 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 				slowestCheck, slowestCheckMS = id, m.WallMS
 			}
 		}
-		if m.CPUTimeMS != nil {
+		if m.CPUTimeMS != nil && *m.CPUTimeMS >= 0 && m.CPUSource != cpuSourceUnavailable {
 			totalCPUMS += *m.CPUTimeMS
 			hasCPU = true
 			if slowestCPUMS == nil || *m.CPUTimeMS > *slowestCPUMS ||
@@ -134,6 +139,11 @@ func AppendFastGateTiming(ctx context.Context, path string, p FastGateTimingPayl
 		return err
 	}
 	p.Median20WallMS = median
+	cpuMedian, err := medianFastGateCPU(ctx, path, p.TotalCPUMS)
+	if err != nil {
+		return err
+	}
+	p.Median20CPUMS = cpuMedian
 	body, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -228,6 +238,77 @@ func medianFastGateTimingFromEvents(r *store.Reader, wallMS int64) (*int64, erro
 		return nil, err
 	}
 	return medianFastGateTimingWindow(wallMS, walls), nil
+}
+
+// medianFastGateCPU returns the floored middle-pair median over the current run's accounted
+// total_cpu_ms and the newest 19 prior CPU-measured runs. A current run without a nonnegative
+// measurement, or fewer than 19 prior measured runs, yields nil; unmeasured prior runs are
+// skipped, never substituted with wall time or zero.
+func medianFastGateCPU(ctx context.Context, path string, totalCPUMS *int64) (*int64, error) {
+	if totalCPUMS == nil || *totalCPUMS < 0 {
+		return nil, nil
+	}
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(path))
+	if err != nil {
+		return nil, err
+	}
+	samples, err := r.ReadByKind(ctx, storelog.FastGateTimingKind)
+	_ = r.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(samples) > 0 {
+		return medianFastGateTimingWindow(*totalCPUMS, recentFastGateCPUs(samples, 19)), nil
+	}
+
+	s, err := store.OpenRead(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var median *int64
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		median, err = medianFastGateCPUFromEvents(r, *totalCPUMS)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return median, nil
+}
+
+func recentFastGateCPUs(samples []telemetrydb.Sample, limit int) []int64 {
+	cpus := make([]int64, 0, limit)
+	for i := len(samples) - 1; i >= 0 && len(cpus) < limit; i-- {
+		var p FastGateTimingPayload
+		if json.Unmarshal(samples[i].Payload, &p) != nil || p.TotalCPUMS == nil || *p.TotalCPUMS < 0 {
+			continue
+		}
+		cpus = append(cpus, *p.TotalCPUMS)
+	}
+	return cpus
+}
+
+func medianFastGateCPUFromEvents(r *store.Reader, totalCPUMS int64) (*int64, error) {
+	rows, err := r.Query(`SELECT json_extract(payload, '$.total_cpu_ms')
+		FROM events WHERE kind = ? AND json_extract(payload, '$.total_cpu_ms') IS NOT NULL
+		AND json_extract(payload, '$.total_cpu_ms') >= 0 ORDER BY seq DESC LIMIT 19`, storelog.FastGateTimingKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cpus []int64
+	for rows.Next() {
+		var ms int64
+		if err := rows.Scan(&ms); err != nil {
+			return nil, err
+		}
+		cpus = append(cpus, ms)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return medianFastGateTimingWindow(totalCPUMS, cpus), nil
 }
 
 // ReadGateTimingChecks reads per-check execution and wall timing from gate handoffs.
