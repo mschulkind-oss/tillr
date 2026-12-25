@@ -120,7 +120,7 @@ Remove the legacy implementation paths and stale artifacts formerly collected in
 3. **Delete legacy configuration and unused backend leftovers.** Remove retired `.tillr.toml` keys (`MaxPerRun`, `MaxOpen`, legacy `after_landing`, and old lane-count keys), delete `working_methods.ts` if unused, and trim unused `tillr-cli` and `tillr-roll` outputs from `pack-sync`.
 4. **Audit and delete unused legacy workflows.** Remove unreferenced `scout-then-build@v1`, `scouted-design@v1`, and `design-from-scouts@v1` workflows and their mirrors.
 5. **Delete unused Observatory mockups and retired plans.** Remove unreferenced mockup directories and finished or retired `-plan.md` files while keeping inbound links green.
-6. **Graduate `stage: BUILT` design documents.** Move finished designs into `docs/reference/`, delete superseded design docs, and update inbound links.
+6. **Graduate `stage: BUILT` design documents** ([design](design/built-design-doc-graduation-scope.md)). Move finished designs into `docs/reference/`, delete the superseded design docs without leaving redirects, and update inbound links. `bdg-1` repoints the links to two existing redirects; `bdg-2` makes sync record the page, links and delete items together; `bdg-3` (after `bdg-2`) makes the `documents` gate refuse new redirects and link-breaking deletions; `bdg-4` (after `bdg-1`) deletes the existing redirects. No open question remains.
 
 ## Later review-cost backlog: Forward-Progress Ratchets and Cheaper Reviews
 
@@ -1345,7 +1345,7 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   and graduated to `CURRENT`. Generated `item-graduate-design-<slug>` graduation criteria resolve
   configured `SyncInput.Roadmaps` and `.tillr.toml` `[sync] roadmaps`, naming one configured path
   and otherwise using `the repository roadmap`, while leaving existing open graduation items
-  unchanged. The unrelated catch-all owner question lives in
+  unchanged. Which designs graduate, and how their sources are deleted, is settled in
   [the graduation-scope design](design/built-design-doc-graduation-scope.md).
 
 - **Per-drain `.tillr/local.toml` sync overlay and no-sync `intake_sources`**
