@@ -31,6 +31,7 @@
     },
     "reads": [
       "config/tillr/charters/",
+      "tools/statemap/",
       "tools/tillr-watch/rules/"
     ]
   },
