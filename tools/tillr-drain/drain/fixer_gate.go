@@ -135,7 +135,7 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 	}
 	hintEnv := s.fixerCheckHintEnv(ctx, c, id)
 	// Use the focused proof judge for heavy tree declarations and named Go tests.
-	if strings.HasPrefix(id, goTestPrefix) || fixerHeavyDeclaration(c.Worktree, id) {
+	if IsHeavyRepairItem(c.ItemID) || strings.HasPrefix(id, goTestPrefix) || fixerHeavyDeclaration(c.Worktree, id) {
 		repairCtx := gatespans.WithFixerExtraEnv(context.WithValue(ctx, heavyRepairKey{}, true), hintEnv...)
 		check, err := s.JudgeRequired(withRequiredChange(repairCtx, c.BaseSHA, c.HeadSHA), c.Worktree, id, "")
 		if err != nil {
@@ -268,11 +268,38 @@ func (l *Loop) recordPhase1GateVerdict(ctx context.Context, c Candidate, outcome
 	return appendJudgment(ctx, l.cfg.Store, GateVerdictKind, "run", c.RunID, payload, l.cfg.Now())
 }
 
-// runFixerPhase1 runs Phase 1 of trunk fixer verification: targeted named checks
+func (l *Loop) repairNamedChecks(ctx context.Context, itemID string) ([]string, error) {
+	if !IsHeavyRepairItem(itemID) {
+		return l.fixerNamedChecks(ctx, itemID)
+	}
+	if l.cfg.Store == "" {
+		return nil, nil
+	}
+	var text string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='heavy-repair'`, itemID).Scan(&text)
+	}); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	text, ok := strings.CutPrefix(text, "heavy check(s) ")
+	names, _, found := strings.Cut(text, " pass on trunk (observed failing at ")
+	if !ok || !found {
+		return nil, nil
+	}
+	var ids []string
+	for _, name := range strings.Split(names, ",") {
+		if id := strings.TrimSpace(name); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// runFixerPhase1 runs Phase 1 of repair verification: targeted named checks
 // sorted narrowest-first (and toward the prior attempt's failing check), stopping
 // immediately on the first Fail or Unavailable outcome before Phase 2 starts.
 func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopResult, gate *GateOutcome) (*fixerPhase1Outcome, bool, error) {
-	ids, err := l.fixerNamedChecks(ctx, c.ItemID)
+	ids, err := l.repairNamedChecks(ctx, c.ItemID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -341,7 +368,7 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 			Source:   checkresult.FixerCheckWord,
 			Word:     answer,
 		})
-		if classified.Outcome == checkresult.Unavailable {
+		if classified.Outcome == checkresult.Unavailable && !IsHeavyRepairItem(c.ItemID) {
 			reason := "reads upstream"
 			if classified.Detail == checkresult.DetailAbsent {
 				reason, output = output, ""
@@ -371,7 +398,7 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 		checks = append(checks, entry)
 
 		if classified.Outcome == checkresult.Fail {
-			if !fixer.HasNamedGoTests(ids) {
+			if IsTrunkFixer(c.ItemID) && !fixer.HasNamedGoTests(ids) {
 				tRef, logMap, pinnedScopes := l.extractFixerRefusalTests(ctx, *c, []string{id}, map[string]string{id: checkLog})
 				decision := fixer.ClassifyFixerRefusal(fixer.RefusalSplitInput{
 					TOwn:         ids,
@@ -436,14 +463,16 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 	}
 	outcome := &fixerPhase1Outcome{checks: checks, wholeLog: wholeLog, durationMS: totalDurationMS}
 	if l.cfg.Root != "" && c.RunID != "" {
-		_ = writeJSONAtomic(filepath.Join(runDir, fixerPhase1File), persistedFixerPhase1{
+		if err := writeJSONAtomic(filepath.Join(runDir, fixerPhase1File), persistedFixerPhase1{
 			RunID:      c.RunID,
 			BaseSHA:    c.BaseSHA,
 			HeadSHA:    c.HeadSHA,
 			Checks:     checks,
 			WholeLog:   wholeLog,
 			DurationMS: totalDurationMS,
-		})
+		}); err != nil {
+			return nil, false, err
+		}
 	}
 	return outcome, true, nil
 }

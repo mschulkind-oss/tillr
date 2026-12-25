@@ -820,15 +820,54 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	return nil
 }
 
-func (l *Loop) recordFixerWatermarkProof(ctx context.Context, candidate Candidate, commit string) {
-	if l.cfg.Root == "" || commit == "" {
-		return
+func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candidate, commit string) error {
+	if l.cfg.Root == "" || commit == "" || candidate.BaseRef != "" ||
+		(!IsTrunkFixer(candidate.ItemID) && !IsHeavyRepairItem(candidate.ItemID)) {
+		return nil
 	}
-	ids, err := l.fixerNamedChecks(ctx, candidate.ItemID)
-	if err != nil || len(ids) == 0 {
-		return
+	proof := l.loadFixerPhase1(candidate)
+	if proof == nil {
+		return nil
 	}
-	l.recordWatermarkProofAndDerive(ctx, commit, ids)
+	var ids []string
+	var checks []HeavyCheck
+	for _, check := range proof.checks {
+		id := check["check_id"]
+		if check["result"] == string(checkresult.Pass) && id != "" && !fixer.IsNamedGoTestSelector(id) {
+			ids = append(ids, id)
+			checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	// Landing may apply the gated change on a newer trunk. The targeted judge
+	// did not prove that different tree.
+	tree, err := l.revParse(ctx, l.cfg.Root, candidate.HeadSHA+"^{tree}")
+	if err != nil {
+		return err
+	}
+	landedTree, err := l.revParse(ctx, l.cfg.Root, commit+"^{tree}")
+	if err != nil || landedTree != tree {
+		return err
+	}
+	if l.gatePolicy.LandingStrategy != "after-merge" {
+		l.recordWatermarkProofAndDerive(ctx, commit, ids)
+		return nil
+	}
+	hold, err := l.acquireHeavySettlementLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer hold.Close()
+	runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}
+	// Do not move refs/tillr/green here: the last tick must make the full
+	// proof due, not make the cadence see this tip as already green.
+	if err := runner.RecordCheckWatermarks(ctx, commit, checks); err != nil {
+		return err
+	}
+	l.reportClearedRepairWatermarks(ctx, commit, ids)
+	return nil
 }
 
 func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, ids []string) {
@@ -868,15 +907,7 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		l.reportf("loop: recording proved check watermarks at %s: %v\n", shortSHA(commit), err)
 		return
 	}
-	if l.cfg.Store != "" {
-		payload := map[string]any{
-			"commit":          commit,
-			"repaired_checks": storelog.ToRepairedChecks(provedIDs),
-		}
-		if err := appendJudgment(ctx, l.cfg.Store, repairWatermarkClearedKind, "trunk", "main", payload, l.nowTimeUTC()); err != nil {
-			l.reportf("loop: recording cleared repair watermarks at %s: %v\n", shortSHA(commit), err)
-		}
-	}
+	l.reportClearedRepairWatermarks(ctx, commit, provedIDs)
 	if derived != "" {
 		if l.cfg.Store != "" {
 			trunkSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
@@ -892,6 +923,18 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 				Topic: notify.TopicProofGreen,
 				AtMS:  l.nowTimeUTC().UnixMilli(),
 			})
+		}
+	}
+}
+
+func (l *Loop) reportClearedRepairWatermarks(ctx context.Context, commit string, ids []string) {
+	if l.cfg.Store != "" {
+		payload := map[string]any{
+			"commit":          commit,
+			"repaired_checks": storelog.ToRepairedChecks(ids),
+		}
+		if err := appendJudgment(ctx, l.cfg.Store, repairWatermarkClearedKind, "trunk", "main", payload, l.nowTimeUTC()); err != nil {
+			l.reportf("loop: recording cleared repair watermarks at %s: %v\n", shortSHA(commit), err)
 		}
 	}
 }
@@ -1305,6 +1348,34 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, _ *ProcessSteps, han
 	}
 }
 
+func (l *Loop) acquireHeavySettlementLock(ctx context.Context) (*heavyrun.LoopLock, error) {
+	for {
+		hold, busy, holdErr := acquireLoopLock(ctx, l.cfg.Root)
+		if holdErr != nil {
+			return nil, holdErr
+		}
+		if !busy {
+			return hold, nil
+		}
+		if l.isRestartReplaced() {
+			return nil, errRestartPending
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if l.isRestartReplaced() {
+				return nil, errRestartPending
+			}
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done heavyrun.HeavyProofDone) error {
 	if done.Interrupted && len(done.Attempt.Runs) == 0 {
 		l.clearDetachedHeavyFiles(dir)
@@ -1330,33 +1401,9 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 	}
 	sctx := ctx
 
-	var hold *heavyrun.LoopLock
-	for {
-		var busy bool
-		var holdErr error
-		hold, busy, holdErr = acquireLoopLock(sctx, l.cfg.Root)
-		if holdErr != nil {
-			return holdErr
-		}
-		if !busy {
-			break
-		}
-		if l.isRestartReplaced() {
-			return errRestartPending
-		}
-		if err := sctx.Err(); err != nil {
-			return err
-		}
-		timer := time.NewTimer(25 * time.Millisecond)
-		select {
-		case <-sctx.Done():
-			timer.Stop()
-			if l.isRestartReplaced() {
-				return errRestartPending
-			}
-			return sctx.Err()
-		case <-timer.C:
-		}
+	hold, err := l.acquireHeavySettlementLock(sctx)
+	if err != nil {
+		return err
 	}
 	defer hold.Close()
 

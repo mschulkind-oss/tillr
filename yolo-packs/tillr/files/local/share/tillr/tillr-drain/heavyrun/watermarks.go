@@ -172,6 +172,16 @@ func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks
 // It returns the newly derived global green commit, or "" when refs/tillr/green did not
 // advance. Only a loop-lock-authorized HeavyRunner may write.
 func (r HeavyRunner) RecordCheckProofAndDerive(ctx context.Context, commit string, checks []HeavyCheck) (string, error) {
+	return r.recordCheckProof(ctx, commit, checks, true)
+}
+
+// RecordCheckWatermarks saves targeted proof without substituting it for a full trunk proof.
+func (r HeavyRunner) RecordCheckWatermarks(ctx context.Context, commit string, checks []HeavyCheck) error {
+	_, err := r.recordCheckProof(ctx, commit, checks, false)
+	return err
+}
+
+func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks []HeavyCheck, derive bool) (string, error) {
 	if err := r.authorize(ctx); err != nil {
 		return "", err
 	}
@@ -186,7 +196,16 @@ func (r HeavyRunner) RecordCheckProofAndDerive(ctx context.Context, commit strin
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	ws, err := LoadWatermarkState(ctx, r.Root, dir, r.Store, commit, nowFn)
+	var ws *WatermarkState
+	if derive {
+		ws, err = LoadWatermarkState(ctx, r.Root, dir, r.Store, commit, nowFn)
+	} else {
+		ws = &WatermarkState{}
+		ws.Watermarks, err = heavy.ReadCheckWatermarks(ctx, r.Root, dir, r.Store, nil)
+		if err == nil {
+			ws.TipTreeSHA, err = heavy.GitOutput(ctx, r.Root, "rev-parse", commit+"^{tree}")
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -202,6 +221,12 @@ func (r HeavyRunner) RecordCheckProofAndDerive(ctx context.Context, commit strin
 			Word:   check.Result,
 		})
 		prior := ws.Watermarks.Checks[check.CheckID]
+		if !derive && prior.LastJudgedCommit != "" {
+			// A resumed or out-of-order landing must not replace a newer verdict.
+			if _, err := heavy.GitOutput(ctx, r.Root, "merge-base", "--is-ancestor", commit, prior.LastJudgedCommit); err == nil {
+				continue
+			}
+		}
 		ws.Watermarks.Checks[check.CheckID] = heavy.AdvanceWatermark(prior, commit, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
 			CheckID:       check.CheckID,
 			Outcome:       classified.Outcome,
@@ -217,6 +242,9 @@ func (r HeavyRunner) RecordCheckProofAndDerive(ctx context.Context, commit strin
 		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
 			return "", err
 		}
+	}
+	if !derive {
+		return "", nil
 	}
 	return DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
 }

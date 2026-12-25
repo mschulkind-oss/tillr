@@ -5973,10 +5973,11 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	}
 	candidate.GateCount = l.gateCount
 	candidate.Reenabled, candidate.ReenabledErr = l.reenabledSelectors(ctx, candidate)
-	candidate.DeferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.ReenablesTests()
+	namedRepair := IsTrunkFixer(candidate.ItemID) || IsHeavyRepairItem(candidate.ItemID)
+	candidate.DeferGateJudgment = namedRepair || candidate.ReenablesTests()
 	finishPreGate()
 	var fixerPhase1 *fixerPhase1Outcome
-	if IsTrunkFixer(candidate.ItemID) {
+	if namedRepair {
 		if loaded := l.loadFixerPhase1(candidate); loaded != nil {
 			fixerPhase1 = loaded
 		} else if !reattaching && !doneGate {
@@ -6339,7 +6340,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if outcome == GatePassedInherited {
 			gate.Outcome = GatePassedInherited
-			if !IsTrunkFixer(candidate.ItemID) && !candidate.ReenablesTests() {
+			if !namedRepair && !candidate.ReenablesTests() {
 				if err := gate.FinishJudgment(); err != nil {
 					return "", false, err
 				}
@@ -6449,7 +6450,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 	}
-	if IsTrunkFixer(candidate.ItemID) {
+	if namedRepair {
 		if err := l.finishFixerPhase2(ctx, &candidate, &gate, fixerPhase1); err != nil {
 			return "", false, err
 		}
@@ -6593,6 +6594,9 @@ func (l *Loop) finalLandedReceipt(ctx context.Context, candidate Candidate) (str
 }
 
 func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (string, bool, error) {
+	if err := l.recordLandedRepairWatermarks(ctx, candidate, trunkAfter); err != nil {
+		return "", false, err
+	}
 	if err := l.clearSupersededPostGateConflictForCandidate(ctx, candidate, trunkAfter, true); err != nil {
 		return "", false, err
 	}
@@ -6973,6 +6977,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		}
 		return "", false, nil
 	}
+	if err := l.recordLandedRepairWatermarks(ctx, candidate, landed.TrunkAfter); err != nil {
+		return "", false, err
+	}
 	if landed.TrunkAfter != "" && !strings.HasPrefix(candidate.BaseRef, "refs/heads/patch/") {
 		l.actors.NoteTrunkLanding(landed.TrunkAfter)
 		l.actors.SignalBugClassAudit()
@@ -7049,7 +7056,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			if recErr := recordTrunkRepair(ctx, l.cfg.Root, repaired, "trunk fixer "+candidate.ItemID+" landed"); recErr != nil {
 				l.reportf("loop: landed %s but could not record trunk repair at %s: %v\n", candidate.ItemID, shortSHA(repaired), recErr)
 			}
-			l.recordFixerWatermarkProof(ctx, candidate, repaired)
 		}
 	}
 	l.recordLandedRemainingTests(ctx, candidate, landed.TrunkAfter)
