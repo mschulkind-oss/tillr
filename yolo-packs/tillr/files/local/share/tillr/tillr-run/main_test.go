@@ -70,11 +70,13 @@ func runTests(m *testing.M) int {
 }
 
 // run drives the binary with the state home scrubbed, so a face that derives a store
-// path instead of taking --store cannot reach the owner's board.
+// path instead of taking --store cannot reach the owner's board. TILLR_REPO_ROOT is
+// scrubbed too: when the ambient value names a real checkout, exec derives its run
+// artifacts directory under that checkout's .tillr/loop, which a test must not write to.
 func run(t *testing.T, args ...string) (int, []byte) {
 	t.Helper()
 	cmd := exec.Command(ensureTillrRunBin(t), args...)
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+	cmd.Env = testEnv([]string{"TILLR_REPO_ROOT"}, "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
 	out, err := cmd.Output()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return exit.ExitCode(), out
@@ -661,6 +663,12 @@ func TestExecMigratesARunsTableThatPredatesTheItemColumn(t *testing.T) {
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		_, err := tx.Exec(`DROP INDEX IF EXISTS runs_live`)
+		if err != nil {
+			return err
+		}
+		// runs_plannable_terminal names item_id, so SQLite refuses to drop the column
+		// until the index is gone; the previous schema did not have that index.
+		_, err = tx.Exec(`DROP INDEX IF EXISTS runs_plannable_terminal`)
 		if err != nil {
 			return err
 		}
