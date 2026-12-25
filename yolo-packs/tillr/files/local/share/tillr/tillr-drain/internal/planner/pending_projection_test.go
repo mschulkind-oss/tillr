@@ -45,6 +45,9 @@ func TestPendingProjectionColdReadParityAndTerminalEviction(t *testing.T) {
 		if err := runhistory.AppendEffect(tx, runhistory.DispatchStartedKind, "run-ended", ended, now.Add(time.Second)); err != nil {
 			return err
 		}
+		if err := runhistory.AppendEffect(tx, runhistory.ExaminationDoneKind, "run-ended", struct{}{}, now.Add(time.Second)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-ended'`); err != nil {
 			return err
 		}

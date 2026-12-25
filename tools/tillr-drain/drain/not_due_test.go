@@ -71,15 +71,15 @@ func TestNotDuePlannerGateAndPrecedence(t *testing.T) {
 				t.Fatalf("%s = %+v, want hold (not-due, due_at=%d)", id, got, future)
 			}
 		}
-		// blocked, not-started, landed keep their own disposition even with future due_at.
+		// Blocked and not-started keep their own disposition even with future due_at.
 		if got := decisions["blocked-future"]; got.Action != ActionHold || got.Reason != ReasonBlocked {
 			t.Fatalf("blocked-future = %+v, want hold (blocked)", got)
 		}
 		if got := decisions["not-started-future"]; got.Action != ActionHold || got.Reason != ReasonNotReady {
 			t.Fatalf("not-started-future = %+v, want hold (not-ready)", got)
 		}
-		if got := decisions["landed-future"]; got.Action != ActionHold || got.Reason != ReasonNotReady {
-			t.Fatalf("landed-future = %+v, want hold (not-ready)", got)
+		if got, ok := decisions["landed-future"]; ok {
+			t.Fatalf("inert landed item was planned: %+v", got)
 		}
 		// In-flight item keeps its in-flight disposition and is not held as not-due.
 		if got := decisions["inflight-future"]; got.Reason == ReasonNotDue {

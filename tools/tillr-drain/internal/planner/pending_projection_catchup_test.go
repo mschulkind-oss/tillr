@@ -149,19 +149,21 @@ func TestPendingProjectionReopenedItemKeepsEarlierHistory(t *testing.T) {
 		_, err := tx.Append(event.Event{Kind: "land.landing", ObjectType: "landing", ObjectID: &landing, At: time.Now(), Payload: []byte(`{"run_id":"run-a1"}`)})
 		return err
 	})
+	s.unhooked("drain.examined", "run", "run-a1", `{}`)
 	s.setState("item-a", "closed", true)
 	s.wantKinds("closed", nil, "drain.started")
 
 	s.setState("item-a", "in-queue", true)
 	s.start("item-a", "run-a2")
-	s.wantKinds("reopened", []string{"item-a"}, "drain.started", "gate.verdict", "land.landing", "drain.started")
-	s.wantStoredRows("reopened", 5)
+	s.wantKinds("reopened", []string{"item-a"}, "drain.started", "gate.verdict", "land.landing", "drain.examined", "drain.started")
+	s.wantStoredRows("reopened", 6)
 }
 
 func TestPendingProjectionReopenedItemReachesWarmCache(t *testing.T) {
 	s := newProjectionStore(t, "item-a", "item-b")
 	s.start("item-a", "run-a1")
 	s.start("item-b", "run-b1")
+	s.unhooked("drain.examined", "run", "run-a1", `{}`)
 	s.setState("item-a", "closed", true)
 	read := func(step string, want bool) {
 		t.Helper()
@@ -242,4 +244,64 @@ func TestPendingProjectionHealsIncompleteRowsOnce(t *testing.T) {
 	s.start("item-b", "run-b3")
 	s.wantStoredRows("second append", 4)
 	s.wantKinds("not rebuilt again", []string{"item-a"}, "drain.started")
+}
+
+func TestPendingProjectionBackfillsOnlyOutstandingTerminalDispatches(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := projectionStore{t, st}
+	// Simulate a store written before the dispatch index existed.
+	s.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`DROP TABLE pending_dispatch_runs;
+INSERT INTO items(item_id,title,state,updated_at)
+VALUES ('item-a','a','in-queue',1),('item-b','b','in-queue',1)`)
+		return err
+	})
+	s.start("item-a", "superseded")
+	s.start("item-a", "settled")
+	s.unhooked("drain.examined", "run", "settled", `{}`)
+	s.setState("item-a", "closed", true)
+	s.unhooked("drain.started", "run", "primary", `{"decision":{"item_id":"item-b","run_request":{"run_id":"primary"},"parallel":[{"run_request":{"run_id":"sibling"}}]}}`)
+	s.setState("item-b", "closed", true)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s.st = st
+	s.wantKinds("backfill", nil, "drain.started")
+	s.wantKinds("settled", []string{"item-a"})
+	s.wantStoredRows("closed items stay out of the active projection", 0)
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		works, byRun, err := ReadPendingHistoryForItems(r, []string{"item-a", "item-b"}, nil)
+		if err != nil {
+			return err
+		}
+		if work := works["item-b"]; len(works) != 1 || work == nil || work.Done || byRun["sibling"] != work {
+			t.Fatalf("terminal work not recovered: works=%v, byRun=%v", works, byRun)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.unhooked("drain.examined", "run", "sibling", `{}`)
+	s.wantKinds("sibling settled shared claim before hook catches up", nil)
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		works, _, err := ReadPendingHistory(r)
+		if len(works) != 0 {
+			t.Fatalf("cold fold loaded settled terminal work while head lagged: %v", works)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.setState("item-b", "closed", true)
+	s.wantKinds("sibling settled shared claim after hook catches up", nil)
 }

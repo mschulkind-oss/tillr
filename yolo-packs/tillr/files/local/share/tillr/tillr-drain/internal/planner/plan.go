@@ -39,6 +39,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/outsidework"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-drain/internal/pendingprojection"
 	policyPkg "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -250,7 +251,13 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		} else if ok {
 			works, designHistory = cached.Works, cached.ByRun
 		} else {
-			works, designHistory, err = ReadPendingHistoryForItems(r, openItemIDs, openRunIDs)
+			pendingItemIDs := slices.Clone(openItemIDs)
+			for _, it := range items {
+				if docintake.FinishedState(def, it.State) {
+					pendingItemIDs = append(pendingItemIDs, it.ItemID)
+				}
+			}
+			works, designHistory, err = ReadPendingHistoryForItems(r, pendingItemIDs, openRunIDs)
 			if err != nil {
 				return storelog.ReadFailure(err)
 			}
@@ -7400,6 +7407,24 @@ func readPlanningItemStates(r *store.Reader) (map[string]planningItemState, erro
 	}
 	if err := collect(`SELECT item_id, state, ` + findingCol + `, 1 FROM items WHERE state IN ('landed', 'closed', 'resolved-elsewhere') AND (recur_interval_ms IS NOT NULL OR trunk_repair != 0)`); err != nil {
 		return nil, err
+	}
+	claimed, err := pendingprojection.OutstandingItems(r)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	for _, id := range claimed {
+		fact, ok := out[id]
+		if !ok {
+			err := r.QueryRow(`SELECT state, `+findingCol+` FROM items WHERE item_id=?`, id).Scan(&fact.state, &fact.hasFinding)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, storelog.ReadFailure(err)
+			}
+		}
+		fact.keepTerminal = true
+		out[id] = fact
 	}
 	if hasRuns, err := runhistory.TableExists(r, "runs"); err != nil {
 		return nil, storelog.ReadFailure(err)

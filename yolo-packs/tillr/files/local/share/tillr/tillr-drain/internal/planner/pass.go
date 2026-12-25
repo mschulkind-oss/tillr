@@ -1,10 +1,11 @@
 package planner
 
 import (
+	"database/sql"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -124,19 +125,17 @@ func readProjectedPendingEvents(r *store.Reader, itemIDs, runIDs []string) ([]ev
 		objectIDs := append(append([]string(nil), itemIDs...), runIDs...)
 		return r.EventsForObjects(0, objectIDs, PendingHistoryKinds...)
 	}
-	var projected, eventHead int64
 	var watermark string
-	if err := r.QueryRow(`SELECT value FROM meta WHERE key='projection_head_seq'`).Scan(&watermark); err == nil {
-		_, _ = fmt.Sscan(watermark, &projected)
-	}
-	if eventHead, err = r.EventHeadSeq(); err != nil {
-		return nil, err
-	}
-	if projected >= eventHead {
+	err = r.QueryRow(`SELECT value FROM meta WHERE key='projection_head_seq'`).Scan(&watermark)
+	if err == nil {
+		// ReadEvents already read the unprojected tail. An empty result is not a
+		// reason to recover history for terminal items from the rest of the log.
 		return events, nil
 	}
-	// Compatibility for legacy databases or raw test inserts predating the projection.
-	// Normal migrated stores with a current watermark never scan the full event log.
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	// Legacy databases without a projection watermark still use the log.
 	return r.EventsOfKind(0, PendingHistoryKinds...)
 }
 
@@ -187,8 +186,8 @@ func PendingCheckoutLanes(r *store.Reader, itemIDs []string) (map[string]bool, e
 	return lanes, nil
 }
 
-// ReadPendingHistoryForItems folds only active projection rows for itemIDs. runIDs
-// keeps the caller's existing contract but the item projection is the association index.
+// ReadPendingHistoryForItems folds active work and outstanding terminal work for
+// itemIDs. runIDs supports callers using the legacy event lookup.
 func ReadPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*PendingWork, map[string]*PendingWork, error) {
 	PendingFolds.Add(1)
 	state := NewPendingHistoryState()
