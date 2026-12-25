@@ -305,6 +305,13 @@ Verify these core reliability fixes in full drains.
   (`trhg2`). No hold or ancestry check changes, and nothing runs automatically (Flapboard
   `TILLR-496`, no open questions).
 
+- [Show one exact unblock command per hold](design/hold-unblock-ergonomics.md)
+  ([build plan](design/hold-unblock-ergonomics-plan.md)): replaces the partial version shipped in
+  `77b70fb1`. Raised token ceilings are checked, stored and kept on build and design retries
+  (`hue1`), one shared resolver writes the command for each hold (`hue2`), and `tillr drain why`
+  (`hue3`) and `tillr-view` (`hue4`) print it in full. Automatic waits show no command (Flapboard
+  `TILLR-140`, no open questions).
+
 ### Additional reliability and consumer work
 
 1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
