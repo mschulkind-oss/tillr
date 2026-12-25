@@ -27,6 +27,33 @@ func plannedWritePiece(node WorkflowStage) bool {
 	return node.Kind == "agent" && node.Access == "write" && path.Base(node.CopiesOf) == "piece"
 }
 
+// planReadOnlyNode answers whether node is a read-only plan step. Its brief must state the
+// plan-seat output contract, because the shared git-lean template tells a writer to make one
+// commit, and a plan step that reads that line starts to build.
+func planReadOnlyNode(node WorkflowStage) bool {
+	return node.Access == "read_only" && node.Seat == "plan"
+}
+
+// planSeatReadOnlyBrief replaces whole sections of a freshly rendered brief for a read-only plan
+// step. It replaces sections rather than sentences, so it does not depend on the exact wording of
+// either shipped template. It must run right after rendering, before any section is appended:
+// the last replacement runs to the end of the brief.
+//
+// Endings are not restated here. The Workflow node section gives the one ending a plan step
+// may write, and each ending it lists is reachable from this node, so Stop conditions defers
+// to it. A plan step is always footer-ended: eligibleForCallEnding admits only build write nodes.
+func planSeatReadOnlyBrief(brief, durableDir string) string {
+	brief = replaceBriefSection(brief, "Scope and boundaries", "Seats", `This node is read-only. Change no file in the target, create no commit, modify no git ref, and write nothing to the store. Inspect only the repository source and the context carried in this brief. Write only the declared outputs in the output directory named in the Workflow node section, which is outside the target.
+
+Never grep, search, or read `+"`.tillr/`"+`. All needed item context is already in this brief.
+
+Do not touch denied paths:
+
+`+OutOfFence(durableDir))
+	brief = replaceBriefSection(brief, "Report shape", "Stop conditions", `This read-only plan node makes no commit and changes no file in the target. Its output is the plan: the optional proposal, and any flaw call the Workflow node section asks for, written only to the declared outputs in its output directory. End with the ending the Workflow node section gives this node.`)
+	return replaceBriefSection(brief, "Stop conditions", "", `Stop when the ending the Workflow node section gives this node is written, with the lines that ending requires. No commit is expected from this node, so a missing commit is never a reason to keep working. A criterion that cannot be met as written ends the node with the obstacle the Workflow node section names for it.`)
+}
+
 // designCauseAnswerContradiction is bridged in desk_bridge.go.
 
 // conflictCheckNode answers whether spec stages the read-only check of a conflict answer.

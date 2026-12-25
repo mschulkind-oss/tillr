@@ -1021,6 +1021,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		if spec.SplitCall != nil {
 			brief = splitCallReadOnlyBrief(brief, durableDir)
 		}
+		if spec.Node != nil && planReadOnlyNode(*spec.Node) {
+			brief = planSeatReadOnlyBrief(brief, durableDir)
+		}
 		if capability == run.EndingCallSuspends || capability == run.EndingCallBlocks {
 			// Node instructions and carried context belong before the closing contract.
 			at := strings.LastIndex(brief, "\n## Finishing\n")
@@ -1146,21 +1149,6 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				}
 			}
 		}
-		if s.ContextDAG && s.Root != "" {
-			bundle := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
-				RepoRoot: s.Root, Title: recorded.Title, Body: recorded.Task + "\n" + string(requestWords),
-				ExplicitTags: recorded.Topics, TouchedPaths: recorded.AllowedPaths, SourceDoc: recorded.DesignDoc,
-				StorePath: s.Store,
-			}, baseSHA, baseSHA)
-			if bundle.Rendered != "" {
-				brief += "\n## Precomputed context\n\n" + bundle.Rendered + "\n"
-			}
-		}
-		if s.ContextDAG && (seat == "design" || seat == "plan") && s.Root != "" {
-			if scoutSlice, _, sErr := contextdag.LoadScoutSliceForBrief(ctx, contextdag.NewStore(s.Root), spec.ItemID, baseSHA); sErr == nil && scoutSlice != "" {
-				brief += "\n" + scoutSlice
-			}
-		}
 		if conflictCheckNode(spec) {
 			if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
 				return err
@@ -1179,9 +1167,35 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			}
 			spec.candidateTree = strings.TrimSpace(tree)
 		}
-		brief, err = s.workflowNodeBrief(spec, brief, true, fence)
-		if err != nil {
-			return err
+		// A read-only node's Workflow node section comes before the precomputed context, so the
+		// node's task is read before the tree dump. Write nodes keep the order below.
+		readOnlyNodeFirst := spec.Node != nil && spec.Node.Access == "read_only"
+		if readOnlyNodeFirst {
+			brief, err = s.workflowNodeBrief(spec, brief, true, fence)
+			if err != nil {
+				return err
+			}
+		}
+		if s.ContextDAG && s.Root != "" {
+			bundle := contextdag.SeatBundle(ctx, seat, contextdag.RouteInput{
+				RepoRoot: s.Root, Title: recorded.Title, Body: recorded.Task + "\n" + string(requestWords),
+				ExplicitTags: recorded.Topics, TouchedPaths: recorded.AllowedPaths, SourceDoc: recorded.DesignDoc,
+				StorePath: s.Store,
+			}, baseSHA, baseSHA)
+			if bundle.Rendered != "" {
+				brief += "\n## Precomputed context\n\n" + bundle.Rendered + "\n"
+			}
+		}
+		if s.ContextDAG && (seat == "design" || seat == "plan") && s.Root != "" {
+			if scoutSlice, _, sErr := contextdag.LoadScoutSliceForBrief(ctx, contextdag.NewStore(s.Root), spec.ItemID, baseSHA); sErr == nil && scoutSlice != "" {
+				brief += "\n" + scoutSlice
+			}
+		}
+		if !readOnlyNodeFirst {
+			brief, err = s.workflowNodeBrief(spec, brief, true, fence)
+			if err != nil {
+				return err
+			}
 		}
 		if spec.AllowsNoChange && spec.Node == nil && capability == run.EndingFooter {
 			brief += "\n## No-change ending\n\n" + noChangeMarkerLine + "\nIf reproductions establish that the repository needs no change, leave the worktree clean at base and end your report with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change.\n"
