@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -584,53 +585,121 @@ func TestDrainBuildStartedPendingRestartRequest(t *testing.T) {
 	}
 }
 
+// startProvenanceLoop starts one drain loop through the production start path
+// (adoptRestart publishes drain.build-started). Each start begins with no session
+// identity, as a fresh process does, and then holds its session as initialized.
+func startProvenanceLoop(t *testing.T, h *restartHarness) recordedBuildFields {
+	t.Helper()
+	h.l.mu.Lock()
+	h.l.sessionID, h.l.sessionInitialized = "", false
+	h.l.mu.Unlock()
+	if err := h.l.adoptRestart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.l.mu.Lock()
+	h.l.sessionInitialized = true
+	h.l.mu.Unlock()
+	return readLatestDrainBuildFields(t, h.f.storePath)
+}
+
+// endProvenanceLoop ends the current loop through the production end path
+// (Loop.recordLoopEnded), which decides what drain.loop-ended records.
+func endProvenanceLoop(h *restartHarness, stop, detail string) {
+	h.l.recordLoopEnded(LoopResult{Stop: stop, Detail: detail})
+}
+
+func countLoopEnded(t *testing.T, storePath, stop string) (n int, latestSession string) {
+	t.Helper()
+	s := openFixture(t, storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload, '$.stop')=?`,
+			storelog.LoopEndedKind, stop).Scan(&n); err != nil {
+			return err
+		}
+		err := r.QueryRow(`SELECT COALESCE(json_extract(payload, '$.session_id'), '') FROM events
+			WHERE kind=? AND json_extract(payload, '$.stop')=? ORDER BY seq DESC LIMIT 1`,
+			storelog.LoopEndedKind, stop).Scan(&latestSession)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n, latestSession
+}
+
+// TestDrainBuildStartedPriorOperatorStopProvenance covers D-TW-OS1 through the
+// production stop and start paths: a started operator stop quiets the next start,
+// a stop before any session records nothing, a fault or an abrupt end does not
+// quiet it, and a stale clean stop is not inherited across a later abrupt end.
 func TestDrainBuildStartedPriorOperatorStopProvenance(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	noop := func(context.Context, string) error { return nil }
 
-	publishPrior := func(t *testing.T, f refusalLoopFixture, sessionID string) {
-		t.Helper()
-		if err := restart.PublishBuild(ctx, f.storePath, restart.BuildFact{
-			Role: restart.RoleDrain, Revision: "prior-rev", Digest: "prior-digest",
-			Executable: "/bin/tillr-drain", PID: 12345, At: stopClock.Add(-time.Minute),
-			SessionID: sessionID,
-		}); err != nil {
-			t.Fatal(err)
+	t.Run("started operator stop then fresh start is quiet", func(t *testing.T) {
+		h := newRestartHarness(t, []byte("drain build"), noop)
+		first := startProvenanceLoop(t, h)
+		endProvenanceLoop(h, StopOperatorStop, "asked to stop")
+		n, session := countLoopEnded(t, h.f.storePath, StopOperatorStop)
+		if n != 1 || session != first.sessionVal.String || session == "" {
+			t.Fatalf("operator-stop events = %d session %q, want 1 with session %q", n, session, first.sessionVal.String)
 		}
-	}
+		got := startProvenanceLoop(t, h)
+		if got.operatorType.String != "true" {
+			t.Fatalf("prior_operator_stop = %s %q, want true", got.operatorType.String, got.operatorVal.String)
+		}
+		if got.relaunchType.Valid || got.restartType.Valid || got.stopType.Valid {
+			t.Fatalf("clean stop must not set session_relaunch, restart_request or stop_request: %+v", got)
+		}
+	})
 
-	for _, tc := range []struct {
-		name    string
-		endings []string
-		want    string
-	}{
-		{"clean operator stop", []string{"operator-stop"}, "true"},
-		{"clean operator stop then fault", []string{"operator-stop", "fault"}, ""},
-		{"abrupt termination without a recorded end", nil, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
-			sessionID := "prior-operator-" + strings.ReplaceAll(tc.name, " ", "-")
-			publishPrior(t, h.f, sessionID)
-			for _, stop := range tc.endings {
-				storelog.RecordLoopEnded(h.f.storePath, true, sessionID, stop, "test end", 0, "", "", stopClock, nil)
-			}
-			if err := h.l.adoptRestart(ctx); err != nil {
-				t.Fatal(err)
-			}
-			got := readLatestDrainBuildFields(t, h.f.storePath)
-			if tc.want == "" {
-				if got.operatorType.Valid {
-					t.Fatalf("prior_operator_stop = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
-				}
-				return
-			}
-			if got.operatorType.String != "true" {
-				t.Fatalf("prior_operator_stop = %s %q, want true", got.operatorType.String, got.operatorVal.String)
-			}
-			if got.relaunchType.Valid || got.restartType.Valid || got.stopType.Valid {
-				t.Fatalf("same-domain clean stop must not set session_relaunch, restart_request or stop_request: %+v", got)
-			}
-		})
-	}
+	t.Run("operator stop before a session starts records nothing", func(t *testing.T) {
+		h := newRestartHarness(t, []byte("drain build"), noop)
+		startProvenanceLoop(t, h)
+		h.l.mu.Lock()
+		h.l.sessionID, h.l.sessionInitialized = "", false
+		h.l.mu.Unlock()
+		endProvenanceLoop(h, StopOperatorStop, "asked to stop before a session")
+		if n, _ := countLoopEnded(t, h.f.storePath, StopOperatorStop); n != 0 {
+			t.Fatalf("operator-stop events = %d, want 0 for a loop with no session", n)
+		}
+		if got := startProvenanceLoop(t, h); got.operatorType.Valid {
+			t.Fatalf("prior_operator_stop = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
+		}
+	})
+
+	t.Run("fault exit is recorded and does not quiet the next start", func(t *testing.T) {
+		h := newRestartHarness(t, []byte("drain build"), noop)
+		startProvenanceLoop(t, h)
+		h.l.recordLoopEnded(LoopResult{Stop: StopFault, Detail: "tillr-run exec failed", ExitCode: 5})
+		if n, _ := countLoopEnded(t, h.f.storePath, StopFault); n != 1 {
+			t.Fatalf("fault events = %d, want 1", n)
+		}
+		if got := startProvenanceLoop(t, h); got.operatorType.Valid {
+			t.Fatalf("prior_operator_stop after fault = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
+		}
+	})
+
+	t.Run("abrupt termination without a recorded end is not quiet", func(t *testing.T) {
+		h := newRestartHarness(t, []byte("drain build"), noop)
+		startProvenanceLoop(t, h)
+		if got := startProvenanceLoop(t, h); got.operatorType.Valid {
+			t.Fatalf("prior_operator_stop after abrupt exit = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
+		}
+	})
+
+	t.Run("stale clean stop is not inherited past a later abrupt end", func(t *testing.T) {
+		h := newRestartHarness(t, []byte("drain build"), noop)
+		startProvenanceLoop(t, h)
+		endProvenanceLoop(h, StopOperatorStop, "asked to stop")
+		if got := startProvenanceLoop(t, h); got.operatorType.String != "true" {
+			t.Fatalf("second start prior_operator_stop = %s %q, want true", got.operatorType.String, got.operatorVal.String)
+		}
+		// The second loop now exits abruptly in the same process domain: no end is recorded.
+		if got := startProvenanceLoop(t, h); got.operatorType.Valid {
+			t.Fatalf("third start inherited prior_operator_stop = %s %q, want omitted", got.operatorType.String, got.operatorVal.String)
+		}
+	})
 }

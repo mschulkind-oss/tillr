@@ -62,6 +62,8 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 		".tillr/loop/drain-",
 		"loop: stopped by the operator",
 		"session_relaunch",
+		"all five provenance markers",
+		"incomplete prior session record",
 	} {
 		if !strings.Contains(joinedCheck, want) {
 			t.Fatalf("%s guidance.check missing %q: %q", id, want, joinedCheck)
