@@ -154,8 +154,8 @@ func TestStatuslineEmptyIdleStore(t *testing.T) {
 		t.Fatalf("statusline exited %d, want 0", code)
 	}
 	gotText := strings.TrimSpace(textBuf.String())
-	if gotText != "tillr stopped" {
-		t.Fatalf("statusline text = %q, want %q", gotText, "tillr stopped")
+	if gotText != "⚠ LOOP STOPPED · tillr stopped" {
+		t.Fatalf("statusline text = %q, want %q", gotText, "⚠ LOOP STOPPED · tillr stopped")
 	}
 
 	var jsonBuf bytes.Buffer
@@ -171,8 +171,8 @@ func TestStatuslineEmptyIdleStore(t *testing.T) {
 	if err := json.Unmarshal(jsonBuf.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal statusline JSON: %v (raw=%q)", err, jsonBuf.String())
 	}
-	if payload.Text != "tillr stopped" {
-		t.Fatalf("payload.Text = %q, want %q", payload.Text, "tillr stopped")
+	if payload.Text != "⚠ LOOP STOPPED · tillr stopped" {
+		t.Fatalf("payload.Text = %q, want %q", payload.Text, "⚠ LOOP STOPPED · tillr stopped")
 	}
 	if payload.Charter != "" {
 		t.Fatalf("default payload.Charter = %q, want empty", payload.Charter)
@@ -214,7 +214,7 @@ func TestStatuslineGitLeanCharter(t *testing.T) {
 		t.Fatalf("statusline exited %d, want 0", code)
 	}
 	gotText := strings.TrimSpace(textBuf.String())
-	if gotText != "tillr stopped" {
+	if gotText != "⚠ LOOP STOPPED · tillr stopped" {
 		t.Fatalf("statusline text = %q, want compact idle line", gotText)
 	}
 
@@ -764,8 +764,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.Text != "tillr stopped" {
-		t.Errorf("got.Text = %q, want %q", got.Text, "tillr stopped")
+	if got.Text != "⚠ LOOP STOPPED · tillr stopped" {
+		t.Errorf("got.Text = %q, want %q", got.Text, "⚠ LOOP STOPPED · tillr stopped")
 	}
 
 	// --cwd pointing at nested subdirectory walks up to <repo>/.tillr/state.db.
@@ -782,8 +782,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal nested: %v", err)
 	}
-	if got.Text != "tillr stopped" {
-		t.Errorf("nested got.Text = %q, want %q", got.Text, "tillr stopped")
+	if got.Text != "⚠ LOOP STOPPED · tillr stopped" {
+		t.Errorf("nested got.Text = %q, want %q", got.Text, "⚠ LOOP STOPPED · tillr stopped")
 	}
 
 	// Omitting both --store and --cwd resolves from the process's current working directory.
@@ -800,8 +800,8 @@ func TestStatuslineCwdResolution(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal default cwd: %v", err)
 	}
-	if got.Text != "tillr stopped" {
-		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "tillr stopped")
+	if got.Text != "⚠ LOOP STOPPED · tillr stopped" {
+		t.Errorf("default cwd got.Text = %q, want %q", got.Text, "⚠ LOOP STOPPED · tillr stopped")
 	}
 
 	// A temp directory can inherit a store from an ancestor. The volume root
@@ -914,8 +914,8 @@ func TestStatuslineWidthTruncatesFace(t *testing.T) {
 	if code != record.ExitOK {
 		t.Fatalf("statusline --width 5 exited %d", code)
 	}
-	if got := strings.TrimSpace(out.String()); got != "till…" {
-		t.Fatalf("statusline --width 5 = %q, want %q", got, "till…")
+	if got := strings.TrimSpace(out.String()); got != "⚠ LO…" {
+		t.Fatalf("statusline --width 5 = %q, want %q", got, "⚠ LO…")
 	}
 }
 
@@ -1386,13 +1386,13 @@ func TestStatuslineExpressLanesBesideOrdinaryCount(t *testing.T) {
 			name:    "express only while loop stopped stays out of the stopped branch",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressRunningLanes: 2, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "tillr 0/4 ord · 2/2 exp",
+			want:    "⚠ LOOP STOPPED · tillr 0/4 ord · 2/2 exp",
 		},
 		{
 			name:    "express configured while loop stopped with nothing running",
 			payload: statuslinePayload{RunningLanes: 0, TargetLanes: 4, ExpressTargetLanes: 2},
 			loop:    false,
-			want:    "tillr stopped · 0/2 exp",
+			want:    "⚠ LOOP STOPPED · tillr stopped · 0/2 exp",
 		},
 		{
 			name:    "nothing running and no express configured",

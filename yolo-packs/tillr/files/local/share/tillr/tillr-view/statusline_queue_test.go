@@ -181,7 +181,7 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 			execStatuslineStore(t, storePath,
 				queuedItemSQL("hotpath-build", "a"), holdSQL("hotpath-build", tokenBreakerReason),
 				queuedItemSQL("hotpath-companion", "b"), holdSQL("hotpath-companion", tokenBreakerReason))
-			prefix := "tillr stopped"
+			prefix := "⚠ LOOP STOPPED · tillr stopped"
 			if active {
 				execStatuslineStore(t, storePath, fmt.Sprintf(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at) VALUES ('sess-1', %d, %d, %d)`,
 					statuslineQueueNow.Add(-time.Hour).UnixMilli(), statuslineQueueNow.UnixMilli(), statuslineQueueNow.Add(time.Minute).UnixMilli()))

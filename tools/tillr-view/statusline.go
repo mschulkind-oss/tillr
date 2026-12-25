@@ -77,6 +77,7 @@ type statuslinePayload struct {
 	Starvation          *statuslineStarvation `json:"starvation,omitempty"`
 	Trunk               *statuslineTrunk      `json:"trunk,omitempty"`
 	Alarms              int                   `json:"alarms"`
+	LoopActive          bool                  `json:"loop_active"`
 	CongestionState     string                `json:"congestion_state"`
 	CacheHitPct         float64               `json:"cache_hit_pct"`
 	TimeGoodputPct      float64               `json:"time_goodput_pct"`
@@ -479,6 +480,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		}
 	}
 
+	out.LoopActive = loopActive
 	out.Text = formatStatuslineText(out, loopActive, stopReason, hasThru, now)
 	return out, nil
 }
@@ -713,6 +715,10 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	if p.Alarms > 0 {
 		parts = append(parts, formatAlarmBadge(p.Alarms))
 	}
+	// No live loop owns the store: say so even when orphaned worker runs still count below.
+	if !loopActive {
+		parts = append(parts, loopStoppedSegment)
+	}
 	if !loopActive && p.RunningLanes == 0 && p.ExpressRunningLanes == 0 {
 		if strings.HasPrefix(stopReason, "keeper dead") {
 			parts = append(parts, stopReason)
@@ -804,6 +810,9 @@ func formatStatuslineProfile(prof *profileSummary) string {
 	return active
 }
 
+// loopStoppedSegment is the explicit warning shown whenever no live loop owns the store.
+const loopStoppedSegment = "⚠ LOOP STOPPED"
+
 func formatAlarmBadge(n int) string {
 	if n == 1 {
 		return "⚠ 1 alarm"
@@ -848,6 +857,8 @@ func styleStatuslineText(text string) string {
 			segs[i] = ansiPaint(ansiGreen, seg)
 		case seg == "tillr paused" || strings.HasSuffix(seg, " (fallback)") || strings.HasPrefix(seg, "starved: "):
 			segs[i] = ansiPaint(ansiYellow, seg)
+		case seg == loopStoppedSegment:
+			segs[i] = ansiPaint(ansiRed, seg)
 		case strings.HasPrefix(seg, "⚠ "):
 			segs[i] = ansiPaint(ansiYellow, seg)
 		}

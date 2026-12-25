@@ -1011,3 +1011,64 @@ test("lane columns expand only when a value exceeds its fixed minimum", () => {
 	// Seat "verifier" is 8 characters, one over its minimum of 7, so only the seat column grows by one.
 	assert.equal(line.indexOf("Implement footer"), 2 + 8 + 6 + 3 + 6 + 13 + 5);
 });
+
+test("parseStatuslineOutput carries loop_active only when the payload states it", () => {
+	const stopped = parseStatuslineOutput(JSON.stringify({ ...SAMPLE_ACTIVE_PAYLOAD, loop_active: false }));
+	assert.equal(stopped?.loop_active, false);
+	const live = parseStatuslineOutput(JSON.stringify({ ...SAMPLE_ACTIVE_PAYLOAD, loop_active: true }));
+	assert.equal(live?.loop_active, true);
+	assert.equal(parseStatuslineOutput(JSON.stringify(SAMPLE_ACTIVE_PAYLOAD))?.loop_active, undefined);
+});
+
+test("a stopped loop with active workers never looks healthy and always shows LOOP STOPPED", () => {
+	const stoppedWithWorkers = {
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "tillr 2/4 ord",
+		running_lanes: 2,
+		target_lanes: 4,
+		queued: 0,
+		blocked: 0,
+		alarms: 0,
+		loop_active: false,
+		lanes: [],
+	};
+	const lines = formatStatuslineWidget(stoppedWithWorkers, 200, makeTheme());
+	assert.equal(lines.length, 1);
+	assert.match(lines[0], /<error>⚠ LOOP STOPPED<\/error>/);
+	assert.match(lines[0], /<warning>2\/4 ord<\/warning>/);
+	assert.doesNotMatch(lines[0], /<success>/, "a stopped loop must not render any success-colored segment");
+	assert.ok(lines[0].indexOf("LOOP STOPPED") < lines[0].indexOf("2/4 ord"), "LOOP STOPPED leads the line");
+});
+
+test("LOOP STOPPED survives a narrow width because it leads the summary line", () => {
+	const lines = formatStatuslineWidget(
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "tillr 2/4 ord · keeper dead (pid 1)", loop_active: false },
+		24,
+	);
+	assert.ok(lines[0].startsWith("⚠ LOOP STOPPED"), `got ${JSON.stringify(lines[0])}`);
+});
+
+test("LOOP STOPPED is added when the text omits it and never duplicated when it is present", () => {
+	const omitted = formatStatuslineWidget(
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "keeper dead (pid 1) · tillr 1/2 ord", loop_active: false, lanes: [] },
+		200,
+		makeTheme(),
+	);
+	assert.match(omitted[0], /<error>⚠ LOOP STOPPED<\/error>/);
+
+	const present = formatStatuslineWidget(
+		{ ...SAMPLE_ACTIVE_PAYLOAD, text: "⚠ LOOP STOPPED · tillr 2/4 ord", loop_active: false, lanes: [] },
+		200,
+		makeTheme(),
+	);
+	assert.equal(present[0].split("LOOP STOPPED").length - 1, 1);
+});
+
+test("a live loop, or a payload that does not state loop_active, never shows LOOP STOPPED", () => {
+	const live = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, loop_active: true, lanes: [] }, 200, makeTheme());
+	assert.doesNotMatch(live[0], /LOOP STOPPED/);
+	assert.match(live[0], /<success>2\/4 lanes<\/success>/);
+
+	const legacy = formatStatuslineWidget({ ...SAMPLE_ACTIVE_PAYLOAD, lanes: [] }, 200, makeTheme());
+	assert.doesNotMatch(legacy[0], /LOOP STOPPED/);
+});

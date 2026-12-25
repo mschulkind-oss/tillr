@@ -29,6 +29,8 @@ export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
 export const FAILURE_BACKOFF_CAP_MS = 30_000;
 export const MAX_VISIBLE_LANES = 6;
+/** Explicit warning shown whenever no live loop owns the store, even while worker runs remain. */
+export const LOOP_STOPPED_SEGMENT = "⚠ LOOP STOPPED";
 export const TWO_COLUMN_MIN_WIDTH = 140;
 const EXEC_MAX_BUFFER = 256 * 1024;
 
@@ -72,6 +74,8 @@ export interface TillrStatuslinePayload {
 	cache_hit_pct: number;
 	time_goodput_pct: number;
 	gate_queue_wait_p50_ms: number;
+	/** False when no live loop session owns the store. Absent from payloads that do not state it. */
+	loop_active?: boolean;
 	lanes?: TillrStatuslineLane[];
 }
 
@@ -302,6 +306,7 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 				time_goodput_pct: asNumber(raw.time_goodput_pct),
 				gate_queue_wait_p50_ms: asNumber(raw.gate_queue_wait_p50_ms),
 			};
+			if (typeof raw.loop_active === "boolean") payload.loop_active = raw.loop_active;
 			if (Array.isArray(raw.lanes)) {
 				payload.lanes = raw.lanes
 					.map((entry) => parseStatuslineLane(entry))
@@ -357,7 +362,11 @@ export function fetchStatusline(
 	});
 }
 
-function styleSegment(segment: string, fg: (color: string, text: string) => string): string {
+function styleSegment(
+	segment: string,
+	fg: (color: string, text: string) => string,
+	loopStopped = false,
+): string {
 	const trimmed = segment.trim();
 	if (!trimmed) return "";
 
@@ -369,7 +378,8 @@ function styleSegment(segment: string, fg: (color: string, text: string) => stri
 		if (rest === "paused") {
 			return `${fg("accent", "tillr")} ${fg("warning", "paused")}`;
 		}
-		return `${fg("accent", "tillr")} ${fg("success", rest)}`;
+		// A stopped loop's lane counts describe orphaned work, not a healthy loop.
+		return `${fg("accent", "tillr")} ${fg(loopStopped ? "warning" : "success", rest)}`;
 	}
 	if (trimmed.startsWith("⚠")) {
 		return fg("error", trimmed);
@@ -525,6 +535,7 @@ export function formatStatuslineWidget(
 
 	const rawText = payload.text.trim();
 	if (!rawText) return [];
+	const loopStopped = payload.loop_active === false;
 
 	const priority = (segment: string): number => {
 		if (segment.startsWith("⚠") || segment === "stale") return 0;
@@ -541,10 +552,14 @@ export function formatStatuslineWidget(
 		.filter((part) => {
 			return !/^charter: /.test(part) && !/^(?:\d+% cache|headroom|steady|congested|gate )/.test(part);
 		});
+	// Older tillr-view text may omit the marker: a stopped loop is never shown without it.
+	if (loopStopped && !rawSegments.some((part) => part.includes("LOOP STOPPED"))) {
+		rawSegments.unshift(LOOP_STOPPED_SEGMENT);
+	}
 	if (pollHealth?.status === "slow_probe") rawSegments.push("stale");
 	const segments = rawSegments
 		.sort((a, b) => priority(a) - priority(b))
-		.map((part) => styleSegment(part, fg))
+		.map((part) => styleSegment(part, fg, loopStopped))
 		.filter(Boolean);
 	const lines = [truncateToWidth(segments.join(sep), width)];
 	const lanes = payload.lanes ?? [];
