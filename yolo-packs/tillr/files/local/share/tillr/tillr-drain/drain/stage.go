@@ -2700,10 +2700,16 @@ func inspectItemPin(ctx context.Context, git func(context.Context, string, ...st
 // an unreadable pin is returned before the stager creates or moves anything. Returned errors
 // are wrapped, and nothing is mutated on this path.
 func (s *LaneStager) effectivePinVerdict(ctx context.Context, spec StageSpec) (PinVerdict, error) {
+	v := spec.PinVerdict
+	// The non-retry scope gate and an explicit exemption run before the retry origin check, so an
+	// out-of-scope spec is exempt whatever its retry candidate holds (D-ISD1, D-ISD3).
+	if v.Kind == PinVerdictExempt || outsideBuildAttemptScope(spec.BlockConflict != nil, spec.DesignContinuationHead != "",
+		spec.SplitCall != nil, spec.RewriteCall != nil, spec.FilingRead, len(spec.LeftUndone) > 0, nil) {
+		return PinVerdict{Kind: PinVerdictExempt}, nil
+	}
 	if err := checkRetryOrigin(spec.RetryCandidate); err != nil {
 		return PinVerdict{}, err
 	}
-	v := spec.PinVerdict
 	switch v.Kind {
 	case PinVerdictKeep:
 		if v.SHA == "" {

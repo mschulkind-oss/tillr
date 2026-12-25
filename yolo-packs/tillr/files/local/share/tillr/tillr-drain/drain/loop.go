@@ -3305,7 +3305,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		}
 		// Phase 2: drop only the carried heads phase 1 proved stale. This runs after the
 		// candidate and returned-session carry-over is set and before the split donor is read.
-		carriedHeadDropped := proof.isStale(spec.KeptHeadSHA)
+		// A proved-stale evaluator SplitDonor is dropped too, so Continue stays false for it (D-ISD4 group 7).
+		carriedHeadDropped := proof.isStale(spec.KeptHeadSHA) ||
+			(decision.SplitDonor != nil && evaluatorNode(decision) && proof.isStale(decision.SplitDonor.SHA))
 		dropStaleCarriedHead(&spec, &decision, proof)
 		pinVerdict, applyErr := l.applyItemPinAndLane(ctx, decision, proof)
 		if applyErr != nil {
