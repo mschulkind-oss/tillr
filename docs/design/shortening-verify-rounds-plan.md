@@ -2,7 +2,7 @@
 title: "Shortening verify rounds: Implementation Plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-13
+updated: 2026-12-25
 planning-actions: none
 depends-on:
   - shortening-verify-rounds.md
@@ -21,7 +21,7 @@ vantage:
 # Shortening verify rounds: Implementation Plan
 
 **Design:** [`shortening-verify-rounds.md`](./shortening-verify-rounds.md)
-**Tree surveyed at:** `6af375198b0b` (2026-12-13)
+**Tree surveyed at:** `6af375198b0b` (2026-12-13); Task s2 resurveyed at `436edcff2264` (2026-12-25)
 
 The task cuts below implement the work from [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) ([`D-VRS1`](./shortening-verify-rounds.md#D-VRS1) and [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3), designer's decisions from the 2026-12-01 request; the owner may overturn any of them). Zero open questions hold `s1`–`s5`.
 
@@ -45,7 +45,6 @@ Seven build items (`B1`–`B7`) are listed in [Section 7 of `shortening-verify-r
 - **Drain architecture ceiling (`TestArchitecture`):** Every task touching `tools/tillr-drain` must pass `go -C tools/tillr-drain test . -run '^TestArchitecture$'`. Place new helpers under `tools/tillr-drain/internal/` (never add new domain `.go` files directly in `tools/tillr-drain/drain/`), keep `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, and add zero fields or mutexes to `struct Loop`.
 - **Pack mirror and formatting:** Stage new files first, run `just format`, and run `just pack-sync` in the same commit whenever `tools/tillr*` changes so `yolo-packs/tillr/` stays identical (`go -C tools/tillr run ./cmd/pack-sync-check`).
 - **Hold rules and contract snapshots (`s3`):** When retiring `"needs you"` / operator holds on `verify-triage` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), regenerate [`tools/tillr-drain/contract/`](../../tools/tillr-drain/contract/) snapshots (`TILLR_CONTRACT_UPDATE=1 go -C tools/tillr-drain test . -run TestContract`) and update [`tools/tillr-view`](../../tools/tillr-view/) (`TestWaitingEveryDrainReasonHasARule`) in the same commit.
-- **Keep [`shortening-verify-rounds.md`](./shortening-verify-rounds.md) untouched across `s1`–`s4`:** Editing the design document changes its blob SHA and invalidates `**Design stamped at:**` while sibling tasks are in flight.
 
 ## Tasks
 
@@ -65,21 +64,47 @@ Implement B1 ([Section 2.1](./shortening-verify-rounds.md#21-which-checks-count-
 
 ### Task s2: Wire pre-verify cheap checks in tillr-run offer-check and drain backstop
 
-Implement B2 ([Section 2.2](./shortening-verify-rounds.md#22-where-cheap-checks-execute-and-why-two-seams-work-as-one), [Section 2.3](./shortening-verify-rounds.md#23-failure-paths-and-degenerate-cases), [`D-VRS1`](./shortening-verify-rounds.md#D-VRS1)): wire `tillr-run offer-check` into `land` across [`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go), and [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts), and add the pre-verify `--offer --scope-to-change` drain backstop in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) (placing new helpers under `tools/tillr-drain/internal/` to obey `TestArchitecture`). Run `just format` and `just pack-sync`.
+Implement the unbuilt half of B2 ([Section 2.2](./shortening-verify-rounds.md#22-where-cheap-checks-execute-and-why-two-seams-work-as-one), [Section 2.3](./shortening-verify-rounds.md#23-failure-paths-and-degenerate-cases), [`D-VRS1`](./shortening-verify-rounds.md#D-VRS1), [`D-VRS4`](./shortening-verify-rounds.md#D-VRS4)): before the drain sends a candidate from its last writing step to `verify`, it runs the existing `tillr-run offer-check` command on that candidate and returns a failure to the writer. This is one commit in `tools/tillr-drain` and its pack mirror.
+
+**Already built; do not edit `tools/tillr-run` or `tools/tillr-gate`.** The check inside the worker's `land` call landed in `b9207e3f` and is described in [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md).
+
+**The first step cannot write, by design.** `planned-build@v1` starts with a read-only `plan` step, whose worktree refuses edits. That step should write no proposal and end with `RESULT: done`; the `work` step then has write access and makes the change.
+
+**Build it in this order:**
+
+1. **Helper package `tools/tillr-drain/internal/preverify/`** (new). Its `doc.go` declares `// tillr-arch: layer=3 imports=gatespans`.
+   - If `settings.ReadChecksDir` succeeds and both that directory and `settings.DefaultChecksDir` are missing from the worktree, answer "proceed" without starting a process.
+   - Otherwise empty the scratch directory `pre-verify-checks/` under the run's record directory (`RunDir`), so a repeated settlement never reads an old record. Run `<RunBin> offer-check --cwd <worktree> --durable <that directory> --base <base> --head <head>`.
+   - Build the child environment as `gatespans.ReplayChildEnv` does: `subprocenv.WorkerIsolated(...)` plus `subprocenv.SensitiveGitKeys`. This removes `TILLR_RUN_ID`, so passing `scope: "tree"` checks are saved for the landing gate, which [`OQ-ER1`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) reserves to loop-owned runs.
+   - Classify the answer with the table below. Do not decode a `gate.verdict` envelope: `claude.RunOfferChecks` already does that, and already handles a `tillr-gate` that exits without printing one.
+
+   | `offer-check` exit | Last line of `offer-checks.jsonl` | Answer |
+   | :--- | :--- | :--- |
+   | `record.ExitOK` | any or none | Proceed. This includes failures `offer-check` judged to be timeouts or machine faults. |
+   | `record.ExitNegative` | `result` is `fail` | Failed: return `failed_checks` and the refusal text from standard output. |
+   | `record.ExitNegative` | `result` is `unknown` | Failed only if `settings.ReadChecksDir` returns an error for the worktree or `gatespans.GateCheckDeclarationError` matches the refusal text. `offer-check` refuses an `unknown` only when `base..head` edited `.tillr.toml` or the checks directory, so together these mean the candidate broke check loading. Otherwise proceed. |
+   | `record.ExitNegative` | none | Proceed and report the text: no check judged the candidate. |
+   | anything else, or the process did not start | any or none | Proceed and report the error. |
+
+2. **Process call.** Add an optional step interface beside `ReplayStep`, implemented by `ProcessSteps` in [`tools/tillr-drain/drain/steps.go`](../../tools/tillr-drain/drain/steps.go) using its `RunBin`. A step set without it skips the backstop, so existing test doubles keep working. Call it through `restartWork`, and return its error unchanged when a restart or stop interrupts it.
+3. **Call site.** In `Loop.settleNodeFormat` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), call it after the `if next < 0` block and before the comment `// Preserve the full extracted report`. By then `preVerifySizeGate` and `settleBoundaryCandidate` have run. Use the guard on `preVerifySizeGate`, plus `d.BlockConflict == nil`, `l.lanePatchRef(d.LaneID) == ""` (not a fork lane) and an empty `dirty`. Choose the base as `preVerifySizeGate` does: `Loop.fenceDiffBase`, falling back to `base`.
+4. **On a failure with `failed_checks`, ask whether the trunk is already red.** Call `Loop.trunkAlreadyRed` with a `GateOutcome` holding `GateFailed` and those check IDs. Proceed to `verify` when the reading is `Confirmed` or has a `RepairedAt`; the landing gate then does the usual trunk handling. Otherwise refuse, including when the replay could not judge, which is the rule the landing gate uses. Do not call `Loop.settleTrunkAlreadyRed`: it can rebase the lane, file a fixer or hold the item, and those belong to landing. The lane must still be held after the replay, because `verify` or the refusal needs it. A declaration-loading failure has no check IDs and skips this step.
+5. **To refuse, follow the `checkloop.OutcomeFindings` case in `Loop.settleStageCheckLoop`:** `nodeOutcome("refused")`, a `Candidate` whose `WorkerSession` comes from `Loop.checkLoopWriterSession` with no batches, `Loop.refuse` with `RefusalVerifyNotDone`, `abandon`, then `markExamined`. Set `FailingChecks` and `RefusalDetail`, and leave `VerifyFeedback` nil. With no verifier feedback, the refusal does not count toward the verifier-attempt split limit (`substantiveVerifierRefusals`) or the repeated-criterion signal (`collectVerifyFeedbackAndSignalA`).
+6. **Tests, in the same commit.** Name every one `TestPreVerify...` so the command below selects it. Cover each row of the table, the missing-directory skip, `TILLR_RUN_ID` absent from the child environment, and a stale record ignored. In `drain/`, cover: a failure returns to the writer with no `verify` run started; a pass reaches `verify`; a check red on the base reaches `verify` with the lane still held; an unjudged replay refuses; and the refusal advances neither counter in step 5. Then run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** s1, s5
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-run test ./claude ./native -run 'Test.*Land|Test.*Offer' && go -C tools/tillr-drain test ./drain -run 'Test.*Workflow|Test.*Offer' && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr run ./cmd/pack-sync-check`
+- **Verify:** `go -C tools/tillr-drain test -timeout 120s ./internal/preverify ./drain -run '^TestPreVerify' && go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr run ./cmd/pack-sync-check`
 - **Criteria:**
-  - **c1:** Inside `land` ([`tools/tillr-run/claude/landing.go`](../../tools/tillr-run/claude/landing.go), [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go), and [`tools/tillr-run/backends/pi/land.ts`](../../tools/tillr-run/backends/pi/land.ts)), `tillr-run offer-check` runs `tillr-gate checks --offer --scope-to-change` before writing the landing offer, appends `run.offer-check` to `offer-checks.jsonl` with zero `gate.started`, `gate.verdict`, or `drain.refusal` events, and returns `fail` immediately as an in-session `tool_result` error.
-  - **c2:** In [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go), before advancing from a `write` node (`build`) to `verify`, `tillr-drain` runs `tillr-gate checks --offer --scope-to-change` outside `land.lock` (hitting cached `treeFingerprint` results when already passed at `land`) and routes any `fail` back to `build` with the concrete check output before `verify` is dispatched.
-  - **c3:** Both seams never convict a candidate on `unknown` check outcomes (unless `base..head` modified `.tillr.toml` or check declarations and broke loading), and fast `scope: "tree"` checks already red on `base_sha` are acquitted via clean-base replay without charging the candidate; `TestArchitecture` and `just pack-sync` pass.
+  - **c1:** `tools/tillr-drain/internal/preverify/` runs `tillr-run offer-check` on the candidate with `TILLR_RUN_ID` removed from its environment and an emptied scratch directory, skips when no checks directory exists, and classifies the exit code and `offer-checks.jsonl` record as the task's table states. `tools/tillr-run` and `tools/tillr-gate` are unchanged.
+  - **c2:** In `Loop.settleNodeFormat` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), a candidate leaving the last writing step before `verify` is checked outside `land.lock`. A failure not already red on the base returns it to that writer with the failing check IDs, commands and output, before any `verify` run starts. The refusal is `RefusalVerifyNotDone` with no `VerifyFeedback`, so it advances neither the verifier-attempt split count nor the repeated-criterion signal.
+  - **c3:** The backstop never refuses a candidate on an `unknown` result, a missing record or a process error, except when `base..head` edited `.tillr.toml` or the checks directory and the check declarations no longer load. Checks already red on the base are acquitted through `Loop.trunkAlreadyRed` with the lane still held, and a replay that cannot judge does not acquit. The `TestPreVerify` tests, `TestArchitecture` and the pack-sync check pass.
 
 ### Task s3: Escalate twice-refused unfixed criteria to design and retire verify-triage operator hold
 
-Implement B5 ([Section 4.1](./shortening-verify-rounds.md#41-signal-a--criterion-refused-twice-unfixed-repeated-unfixed-criterion), [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3) Signal A): update `collectVerifyFeedback` in [`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go) and `appendRefusal` in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) to escalate consecutive `not-done` + `"not-fixed"` criteria automatically to `design`, and retire the `"needs you"` / operator hold on `verify-triage` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`tools/tillr-drain/contract/`](../../tools/tillr-drain/contract/), and [`tools/tillr-view/`](../../tools/tillr-view/). Run `just format` and `just pack-sync`.
+Implement B5 ([Section 4.1](./shortening-verify-rounds.md#41-signal-a---criterion-refused-twice-unfixed-repeated-unfixed-criterion), [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3) Signal A): update `collectVerifyFeedback` in [`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go) and `appendRefusal` in [`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go) to escalate consecutive `not-done` + `"not-fixed"` criteria automatically to `design`, and retire the `"needs you"` / operator hold on `verify-triage` in [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`tools/tillr-drain/contract/`](../../tools/tillr-drain/contract/), and [`tools/tillr-view/`](../../tools/tillr-view/). Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
@@ -93,7 +118,7 @@ Implement B5 ([Section 4.1](./shortening-verify-rounds.md#41-signal-a--criterion
 
 ### Task s4: Measure S1 candidate size pre-verify and across all item kinds with escalation precedence
 
-Implement B6 ([Section 4.2](./shortening-verify-rounds.md#42-signal-b--first-candidate-over-the-size-limit-s1--27-files-or--1200-added-lines), [Section 4.4](./shortening-verify-rounds.md#44-precedence-when-multiple-signals-fire-on-the-same-refusal), [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3) Signal B): run `MeasureCandidateSize` ([`tools/tillr-drain/internal/boundary/candidate_size.go`](../../tools/tillr-drain/internal/boundary/candidate_size.go)) at the pre-verify transition on unjudged first candidates as well as at `RefusalVerifyNotDone` and `RefusalGate`, remove the `requestWordsFor == nil` and `repeatedFinding != ""` filters in `verifierSplitCall` ([`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go)), and enforce `Signal B > Signal A > Signal C` precedence on the same refusal. Run `just format` and `just pack-sync`.
+Implement B6 ([Section 4.2](./shortening-verify-rounds.md#42-signal-b---first-candidate-over-the-size-limit-s1--27-files-or--1200-added-lines), [Section 4.4](./shortening-verify-rounds.md#44-precedence-when-multiple-signals-fire-on-the-same-refusal), [`D-VRS3`](./shortening-verify-rounds.md#D-VRS3) Signal B): run `MeasureCandidateSize` ([`tools/tillr-drain/internal/boundary/candidate_size.go`](../../tools/tillr-drain/internal/boundary/candidate_size.go)) at the pre-verify transition on unjudged first candidates as well as at `RefusalVerifyNotDone` and `RefusalGate`, remove the `requestWordsFor == nil` and `repeatedFinding != ""` filters in `verifierSplitCall` ([`tools/tillr-drain/drain/split.go`](../../tools/tillr-drain/drain/split.go)), and enforce `Signal B > Signal A > Signal C` precedence on the same refusal. Run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`

@@ -93,7 +93,7 @@ checked against [`landing-principles.md`](./landing-principles.md) in
 [Section 5](#5-check-against-landing-principles).
 
 **Needs your ruling:** None - designer's decisions [`D-VRS1`](#D-VRS1),
-[`D-VRS2`](#D-VRS2), and [`D-VRS3`](#D-VRS3) sit in the
+[`D-VRS2`](#D-VRS2), [`D-VRS3`](#D-VRS3), and [`D-VRS4`](#D-VRS4) sit in the
 [Decision Ledger](#decision-ledger), which the owner may overturn. The optional
 per-check `"offer"` manifest override is settled as Option C under
 [`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1) in
@@ -195,23 +195,29 @@ cheap checks run at two coordinated seams before any verifier session starts:
    builder session, writing `run.offer-check` to `offer-checks.jsonl` with zero
    `gate.started`, `gate.verdict`, or `drain.refusal` events.
 2. **Pre-verify drain backstop (workflow transition seam; unbuilt):** In
-   [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)
-   (`Loop.settleNode` / `Loop.settleNodeFormat` / `Loop.advanceNode`), before
-   advancing from a `write` node (`build`) to an evaluator node (`verify`),
-   `tillr-drain` runs the same `tillr-gate checks --offer --scope-to-change`
-   outside `land.lock`.
-   - A candidate that already passed in-session offer checks on the same
-     `HEAD` still has the per-run `run.offer-check` record. A `scope: "tree"`
-     check can hit existing loop-owned evidence in
-     `<git-common-dir>/tillr-gate/results/` (`0 ms`), but the worker lane itself
-     deliberately suppresses publishing a new evidence entry. The backstop may
-     therefore execute uncached checks; the later landing gate is the
-     authoritative evidence-writing run.
+   `Loop.settleNodeFormat`
+   ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)),
+   before advancing from the last `write` node (`build`) to the evaluator node
+   (`verify`), `tillr-drain` runs the same `tillr-run offer-check` command
+   outside `land.lock` ([`D-VRS4`](#D-VRS4)). Both seams therefore share one
+   reader of the gate's answer, including a `tillr-gate` that exits without
+   printing a verdict.
+   - The worker lane deliberately does not publish new evidence
+     ([`OQ-ER1`](../reference/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1)),
+     so a check that passed only inside `land` runs again here. The drain
+     removes `TILLR_RUN_ID` from the command's environment. This makes it a
+     loop-owned run, which may reuse and publish passing `scope: "tree"`
+     evidence under `<git-common-dir>/tillr-gate/evidence/` for the landing
+     gate.
    - For a `footer` or one-shot backend (where no in-session `land` hook ran),
      or a candidate whose commit changed outside `land`, any selected-check
      failure (for example `elapsed-time`, `format`, `pack-sync`, `documents`,
      `citations`, `provenance`, or the opted-in `drain-architecture` check)
      returns to `build` with concrete check output before `verify` is dispatched.
+   - The return is recorded as `RefusalVerifyNotDone` with no verifier
+     feedback. No verifier ran, so it does not count toward the
+     verifier-attempt split limit or Signal A
+     ([Section 4](#4-point-3-signals-that-escalate-to-design-or-split-with-no-page-to-the-owner-d-vrs3)).
 
 ### 2.3 Failure paths and degenerate cases
 
@@ -220,10 +226,19 @@ cheap checks run at two coordinated seams before any verifier session starts:
   `.tillr.toml` or `<checks_dir>/` and broke declaration loading, `unknown`
   falls through without blocking `land` or `verify`, leaving stall-rerun and
   machinery holds to the landing gate.
+- **`tillr-gate` exits without a verdict:** A declaration-loading error prints
+  `tillr-gate checks: could not judge:` to standard error, exits
+  `record.ExitExternal` and emits no verdict envelope. Other machine faults use
+  the same exit code, so the code alone proves nothing. The backstop refuses
+  only when `base..head` edited `.tillr.toml` or `<checks_dir>/` and the error
+  is a settings or check-declaration error; every other case proceeds to
+  `verify`.
 - **Fast `scope: "tree"` check already red on untouched `base_sha`:** The
   builder reports `OBSTACLE: trunk` (naming the check and `base_sha`), or the
-  pre-verify backstop routes through clean-base replay, acquitting the
-  candidate without charging it.
+  pre-verify backstop replays the failing checks on the base
+  (`Loop.trunkAlreadyRed`) and sends the candidate on to `verify` without
+  charging it. The landing gate still owns filing a fixer, holding or rebasing.
+  A replay that cannot judge does not acquit, as at the landing gate.
 - **Zero matching cheap checks (e.g. minimal fixture or disjoint `reads`):**
   Exits `0` with `0` executed checks and proceeds directly to `verify`.
 
@@ -401,7 +416,7 @@ Every decision in Sections 2 through 4 is checked against
 
 | Decision | Principles checked | How the decision satisfies each principle |
 | :--- | :--- | :--- |
-| **Point 1: Cheap checks before verify ([`D-VRS1`](#D-VRS1))** | [§1](./landing-principles.md#1-a-refusal-must-be-a-verdict), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§5](./landing-principles.md#5-only-verdicts-charge), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) | Every pre-verify failure names the exact check, command, and failing output ([§1](./landing-principles.md#1-a-refusal-must-be-a-verdict)); passing `scope: "tree"` fingerprints cache in `<git-common-dir>/tillr-gate/results/` so the landing gate skips them in `0 ms` and still gates what will be the tip once ([§3](./landing-principles.md#3-gate-what-will-be-the-tip-once)); in-session failures emit `run.offer-check` with zero `gate.*` or `drain.refusal` events ([§5](./landing-principles.md#5-only-verdicts-charge)); `unknown` outcomes never convict the candidate and fall through to gate stall movers ([§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)). |
+| **Point 1: Cheap checks before verify ([`D-VRS1`](#D-VRS1))** | [§1](./landing-principles.md#1-a-refusal-must-be-a-verdict), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§5](./landing-principles.md#5-only-verdicts-charge), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) | Every pre-verify failure names the exact check, command, and failing output ([§1](./landing-principles.md#1-a-refusal-must-be-a-verdict)); loop-owned passing `scope: "tree"` evidence is kept under `<git-common-dir>/tillr-gate/evidence/`, so the landing gate can reuse it in `0 ms` and still gates what will be the tip once ([§3](./landing-principles.md#3-gate-what-will-be-the-tip-once)); in-session failures emit `run.offer-check` with zero `gate.*` or `drain.refusal` events ([§5](./landing-principles.md#5-only-verdicts-charge)); `unknown` outcomes never convict the candidate and fall through to gate stall movers ([§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)). |
 | **Point 2: Rebase carry-over, gate only ([`D-VRS2`](#D-VRS2))** | [§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§4](./landing-principles.md#4-every-outcome-is-state-changing), [§5](./landing-principles.md#5-only-verdicts-charge), [§6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop), [§14](./landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran), [§18](./landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree) | Verifies three-way merge-tree equivalence (`git merge-tree --write-tree`) rather than patch identity ([§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch)); keeps verifier cost at one run per authored candidate independent of trunk velocity ([§3](./landing-principles.md#3-gate-what-will-be-the-tip-once)); eliminates repeated `-fresh` re-verify loops ([§4](./landing-principles.md#4-every-outcome-is-state-changing), [§6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop)); never invalidates a valid pass for an unrelated trunk repair that landed while the candidate waited ([§5](./landing-principles.md#5-only-verdicts-charge), [§14](./landing-principles.md#14-convict-a-run-on-what-it-did-not-on-what-happened-while-it-ran), [§18](./landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree)). |
 | **Point 3: Automatic escalation on repeat, size, and causes ([`D-VRS3`](#D-VRS3))** | [§4](./landing-principles.md#4-every-outcome-is-state-changing), [§6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§15](./landing-principles.md#15-land-the-smallest-functional-change), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr) | Every escalated refusal changes state into a `design` or `mechanic` run rather than looping or resuming unchanged ([§4](./landing-principles.md#4-every-outcome-is-state-changing), [§6](./landing-principles.md#6-a-budget-escalates-it-does-not-loop), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out)); retires the `"needs you"` operator hold on `verify-triage` so every hold names an active in-tillr mover ([§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)); catches oversized first candidates (>27 files or >1,200 added lines) before verify so cohesive subsets land independently ([§15](./landing-principles.md#15-land-the-smallest-functional-change)). |
 
@@ -442,7 +457,7 @@ Each build item lands independently and respects `TestArchitecture` in
 | Build item | Scope and touchpoints | Depends on | Existing plan link |
 | :--- | :--- | :--- | :--- |
 | **B1. `tillr-gate checks --offer` cheap-check selector** | Add `--offer` flag to `checksFace` in [`tools/tillr-gate/checks.go`](../../tools/tillr-gate/checks.go) selecting `tier: "fast"` checks by default with optional `"offer": true \| false` overrides ([`OQ-OCH1`](../reference/tillr-offer-checks.md#OQ-OCH1)) matching `--scope-to-change`; preserve evidence caching and `checkresult` classification. | None | Built (`85cff693`, `7cf18b14`, `5151a154`); graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md) |
-| **B2. Pre-verify cheap checks (`tillr-run offer-check` + drain backstop)** | Wire `tillr-run offer-check` into `land` (`claude/landing.go`, `native/ending.go`, `backends/pi/land.ts`) recording `run.offer-check` with zero gate refusal counting (built in `b9207e3f`), and add the pre-verify `--offer` backstop in the workflow transition ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) routing failures back to `build` before `verify` (unbuilt). | B1 | In-session built (`b9207e3f`), graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); review evidence built; drain backstop unbuilt |
+| **B2. Pre-verify cheap checks (`tillr-run offer-check` + drain backstop)** | Wire `tillr-run offer-check` into `land` (`claude/landing.go`, `native/ending.go`, `backends/pi/land.ts`) recording `run.offer-check` with zero gate refusal counting (built in `b9207e3f`), and add the pre-verify backstop in the workflow transition ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), which runs the same `tillr-run offer-check` command ([`D-VRS4`](#D-VRS4)) and routes failures back to `build` before `verify` (unbuilt). | B1 | In-session built (`b9207e3f`), graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); review evidence built; drain backstop unbuilt, planned as [Task s2](./shortening-verify-rounds-plan.md#task-s2-wire-pre-verify-cheap-checks-in-tillr-run-offer-check-and-drain-backstop) |
 | **B3. Worktree-free rebase tree-equivalence helper** | Add `RebasePreservesTree` and `InferPreUpgradeJudgedBase` in [`tools/tillr-drain/internal/joinmerge/`](../../tools/tillr-drain/internal/joinmerge/) with unit tests for single-commit, multi-commit, same-file disjoint-hunk, chained-rebase, pack-mirror-only, and tampered-tree cases. | None | Built (`d90a0b77`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
 | **B4. Verifier judgment carry-over across clean loop rebases** | Add `JudgedBase` and run pins; carry passing `JudgeReceipt` across `preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, and `rebaseCandidateOntoTip` in `Loop.judgeCandidate`, `Loop.checkJudgeForLanding`, `bindSavedJudge`, `Loop.recordLandedJudge`, and `Loop.settleJudgeFailure`. | B3 | Built (`d24bb8f0`); graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md) |
 | **B5. Escalate twice-refused unfixed criterion to `design` and retire operator `verify-triage` hold** | Update `collectVerifyFeedback` ([`tools/tillr-drain/drain/verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go)), `appendRefusal` ([`tools/tillr-drain/drain/events.go`](../../tools/tillr-drain/drain/events.go)), and [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) to route consecutive `not-done` + `"not-fixed"` criteria (with or without snapshot change) automatically to `design`. | None | Built (`cb7ddf2e`) |
@@ -463,3 +478,4 @@ that evidence does not itself run the missing B2 drain backstop.
 | <a id="D-VRS1"></a>`D-VRS1` | Designer's decision (from the 2026-12-01 request; the owner may overturn): run the offer-check policy before `verify` via `tillr-gate checks --offer --scope-to-change` (default fast declarations plus explicit `offer` overrides, in-session inside `land` for `call-suspends` harnesses and at the `build -> verify` drain transition as backstop), reuse loop-owned passing `scope: "tree"` evidence when available, and never convict on `unknown`. | 2026-12-01 (inventory audited 2026-12-22) | [Section 2](#2-point-1-cheap-gate-checks-run-before-the-verifier-d-vrs1) | Partly (`B1` in `5151a154` and in-session `B2` in `b9207e3f` built and graduated to [`tillr-offer-checks.md`](../reference/tillr-offer-checks.md); drain pre-verify backstop unbuilt) |
 | <a id="D-VRS2"></a>`D-VRS2` | Designer's decision (from the 2026-12-01 request; the owner may overturn): after a clean loop-made rebase (`preRebaseRepairedTrunk`, `repairMirrorOnlyConflict`, or `rebaseCandidateOntoTip`), carry the completed passing `JudgeReceipt` over using worktree-free `joinmerge.RebasePreservesTree` and run only the landing gate on `(new_base, prepared_tree)`; neither command replay nor verify-from-scratch runs unless the rebase conflicted on non-mirror paths or invalidated the receipt. | 2026-12-01 | [Section 3](#3-point-2-after-a-rebase-carry-passing-judgment-over---neither-command-replay-nor-verify-from-scratch-d-vrs2) | Yes (`B3` in `d90a0b77`, `B4` in `d24bb8f0`; graduated to [`tillr-verifier-judgment-across-rebase.md`](../reference/tillr-verifier-judgment-across-rebase.md)) |
 | <a id="D-VRS3"></a>`D-VRS3` | Designer's decision (from the 2026-12-01 request; the owner may overturn): escalate automatically inside tillr without paging the owner or holding on the operator when (A) the same criterion is refused in two consecutive verify rounds with an earlier finding marked `"not-fixed"` (regardless of snapshot movement), (B) a first candidate exceeds `S1` (`> 27` files or `> 1,200` added lines excluding derived pack-mirror paths) across any item kind before verify or at refusal, or (C) `distinct_failing_causes >= 4` / `non_converging_refusals >= 5` holds at refusal settlement. | 2026-12-01 | [Section 4](#4-point-3-signals-that-escalate-to-design-or-split-with-no-page-to-the-owner-d-vrs3) | Partly (`B5` in `cb7ddf2e`, `B6` in `360f76a7`; `B7` unbuilt) |
+| <a id="D-VRS4"></a>`D-VRS4` | Designer's decision (answering a build conflict on Task s2; the owner may overturn): the drain backstop runs the existing `tillr-run offer-check` command with `TILLR_RUN_ID` removed, and records a failure as `RefusalVerifyNotDone` with no verifier feedback. Rejected: calling `tillr-gate` directly from the drain, which would need a second copy of the verdict decoding and of the no-verdict, timeout and disk-space handling; and `Loop.settleTrunkAlreadyRed` for attribution, which can rebase the lane or hold the item before `verify`. | 2026-12-25 | [Section 2.2](#22-where-cheap-checks-execute-and-why-two-seams-work-as-one) | No |
