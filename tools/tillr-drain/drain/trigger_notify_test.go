@@ -128,8 +128,8 @@ func TestWaitForTriggerWakesOnRelayedStoreChange(t *testing.T) {
 }
 
 func TestWaitForTriggerAutoStartsRelayWhenAbsent(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
 	tillrBin := buildTillrCLIBinary(t)
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
 
 	f, l := passFixture(t, "item-a")
 	l.cfg.StorePollInterval = DefaultFallbackPollInterval
@@ -655,6 +655,10 @@ func snapshotParityStore(t *testing.T, storePath string) paritySnapshot {
 
 func runParityScenario(t *testing.T, withNotify bool) paritySnapshot {
 	t.Helper()
+	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
 	f := newRefusalLoopFixture(t, "item-a")
 	// Stage item-b's brief file on main up front so item-b can be filed dynamically
@@ -703,7 +707,7 @@ func runParityScenario(t *testing.T, withNotify bool) paritySnapshot {
 		Root:     f.root,
 		LaneRoot: f.laneRoot,
 		Store:    f.storePath,
-		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Template: template,
 		Now:      getNow,
 	}
 	l := f.loop(t, steps, stager)
@@ -852,8 +856,13 @@ func runParityScenario(t *testing.T, withNotify bool) paritySnapshot {
 }
 
 func TestDrainNotifyAndNoNotifyParityUnderSteppedClock(t *testing.T) {
-	withNotify := runParityScenario(t, true)
-	withoutNotify := runParityScenario(t, false)
+	var withNotify, withoutNotify paritySnapshot
+	if !t.Run("notify", func(t *testing.T) { withNotify = runParityScenario(t, true) }) {
+		return
+	}
+	if !t.Run("fallback", func(t *testing.T) { withoutNotify = runParityScenario(t, false) }) {
+		return
+	}
 
 	if len(withNotify.Runs) != 2 {
 		t.Fatalf("withNotify runs = %d, want 2: %+v", len(withNotify.Runs), withNotify.Runs)
@@ -892,8 +901,8 @@ func TestDrainNotifyAndNoNotifyParityUnderSteppedClock(t *testing.T) {
 }
 
 func TestItemRequestToLoopWakeLatency(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
 	tillrBin := buildTillrCLIBinary(t)
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
 
 	f, l := passFixture(t, "item-a")
 	l.cfg.StorePollInterval = DefaultFallbackPollInterval
@@ -929,8 +938,8 @@ func TestItemRequestToLoopWakeLatency(t *testing.T) {
 	}()
 	<-entered
 
+	// Inherit the relay's working directory when the socket needs a relative path.
 	cmd := exec.Command(tillrBin, "item", "request", "--store", f.storePath, "--title", "Notify wake latency probe")
-	cmd.Dir = f.root
 	cmd.Stdin = strings.NewReader("Measure time from tillr item request to waitForTrigger wake.\n")
 	reqStart := time.Now()
 	out, err := cmd.CombinedOutput()

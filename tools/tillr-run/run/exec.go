@@ -828,6 +828,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, err
 	}
+	// Adapter preflights create and remove temp files before launching the worker.
+	// They must use this run's writable scratch, not a protected operator path.
+	if scratch := lookupEnvValue(env, "TILLR_SCRATCH_DIR"); scratch != "" {
+		for _, key := range []string{"TMPDIR", "GOTMPDIR"} {
+			env = append(withoutEnv(env, key), key+"="+scratch)
+		}
+	}
 	mark := newExecMark(execID, req.RunID, storeID, isRootExec)
 	// The terminal write is the record a stop must not lose: the caller's context is
 	// canceled exactly when the run is being stopped, so the write is detached from it. A

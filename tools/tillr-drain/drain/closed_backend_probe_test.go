@@ -26,12 +26,13 @@ type closedProbeEnv struct {
 	adapter string
 	mode    string
 	pol     *pol.Policy
-	clock   atomic.Int64 // offset added to the wall clock, in milliseconds
+	base    time.Time
+	clock   atomic.Int64 // milliseconds since base
 }
 
 func newClosedProbeEnv(t *testing.T, records ...string) *closedProbeEnv {
 	t.Helper()
-	e := &closedProbeEnv{t: t, root: t.TempDir()}
+	e := &closedProbeEnv{t: t, root: t.TempDir(), base: time.Now().Truncate(time.Millisecond)}
 	all := append([]string{itemRecord("item_042", "in-queue")}, records...)
 	e.path = fixture(t, all...)
 	e.adapter = filepath.Join(e.root, "adapter.sh")
@@ -78,7 +79,7 @@ func (e *closedProbeEnv) cfg() pol.ClosedProbeConfig {
 	return pol.ClosedProbeConfig{
 		Store: e.path, Root: e.root,
 		Policy:         func() *pol.Policy { return e.pol },
-		Now:            func() time.Time { return time.Now().Add(time.Duration(e.clock.Load()) * time.Millisecond) },
+		Now:            func() time.Time { return e.base.Add(time.Duration(e.clock.Load()) * time.Millisecond) },
 		RecordOutcomes: drain.RecordBackendOutcomes,
 		ReadClosed: func(r *store.Reader) (map[string]pol.BackendOutcome, error) {
 			outcomes, _, _, err := pol.ReadBackendOutcomesWith(r, nil)
@@ -212,13 +213,13 @@ func TestClosedBackendProbeReopensTransientSingleClosure(t *testing.T) {
 	}
 }
 
-func TestClosedBackendProbeOneShotPersistsAcrossRestartsUntilInputsChange(t *testing.T) {
+func TestClosedBackendProbeUnchangedLoopWaitsUntilInputsChange(t *testing.T) {
 	t.Parallel()
 	e := newClosedProbeEnv(t, brokenRun("broken"))
 	e.setMode("401 unauthorized: credential rejected")
 	e.step(e.cfg())
 	e.wantTriggers("closing-outcome")
-	// A restart is a fresh config and no memory: the store alone says the probe is spent.
+	// Without a loop identity change, fresh configs still respect backoff.
 	e.step(e.cfg())
 	e.step(e.cfg())
 	e.wantTriggers("closing-outcome")
@@ -254,42 +255,70 @@ func TestClosedBackendProbePolicyReloadReprobesOnce(t *testing.T) {
 	}
 }
 
-func TestClosedBackendProbeBacksOffOnTransientFailure(t *testing.T) {
+func TestClosedBackendProbeBackoffCapsAndPassingProbeReopens(t *testing.T) {
 	t.Parallel()
 	e := newClosedProbeEnv(t, brokenRun("broken"))
 	e.setMode("connection reset by peer")
 	cfg := e.cfg()
-	next := e.step(cfg)
-	if next <= 0 || next > pol.ClosedProbeBackoff[0] {
-		t.Fatalf("first backoff wait = %v", next)
+	var elapsed time.Duration
+	triggers := []string{"closing-outcome"}
+	for i, step := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, time.Hour} {
+		if next := e.step(cfg); next != step {
+			t.Fatalf("step %d: next probe in %v, want %v", i, next, step)
+		}
+		e.clock.Store((elapsed + step - time.Millisecond).Milliseconds())
+		if next := e.step(cfg); next != time.Millisecond {
+			t.Fatalf("step %d: next probe in %v, want 1ms", i, next)
+		}
+		e.wantTriggers(triggers...)
+		elapsed += step
+		e.clock.Store(elapsed.Milliseconds())
+		triggers = append(triggers, "backoff")
 	}
-	e.wantTriggers("closing-outcome")
-	e.clock.Store(int64(5 * time.Second / time.Millisecond))
-	if next = e.step(cfg); next <= 0 {
-		t.Fatal("backoff must still be pending")
-	}
-	e.wantTriggers("closing-outcome")
-	e.clock.Store(int64(20 * time.Second / time.Millisecond))
-	e.step(cfg)
-	e.wantTriggers("closing-outcome", "backoff")
 	e.setMode("ok")
-	e.clock.Store(int64(2 * time.Minute / time.Millisecond))
+	if next := e.step(cfg); next != 0 || len(e.closed()) != 0 {
+		t.Fatalf("passing probe left next=%v, closed=%v", next, e.closed())
+	}
+	e.wantTriggers(triggers...)
+}
+
+func TestClosedBackendProbeLoopChangeProbesOnceBeforeBackoff(t *testing.T) {
+	t.Parallel()
+	e := newClosedProbeEnv(t, brokenRun("broken"))
+	e.setMode("unknown adapter flag")
+	cfg := e.cfg()
+	cfg.LoopSession, cfg.LoopDigest = "session-1", "digest-1"
 	e.step(cfg)
-	e.wantTriggers("closing-outcome", "backoff", "backoff")
+	e.step(cfg)
+	e.wantTriggers("closing-outcome")
+
+	cfg.LoopSession = "session-2"
+	e.step(cfg)
+	e.step(cfg)
+	e.wantTriggers("closing-outcome", "loop-change")
+	if len(e.closed()) != 1 {
+		t.Fatal("a failed fast-path probe reopened the backend")
+	}
+	cfg.LoopDigest = "digest-2"
+	e.setMode("ok")
+	e.step(cfg)
+	e.step(cfg)
+	e.wantTriggers("closing-outcome", "loop-change", "loop-change")
 	if len(e.closed()) != 0 {
-		t.Fatal("a passing backoff probe should reopen the backend")
+		t.Fatal("a passing fast-path probe must reopen the backend")
 	}
 }
 
-func TestClosedBackendProbeDoesNotBackOffOnAuthFailure(t *testing.T) {
+func TestClosedBackendProbeDoesNotReprobeQuotaFailure(t *testing.T) {
 	t.Parallel()
 	e := newClosedProbeEnv(t, brokenRun("broken"))
 	e.setMode("quota exceeded, billing required")
 	cfg := e.cfg()
 	if next := e.step(cfg); next != 0 {
-		t.Fatalf("auth/quota failure scheduled a backoff: %v", next)
+		t.Fatalf("quota failure scheduled a backoff: %v", next)
 	}
-	e.clock.Store(int64(time.Hour / time.Millisecond))
+	e.clock.Store(time.Hour.Milliseconds())
+	cfg.LoopSession, cfg.LoopDigest = "new-session", "new-digest"
 	e.step(cfg)
 	e.wantTriggers("closing-outcome")
 }
@@ -331,6 +360,7 @@ func TestClosedBackendProbeFalsifiedByRepeatRunsNoSubprocess(t *testing.T) {
 		return nil
 	}
 	e.step(cfg)
+	e.clock.Store((2 * time.Hour).Milliseconds())
 	e.step(cfg)
 	if ran.Load() != 0 {
 		t.Fatal("a falsified closure ran a subprocess")
@@ -414,6 +444,10 @@ func TestClosedBackendProbeSkipsActiveQuotaWindow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	e.step(e.cfg())
+	cfg := e.cfg()
+	cfg.LoopSession, cfg.LoopDigest = "new-session", "new-digest"
+	e.step(cfg)
+	e.clock.Store((30 * time.Minute).Milliseconds())
+	e.step(cfg)
 	e.wantTriggers()
 }

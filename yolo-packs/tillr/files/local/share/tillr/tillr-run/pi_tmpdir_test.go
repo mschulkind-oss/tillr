@@ -16,7 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestPiRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+func TestPiRunPinsTempDirsToScratchAndReleasesRunTmpDir(t *testing.T) {
 	prevFree := tmpspill.FreeSpaceFn
 	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return ^uint64(0), nil }
 	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
@@ -126,21 +126,17 @@ cat "$STUB_STREAM"
 		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
 	}
 	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
-	if !strings.HasPrefix(gotTmpDir, filepath.Join(runRoot, "tr-")) {
-		t.Fatalf("pi saw TMPDIR=%q, want %s/tr-*", gotTmpDir, runRoot)
+	if gotTmpDir != durableDir || gotGoTmp != durableDir {
+		t.Fatalf("pi saw TMPDIR=%q and GOTMPDIR=%q, want lane scratch %q", gotTmpDir, gotGoTmp, durableDir)
 	}
-	if gotRunTmpDir != gotTmpDir {
-		t.Fatalf("pi saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)
+	if !strings.HasPrefix(gotRunTmpDir, filepath.Join(runRoot, "tr-")) {
+		t.Fatalf("pi saw TILLR_RUN_TMPDIR=%q, want %s/tr-*", gotRunTmpDir, runRoot)
 	}
 	if gotNodeDisable != "1" {
 		t.Fatalf("pi saw NODE_DISABLE_COMPILE_CACHE=%q, want 1", gotNodeDisable)
 	}
-	if gotGoTmp != "__UNSET__" {
-		t.Fatalf("pi saw GOTMPDIR=%q, want unset", gotGoTmp)
-	}
-
-	if _, err := os.Stat(gotTmpDir); !os.IsNotExist(err) {
-		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotTmpDir, err)
+	if _, err := os.Stat(gotRunTmpDir); !os.IsNotExist(err) {
+		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotRunTmpDir, err)
 	}
 	if _, err := os.Stat(diskTmpDir); !os.IsNotExist(err) {
 		t.Fatalf("disk tmp directory %q was created on workspace (stat err=%v)", diskTmpDir, err)
@@ -328,7 +324,7 @@ printf 'inner\n' > "$TMPDIR/inner.log"
 	}
 }
 
-func TestCommandRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+func TestCommandRunPinsTempDirsToScratchAndReleasesRunTmpDir(t *testing.T) {
 	prevFree := tmpspill.FreeSpaceFn
 	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return ^uint64(0), nil }
 	t.Cleanup(func() { tmpspill.FreeSpaceFn = prevFree })
@@ -357,7 +353,7 @@ printf '%s\n%s\n%s\n%s' "${TMPDIR:-}" "${TILLR_RUN_TMPDIR:-}" "${NODE_DISABLE_CO
 printf 'cmd output\n' > "$TMPDIR/work.txt"
 `)
 	t.Setenv("STUB_SEEN_TMPDIR", seenTmpDir)
-	t.Setenv("GOTMPDIR", "/tmp/should-be-unset")
+	t.Setenv("GOTMPDIR", "/tmp/should-not-be-inherited")
 	t.Setenv("TILLR_RUN_TMPDIR", "")
 	runRoot := filepath.Join(dir, "tmp-root")
 	t.Setenv(tmpspill.RootEnv, runRoot)
@@ -392,6 +388,7 @@ printf 'cmd output\n' > "$TMPDIR/work.txt"
 		t.Fatalf("run ended with state=%q exit=%v, want exited/0", rec.State, rec.ExitCode)
 	}
 
+	durableDir := runner.ScratchDir(lane, req.RunID)
 	gotTmpDirBytes, err := os.ReadFile(seenTmpDir)
 	if err != nil {
 		t.Fatalf("reading recorded TMPDIR: %v", err)
@@ -401,19 +398,16 @@ printf 'cmd output\n' > "$TMPDIR/work.txt"
 		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
 	}
 	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
-	if !strings.HasPrefix(gotTmpDir, filepath.Join(runRoot, "tr-")) {
-		t.Fatalf("command saw TMPDIR=%q, want %s/tr-*", gotTmpDir, runRoot)
+	if gotTmpDir != durableDir || gotGoTmp != durableDir {
+		t.Fatalf("command saw TMPDIR=%q and GOTMPDIR=%q, want lane scratch %q", gotTmpDir, gotGoTmp, durableDir)
 	}
-	if gotRunTmpDir != gotTmpDir {
-		t.Fatalf("command saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)
+	if !strings.HasPrefix(gotRunTmpDir, filepath.Join(runRoot, "tr-")) {
+		t.Fatalf("command saw TILLR_RUN_TMPDIR=%q, want %s/tr-*", gotRunTmpDir, runRoot)
 	}
 	if gotNodeDisable != "1" {
 		t.Fatalf("command saw NODE_DISABLE_COMPILE_CACHE=%q, want 1", gotNodeDisable)
 	}
-	if gotGoTmp != "__UNSET__" {
-		t.Fatalf("command saw GOTMPDIR=%q, want unset", gotGoTmp)
-	}
-	if _, err := os.Stat(gotTmpDir); !os.IsNotExist(err) {
-		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotTmpDir, err)
+	if _, err := os.Stat(gotRunTmpDir); !os.IsNotExist(err) {
+		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotRunTmpDir, err)
 	}
 }

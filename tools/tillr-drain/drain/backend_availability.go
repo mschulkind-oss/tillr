@@ -29,7 +29,12 @@ func (l *Loop) startClosedProbeActor(ctx context.Context) func() {
 			<-actorCtx.Done()
 			return
 		}
-		cfg := policy.ClosedProbeConfig{Store: l.cfg.Store, Root: l.cfg.Root, Policy: l.currentPolicy, Now: l.cfg.Now,
+		session, err := l.ensureSessionID(l.cfg.Now())
+		if err != nil {
+			l.reportActorError(actorCtx, "closed-backend-probe", err)
+			return
+		}
+		cfg := policy.ClosedProbeConfig{LoopSession: session, LoopDigest: l.build.Digest, Store: l.cfg.Store, Root: l.cfg.Root, Policy: l.currentPolicy, Now: l.cfg.Now,
 			RecordOutcomes: RecordBackendOutcomes, ReadClosed: func(r *store.Reader) (map[string]backendOutcome, error) { return readInfrastructureClosedFrom(r, nil) },
 			Reportf: l.reportf}
 		for {

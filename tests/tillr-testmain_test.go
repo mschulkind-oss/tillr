@@ -381,7 +381,7 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 		})
 	}
 
-	var usesExec, usesCharterTemplateDir, usesCleanupBuiltUtilities, usesCleanupTemplates, usesSiblingBinaries bool
+	var usesExec, usesCleanupBuiltUtilities, usesCleanupTemplates, usesSiblingBinaries bool
 	usedSelectors := map[string]bool{}
 	usedIdents := map[string]bool{}
 	var extractedConsts []*ast.GenDecl
@@ -395,8 +395,6 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 			case *ast.Ident:
 				usedIdents[node.Name] = true
 				switch node.Name {
-				case "charterTemplateDir":
-					usesCharterTemplateDir = true
 				case "cleanupBuiltUtilities":
 					usesCleanupBuiltUtilities = true
 				case "cleanupTemplates":
@@ -461,8 +459,7 @@ func buildProbeSource(t *testing.T, path string, fset *token.FileSet, file *ast.
 	var strVars []string
 	for _, name := range []string{
 		"bin", "binDir", "gateBin", "itemBin", "wrapperBin", "viewBin",
-		"testBinPath", "testDefaultTraceDir", "testRepoRoot", "charterTemplateDir",
-		"judgeCandidateRoot",
+		"testBinPath", "testDefaultTraceDir", "testRepoRoot",
 	} {
 		if !lazySet[name] {
 			strVars = append(strVars, name)
@@ -511,6 +508,17 @@ func (b *probeBin) Cleanup() {
 		source.WriteString("var siblingBinaries = map[string]*probeBin{\"sibling\": newProbeBin(\"sibling\")}\n")
 	}
 
+	// Model directories created by tests in other files before runTests cleans them up.
+	cleanupDirs := []struct{ name, prefix string }{
+		{"charterTemplateDir", "tillr-item-charter-"},
+		{"judgeCandidateRoot", "judge-candidate-"},
+	}
+	for _, dir := range cleanupDirs {
+		if usedIdents[dir.name] {
+			fmt.Fprintf(&source, "var %s string\n", dir.name)
+		}
+	}
+
 	source.WriteString(`type suite struct{}
 func (*suite) Run() int {
 	if os.Getenv("RUN_OUTPUT_HELPER") != "1" && os.Getenv("TILLR_HELPER_KILL") == "" {
@@ -518,13 +526,17 @@ func (*suite) Run() int {
 			b.allocate()
 		}
 `)
-	if usesCharterTemplateDir {
-		source.WriteString(`		dir, err := os.MkdirTemp("", "tillr-item-charter-")
-		if err != nil {
-			panic(err)
+	for _, dir := range cleanupDirs {
+		if usedIdents[dir.name] {
+			fmt.Fprintf(&source, `		{
+			dir, err := os.MkdirTemp("", %q)
+			if err != nil {
+				panic(err)
+			}
+			%s = dir
 		}
-		charterTemplateDir = dir
-`)
+`, dir.prefix, dir.name)
+		}
 	}
 	source.WriteString(`	}
 	switch os.Getenv("PROBE_MODE") {

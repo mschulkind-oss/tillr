@@ -490,7 +490,7 @@ func TestPendingHistoryCompactsDoneWorksAndRehydratesOnReopen(t *testing.T) {
 	}
 }
 
-func TestPendingHistoryCachePrunesTerminalDoneWorksAndSharesUntouchedCOWMaps(t *testing.T) {
+func TestPendingHistoryCacheOmitsColdTerminalDoneWorksAndSharesUntouchedCOWMaps(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "prune.sqlite3")
 	t.Cleanup(internalplanner.SetPendingHistoryPruneThresholds(30, 10))
@@ -563,9 +563,9 @@ func TestPendingHistoryCachePrunesTerminalDoneWorksAndSharesUntouchedCOWMaps(t *
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Must retain all 5 active open items + at most 10 most-recent terminal Done works.
-	if len(snap1.Works) != activeCount+10 || len(snap1.ByRun) != activeCount+10 {
-		t.Fatalf("after terminal prune: len(Works)=%d len(ByRun)=%d, want %d", len(snap1.Works), len(snap1.ByRun), activeCount+10)
+	// A cold fold never loads settled terminal work, even when warm pruning would retain it.
+	if len(snap1.Works) != activeCount || len(snap1.ByRun) != activeCount {
+		t.Fatalf("cold fold: len(Works)=%d len(ByRun)=%d, want %d", len(snap1.Works), len(snap1.ByRun), activeCount)
 	}
 	for i := terminalCount; i < terminalCount+activeCount; i++ {
 		id := fmt.Sprintf("item-prune-%04d", i)

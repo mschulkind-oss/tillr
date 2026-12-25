@@ -200,8 +200,8 @@ func TestFailedLiveRunReopensLandedItemAndReconcilesDependents(t *testing.T) {
 	if got["unrelated"].Action != ActionDispatch {
 		t.Fatalf("unrelated = %+v, want dispatch", got["unrelated"])
 	}
-	if dep := got["landed-dep"]; dep.Action != ActionHold || dep.Reason != ReasonNotReady || dep.From != StateLanded {
-		t.Fatalf("landed-dep = %+v, want it left landed, never reverted or reopened", dep)
+	if dep, ok := got["landed-dep"]; ok {
+		t.Fatalf("inert landed dependent was planned: %+v", dep)
 	}
 
 	// The reopened item's worker is briefed from the scrubbed log, staged under the run's

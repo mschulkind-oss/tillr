@@ -145,7 +145,6 @@ func TestPlanTransitionPayloadCountsTerminalRuns(t *testing.T) {
 		"item_exhausted": {drain.ActionDispatch, "queued", "running", 3},
 		"item_failover":  {drain.ActionHold, "held", "", 2},
 		"item_hold":      {drain.ActionHold, "held", "", 1},
-		"item_landed":    {drain.ActionHold, "landed", "", 2},
 		"item_retry":     {drain.ActionRetry, "queued", "running", 2},
 	}
 	if len(decisions) != len(want) {

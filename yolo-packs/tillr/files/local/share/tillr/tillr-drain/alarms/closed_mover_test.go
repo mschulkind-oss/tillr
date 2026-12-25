@@ -135,13 +135,13 @@ func TestClosedBackendAlarmProjectsEachMoverPhase(t *testing.T) {
 			t.Errorf("%s: alarm line lacks mover or probe status: %s", p.backend, line)
 		}
 	}
-	// Backoff exhausted: four failed loop probes on one digest stop retrying and escalate.
+	// The mover stays live after the retry delay reaches the one-hour cap.
 	closeBackend(t, db, "spent")
 	for i := 0; i < 4; i++ {
 		probeEvent(t, db, "spent", int64(3000+i), transient)
 	}
-	if a := readClosed(t, path)[Closed+":spent"]; a.Phase != PhaseEscalated || a.Mover != "operator-session" {
-		t.Errorf("exhausted backoff: %+v", a)
+	if a := readClosed(t, path)[Closed+":spent"]; a.Phase != PhaseBackoff || a.Mover != "drain" || !strings.Contains(a.Command, "20:00:03") {
+		t.Errorf("capped backoff: %+v", a)
 	}
 }
 

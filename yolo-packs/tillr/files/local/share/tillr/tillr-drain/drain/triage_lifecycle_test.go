@@ -101,9 +101,10 @@ func TestTriageTerminalItemsNeverDispatch(t *testing.T) {
 				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id='item-request'`, state)
 				return err
 			})
-			d := findTriagePlan(t, l, "item-request").decision
-			if d.RunRequest != nil || d.BlockConflict != nil {
-				t.Fatalf("terminal triaged: %+v", d)
+			for _, p := range mustPlan(t, l) {
+				if p.decision.ItemID == "item-request" {
+					t.Fatalf("inert terminal item was planned: %+v", p.decision)
+				}
 			}
 		})
 	}

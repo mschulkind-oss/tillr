@@ -29,10 +29,12 @@ const (
 
 // ProbeProvenance says who ran a probe, why, and how its command was chosen.
 type ProbeProvenance struct {
-	Actor        string
-	Trigger      string
-	InputsDigest string
-	Route        string
+	Actor                   string
+	Trigger                 string
+	InputsDigest            string
+	Route                   string
+	LoopSession, LoopDigest string
+	now                     func() time.Time
 	// ExpectClosingSeq, when set, is the closing outcome the probe was started
 	// for. A probe that finds a different (newer) closure at record time is
 	// discarded, so a probe older than a newer closure cannot reopen it.
@@ -55,6 +57,8 @@ type BackendProbePayload struct {
 	ClosingRunID      string `json:"closing_run_id,omitempty"`
 	InputsDigest      string `json:"inputs_digest,omitempty"`
 	Route             string `json:"route,omitempty"`
+	LoopSession       string `json:"loop_session,omitempty"`
+	LoopDigest        string `json:"loop_digest,omitempty"`
 	ExitCode          int    `json:"exit_code"`
 	DurationMS        int64  `json:"duration_ms"`
 	Summary           string `json:"summary,omitempty"`

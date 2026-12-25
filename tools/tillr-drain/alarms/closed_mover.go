@@ -21,7 +21,6 @@ const (
 	PhaseEscalated   = "escalated"
 	probeActorDrain  = "drain"
 	probeFalsified   = "falsified-by-repeat"
-	backoffAttempts  = 3
 	closedWatchRule  = "drain-backend-closed"
 	operatorSession  = "operator-session"
 	ownerMover       = "owner"
@@ -38,6 +37,7 @@ const ProbeFailureAuth = "auth"
 var (
 	explicitLoginFailure = regexp.MustCompile(`(?i)(?:\bclaude\s+)?\bauth\s+login\b|not logged in`)
 	quotaBillingFailure  = regexp.MustCompile(`(?i)billing|payment|subscription|quota`)
+	rateLimitFailure     = regexp.MustCompile(`(?i)rate[ _-]*limit|\b429\b|too many requests`)
 	generalAuthFailure   = regexp.MustCompile(`(?i)unauthori[sz]ed|forbidden|\b40[13]\b|credential|invalid[ _-]?(?:api[ _-]?)?key|expired|permission denied|login`)
 	managedSettingsHint  = regexp.MustCompile(`(?i)remote managed settings|managed settings.{0,80}(?:could not be loaded|failed to load|requires?)`)
 	claudeAuthLoginCmd   = regexp.MustCompile(`(?i)\bclaude\s+auth\s+login\b`)
@@ -99,6 +99,18 @@ func (c ProbeAuthClassification) GuidanceForBackend(backend string) string {
 func TransientSummary(summary string) bool {
 	nonTransient := ClassifyProbeAuth("", summary).FailureClass == ProbeFailureAuth || quotaBillingFailure.MatchString(summary)
 	return !nonTransient && transientFailure.MatchString(summary)
+}
+
+// QuotaProbeFailure identifies quota or rate-limit refusals, which the smoke
+// probe scheduler must not retry independently of quota admission.
+func QuotaProbeFailure(summary string) bool {
+	return quotaBillingFailure.MatchString(summary) || rateLimitFailure.MatchString(summary)
+}
+
+// ClosedProbeRetryDelay returns the delay after the given number of failures.
+func ClosedProbeRetryDelay(failures int) time.Duration {
+	delays := [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+	return delays[min(failures, len(delays))-1]
 }
 
 // ProbeStatus is the latest drain.backend-probe recorded since a closure. FailureClass
@@ -174,7 +186,7 @@ func closedMover(r *store.Reader, backend string, closeSeq int64) (phase, mover,
 			probe.Guidance = ClassifyProbeAuth(last.p.Trigger, last.p.Summary).GuidanceForBackend(backend)
 		}
 	}
-	if last.p.Trigger != probeFalsified && TransientSummary(last.p.Summary) {
+	if !last.p.Success && last.p.Actor == probeActorDrain && last.p.Trigger != probeFalsified && !QuotaProbeFailure(last.p.Summary) {
 		attempts := 0
 		for i := len(facts) - 1; i >= 0; i-- {
 			f := facts[i].p
@@ -183,11 +195,14 @@ func closedMover(r *store.Reader, backend string, closeSeq int64) (phase, mover,
 			}
 			attempts++
 		}
-		if attempts <= backoffAttempts {
-			return PhaseBackoff, "drain", probeOwedCommand, probe, nil
+		next := "the loop will probe again at " + easternTime(last.at.Add(ClosedProbeRetryDelay(attempts)))
+		if TransientSummary(last.p.Summary) {
+			return PhaseBackoff, "drain", next, probe, nil
 		}
+		// A retry does not replace triage and escalation for non-transient faults.
+		defer func() { command += "; " + next }()
 	}
-	// A failed probe that will not retry on its own: read the closure's alert episode.
+	// Read the closure's alert episode for faults that need repair or escalation.
 	var state, item, escalatedTo, action, question string
 	err = watch.ReadSidecarOrStore(context.Background(), r.StorePath(), r, func(q watch.StateQuerier) error {
 		return q.QueryRow(`SELECT COALESCE(NULLIF(triage_state,''),'untriaged'), COALESCE(tracking_item_id,''), COALESCE(escalated_to,''),

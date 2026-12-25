@@ -14,11 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// TestPiRunSpillsGoTmpDirUnderTmpPressure runs a pi stub while /tmp reports almost no free
-// space. The child must get GOTMPDIR under the spill root (TILLR_TMP_SPILL_DIR here), and the spill directory
-// must be gone once the run has exited. The pi adapter sets TMPDIR itself from
-// TILLR_RUN_TMPDIR, so TMPDIR is not asserted here.
-func TestPiRunSpillsGoTmpDirUnderTmpPressure(t *testing.T) {
+func TestPiRunPinsTempDirsToScratchUnderTmpPressure(t *testing.T) {
 	ensureTillrRunBin(t)
 	prevFree := tmpspill.FreeSpaceFn
 	tmpspill.FreeSpaceFn = func(string) (uint64, error) { return 0, nil }
@@ -115,12 +111,13 @@ cat "$STUB_STREAM"
 	if len(lines) != 2 {
 		t.Fatalf("recorded temp dirs = %q, want 2 lines", string(gotBytes))
 	}
-	spillRoot := filepath.Join(dir, "spill") + string(os.PathSeparator)
-	if !strings.HasPrefix(lines[1], spillRoot) {
-		t.Fatalf("pi saw GOTMPDIR=%q, want a directory under %s", lines[1], spillRoot)
+	want := runner.ScratchDir(lane, req.RunID)
+	if lines[0] != want || lines[1] != want {
+		t.Fatalf("pi saw TMPDIR=%q and GOTMPDIR=%q, want lane scratch %q", lines[0], lines[1], want)
 	}
-	if _, err := os.Stat(lines[1]); !os.IsNotExist(err) {
-		t.Fatalf("spill directory %q survived the run (stat err=%v)", lines[1], err)
+	spills, err := os.ReadDir(filepath.Join(dir, "spill"))
+	if err != nil || len(spills) != 0 {
+		t.Fatalf("spill root should exist but be empty after run: entries=%v err=%v", spills, err)
 	}
 	if _, err := os.Stat(filepath.Join(lane, ".tillr")); !os.IsNotExist(err) {
 		t.Fatalf("lane .tillr survived the run (stat err=%v)", err)

@@ -75,10 +75,13 @@ CREATE INDEX IF NOT EXISTS events_pending_item ON events(` + directItemSQL + `) 
 `
 
 func init() {
-	if err := store.RegisterDDL("active-item-work", DDL+historyIndexDDL); err != nil {
+	if err := store.RegisterDDL("active-item-work", DDL+historyIndexDDL+settlementDDL); err != nil {
 		panic(err)
 	}
-	if err := store.RegisterTableBackfill("active-item-work", "active_item_work", Rebuild); err != nil {
+	if err := store.RegisterTableBackfill("active-item-work", "active_item_work", rebuildActiveProjection); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterTableBackfill("active-item-work", "pending_dispatch_runs", backfillPendingDispatchRuns); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterAppendHook(projectAppend); err != nil {
@@ -94,9 +97,15 @@ var pendingKinds = func() map[string]bool {
 	return out
 }()
 
-// Rebuild deterministically replaces the active pending-work projection and records
-// the source head and the rebuild marker in the same state.db transaction.
+// Rebuild replaces both pending-work projections in the same state.db transaction.
 func Rebuild(ctx context.Context, tx store.MigrationExec) error {
+	if err := rebuildActiveProjection(ctx, tx); err != nil {
+		return err
+	}
+	return backfillPendingDispatchRuns(ctx, tx)
+}
+
+func rebuildActiveProjection(ctx context.Context, tx store.MigrationExec) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM active_item_pending_events`); err != nil {
 		return err
 	}
@@ -287,6 +296,10 @@ func catchUp(tx *store.Tx, head, through int64) error {
 
 // project applies one event to the projection rows, without moving the recorded head.
 func project(tx *store.Tx, e event.Event, seq int64) error {
+	e.Seq = seq
+	if err := projectDispatch(tx, e); err != nil {
+		return err
+	}
 	itemID, err := itemForAppend(tx, e)
 	if err != nil || itemID == "" {
 		return err
@@ -518,19 +531,26 @@ func rawPayload(payload json.RawMessage) string {
 	return string(payload)
 }
 
-// ReadEvents reads the active projection. itemIDs limits the result to the planner's active
-// item set; an empty set is the complete active projection. A reader cannot write, so what
+// ReadEvents reads the active projection and outstanding terminal work. itemIDs limits
+// the result to named items; an empty set reads all work. A reader cannot write, so what
 // the next hooked append will catch up is read from the log here: the history of active
 // items with no row (or of all of them, before the one-time rebuild), and events appended
 // since the recorded head.
 func ReadEvents(r *store.Reader, itemIDs []string) ([]event.Event, error) {
+	hasItems, err := hasTable(r, "items")
+	if err != nil {
+		return nil, err
+	}
 	query := `SELECT p.seq,p.ts,p.kind,p.object_type,p.object_id,p.revision,p.payload
 FROM active_item_pending_events p
-JOIN active_item_work a ON a.item_id=p.item_id`
+JOIN active_item_work a ON a.item_id=p.item_id WHERE 1=1`
+	if hasItems {
+		query += ` AND NOT EXISTS (SELECT 1 FROM items i WHERE i.item_id=p.item_id AND i.state IN (` + terminalStates + `))`
+	}
 	args := []any{}
 	wanted := make(map[string]bool, len(itemIDs))
 	if len(itemIDs) != 0 {
-		query += ` WHERE p.item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
+		query += ` AND p.item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
 		for _, id := range itemIDs {
 			args = append(args, id)
 			wanted[id] = true
@@ -540,9 +560,8 @@ JOIN active_item_work a ON a.item_id=p.item_id`
 	if err != nil {
 		return nil, err
 	}
-	hasItems, err := hasTable(r, "items")
-	if err != nil || !hasItems {
-		return projected, err
+	if !hasItems {
+		return projected, nil
 	}
 	head, err := projectedHead(r)
 	if err != nil {
@@ -552,23 +571,17 @@ JOIN active_item_work a ON a.item_id=p.item_id`
 	if err != nil {
 		return nil, err
 	}
-	var late []event.Event
 	missing, err := unprojectedItems(r, itemIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(missing) != 0 {
-		history, err := historySQL(r)
-		if err != nil {
-			return nil, err
-		}
-		for _, itemID := range missing {
-			events, err := queryEvents(r, `SELECT seq,ts,kind,object_type,object_id,revision,payload FROM events WHERE seq IN (`+history+`)`, itemID, through)
-			if err != nil {
-				return nil, err
-			}
-			late = append(late, events...)
-		}
+	settling, err := terminalItems(r, wanted)
+	if err != nil {
+		return nil, err
+	}
+	late, err := itemEvents(r, append(missing, settling...), through)
+	if err != nil {
+		return nil, err
 	}
 	if head < through {
 		gap, err := gapEvents(r, head, through)

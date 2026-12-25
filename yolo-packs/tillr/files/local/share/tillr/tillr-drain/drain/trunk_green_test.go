@@ -1887,10 +1887,17 @@ func TestBetweenNodeConflictReturnsRetainedCheckoutToProducer(t *testing.T) {
 			if got := stageTick(); got != nil {
 				t.Fatalf("conflicting candidate staged: reason=%s base=%s head=%s (candidate %s, old base %s, trunk %s)\n%s", got.Reason, got.NodeBaseSHA, l.headOf(ctx, itemID), conflicting, base, tip, report.String())
 			}
-			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != conflicting {
-				t.Fatalf("conflict did not leave the existing checkout at %s: %s", conflicting, got)
+			wantHead := tip
+			if state == "previously-recorded-return" {
+				// Do not repeat a return already recorded by an older drain.
+				wantHead = conflicting
+			} else if got := runGit(t, f.root, "rev-parse", preservedPrefix+priorRun+"^1"); got != conflicting {
+				t.Fatalf("preserved conflict parent = %s, want %s", got, conflicting)
 			}
-			// The next process sees only the persisted refusal, handoff and warm checkout.
+			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != wantHead {
+				t.Fatalf("checkout after conflict return = %s, want %s", got, wantHead)
+			}
+			// The next process sees only the persisted refusal, handoff and checkout.
 			_, l = passFixtureForExisting(t, f)
 			configure(l)
 			staged := stageTick()

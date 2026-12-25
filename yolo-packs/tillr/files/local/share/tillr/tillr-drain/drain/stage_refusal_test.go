@@ -466,6 +466,10 @@ func TestABrokenTemplateStillFailsTheWholeStageAndBacksOff(t *testing.T) {
 	if stop != "" {
 		t.Fatalf("the tick stopped %q, want the batch to be reported and retried", stop)
 	}
+	loop.workers.Wait()
+	if stop, err := loop.drainCompletions(context.Background(), &result); stop != "" || err != nil {
+		t.Fatalf("collecting staging failures: stop=%q err=%v", stop, err)
+	}
 	if len(steps.items()) != 0 {
 		t.Fatalf("a batch with no stagable item dispatched %v", steps.items())
 	}
