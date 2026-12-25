@@ -28,7 +28,8 @@ func ceilingClassifyCases() []ceilingClassifyCase {
 	return []ceilingClassifyCase{
 		{name: "26-test package unnarrowed", command: "go -C tools/fixmod test ./big", flagged: true},
 		{name: "bare -C into the 26-test package", command: "go -C tools/fixmod/big test", flagged: true},
-		{name: "two 13-test packages together", command: "go -C tools/fixmod test ./a ./b", flagged: true},
+		{name: "two 13-test packages together", command: "go -C tools/fixmod test ./a ./b"},
+		{name: "one of two packages over the ceiling", command: "go -C tools/fixmod test ./a ./big", flagged: true},
 		{name: "26-test package with a non-narrowing -run", command: "go -C tools/fixmod test ./big -run '.*'", flagged: true},
 		{name: "26-test package with a narrowing -run", command: "go -C tools/fixmod test ./big -run '^(TestX)$'"},
 		{name: "26-test package with -exec true", command: "go -C tools/fixmod test ./big -exec true"},

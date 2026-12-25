@@ -63,7 +63,8 @@
         "TestWhyLoadsTheShippedExamplePolicyReadOnly"
       ],
       "github.com/mschulkind-oss/tillr-land": [
-        "TestRecordedVerdictExampleREADME"
+        "TestRecordedVerdictExampleREADME",
+        "TestTwoFullClonesScopeOwnershipAcrossSharedLockDir"
       ],
       "github.com/mschulkind-oss/tillr-run": [
         "TestDrainCurrentPackBinaryPropagatesTillrRunBin",

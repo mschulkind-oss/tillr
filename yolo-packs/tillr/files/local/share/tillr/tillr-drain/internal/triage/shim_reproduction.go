@@ -1265,7 +1265,7 @@ func goTestRunNarrows(pattern string) bool {
 // rest (the go test arguments after `test`, `...` patterns excluded) run from dir (relative to
 // root, or root when empty), as shim__go_judge decides it. A pass flag or a narrowing -run exempts
 // the command, and so does a module listed in [lanes] whole_suite_modules. Otherwise the test
-// functions declared directly in each named directory are summed and compared with the ceiling.
+// functions declared directly in each named directory are compared with the per-package ceiling.
 // Import-path arguments count zero, a directory that does not exist counts zero, and no package
 // argument means `.`.
 func goTestOverCeiling(root, dir string, rest []string) bool {
@@ -1328,16 +1328,21 @@ func goTestOverCeiling(root, dir string, rest []string) bool {
 	if containsString(modules, module) {
 		return false
 	}
-	var total int64
 	for _, p := range pkgs {
+		var pkgDir string
 		switch {
 		case p == "." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../"):
-			total += shimPackageTestCount(filepath.Join(base, filepath.FromSlash(p)))
+			pkgDir = filepath.Join(base, filepath.FromSlash(p))
 		case strings.HasPrefix(p, "/"):
-			total += shimPackageTestCount(p)
+			pkgDir = p
+		default:
+			continue
+		}
+		if shimPackageTestCount(pkgDir) > ceiling {
+			return true
 		}
 	}
-	return total > ceiling
+	return false
 }
 
 // goModuleRelDir answers the repository-relative directory (slash-separated, "." for the root) of
