@@ -1653,3 +1653,152 @@ func TestConditionWaitHoldsRewriteCallDesignDispatch(t *testing.T) {
 		t.Fatalf("after the wait, design call planned as (%s, %q, run=%v), want condition-wait hold without a run request", d.Action, d.Reason, d.RunRequest != nil)
 	}
 }
+
+// settleCommittedAnswerThenDispatchCheck commits a conflict answer, settles answer so it advances
+// to check, and dispatches check from answer's candidate. It returns the check decision, the
+// base, and answer's committed head and run ID.
+func settleCommittedAnswerThenDispatchCheck(t *testing.T) (refusalLoopFixture, *Loop, Decision, string, string, string) {
+	t.Helper()
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+	l.cfg.Steps = steps
+	d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+	lane := l.lanePath(d.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	// Append to the brief rather than rewrite it: an answer must keep the block's directive.
+	briefPath := filepath.Join(lane, "briefs", "item-a.md")
+	brief, err := os.ReadFile(briefPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, briefPath, string(brief)+"\nClarified c1.\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer")
+
+	ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+	answerHead := runGit(t, lane, "rev-parse", "HEAD")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+	if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+		t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &LoopResult{})
+
+	var checkDec Decision
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		checkDec = works["item-a"].Decision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if checkDec.NodeIndex != 1 || checkDec.RunRequest == nil {
+		t.Fatalf("check dispatch = %+v, want node 1", checkDec)
+	}
+	return f, l, checkDec, base, answerHead, d.RunRequest.RunID
+}
+
+// A conflict-answer check that exits without a verdict must not discard answer's committed
+// candidate. The first such exit restarts check once against that candidate in a fresh session;
+// a repeat holds the item on a judge-unreadable fault. Answer is never restarted from clean trunk.
+func TestConflictAnswerCheckNoVerdictPreservesCommittedCandidate(t *testing.T) {
+	obstacle := "The check cannot run.\n" +
+		"OBSTACLE: tooling\n" +
+		"COMMAND: go test ./drain -run '^TestSlow$'\n" +
+		"EVIDENCE: the test hangs\n" +
+		"PATHS: tools/tillr-drain/drain/workflow.go\n" +
+		"RESULT: blocked\n"
+	cases := []struct {
+		name       string
+		report     string
+		missingRef bool
+	}{
+		{name: "blocked with tooling obstacle", report: obstacle},
+		{name: "failed without verdict", report: "The check failed before writing a verdict.\nRESULT: failed\n"},
+		{name: "empty report", report: ""},
+		{name: "report file absent", report: "", missingRef: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, checkDec, base, answerHead, answerRunID := settleCommittedAnswerThenDispatchCheck(t)
+			lane := l.lanePath(checkDec.LaneID)
+			ctx := context.Background()
+
+			// First exit: check exits without a verdict.
+			rec := makeTerminalRunRecord(t, checkDec, tc.report, l.cfg.Now().UTC())
+			if tc.missingRef {
+				rec.ArtifactRefs = []run.ArtifactRef{{Kind: "report", Ref: filepath.Join(t.TempDir(), "absent.md")}}
+			}
+			var res LoopResult
+			if handled, err := l.settleNode(ctx, checkDec, rec, tc.report, base, &res, false); err != nil || !handled {
+				t.Fatalf("check settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			c, ok := conflictOf(t, f, "item-a")
+			if !ok || c.Status != "awaiting" || c.WaitingOn != "design" {
+				t.Fatalf("conflict = %+v (ok=%v), want awaiting/design", c, ok)
+			}
+			if strings.Contains(c.Text, "named no next actor") {
+				t.Fatalf("check exit was misread as an empty design run:\n%s", c.Text)
+			}
+			if got := runGit(t, lane, "rev-parse", "HEAD"); got != answerHead {
+				t.Fatalf("lane HEAD = %s, want answer's committed candidate %s", got, answerHead)
+			}
+			if got := runGit(t, lane, "rev-parse", pinRef(answerRunID)); got != answerHead {
+				t.Fatalf("answer pin = %s, want %s", got, answerHead)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, checkDec.LaneID)
+				return err
+			})
+			restarted := decisionFor(t, l, "item-a")
+			pending := pendingForTest(t, f, "item-a").Decision
+			if restarted.decision.Action != ActionDispatch || restarted.decision.Workflow == nil || restarted.decision.Workflow.Name != "conflict-answer" || restarted.decision.NodeIndex != 1 {
+				t.Fatalf("after first check exit = %+v, want conflict-answer check (node 1) redispatch, never answer from trunk", restarted.decision)
+			}
+			if restarted.decision.NodeBaseSHA != answerHead {
+				t.Fatalf("restarted check NodeBaseSHA = %s, want answer's committed candidate %s", restarted.decision.NodeBaseSHA, answerHead)
+			}
+			if !strings.Contains(restarted.decision.RunRequest.RunID, "check-blocked") {
+				t.Fatalf("restarted check run = %s, want a check-blocked restart", restarted.decision.RunRequest.RunID)
+			}
+			if pending.RunRequest.SessionTurn {
+				t.Fatalf("restarted check kept a warm session; want a fresh session")
+			}
+
+			// Repeat exit: the restarted check also exits without a verdict.
+			repeatRec := makeTerminalRunRecord(t, restarted.decision, tc.report, l.cfg.Now().UTC())
+			if tc.missingRef {
+				repeatRec.ArtifactRefs = []run.ArtifactRef{{Kind: "report", Ref: filepath.Join(t.TempDir(), "absent.md")}}
+			}
+			if handled, err := l.settleNode(ctx, restarted.decision, repeatRec, tc.report, base, &res, false); err != nil || !handled {
+				t.Fatalf("repeat check settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			c, _ = conflictOf(t, f, "item-a")
+			if c.Status != "awaiting" || c.WaitingOn != "design" {
+				t.Fatalf("conflict after repeat = %+v, want awaiting/design", c)
+			}
+			// The hold resets the lane, so answer's candidate is kept by its pin ref, not by HEAD.
+			if got := runGit(t, lane, "rev-parse", pinRef(answerRunID)); got != answerHead {
+				t.Fatalf("answer pin after repeat = %s, want %s", got, answerHead)
+			}
+			held := decisionFor(t, l, "item-a")
+			if held.decision.Action == ActionDispatch && held.decision.NodeIndex == 0 {
+				t.Fatalf("repeat check exit restarted answer from trunk: %+v", held.decision)
+			}
+			if held.decision.Action != ActionHold || held.decision.Reason != ReasonJudgeUnreadable {
+				t.Fatalf("decision after repeat = %+v, want ActionHold/%s", held.decision, ReasonJudgeUnreadable)
+			}
+		})
+	}
+}

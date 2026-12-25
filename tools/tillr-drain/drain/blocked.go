@@ -373,6 +373,11 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		}
 	}
 	if d.BlockConflict != nil {
+		if isConflictAnswerNode(d, "check") {
+			// A check node's non-verdict exits settle in settleConflictCheckNoVerdict. Reaching
+			// here would reset the conflict to an empty design run and discard answer's candidate.
+			return fmt.Errorf("conflict-answer check node %s reached reportedBlock; it must settle through settleConflictCheckNoVerdict", d.ItemID)
+		}
 		c := *d.BlockConflict
 		c.Text += "\n\nDesign run " + d.RunRequest.RunID + ":\n" + text
 		// Only a report that settles an answer sets the answer; any other report, such as a

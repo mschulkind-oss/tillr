@@ -1254,6 +1254,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		// An exit-zero agent run with no report is a refusal to its builder, never a read
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
+			if isConflictAnswerNode(d, "check") {
+				return true, l.settleConflictCheckNoVerdict(ctx, d, rec, base, target, head, footer, log, result)
+			}
 			return true, l.refuseReportMissing(ctx, d, rec, target, base, nodeBase, head, result)
 		}
 	}
@@ -1365,6 +1368,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 		}
 		if rec.State == run.StateExited && !readableFooter(footer) && !noChangeAllowed && !(d.WorkflowSource == "implicit" && effectiveAccess == "write" && !l.nonLanding && strings.TrimSpace(dirty) != "") {
+			if isConflictAnswerNode(d, "check") {
+				return true, l.settleConflictCheckNoVerdict(ctx, d, rec, base, target, head, footer, log, result)
+			}
 			repeats, err := l.unreadReportRepeats(ctx, d, rec)
 			if err != nil {
 				return true, err
@@ -1557,6 +1563,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 		if footer != "done" && footer != "failed" && !noChangeAllowed {
+			if isConflictAnswerNode(d, "check") {
+				return true, l.settleConflictCheckNoVerdict(ctx, d, rec, base, target, head, footer, log, result)
+			}
 			if footer == "blocked" || footer == "trunk-broken" {
 				if d.WorkflowSource == "implicit" || (d.Workflow != nil && d.Workflow.Name == "single-worker") {
 					return false, nil
@@ -1602,6 +1611,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		checkBase = l.workerForkPoint(ctx, Candidate{Worktree: target, BaseSHA: checkBase, HeadSHA: head})
 		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, verdictOutputErr)
 		failedCheckHasContradiction = verdictErr == nil && verdict.Verdict == conflictcheck.OutcomeContradiction
+	}
+	if isConflictAnswerNode(d, "check") && stage.Kind == "agent" && footer == "failed" && !failedCheckHasContradiction {
+		return true, l.settleConflictCheckNoVerdict(ctx, d, rec, base, target, head, footer, log, result)
 	}
 	if !failedCheckHasContradiction && (failedCommand || (stage.Kind == "agent" && (footer == "failed" || judgeRejected))) {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
@@ -2678,6 +2690,46 @@ func (l *Loop) tryApplyConflictCorrections(ctx context.Context, d Decision, rec 
 	}
 	l.reportf("loop: %s applied %d mechanical conflict check correction(s) at %s\n", d.ItemID, len(verdict.Corrections), shortSHA(fixupHead))
 	return true, fixupHead, nil
+}
+
+// settleConflictCheckNoVerdict settles a conflict-answer@v1 check node that ended without a
+// verdict: RESULT: blocked (such as OBSTACLE: tooling), RESULT: trunk-broken, RESULT: failed, or no
+// readable report. Answer's committed candidate is kept on every path. The first such exit
+// restarts check once in a fresh session against that candidate. A repeat holds the item on
+// ReasonJudgeUnreadable. It never reaches reportedBlock, which would reset the conflict to an empty
+// design run and restart answer from clean trunk (D-CACB2, D-CACB3).
+func (l *Loop) settleConflictCheckNoVerdict(ctx context.Context, d Decision, rec run.Record, base, target, head, footer, log string, result *LoopResult) error {
+	stage := d.Workflow.Stages[d.NodeIndex]
+	state := "RESULT: " + footer
+	if footer == "" {
+		state = "no readable report"
+	}
+	detail := "node " + stage.ID + " exited without a verdict (" + state + ")"
+	if obs := parseObstacle(log); obs.Problem == "" && obs.Kind != "" {
+		detail += ": " + strings.Join(strings.Fields(formatObstacleReport(obs)), " ")
+	}
+	if strings.Contains(rec.RunID, "-check-blocked") || d.Reason == "workflow-node-check-blocked" {
+		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+			return err
+		}
+		cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head}
+		if err := l.holdJudge(ctx, cand, rec.RunID, ReasonJudgeUnreadable, detail, result); err != nil {
+			return err
+		}
+		if err := l.holdItemFault(ctx, cand, ReasonJudgeUnreadable, detail); err != nil {
+			return err
+		}
+		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+			return retainedAfter(d.LaneID, stop)
+		}
+		return l.markExamined(ctx, d)
+	}
+	// First non-verdict exit: one fresh check session against answer's preserved candidate.
+	req := *d.RunRequest
+	req.FreshSession = true
+	d.RunRequest = &req
+	d.UnreadFooter, d.UnreadReportRestart = "", false
+	return l.recordWorkflowRestart(ctx, d, base, rec, "check-blocked", detail, false)
 }
 
 func (l *Loop) validateConflictCheckVerdict(ctx context.Context, target, base, head, runID string, outputErr error) (conflictcheck.Verdict, error) {

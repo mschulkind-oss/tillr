@@ -2,8 +2,6 @@ package drain
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -81,7 +79,7 @@ func TestADesignAnswerToolingObstacleRetryRaisesNextDesignDispatch(t *testing.T)
 // A tooling obstacle from the read-only check is a failure of the check, not a failure of
 // the design answer that preceded it. Retrying the check must pin the same candidate head
 // and resume at check rather than discarding the answer and dispatching design again.
-func TestConflictAnswerCheckToolingObstacleRetryKeepsCommittedAnswer(t *testing.T) {
+func TestConflictAnswerCheckToolingObstacleHoldsCommittedAnswer(t *testing.T) {
 	ctx := context.Background()
 	f, l := conflictAnswerFixture(t, true)
 	l.cfg.Lanes = []string{"lane-1"}
@@ -133,45 +131,47 @@ func TestConflictAnswerCheckToolingObstacleRetryKeepsCommittedAnswer(t *testing.
 		t.Fatalf("check settleNode = (%v, %v), want (true, nil)", handled, err)
 	}
 	c, ok := conflictOf(t, f, "item-a")
-	if !ok || c.Status != "awaiting" || c.WaitingOn != "design" || c.DesignRunID != check.RunRequest.RunID {
-		t.Fatalf("tooling hold changed the committed answer's conflict state: %+v (ok=%v)", c, ok)
+	if !ok || c.Status != "awaiting" || c.WaitingOn != "design" {
+		t.Fatalf("tooling exit changed the committed answer's conflict state: %+v (ok=%v)", c, ok)
 	}
 	if strings.Contains(c.Text, "named no next actor") || strings.Contains(c.Text, "The design seat is dispatched again") {
 		t.Fatalf("check tooling obstacle was misclassified as an empty answer: %s", c.Text)
 	}
-
-	retry, err := retryDesignRun(t, f, l, check.RunRequest.RunID)
-	if err != nil {
-		t.Fatalf("retry check run: %v", err)
-	}
-	if retry.ReraisesConflict != "" {
-		t.Fatalf("check retry re-raised the conflict: %+v", retry)
-	}
-	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "awaiting" || c.DesignRunID != check.RunRequest.RunID {
-		t.Fatalf("check retry discarded the waiting conflict: %+v (ok=%v)", c, ok)
+	if got := runGit(t, lane, "rev-parse", "HEAD"); got != answerHead {
+		t.Fatalf("tooling exit moved the lane off the committed answer: HEAD=%s, want %s", got, answerHead)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, check.LaneID)
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
 		return err
 	})
-	planned := decisionFor(t, l, "item-a")
-	next := planned.decision
-	if next.Action != ActionDispatch || next.Workflow == nil || next.Workflow.Name != "conflict-answer" || next.NodeIndex != 1 {
-		t.Fatalf("tooling retry did not resume the check node: %+v", next)
+
+	// The first non-verdict exit restarts check once, in a fresh session, against answer's candidate.
+	restarted := decisionFor(t, l, "item-a").decision
+	if restarted.Action != ActionDispatch || restarted.Workflow == nil || restarted.Workflow.Name != "conflict-answer" || restarted.NodeIndex != 1 {
+		t.Fatalf("first tooling exit did not restart check: %+v", restarted)
 	}
-	if next.AnswerRunID != d.RunRequest.RunID || next.RetryCandidate == nil || next.RetryCandidate.HeadSHA != answerHead || next.NodeBaseSHA != answerHead {
-		t.Fatalf("tooling retry did not preserve answer %s at %s: answer=%q candidate=%+v nodeBase=%s", d.RunRequest.RunID, answerHead, next.AnswerRunID, next.RetryCandidate, next.NodeBaseSHA)
+	if restarted.NodeBaseSHA != answerHead {
+		t.Fatalf("restarted check base = %s, want committed answer %s", restarted.NodeBaseSHA, answerHead)
 	}
-	l.cfg.Stage = &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
-	ok, work, err := l.applyPlan(ctx, planned, base, l.cfg.Now())
-	if err != nil || !ok {
-		t.Fatalf("applyPlan check retry: ok=%v err=%v", ok, err)
+
+	// The restarted check ends on the same obstacle: that repeat holds the item on the candidate.
+	repeatRec := makeTerminalRunRecord(t, restarted, toolingReport, l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, repeatRec) })
+	if handled, err := l.settleNode(ctx, restarted, repeatRec, toolingReport, base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("repeat check settleNode = (%v, %v), want (true, nil)", handled, err)
 	}
-	if staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, base, &LoopResult{}); err != nil || len(staged) != 1 {
-		t.Fatalf("stageDispatches check retry: staged=%d err=%v", len(staged), err)
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "awaiting" || c.WaitingOn != "design" {
+		t.Fatalf("repeat tooling hold changed the conflict state: %+v", c)
 	}
-	if got := runGit(t, lane, "rev-parse", "HEAD"); got != answerHead {
-		stagedBase, _ := os.ReadFile(filepath.Join(RunDir(f.root, work.Decision.RunRequest.RunID), BaseSHAFile))
-		t.Fatalf("check retry lane HEAD = %s, want committed answer %s; base=%s nodeBase=%s stagedBase=%q workingDir=%s log=%s", got, answerHead, base, work.Decision.NodeBaseSHA, strings.TrimSpace(string(stagedBase)), work.Decision.RunRequest.WorkingDir, runGit(t, lane, "log", "-3", "--format=%H %P %s"))
+	if held := decisionFor(t, l, "item-a").decision; held.Action == ActionDispatch && held.NodeIndex == 0 {
+		t.Fatalf("repeat check exit restarted answer from trunk: %+v", held)
+	}
+
+	// The hold resets the lane, so answer's committed candidate is kept by its pin ref, not by HEAD.
+	if got := runGit(t, lane, "rev-parse", pinRef(d.RunRequest.RunID)); got != answerHead {
+		t.Fatalf("answer pin after repeat tooling hold = %s, want committed answer %s", got, answerHead)
+	}
+	if held := decisionFor(t, l, "item-a").decision; held.Action != ActionHold || held.Reason != ReasonJudgeUnreadable {
+		t.Fatalf("repeat tooling exit = %+v, want ActionHold/%s on the committed candidate", held, ReasonJudgeUnreadable)
 	}
 }

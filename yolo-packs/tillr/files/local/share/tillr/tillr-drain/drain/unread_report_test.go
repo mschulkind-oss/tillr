@@ -130,8 +130,11 @@ func TestConflictAnswerCheckUnreadReportRestartCap(t *testing.T) {
 		t.Fatalf("first check settle = (%v, %v), want (true, nil)", handled, err)
 	}
 	restarted := pendingForTest(t, f, d.ItemID).Decision
-	if !restarted.WorkflowRestart || !restarted.UnreadReportRestart || restarted.InfrastructureFrom != first.RunID {
-		t.Fatalf("first unreadable check ending was not restarted as the one unread-report restart: %+v", restarted)
+	if !restarted.WorkflowRestart || !strings.Contains(restarted.RunRequest.RunID, "check-blocked") || restarted.RunRequest.SessionTurn || restarted.NodeIndex != 1 {
+		t.Fatalf("first unreadable check ending was not restarted once in a fresh check session: %+v", restarted)
+	}
+	if restarted.NodeBaseSHA != head {
+		t.Fatalf("restarted check base = %s, want answer's committed candidate %s", restarted.NodeBaseSHA, head)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return startNode(tx, restarted) })
 	second := makeTerminalRunRecord(t, restarted, unreadable, l.cfg.Now().UTC())
@@ -139,28 +142,24 @@ func TestConflictAnswerCheckUnreadReportRestartCap(t *testing.T) {
 	if handled, err := l.settleNode(ctx, restarted, second, unreadable, base, result, false); err != nil || !handled {
 		t.Fatalf("second check settle = (%v, %v), want (true, nil)", handled, err)
 	}
-	if result.RefusedSteps[RefusalReportMissing] != 1 {
-		t.Fatalf("refused steps = %+v, want one %s", result.RefusedSteps, RefusalReportMissing)
+	if result.RefusedSteps[RefusalReportMissing] != 0 {
+		t.Fatalf("refused steps = %+v, want no %s: the candidate must be held, not refused back to trunk", result.RefusedSteps, RefusalReportMissing)
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
-		var detail string
-		if err := r.QueryRow(`SELECT json_extract(payload,'$.detail') FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.step')=?`, RefusalKind, second.RunID, RefusalReportMissing).Scan(&detail); err != nil {
-			t.Fatalf("no report-missing refusal for %s: %v", second.RunID, err)
-		}
-		if !strings.Contains(detail, second.RunID) {
-			t.Errorf("refusal detail %q does not name the run", detail)
-		}
 		var outcome string
 		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, second.RunID).Scan(&outcome); err != nil {
 			return err
 		}
-		if outcome != "refused" {
-			t.Errorf("node outcome = %q, want refused", outcome)
+		if outcome != "failed" {
+			t.Errorf("node outcome = %q, want failed", outcome)
 		}
 		return nil
 	})
-	if after := pendingForTest(t, f, d.ItemID).Decision; after.RunRequest.RunID != second.RunID {
-		t.Fatalf("a third run was dispatched: %s (head=%s)", after.RunRequest.RunID, head)
+	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "awaiting" || c.WaitingOn != "design" {
+		t.Fatalf("conflict after repeat unreadable check = %+v (ok=%v), want awaiting/design", c, ok)
+	}
+	if after := decisionFor(t, l, "item-a").decision; after.Action == ActionDispatch && after.NodeIndex == 0 {
+		t.Fatalf("a repeat unreadable check restarted answer from trunk: %+v", after)
 	}
 }
 
