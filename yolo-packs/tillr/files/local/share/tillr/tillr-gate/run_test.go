@@ -170,6 +170,30 @@ func TestRunPassesAPlanWhoseChecksPass(t *testing.T) {
 	}
 }
 
+// The same candidate binding judged twice must give a verdict both times. A drain that
+// re-gates an unchanged binding after one no-verdict answer depends on the second run
+// judging: a face that printed no verdict on its repeat would hold the candidate for an
+// operator though nothing about it changed.
+//
+// Negative control: a face that wrote no verdict on the second run fails the decode below.
+func TestRunJudgesTheSameBindingTwice(t *testing.T) {
+	plan := planRecord(t, planIn{
+		PlanID: "p-3", BaseSHA: "c0b4c69197", TreeSHA: "c0b4c69197", RegistryDigest: "d-1",
+		Checks: []planCheck{{CheckID: "always-passes", Command: []string{"sh", "-c", "exit 0"}, TimeoutMS: 5000}},
+	})
+	wt := tree(t)
+	for i := 1; i <= 2; i++ {
+		code, raw := runPlan(t, plan, wt)
+		if code != 0 {
+			t.Fatalf("judging the same binding, run %d exited %d, want 0: %s", i, code, raw)
+		}
+		got := decodeVerdict(t, raw)
+		if got.Kind != "gate.verdict" || got.Payload.Result != "pass" {
+			t.Fatalf("run %d verdict is %q/%q, want gate.verdict/pass", i, got.Kind, got.Payload.Result)
+		}
+	}
+}
+
 // A check that cannot start is exit 4, never a failed verdict: the candidate was not
 // judged, and reading it as a red would isolate a candidate for a missing tool.
 //
