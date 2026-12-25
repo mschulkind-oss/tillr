@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -196,7 +197,13 @@ func (f *greenBuildFixture) git(args ...string) string {
 
 func (f *greenBuildFixture) build(extraEnv ...string) (int, string) {
 	f.t.Helper()
-	cmd := exec.Command("just", "tillr-build")
+	return f.buildWith(nil, extraEnv...)
+}
+
+// buildWith runs `just tillr-build` with args, which name the staged loop check.
+func (f *greenBuildFixture) buildWith(args []string, extraEnv ...string) (int, string) {
+	f.t.Helper()
+	cmd := exec.Command("just", append([]string{"tillr-build"}, args...)...)
 	cmd.Dir = f.root
 	cmd.Env = append(append([]string{}, f.env...), extraEnv...)
 	out, err := cmd.CombinedOutput()
@@ -541,5 +548,79 @@ func TestBuildInstallsTillrWatchAndDispatchesHelp(t *testing.T) {
 	helpOut, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("tillr watch --help failed: %v\n%s", err, helpOut)
+	}
+}
+
+// installedPrograms returns each program's contents in binDir, so a test can show that a refused
+// build left them unchanged.
+func installedPrograms(t *testing.T, binDir string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	entries, err := os.ReadDir(binDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(binDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[e.Name()] = string(raw)
+	}
+	return got
+}
+
+// TestBuildRefusesStagedProgramFailingHelp makes one staged program exit nonzero on every
+// invocation, including --help. The build must refuse before the first rename and leave the
+// installed programs unchanged.
+func TestBuildRefusesStagedProgramFailingHelp(t *testing.T) {
+	t.Parallel()
+	f := newGreenBuildFixture(t)
+	badMain := "package main\nimport \"os\"\nfunc main() { os.Exit(2) }\n"
+	_ = os.WriteFile(filepath.Join(f.root, "tools", "tillr-view", "main.go"), []byte(badMain), 0o644)
+	f.git("add", ".")
+	f.git("commit", "-qm", "view fails --help")
+	f.git("update-ref", "refs/tillr/green", f.git("rev-parse", "HEAD"))
+	binDir := filepath.Join(f.out, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	for _, mod := range f.modules {
+		_ = os.WriteFile(filepath.Join(binDir, f.binaries[mod]), []byte("previous install"), 0o644)
+	}
+	before := installedPrograms(t, binDir)
+	code, out := f.build()
+	if code == 0 || !strings.Contains(out, "failed --help") {
+		t.Fatalf("expected --help refusal, got code=%d out=%s", code, out)
+	}
+	if strings.Contains(out, "tillr-build: "+f.out) {
+		t.Fatalf("a program was installed before the --help refusal:\n%s", out)
+	}
+	if got := installedPrograms(t, binDir); !reflect.DeepEqual(got, before) {
+		t.Fatalf("installed programs changed: before=%v after=%v", before, got)
+	}
+}
+
+// TestBuildRefusesWhenStagedLoopCheckFails passes the loop check arguments that keep --restart
+// sends. The staged tillr-drain refuses them, so nothing may be installed.
+func TestBuildRefusesWhenStagedLoopCheckFails(t *testing.T) {
+	t.Parallel()
+	f := newGreenBuildFixture(t)
+	checkMain := "package main\nimport (\"fmt\"; \"os\")\n" +
+		"func main() { for _, a := range os.Args[1:] { if a == \"--check\" { fmt.Println(\"policy missing\"); os.Exit(3) } }; fmt.Println(\"older\") }\n"
+	_ = os.WriteFile(filepath.Join(f.root, "tools", "tillr-drain", "main.go"), []byte(checkMain), 0o644)
+	f.git("add", ".")
+	f.git("commit", "-qm", "drain refuses check")
+	f.git("update-ref", "refs/tillr/green", f.git("rev-parse", "HEAD"))
+	binDir := filepath.Join(f.out, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	for _, mod := range f.modules {
+		_ = os.WriteFile(filepath.Join(binDir, f.binaries[mod]), []byte("previous install"), 0o644)
+	}
+	before := installedPrograms(t, binDir)
+	code, out := f.buildWith([]string{"loop", "--policy", "p.json", "--check"})
+	if code == 0 || !strings.Contains(out, "staged tillr-drain check failed") || !strings.Contains(out, "policy missing") {
+		t.Fatalf("expected loop check refusal, got code=%d out=%s", code, out)
+	}
+	if got := installedPrograms(t, binDir); !reflect.DeepEqual(got, before) {
+		t.Fatalf("installed programs changed: before=%v after=%v", before, got)
 	}
 }

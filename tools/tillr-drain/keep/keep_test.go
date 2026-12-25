@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,10 +38,15 @@ func TestMain(m *testing.M) {
 	case "exit4":
 		os.Exit(4)
 	case "impostor":
-		time.Sleep(30 * time.Second)
+		// Runs until the test stops it with SIGTERM, so no timed sleep is needed.
+		term := make(chan os.Signal, 1)
+		signal.Notify(term, syscall.SIGTERM)
+		<-term
 		os.Exit(0)
 	case "keeper-then-term":
 		os.Exit(runKeeperThenTermHelper())
+	case "restart-build-helper":
+		os.Exit(runRestartBuildHelper())
 	}
 	if os.Getenv("TILLR_KEEP_TEST_HELPER") == "" {
 		_ = os.Unsetenv("TILLR_LAUNCHER")
@@ -2398,4 +2404,246 @@ func TestRestartDrainFailedBuildStopsNothing(t *testing.T) {
 			t.Fatalf("process %d is not running after a failed build: %v", pid, err)
 		}
 	}
+}
+
+// TestRestartDrainDefaultBuildChecksTheLoopTheKeeperWillStart runs the default build command and
+// asserts that it ends with the loop check for the arguments the new keeper is given. Between the
+// stop and the relaunch, no build or check may run.
+func TestRestartDrainDefaultBuildChecksTheLoopTheKeeperWillStart(t *testing.T) {
+	work := t.TempDir()
+	root := filepath.Join(work, "repo")
+	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tools", "tillr-drain", "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOLO_DURABLE_DIR", work)
+
+	var events []string
+	var buildArgv, relaunchArgv []string
+	var out bytes.Buffer
+	err := RestartDrain(root, []string{"--policy", "p.json", "--lanes", "2"}, filepath.Join(root, ".tillr", "keeper.lock"), RestartOpts{
+		FindLoopFn:       func(string) (int, error) { return 4242, nil },
+		LoopArgvFn:       func(int) ([]string, bool) { return []string{"loop", "--policy", "old.json"}, true },
+		StopKeeperFn:     func(string, io.Writer) error { return nil },
+		WaitKeeperExitFn: func(string, time.Duration) error { return nil },
+		SignalProcFn:     func(int, string) error { return nil },
+		WaitOpts: WaitOpts{
+			ProcessFn: func(int) (ProcInfo, bool) { return ProcInfo{}, false },
+		},
+		RunCmdFn: func(argv []string, dir string, env []string) (int, string, string, error) {
+			if argv[0] == "just" {
+				events = append(events, "build")
+				buildArgv = argv
+				return 0, "", "", nil
+			}
+			events = append(events, "stop")
+			return 0, "", "", nil
+		},
+		GitHeadFn: func(string) (string, error) { return "deadbeef12345678", nil },
+		StartKeeperFn: func(argv []string, dir string, logPath string) (int, error) {
+			events = append(events, "relaunch")
+			relaunchArgv = argv
+			return 8888, nil
+		},
+	}, &out)
+	if err != nil {
+		t.Fatalf("RestartDrain: %v\n%s", err, out.String())
+	}
+	if !reflect.DeepEqual(events, []string{"build", "stop", "relaunch"}) {
+		t.Fatalf("events = %v, want [build stop relaunch]", events)
+	}
+	sep := -1
+	for i, a := range relaunchArgv {
+		if a == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		t.Fatalf("relaunch argv %v has no keeper arguments", relaunchArgv)
+	}
+	keeperArgs := relaunchArgv[sep+1:]
+	wantTail := append(LoopCommand(root, keeperArgs)[1:], "--check")
+	idx := -1
+	for i, a := range buildArgv {
+		if a == "tillr-build" {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("build argv %v does not run tillr-build", buildArgv)
+	}
+	if got := buildArgv[idx+1:]; !reflect.DeepEqual(got, wantTail) {
+		t.Fatalf("loop check args = %v, want %v", got, wantTail)
+	}
+	if !strings.Contains(strings.Join(wantTail, " "), "--policy p.json") {
+		t.Fatalf("loop check %v does not carry the keeper's policy", wantTail)
+	}
+}
+
+// TestRestartDrainSigtermDuringBuildLeavesLoopAndKeeperRunning sends SIGTERM to a restart while
+// its build runs. The restart must exit nonzero, the stand-in keeper and loop must still run, and
+// no process of the build may remain.
+func TestRestartDrainSigtermDuringBuildLeavesLoopAndKeeperRunning(t *testing.T) {
+	sigtermDuringBuild(t, "echo $$ > \"$BUILD_PID_FILE\"; sleep 60 & echo started > \"$BUILD_STARTED\"; wait")
+}
+
+// TestRestartDrainSigtermKillsBuildDescendantThatIgnoresTerm makes the build's direct child exit on
+// SIGTERM while a descendant in its group ignores SIGTERM. The restart must still leave no member
+// of the build group running.
+func TestRestartDrainSigtermKillsBuildDescendantThatIgnoresTerm(t *testing.T) {
+	sigtermDuringBuild(t, "echo $$ > \"$BUILD_PID_FILE\"; (trap '' TERM; exec sleep 60) & echo started > \"$BUILD_STARTED\"; wait")
+}
+
+// sigtermDuringBuild runs keep --restart whose build is script, sends it SIGTERM once the build
+// has started, and checks the restart's result and the processes it leaves behind.
+func sigtermDuringBuild(t *testing.T, script string) {
+	work := t.TempDir()
+	loop := exec.Command("sleep", "60")
+	if err := loop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	keeper := exec.Command("sleep", "60")
+	if err := keeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = proctest.Signal(t, loop.Process.Pid, syscall.SIGTERM)
+		_ = proctest.Signal(t, keeper.Process.Pid, syscall.SIGTERM)
+		_ = loop.Wait()
+		_ = keeper.Wait()
+	})
+
+	// The build reports that it has started by writing to a FIFO. Opening the FIFO blocks until the
+	// build opens it, so the test waits on the event itself rather than polling for a file.
+	started := filepath.Join(work, "build.started")
+	if err := syscall.Mkfifo(started, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildPIDFile := filepath.Join(work, "build.pid")
+	helper := exec.Command(os.Args[0])
+	helper.Env = append(os.Environ(),
+		"TILLR_KEEP_TEST_HELPER=restart-build-helper",
+		"TILLR_KEEP_TEST_ROOT="+work,
+		"TILLR_KEEP_TEST_LOOP_PID="+strconv.Itoa(loop.Process.Pid),
+		"TILLR_KEEP_TEST_BUILD_SCRIPT="+script,
+		"BUILD_PID_FILE="+buildPIDFile,
+		"BUILD_STARTED="+started,
+	)
+	var helperOut bytes.Buffer
+	helper.Stdout = &helperOut
+	helper.Stderr = &helperOut
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- helper.Wait() }()
+	opened := make(chan error, 1)
+	go func() {
+		f, err := os.Open(started)
+		if err == nil {
+			_, err = io.ReadFull(f, make([]byte, len("started\n")))
+			_ = f.Close()
+		}
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatalf("waiting for build start: %v", err)
+		}
+	case <-exited:
+		// The helper ended before the build opened the FIFO; open it so the reader goroutine ends.
+		if f, err := os.OpenFile(started, os.O_WRONLY, 0); err == nil {
+			_ = f.Close()
+		}
+		t.Fatalf("restart exited before the build started\n%s", helperOut.String())
+	}
+	if err := proctest.Signal(t, helper.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitErr := <-exited
+	var exitErr *exec.ExitError
+	if !errors.As(waitErr, &exitErr) || exitErr.ExitCode() == 0 {
+		t.Fatalf("restart exit = %v, want nonzero\n%s", waitErr, helperOut.String())
+	}
+	if !strings.Contains(helperOut.String(), "build was interrupted; the running loop was not stopped") {
+		t.Fatalf("output does not say the build was interrupted:\n%s", helperOut.String())
+	}
+	for _, pid := range []int{loop.Process.Pid, keeper.Process.Pid} {
+		if err := syscall.Kill(pid, 0); err != nil {
+			t.Fatalf("process %d is not running after an interrupted build: %v", pid, err)
+		}
+	}
+	raw, err := os.ReadFile(buildPIDFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groupHasLiveMember(t, buildPID) {
+		t.Fatalf("build process group %d still has a running member", buildPID)
+	}
+}
+
+// groupHasLiveMember reports whether a non-zombie process has process group pgid, read from /proc.
+func groupHasLiveMember(t *testing.T, pgid int) bool {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+		if err != nil {
+			continue
+		}
+		// The command name sits in parentheses and may hold spaces; the fields after it are
+		// state, parent, then process group.
+		end := strings.LastIndexByte(string(raw), ')')
+		fields := strings.Fields(string(raw)[end+1:])
+		if len(fields) < 3 {
+			continue
+		}
+		group, _ := strconv.Atoi(fields[2])
+		if group == pgid && fields[0] != "Z" {
+			return true
+		}
+	}
+	return false
+}
+
+// runRestartBuildHelper is the keep --restart process of the SIGTERM test. Its build is the
+// script the test passes. It must never reach the stop, so every stop-side call fails.
+func runRestartBuildHelper() int {
+	root := os.Getenv("TILLR_KEEP_TEST_ROOT")
+	loopPID, _ := strconv.Atoi(os.Getenv("TILLR_KEEP_TEST_LOOP_PID"))
+	refuse := func(what string) error {
+		return fmt.Errorf("%s reached after an interrupted build", what)
+	}
+	err := RestartDrain(root, nil, filepath.Join(root, ".tillr", "keeper.lock"), RestartOpts{
+		BuildCmd:         []string{"sh", "-c", os.Getenv("TILLR_KEEP_TEST_BUILD_SCRIPT")},
+		FindLoopFn:       func(string) (int, error) { return loopPID, nil },
+		LoopArgvFn:       func(int) ([]string, bool) { return []string{"loop", "--policy", "p.json"}, true },
+		FindKeepersFn:    func(string) ([]int, error) { return nil, nil },
+		StopKeeperFn:     func(string, io.Writer) error { return refuse("stop keeper") },
+		WaitKeeperExitFn: func(string, time.Duration) error { return refuse("wait keeper") },
+		GitHeadFn:        func(string) (string, error) { return "deadbeef12345678", nil },
+		StartKeeperFn: func([]string, string, string) (int, error) {
+			return 0, refuse("relaunch")
+		},
+	}, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stdout, err)
+		return 3
+	}
+	return 0
 }

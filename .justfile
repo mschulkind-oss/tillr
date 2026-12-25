@@ -206,7 +206,8 @@ install prefix="~/.local":
 # That build says UNPROVED on every run, never moves or reads the pointer as its proof, and
 # stamps no green commit, so the loop's `loop: build` line reads `green unknown` until the
 # next ordinary build from refs/tillr/green replaces it.
-tillr-build:
+[positional-arguments]
+tillr-build *args:
     #!/usr/bin/env bash
     set -euo pipefail
     proof="-X github.com/mschulkind-oss/tillr-drain/drain.greenRevision="
@@ -263,8 +264,28 @@ tillr-build:
         fi
         ( cd "$work/source/tools/$module" && CGO_ENABLED=0 go build -buildvcs=true $tags -ldflags "$proof" -o "$work/bin/$name" . )
     done
-    # Keep the existing install untouched until all eight builds succeed.
+    # Keep the existing install untouched until every staged check passes. Each staged program
+    # must run with --help, so a program that cannot start is refused before the first rename.
+    for program in "$work/bin/"*; do
+        if ! "$program" --help >/dev/null 2>"$work/help.err"; then
+            printf 'tillr-build: staged %s failed --help; no program was installed\n' "${program##*/}" >&2
+            cat "$work/help.err" >&2
+            exit 1
+        fi
+    done
+    # Arguments name a staged tillr-drain run, such as `loop --check` from `keep --restart`. It
+    # runs with the staging directory first on PATH and without the installed launcher's
+    # environment, so it checks the new programs and not the ones they would replace.
+    if [ "$#" -gt 0 ]; then
+        if ! env -u TILLR_LAUNCHER -u TILLR_INSTALL_ROOT PATH="$work/bin:$PATH" "$work/bin/tillr-drain" "$@"; then
+            printf 'tillr-build: staged tillr-drain check failed; no program was installed\n' >&2
+            exit 1
+        fi
+    fi
+    # Keep the existing install untouched until all eight builds succeed. From the first rename
+    # to the last, a signal cannot leave a mix of old and new programs.
     mkdir -p "$out"
+    trap '' HUP INT TERM
     for program in "$work/bin/"*; do
         mv -f "$program" "$out/${program##*/}"
         printf 'tillr-build: %s/%s\n' "$out" "${program##*/}"

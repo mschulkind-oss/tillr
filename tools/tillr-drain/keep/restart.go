@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
@@ -540,10 +542,22 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 		fmt.Fprintf(out, "restart: building from HEAD %s\n", shortHead)
 		buildCmd := opts.BuildCmd
 		if len(buildCmd) == 0 {
-			buildCmd = []string{"just", "--justfile", filepath.Join(root, ".justfile"), "tillr-build"}
+			// The recipe runs the loop check the new keeper will launch, with the same
+			// arguments, before it installs anything (LoopCommand composes them).
+			buildCmd = append([]string{"just", "--justfile", filepath.Join(root, ".justfile"), "tillr-build"}, loopCheckArgs(root, restartArgs)...)
 		}
 		env := subprocenv.FromHost().WithSet("TILLR_BUILD_UNPROVED", head).Build()
-		code, stdoutStr, stderrStr, err := runCmdFn(buildCmd, root, env)
+		var code int
+		var stdoutStr, stderrStr string
+		if opts.RunCmdFn == nil {
+			var interrupted bool
+			code, stdoutStr, stderrStr, interrupted, err = runBuildGroup(buildCmd, root, env)
+			if interrupted {
+				return errBuildInterrupted
+			}
+		} else {
+			code, stdoutStr, stderrStr, err = runCmdFn(buildCmd, root, env)
+		}
 		if err != nil || code != 0 {
 			if err != nil {
 				return err
@@ -737,6 +751,90 @@ func RestartDrain(root string, extra []string, lockPath string, opts RestartOpts
 	}
 	fmt.Fprintf(out, "restart: started keeper %d%s; log: %s\n", pid, detail, logPath)
 	return nil
+}
+
+// errBuildInterrupted refuses a restart whose build a signal stopped. Nothing was stopped, and no
+// program was installed.
+var errBuildInterrupted = errors.New("restart: build was interrupted; the running loop was not stopped")
+
+// loopCheckArgs returns the arguments of `tillr-drain loop --check` for the loop that the new
+// keeper will start with extra. The program name is left out, because the recipe runs it.
+func loopCheckArgs(root string, extra []string) []string {
+	argv := LoopCommand(root, extra)
+	return append(append([]string(nil), argv[1:]...), "--check")
+}
+
+// runBuildGroup runs the build in its own process group. A SIGINT, SIGTERM or SIGHUP stops that
+// whole group and reports interrupted, so no build process outlives the restart.
+func runBuildGroup(argv []string, dir string, env []string) (code int, stdout, stderr string, interrupted bool, err error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	subprocenv.FromBase(env).Apply(cmd)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var stdoutBuf, stderrBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	if err := cmd.Start(); err != nil {
+		return -1, "", "", false, err
+	}
+	pgid := cmd.Process.Pid
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case waitErr := <-done:
+		select {
+		case <-sigs:
+			// Interrupted after the build ended and before the keeper is stopped.
+			return -1, "", "", true, nil
+		default:
+		}
+		if waitErr == nil {
+			return 0, stdoutBuf.String(), stderrBuf.String(), false, nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			return exitErr.ExitCode(), stdoutBuf.String(), stderrBuf.String(), false, nil
+		}
+		return -1, stdoutBuf.String(), stderrBuf.String(), false, waitErr
+	case <-sigs:
+		_ = procgroup.Signal(pgid, syscall.SIGTERM)
+		stopBuildGroup(done, pgid)
+		return -1, "", "", true, nil
+	}
+}
+
+// stopBuildGroup waits for the build's direct child to exit, then for every member of its group
+// to be gone. A member that ignores SIGTERM after its parent has exited is killed after a grace
+// period, so the restart never returns with a build process still running.
+func stopBuildGroup(done <-chan error, pgid int) {
+	const grace = 5 * time.Second
+	select {
+	case <-done:
+	case <-time.After(grace):
+		_ = procgroup.Kill(pgid)
+		<-done
+	}
+	start := time.Now()
+	killed := false
+	for groupAlive(pgid) {
+		if !killed && time.Since(start) > grace {
+			_ = procgroup.Kill(pgid)
+			killed = true
+		}
+		if killed && time.Since(start) > 2*grace {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// groupAlive reports whether any process still has process group pgid.
+func groupAlive(pgid int) bool {
+	err := procgroup.Signal(pgid, 0)
+	return err == nil || !errors.Is(err, syscall.ESRCH)
 }
 
 func defaultRunCmd(argv []string, dir string, env []string) (int, string, string, error) {

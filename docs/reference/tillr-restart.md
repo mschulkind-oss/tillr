@@ -589,10 +589,19 @@ read from `<store>.roll-alarm.json` instead.
 - `just tillr-keep --stop` stops the keeper alone and leaves the loop running.
   It checks the recorded process's start time before signaling.
 - `just tillr-restart` builds the current tip with `TILLR_BUILD_UNPROVED`
-  before anything is stopped. A source checkout builds first, and a failed build
-  stops nothing: the keeper and the loop keep running and the error is returned.
-  Once the build succeeds it stands the keeper down, stops the loop, and starts
-  a new keeper.
+  before anything is stopped. Before the first rename, `just tillr-build` runs
+  every staged program with `--help`, then the staged `tillr-drain` with the
+  arguments it is given. `keep --restart` passes the new keeper's
+  `loop --check`, so the check uses the new programs and not the ones they
+  would replace. A failed check leaves the installed programs unchanged. From the
+  first rename to the last, `HUP`, `INT` and `TERM` are ignored. A source
+  checkout builds first, and a failed build stops nothing: the keeper and the
+  loop keep running and the error is returned. The build runs in its own process
+  group. A `SIGINT`, `SIGTERM` or `SIGHUP` to the restart stops that group,
+  leaves the keeper and the loop running, exits nonzero with `build was
+  interrupted; the running loop was not stopped`, and leaves no build process
+  behind. Once the build succeeds it stands the keeper down, stops the loop, and
+  starts a new keeper. No build or check runs between the stop and the relaunch.
 
 ---
 
