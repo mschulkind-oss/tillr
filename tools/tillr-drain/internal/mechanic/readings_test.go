@@ -119,6 +119,37 @@ func TestClosedConflictRollbackDoesNotResetEpoch(t *testing.T) {
 	}
 }
 
+// answerEv is an answered item.conflict event for one answer (D-MC11's identity fields).
+func answerEv(run string) ev {
+	return ev{"item.conflict", "item", "a", map[string]any{"conflict_id": "c1", "status": "answered", "design_run_id": run, "design_answer": "fix it", "objector_head_sha": "stale"}}
+}
+
+// TestRepeatedAnswerDoesNotResetEpoch pins D-MC11 on the drain's reader: an answer the item
+// already recorded does not start a new epoch, with or without a closed event between the
+// copies, and a new answer directly after closed does.
+func TestRepeatedAnswerDoesNotResetEpoch(t *testing.T) {
+	t.Parallel()
+	closed := ev{"item.conflict", "item", "a", map[string]any{"conflict_id": "c1", "status": "closed", "design_run_id": "d1"}}
+	t.Run("repeat after closed", func(t *testing.T) {
+		got := compute(t, "a", []ev{answerEv("d1"), refusal("r1", "conflict"), closed, answerEv("d1"), refusal("r2", "conflict")})
+		if got.NonConvergingRefusals.Reading != 2 || got.EpochAnchor.Seq != 1 {
+			t.Fatalf("repeated answer reset the epoch: %+v anchor=%+v", got.NonConvergingRefusals, got.EpochAnchor)
+		}
+	})
+	t.Run("repeat without closed", func(t *testing.T) {
+		got := compute(t, "a", []ev{answerEv("d1"), refusal("r1", "conflict"), answerEv("d1"), refusal("r2", "conflict")})
+		if got.NonConvergingRefusals.Reading != 2 || got.EpochAnchor.Seq != 1 {
+			t.Fatalf("repeated answer reset the epoch: %+v anchor=%+v", got.NonConvergingRefusals, got.EpochAnchor)
+		}
+	})
+	t.Run("new answer after closed", func(t *testing.T) {
+		got := compute(t, "a", []ev{answerEv("d1"), refusal("r1", "conflict"), refusal("r2", "conflict"), closed, answerEv("d2"), refusal("r3", "conflict")})
+		if got.NonConvergingRefusals.Reading != 1 || got.EpochAnchor.Seq != 5 {
+			t.Fatalf("new answer did not start an epoch: %+v anchor=%+v", got.NonConvergingRefusals, got.EpochAnchor)
+		}
+	})
+}
+
 func TestReadingsResetOnEpochEvents(t *testing.T) {
 	t.Parallel()
 	resets := map[string]ev{

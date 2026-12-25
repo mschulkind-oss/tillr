@@ -11,7 +11,8 @@ import (
 // computes and records the object; this module cannot import the drain, so it only
 // re-exposes the stored bytes. The epoch resets on the same events the drain's readings
 // reset on: item.add, a split filing (item.update with waiting_on.source "split" or an
-// item.split-answer of status "split"), an answered item.conflict, drain.stale-base and
+// item.split-answer of status "split"), an answered item.conflict that records an answer
+// the item has not recorded before (AnswerEpochs, D-MC11), drain.stale-base and
 // item.wait-released.
 func currentMechanicReadings(r *store.Reader, id string) (json.RawMessage, error) {
 	rows, err := r.Query(`SELECT kind, COALESCE(object_id,''), payload FROM events
@@ -23,6 +24,7 @@ func currentMechanicReadings(r *store.Reader, id string) (json.RawMessage, error
 	}
 	defer rows.Close()
 	var latest json.RawMessage
+	var answers AnswerEpochs
 	for rows.Next() {
 		var kind, objectID string
 		var raw []byte
@@ -58,7 +60,7 @@ func currentMechanicReadings(r *store.Reader, id string) (json.RawMessage, error
 		case "item.split-answer":
 			reset = objectID == id && text("status") == "split"
 		case "item.conflict":
-			reset = objectID == id && text("status") == "answered"
+			reset = objectID == id && answers.Starts(raw)
 		case "drain.stale-base":
 			reset = text("item_id") == id
 		}

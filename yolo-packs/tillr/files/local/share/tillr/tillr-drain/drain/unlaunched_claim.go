@@ -160,11 +160,39 @@ func retractClaimEffectsMode(tx *store.Tx, d Decision, at time.Time, undoConflic
 	return err
 }
 
-// retractConflictClaimEffects removes a conflicted unlaunched claim but leaves the
-// answered conflict closed. The new refusal supersedes that answer; reopening it
-// would restore a stale objector head and reset the mechanic convergence epoch.
+// retractConflictClaimEffects removes a conflicted unlaunched claim and returns its answer
+// to the queue without the head that conflicted (D-SCH2 in docs/design/spent-conflict-head.md).
+// A closed answer left as it was would record an unused answer as used, and would keep the
+// spent head where it clears the base of later verify and gate returns. The reopened record
+// repeats the answer, so it does not start a new convergence epoch (D-MC11).
 func retractConflictClaimEffects(tx *store.Tx, d Decision, at time.Time) error {
-	return retractClaimEffectsMode(tx, d, at, d.ConflictID == "")
+	if err := retractClaimEffectsMode(tx, d, at, d.ConflictID == ""); err != nil {
+		return err
+	}
+	if d.ConflictID == "" {
+		return nil
+	}
+	return reopenSpentConflict(tx, d, at)
+}
+
+// reopenSpentConflict moves the item's conflict back from closed to answered on build,
+// with no objector head and no last take. It leaves the record alone when the item went
+// terminal (refuseTerminalItem), and when another act has since moved the conflict.
+func reopenSpentConflict(tx *store.Tx, d Decision, at time.Time) error {
+	conflicts, err := item.ReadConflicts(tx.Reader())
+	if err != nil {
+		return err
+	}
+	c, ok := conflicts[d.ItemID]
+	if !ok || c.ConflictID != d.ConflictID || c.Status != "closed" {
+		return nil
+	}
+	if err := refuseTerminalItem(tx.Reader(), d.ItemID, "unlaunched-claim"); err != nil {
+		return nil
+	}
+	c.Status, c.WaitingOn = "answered", "build"
+	c.ObjectorHeadSHA, c.LastTakeInSHA = "", ""
+	return item.RecordConflict(tx, c, at)
 }
 
 // retireConflictedSuccessor ends the unlaunched continuation in the same transaction

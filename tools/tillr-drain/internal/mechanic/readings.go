@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -76,6 +77,7 @@ type rec struct {
 	kind    string
 	objID   string
 	payload map[string]json.RawMessage
+	raw     []byte
 }
 
 func (e rec) str(key string) string {
@@ -84,8 +86,9 @@ func (e rec) str(key string) string {
 	return s
 }
 
-// resetsEpoch reports whether e starts a new convergence epoch for item id.
-func resetsEpoch(e rec, id string, conflictStatuses map[string]string) bool {
+// resetsEpoch reports whether e starts a new convergence epoch for item id. answers holds
+// the answers already recorded for the item, so a repeated answer does not start one (D-MC11).
+func resetsEpoch(e rec, id string, answers *item.AnswerEpochs) bool {
 	switch e.kind {
 	case "item.add", "item.wait-released":
 		return e.objID == id
@@ -101,13 +104,10 @@ func resetsEpoch(e rec, id string, conflictStatuses map[string]string) bool {
 	case "item.split-answer":
 		return e.objID == id && e.str("status") == "split"
 	case "item.conflict":
-		if e.objID != id || e.str("status") != "answered" {
-			return false
-		}
-		// A stage claim closes an answered conflict before launching. If staging
-		// refuses, old drains restored that same row as answered; this is rollback,
-		// not a new design answer and must not start a fresh convergence epoch.
-		return conflictStatuses[e.str("conflict_id")] != "closed"
+		// An answer the item already recorded is a rewrite, not a new answer. Stage
+		// claims close an answered conflict and a refused stage restores it, so the
+		// reopened record repeats the answer (D-MC11, D-SCH2).
+		return e.objID == id && answers.Starts(e.raw)
 	case "drain.stale-base":
 		return e.str("item_id") == id
 	}
@@ -192,6 +192,7 @@ func ComputeWith(r *store.Reader, itemID string, m settings.MechanicSettings, tr
 		if err := rows.Scan(&e.seq, &e.kind, &e.objID, &raw); err != nil {
 			return Readings{}, err
 		}
+		e.raw = raw
 		_ = json.Unmarshal(raw, &e.payload)
 		recs = append(recs, e)
 	}
@@ -203,7 +204,7 @@ func ComputeWith(r *store.Reader, itemID string, m settings.MechanicSettings, tr
 		_ = json.Unmarshal(pending, &e.payload)
 		recs = append(recs, e)
 	}
-	conflictStatuses := map[string]string{}
+	var answers item.AnswerEpochs
 	for _, e := range recs {
 		if e.kind == refusalKind {
 			// A refusal names its item in the payload; a run-keyed object_id is not the item.
@@ -220,13 +221,8 @@ func ComputeWith(r *store.Reader, itemID string, m settings.MechanicSettings, tr
 			}
 			continue
 		}
-		if resetsEpoch(e, itemID, conflictStatuses) {
+		if resetsEpoch(e, itemID, &answers) {
 			reset(Anchor{Kind: e.kind, Seq: e.seq})
-		}
-		if e.kind == "item.conflict" && e.objID == itemID {
-			if id := e.str("conflict_id"); id != "" {
-				conflictStatuses[id] = e.str("status")
-			}
 		}
 	}
 	out.NonConvergingRefusals.Threshold = m.NonConvergingRefusals

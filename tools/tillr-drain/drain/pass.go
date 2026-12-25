@@ -1912,6 +1912,23 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 
 // applyPlan records the transition and claims its resource atomically, after re-reading
 // all three inputs. Subprocesses run after commit, never while the store is locked.
+// buildFromTrunkIfSpent moves a conflict-answered dispatch whose base is a spent stored head
+// onto current trunk (D-SCH2 in docs/design/spent-conflict-head.md). The plan may predate the
+// refusal that spent the head, so the claim decides from the stored events, not the plan.
+func buildFromTrunkIfSpent(r *store.Reader, d *Decision, c item.Conflict) error {
+	if d.NodeBaseSHA == "" {
+		return nil
+	}
+	spent, err := internalplanner.SpentConflictHead(r, d.ItemID, c, d.NodeBaseSHA)
+	if err != nil {
+		return err
+	}
+	if spent {
+		d.NodeBaseSHA, d.ConflictAnswerOnTrunk = "", true
+	}
+	return nil
+}
+
 func (l *Loop) applyPlan(ctx context.Context, p plannedApplication, mainSHA string, at time.Time) (bool, *pendingWork, error) {
 	generation := ""
 	return l.applyPlanGeneration(ctx, p, mainSHA, at, &generation)
@@ -3169,6 +3186,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				c := conflicts[d.ItemID]
 				if c.ConflictID != d.ConflictID || c.Status != "answered" {
 					return decline("conflict "+d.ConflictID+" is no longer answered", "replan with the current conflict answer")
+				}
+				// A planned dispatch whose base is a spent head builds from trunk instead (D-SCH2):
+				// the plan may predate the refusal that spent it.
+				if err := buildFromTrunkIfSpent(tx.Reader(), &d, c); err != nil {
+					return err
 				}
 				c.Status = "closed"
 				if err := item.RecordConflict(tx, c, at); err != nil {

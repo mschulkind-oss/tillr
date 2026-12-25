@@ -102,8 +102,8 @@ var planDefinitionCalls atomic.Pointer[atomic.Int64]
 // outside any ReadTx.
 var planItemsHook atomic.Pointer[func()]
 
-// readRebaseConflictObjectors identifies answered conflicts whose retained objector
-// head has already failed a rebase. The history outlives a later closed->answered
+// readRebaseConflictObjectors identifies answered conflicts whose stored objector head is
+// spent (SpentConflictHead, D-SCH1). The history outlives a later closed->answered
 // rollback, so these records must not repin the same base on a subsequent plan.
 func readRebaseConflictObjectors(r *store.Reader, conflicts map[string]item.Conflict) (map[string]bool, error) {
 	out := map[string]bool{}
@@ -111,20 +111,11 @@ func readRebaseConflictObjectors(r *store.Reader, conflicts map[string]item.Conf
 		if conflict.ObjectorHeadSHA == "" || conflict.ConflictID == "" {
 			continue
 		}
-		var seen bool
-		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events refusal
- WHERE refusal.kind=? AND refusal.object_type='run' AND json_valid(refusal.payload)
-   AND json_extract(refusal.payload,'$.item_id')=?
-   AND json_extract(refusal.payload,'$.step')=?
-   AND json_extract(refusal.payload,'$.rebase_node_base_sha')=?
-   AND refusal.seq > (SELECT COALESCE(MIN(conflict.seq),0) FROM events conflict
-       WHERE conflict.kind=? AND conflict.object_type='item' AND conflict.object_id=?
-         AND json_valid(conflict.payload) AND json_extract(conflict.payload,'$.conflict_id')=?))`,
-			storelog.RefusalKind, itemID, runhistory.RefusalConflict, conflict.ObjectorHeadSHA,
-			item.ConflictKind, itemID, conflict.ConflictID).Scan(&seen); err != nil {
+		spent, err := SpentConflictHead(r, itemID, conflict, conflict.ObjectorHeadSHA)
+		if err != nil {
 			return nil, err
 		}
-		if seen {
+		if spent {
 			out[itemID] = true
 		}
 	}
@@ -2748,9 +2739,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							decision.NodeBaseSHA = decision.Returned.WorkerSession.HeadSHA
 						}
 					}
-					// A historical stage_prepare conflict supersedes the objector head even
-					// when a later legacy rollback row reopened the conflict as answered.
-					if p.rebaseConflictObjectors[item.ItemID] {
+					// A spent stored head is not replayed on the answer's own dispatch (D-SCH2).
+					// A later verify or gate return keeps the worker's latest commit as base.
+					if decision.ConflictID != "" && p.rebaseConflictObjectors[item.ItemID] {
 						decision.NodeBaseSHA = ""
 						decision.ConflictAnswerOnTrunk = true
 					}

@@ -447,8 +447,10 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got := conflicts[c.ItemID]; got.Status != "closed" || got.ObjectorHeadSHA != p1Head {
-			t.Fatalf("stage conflict reopened the answered row: %+v", got)
+		// D-SCH2: the refused answer goes back to the queue without its spent head, so the
+		// next build starts from trunk. It does not stay closed with the head.
+		if got := conflicts[c.ItemID]; got.Status != "answered" || got.WaitingOn != "build" || got.ObjectorHeadSHA != "" || got.LastTakeInSHA != "" {
+			t.Fatalf("stage conflict did not return the answer without its spent head: %+v", got)
 		}
 		return nil
 	})
@@ -530,6 +532,130 @@ func TestStagePrepareConflictAnsweredPlannerRetriesOnTrunkOnce(t *testing.T) {
 		}
 		if after != conflicts {
 			t.Fatalf("returned producer retried the same between-node conflict: refusals %d -> %d", conflicts, after)
+		}
+		return nil
+	})
+}
+
+// TestSpentHeadPlannedBeforeRefusalClaimsFromTrunk pins D-SCH2 for the claim: a dispatch
+// planned on the answer's stored head, before staging refused that head, builds from current
+// trunk when it is claimed. The refusal leaves the answer answered with no head, and the
+// preserved candidate ref keeps pointing at the refused commit.
+func TestSpentHeadPlannedBeforeRefusalClaimsFromTrunk(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, _ := ordinaryCandidateFixture(t)
+
+	wf := &Workflow{
+		Name: "two-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"base.txt"}}},
+			{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+		},
+	}
+	laneDir := l.laneDirPath(c.LaneID)
+	target := l.laneTarget(c.LaneID)
+
+	writeForkFile(t, filepath.Join(target, "base.txt"), "node 0 edit\n")
+	runGit(t, target, "add", "base.txt")
+	runGit(t, target, "commit", "-qm", "feat: conflicting node 0")
+	p1Head := runGit(t, target, "rev-parse", "HEAD")
+
+	runDir := RunDir(f.root, c.RunID)
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), oldBase+"\n")
+	writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+
+	writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk conflicting edit\n")
+	runGit(t, f.root, "add", "base.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk edit")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:          trunkgreen.StateCheckRepairedOnTip,
+		StagedBaseSHA:  oldBase,
+		TargetSHA:      targetSHA,
+		RepairedChecks: []string{"go-test-tillr-drain"},
+		UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	d := Decision{
+		Action:         ActionDispatch,
+		Reason:         ReasonConflictAnswered,
+		ItemID:         c.ItemID,
+		LaneID:         c.LaneID,
+		ConflictID:     "conflict-" + c.ItemID,
+		Workflow:       wf,
+		NodeIndex:      1,
+		NodeBaseSHA:    p1Head,
+		NodeStartRunID: c.RunID,
+		Attempt:        1,
+		RunRequest: &run.Request{
+			RunID:      "run-" + c.ItemID + "-a1-n2",
+			ItemID:     c.ItemID,
+			LaneID:     c.LaneID,
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	answered := item.Conflict{
+		ConflictID: "conflict-" + c.ItemID, ItemID: c.ItemID, RunID: c.RunID,
+		Status: "answered", WaitingOn: "build", ObjectorHeadSHA: p1Head,
+		LastTakeInSHA: oldBase, AnswerHead: targetSHA, DesignBranchHeadSHA: p1Head,
+		Text: "resolve the trunk conflict",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().UTC()
+		if err := item.RecordConflict(tx, answered, at); err != nil {
+			return err
+		}
+		closed := answered
+		closed.Status = "closed"
+		if err := item.RecordConflict(tx, closed, at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d}, at)
+	})
+
+	// The stored head is refused after the answer was recorded, so it is spent (D-SCH1). The
+	// refusal is written directly so the lane stays as planned.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, RefusalKind, c.RunID, refusalPayload{
+			Step: RefusalConflict, ItemID: c.ItemID, LaneID: c.LaneID,
+			RebaseNodeBaseSHA: p1Head, RebaseTrunkSHA: targetSHA,
+			ConflictPaths: []string{"base.txt"},
+		}, l.cfg.Now().UTC())
+	})
+	// A dispatch planned before that refusal still names the spent head. The claim checks
+	// the stored events and moves it onto trunk; a head that was never refused stays.
+	planned := d
+	fixtureRead(t, f, func(r *store.Reader) error {
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		if err := buildFromTrunkIfSpent(r, &planned, conflicts[c.ItemID]); err != nil {
+			return err
+		}
+		if planned.NodeBaseSHA != "" || !planned.ConflictAnswerOnTrunk {
+			t.Fatalf("claim left the spent head %s as base: NodeBaseSHA=%q ConflictAnswerOnTrunk=%v", p1Head, planned.NodeBaseSHA, planned.ConflictAnswerOnTrunk)
+		}
+		return nil
+	})
+	keep := d
+	keep.NodeBaseSHA = oldBase
+	fixtureRead(t, f, func(r *store.Reader) error {
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		if err := buildFromTrunkIfSpent(r, &keep, conflicts[c.ItemID]); err != nil {
+			return err
+		}
+		if keep.NodeBaseSHA != oldBase || keep.ConflictAnswerOnTrunk {
+			t.Fatalf("an unrefused base was moved: NodeBaseSHA=%q ConflictAnswerOnTrunk=%v", keep.NodeBaseSHA, keep.ConflictAnswerOnTrunk)
 		}
 		return nil
 	})

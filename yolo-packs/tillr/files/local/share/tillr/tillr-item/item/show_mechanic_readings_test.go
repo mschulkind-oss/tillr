@@ -83,3 +83,20 @@ func TestShowOmitsMechanicReadingsAfterEpochReset(t *testing.T) {
 		t.Fatal("mechanic_readings present with no refusal")
 	}
 }
+
+// TestShowKeepsReadingsAcrossRepeatedConflictAnswer pins D-MC11 on tillr item show: a
+// repeat of an answer the item already recorded, even after a closed event, does not reset
+// the readings, while a new answer does.
+func TestShowKeepsReadingsAcrossRepeatedConflictAnswer(t *testing.T) {
+	refusal := [3]string{"drain.refusal", "run-1", `{"item_id":"item-m","step":"gate","mechanic_readings":{"n":1}}`}
+	answer := `{"conflict_id":"c1","status":"answered","design_run_id":"d1","design_answer":"fix it"}`
+	closed := `{"conflict_id":"c1","status":"closed","design_run_id":"d1"}`
+	repeated := showMechanicFields(t, [][3]string{{"item.conflict", "item-m", answer}, refusal, {"item.conflict", "item-m", closed}, {"item.conflict", "item-m", answer}})
+	if _, ok := repeated["mechanic_readings"]; !ok {
+		t.Fatal("a repeated conflict answer reset the readings")
+	}
+	fresh := showMechanicFields(t, [][3]string{{"item.conflict", "item-m", answer}, refusal, {"item.conflict", "item-m", closed}, {"item.conflict", "item-m", `{"conflict_id":"c1","status":"answered","design_run_id":"d2","design_answer":"fix it"}`}})
+	if _, ok := fresh["mechanic_readings"]; ok {
+		t.Fatal("a new conflict answer did not reset the readings")
+	}
+}

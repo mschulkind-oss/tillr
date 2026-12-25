@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -1900,6 +1901,28 @@ func (l *Loop) conflictRetainsItemBranch(ctx context.Context, runID string) (boo
 		return nil
 	})
 	return retain, err
+}
+
+// stageConflictForItem is conflictForItem for staging. A stored objector head that is spent
+// (D-SCH1) is left out of the record, so staging does not replay it and starts from trunk.
+func (l *Loop) stageConflictForItem(ctx context.Context, itemID string) (item.Conflict, bool, error) {
+	c, found, err := l.conflictForItem(ctx, itemID)
+	if err != nil || !found || c.ObjectorHeadSHA == "" {
+		return c, found, err
+	}
+	var spent bool
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		var spentErr error
+		spent, spentErr = internalplanner.SpentConflictHead(r, itemID, c, c.ObjectorHeadSHA)
+		return spentErr
+	})
+	if err != nil {
+		return item.Conflict{}, false, err
+	}
+	if spent {
+		c.ObjectorHeadSHA = ""
+	}
+	return c, found, nil
 }
 
 func (l *Loop) conflictForItem(ctx context.Context, itemID string) (item.Conflict, bool, error) {
