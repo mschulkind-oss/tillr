@@ -274,7 +274,11 @@ audit_verify=$(lane_path "$brief" audit-verify.json)
 turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
 fifo=$(mktemp -u "${TMPDIR:-/tmp}/run-agy-fifo.XXXXXX") || refuse "cannot create scratch fifo for live stream"
 mkfifo "$fifo" || refuse "cannot create fifo for live stream"
-trap 'rm -f -- "$turn_out" "$fifo" "$audit_verify.tmp"' EXIT INT TERM
+audit_tmp=
+cleanup_turn_files() {
+    rm -f -- "$turn_out" "$fifo" ${audit_tmp:+"$audit_tmp"}
+}
+trap cleanup_turn_files EXIT INT TERM
 : >"$err"
 
 # audit_json_is <file> <true|false>: exits 0 when the file holds exactly one JSON value, an
@@ -308,18 +312,20 @@ process.stdout.write(JSON.stringify({ ok: false, cycle_id: cycle, failures: [], 
 audit_check() {
     audit_ok=0
     _vrc=0
-    _tmp=$audit_verify.tmp
-    "$audit_bin" verify --store "$audit_store" --cycle "$audit_cycle" --json >"$_tmp" 2>>"$err" || _vrc=$?
-    if [ "$_vrc" -eq 0 ] && audit_json_is "$_tmp" true; then
-        mv -f -- "$_tmp" "$audit_verify"
+    # TMPDIR is the run's writable scratch under lane shims; the brief's directory
+    # is protected against rm, even when the temporary file does not exist.
+    audit_tmp=$(mktemp "${TMPDIR:-/tmp}/run-agy-audit.XXXXXX") || refuse "cannot create scratch file for the audit verdict"
+    "$audit_bin" verify --store "$audit_store" --cycle "$audit_cycle" --json >"$audit_tmp" 2>>"$err" || _vrc=$?
+    if [ "$_vrc" -eq 0 ] && audit_json_is "$audit_tmp" true; then
+        mv -f -- "$audit_tmp" "$audit_verify"
         audit_ok=1
         return 0
     fi
-    if audit_json_is "$_tmp" false; then
-        mv -f -- "$_tmp" "$audit_verify"
+    if audit_json_is "$audit_tmp" false; then
+        mv -f -- "$audit_tmp" "$audit_verify"
         return 0
     fi
-    rm -f -- "$_tmp"
+    rm -f -- "$audit_tmp"
     if [ "$_vrc" -ne 0 ]; then
         audit_fallback "$audit_cycle" "$audit_bin" "exited $_vrc without a VerifyResult whose ok is true"
     else

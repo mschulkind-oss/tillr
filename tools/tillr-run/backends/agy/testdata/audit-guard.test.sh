@@ -122,10 +122,12 @@ if verdict_is_failing "$case_dir/lane/audit-verify.json" c-4; then pass "missing
 
 # Several JSON values on stdout are not one verdict, even when the last says ok true.
 new_case multiple-values
+printf 'keep\n' > "$case_dir/lane/audit-verify.json.tmp"
 run_audit 0 "" c-5 "$fake_audit" FAKE_AUDIT_SATISFY_AT=1 FAKE_AUDIT_OUTPUT=multi
 expect "multiple values: exits 3" 3 "$rc"
 expect "multiple values: not satisfied by the trailing ok true" 3 "$(turns)"
 expect_grep "multiple values: diagnostic says no single object" "printed no single JSON object" "$case_dir/lane/audit-verify.json"
+expect_grep "multiple values: scratch cleanup leaves lane files alone" "keep" "$case_dir/lane/audit-verify.json.tmp"
 
 # A cycle id with quotes, backslashes and control characters survives the fallback as valid JSON.
 new_case hostile-cycle
