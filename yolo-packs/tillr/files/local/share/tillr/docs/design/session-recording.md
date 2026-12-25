@@ -14,7 +14,7 @@ related:
 
 # Session Recording - How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
 
-> **Delivered copy.** This is `docs/design/session-recording.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/session-recording.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Decided and planned in [`session-recording-plan.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/session-recording-plan.md) (`sr1`
 through `sr4`, reconciled on 2026-12-03 against `7fbd6b84`, with `sr2` retired from active

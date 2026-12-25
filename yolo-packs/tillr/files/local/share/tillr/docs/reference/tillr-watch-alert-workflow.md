@@ -20,7 +20,7 @@ vantage:
 
 # Every alert gets an investigation and one recorded outcome, and silences bind a rule, variable, item, and bound
 
-> **Delivered copy.** This is `docs/reference/tillr-watch-alert-workflow.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-watch-alert-workflow.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-watch-alert-workflow.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-watch-alert-workflow.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `f4459250caf921c8e2955786fcc020d98ee36533`, except the `no-change` outcome ([Section 1.6](#16-no-change-settlement) and the statements about it elsewhere on this page), which was verified 2026-12-25 against `1861e3b62deff668478cd9bfd846892c952f9b11`. Owner rulings [`R-AW1`](#R-AW1) (amended 2026-12-07 to permit `--outcome no-change`) through [`R-AW6`](#R-AW6) and [`OQ-AW1`](#OQ-AW1)–[`OQ-AW3`](#OQ-AW3) govern the policy; designer decisions [`D-AW1`](#D-AW1)–[`D-AW18`](#D-AW18) and [`D-WSNC1`](#D-WSNC1)–[`D-WSNC5`](#D-WSNC5) govern the mechanism and may be overturned by the owner.
 

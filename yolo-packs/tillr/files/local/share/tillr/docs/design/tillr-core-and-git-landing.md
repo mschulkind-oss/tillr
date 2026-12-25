@@ -19,7 +19,7 @@ depends-on:
 
 # tillr is a core of queues and graphs, and landing in Git is one charter on top of it
 
-> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/design/tillr-core-and-git-landing.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-core-and-git-landing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-11-27. Every question in this direction document is settled. The direction is the owner's
 ([Section 1](#1-the-direction-in-the-owners-words)). The charter file, the store that records it,
@@ -170,8 +170,8 @@ One line per step, with the program that owns it.
     ([state.go](../../tillr-item/item/state.go)).
 12. **Rolling tier and trunk fixer.** After landings an optional rolling check can run over the
     trunk range; a failing trunk check files a targeted fixer item while unrelated ordinary work
-    continues, judged by its own candidate gate and base-replay evidence rather than a board-wide
-    red-trunk pause ([trunk.go](../../tillr-drain/drain/trunk.go),
+    continues. Dispatch still respects prerequisites and scoped holds; landing requires the
+    candidate's own tree-bound gate and base-replay evidence for inherited failures ([trunk.go](../../tillr-drain/drain/trunk.go),
     [Whale operating manual](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/whale-operating-manual.md#three-independent-decisions)).
 13. **Conflicts.** A squash conflict returns to the worker that produced the candidate
     ([conflict.go](../../tillr-drain/drain/conflict.go)).

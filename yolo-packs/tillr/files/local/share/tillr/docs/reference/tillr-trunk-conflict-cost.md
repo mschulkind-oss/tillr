@@ -25,7 +25,7 @@ vantage:
 
 # Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents
 
-> **Delivered copy.** This is `docs/reference/tillr-trunk-conflict-cost.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-trunk-conflict-cost.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-trunk-conflict-cost.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-trunk-conflict-cost.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-12-08, verified at `378b6576022d`. Decisions [`D-TCC1`](#D-TCC1) through [`D-TCC4`](#D-TCC4) and [`OQ-TCC1`](#OQ-TCC1) (Option A, pruned in `12efcd7a` under the [open-question gate](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) in the [Decision Ledger](#decision-ledger) are designer's decisions from a filed operator request that the owner may overturn; zero open questions remain. All three implementation tasks (`tcc1` in `95bd48b0`, `tcc2` in `93020db8`, and `tcc3` in `4b9fecdb`) are built on `main`.
 

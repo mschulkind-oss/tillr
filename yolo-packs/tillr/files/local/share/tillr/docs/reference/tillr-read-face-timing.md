@@ -17,7 +17,7 @@ related:
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-> **Delivered copy.** This is `docs/reference/tillr-read-face-timing.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-read-face-timing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-read-face-timing.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-read-face-timing.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Built on `HEAD` (`5f868cfaaafe`, completion audit 2026-12-08). Both implementation slices are built on `main`: `rft1` (`c857afb9`, single-flight sampler and `drain.read-face-timing` event in `tools/tillr-drain`) and `rft2` (`5f868cfa`, calibrated [`tools/tillr-watch/rules/read-face-slow.toml`](../../tillr-watch/rules/read-face-slow.toml) rules and rule tests in `tools/tillr-watch`, using the 2026-12-06 live baseline recorded in `2ac5fbaa`). Every decision is in and no question is open.
 

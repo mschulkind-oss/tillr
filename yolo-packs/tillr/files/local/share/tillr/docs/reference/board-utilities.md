@@ -20,7 +20,7 @@ summary: "Seven utilities over one shared SQLite substrate - store, item, land, 
 
 # tillr utilities: seven utilities over one shared substrate
 
-> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/board-utilities.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/board-utilities.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-01 against `fe64192683ca8fcdad4d39e94b571dc41c96d9f2`. UNMEASURED: the per-module fast-suite time budgets remain an acceptance bar and are not measured here.
 

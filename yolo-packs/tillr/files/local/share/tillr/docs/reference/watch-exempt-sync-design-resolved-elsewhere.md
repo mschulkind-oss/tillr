@@ -20,7 +20,7 @@ vantage:
 
 # Exempt `sync-design` parents resolved by their own child slices from `drain-resolved-elsewhere-after-run` ()
 
-> **Delivered copy.** This is `docs/reference/watch-exempt-sync-design-resolved-elsewhere.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/watch-exempt-sync-design-resolved-elsewhere.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/watch-exempt-sync-design-resolved-elsewhere.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/watch-exempt-sync-design-resolved-elsewhere.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** 2026-12-10. Built on `main` (`9bf4e592`). Mechanism decisions [`D-RESD1`](#D-RESD1) through [`D-RESD3`](#D-RESD3) in the [Decision Ledger](#4-decision-ledger) are designer's decisions (synthesized from the filed request for Flapboard `` and existing `tillr/watch` and `tillr-item` seams), not owner rulings; the owner may overturn any of them. The single implementation task `resd1` landed in `9bf4e592`.
 

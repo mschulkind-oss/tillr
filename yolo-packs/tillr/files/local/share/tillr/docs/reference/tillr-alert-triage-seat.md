@@ -32,7 +32,7 @@ vantage:
 
 # Alert triage seat - in-tillr investigation, boundaries, and escalation
 
-> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-alert-triage-seat.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-alert-triage-seat.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-03 against `95833c6ab0cc8e6738f2fcd354dd81fa14f3df70`.
 

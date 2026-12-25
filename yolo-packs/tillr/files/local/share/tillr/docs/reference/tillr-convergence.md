@@ -29,7 +29,7 @@ vantage:
 
 # Convergence: rebuilding the queue, holds with a mover, and derived copies
 
-> **Delivered copy.** This is `docs/reference/tillr-convergence.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-convergence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-convergence.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-convergence.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Verified 2026-12-25 against `d9f5c72f121e` by reading the code; no test was run for this stamp. Designer's decisions [`D-TC1`](#D-TC1) through [`D-TC5`](#D-TC5) and [`OQ-TC1`](#OQ-TC1) are open to owner overturn and are preserved in [Why it's this way](#why-its-this-way).
 

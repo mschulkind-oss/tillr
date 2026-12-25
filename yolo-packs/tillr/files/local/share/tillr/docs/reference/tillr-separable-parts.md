@@ -18,7 +18,7 @@ depends-on:
 
 # What tillr promises a consumer, and what it will not change
 
-> **Delivered copy.** This is `docs/reference/tillr-separable-parts.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/reference/tillr-separable-parts.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-separable-parts.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Status:** Graduated from `docs/design/tillr-separable-parts.md` to `docs/reference/tillr-separable-parts.md`
 on 2026-12-20; built for all unheld consumer work, verified on `3e35c17dc7d5` (2026-12-03).

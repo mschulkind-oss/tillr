@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, ordered across ten themed milestones."
 
 # Roadmap - tillr
 
-> **Delivered copy.** This is `docs/roadmap.md` from this repository at commit `dff5efbf7e` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/roadmap.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
+> **Delivered copy.** This is `docs/roadmap.md` from this repository at commit `dc1fe5039f` (2026-12-25), copied into the tillr pack by `just pack-docs`. The [source](https://github.com/mschulkind-oss/tillr/blob/main/docs/roadmap.md) is authoritative and may be newer. Links to documents that were not delivered point at the repository, and the queue item directives in this copy are inert.
 
 **Priority review:** 2026-12-24. Finish Ticket Zero first, then establish the drain’s state and verification contracts before expanding consumer workflows, reducing verification cost, and evolving the platform.
 
@@ -299,6 +299,14 @@ Verify these core reliability fixes in full drains.
   `tokens` checks on `agy` and `cost usd` checks on USD-reporting backends (`aue1`, zero
   open-question waits).
 
+- [Add safe recovery guidance to trunk rewrite holds](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/trunk-rewrite-hold-guidance.md)
+  ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/trunk-rewrite-hold-guidance-plan.md)): a `trunk-rewritten` hold says that it
+  also stops the next workflow step of started items, and gives three conditional recovery routes
+  with the lost tip filled in. When the hold does not record which branch moved, its text stays
+  neutral and offers no trunk command. `tillr drain why` comes first (`trhg1`), then `tillr-view`
+  (`trhg2`). No hold or ancestry check changes, and nothing runs automatically (Flapboard
+  `TILLR-496`, no open questions).
+
 ### Additional reliability and consumer work
 
 1. **Eliminate mechanical hold stranding across full drains.** Auto-heal stale `dirty-hold`, `preserve-failed` missing-ref loops, and `node-answer-unread` holds so full drains stop stranding ready items on mechanical states.
@@ -415,6 +423,13 @@ Eighth: these report what sections 3 and 4 repair.
   [`R-AW4`](reference/tillr-watch-alert-workflow.md#R-AW4)/[`R-AW5`](reference/tillr-watch-alert-workflow.md#R-AW5)/[`OQ-AW1`](reference/tillr-watch-alert-workflow.md#OQ-AW1),
   adds a bounded `--until` window, or keeps watch reopening intact while suppressing only
   autonomous LLM triage re-dispatch.
+
+- [Monitor `/tmp` and workspace disk headroom and raise immediate ENOSPC watch alerts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/disk-headroom-and-enospc-alerts.md)
+  ([build plan](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/disk-headroom-and-enospc-alerts-plan.md)): sample free space in the drain,
+  show low headroom in the statusline and Observatory, wake the operator when `/tmp` runs low, and
+  classify "no space left on device" in gate, heavy-proof and staging failures as an
+  infrastructure fault. The alert still arrives when the full disk stops the `state.db` write
+  (`dh1`–`dh4`, zero open-question waits).
 
 64. [The watch rules not yet shipped](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](https://github.com/mschulkind-oss/tillr/blob/main/tools/tillr-watch/rules/).
