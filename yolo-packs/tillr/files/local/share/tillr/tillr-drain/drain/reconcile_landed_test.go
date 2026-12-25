@@ -227,6 +227,70 @@ func TestSettleDurableLandedRunTransitionsItemWhenJudgeAlreadyRecorded(t *testin
 	}
 }
 
+func TestSettleDurableLandedRunCompletesUncompletedDesignItem(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-design-design-visual-song-authoring")
+	var movedTo string
+	steps := &stateTrackingSteps{
+		onItemState: func(itemID, state string) {
+			if itemID == "item-design-design-visual-song-authoring" {
+				movedTo = state
+			}
+		},
+	}
+	l := f.loop(t, steps, &itemContentStager{})
+	cand := Candidate{
+		ItemID:       "item-design-design-visual-song-authoring",
+		Kind:         "design",
+		IntakeSource: item.IntakeSourceSyncDesign,
+		RunID:        "run-item-design-design-visual-song-authoring-a3-n2",
+		LaneID:       "lane-1",
+	}
+	var res LoopResult
+	stop, landed, err := l.settleDurableLandedRun(ctx, cand, "sha-trunk", &res)
+	if err != nil || stop != "" || !landed {
+		t.Fatalf("settleDurableLandedRun = (%q, %v, %v), want (\"\", true, nil)", stop, landed, err)
+	}
+	if movedTo != StateLanded {
+		t.Fatalf("ItemState called with %q, want %q", movedTo, StateLanded)
+	}
+	if res.Landed != 1 {
+		t.Fatalf("res.Landed = %d, want 1", res.Landed)
+	}
+}
+
+func TestSettleDurableLandedRunPreservesAlreadyCompletedDesignItem(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-design-design-visual-song-authoring")
+	var movedTo string
+	steps := &stateTrackingSteps{
+		onItemState: func(itemID, state string) {
+			if itemID == "item-design-design-visual-song-authoring" {
+				movedTo = state
+			}
+		},
+	}
+	l := f.loop(t, steps, &itemContentStager{})
+	cand := Candidate{
+		ItemID:       "item-design-design-visual-song-authoring",
+		Kind:         "design",
+		IntakeSource: item.IntakeSourceSyncDesign,
+		RunID:        "run-item-design-design-visual-song-authoring-a3-n2",
+		LaneID:       "lane-1",
+	}
+	if err := appendJudgment(ctx, f.storePath, judgeLandedKind, "run", cand.RunID, cand, l.cfg.Now()); err != nil {
+		t.Fatalf("appendJudgment: %v", err)
+	}
+	var res LoopResult
+	stop, landed, err := l.settleDurableLandedRun(ctx, cand, "sha-trunk", &res)
+	if err != nil || stop != "" || !landed {
+		t.Fatalf("settleDurableLandedRun = (%q, %v, %v), want (\"\", true, nil)", stop, landed, err)
+	}
+	if movedTo != "" {
+		t.Fatalf("ItemState unexpectedly called with %q on already-completed design item", movedTo)
+	}
+}
+
 type stateTrackingSteps struct {
 	recordingSteps
 	onItemState func(itemID, state string)

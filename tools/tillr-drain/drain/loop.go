@@ -6684,7 +6684,7 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 		return "", false, terminal
 	}
 	isDesign := isDesignItemWithSource(candidate.Kind, candidate.IntakeSource, candidate.ItemID)
-	alreadyCompleted := isDesign
+	alreadyCompleted := false
 	if !alreadyCompleted && l.cfg.Store != "" {
 		s, err := store.OpenRead(ctx, l.cfg.Store)
 		if err != nil {
