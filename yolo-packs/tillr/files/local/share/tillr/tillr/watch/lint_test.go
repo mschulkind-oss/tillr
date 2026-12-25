@@ -1501,3 +1501,48 @@ func TestLintAcceptsBackendCacheRetention(t *testing.T) {
 		t.Fatalf("policy with cache_retention must lint clean, got: %v", findings)
 	}
 }
+
+// A stage with a check expands to <stage-id>.check, and watch refs may name that node.
+func TestLintWorkflowWatchRefsAcceptExpandedCheckNodes(t *testing.T) {
+	registerLintTestKinds(t)
+	root := t.TempDir()
+	writeLintFile(t, root, "config/tillr/backend-policy.json", minimalPolicyJSON)
+	writeLintFile(t, root, "config/tillr/workflows/checked-build@v1.json", `{
+	  "name": "checked-build",
+	  "version": 1,
+	  "stages": [
+	    { "id": "work", "kind": "agent", "seat": "build", "access": "write" },
+	    { "id": "review", "kind": "agent", "seat": "review", "access": "read_only",
+	      "check": { "mode": "exec", "argv": ["true"] } }
+	  ],
+	  "edges": [{ "from_node": "work", "to_node": "review" }],
+	  "watch": {
+	    "cycle_anchor": { "from": "review.check", "to": "work", "max_cycles": 2 },
+	    "oscillation_pairs": [{ "a": "review.check", "b": "work" }]
+	  }
+	}`)
+	findings, err := Lint(context.Background(), LintOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		if f.Code == CodeWatchLintUnknownStage {
+			t.Fatalf("expanded check node must be a known watch ref, got finding: %v", f)
+		}
+	}
+
+	writeLintFile(t, root, "config/tillr/workflows/checked-build@v1.json", `{
+	  "name": "checked-build",
+	  "version": 1,
+	  "stages": [
+	    { "id": "work", "kind": "agent", "seat": "build", "access": "write" }
+	  ],
+	  "edges": [],
+	  "watch": { "oscillation_pairs": [{ "a": "work.check", "b": "work" }] }
+	}`)
+	findings, err = Lint(context.Background(), LintOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHasLintCode(t, findings, CodeWatchLintUnknownStage, "work.check")
+}

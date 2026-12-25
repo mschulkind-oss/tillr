@@ -20,7 +20,7 @@ summary: "Reconciled 2026-12-22 with the item-graph design and partial tree buil
 **Design:** [`declarative-review-loops.md`](./declarative-review-loops.md)
 **Tree reconciled at:** 2026-12-22 on the item worktree's base tree `09df72f8a735d6c2a182ca35a8df80d669f928a9`
 
-All decisions in [`declarative-review-loops.md`](./declarative-review-loops.md#decision-ledger) ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1) settled under standing owner ruling [`OQ-PT6`](./tillr-planning-node-model-tiering.md#OQ-PT6), and designer's decisions `D-DRL1`–`D-DRL6`) are settled and open to owner overturn. Tasks `drl-1` through `drl-6` wait on zero open questions and remain the build sequence. Their 2026-12-22 status is recorded below (drl-1 corrected 2026-12-24) so later work does not rebuild the decoders or engine twice.
+All decisions in [`declarative-review-loops.md`](./declarative-review-loops.md#decision-ledger) ([`OQ-DRL1`](./declarative-review-loops.md#OQ-DRL1) settled under standing owner ruling [`OQ-PT6`](./tillr-planning-node-model-tiering.md#OQ-PT6), and designer's decisions `D-DRL1`–`D-DRL9`) are settled and open to owner overturn. Tasks `drl-1` through `drl-6` wait on zero open questions and remain the build sequence. Their 2026-12-22 status is recorded below (drl-1 corrected 2026-12-24) so later work does not rebuild the decoders or engine twice.
 
 ## Ground truth on HEAD
 
@@ -136,18 +136,47 @@ Split the remaining `c2`/`c3` work into four small pieces with pairwise-disjoint
 
 ### Task drl-2: Wire `tools/tillr/workflow` IR into drain validation, `tillr-item`, `tillr-watch`, and `tillr workflow show`
 
-Connect the compiled IR from `tools/tillr/workflow` into [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go), `ResolveWorkflowFile` in [`tools/tillr-item/item/workflow.go`](../../tools/tillr-item/item/workflow.go), and [`tools/tillr/watch/lint_workflow.go`](../../tools/tillr/watch/lint_workflow.go), and expose `tillr workflow show <name> [--json]` via [`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go) ([§2](./declarative-review-loops.md#2-workflow-composition-extends-vars-condition-description_file), [§4](./declarative-review-loops.md#4-completeness-and-operational-invariants), [`D-DRL4`](./declarative-review-loops.md#D-DRL4)). Run `just format` and `just pack-sync`.
+Connect the compiled IR from `tools/tillr/workflow` into [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go), `ResolveWorkflowFile` in [`tools/tillr-item/item/workflow.go`](../../tools/tillr-item/item/workflow.go), and [`tools/tillr/watch/lint_workflow.go`](../../tools/tillr/watch/lint_workflow.go), and expose `tillr drain workflow show <name@vN|path> [--json]` in `tools/tillr-drain` ([§2](./declarative-review-loops.md#2-workflow-composition-extends-vars-condition-description_file), [§4](./declarative-review-loops.md#4-completeness-and-operational-invariants), [`D-DRL4`](./declarative-review-loops.md#D-DRL4), [`D-DRL7`](./declarative-review-loops.md#D-DRL7), [`D-DRL8`](./declarative-review-loops.md#D-DRL8), [`D-DRL9`](./declarative-review-loops.md#D-DRL9)). The heading's `tillr workflow show` is the older name for that command. Run `just format` and `just pack-sync`.
 
-- **Build status (2026-12-22):** partial; drain/workflow consumes the IR and startup validates declarations, while `ResolveWorkflowFile`, watch's full compiled refs, and `workflow show` are incomplete
+**Lookup.** Add one helper to `tools/tillr/workflow` that takes a directory and a ref and returns `<ref>.json` or `<ref>.toml`, a not-found error matching `fs.ErrNotExist`, or `workflow-ambiguous-file` when both exist. Use it in place of every hand-built `ref+".json"` path that looks for a repository, charter, or installed workflow:
+
+- `ResolveWorkflow` in `tools/tillr/setupcheck/setupcheck.go` and `ResolveCharterWorkflowFile` in `tools/tillr/setupcheck/charter.go`;
+- `resolveWorkflowPath` in `tools/tillr-drain/workflow/workflow.go`, which repeats the same search;
+- `resolveWorkflowFile` in `tools/tillr/watch/lint_workflow.go`;
+- the workflow-name check in `tools/tillr-drain/internal/policy/caps.go`, and the workflow reads in `tools/tillr-drain/internal/runhistory/readmit.go` and `tools/tillr-drain/internal/planner/batch_reads.go`.
+
+The workflows embedded in `tools/tillr/definition/builtin.go` stay JSON-only. An ambiguity error must reach the caller, not be reported as a missing file.
+
+**Drain conversion.** In `ExpandWorkflowWithWatch`, branch on `.toml` and leave the `.json` path as it is. For TOML, turn supplied args into `CompileOptions.Vars` (refuse a non-string value with `workflow-argument-type`), call `CompileFile`, convert the result to drain JSON, and pass it to `DecodeWorkflow`. Put the conversion in a new file under `tools/tillr-drain/workflow/`, not `tools/tillr-drain/drain/`.
+
+- Strip either extension when deriving `ref` from the file name.
+- Emit `write_scope` only when `WriteScope.Explicit` is set. The compiled form marshals an unset scope as `"inherit"`, which `DecodeWorkflow` refuses on a read-only stage.
+- Refuse with `workflow-toml-unsupported`: `check` and `check_group` stages, any stage with `[steps.check]`, `scopes`, a stage `scope` or `role`, workflow or stage `checkpoint`, workflow-level `precondition` and `outputs`, and `argv` on a stage or precondition. The stage-level check timeout, backoff, and retry fields matter only to the refused check stages, and the compiler fills some of them with defaults, so classify them as check-only and do not refuse on them.
+- Compute the workflow's `SHA256` from the converted JSON, not the TOML file, so that a changed parent, variable, or prompt file changes it.
+- `compileTOML` ignores `CompileOptions.Ref` today. When it is set, refuse a name or version mismatch with `workflow-identity`, as `decodeJSON` does.
+- `CompileRoot` in `tools/tillr-drain/internal/checkloop/compile.go` looks for `../assets/` files under the repository root, while `CompileFile` defaults to the parent of the workflow's directory. Drop the override in `CompileRoot`, so startup checks the same files the drain runs. `CompileRoot` also refuses a directory that holds both extensions of one ref.
+
+**Other readers.** Each keeps its JSON behavior and gains a TOML branch that uses `CompileFile`:
+
+| Reader | TOML behavior |
+| :--- | :--- |
+| `RequestWorkflowCheck` (`tools/tillr-item/item/request.go`) | Accept a workflow that compiles with no supplied variables. Refuse a missing required variable with `workflow-needs-args`. |
+| `docTriageBound` (`tools/tillr-item/item/doc_triage.go`) | Refuse and name the resolved file: TOML cannot declare the bounded `docs` list this workflow needs. |
+| `checkDoctorDefaultWorkflow` and the charter directory check (`tools/tillr-cli/doctor.go`) | Validate with `CompileFile`, and accept a charter directory that holds only TOML workflows. |
+| Workflow lint (`tools/tillr/watch/lint_workflow.go`) | Lint the compiled form when a nested or named workflow resolves to TOML. |
+| `tillr drain workflow check` | Expand a file named `<name>@v<N>.toml` as the drain does, so the check refuses what the drain refuses. Compile any other `.toml` name only, as now. |
+| `CommandOnlyWorkflows` (`tools/tillr-drain/drain/command.go`) | Include `<name>@v<N>.toml` files in its scan. |
+
+- **Build status (2026-12-25):** partial; on the trunk, drain/workflow consumes the IR for `workflow check` and startup validates declarations, while TOML lookup, drain conversion, watch's full compiled refs, and `workflow show` are incomplete
 - **Seat:** `build`
 - **Workflow:** `planned-build@v1`
 - **After:** drl-1
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr test -timeout 60s ./workflow/... ./watch -run 'TestLintWorkflow' && go -C tools/tillr-item test -timeout 60s ./item -run 'TestResolveWorkflow' && go -C tools/tillr-drain test -timeout 60s ./workflow/... && go -C tools/tillr-cli test -timeout 60s . -run 'TestWorkflow'`
+- **Verify:** `go -C tools/tillr test -timeout 60s ./workflow/... ./setupcheck && go -C tools/tillr test -timeout 60s ./watch -run 'TestLintWorkflow' && go -C tools/tillr-item test -timeout 60s ./item -run 'Workflow|DocTriage' && go -C tools/tillr-drain test -timeout 60s ./workflow/... ./internal/checkloop/... && go -C tools/tillr-drain test -timeout 60s . -run 'TestWorkflowShow|^TestArchitecture$' && go -C tools/tillr-cli test -timeout 60s . -run 'Doctor'`
 - **Criteria:**
-  - **c1:** Every tracked workflow file under [`config/tillr/workflows/`](../../config/tillr/workflows/) loads, validates, and lints cleanly through the shared `tools/tillr/workflow` IR with zero behavioral regressions, and `ResolveWorkflowFile` resolves `.toml` and `.json` workflow definitions cleanly.
+  - **c1:** Every tracked workflow file under [`config/tillr/workflows/`](../../config/tillr/workflows/) loads, validates, and lints cleanly through the shared `tools/tillr/workflow` IR with zero behavioral regressions. `ResolveWorkflowFile` and the drain's `resolveWorkflowPath` return the same path for a `.toml` or `.json` workflow, and both fail with `workflow-ambiguous-file` when one directory holds both. Tests show that a TOML workflow with agent stages, a supplied variable, and a `description_file` expands in the drain with the same stages and edges as its JSON equivalent; that each field on the refusal list fails with `workflow-toml-unsupported`; and that every field of the compiled `Workflow` and `Stage` types is classified as copied, applied, or refused, so a field added later fails the test until it is classified. Each reader in the table above has a TOML test.
   - **c2:** `ValidateWorkflowWatchRefs` and [`tools/tillr/watch/lint_workflow.go`](../../tools/tillr/watch/lint_workflow.go) validate `watch.oscillation_pairs` and `watch.cycle_anchor` against expanded `<stage-id>.check` nodes.
-  - **c3:** `tillr workflow show <name> [--json]` prints the compiled DAG, resolved `description_file` paths, defaults, and watch rules, verified by CLI unit tests.
+  - **c3:** `tillr drain workflow show <name@vN|path> [--json]` prints the compiled DAG, resolved `description_file` paths, defaults, and watch rules, verified by unit tests in `tools/tillr-drain`. `tools/tillr-cli` needs no change, because it forwards `tillr drain` to that binary.
 
 ### Task drl-3: Build domain-agnostic orchestrator `[check]` loop engine and `loop.check.*` event contract
 
@@ -176,7 +205,7 @@ Connect `tools/tillr/workflow` compilation to `tillr drain loop --check` / start
 - **Verify:** `go -C tools/tillr-drain test -timeout 60s . -run '^TestArchitecture$' && go -C tools/tillr-drain test -timeout 60s ./drain -run 'TestCheckLoop'`
 - **Criteria:**
   - **c1:** `tillr drain loop --check`, startup, and pass-boundary policy reload compile declared workflow/loop specs via `tools/tillr/workflow` and fail fast before launching any worker when a spec is invalid.
-  - **c2:** When a stage with `[steps.check]` or `check_group` closes, the drain invokes `checkloop`, records node transitions and `loop.check.*` events exclusively through the graph transition writer, returns novel findings to a repair node (including warm/parked session delivery when active), resumes exceptions without a count, and routes repeated endings to design diagnosis with explicit tooling/configuration movers for hard infrastructure faults.
+  - **c2:** When a stage with `[steps.check]` or `check_group` closes, the drain invokes `checkloop`, records node transitions and `loop.check.*` events exclusively through the graph transition writer, returns novel findings to a repair node (including warm/parked session delivery when active), resumes exceptions without a count, and routes repeated endings to design diagnosis with explicit tooling/configuration movers for hard infrastructure faults. The drain's TOML conversion ([`D-DRL7`](./declarative-review-loops.md#D-DRL7)) stops refusing `check` and `check_group` stages, `scopes`, and `role = "teardown"`, and carries them to the drain instead.
   - **c3:** `TestArchitecture` in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go) passes with no new domain `.go` files in `tools/tillr-drain/drain/` and no ceiling increases on `struct Loop`.
 
 ### Task drl-5: Migrate `git-lean` post-gate review loop to declarative TOML and retire hardcoded `postgatereview` orchestration
@@ -196,7 +225,7 @@ Express `git-lean`'s post-gate review loop (`diff-review`, `compliance`, `plan`,
 
 ### Task drl-6: Add non-Git `chart` `[steps.check]` end-to-end fixture test and settle design docs to `BUILT`
 
-Add an end-to-end fixture test proving `tools/tillr-drain` executes a non-Git `chart` `[steps.check]` loop with zero `.git` directory and zero Git-specific branches in core, verify `tillr workflow show post-gate-review`, and settle [`declarative-review-loops.md`](./declarative-review-loops.md) and `declarative-review-loops-plan.md` to `stage: BUILT` ([§3.5](./declarative-review-loops.md#35-concrete-specimens-git-landing-vs-chart), [§4](./declarative-review-loops.md#4-completeness-and-operational-invariants)). Run `just format` and `just pack-sync`.
+Add an end-to-end fixture test proving `tools/tillr-drain` executes a non-Git `chart` `[steps.check]` loop with zero `.git` directory and zero Git-specific branches in core, verify `tillr drain workflow show` on the path of `post-gate-review.toml`, and settle [`declarative-review-loops.md`](./declarative-review-loops.md) and `declarative-review-loops-plan.md` to `stage: BUILT` ([§3.5](./declarative-review-loops.md#35-concrete-specimens-git-landing-vs-chart), [§4](./declarative-review-loops.md#4-completeness-and-operational-invariants)). Run `just format` and `just pack-sync`.
 
 - **Build status (2026-12-22):** not built
 - **Seat:** `build`

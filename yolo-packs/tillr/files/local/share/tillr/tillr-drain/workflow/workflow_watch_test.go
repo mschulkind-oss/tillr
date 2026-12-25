@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 func TestWorkflowWatchCheckWorkflows(t *testing.T) {
@@ -148,5 +150,23 @@ func TestWorkflowWatchCheckWorkflows(t *testing.T) {
 				t.Fatalf("want failure containing %q, got ok=%v out=%s", tc.want, false, out.String())
 			}
 		})
+	}
+}
+
+func TestValidateWorkflowWatchRefsAcceptsExpandedCheckNodes(t *testing.T) {
+	w := &Workflow{
+		Stages: []WorkflowStage{{ID: "review", Check: &workflowir.CheckSpec{Mode: "exec"}}},
+		Watch: &WorkflowWatch{
+			CycleAnchor:      &WorkflowCycleAnchor{From: "review.check", To: "review", MaxCycles: 2},
+			OscillationPairs: []WorkflowOscillationPair{{A: "review.check", B: "review"}},
+		},
+	}
+	ids := map[string]bool{"review": true}
+	if err := ValidateWorkflowWatchRefs(w, ids, map[string]bool{}); err != nil {
+		t.Fatalf("expanded check node should validate, got %v", err)
+	}
+	w.Watch.OscillationPairs = []WorkflowOscillationPair{{A: "other.check", B: "review"}}
+	if err := ValidateWorkflowWatchRefs(w, ids, map[string]bool{}); err == nil {
+		t.Fatal("check node of a stage without a check must be an unknown watch ref")
 	}
 }

@@ -13,10 +13,14 @@ import (
 func workflowFace(args []string) int {
 	help := func() {
 		fmt.Printf("Usage: tillr drain workflow check <path>...\nReports executable nodes, depth (longest dependency path in nodes), and fan-out (most direct successors).\nRules: %s\n", drain.WorkflowRules)
+		fmt.Print(workflowShowUsage)
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		help()
 		return 0
+	}
+	if len(args) >= 1 && args[0] == "show" {
+		return workflowShow(args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) < 2 || args[0] != "check" {
 		help()

@@ -611,6 +611,12 @@ func ValidateWorkflowWatchRefs(w *Workflow, stageIDs, seats map[string]bool) err
 	for id := range stageIDs {
 		allowedCA[id] = true
 	}
+	// A stage with a check expands to a <stage-id>.check node, which watch refs may name.
+	for _, s := range w.Stages {
+		if s.Check != nil {
+			allowedCA[s.ID+".check"] = true
+		}
+	}
 	for seat := range seats {
 		allowedCA[seat] = true
 	}

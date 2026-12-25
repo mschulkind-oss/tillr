@@ -79,6 +79,24 @@ type lintWorkflowStage struct {
 	Outputs      map[string]string   `json:"outputs,omitempty"`
 	MayReplace   map[string][]string `json:"may_replace,omitempty"`
 	JudgeClasses []string            `json:"judge_classes,omitempty"`
+	Check        json.RawMessage     `json:"check,omitempty"`
+}
+
+// lintCheckNodeSuffix names the check node a stage with a check expands to (<stage-id>.check).
+const lintCheckNodeSuffix = ".check"
+
+// lintHasCheck reports whether a stage declares a check, which expands to a <stage-id>.check node.
+func lintHasCheck(s lintWorkflowStage) bool {
+	raw := bytes.TrimSpace(s.Check)
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+// lintAddStageNodeIDs records a stage's id and, when it has a check, its expanded <stage-id>.check id.
+func lintAddStageNodeIDs(ids map[string]bool, s lintWorkflowStage) {
+	ids[s.ID] = true
+	if lintHasCheck(s) {
+		ids[s.ID+lintCheckNodeSuffix] = true
+	}
 }
 
 type lintWorkflowEdge struct {
@@ -272,7 +290,7 @@ func loadAndValidateWorkflowFile(absRoot, wfDir, path string, cmds map[string]li
 		} else if ids[s.ID] {
 			fc.add(path, CodeWatchLintWorkflowSchema, fmt.Sprintf("workflow-duplicate-id: %s", s.ID))
 		}
-		ids[s.ID] = true
+		lintAddStageNodeIDs(ids, s)
 		if s.Seat != "" {
 			seats[s.Seat] = true
 		}
@@ -558,7 +576,7 @@ func computeWorkflowMetadata(absRoot, wfDir, sourcePath string, w lintWorkflow, 
 			}
 			for _, ns := range nw.Stages {
 				if ns.ID != "" {
-					ids[ns.ID] = true
+					lintAddStageNodeIDs(ids, ns)
 				}
 				if ns.Seat != "" {
 					seats[ns.Seat] = true
