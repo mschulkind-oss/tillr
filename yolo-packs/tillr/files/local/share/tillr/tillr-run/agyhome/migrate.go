@@ -452,6 +452,11 @@ func ensureDestSchema(ctx context.Context, srcDB, destDB *sql.DB) error {
 			return err
 		}
 		if exists {
+			if item.typ == "table" && (item.name == "conversation_summaries" || item.name == "conversation_parents") {
+				if err := syncTableColumns(ctx, srcDB, destDB, item.name); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		var ddl sql.NullString
@@ -464,6 +469,57 @@ func ensureDestSchema(ctx context.Context, srcDB, destDB *sql.DB) error {
 		}
 		if _, err := destDB.ExecContext(ctx, makeCreateIfNotExists(ddl.String)); err != nil {
 			return fmt.Errorf("create %s %s in dest: %w", item.typ, item.name, err)
+		}
+	}
+	return nil
+}
+
+func syncTableColumns(ctx context.Context, srcDB, destDB *sql.DB, table string) error {
+	destCols, err := tableColumns(ctx, destDB, table)
+	if err != nil {
+		return err
+	}
+	has := make(map[string]bool, len(destCols))
+	for _, c := range destCols {
+		has[c] = true
+	}
+	rows, err := srcDB.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, quoteIdent(table)))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type colDef struct {
+		name string
+		typ  string
+		dflt sql.NullString
+	}
+	var missing []colDef
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if !has[name] {
+			missing = append(missing, colDef{name: name, typ: typ, dflt: dflt})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, col := range missing {
+		stmt := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s`, quoteIdent(table), quoteIdent(col.name))
+		if strings.TrimSpace(col.typ) != "" {
+			stmt += " " + col.typ
+		}
+		if col.dflt.Valid && strings.TrimSpace(col.dflt.String) != "" {
+			stmt += " DEFAULT " + col.dflt.String
+		}
+		if _, err := destDB.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("add column %s.%s in dest: %w", table, col.name, err)
 		}
 	}
 	return nil
@@ -543,9 +599,41 @@ func copyAuxiliaryRows(ctx context.Context, srcDB *sql.DB, destTx *sql.Tx, table
 	if err := destTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count); err != nil || count == 0 {
 		return err
 	}
-	quoted := make([]string, len(srcCols))
-	placeholders := make([]string, len(srcCols))
-	for i, c := range srcCols {
+	destRows, err := destTx.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, quoteIdent(table)))
+	if err != nil {
+		return err
+	}
+	destHas := map[string]bool{}
+	for destRows.Next() {
+		var cid int
+		var name, typ string
+		var notNull int
+		var dflt sql.NullString
+		var pk int
+		if scanErr := destRows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); scanErr != nil {
+			_ = destRows.Close()
+			return scanErr
+		}
+		destHas[name] = true
+	}
+	if rowsErr := destRows.Err(); rowsErr != nil {
+		_ = destRows.Close()
+		return rowsErr
+	}
+	_ = destRows.Close()
+
+	var cols []string
+	for _, c := range srcCols {
+		if destHas[c] {
+			cols = append(cols, c)
+		}
+	}
+	if len(cols) == 0 {
+		return nil
+	}
+	quoted := make([]string, len(cols))
+	placeholders := make([]string, len(cols))
+	for i, c := range cols {
 		quoted[i] = quoteIdent(c)
 		placeholders[i] = "?"
 	}
@@ -563,8 +651,8 @@ func copyAuxiliaryRows(ctx context.Context, srcDB *sql.DB, destTx *sql.Tx, table
 			return err
 		}
 		for rows.Next() {
-			raw := make([]any, len(srcCols))
-			ptrs := make([]any, len(srcCols))
+			raw := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
 			for i := range raw {
 				ptrs[i] = &raw[i]
 			}

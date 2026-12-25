@@ -275,3 +275,38 @@ func TestMigrateLosslessAndIdempotent(t *testing.T) {
 		t.Fatalf("expected SentinelSkipped on third run, got %+v", res3)
 	}
 }
+
+func TestMigrateSyncsNewerSourceColumnsIntoExistingDestDB(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "unified-home", ".gemini", "antigravity-cli")
+	dstDir := filepath.Join(root, "durable", "agent-homes", "tillr", ".gemini", "antigravity-cli")
+
+	srcDB := seedTestDB(t, srcDir)
+	defer srcDB.Close()
+	if _, err := srcDB.Exec(`ALTER TABLE conversation_summaries ADD COLUMN non_top_level INTEGER DEFAULT 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcDB.Exec(`ALTER TABLE conversation_summaries ADD COLUMN pinned INTEGER DEFAULT 0`); err != nil {
+		t.Fatal(err)
+	}
+	insertSummaryRow(t, srcDB, "conv-schema-drift", "# item-request-99 — drift", "", `["file:///workspace/.tillr/items/item-request-99/worktree"]`, "idle", 0, srcDir)
+	writeConvArtifacts(t, srcDir, "conv-schema-drift", "drift")
+
+	// Pre-create destDB with the older schema lacking non_top_level and pinned.
+	dstDB := seedTestDB(t, dstDir)
+	if err := dstDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Migrate(context.Background(), Options{SourceDir: srcDir, DestDir: dstDir})
+	if err != nil {
+		t.Fatalf("Migrate with schema drift: %v", err)
+	}
+	if res.Migrated != 1 {
+		t.Fatalf("Migrated = %d, want 1", res.Migrated)
+	}
+	var srcCount int
+	if err := srcDB.QueryRow(`SELECT COUNT(*) FROM conversation_summaries`).Scan(&srcCount); err != nil || srcCount != 0 {
+		t.Fatalf("srcCount = %d (err=%v), want 0", srcCount, err)
+	}
+}
