@@ -59,6 +59,7 @@ type CheckSpec struct {
 	// candidate's gate as well as in the trunk proof.
 	LaneGateSelects []string `json:"lane_gate_selects,omitempty"`
 	Command         []string `json:"command"`
+	TimeoutMS       *int     `json:"timeout_ms,omitempty"`
 }
 
 // ItemSpec describes one queued item intaken into the throwaway store.
@@ -743,8 +744,11 @@ func (w *World) writeCheckFile(c CheckSpec, tier string) error {
 	}
 	if tier == "fast" {
 		doc["budget_ms"] = 10000
-	} else {
+	} else if c.TimeoutMS == nil {
 		doc["timeout_ms"] = 60000
+	}
+	if c.TimeoutMS != nil {
+		doc["timeout_ms"] = *c.TimeoutMS
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

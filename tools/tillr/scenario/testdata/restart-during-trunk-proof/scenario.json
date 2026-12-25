@@ -25,13 +25,14 @@
       {
         "id": "suite-heavy",
         "scope": "tree",
+        "timeout_ms": 600000,
         "reads": [
           "pkg/"
         ],
         "command": [
           "sh",
           "-c",
-          "b=\"$TILLR_FAKE_STATE_DIR/barriers\"; mkdir -p \"$b\"; if [ ! -f \"$b/heavy-mid-flight.release\" ]; then : > \"$b/heavy-mid-flight.reached\"; while [ ! -f \"$b/heavy-mid-flight.release\" ]; do sleep 0.02; done; fi"
+          "set -e; read -r a < pkg/a.txt; read -r b < pkg/b.txt; if [ \"$a\" = a-done ] && [ \"$b\" = init ]; then dir=\"$TILLR_FAKE_STATE_DIR/barriers\"; mkdir -p \"$dir\"; : > \"$dir/heavy-mid-flight.reached\"; while [ ! -f \"$dir/heavy-mid-flight.release\" ]; do sleep 0.02; done; fi"
         ]
       }
     ]
