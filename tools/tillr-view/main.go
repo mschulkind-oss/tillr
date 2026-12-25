@@ -235,6 +235,14 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			if v.domain != nil {
 				payload.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), v.domain.items)
 			}
+			if payload.OriginCursor, err = readOriginCursor(r); err != nil {
+				return err
+			}
+			landed, err := readExternalLandingCount(r)
+			if err != nil {
+				return err
+			}
+			payload.ExternalLandingsRecent = &landed
 			counts, err := handaction.CountDay(r, now)
 			if err != nil {
 				return err
@@ -329,6 +337,8 @@ func eventsFace(args []string) (record.Envelope, int) {
 	src := newSourceFlags(fs)
 	limit := fs.Int("limit", 0, "answer only the first N events after --since (0: all)")
 	tail := fs.Int("tail", 0, "answer only the newest N events after --since (0: all); not with --limit")
+	var kinds kindFlags
+	fs.Var(&kinds, "kind", "answer only events of this kind, after --since and before --limit or --tail; repeat for the union (default: every kind)")
 	if code := parseSourceFlags(fs, args, src); code != record.ExitOK {
 		return record.Envelope{}, code
 	}
@@ -343,7 +353,7 @@ func eventsFace(args []string) (record.Envelope, int) {
 	if code != record.ExitOK {
 		return refusal, code
 	}
-	events := v.events
+	events := keepKinds(v.events, kinds)
 	if *limit > 0 && len(events) > *limit {
 		events = events[:*limit]
 	}
@@ -367,6 +377,38 @@ func eventsFace(args []string) (record.Envelope, int) {
 		Conflicts:   v.conflicts,
 		NextSince:   next,
 	}), record.ExitOK
+}
+
+// kindFlags is the repeatable --kind flag: each value names one event kind to keep.
+type kindFlags []string
+
+func (k *kindFlags) String() string { return strings.Join(*k, ",") }
+
+func (k *kindFlags) Set(value string) error {
+	if value == "" {
+		return errors.New("--kind needs an event kind name")
+	}
+	*k = append(*k, value)
+	return nil
+}
+
+// keepKinds returns the events whose kind is one of kinds, in their order. With no kinds
+// every event is kept, so an unfiltered read answers exactly what it answered before.
+func keepKinds(events []eventRecord, kinds kindFlags) []eventRecord {
+	if len(kinds) == 0 {
+		return events
+	}
+	want := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		want[k] = true
+	}
+	var kept []eventRecord
+	for _, e := range events {
+		if want[e.Kind] {
+			kept = append(kept, e)
+		}
+	}
+	return kept
 }
 
 // questionsCmdHelp is the flag text every face that reads Vantage's index shares. The

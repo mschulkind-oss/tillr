@@ -73,6 +73,7 @@ table drain_runtime_config
 table heavy_proof_summary
 table node_runs
 table node_reused
+table origin_reconcile_cursor
 table graph_revisions
 table ready_step_holds
 table gate_spans

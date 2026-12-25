@@ -67,6 +67,12 @@ func statusText(p statusPayload) string {
 		writeItemQuestions(&b, *p.Item)
 	}
 	writeLandingsText(&b, p)
+	if p.OriginCursor != nil {
+		fmt.Fprintf(&b, "origin cursor: %s at %d\n", p.OriginCursor.CursorSHA, p.OriginCursor.UpdatedAt)
+	}
+	if p.ExternalLandingsRecent != nil {
+		fmt.Fprintf(&b, "external landings recent: %d\n", *p.ExternalLandingsRecent)
+	}
 	if p.Found != nil && !*p.Found {
 		fmt.Fprintf(&b, "item: %s not found\n", p.Subject.ID)
 	}

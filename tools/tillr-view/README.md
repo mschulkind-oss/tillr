@@ -261,6 +261,19 @@ Store-backed `status` and `/api/v1/snapshot` include a `push` summary with
 its destination, published SHA, and the newest push hold's kind, detail, mover and
 start time. Counts compare `refs/tillr/green` (proven) and the configured landing branch (default `refs/heads/main`)
 (total) with `refs/tillr/published/<remote>/<branch>` in both tip and green mode.
+Store-backed `status` also reports the origin reconciliation cursor and the external
+landing count. `origin_cursor` (`cursor_sha` and `updated_at`) is read from the
+`origin_reconcile_cursor` table and is omitted, without error, when the store has no such
+table or no row in it. `external_landings_recent` counts every `land.external-observed`
+event the store holds; `status --text` prints both as `origin cursor:` and
+`external landings recent:`.
+
+`events --kind <event-kind>` keeps only events of that kind, after `--since`. The flag
+repeats: two `--kind` flags answer the union. Without `--kind` the answer is every event
+after `--since`. `--limit` and `--tail` then window the kept events, and `next_since` is the
+last returned seq. For example, `tillr-view events --store .tillr/state.db --kind
+land.external-observed` lists the external landings matched to local items.
+
 An unreadable count is null, not zero. `status --text` and the observatory header
 pill label both counts when a push is held or unpublished commits remain.
 

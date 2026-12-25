@@ -33,15 +33,21 @@ type statusPayload struct {
 	// CutoffSplit is the planner's above- and below-cutoff split, present only while a release
 	// cutoff is active and the planner answers. CutoffSplitFault is the reason it could not be read
 	// while a cutoff is active; it is absent when the split is present or no cutoff is active.
-	CutoffSplit      *cutoffSplit        `json:"cutoff_split,omitempty"`
-	CutoffSplitFault string              `json:"cutoff_split_fault,omitempty"`
-	Heavy            *heavy.HeavyStatus  `json:"heavy,omitempty"`
-	HeavyFault       string              `json:"heavy_fault,omitempty"`
-	DisabledTests    []disabledTestEntry `json:"disabled_tests,omitempty"`
-	GeneratedAt      time.Time           `json:"generated_at"`
-	Snapshot         snapshot            `json:"snapshot"`
-	Subject          *record.Subject     `json:"subject,omitempty"`
-	Found            *bool               `json:"found,omitempty"`
+	CutoffSplit      *cutoffSplit `json:"cutoff_split,omitempty"`
+	CutoffSplitFault string       `json:"cutoff_split_fault,omitempty"`
+	// OriginCursor is the origin reconciliation cursor, omitted when the store has no
+	// origin_reconcile_cursor table or no row in it (an older store).
+	OriginCursor *originCursorView `json:"origin_cursor,omitempty"`
+	// ExternalLandingsRecent counts the land.external-observed events the store holds. It is
+	// present only for a store source, since a record stream carries no such count.
+	ExternalLandingsRecent *int                `json:"external_landings_recent,omitempty"`
+	Heavy                  *heavy.HeavyStatus  `json:"heavy,omitempty"`
+	HeavyFault             string              `json:"heavy_fault,omitempty"`
+	DisabledTests          []disabledTestEntry `json:"disabled_tests,omitempty"`
+	GeneratedAt            time.Time           `json:"generated_at"`
+	Snapshot               snapshot            `json:"snapshot"`
+	Subject                *record.Subject     `json:"subject,omitempty"`
+	Found                  *bool               `json:"found,omitempty"`
 	// Sync residue is the last whole writing sync's persisted observation, never a
 	// fresh document scan. Null counts mean no observation, not zero residue.
 	UnsharedOpen            *int     `json:"unshared_open"`
