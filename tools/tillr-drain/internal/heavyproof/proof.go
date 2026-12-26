@@ -225,6 +225,9 @@ func RunFullProof(ctx context.Context, w graphwire.Writer, trunkRef, tipSHA stri
 		return FullProofOutcome{}, err
 	}
 	if !active {
+		if node.CurrentState() == graphstore.StateDone && node.Ending != nil && node.Ending.Cause == "red" && node.Ending.Proof != nil {
+			return resumeRedFiling(ctx, w, tipSHA, node)
+		}
 		return FullProofOutcome{NodeID: node.ID, Status: "already-proved"}, nil
 	}
 	if node.CurrentState() == graphstore.StateFog {
@@ -383,23 +386,105 @@ func RunFullProof(ctx context.Context, w graphwire.Writer, trunkRef, tipSHA stri
 	if err != nil {
 		return FullProofOutcome{}, err
 	}
+	if err := fileRedMechanics(ctx, w, node.ID, tipSHA, endRes.Revision, failing); err != nil {
+		return FullProofOutcome{NodeID: node.ID, Status: "red", FailingChecks: failing}, err
+	}
+	return FullProofOutcome{NodeID: node.ID, Status: "red", FailingChecks: failing}, nil
+}
+
+// resumeRedFiling finishes the filing for a full proof node that already ended red. A restart
+// can land after the red ending and before the trunk-red facts or their mechanic links, so the
+// same filing runs again from the node's recorded ending; every step is keyed and repeatable.
+func resumeRedFiling(ctx context.Context, w graphwire.Writer, tipSHA string, node graphstore.QueueNode) (FullProofOutcome, error) {
+	failing := node.Ending.Proof.FailingChecks
+	out := FullProofOutcome{NodeID: node.ID, Status: "red", FailingChecks: failing}
+	q, err := w.ReadQueue(ctx)
+	if err != nil {
+		return out, err
+	}
+	if err := fileRedMechanics(ctx, w, node.ID, tipSHA, q.Revision, failing); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// fileRedMechanics records the trunk-red fact for each failing check of a red full proof, then
+// files or joins the open mechanic for that check and links it on the fact. It files nothing for
+// a check with a trunk-check-disabled fact, or whose fact for this node is cleared or already names
+// a remedy. The opening record reuses its request id, so repeating a step is a replay and never
+// drops a link already written.
+func fileRedMechanics(ctx context.Context, w graphwire.Writer, nodeID graphstore.NodeID, tipSHA string, seq int64, failing []graphstore.ProofCheckOutput) error {
 	for _, fc := range failing {
-		if _, err := w.RecordTrunkRed(ctx, "trunk-red:"+fc.CheckID+":"+tipSHA, graphstore.TrunkRedFact{
+		opened := graphstore.TrunkRedFact{
 			CheckID:       fc.CheckID,
 			Status:        graphstore.TrunkRedStatusRed,
 			RedCommitSHA:  tipSHA,
-			ProofNodeID:   node.ID,
+			ProofNodeID:   nodeID,
 			OutputHash:    fc.OutputHash,
 			OutputExcerpt: fc.OutputExcerpt,
 			Reads:         fc.Reads,
 			Attribution:   graphstore.AttributionPending,
 			RemedyKind:    graphstore.RemedyNone,
-			OpenedSeq:     endRes.Revision,
-		}); err != nil {
-			return FullProofOutcome{}, err
+			OpenedSeq:     seq,
+		}
+		if _, err := w.RecordTrunkRed(ctx, "trunk-red:"+fc.CheckID+":"+tipSHA, opened); err != nil {
+			return err
+		}
+		q, err := w.ReadQueue(ctx)
+		if err != nil {
+			return err
+		}
+		cur, ok := latestRedForNode(q.Facts, nodeID, fc.CheckID)
+		if !ok || cur.Status != graphstore.TrunkRedStatusRed || cur.RemedyKind != graphstore.RemedyNone {
+			continue
+		}
+		disabled, err := graphstore.TrunkCheckDisabledFacts(q.Facts)
+		if err != nil {
+			return err
+		}
+		if disabled[fc.CheckID].Disabled {
+			continue
+		}
+		itemID, _, err := w.FileMechanicItem(ctx, fc.CheckID, graphstore.AttributionPending, tipSHA, mechanicTitle(fc.CheckID, tipSHA), mechanicBody(nodeID, tipSHA, fc))
+		if err != nil {
+			return err
+		}
+		linked := cur
+		linked.RemedyKind = graphstore.RemedyMechanic
+		linked.RemedyItemID = itemID
+		if _, err := w.RecordTrunkRed(ctx, "trunk-red-link:"+fc.CheckID+":"+tipSHA, linked); err != nil {
+			return err
 		}
 	}
-	return FullProofOutcome{NodeID: node.ID, Status: "red", FailingChecks: failing}, nil
+	return nil
+}
+
+// latestRedForNode returns the last trunk-red fact for checkID opened by proof node nodeID.
+func latestRedForNode(facts []graphstore.Fact, nodeID graphstore.NodeID, checkID string) (graphstore.TrunkRedFact, bool) {
+	reds, err := graphstore.TrunkRedFacts(facts)
+	if err != nil {
+		return graphstore.TrunkRedFact{}, false
+	}
+	var out graphstore.TrunkRedFact
+	found := false
+	for _, r := range reds {
+		if r.CheckID == checkID && r.ProofNodeID == nodeID {
+			out, found = r, true
+		}
+	}
+	return out, found
+}
+
+func mechanicTitle(checkID, tipSHA string) string {
+	return fmt.Sprintf("fix red trunk check %s at %s", checkID, boundary.ShortSHA(tipSHA))
+}
+
+func mechanicBody(nodeID graphstore.NodeID, tipSHA string, fc graphstore.ProofCheckOutput) string {
+	excerpt := fc.OutputExcerpt
+	if len(excerpt) > 2000 {
+		excerpt = excerpt[:2000]
+	}
+	return fmt.Sprintf("Full proof %s ended red: check %s failed at %s.\n\n%s", nodeID, fc.CheckID, boundary.ShortSHA(tipSHA), excerpt)
 }
 
 func hasExceptionObservation(notes []graphstore.NoteRecord, obs string) bool {
