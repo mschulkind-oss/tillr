@@ -10,15 +10,18 @@ import (
 
 // A breaker hold on an item outside the active dispatch scope is parked intake, not
 // a run the whale must resolve, so it opens no whale escalation. An item the scope
-// admits still opens one.
+// admits still opens one. A run-live hold opens none even when it carries the breaker
+// generation of a retry-circuit-breaker item whose mechanic run is still executing.
 func TestWhaleEscalationOpensOnlyForItemsInsideDispatchScope(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		sources []string
+		reason  string
 		want    int
 	}{
-		{name: "item outside the active scope opens nothing", sources: []string{"request"}, want: 0},
-		{name: "item inside the active scope opens one", sources: []string{"alert-triage"}, want: 1},
+		{name: "item outside the active scope opens nothing", sources: []string{"request"}, reason: ReasonRetryCircuitBreaker + ": retry ceiling", want: 0},
+		{name: "item inside the active scope opens one", sources: []string{"alert-triage"}, reason: ReasonRetryCircuitBreaker + ": retry ceiling", want: 1},
+		{name: "run-live hold with an active mechanic run opens nothing", sources: []string{"alert-triage"}, reason: ReasonRunLive, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t, "breaker-item")
@@ -39,7 +42,7 @@ func TestWhaleEscalationOpensOnlyForItemsInsideDispatchScope(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonRetryCircuitBreaker + ": retry ceiling", Attempt: 4}
+				d := Decision{ItemID: id, Action: ActionHold, Reason: tc.reason, Attempt: 4}
 				generation := states[id].Reset
 				d.BreakerGeneration = &generation
 				p := plannedApplication{decision: d}

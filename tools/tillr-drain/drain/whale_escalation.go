@@ -40,6 +40,11 @@ func whaleEscalationTrigger(d Decision) string {
 	if d.Action != ActionHold {
 		return ""
 	}
+	// A run-live hold waits on a live run, mechanic breaker-triage runs included. It
+	// is not a failure the whale must resolve, even when it carries a breaker generation.
+	if holdrules.BaseReason(d.Reason) == ReasonRunLive {
+		return ""
+	}
 	if d.BreakerGeneration != nil {
 		return holdrules.BaseReason(d.Reason)
 	}
