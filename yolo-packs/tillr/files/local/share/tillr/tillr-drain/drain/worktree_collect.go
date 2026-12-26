@@ -2796,7 +2796,7 @@ func (l *Loop) startupWorktreeSelfCleanup(ctx context.Context) (startupWorktreeC
 			if !w.Done && w.Decision.ItemID != "" {
 				inUse[w.Decision.ItemID] = true
 			}
-			if !w.Done && w.Decision.RunRequest.RunID != "" {
+			if !w.Done && w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID != "" {
 				activeRunIDs[w.Decision.RunRequest.RunID] = true
 			}
 		}

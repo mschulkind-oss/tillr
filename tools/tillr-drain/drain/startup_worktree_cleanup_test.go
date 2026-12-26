@@ -247,6 +247,46 @@ func TestStartupWorktreeSelfCleanupRemovesCleanIdlePreservesBranchRef(t *testing
 	}
 }
 
+func TestStartupWorktreeSelfCleanupProtectsNilRunRequestPendingLaneAndItem(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	const (
+		itemID = "item-pending-without-request"
+		laneID = "worker-pending-without-request"
+	)
+	wtItem, _ := stageStartupCleanupWorktree(t, f, itemID, "tillr/pending-item", StateInQueue, "", "", false)
+	wtLane, _ := stageStartupCleanupWorktree(t, f, laneID, "tillr/pending-lane", StateInQueue, "", "", false)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, "pending-without-request", pendingWork{
+			Decision: Decision{ItemID: itemID, LaneID: laneID},
+		}, l.cfg.Now())
+	})
+
+	var stats startupWorktreeCleanupStats
+	var err error
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				t.Fatalf("startupWorktreeSelfCleanup panicked with nil RunRequest: %v", recovered)
+			}
+		}()
+		stats, err = l.startupWorktreeSelfCleanup(ctx)
+	}()
+	if err != nil {
+		t.Fatalf("startupWorktreeSelfCleanup: %v", err)
+	}
+	if stats.KeptActive != 2 {
+		t.Fatalf("stats = %+v, want both pending item and lane protected", stats)
+	}
+	for _, kept := range []string{wtItem, wtLane} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected nil-RunRequest pending worktree %s to remain protected: %v", kept, err)
+		}
+	}
+}
+
 func TestStartupWorktreeSelfCleanupKeepsDirtyAndActiveWorktrees(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
