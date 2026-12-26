@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -120,6 +121,28 @@ func TestCommandStageOutOfBoundsReturnsFalse(t *testing.T) {
 	for _, idx := range []int{-1, 1, 5} {
 		if commandStage(Decision{Workflow: wf, NodeIndex: idx}) {
 			t.Fatalf("commandStage(NodeIndex=%d) = true, want false", idx)
+		}
+	}
+}
+
+func TestCommandRequestPreservesStageAccess(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		access string
+		want   string
+	}{
+		{access: run.AccessWrite, want: run.AccessWrite},
+		{access: run.AccessReadOnly, want: run.AccessReadOnly},
+		{access: "", want: ""},
+	} {
+		req := commandRequest(WorkflowStage{
+			ID:      "capture",
+			Kind:    "command",
+			Access:  tc.access,
+			Command: []string{"python3", "tools/capture.py"},
+		}, "item-a", "lane-1", "run-1")
+		if req.Access != tc.want {
+			t.Fatalf("commandRequest(access=%q).Access = %q, want %q", tc.access, req.Access, tc.want)
 		}
 	}
 }

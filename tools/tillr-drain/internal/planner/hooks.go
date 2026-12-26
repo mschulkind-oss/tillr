@@ -464,7 +464,7 @@ func commandRequest(s flowgraph.WorkflowStage, itemID, laneID, runID string) *ru
 	if commandRequestFn != nil {
 		return commandRequestFn(s, itemID, laneID, runID)
 	}
-	return &run.Request{ItemID: itemID, LaneID: laneID, RunID: runID, Backend: "command", Command: s.Command}
+	return &run.Request{ItemID: itemID, LaneID: laneID, RunID: runID, Backend: "command", Access: s.Access, Command: s.Command}
 }
 func designContinuationWork(c item.Conflict, work *PendingWork) *PendingWork {
 	if designContinuationWorkFn != nil {
