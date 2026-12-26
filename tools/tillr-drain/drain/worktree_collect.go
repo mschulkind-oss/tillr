@@ -43,6 +43,7 @@ const (
 	worktreeCollectedKind              = "drain.worktree-collected"
 	worktreeBudgetOvershootKind        = "drain.worktree-budget-overshoot"
 	worktreeBudgetOvershootClearedKind = "drain.worktree-budget-overshoot-cleared"
+	worktreeBudgetOvershootBackoff     = 5 * time.Minute
 )
 
 // collectIdleWorktreesScanHook is an optional test hook called during the
@@ -277,6 +278,12 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		}
 	}
 	l.laneMu.Unlock()
+
+	now := l.collectNow()
+	activeKey := activeWorktreeBudgetKey(l.cfg.LaneRoot, diskBudgetBytes, activeRunIDs)
+	if cached, ok := cachedActiveBudgetSnapshot(now, activeKey, l.endedLanes.activeBudgetKey, l.endedLanes.activeBudgetAt, l.endedLanes.activeBudgetSnap); ok && len(activeRunIDs) > 0 {
+		return cached, nil
+	}
 
 	var idleMeta map[string]idleWorktreeCandidate
 	var poolScratchMeta []idleWorktreeCandidate
@@ -804,10 +811,38 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 	if diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes {
 		l.reportOvershoot(ctx, snap)
-	} else if l.endedLanes.lastOvershoot != "" {
-		l.clearOvershoot(ctx, snap)
+		if len(activeRunIDs) > 0 {
+			l.endedLanes.activeBudgetKey = activeKey
+			l.endedLanes.activeBudgetAt = now
+			l.endedLanes.activeBudgetSnap = snap
+		}
+	} else {
+		l.endedLanes.activeBudgetKey = ""
+		if l.endedLanes.lastOvershoot != "" {
+			l.clearOvershoot(ctx, snap)
+		}
 	}
 	return snap, nil
+}
+
+func overshootEmissionSuppressed(now time.Time, key, lastKey string, lastAt time.Time) bool {
+	return key == lastKey && !lastAt.IsZero() && !now.Before(lastAt) && now.Sub(lastAt) < worktreeBudgetOvershootBackoff
+}
+
+func cachedActiveBudgetSnapshot(now time.Time, key, cachedKey string, cachedAt time.Time, snap worktreebudget.Snapshot) (worktreebudget.Snapshot, bool) {
+	if key == "" || key != cachedKey || cachedAt.IsZero() || now.Before(cachedAt) || now.Sub(cachedAt) >= worktreeBudgetOvershootBackoff {
+		return worktreebudget.Snapshot{}, false
+	}
+	return snap, true
+}
+
+func activeWorktreeBudgetKey(laneRoot string, budget int64, activeRuns map[string]bool) string {
+	runs := make([]string, 0, len(activeRuns))
+	for runID := range activeRuns {
+		runs = append(runs, runID)
+	}
+	sort.Strings(runs)
+	return fmt.Sprintf("%s|%d|%s", filepath.Clean(laneRoot), budget, strings.Join(runs, ","))
 }
 
 func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition, faults map[string]ItemFault) string {
@@ -1521,18 +1556,16 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 		return
 	}
 	key := string(raw)
-	if key == l.endedLanes.lastOvershoot {
+	now := l.collectNow()
+	if overshootEmissionSuppressed(now, key, l.endedLanes.lastOvershoot, l.endedLanes.lastOvershootAt) {
 		return
 	}
 	line := formatOvershootLine(snap, holding)
 	if l.cfg.Store == "" {
 		l.endedLanes.lastOvershoot = key
+		l.endedLanes.lastOvershootAt = now
 		l.reportf("%s\n", line)
 		return
-	}
-	now := time.Now().UTC()
-	if l.cfg.Now != nil {
-		now = l.cfg.Now().UTC()
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -1551,11 +1584,14 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 		return
 	}
 	l.endedLanes.lastOvershoot = key
+	l.endedLanes.lastOvershootAt = now
 	l.reportf("%s\n", line)
 }
 
 func (l *Loop) clearOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {
 	l.endedLanes.lastOvershoot = ""
+	l.endedLanes.lastOvershootAt = time.Time{}
+	l.endedLanes.activeBudgetKey = ""
 	if l.cfg.Store == "" {
 		return
 	}

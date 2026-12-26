@@ -28,6 +28,35 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestActiveOverBudgetWorktreeCheckBackoff(t *testing.T) {
+	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	key := activeWorktreeBudgetKey("/lane-root", 1024, map[string]bool{"run-a": true})
+	snap := worktreebudget.Snapshot{TotalBytes: 2048, DiskBudgetBytes: 1024}
+	walks := 1 // the first budget check measures the worktree tree
+	check := func(now time.Time, currentKey string, cachedAt time.Time) {
+		if _, ok := cachedActiveBudgetSnapshot(now, currentKey, key, cachedAt, snap); ok {
+			return
+		}
+		walks++
+	}
+	check(t0.Add(time.Minute), key, t0)
+	if walks != 1 {
+		t.Fatalf("walks within backoff = %d, want one", walks)
+	}
+	if !overshootEmissionSuppressed(t0.Add(time.Minute), "same-payload", "same-payload", t0) {
+		t.Fatal("same overshoot payload was not suppressed within backoff")
+	}
+	check(t0.Add(worktreeBudgetOvershootBackoff), key, t0)
+	changedRunKey := activeWorktreeBudgetKey("/lane-root", 1024, map[string]bool{"run-b": true})
+	check(t0.Add(time.Minute), changedRunKey, t0)
+	if walks != 3 {
+		t.Fatalf("walks after expiry and active run change = %d, want three", walks)
+	}
+	if overshootEmissionSuppressed(t0.Add(worktreeBudgetOvershootBackoff), "same-payload", "same-payload", t0) {
+		t.Fatal("overshoot emission remained suppressed after backoff")
+	}
+}
+
 func TestPeriodicDirGCReclaimsAbandonedDetachedSlot(t *testing.T) {
 	f := newRefusalLoopFixture(t)
 	l, reports := newWorktreeCollectTestLoop(t, f)

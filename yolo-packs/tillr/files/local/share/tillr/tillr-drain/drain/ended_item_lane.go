@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
@@ -21,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -311,11 +313,15 @@ type endedLaneHistory struct {
 	planCollectionMu sync.Mutex
 	reaper           *scratchclean.Reaper
 
-	storePath     string
-	lastSeq       int64
-	eventOwners   map[string]endedLaneOwner
-	cleanLanes    map[string]reclaimedCleanLane
-	lastOvershoot string // canonical JSON of the last recorded drain.worktree-budget-overshoot payload
+	storePath        string
+	lastSeq          int64
+	eventOwners      map[string]endedLaneOwner
+	cleanLanes       map[string]reclaimedCleanLane
+	lastOvershoot    string // canonical JSON of the last recorded drain.worktree-budget-overshoot payload
+	lastOvershootAt  time.Time
+	activeBudgetKey  string
+	activeBudgetAt   time.Time
+	activeBudgetSnap worktreebudget.Snapshot
 }
 
 type endedLaneEventPayload struct {

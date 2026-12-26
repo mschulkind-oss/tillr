@@ -175,7 +175,7 @@ func TestSlotIdleRule(t *testing.T) {
 			"active_slots": 1,
 			"slot_limit":   2,
 			"ready_items":  []string{"item-ready"},
-			"reasons":      []string{"worktree-bound"},
+			"reasons":      []string{"no-lane"},
 		})
 
 		if notices := pendingAtRule(t, e, now, t0.Add(90*time.Second)); len(notices) != 0 {
