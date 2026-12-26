@@ -966,6 +966,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var initialActiveExcl, initialExclBusy []ExclusiveBlocker
 	var charterSyncError string
 	var cutoffState heavy.CutoffState
+	var cutoffAdmitted map[string]bool
 	var dispatchScopeActive bool
 	var dispatchSources []string
 	var dispatchRules runtimeconfig.ResolvedDispatchScopeRules
@@ -996,6 +997,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
 			return storelog.ReadFailure(err)
+		}
+		cutoffAdmitted, err = milestoneCutoffAdmissions(r, cutoffState.Cutoff)
+		if err != nil {
+			return err
 		}
 		storedSources, sourcesSet, err := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(r)
 		if err != nil {
@@ -1291,6 +1296,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			unproved:                unproved,
 			liveFailed:              liveFailed,
 			milestoneCutoff:         cutoffState.Cutoff,
+			milestoneCutoffAdmitted: cutoffAdmitted,
 			dispatchScopeActive:     dispatchScopeActive,
 			dispatchIntakeSources:   dispatchScopeSet,
 			admittedByDispatchScope: admittedByDispatchScope,
@@ -3008,6 +3014,7 @@ type Planner struct {
 	Definition              *definition.Definition
 	charterSyncError        string
 	milestoneCutoff         *heavy.MilestoneCutoff
+	milestoneCutoffAdmitted map[string]bool
 	dispatchScopeActive     bool
 	dispatchIntakeSources   map[string]bool
 	admittedByDispatchScope map[string]bool
@@ -3270,7 +3277,102 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
 func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
+	if p.milestoneCutoff != nil && p.milestoneCutoff.Kind == "milestone" && p.milestoneCutoffAdmitted[item.ItemID] {
+		return ""
+	}
 	return MilestoneCutoffHold(p.milestoneCutoff, item)
+}
+
+// milestoneCutoffAdmissions returns milestone members through the selected numbered milestone
+// and all of their transitive prerequisites. The recursive graph follows scheduling edges only.
+func milestoneCutoffAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
+	admitted := map[string]bool{}
+	if cutoff == nil || cutoff.Kind != "milestone" || cutoff.Milestone == "" {
+		return admitted, nil
+	}
+	cutoffN := milestoneNumber(cutoff.Milestone)
+	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	var seeds []string
+	for rows.Next() {
+		var id, ms string
+		if err := rows.Scan(&id, &ms); err != nil {
+			rows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		n := milestoneNumber(ms)
+		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && ms == cutoff.Milestone) {
+			seeds = append(seeds, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, storelog.ReadFailure(err)
+	}
+	rows.Close()
+	for _, id := range seeds {
+		admitted[id] = true
+	}
+	if len(seeds) == 0 {
+		return admitted, nil
+	}
+	// Use a recursive CTE from all admitted milestone roots, walking dependent -> prerequisite.
+	ids := make([]string, 0, len(seeds))
+	for _, id := range seeds {
+		ids = append(ids, id)
+	}
+	// Build parameter placeholders; values remain bound parameters.
+	query := `WITH RECURSIVE reach(id) AS (SELECT item_id FROM items WHERE item_id IN (` + strings.TrimRight(strings.Repeat("?,", len(ids)), ",") + `) UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id=reach.id WHERE COALESCE(NULLIF(e.kind,''),'blocked_by') != 'derived_from') SELECT id FROM reach`
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	reach, err := r.Query(query, args...)
+	if err != nil { // Older stores may not have an edge table.
+		if strings.Contains(err.Error(), "no such table: item_edges") {
+			return admitted, nil
+		}
+		return nil, storelog.ReadFailure(err)
+	}
+	defer reach.Close()
+	for reach.Next() {
+		var id string
+		if err := reach.Scan(&id); err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		admitted[id] = true
+	}
+	if err := reach.Err(); err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	return admitted, nil
+}
+
+func milestoneNumber(value string) int {
+	for i := 0; i < len(value); i++ {
+		if value[i] != 'M' && value[i] != 'm' {
+			continue
+		}
+		j := i + 1
+		if j < len(value) && (value[j] == 'i' || value[j] == 'I') { // Milestone N heading
+			for j < len(value) && (value[j] < '0' || value[j] > '9') {
+				j++
+			}
+		} else if j < len(value) && value[j] == ' ' {
+			j++
+		}
+		start := j
+		for j < len(value) && value[j] >= '0' && value[j] <= '9' {
+			j++
+		}
+		if j > start {
+			n, _ := strconv.Atoi(value[start:j])
+			return n
+		}
+	}
+	return 0
 }
 
 // MilestoneCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
@@ -3286,14 +3388,16 @@ func MilestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
 		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
 		return ""
 	}
-	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && item.RoadmapMilestone == cutoff.Milestone {
-		return ""
-	}
 	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
 		return ""
 	}
 	if item.Express && (item.Rank == "" || item.Rank <= cutoff.Rank) {
 		return ""
+	}
+	// Milestone cutoffs are membership boundaries; lexical placement ranks do not admit
+	// legacy/unmilestoned items. The caller handles the milestone/dependency allowlist.
+	if cutoff.Kind == "milestone" {
+		return drainmodel.ReasonHeldBehindMilestoneCutoff + " " + cutoff.Target
 	}
 	if item.Rank != "" && item.Rank <= cutoff.Rank {
 		return ""
@@ -3319,8 +3423,15 @@ func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	admitted, err := milestoneCutoffAdmissions(r, state.Cutoff)
+	if err != nil {
+		return "", err
+	}
 	for _, it := range items {
 		if it.ItemID == itemID {
+			if admitted[itemID] {
+				return "", nil
+			}
 			return MilestoneCutoffHold(state.Cutoff, it), nil
 		}
 	}
@@ -3343,9 +3454,13 @@ func BelowMilestoneCutoffIDs(r *store.Reader) (below map[string]bool, active boo
 	if err != nil {
 		return nil, false, err
 	}
+	admitted, err := milestoneCutoffAdmissions(r, state.Cutoff)
+	if err != nil {
+		return nil, false, err
+	}
 	below = map[string]bool{}
 	for _, it := range items {
-		if MilestoneCutoffHold(state.Cutoff, it) != "" {
+		if !admitted[it.ItemID] && MilestoneCutoffHold(state.Cutoff, it) != "" {
 			below[it.ItemID] = true
 		}
 	}

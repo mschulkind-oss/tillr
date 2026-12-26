@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -528,13 +529,21 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 		admittedQueued = &admittedCount
 	}
 	itemByID := make(map[string]storeItem, len(items))
+	admitted := map[string]bool{}
 	if cutoff != nil {
 		for _, it := range items {
 			itemByID[it.ItemID] = it
 		}
+		if cutoff.Kind == "milestone" {
+			var err error
+			admitted, err = statuslineMilestoneAdmissions(r, cutoff)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
 	}
 	for _, id := range candidateIDs {
-		behindCutoff := cutoff != nil && statuslineMilestoneCutoffHolds(cutoff, itemByID[id])
+		behindCutoff := cutoff != nil && statuslineMilestoneCutoffHolds(cutoff, itemByID[id], admitted[id])
 		if !behindCutoff {
 			admittedCount++
 		}
@@ -546,15 +555,15 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 // statuslineMilestoneCutoffHolds mirrors the planner's milestoneCutoffHold admission
 // predicate. Generated repairs are release-safe work and remain admitted even when a
 // lexical rank would put them behind the cutoff.
-func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeItem) bool {
+func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeItem, admitted bool) bool {
 	if cutoff == nil || cutoff.Rank == "" {
 		return false
 	}
 	if statuslineIsGeneratedRepair(item.ItemID) {
 		return false
 	}
-	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && item.RoadmapMilestone == cutoff.Milestone {
-		return false
+	if cutoff.Kind == "milestone" {
+		return !admitted
 	}
 	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
 		return false
@@ -563,6 +572,83 @@ func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeIte
 		return false
 	}
 	return item.Rank == "" || item.Rank > cutoff.Rank
+}
+
+func statuslineMilestoneAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
+	admitted := map[string]bool{}
+	cutoffN := statuslineMilestoneNumber(cutoff.Milestone)
+	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
+	if err != nil {
+		return nil, err
+	}
+	seeds := make([]string, 0)
+	for rows.Next() {
+		var id, milestone string
+		if err := rows.Scan(&id, &milestone); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		n := statuslineMilestoneNumber(milestone)
+		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && milestone == cutoff.Milestone) {
+			admitted[id] = true
+			seeds = append(seeds, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(seeds) == 0 {
+		return admitted, nil
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(seeds)), ",")
+	query := `WITH RECURSIVE reach(id) AS (SELECT item_id FROM items WHERE item_id IN (` + placeholders + `) UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id=reach.id WHERE COALESCE(NULLIF(e.kind,''),'blocked_by') != 'derived_from') SELECT id FROM reach`
+	args := make([]any, len(seeds))
+	for i, id := range seeds {
+		args[i] = id
+	}
+	rows, err = r.Query(query, args...)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table: item_edges") {
+			return admitted, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		admitted[id] = true
+	}
+	return admitted, rows.Err()
+}
+
+func statuslineMilestoneNumber(value string) int {
+	for i := 0; i < len(value); i++ {
+		if value[i] != 'M' && value[i] != 'm' {
+			continue
+		}
+		j := i + 1
+		if j < len(value) && (value[j] == 'i' || value[j] == 'I') {
+			for j < len(value) && (value[j] < '0' || value[j] > '9') {
+				j++
+			}
+		} else if j < len(value) && value[j] == ' ' {
+			j++
+		}
+		start := j
+		for j < len(value) && value[j] >= '0' && value[j] <= '9' {
+			j++
+		}
+		if j > start {
+			n, _ := strconv.Atoi(value[start:j])
+			return n
+		}
+	}
+	return 0
 }
 
 func statuslineIsGeneratedRepair(itemID string) bool {

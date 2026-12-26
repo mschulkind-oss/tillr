@@ -255,10 +255,14 @@ func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t 
 	for _, row := range ans.Rows {
 		byID[row.ItemID] = row
 	}
-	for _, id := range []string{"item-request-early", "item-m1", "item-m2", "item-exp", "fixer-main-abc123", "defect-xyz"} {
+	for _, id := range []string{"item-m1", "item-m2", "item-exp", "fixer-main-abc123", "defect-xyz"} {
 		if row := byID[id]; row.Decision.Action != ActionDispatch {
 			t.Fatalf("%s decision = %s (%s), want dispatch", id, row.Decision.Action, row.Reason)
 		}
+	}
+	early := byID["item-request-early"]
+	if early.Decision.Action != ActionHold || !early.BehindCutoff {
+		t.Fatalf("unmilestoned item-request-early = %+v, want past-cutoff hold", early)
 	}
 	post := byID["item-post"]
 	if post.Decision.Action != ActionHold || !strings.Contains(post.Reason, "held behind milestone cutoff v0.9") || !post.BehindCutoff || post.Class != "parked" {

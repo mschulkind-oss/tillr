@@ -232,3 +232,40 @@ func TestMilestoneCutoffHoldsRewriteCallDesignDispatch(t *testing.T) {
 		t.Fatalf("decision for %s = (%s, %q), want (hold, %q)", itemID, d.Action, d.Reason, wantReason)
 	}
 }
+
+func TestMilestoneCutoffUsesMembershipAndDependencyClosure(t *testing.T) {
+	f, _ := passFixture(t, "m1", "m2", "m3", "legacy-low", "legacy-equal", "legacy-empty", "dep-one", "dep-two")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			rank = CASE item_id WHEN 'm1' THEN 'r-001' WHEN 'm2' THEN 'r-002' WHEN 'm3' THEN 'r-003'
+				WHEN 'legacy-low' THEN '----legacy' WHEN 'legacy-equal' THEN 'r-002' WHEN 'legacy-empty' THEN ''
+				WHEN 'dep-one' THEN 'z-001' WHEN 'dep-two' THEN 'z-002' ELSE rank END,
+			roadmap_milestone = CASE item_id WHEN 'm1' THEN 'Milestone 1: First'
+				WHEN 'm2' THEN 'Milestone 2: Second' WHEN 'm3' THEN 'Milestone 3: Third' ELSE '' END`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO item_edges(item_id, blocked_by, kind) VALUES
+			('m2','dep-one','blocked_by'), ('dep-one','dep-two','blocked_by')`)
+		return err
+	})
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "Milestone 2"); err != nil {
+		t.Fatalf("SetCutoff: %v", err)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	var held map[string]bool
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { var err error; held, _, err = BelowMilestoneCutoffIDs(r); return err }); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"legacy-low", "legacy-equal", "legacy-empty", "m3"} {
+		if !held[id] {
+			t.Errorf("%s not held behind milestone cutoff; held=%v", id, held)
+		}
+	}
+	for _, id := range []string{"m1", "m2", "dep-one", "dep-two"} {
+		if held[id] {
+			t.Errorf("%s held despite milestone membership/dependency closure; held=%v", id, held)
+		}
+	}
+}

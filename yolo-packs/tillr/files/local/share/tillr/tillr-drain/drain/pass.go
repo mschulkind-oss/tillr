@@ -1769,6 +1769,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		cutoffSnapshot.active = cutoffState.Cutoff != nil && cutoffState.Cutoff.Rank != ""
 		cutoffSnapshot.below = make(map[string]bool, len(folds.inputs.items))
+		belowCutoffIDs := map[string]bool{}
+		if cutoffSnapshot.active {
+			var active bool
+			belowCutoffIDs, active, err = BelowMilestoneCutoffIDs(r)
+			if err != nil {
+				return err
+			}
+			cutoffSnapshot.active = active
+		}
 		if cutoffSnapshot.active {
 			cutoffSnapshot.target = cutoffState.Cutoff.Target
 		}
@@ -1778,7 +1787,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			row := input.facts
 			expressByID[row.ItemID] = row.Express
 			finishedByID[row.ItemID] = finishedState(declaredDef, row.State)
-			if cutoffSnapshot.active && passItemBelowCutoff(cutoffState.Cutoff, row) {
+			if cutoffSnapshot.active && belowCutoffIDs[row.ItemID] {
 				cutoffSnapshot.below[row.ItemID] = true
 			}
 		}
