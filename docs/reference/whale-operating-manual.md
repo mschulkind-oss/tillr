@@ -115,7 +115,12 @@ gap and timestamp instead of guessing or presenting a stale count as current.
 ### Ground-Truth Verification
 
 **A workspace roll is not a Pi footer deployment.** For workspace CLI claims, invoke the explicit
-binary `/workspace/.yolo/durable/bin/tillr-view statusline --root "$root" --store "$state" --json`.
+binary:
+
+```bash
+/workspace/.yolo/durable/bin/tillr-view statusline --root "$root" --store "$state" --json
+```
+
 To claim a change is live in the Pi footer, first run `git push` and
 `yolo pack upgrade mschulkind-oss/tillr`, then invoke
 `/home/agent/.yolo/bin/launch/tillr-view statusline --root "$root" --store "$state" --json`
