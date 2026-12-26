@@ -15,7 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -1561,5 +1564,79 @@ func TestStatuslineJSONSchemaKeepsExistingFields(t *testing.T) {
 		if _, ok := fields[name]; !ok {
 			t.Errorf("statusline JSON missing backward-compatible field %q: %s", name, raw)
 		}
+	}
+}
+
+func TestStatuslineMilestoneAdmissionIncludesSplitPrerequisites(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	parent := "item-statusline-parent"
+	child := item.SplitPartID(parent, "required")
+	prerequisite := "item-statusline-prerequisite"
+	legacy := "item-statusline-legacy"
+	statement, err := json.Marshal(item.SplitStatement{Parts: []item.SplitPart{{Label: "required", ItemID: child}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, row := range []struct{ id, milestone, rank string }{
+			{parent, "M2", "a"}, {child, "", "z"}, {prerequisite, "", "z"}, {legacy, "", "z"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,rank,roadmap_milestone) VALUES(?,?,'in-queue',1,?,?)`, row.id, row.id, row.rank, row.milestone); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO item_splits(parent_id,statement) VALUES(?,?)`, parent, statement); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by) VALUES(?,?)`, child, prerequisite)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items := []storeItem{
+		{ItemID: parent, State: "in-queue", Rank: "a", RoadmapMilestone: "M2"},
+		{ItemID: child, State: "in-queue", Rank: "z"},
+		{ItemID: prerequisite, State: "in-queue", Rank: "z"},
+		{ItemID: legacy, State: "in-queue", Rank: "z"},
+	}
+	cutoff := &heavy.MilestoneCutoff{Kind: "milestone", Milestone: "M2", Target: "M2", Rank: "b"}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		admission, err := readiness.MilestoneAdmittedSet(r, cutoff)
+		if err != nil {
+			return err
+		}
+		for _, id := range []string{parent, child, prerequisite} {
+			if !admission[id] {
+				t.Errorf("%s missing from shared milestone admission", id)
+			}
+		}
+		queue, admitted, _, err := countStatuslineQueue(r, items, nil, cutoff)
+		if err != nil {
+			return err
+		}
+		if admitted == nil || *admitted != 2 || len(queue) != 3 {
+			t.Fatalf("queue=%+v admitted=%v; want two unblocked candidates and legacy past-cutoff", queue, admitted)
+		}
+		behind := map[string]bool{}
+		for _, queued := range queue {
+			behind[queued.ItemID] = queued.BehindCutoff
+		}
+		for _, id := range []string{parent, child, prerequisite} {
+			if behind[id] {
+				t.Errorf("%s incorrectly behind cutoff", id)
+			}
+		}
+		if !behind[legacy] {
+			t.Errorf("unmilestoned legacy item was not held behind cutoff")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

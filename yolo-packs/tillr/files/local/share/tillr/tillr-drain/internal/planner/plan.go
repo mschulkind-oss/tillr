@@ -52,6 +52,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -998,7 +999,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if err := heavy.ReadCutoffFromReader(r, &cutoffState); err != nil {
 			return storelog.ReadFailure(err)
 		}
-		cutoffAdmitted, err = milestoneCutoffAdmissions(r, cutoffState.Cutoff)
+		cutoffAdmitted, err = MilestoneAdmittedSet(r, cutoffState.Cutoff)
 		if err != nil {
 			return err
 		}
@@ -3283,116 +3284,15 @@ func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
 	return MilestoneCutoffHold(p.milestoneCutoff, item)
 }
 
-// milestoneCutoffAdmissions returns milestone members through the selected numbered milestone
-// and all of their transitive prerequisites. The recursive graph follows scheduling edges only.
-func milestoneCutoffAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
-	admitted := map[string]bool{}
-	if cutoff == nil || cutoff.Kind != "milestone" || cutoff.Milestone == "" {
-		return admitted, nil
-	}
-	cutoffN := milestoneNumber(cutoff.Milestone)
-	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
+// MilestoneAdmittedSet returns the shared milestone membership and graph-admission fixed point.
+func MilestoneAdmittedSet(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
+	admitted, err := readiness.MilestoneAdmittedSet(r, cutoff)
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
-	}
-	var seeds []string
-	for rows.Next() {
-		var id, ms string
-		if err := rows.Scan(&id, &ms); err != nil {
-			rows.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		n := milestoneNumber(ms)
-		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && ms == cutoff.Milestone) {
-			seeds = append(seeds, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, storelog.ReadFailure(err)
-	}
-	rows.Close()
-	for _, id := range seeds {
-		admitted[id] = true
-	}
-	if len(seeds) == 0 {
-		return admitted, nil
-	}
-	// Use a recursive CTE from all admitted milestone roots, walking dependent -> prerequisite.
-	ids := make([]string, 0, len(seeds))
-	for _, id := range seeds {
-		ids = append(ids, id)
-	}
-	// Build parameter placeholders; values remain bound parameters.
-	query := `WITH RECURSIVE reach(id) AS (SELECT item_id FROM items WHERE item_id IN (` + strings.TrimRight(strings.Repeat("?,", len(ids)), ",") + `) UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id=reach.id WHERE COALESCE(NULLIF(e.kind,''),'blocked_by') != 'derived_from') SELECT id FROM reach`
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	reach, err := r.Query(query, args...)
-	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") { // Older stores may not have an edge table.
-		return nil, storelog.ReadFailure(err)
-	}
-	if err == nil {
-		for reach.Next() {
-			var id string
-			if err := reach.Scan(&id); err != nil {
-				reach.Close()
-				return nil, storelog.ReadFailure(err)
-			}
-			admitted[id] = true
-		}
-		if err := reach.Err(); err != nil {
-			reach.Close()
-			return nil, storelog.ReadFailure(err)
-		}
-		reach.Close()
-	}
-	splits, err := item.ReadAllSplits(r)
-	if err != nil {
-		return nil, storelog.ReadFailure(err)
-	}
-	parts := item.SplitPartIndex(splits)
-	for changed := true; changed; {
-		changed = false
-		for childID, membership := range parts {
-			if admitted[membership.ParentID] && !admitted[childID] {
-				admitted[childID] = true
-				changed = true
-			}
-		}
 	}
 	return admitted, nil
 }
 
-func milestoneNumber(value string) int {
-	for i := 0; i < len(value); i++ {
-		if value[i] != 'M' && value[i] != 'm' {
-			continue
-		}
-		j := i + 1
-		if j < len(value) && (value[j] == 'i' || value[j] == 'I') { // Milestone N heading
-			for j < len(value) && (value[j] < '0' || value[j] > '9') {
-				j++
-			}
-		} else if j < len(value) && value[j] == ' ' {
-			j++
-		}
-		start := j
-		for j < len(value) && value[j] >= '0' && value[j] <= '9' {
-			j++
-		}
-		if j > start {
-			n, _ := strconv.Atoi(value[start:j])
-			return n
-		}
-	}
-	return 0
-}
-
-// MilestoneCutoffHold is the one release-cutoff predicate: decide (fresh planning) and the
-// continuation gate (pendingDecisionInternal, via HeldBehindMilestoneCutoffByID) both answer
-// through it, so a restarted loop holds exactly what `tillr-drain why` reports.
 func MilestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
 	if cutoff == nil || cutoff.Rank == "" {
 		return ""
@@ -3438,7 +3338,7 @@ func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	admitted, err := milestoneCutoffAdmissions(r, state.Cutoff)
+	admitted, err := MilestoneAdmittedSet(r, state.Cutoff)
 	if err != nil {
 		return "", err
 	}
@@ -3469,7 +3369,7 @@ func BelowMilestoneCutoffIDs(r *store.Reader) (below map[string]bool, active boo
 	if err != nil {
 		return nil, false, err
 	}
-	admitted, err := milestoneCutoffAdmissions(r, state.Cutoff)
+	admitted, err := MilestoneAdmittedSet(r, state.Cutoff)
 	if err != nil {
 		return nil, false, err
 	}

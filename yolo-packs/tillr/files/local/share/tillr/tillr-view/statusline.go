@@ -15,14 +15,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -537,7 +535,7 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 		}
 		if cutoff.Kind == "milestone" {
 			var err error
-			admitted, err = statuslineMilestoneAdmissions(r, cutoff)
+			admitted, err = readiness.MilestoneAdmittedSet(r, cutoff)
 			if err != nil {
 				return nil, nil, 0, err
 			}
@@ -553,9 +551,8 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 	return queue, admittedQueued, blocked, nil
 }
 
-// statuslineMilestoneCutoffHolds mirrors the planner's milestoneCutoffHold admission
-// predicate. Generated repairs are release-safe work and remain admitted even when a
-// lexical rank would put them behind the cutoff.
+// statuslineMilestoneCutoffHolds applies generated-repair and milestone membership exceptions
+// before evaluating lexical cutoffs, matching the planner's admission ordering.
 func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeItem, admitted bool) bool {
 	if cutoff == nil || cutoff.Rank == "" {
 		return false
@@ -575,112 +572,10 @@ func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeIte
 	return item.Rank == "" || item.Rank > cutoff.Rank
 }
 
-func statuslineMilestoneAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
-	admitted := map[string]bool{}
-	cutoffN := statuslineMilestoneNumber(cutoff.Milestone)
-	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
-	if err != nil {
-		return nil, err
-	}
-	seeds := make([]string, 0)
-	for rows.Next() {
-		var id, milestone string
-		if err := rows.Scan(&id, &milestone); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		n := statuslineMilestoneNumber(milestone)
-		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && milestone == cutoff.Milestone) {
-			admitted[id] = true
-			seeds = append(seeds, id)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	if len(seeds) == 0 {
-		return admitted, nil
-	}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(seeds)), ",")
-	query := `WITH RECURSIVE reach(id) AS (SELECT item_id FROM items WHERE item_id IN (` + placeholders + `) UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id=reach.id WHERE COALESCE(NULLIF(e.kind,''),'blocked_by') != 'derived_from') SELECT id FROM reach`
-	args := make([]any, len(seeds))
-	for i, id := range seeds {
-		args[i] = id
-	}
-	rows, err = r.Query(query, args...)
-	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") {
-		return nil, err
-	}
-	if err == nil {
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			admitted[id] = true
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	splits, err := item.ReadAllSplits(r)
-	if err != nil {
-		return nil, err
-	}
-	parts := item.SplitPartIndex(splits)
-	for changed := true; changed; {
-		changed = false
-		for childID, membership := range parts {
-			if admitted[membership.ParentID] && !admitted[childID] {
-				admitted[childID] = true
-				changed = true
-			}
-		}
-	}
-	return admitted, nil
-}
-
-func statuslineMilestoneNumber(value string) int {
-	for i := 0; i < len(value); i++ {
-		if value[i] != 'M' && value[i] != 'm' {
-			continue
-		}
-		j := i + 1
-		if j < len(value) && (value[j] == 'i' || value[j] == 'I') {
-			for j < len(value) && (value[j] < '0' || value[j] > '9') {
-				j++
-			}
-		} else if j < len(value) && value[j] == ' ' {
-			j++
-		}
-		start := j
-		for j < len(value) && value[j] >= '0' && value[j] <= '9' {
-			j++
-		}
-		if j > start {
-			n, _ := strconv.Atoi(value[start:j])
-			return n
-		}
-	}
-	return 0
-}
-
 func statuslineIsGeneratedRepair(itemID string) bool {
 	for _, prefix := range []string{
-		"fixer-",
-		"defect-",
-		"flaky-",
-		"slow-check-",
-		"heavy-repair-",
-		"sync-remote-",
-		"repair-disabled-",
-		"revert-main-",
-		"disable-main-",
+		"fixer-", "defect-", "flaky-", "slow-check-", "heavy-repair-", "sync-remote-",
+		"repair-disabled-", "revert-main-", "disable-main-",
 	} {
 		if strings.HasPrefix(itemID, prefix) {
 			return true

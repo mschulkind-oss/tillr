@@ -88,6 +88,7 @@ symbol readiness History
 symbol readiness Item
 symbol readiness ItemDecision
 symbol readiness QueueCandidates
+symbol readiness MilestoneAdmittedSet
 symbol readiness QueueItem
 symbol readiness ReadForItems
 symbol readiness ReadItemDecision
@@ -162,8 +163,6 @@ item-rejection-rule intake-store-failed
 item-symbol docshare IsCommentItem
 item-symbol docshare ReadTracked
 item-symbol intakemeta Resolve
-item-symbol item ReadAllSplits
-item-symbol item SplitPartIndex
 item-symbol itemmeta CategoryInput
 item-symbol itemmeta ClassifyCategory
 item-symbol itemmeta CommentReceipt

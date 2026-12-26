@@ -185,13 +185,20 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 }
 
 func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneCutoff, plan *readiness.QueueDisposition) error {
-	items, err := readiness.ReadQueuedDispositionItems(r)
+	items, err := readWhySummaryItems(r)
 	if err != nil {
 		return err
 	}
+	var admitted map[string]bool
+	if cutoff != nil && cutoff.Kind == "milestone" {
+		admitted, err = planner.MilestoneAdmittedSet(r, cutoff)
+		if err != nil {
+			return err
+		}
+	}
 	holds := map[string]*WhyHoldReason{}
 	for _, queued := range items {
-		pastCutoff := planner.MilestoneCutoffHold(cutoff, planner.ItemRow{
+		pastCutoff := !admitted[queued.ItemID] && planner.MilestoneCutoffHold(cutoff, planner.ItemRow{
 			ItemID: queued.ItemID, Rank: queued.Rank, RoadmapMilestone: queued.RoadmapMilestone, Express: queued.Express,
 		}) != ""
 		if pastCutoff {
@@ -203,6 +210,23 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 		out.Disposition.Total++
 		entry, ok := plan.Items[queued.ItemID]
 		if !ok || (!entry.Runnable && entry.Hold.Reason == "") {
+			if queued.State == "blocked" {
+				if pastCutoff && out.Cutoff.AdmittedOnly {
+					continue
+				}
+				out.Disposition.Covered++
+				reason := "state-blocked"
+				h := holds[reason]
+				if h == nil {
+					h = &WhyHoldReason{Reason: reason, Bucket: holdrules.BucketWaiting}
+					holds[reason] = h
+				}
+				out.Buckets[h.Bucket]++
+				h.Count++
+				if len(h.Examples) < 3 {
+					h.Examples = append(h.Examples, queued.ItemID)
+				}
+			}
 			continue
 		}
 		out.Disposition.Covered++
@@ -239,6 +263,33 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 		return a.Reason < b.Reason
 	})
 	return nil
+}
+
+type whySummaryItem struct {
+	ItemID, Rank, RoadmapMilestone, State string
+	Express, Active                       bool
+}
+
+func readWhySummaryItems(r *store.Reader) ([]whySummaryItem, error) {
+	rows, err := r.Query(`WITH active_items AS MATERIALIZED (
+		SELECT DISTINCT item_id FROM runs WHERE state IN ('staged','running','stopping') AND item_id IS NOT NULL
+	)
+	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), i.state, COALESCE(i.express, 0), a.item_id IS NOT NULL
+	FROM items i LEFT JOIN active_items a ON a.item_id = i.item_id
+	WHERE i.state IN ('in-queue','blocked') ORDER BY i.item_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []whySummaryItem
+	for rows.Next() {
+		var item whySummaryItem
+		if err := rows.Scan(&item.ItemID, &item.Rank, &item.RoadmapMilestone, &item.State, &item.Express, &item.Active); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func whyElapsedMS(now time.Time, atMS int64) *int64 {
