@@ -363,6 +363,47 @@ func TestInfrastructureRepeatClearsOnlyAfterBackendRecovers(t *testing.T) {
 	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
 }
 
+// A qualifying recovery record does not clear the hold while the availability reading still says
+// the backend is closed; the hold clears once a later probe reads the backend open.
+func TestInfrastructureRepeatStaysHeldWhileBackendReadsClosed(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{}}
+	adapterFault := run.Record{RunID: "run-adapter-closed", ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", Route: "model",
+		State: run.StateExited, ExitCode: code(1), EndCause: run.EndAdapterFault, AdapterFault: "adapter rejected the call"}
+	held, err := l.recordInfrastructureFailure(ctx, d, adapterFault, "")
+	if err != nil || !held {
+		t.Fatalf("adapter fault = (%v, %v), want held", held, err)
+	}
+
+	// A probe with changed inputs qualifies as recovery; a closing ending after it closes the backend again.
+	appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain,
+		Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-closed-1"})
+	backendRun(t, f, "closes-again", "fixture", 2)
+	fixtureRead(t, f, func(r *store.Reader) error {
+		closed, err := readInfrastructureClosedFrom(r, nil)
+		if err != nil {
+			return err
+		}
+		if _, ok := closed["fixture"]; !ok {
+			t.Fatal("precondition: the availability reading must say the backend is closed")
+		}
+		return nil
+	})
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+	// A probe with a new digest after the closure reads the backend open and clears the fault.
+	appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain,
+		Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-closed-2"})
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+}
+
 func TestReturningInfrastructureRepeatNeedsChangedInputsOrManualProbe(t *testing.T) {
 	f, _ := passFixture(t, "item-a")
 	failure := infrastructureFailure{Backend: "fixture", Node: "build:", Cause: "exited:1", Words: "same words"}

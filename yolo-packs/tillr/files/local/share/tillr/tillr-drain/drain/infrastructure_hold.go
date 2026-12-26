@@ -438,20 +438,13 @@ func (l *Loop) releaseRecoveredInfrastructureRepeatFaults(ctx context.Context) e
 	at := l.cfg.Now().UTC()
 	var cleared []infraRecoveredClear
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		// recoveredInfrastructureClears keeps a fault held while its backend reads closed: a
+		// recovery record alone does not reopen the backend.
 		current, err := l.recoveredInfrastructureClears(tx.Reader())
 		if err != nil {
 			return err
 		}
-		// A fault stays held while its backend is closed: a recovery record alone does not
-		// reopen the backend, so the hold waits for the availability reading to reopen it.
-		closed, err := readInfrastructureClosedFrom(tx.Reader(), nil)
-		if err != nil {
-			return err
-		}
 		for _, c := range current {
-			if _, stillClosed := closed[c.Failure.Backend]; stillClosed {
-				continue
-			}
 			f := c.Fault
 			extra := map[string]any{
 				autoClearField:      infrastructureRepeatAutoClearKind,

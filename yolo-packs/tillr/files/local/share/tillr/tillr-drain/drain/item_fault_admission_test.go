@@ -120,6 +120,53 @@ func TestHoldAdmissionCommitsOrRetries(t *testing.T) {
 	if c.ClearKind != "item" || c.ClearItem == "" || c.AdmissionError != "" {
 		t.Fatalf("retried admission fault = %+v", c)
 	}
+
+	// Each finished investigation releases its fault, active hold and blocked_by edge; an open
+	// investigation releases none of them. Each state runs on its own store.
+	edgeCount := func(t *testing.T, f refusalLoopFixture, id, blocker string) (n int) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=? AND kind='blocked_by'`, id, blocker).Scan(&n)
+		})
+		return n
+	}
+	for _, state := range []string{StateLanded, StateResolvedElsewhere, "closed"} {
+		t.Run("investigation "+state, func(t *testing.T) {
+			f, l := passFixture(t, "item-d")
+			admissionLoop(t, f, l)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := l.appendItemFaultTx(tx, stage("item-d"))
+				return err
+			})
+			d, ok := activeFault(t, f, "item-d")
+			if !ok || d.ClearItem == "" {
+				t.Fatalf("admitted fault = %+v, held %v", d, ok)
+			}
+			if err := l.clearLandedItemFaults(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if !itemFaultActive(t, f, "item-d") || len(holdMoverFor(t, f, "item-d")) != 1 || edgeCount(t, f, "item-d", d.ClearItem) != 1 {
+				t.Fatalf("open investigation %s released the fault, hold or edge", d.ClearItem)
+			}
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, state, d.ClearItem)
+				return err
+			})
+			if err := l.clearLandedItemFaults(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if itemFaultActive(t, f, "item-d") {
+				t.Fatalf("fault stays active after investigation %s", state)
+			}
+			if movers := holdMoverFor(t, f, "item-d"); len(movers) != 0 {
+				t.Fatalf("active item-fault holds %v remain after investigation %s", movers, state)
+			}
+			if n := edgeCount(t, f, "item-d", d.ClearItem); n != 0 {
+				t.Fatalf("blocked_by edge count %d remains after investigation %s", n, state)
+			}
+		})
+	}
 }
 
 // investigationOf returns the item the active fault of id clears on.
