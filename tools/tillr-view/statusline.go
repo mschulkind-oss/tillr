@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -609,21 +610,39 @@ func statuslineMilestoneAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutof
 		args[i] = id
 	}
 	rows, err = r.Query(query, args...)
-	if err != nil {
-		if strings.Contains(err.Error(), "no such table: item_edges") {
-			return admitted, nil
-		}
+	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	if err == nil {
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			admitted[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		admitted[id] = true
+		rows.Close()
 	}
-	return admitted, rows.Err()
+	splits, err := item.ReadAllSplits(r)
+	if err != nil {
+		return nil, err
+	}
+	parts := item.SplitPartIndex(splits)
+	for changed := true; changed; {
+		changed = false
+		for childID, membership := range parts {
+			if admitted[membership.ParentID] && !admitted[childID] {
+				admitted[childID] = true
+				changed = true
+			}
+		}
+	}
+	return admitted, nil
 }
 
 func statuslineMilestoneNumber(value string) int {

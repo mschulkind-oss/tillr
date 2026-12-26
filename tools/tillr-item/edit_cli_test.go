@@ -94,3 +94,34 @@ func TestEditCLIRefusalsAreAtomic(t *testing.T) {
 		t.Fatalf("edit rows = %d err=%v, want 0", n, err)
 	}
 }
+
+func TestEditAndRequestMilestoneCLI(t *testing.T) {
+	path, s, root, ids := editFixture(t)
+	const milestone = "Milestone 2: Active consumers"
+	code, out := requestRun(t, "Milestoned request body.\n", "--store", path, "--root", root, "--title", "Milestoned request", "--milestone", milestone, "--ordinary", "--now", "2026-12-05T12:00:00Z")
+	if code != 0 {
+		t.Fatalf("request --milestone: %d %s", code, out)
+	}
+	var requested string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT roadmap_milestone FROM items WHERE title=?`, "Milestoned request").Scan(&requested)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if requested != milestone {
+		t.Fatalf("request roadmap_milestone=%q, want %q", requested, milestone)
+	}
+	code, edited := run(t, "edit", "--store", path, "--root", root, "--item", ids[0], "--milestone", milestone, "--by", "planner", "--why", "assign roadmap membership", "--now", "2026-12-05T13:00:00Z")
+	if code != 0 {
+		t.Fatalf("edit --milestone: %d %s", code, edited)
+	}
+	var gotMilestone, gotTitle string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT roadmap_milestone, title FROM items WHERE item_id=?`, ids[0]).Scan(&gotMilestone, &gotTitle)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gotMilestone != milestone || gotTitle != "Request A" {
+		t.Fatalf("edited item milestone/title=%q/%q; want %q/Request A", gotMilestone, gotTitle, milestone)
+	}
+}

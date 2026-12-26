@@ -3330,22 +3330,37 @@ func milestoneCutoffAdmissions(r *store.Reader, cutoff *heavy.MilestoneCutoff) (
 		args[i] = id
 	}
 	reach, err := r.Query(query, args...)
-	if err != nil { // Older stores may not have an edge table.
-		if strings.Contains(err.Error(), "no such table: item_edges") {
-			return admitted, nil
-		}
+	if err != nil && !strings.Contains(err.Error(), "no such table: item_edges") { // Older stores may not have an edge table.
 		return nil, storelog.ReadFailure(err)
 	}
-	defer reach.Close()
-	for reach.Next() {
-		var id string
-		if err := reach.Scan(&id); err != nil {
+	if err == nil {
+		for reach.Next() {
+			var id string
+			if err := reach.Scan(&id); err != nil {
+				reach.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			admitted[id] = true
+		}
+		if err := reach.Err(); err != nil {
+			reach.Close()
 			return nil, storelog.ReadFailure(err)
 		}
-		admitted[id] = true
+		reach.Close()
 	}
-	if err := reach.Err(); err != nil {
+	splits, err := item.ReadAllSplits(r)
+	if err != nil {
 		return nil, storelog.ReadFailure(err)
+	}
+	parts := item.SplitPartIndex(splits)
+	for changed := true; changed; {
+		changed = false
+		for childID, membership := range parts {
+			if admitted[membership.ParentID] && !admitted[childID] {
+				admitted[childID] = true
+				changed = true
+			}
+		}
 	}
 	return admitted, nil
 }

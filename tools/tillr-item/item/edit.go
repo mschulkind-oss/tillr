@@ -29,16 +29,17 @@ type EditCriterion struct {
 
 // EditSnapshot captures the editable fields of an item before or after an in-place edit.
 type EditSnapshot struct {
-	RequestWords string          `json:"request_words,omitempty"`
-	Title        string          `json:"title"`
-	Task         string          `json:"task,omitempty"`
-	Criteria     []EditCriterion `json:"criteria"`
-	Seat         string          `json:"seat,omitempty"`
-	AllowedPaths []string        `json:"allowed_paths,omitempty"`
-	SharedPaths  []string        `json:"shared_paths,omitempty"`
-	Workflow     string          `json:"workflow,omitempty"`
-	Express      bool            `json:"express"`
-	TimeoutMS    int64           `json:"timeout_ms,omitempty"`
+	RequestWords     string          `json:"request_words,omitempty"`
+	Title            string          `json:"title"`
+	Task             string          `json:"task,omitempty"`
+	Criteria         []EditCriterion `json:"criteria"`
+	Seat             string          `json:"seat,omitempty"`
+	AllowedPaths     []string        `json:"allowed_paths,omitempty"`
+	SharedPaths      []string        `json:"shared_paths,omitempty"`
+	Workflow         string          `json:"workflow,omitempty"`
+	Express          bool            `json:"express"`
+	TimeoutMS        int64           `json:"timeout_ms,omitempty"`
+	RoadmapMilestone string          `json:"roadmap_milestone,omitempty"`
 }
 
 // EditHistoryEntry is one immutable row in item_edit_history.
@@ -72,8 +73,9 @@ type EditItemInput struct {
 	Workflow         *string           `json:"workflow,omitempty"`
 	Express          *bool             `json:"express,omitempty"`
 	// TimeoutMS sets the item's own wall timeout; 0 clears it.
-	TimeoutMS *int64   `json:"timeout_ms,omitempty"`
-	DenyList  DenyList `json:"-"`
+	TimeoutMS        *int64   `json:"timeout_ms,omitempty"`
+	RoadmapMilestone *string  `json:"roadmap_milestone,omitempty"`
+	DenyList         DenyList `json:"-"`
 }
 
 // EditItemResult is the outcome of one in-place edit.
@@ -252,6 +254,7 @@ func editSnapshotsEqual(a, b EditSnapshot) bool {
 		a.Workflow != b.Workflow ||
 		a.Express != b.Express ||
 		a.TimeoutMS != b.TimeoutMS ||
+		a.RoadmapMilestone != b.RoadmapMilestone ||
 		!slices.Equal(a.AllowedPaths, b.AllowedPaths) ||
 		!slices.Equal(a.SharedPaths, b.SharedPaths) ||
 		len(a.Criteria) != len(b.Criteria) {
@@ -328,7 +331,7 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 	if in.RequestWords == nil && in.Title == nil && in.Task == nil &&
 		in.Criteria == nil && len(in.CriterionUpdates) == 0 &&
-		in.Seat == nil && in.AllowedPaths == nil && in.SharedPaths == nil && in.Workflow == nil && in.Express == nil && in.TimeoutMS == nil {
+		in.Seat == nil && in.AllowedPaths == nil && in.SharedPaths == nil && in.Workflow == nil && in.Express == nil && in.TimeoutMS == nil && in.RoadmapMilestone == nil {
 		return EditItemResult{}, Rejectionf("edit-empty", itemID, "edit requires at least one field to update")
 	}
 	at := in.At
@@ -349,14 +352,14 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 
 	r := tx.Reader()
 	var (
-		title, task, state, kind, rawAllowedPaths, rawSharedPaths, seat, workflow string
-		expressInt, exclusiveInt, currentRev                                      int
-		dueAtNull, recurNull                                                      sql.NullInt64
+		title, task, state, kind, rawAllowedPaths, rawSharedPaths, seat, workflow, roadmapMilestone string
+		expressInt, exclusiveInt, currentRev                                                        int
+		dueAtNull, recurNull                                                                        sql.NullInt64
 	)
 	err = r.QueryRow(
-		`SELECT title, COALESCE(task, ''), state, COALESCE(kind, ''), COALESCE(allowed_paths, ''), COALESCE(shared_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0)
+		`SELECT title, COALESCE(task, ''), state, COALESCE(kind, ''), COALESCE(allowed_paths, ''), COALESCE(shared_paths, ''), COALESCE(seat, ''), COALESCE(workflow, ''), express, exclusive, due_at, recur_interval_ms, COALESCE(edit_revision, 0), COALESCE(roadmap_milestone, '')
 		 FROM items WHERE item_id = ?`, itemID,
-	).Scan(&title, &task, &state, &kind, &rawAllowedPaths, &rawSharedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev)
+	).Scan(&title, &task, &state, &kind, &rawAllowedPaths, &rawSharedPaths, &seat, &workflow, &expressInt, &exclusiveInt, &dueAtNull, &recurNull, &currentRev, &roadmapMilestone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EditItemResult{}, Rejectionf("not-found", itemID, "no item %q in this store", itemID)
 	}
@@ -417,30 +420,35 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 
 	before := EditSnapshot{
-		RequestWords: string(rwWords),
-		Title:        title,
-		Task:         task,
-		Criteria:     beforeCriteria,
-		Seat:         seat,
-		AllowedPaths: append([]string(nil), beforeAllowedPaths...),
-		SharedPaths:  append([]string(nil), beforeSharedPaths...),
-		Workflow:     workflow,
-		Express:      expressInt != 0,
-		TimeoutMS:    timeoutMS,
+		RequestWords:     string(rwWords),
+		Title:            title,
+		Task:             task,
+		Criteria:         beforeCriteria,
+		Seat:             seat,
+		AllowedPaths:     append([]string(nil), beforeAllowedPaths...),
+		SharedPaths:      append([]string(nil), beforeSharedPaths...),
+		Workflow:         workflow,
+		Express:          expressInt != 0,
+		TimeoutMS:        timeoutMS,
+		RoadmapMilestone: roadmapMilestone,
 	}
 	after := EditSnapshot{
-		RequestWords: before.RequestWords,
-		Title:        before.Title,
-		Task:         before.Task,
-		Criteria:     slices.Clone(before.Criteria),
-		Seat:         before.Seat,
-		AllowedPaths: append([]string(nil), before.AllowedPaths...),
-		SharedPaths:  append([]string(nil), before.SharedPaths...),
-		Workflow:     before.Workflow,
-		Express:      before.Express,
-		TimeoutMS:    before.TimeoutMS,
+		RequestWords:     before.RequestWords,
+		Title:            before.Title,
+		Task:             before.Task,
+		Criteria:         slices.Clone(before.Criteria),
+		Seat:             before.Seat,
+		AllowedPaths:     append([]string(nil), before.AllowedPaths...),
+		SharedPaths:      append([]string(nil), before.SharedPaths...),
+		Workflow:         before.Workflow,
+		Express:          before.Express,
+		TimeoutMS:        before.TimeoutMS,
+		RoadmapMilestone: before.RoadmapMilestone,
 	}
 
+	if in.RoadmapMilestone != nil {
+		after.RoadmapMilestone = strings.TrimSpace(*in.RoadmapMilestone)
+	}
 	if in.RequestWords != nil {
 		if _, err := IdeaHash([]byte(*in.RequestWords)); err != nil {
 			return EditItemResult{}, err
@@ -610,8 +618,8 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 	}
 
 	if _, err := tx.Exec(
-		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, seat_override = CASE WHEN ? THEN 1 ELSE seat_override END, workflow = ?, express = ?, timeout_ms = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
-		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, in.Seat != nil, after.Workflow, expressVal, after.TimeoutMS, newRev, at.UnixMilli(), itemID,
+		`UPDATE items SET title = ?, task = ?, allowed_paths = ?, shared_paths = ?, seat = ?, seat_override = CASE WHEN ? THEN 1 ELSE seat_override END, workflow = ?, express = ?, timeout_ms = ?, roadmap_milestone = ?, edit_revision = ?, updated_at = ? WHERE item_id = ?`,
+		after.Title, after.Task, encodedAllowedPaths, encodedSharedPaths, after.Seat, in.Seat != nil, after.Workflow, expressVal, after.TimeoutMS, after.RoadmapMilestone, newRev, at.UnixMilli(), itemID,
 	); err != nil {
 		return EditItemResult{}, Internalf("updating item %s: %v", itemID, err)
 	}

@@ -148,6 +148,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	title := fs.String("title", "", "the item's one-line title")
 	body := fs.String("body", "", "request body text (avoids reading standard input)")
 	bodyFile := fs.String("body-file", "", "path to a file containing the request body (use - for standard input)")
+	milestone := fs.String("milestone", "", "roadmap milestone membership for this item")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); requests run the [workflows.default] entry for the seat or single-worker@v1")
 	var paths, sharedPaths, checklists, criteria, blockedBy, alerts, topics []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
@@ -295,7 +296,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return rejectionOrFailure(err, at)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, Topics: topics, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Express: *express, Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, RoadmapMilestone: *milestone, SeatExplicit: *seat != "", Paths: paths, SharedPaths: sharedPaths, DenyList: denyList, Checklists: loadedChecklists, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, Topics: topics, WaitConditions: waitConditions, ConditionReason: *conditionWhy, FiledBy: *filedBy, DedupKey: *dedupKey, IncidentClass: *incidentClass, MechanicRunID: runIDOrEnv(*mechanicRunID), Express: *express, Ordinary: *ordinary, Exclusive: *exclusive, TrunkRepair: *trunkRepair, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

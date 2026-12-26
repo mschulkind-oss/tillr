@@ -55,12 +55,13 @@ var requestCriteria = []string{
 type RequestFiling struct {
 	// AlertsInSidecar is set when a watch.db sidecar sits beside the store. The alerts are
 	// then checked and linked in watch.db by the caller, so this filing skips the store link.
-	AlertsInSidecar bool
-	Words           []byte
-	Title           string
-	Seat            string
-	Category        string
-	IntakeSource    string
+	AlertsInSidecar  bool
+	Words            []byte
+	Title            string
+	Seat             string
+	Category         string
+	RoadmapMilestone string
+	IntakeSource     string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
 	SeatExplicit bool
@@ -610,7 +611,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 		}
 	}
 	payload := itemPayload{
-		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Category: f.Category, Workflow: f.Workflow,
+		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Category: f.Category, RoadmapMilestone: f.RoadmapMilestone, Workflow: f.Workflow,
 		AllowedPaths: f.Paths, SharedPaths: f.SharedPaths, BlockedBy: f.BlockedBy, Express: f.Express, Exclusive: f.Exclusive, TrunkRepair: f.TrunkRepair,
 		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}
