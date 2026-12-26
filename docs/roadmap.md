@@ -198,6 +198,24 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
 
 ### 5-Whys structural prevention
 
+The owner-approved Three-Legged 5-Whys plan adds these M2 P0 guardrails:
+
+- **Pillar 1 — Named-selector watermark closure and truthful trunk proof (P0).** Fix the
+  `why_summary.go:274` architecture violation and add an evidence-preserving same-tree closure
+  path for persisted named-selector reds in `heavy_loop.go:829–909`. Tests must distinguish live
+  failure, historical unretired selector, and out-of-catalog worker command; only same-tree passing
+  evidence may retire a named red.
+- **Pillar 2 — Settlement, not clearing (P0).** In `hold-lifecycle.sm` and `run-recovery.sm`, make
+  `statemap --liveness` reject dead-end clear/retry self-loops. Add two-phase proof-backed
+  `RestageLane` for `stale-base`, command+environment preflight for `command-fault`, typed five-
+  destination retry circuit breaking, and causal-fingerprint watch folding. Retire
+  `temp-unstick-5m` only when these obligations are mechanically covered.
+- **Pillar 3 — Admission and graph law (P0).** Add immutable milestone IDs and typed admission
+  credentials, removing the unconditional `defect-` prefix bypass at `plan.go:3291–3332`; project
+  root-blocker frontiers and split leaves for `gp5`-style waits. M2 owns the admission/graph tests;
+  policy-version restart/roll handshake completes in M4. Audit and clean the Docs Wave 2 shelf under
+  its own test.
+
 1. [Verify the replacement programs before `keep --restart` stops the loop](design/keep-restart-build-verification.md)
    ([build plan](design/keep-restart-build-verification-plan.md)): `tillr-drain keep --restart`
    already builds before it stops anything. The remaining work pins that with a failed-build test
@@ -213,6 +231,13 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
 - [**Add the Already-Resolved Evidence Scout**](design/pre-dispatch-already-resolved-check.md). Gather proof that queued work is already on trunk before a lane is spent on it, starting with the wave-shaper's `already_satisfied` hints. Keep the bounded zero-LLM screen, and settle `resolved-elsewhere` only after the independent read-only closing check. An item that reaches a free slot before the scout gets to it runs normally.
 
 ## Milestone 3 — Responsive Store, WAL Fencing & Fast Pass
+
+**Pillar 4 — M3 Fast Pass (P0): Single Revisioned Capacity Ledger & `<1s` Event-Delta Planner.**
+Use one revisioned ledger (`workers`, `reservations`, `examinations`, `authorized_borrow`) for the
+scheduler, `statusline`, and `why --summary`; add attributable phase spans around `plan` in
+`pass.go:4371`, then use an indexed event-delta active frontier. Track `idle-ready slot-seconds`.
+Acceptance requires reader agreement at one ledger revision and a gate test showing planning p99
+below 1,000 ms at 10× terminal history, with accounted plan spans and tested idle-ready slot-seconds.
 
 **Value delivered:** The loop and its read commands remain responsive under load. **Why here:** The operator-facing state contract comes first so performance work can preserve the same answers. **Exit cutoff:** Fence WAL checkpoints around `closed_backend_probe.go`, fix `withPollReaderMode` starvation, use a planning `ReadTx`, and measure then address the remaining `plan` and `why` hot paths.
 
@@ -278,6 +303,11 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
 
 ## Milestone 4 — Randomized Fault-Injection DST & Transcript Review
 
+**Pillar 3 continuation — M2→M4 (P0/P1): Versioned policy handshake.** Complete the shared policy
+version contract: restart and roll must compare the persisted and candidate policy versions and
+refuse to proceed on mismatch. Add restart/roll tests for matching and mismatching versions; this is
+the M4 closeout for the admission and graph-law work begun in M2.
+
 **Value delivered:** Reproducible failures reveal lost work, stuck transitions, and dishonest status before a live drain hits them. **Why here:** Exercise the state contract from Milestone 2 before relying on individual recovery fixes. **Exit cutoff:** Build a composable fault-injection adapter on `internal/dst`, a five-bucket oracle that checks each tick, and a Markdown narrative transcript generator; run seeded random fault cohorts and audit their transcripts.
 
 ### Wave 2.5: Deterministic replay and fuzzing foundation
@@ -297,6 +327,12 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
     and gate-matrix scope wait on the owner's rulings.
 
 ## Milestone 5 — Kill Silent `faulted` States (Runtime Self-Healing & Mechanic)
+
+**Pillar 5 — M5, P1: Cross-Session Fault-Class Structural Ratchet.** Fingerprint recovery episodes
+by `(fault_class, violated_invariant)` across items and sessions. Budget exhaustion must automatically
+open exactly one durable structural investigation linked to an immutable milestone ID and require a
+regression obligation before closure. Test cross-item/session deduplication and the exhaustion-to-
+obligation path.
 
 **Value delivered:** The drain recovers actionable runtime failures or records a precise cause and next step. **Why here:** The state contract and fault-injection tests give these repairs a shared target and a way to prove it. **Exit cutoff:** Infra-invalid endings never spend the one-shot mechanic budget. `run-link-missing` and `command-fault` have typed dispositions and origins respectively, `format-refusal` is distinct from `boundary-scope-escape`, and `infrastructure-repeat` distinguishes missing results from stale sessions. Retain inner gate exit-4 triage logs, regenerate corrupt staged briefs, and validate `node-output-missing` in-session.
 
