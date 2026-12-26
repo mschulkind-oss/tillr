@@ -322,10 +322,23 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		return LaneRebaseResult{}, err
 	}
 
+	statusOut, statusErr := gitOut(ctx, gitBin, worktree, "status", "--porcelain=v1", "--untracked-files=all")
+	if statusErr != nil {
+		return LaneRebaseResult{}, Externalf("checking worktree status before --reconcile: %v", statusErr)
+	}
+
 	stashed := false
-	if statusOut, err := gitOut(ctx, gitBin, worktree, "status", "--porcelain=v1", "--untracked-files=all"); err == nil && strings.TrimSpace(statusOut) != "" {
-		if _, stashErr := gitOut(ctx, gitBin, worktree, "stash", "push", "-u", "-m", "tillr-lane-rebase-reconcile"); stashErr == nil {
-			stashed = true
+	if strings.TrimSpace(statusOut) != "" {
+		if _, stashErr := gitOut(ctx, gitBin, worktree, "stash", "push", "-u", "-m", "tillr-lane-rebase-reconcile"); stashErr != nil {
+			return LaneRebaseResult{}, Externalf("stashing dirty work before --reconcile: %v", stashErr)
+		}
+		stashed = true
+		cleanStatus, cleanErr := gitOut(ctx, gitBin, worktree, "status", "--porcelain=v1", "--untracked-files=all")
+		if cleanErr != nil {
+			return LaneRebaseResult{}, Externalf("checking clean worktree after stash before --reconcile: %v", cleanErr)
+		}
+		if strings.TrimSpace(cleanStatus) != "" {
+			return LaneRebaseResult{}, Externalf("stash did not leave the worktree clean before --reconcile: %s", cleanStatus)
 		}
 	}
 
@@ -333,6 +346,7 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 		return LaneRebaseResult{}, Externalf("resetting onto %s for --reconcile: %v", shortSHA(targetSHA), err)
 	}
 
+	applyConflicted := false
 	if origHead != rebaseFrom {
 		diffCmd := exec.CommandContext(ctx, gitBin, "-C", worktree, "diff", "--binary", rebaseFrom, origHead)
 		var diffOut, diffErr bytes.Buffer
@@ -347,16 +361,33 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 			var applyOut, applyErr bytes.Buffer
 			applyCmd.Stdout = &applyOut
 			applyCmd.Stderr = &applyErr
-			_ = applyCmd.Run() // exits 1 when conflict markers are materialized
+			if err := applyCmd.Run(); err != nil {
+				diagnostic := commandDiagnostics(err, applyOut.String(), applyErr.String())
+				updated, conflictErr := conflictingPathsChecked(ctx, gitBin, worktree)
+				if conflictErr != nil {
+					return LaneRebaseResult{}, Externalf("applying diff %s..%s during --reconcile failed: %s; checking unmerged paths also failed: %v (recovery note: %s)", shortSHA(rebaseFrom), shortSHA(origHead), diagnostic, conflictErr, notePath)
+				}
+				if len(updated) == 0 {
+					return LaneRebaseResult{}, Externalf("applying diff %s..%s during --reconcile failed without unmerged paths: %s (recovery note: %s)", shortSHA(rebaseFrom), shortSHA(origHead), diagnostic, notePath)
+				}
+				conflicts = updated
+				applyConflicted = true
+			}
 		}
 	}
 
-	if stashed {
-		_, _ = gitOut(ctx, gitBin, worktree, "stash", "pop")
-	}
-
-	if updated := conflictingPaths(ctx, gitBin, worktree); len(updated) > 0 {
-		conflicts = updated
+	// A stash retained after an apply conflict must not be mixed into the conflicted index.
+	if stashed && !applyConflicted {
+		if _, popErr := gitOut(ctx, gitBin, worktree, "stash", "pop"); popErr != nil {
+			updated, conflictErr := conflictingPathsChecked(ctx, gitBin, worktree)
+			if conflictErr != nil {
+				return LaneRebaseResult{}, Externalf("restoring stashed work during --reconcile failed: %v; checking unmerged paths also failed: %v (recovery note: %s)", popErr, conflictErr, notePath)
+			}
+			if len(updated) == 0 {
+				return LaneRebaseResult{}, Externalf("restoring stashed work during --reconcile failed without unmerged paths: %v (recovery note: %s)", popErr, notePath)
+			}
+			conflicts = updated
+		}
 	}
 
 	rb := RebasedBase{
@@ -651,10 +682,29 @@ func gitOut(ctx context.Context, gitBin, worktree string, args ...string) (strin
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+func commandDiagnostics(err error, stdout, stderr string) string {
+	parts := []string{err.Error()}
+	if out := strings.TrimSpace(stdout); out != "" {
+		parts = append(parts, out)
+	}
+	if out := strings.TrimSpace(stderr); out != "" {
+		parts = append(parts, out)
+	}
+	return strings.Join(parts, "; ")
+}
+
 func conflictingPaths(ctx context.Context, gitBin, worktree string) []string {
+	paths, _ := conflictingPathsChecked(ctx, gitBin, worktree)
+	return paths
+}
+
+func conflictingPathsChecked(ctx context.Context, gitBin, worktree string) ([]string, error) {
 	out, err := gitOut(ctx, gitBin, worktree, "diff", "--name-only", "--diff-filter=U")
-	if err != nil || out == "" {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
 	}
 	var paths []string
 	for _, line := range strings.Split(out, "\n") {
@@ -663,7 +713,7 @@ func conflictingPaths(ctx context.Context, gitBin, worktree string) []string {
 			paths = append(paths, line)
 		}
 	}
-	return paths
+	return paths, nil
 }
 
 func conflictingCommits(ctx context.Context, gitBin, worktree, base, target string, paths []string) []string {

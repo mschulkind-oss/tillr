@@ -57,6 +57,39 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+func writeFailingGitWrapper(t *testing.T, operation string) (gitBin, logPath string) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	gitBin = filepath.Join(dir, "git")
+	logPath = filepath.Join(dir, "commands.log")
+	script := `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$TILLR_TEST_GIT_LOG"
+case "$TILLR_TEST_GIT_FAIL" in
+  status)
+    if [ "${3-}" = status ]; then echo 'forced status failure' >&2; exit 91; fi ;;
+  stash-push)
+    if [ "${3-}" = stash ] && [ "${4-}" = push ]; then echo 'forced stash push failure' >&2; exit 92; fi ;;
+  apply)
+    if [ "${3-}" = apply ]; then echo 'forced apply failure' >&2; exit 93; fi ;;
+  stash-pop)
+    if [ "${3-}" = stash ] && [ "${4-}" = pop ]; then echo 'forced stash pop failure' >&2; exit 94; fi ;;
+esac
+exec ` + realGit + ` "$@"
+`
+	writeFile(t, gitBin, script)
+	if err := os.Chmod(gitBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_TEST_GIT_FAIL", operation)
+	t.Setenv("TILLR_TEST_GIT_LOG", logPath)
+	return gitBin, logPath
+}
+
 func writeTrunkGreenJSON(t *testing.T, laneDir, stagedBase, targetSHA string, seq int) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
@@ -136,6 +169,84 @@ func TestLaneRebaseCleanAutostashAndSupersession(t *testing.T) {
 	}
 	if res2.Status != "superseded" || res2.RebasedToHead != target2 {
 		t.Fatalf("expected superseded at %s, got %+v", target2, res2)
+	}
+}
+
+func TestReconcileRefusesResetWhenStatusOrStashFails(t *testing.T) {
+	for _, operation := range []string{"status", "stash-push"} {
+		t.Run(operation, func(t *testing.T) {
+			root, _, worktree, durableDir, base := setupLaneRebaseRepo(t)
+			writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+			runGit(t, worktree, "add", "worker.txt")
+			runGit(t, worktree, "commit", "-m", "worker commit")
+			origHead := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+			writeFile(t, filepath.Join(worktree, "base.txt"), "dirty\n")
+
+			writeFile(t, filepath.Join(root, "trunk.txt"), "trunk\n")
+			runGit(t, root, "add", "trunk.txt")
+			runGit(t, root, "commit", "-m", "trunk commit")
+			target := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+			gitBin, logPath := writeFailingGitWrapper(t, operation)
+
+			_, err := reconcileOntoTarget(context.Background(), gitBin, worktree, durableDir, base, base, base, origHead, target, 0, 0, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "forced "+strings.ReplaceAll(operation, "-", " ")+" failure") {
+				t.Fatalf("reconcile error = %v, want forced %s failure", err, operation)
+			}
+			if got := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD")); got != origHead {
+				t.Fatalf("HEAD = %s, want preserved %s", got, origHead)
+			}
+			if got, _ := os.ReadFile(filepath.Join(worktree, "base.txt")); string(got) != "dirty\n" {
+				t.Fatalf("dirty tracked work was not preserved: %q", string(got))
+			}
+			commands, readErr := os.ReadFile(logPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if strings.Contains(string(commands), " reset --hard ") {
+				t.Fatalf("git reset --hard ran despite %s failure:\n%s", operation, commands)
+			}
+		})
+	}
+}
+
+func TestReconcileReturnsOperationFailureWithoutConflicts(t *testing.T) {
+	for _, operation := range []string{"apply", "stash-pop"} {
+		t.Run(operation, func(t *testing.T) {
+			root, _, worktree, durableDir, base := setupLaneRebaseRepo(t)
+			writeFile(t, filepath.Join(worktree, "worker.txt"), "worker\n")
+			runGit(t, worktree, "add", "worker.txt")
+			runGit(t, worktree, "commit", "-m", "worker commit")
+			origHead := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+			writeFile(t, filepath.Join(worktree, "base.txt"), "dirty\n")
+
+			writeFile(t, filepath.Join(root, "trunk.txt"), "trunk\n")
+			runGit(t, root, "add", "trunk.txt")
+			runGit(t, root, "commit", "-m", "trunk commit")
+			target := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+			gitBin, _ := writeFailingGitWrapper(t, operation)
+			rebaseFrom := base
+			if operation == "stash-pop" {
+				rebaseFrom = origHead
+			}
+
+			_, err := reconcileOntoTarget(context.Background(), gitBin, worktree, durableDir, base, base, rebaseFrom, origHead, target, 0, 0, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "forced "+strings.ReplaceAll(operation, "-", " ")+" failure") {
+				t.Fatalf("reconcile error = %v, want forced %s failure", err, operation)
+			}
+			note, readErr := os.ReadFile(filepath.Join(durableDir, "reconcile-orig-head"))
+			if readErr != nil || strings.TrimSpace(string(note)) != origHead {
+				t.Fatalf("recovery note = %q, err=%v, want %s", string(note), readErr, origHead)
+			}
+			if _, ok, readErr := ReadRebasedBase(durableDir); readErr != nil || ok {
+				t.Fatalf("rebased-base state written after failure: ok=%v err=%v", ok, readErr)
+			}
+			if conflicts := runGit(t, worktree, "diff", "--name-only", "--diff-filter=U"); strings.TrimSpace(conflicts) != "" {
+				t.Fatalf("unexpected unmerged paths: %q", conflicts)
+			}
+			if strings.TrimSpace(runGit(t, worktree, "stash", "list")) == "" {
+				t.Fatalf("failed %s did not retain the stash", operation)
+			}
+		})
 	}
 }
 
