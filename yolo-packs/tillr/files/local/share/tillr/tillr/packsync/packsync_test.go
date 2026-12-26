@@ -90,7 +90,7 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
 	const good = `{"contributes": [
   // a comment line is ignored
   {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
-  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
 ]}`
 	if err := CheckProgramDeclarations([]byte(good), expected); err != nil {
 		t.Fatalf("well-formed declarations refused: %v", err)
@@ -98,6 +98,7 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
 	cases := map[string]string{
 		"missing -trimpath":                  strings.Replace(good, " -trimpath", "", 1),
 		"missing -ldflags='-s -w'":           strings.Replace(good, " -ldflags='-s -w'", "", 1),
+		"tillr-view without build revision":  strings.Replace(good, `-ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\"`, `-ldflags='-s -w'`, 1),
 		"tillr-view without observatory tag": strings.Replace(good, "-tags observatory ", "", 1),
 		"launcher source still declared":     strings.Replace(good, `"from": "files/local/share/tillr", "build"`, `"from": "programs/tillr-drain", "build"`, 1),
 		"run names the directory":            strings.Replace(good, `"run": ".bin/tillr-drain"`, `"run": "tillr-drain"`, 1),
