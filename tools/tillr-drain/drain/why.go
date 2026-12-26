@@ -28,7 +28,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
-	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
@@ -3168,9 +3167,9 @@ func stuckRunReason(r *store.Reader, runID string, at time.Time, offerRetrying b
 	if runID == "" {
 		return "", nil
 	}
-	rows, err := r.Query(`SELECT kind, ts, payload FROM events
-WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY seq`,
-		runID, run.EndingCallFailedKind, run.RepromptKind, holdalert.RunCommittedKind, holdalert.RunCommittedClearedKind)
+	rows, err := r.Query(`SELECT kind, payload FROM events
+WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?) ORDER BY seq`,
+		runID, run.EndingCallFailedKind, run.RepromptKind)
 	if err != nil {
 		return "", err
 	}
@@ -3178,14 +3177,11 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 	var (
 		endingFailed bool
 		reprompts    int
-		committed    bool
-		commitAtMS   int64
 	)
 	for rows.Next() {
 		var kind string
-		var tsMS int64
 		var raw []byte
-		if err := rows.Scan(&kind, &tsMS, &raw); err != nil {
+		if err := rows.Scan(&kind, &raw); err != nil {
 			return "", err
 		}
 		switch kind {
@@ -3200,12 +3196,6 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 			} else {
 				reprompts++
 			}
-		case holdalert.RunCommittedKind:
-			committed = true
-			commitAtMS = tsMS
-		case holdalert.RunCommittedClearedKind:
-			committed = false
-			commitAtMS = 0
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -3216,9 +3206,6 @@ WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY se
 	}
 	if reprompts >= 3 {
 		return ReasonRunReprompted, nil
-	}
-	if committed && commitAtMS > 0 && at.Sub(time.UnixMilli(commitAtMS)) >= holdalert.CommittedGrace {
-		return ReasonRunCommittedNotEnded, nil
 	}
 	return "", nil
 }

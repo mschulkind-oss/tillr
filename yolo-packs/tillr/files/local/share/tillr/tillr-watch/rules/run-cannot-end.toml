@@ -66,32 +66,3 @@ do = [
 [rule.delivery]
 remediation = "escalate"
 receiver = "operator-session"
-
-[[rule]]
-id = "drain-run-committed-not-ended"
-scope = "core"
-severity = "high"
-
-[rule.reads]
-events = ["drain.run-committed", "drain.run-committed-cleared", "run.finish"]
-
-[rule.when]
-group_by = "run_id"
-pattern = "duration_without_event"
-after = 'event.kind == "drain.run-committed"'
-match = 'event.kind == "drain.run-committed-cleared" or (event.kind == "run.finish" and event.state != "paused")'
-threshold_duration = "15m"
-window = "24h"
-
-[rule.guidance]
-summary = "{{event.item_title}} ({{event.item_id}}): run {{subject}} on {{event.lane_id}} has a clean commit {{event.commit_sha}} and has not ended for {{elapsed}} (limit {{when.threshold_duration}})."
-check = [
-  "Run tillr drain why {{event.item_id}} and inspect {{event.lane_id}} worktree and {{subject}}'s log to see why the run has not ended after committing.",
-]
-do = [
-  "Save the lane's commit under a ref, end the run, and retry the item.",
-]
-
-[rule.delivery]
-remediation = "escalate"
-receiver = "operator-session"

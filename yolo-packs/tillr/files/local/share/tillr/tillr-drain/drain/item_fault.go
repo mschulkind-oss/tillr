@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -417,126 +416,6 @@ func (l *Loop) observeRunningWithoutRun(ctx context.Context) error {
 		tx.SuppressNotify()
 		return holdalert.Apply(tx, changes, at)
 	})
-}
-
-const defaultRunCommittedPollInterval = 15 * time.Second
-
-func (l *Loop) observeRunCommitted(ctx context.Context) error {
-	if l.cfg.Store == "" || l.cfg.LaneRoot == "" {
-		return nil
-	}
-	at := l.cfg.Now().UTC()
-	var snap holdalert.CommittedSnapshot
-	if err := l.readStore(ctx, func(r *store.Reader) error {
-		var err error
-		snap, err = holdalert.ReadCommittedSnapshot(r)
-		return err
-	}); err != nil {
-		return err
-	}
-	if len(snap.Live) == 0 && len(snap.Open) == 0 {
-		l.mu.Lock()
-		clear(l.runCommittedChecked)
-		clear(l.runCommittedCache)
-		l.mu.Unlock()
-		return nil
-	}
-	activeLanes := make(map[string]bool, len(snap.Live)+len(snap.Open))
-	for _, r := range snap.Live {
-		if r.LaneID != "" {
-			activeLanes[r.LaneID] = true
-		}
-	}
-	for _, laneID := range snap.Open {
-		if laneID != "" {
-			activeLanes[laneID] = true
-		}
-	}
-	interval := defaultRunCommittedPollInterval
-	if l.cfg.StorePollInterval > 0 && l.cfg.StorePollInterval < interval {
-		interval = l.cfg.StorePollInterval
-	}
-	l.mu.Lock()
-	for laneID := range l.runCommittedChecked {
-		if !activeLanes[laneID] {
-			delete(l.runCommittedChecked, laneID)
-			delete(l.runCommittedCache, laneID)
-		}
-	}
-	l.mu.Unlock()
-
-	inspectLane := func(laneID string) (holdalert.LaneCommitState, error) {
-		l.mu.Lock()
-		last := l.runCommittedChecked[laneID]
-		cached, hasCached := l.runCommittedCache[laneID]
-		l.mu.Unlock()
-		if hasCached && !last.IsZero() && at.Sub(last) < interval {
-			return cached, nil
-		}
-
-		wt := filepath.Join(l.cfg.LaneRoot, laneID, "worktree")
-		base := strings.TrimSpace(l.laneFile(laneID, BaseSHAFile))
-		if base == "" {
-			return holdalert.LaneCommitState{}, nil
-		}
-		metaOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", wt, "show", "-s", "--format=%H%n%ct", "HEAD").Output()
-		if err != nil {
-			return holdalert.LaneCommitState{}, err
-		}
-		parts := strings.Split(strings.TrimSpace(string(metaOut)), "\n")
-		if len(parts) < 2 {
-			return holdalert.LaneCommitState{}, nil
-		}
-		head := strings.TrimSpace(parts[0])
-		if head == "" || head == base {
-			state := holdalert.LaneCommitState{BaseSHA: base, HeadSHA: head}
-			l.recordRunCommittedCache(laneID, at, state)
-			return state, nil
-		}
-		sec, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-		if err != nil {
-			return holdalert.LaneCommitState{}, err
-		}
-		statusOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", wt, "status", "--porcelain=v1", "--untracked-files=normal").Output()
-		if err != nil {
-			return holdalert.LaneCommitState{}, err
-		}
-		clean := strings.TrimSpace(string(statusOut)) == ""
-		state := holdalert.LaneCommitState{
-			BaseSHA:  base,
-			HeadSHA:  head,
-			Clean:    clean,
-			CommitAt: time.Unix(sec, 0).UTC(),
-		}
-		l.recordRunCommittedCache(laneID, at, state)
-		return state, nil
-	}
-	changes := holdalert.PlanCommittedSnapshot(snap, inspectLane, at)
-	if len(changes) == 0 {
-		return nil
-	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		tx.SuppressNotify()
-		return holdalert.ApplyCommitted(tx, changes, at)
-	})
-}
-
-func (l *Loop) recordRunCommittedCache(laneID string, at time.Time, state holdalert.LaneCommitState) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.runCommittedChecked == nil {
-		l.runCommittedChecked = make(map[string]time.Time)
-	}
-	if l.runCommittedCache == nil {
-		l.runCommittedCache = make(map[string]holdalert.LaneCommitState)
-	}
-	l.runCommittedChecked[laneID] = at
-	l.runCommittedCache[laneID] = state
 }
 
 // ClearItemFault acknowledges a diagnosed fault, binding the act to the latest

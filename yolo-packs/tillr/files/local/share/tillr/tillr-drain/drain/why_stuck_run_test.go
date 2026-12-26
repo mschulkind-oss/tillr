@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -77,16 +76,6 @@ func TestWhyShowsStuckRunReasonInPlaceOfRunLive(t *testing.T) {
 				}
 			},
 			wantReason: ReasonRunEndingCallFailed,
-		},
-		{
-			name: "committed and not ended for fifteen minutes",
-			seedEvents: func(t *testing.T, tx *store.Tx, runID string, now time.Time) {
-				body, _ := json.Marshal(map[string]any{"run_id": runID, "commit_sha": "abc123", "since": now.Add(-15 * time.Minute).Format(time.RFC3339)})
-				if _, err := tx.Append(event.Event{Kind: holdalert.RunCommittedKind, ObjectType: "run", ObjectID: &runID, Payload: body, At: now.Add(-15 * time.Minute)}); err != nil {
-					t.Fatal(err)
-				}
-			},
-			wantReason: ReasonRunCommittedNotEnded,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
