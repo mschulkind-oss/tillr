@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const (
@@ -103,6 +104,11 @@ func (s *Store) WriteTx(ctx context.Context, fn func(*Tx) error) error {
 func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) error) (result error) {
 	trace := startSQLiteTrace(s.path, operation)
 	defer func() { trace.finish(result) }()
+	_, span := tlog.Start(ctx, tlog.Store, tlog.Info, "write", tlog.Str("operation", operation))
+	retries := 0
+	defer func() {
+		span.End(writeOutcome(result), tlog.Int("retries", retries), tlog.ErrKind("err", result))
+	}()
 	// This process's writers take turns before asking SQLite (writequeue.go), so the
 	// busy handler only ever arbitrates between processes.
 	queue := writeQueueFor(s.path)
@@ -125,6 +131,9 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 		if err == nil || !retryable || attempt >= maxRetries {
 			return err
 		}
+		// Logged only after the transaction has ended, so no log lock is held inside it.
+		retries++
+		tlog.Event(ctx, tlog.Store, tlog.Info, "busy-retry", tlog.Str("category", "busy"), tlog.Int("attempt", attempt+1), tlog.ErrKind("err", err))
 		trace.record("retry.busy", err)
 		if err := sleepContext(ctx, delay); err != nil {
 			return fmt.Errorf("store: waiting to retry busy write transaction: %w", err)
@@ -134,6 +143,18 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 			delay = writeRetryMaxWait
 		}
 	}
+}
+
+// writeOutcome names a finished write for its span: "ok", "busy" when SQLite's busy
+// timeout was exhausted, or "error".
+func writeOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case IsBusy(err):
+		return "busy"
+	}
+	return "error"
 }
 
 func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *writeQueue, fn func(*Tx) error) (retryable bool, err error) {

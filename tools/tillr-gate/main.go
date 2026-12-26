@@ -28,13 +28,20 @@ import (
 	"github.com/mschulkind-oss/tillr/discovery"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/testbudgets"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 func main() {
 	if len(os.Args) > 1 && shouldLowerGateProcessPriority(os.Args[1]) {
 		applyGateSubprocessPriority(0)
 	}
-	os.Exit(run(os.Args[1:]))
+	closeLog, err := tlog.Init(tlog.Config{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: logging unavailable: %v\n", err)
+	}
+	code := run(os.Args[1:])
+	closeLog()
+	os.Exit(code)
 }
 
 // faces is the dispatch table. A face is one verb and one function, so adding one is a

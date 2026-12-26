@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // Request is design §5.6's run.request payload. Command is an argv array, never a
@@ -914,6 +915,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Env = env
+	adapterCtx, adapterSpan := tlog.Start(ctx, tlog.RunAdapter, tlog.Info, "adapter", tlog.Str("run_id", req.RunID), tlog.Str("backend", req.Backend))
+	adapterOutcome := "spawn-failed"
+	defer func() { adapterSpan.End(adapterOutcome) }()
+	if childEnv := tlog.EnvForChild(adapterCtx); len(childEnv) > 0 {
+		cmd.Env = append(cmd.Env, childEnv...)
+	}
 	// The child leads its own process group, and the bound kills the group plus any
 	// detached sessions carrying this execution's marker.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -1075,9 +1082,20 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		monitor.stallDetector = newToolCallStallDetector(opts.ToolCallStallThreshold)
 	}
 	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor, opts.PausePoll)
+	adapterOutcome = "exited"
+	if paused {
+		adapterOutcome = "paused"
+	}
 	// Wait reaps the worker, not its background children or detached sessions. End all
 	// remaining marked processes before releasing the lane in the terminal write.
-	if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+	_, teardownSpan := tlog.Start(adapterCtx, tlog.RunTeardown, tlog.Info, "end-processes", tlog.Str("run_id", req.RunID))
+	cleanupErr := endRunProcesses(cmd.Process.Pid, mark)
+	teardownOutcome := "ok"
+	if cleanupErr != nil {
+		teardownOutcome = "error"
+	}
+	teardownSpan.End(teardownOutcome)
+	if cleanupErr != nil {
 		logFile.Close()
 		return record.Envelope{}, cleanupErr
 	}
@@ -1197,6 +1215,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	case monitor.deferredDelivery:
 		// The Claude subprocess was stopped after tillr captured its deferred land
 		// offer. Preserve the adapter's deferred-delivery exit contract (exit 4).
+		tlog.Event(adapterCtx, tlog.RunOffer, tlog.Info, "deferred-delivery", tlog.Str("run_id", req.RunID))
 		code := 4
 		payload.State = StateExited
 		payload.ExitCode = &code
@@ -1656,15 +1675,21 @@ var appendWorkerStarted = func(ctx context.Context, w *workerRecords, started wo
 func waitBusy(ctx context.Context, op func() error) error {
 	wait := 50 * time.Millisecond
 	const maxWait = 500 * time.Millisecond
+	retries := 0
 	for {
 		err := op()
 		if err == nil || !store.IsBusy(err) || ctx.Err() != nil {
+			if retries > 0 {
+				tlog.Event(ctx, tlog.Store, tlog.Info, "busy-retry-done", tlog.Int("retries", retries), tlog.ErrKind("err", err))
+			}
 			return err
 		}
+		retries++
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			tlog.Event(ctx, tlog.Store, tlog.Info, "busy-retry-cancelled", tlog.Int("retries", retries))
 			return err
 		case <-timer.C:
 		}

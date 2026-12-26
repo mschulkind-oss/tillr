@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // WALTruncateThreshold is the physical WAL size at which a heartbeat attempts TRUNCATE.
@@ -658,9 +660,17 @@ type cycle struct {
 }
 
 // run runs the cycle and records its outcome into trace, with the log's frames and bytes.
-func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, error) {
+func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointed, err error) {
 	checkpointWork.Add(1)
-	c, err := y.steps(ctx, trace)
+	_, span := tlog.Start(ctx, tlog.StoreWAL, tlog.Info, "checkpoint", tlog.Str("path", y.writer.path))
+	defer func() {
+		outcome := "error"
+		if err == nil {
+			outcome = outcomePhase(c)
+		}
+		span.End(outcome, tlog.Int("frames", c.LogFrames), tlog.Int("copied_frames", c.CopiedFrames), tlog.ErrKind("err", err))
+	}()
+	c, err = y.steps(ctx, trace)
 	if err == nil {
 		c.LogBytes = logBytes(y.writer.path)
 		if trace != nil {

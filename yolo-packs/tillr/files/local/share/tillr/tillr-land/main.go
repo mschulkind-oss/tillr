@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // main flushes the SQLite trace on every route out of the process: before os.Exit,
@@ -27,7 +28,12 @@ import (
 // goroutine. Tracing off, each flush is one atomic load.
 func main() {
 	defer store.FlushSQLiteTraceAtExit()
+	closeLog, err := tlog.Init(tlog.Config{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-land: logging unavailable: %v\n", err)
+	}
 	code := dispatch(os.Args[1:])
+	closeLog()
 	store.FlushSQLiteTraceAtExit()
 	os.Exit(code)
 }

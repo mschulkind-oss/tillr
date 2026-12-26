@@ -28,6 +28,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const Version = "0.1.0"
@@ -200,7 +201,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				var steps []Step
 				steps, err = compose(kind, ctx, false, stdout)
 				if err == nil {
-					status = execute(kind, steps, ctx.GateBin, stdin, stdout, stderr)
+					status = execute(context.Background(), kind, steps, ctx.GateBin, stdin, stdout, stderr)
 				}
 			}
 		}
@@ -803,17 +804,17 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 // fail, which a real file rarely does.
 var closeStepOutput = func(f *os.File) error { return f.Close() }
 
-func invoke(step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func invoke(ctx context.Context, step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	cmd := exec.Command(step.Argv[0], step.Argv[1:]...)
 	cmd.Dir = step.Cwd
 	cmd.Stdin = stdin
 	cmd.Stderr = stderr
-	if len(step.Env) > 0 {
+	if childEnv := tlog.EnvForChild(ctx); len(step.Env) > 0 || len(childEnv) > 0 {
 		env := os.Environ()
 		for k, v := range step.Env {
 			env = append(env, k+"="+v)
 		}
-		cmd.Env = env
+		cmd.Env = append(env, childEnv...)
 	}
 	var outFile *os.File
 	if step.Stdout != "" {
@@ -847,13 +848,28 @@ func invoke(step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	return ExitPass, nil
 }
 
-func execute(kind string, steps []Step, gateBin string, stdin io.Reader, stdout, stderr io.Writer) int {
+// loopModule names the tlog module for one judged hook kind.
+func loopModule(kind string) tlog.Module {
+	switch kind {
+	case "gate":
+		return tlog.LoopGate
+	case "land":
+		return tlog.LoopLand
+	case "verdict":
+		return tlog.LoopVerdict
+	}
+	return tlog.LoopDispatch
+}
+
+func execute(ctx context.Context, kind string, steps []Step, gateBin string, stdin io.Reader, stdout, stderr io.Writer) (status int) {
+	ctx, span := tlog.Start(ctx, loopModule(kind), tlog.Info, kind, tlog.Int("steps", len(steps)))
+	defer func() { span.End(fmt.Sprintf("exit-%d", status)) }()
 	judgedFrom := len(steps) - 1
 	if kind == "verdict" {
 		judgedFrom = 0
 	}
 	for _, step := range steps[:judgedFrom] {
-		prepStatus, err := invoke(step, stdin, stdout, stderr)
+		prepStatus, err := invoke(ctx, step, stdin, stdout, stderr)
 		if err != nil || prepStatus != ExitPass {
 			fmt.Fprintf(stderr, "tillr-loop %s: %s %s could not prepare the judgment: exit %d\n",
 				kind, filepath.Base(step.Argv[0]), step.Argv[1], prepStatus)
@@ -863,7 +879,7 @@ func execute(kind string, steps []Step, gateBin string, stdin io.Reader, stdout,
 	stepStatus := ExitPass
 	for _, step := range steps[judgedFrom:] {
 		var err error
-		stepStatus, err = invoke(step, stdin, stdout, stderr)
+		stepStatus, err = invoke(ctx, step, stdin, stdout, stderr)
 		if err != nil || stepStatus != ExitPass {
 			break
 		}

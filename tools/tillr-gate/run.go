@@ -31,6 +31,7 @@ import (
 	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // VerdictKind is the record kind the run face emits. Like the plan it is a stdout record
@@ -142,8 +143,18 @@ func Run(planRecord record.Envelope, worktree, logDir string) (record.Envelope, 
 	return RunWith(planRecord, worktree, logDir, RunOptions{})
 }
 
+// gateExecOutcome names a finished gate run for its span.
+func gateExecOutcome(err error) string {
+	if err != nil {
+		return "error"
+	}
+	return "ok"
+}
+
 // RunWith is Run with the caller's options.
-func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOptions) (record.Envelope, error) {
+func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOptions) (envelope record.Envelope, err error) {
+	_, span := tlog.Start(context.Background(), tlog.GateExec, tlog.Info, "run")
+	defer func() { span.End(gateExecOutcome(err)) }()
 	started := time.Now()
 	if _, err := resolveStallDetector(options.StallDetector); err != nil {
 		return record.Envelope{}, err
@@ -309,7 +320,7 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 	if options.measureLanding {
 		verdict.WallMS = wallMS(started)
 	}
-	envelope, err := encodeVerdict(verdict, planRecord)
+	envelope, err = encodeVerdict(verdict, planRecord)
 	if err != nil {
 		return record.Envelope{}, err
 	}

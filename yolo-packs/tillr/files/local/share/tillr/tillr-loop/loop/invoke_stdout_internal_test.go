@@ -2,6 +2,7 @@ package loop
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ func TestInvokeReportsStdoutCloseFailureAfterSuccessfulRun(t *testing.T) {
 	t.Cleanup(func() { closeStepOutput = func(f *os.File) error { return f.Close() } })
 
 	out := filepath.Join(t.TempDir(), "record.json")
-	code, err := invoke(Step{Argv: []string{"/bin/sh", "-c", "echo ok"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, nil)
+	code, err := invoke(context.Background(), Step{Argv: []string{"/bin/sh", "-c", "echo ok"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, nil)
 	if !errors.Is(err, closeErr) {
 		t.Fatalf("invoke error = %v, want the close error", err)
 	}
@@ -39,7 +40,7 @@ func TestInvokeKeepsRunExitCodeOverStdoutCloseFailure(t *testing.T) {
 	t.Cleanup(func() { closeStepOutput = func(f *os.File) error { return f.Close() } })
 
 	out := filepath.Join(t.TempDir(), "record.json")
-	code, err := invoke(Step{Argv: []string{"/bin/sh", "-c", "exit 3"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, nil)
+	code, err := invoke(context.Background(), Step{Argv: []string{"/bin/sh", "-c", "exit 3"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("invoke error = %v, want nil for a run that exited", err)
 	}
@@ -52,7 +53,7 @@ func TestInvokeKeepsRunExitCodeOverStdoutCloseFailure(t *testing.T) {
 func TestInvokeWritesStdoutFileOnSuccess(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "record.json")
 	var stderr bytes.Buffer
-	code, err := invoke(Step{Argv: []string{"/bin/sh", "-c", "echo ok"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, &stderr)
+	code, err := invoke(context.Background(), Step{Argv: []string{"/bin/sh", "-c", "echo ok"}, Cwd: t.TempDir(), Stdout: out}, nil, nil, &stderr)
 	if err != nil || code != ExitPass {
 		t.Fatalf("invoke = (%d, %v), want (ExitPass, nil)", code, err)
 	}

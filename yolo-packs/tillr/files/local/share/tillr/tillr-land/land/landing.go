@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // The outcomes a landing records.
@@ -268,6 +269,14 @@ type LandingRequest struct {
 	LockWait time.Duration
 }
 
+// landOutcome names a finished landing for its span: the recorded result, or "error".
+func landOutcome(answer Landing, err error) string {
+	if err != nil {
+		return "error"
+	}
+	return answer.Result
+}
+
 // Land gates nothing and judges nothing: it takes a verdict that already binds the head,
 // squashes the change onto the trunk, and moves the trunk. It is the whole landing
 // transaction, and both faces call it.
@@ -297,6 +306,10 @@ type LandingRequest struct {
 // says this run put it there — is refused as already-on-trunk rather than published as an
 // empty commit.
 func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (answer Landing, err error) {
+	ctx, span := tlog.Start(ctx, tlog.LandApply, tlog.Info, "land", tlog.Str("item_id", req.ItemID), tlog.Str("run_id", req.RunID))
+	defer func() {
+		span.End(landOutcome(answer, err), tlog.ErrKind("err", err))
+	}()
 	// Preserve cancellation identity even when a Git helper adds its exit-code diagnostic.
 	defer func() {
 		if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {

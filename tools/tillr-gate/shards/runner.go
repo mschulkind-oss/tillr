@@ -2,6 +2,7 @@ package shards
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/goflags"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const (
@@ -869,6 +871,17 @@ func RunShard(
 
 // Run executes the uncached or cached sharded test runner.
 func Run(module string, count int, durations map[string]map[string]float64, scratch, timeout string, opts RunOptions) ([]TestEvent, error) {
+	_, span := tlog.Start(context.Background(), tlog.GateShard, tlog.Info, "run", tlog.Int("count", count))
+	events, err := runSharded(module, count, durations, scratch, timeout, opts)
+	if err != nil {
+		span.End("error")
+	} else {
+		span.End("ok")
+	}
+	return events, err
+}
+
+func runSharded(module string, count int, durations map[string]map[string]float64, scratch, timeout string, opts RunOptions) ([]TestEvent, error) {
 	if err := CheckWholeSuiteWorkerRefusal(module); err != nil {
 		return nil, err
 	}
