@@ -107,29 +107,39 @@ type RouteInput struct {
 	HasDrainSource bool
 	// SelfFault is whether the faulted item is itself a repair or investigation item.
 	SelfFault bool
+	// StaleBase is whether the fault is a stale-base hold on a lane. Its investigation is the
+	// mechanic's to restage (statemap-liveness section 8.7), whether or not the source is held.
+	StaleBase bool
 	// Prior lists the investigations already filed for this cause on this item, oldest first.
 	Prior []string
 }
 
-// Route says which seat works the investigation, and for a third return which earlier
-// investigation it cites.
+// Route says which seat works the investigation, and which earlier investigation a returning
+// fault names.
 type Route struct {
 	Seat   string
 	Citing string
 }
 
-// Routing picks the seat. A repository without the drain's source goes to mechanic. A
-// self-fault, or a third investigation of one cause on one item, goes to design, and the third
-// cites the previous investigation.
+// Routing picks the seat. A repository without the drain's source goes to mechanic, except
+// that a stale-base return still follows the third-return rule. A self-fault, or a third
+// investigation of one cause on one item, goes to design. A stale-base fault goes to mechanic.
+// Every return after the first names the previous investigation (statemap-liveness section
+// 8.6).
 func Routing(in RouteInput) Route {
-	if !in.HasDrainSource {
-		return Route{Seat: SeatMechanic}
+	citing := ""
+	if n := len(in.Prior); n > 0 {
+		citing = in.Prior[n-1]
 	}
-	if in.SelfFault {
-		return Route{Seat: SeatDesign}
+	switch {
+	case in.SelfFault:
+		return Route{Seat: SeatDesign, Citing: citing}
+	case !in.HasDrainSource && !in.StaleBase:
+		return Route{Seat: SeatMechanic, Citing: citing}
+	case len(in.Prior) >= 2:
+		return Route{Seat: SeatDesign, Citing: citing}
+	case in.StaleBase:
+		return Route{Seat: SeatMechanic, Citing: citing}
 	}
-	if len(in.Prior) >= 2 {
-		return Route{Seat: SeatDesign, Citing: in.Prior[len(in.Prior)-1]}
-	}
-	return Route{Seat: SeatBuild}
+	return Route{Seat: SeatBuild, Citing: citing}
 }

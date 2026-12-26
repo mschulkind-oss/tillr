@@ -36,6 +36,11 @@ You are running with `TILLR_SEAT=mechanic` pinned in read-only `config.env`. You
 5. **`tillr item request --filed-by mechanic --dedup-key <key>`** (max `8` per run), **`tillr item dep --add`**, **`tillr drain split`** (`<= 12` parts on generated/verifier-less repairs), and **`tillr drain split-call --by mechanic`** (on user-authored items).
 6. **`tillr drain mechanic-pause`** - Scoped dependency pause with a mandatory clearing fact (`--until-item` or `--until-check-green`, zero wildcards, zero wall-clock timers, max `3` per run).
 7. **`tillr drain restart --role drain --by mechanic`** - Digest-deduplicated loop restart request (max `1` per binary digest).
+8. **`tillr-drain restage-lane --by mechanic`** - Bounded stale-base repair for the one item and held run this brief names, and only when its lane is held as `stale-base` (one retry per held run, per `D-OD22` in `docs/design/operator-decisions-inside-tillr.md`). Run it in two steps:
+   - First run `tillr-drain restage-lane --root {{TARGET}} --item <item> --run <run>` with no commit flags. It changes nothing and prints the lane `HEAD`, `item_base_sha` and trunk tip as full commit IDs, plus the exact second command.
+   - Then run that second command, which adds `--head <sha> --item-base <sha> --trunk <sha> --why <text> --by mechanic`, copying the three commit IDs exactly as the first step printed them. Give only all three or none. If a trunk commit or a lane commit has moved since the check, the command refuses and names the old and new values; run the first step again rather than editing a flag.
+   - If the command refuses, do not work around it. Read the refusal (for example uncommitted work or a Git operation in progress) and fix what it names within the lane, or end with an obstacle. Never pass a commit flag that the first step did not print.
+   - The command lands nothing. The resumed worker's result still goes through the ordinary gate and landing.
 
 ### Hard prohibitions (mechanically enforced; never bypassable)
 

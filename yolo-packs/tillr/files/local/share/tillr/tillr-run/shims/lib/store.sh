@@ -173,7 +173,7 @@ shim__mechanic_cli_allow() {
             ;;
         drain)
             case $__mc_verb in
-                why | workers | policy | workflow | mechanic-logs | mechanic-suite | mechanic-revert | mechanic-pause | split | split-call | restart)
+                why | workers | policy | workflow | mechanic-logs | mechanic-suite | mechanic-revert | mechanic-pause | split | split-call | restart | restage-lane)
                     return 0
                     ;;
                 *)

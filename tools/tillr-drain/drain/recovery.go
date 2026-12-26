@@ -581,8 +581,9 @@ type restageState struct {
 // RestageLane implements D-OD22 for a clean, inactive landing lane held by stale-base. It
 // saves the lane's unlanded HEAD at refs/tillr/preserved/lane-tip-<head>, moves the lane and
 // both base files onto the current trunk, ends the held run as unjudged, and authorizes one
-// retry. Only an operator runs it. It lands nothing, and it does not change the ancestry checks
-// that decide whether a lane is stale.
+// retry. An operator runs it, or the mechanic seat with --by mechanic on a stale-base
+// investigation (statemap-liveness section 8.7). It lands nothing, and it does not change the
+// ancestry checks that decide whether a lane is stale.
 func (l *Loop) RestageLane(ctx context.Context, req RestageRequest) (RestageResult, error) {
 	defer boundaryPkg.EnterLoop()() // an operator recovery command writes refs/tillr as the loop (D-LS8)
 	var res RestageResult

@@ -122,6 +122,9 @@ func TestMechanicShimsRefuseAcrossBashAndSh(t *testing.T) {
 		{"tillr item apply", "tillr --root " + repoRoot + " item apply --input x.json"},
 		{"tillr item dep --remove", "tillr --root " + repoRoot + " item dep item-1 --remove item-2"},
 		{"tillr drain loop", "tillr --root " + repoRoot + " drain loop"},
+		{"tillr-drain set-aside", "tillr-drain --root " + repoRoot + " set-aside --item item-1 --run run-1"},
+		{"tillr drain clear-fault", "tillr --root " + repoRoot + " drain clear-fault --item item-1"},
+		{"tillr-drain retry", "tillr-drain --root " + repoRoot + " retry --item item-1 --run run-1"},
 	}
 
 	// Even with bypass env vars set, every mechanic prohibition must stay refused.
@@ -164,6 +167,9 @@ func TestMechanicShimsAllowMediatedAndReadOnlyFaces(t *testing.T) {
 		"tillr --root " + repoRoot + " drain split --item x",
 		"tillr --root " + repoRoot + " drain split-call --by mechanic",
 		"tillr --root " + repoRoot + " drain restart --role drain --by mechanic --reason r",
+		"tillr-drain --root " + repoRoot + " restage-lane --item item-1 --run run-1",
+		"tillr-drain --root " + repoRoot + " restage-lane --item item-1 --run run-1 --head abc --item-base def --trunk 123 --why r --by mechanic",
+		"tillr --root " + repoRoot + " drain restage-lane --item item-1 --run run-1 --by mechanic",
 		"tillr --root " + repoRoot + " item show --item x",
 		"tillr --root " + repoRoot + " item request --filed-by mechanic --dedup-key k",
 		"tillr --root " + repoRoot + " item dep item-1 --add item-2",

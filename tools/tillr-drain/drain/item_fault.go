@@ -182,10 +182,12 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 }
 
 // admitsInvestigation reports whether an item fault is admitted to an investigation item. A
-// repository without the drain's source is admitted too, routed to the mechanic seat. A fault
-// the item or its owner has said should stay unlinked is not admitted.
+// repository without the drain's source is admitted too, routed to the mechanic seat. A
+// stale-base hold is admitted as well, so the mechanic investigates the lane (section 8.7). A
+// fault the item or its owner has said should stay unlinked is not admitted.
 func (l *Loop) admitsInvestigation(f ItemFault) bool {
-	return isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != ""
+	admitted := isRoutineDefectEscalatable(f.Reason) || f.Reason == ReasonStaleBase
+	return admitted && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != ""
 }
 
 // admitItemFaultTx admits a fault to its investigation in one savepoint: the investigation item
@@ -239,7 +241,7 @@ func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFaul
 		if err != nil {
 			return 0, err
 		}
-		route := admission.Routing(admission.RouteInput{HasDrainSource: l.hasDrainSource(), SelfFault: selfFault, Prior: prior})
+		route := admission.Routing(admission.RouteInput{HasDrainSource: l.hasDrainSource(), SelfFault: selfFault, StaleBase: f.Reason == ReasonStaleBase, Prior: prior})
 		investigation, err = l.fileInvestigationTx(tx, f, dec.Key, route)
 		if err != nil {
 			return 0, err
@@ -429,7 +431,7 @@ func (l *Loop) fileInvestigationTx(tx *store.Tx, f ItemFault, dedupKey string, r
 			f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail)
 	}
 	if route.Citing != "" {
-		words += fmt.Sprintf("\nThis is the third investigation of this cause on %s. The previous investigation was %s; read it before diagnosing.\n", f.ItemID, route.Citing)
+		words += fmt.Sprintf("\nThis cause has returned on %s. The previous investigation was %s; read it before diagnosing.\n", f.ItemID, route.Citing)
 	}
 	seat := item.SeatBuild
 	switch route.Seat {

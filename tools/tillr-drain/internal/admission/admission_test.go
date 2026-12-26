@@ -58,3 +58,29 @@ func TestRoutingSendsThirdReturnToDesignCitingPrevious(t *testing.T) {
 		t.Fatalf("third investigation %+v, want design citing defect-2", got)
 	}
 }
+
+func TestRoutingStaleBaseGoesToMechanicCitingPreviousReturn(t *testing.T) {
+	first := Routing(RouteInput{HasDrainSource: true, StaleBase: true})
+	if first.Seat != SeatMechanic || first.Citing != "" {
+		t.Fatalf("first stale-base investigation %+v, want mechanic citing nothing", first)
+	}
+	second := Routing(RouteInput{HasDrainSource: true, StaleBase: true, Prior: []string{"defect-1"}})
+	if second.Seat != SeatMechanic || second.Citing != "defect-1" {
+		t.Fatalf("returning stale-base investigation %+v, want mechanic citing defect-1", second)
+	}
+}
+
+func TestRoutingStaleBaseThirdReturnGoesToDesign(t *testing.T) {
+	// Without a drain source the stale-base return still reaches design on the third attempt.
+	got := Routing(RouteInput{HasDrainSource: false, StaleBase: true, Prior: []string{"defect-1", "defect-2"}})
+	if got.Seat != SeatDesign || got.Citing != "defect-2" {
+		t.Fatalf("third stale-base investigation %+v, want design citing defect-2", got)
+	}
+}
+
+func TestRoutingNonStaleReturnCitesPreviousInvestigation(t *testing.T) {
+	got := Routing(RouteInput{HasDrainSource: true, Prior: []string{"defect-1"}})
+	if got.Seat != SeatBuild || got.Citing != "defect-1" {
+		t.Fatalf("second routine investigation %+v, want build citing defect-1", got)
+	}
+}
