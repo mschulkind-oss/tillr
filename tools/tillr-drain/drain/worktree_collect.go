@@ -335,178 +335,26 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		leasedRunIDs := map[string]bool{}
 		busyItems := map[string]bool{}
 		preservedLanes := map[string]bool{}
-		var works, byRun map[string]*pendingWork
+		var byRun map[string]*pendingWork
 		var faults map[string]ItemFault
 		var declaredDef definition.Definition
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
 			if hook := collectIdleWorktreesReadHook.Load(); hook != nil {
 				(*hook)()
 			}
-			rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
-			if err != nil {
+			st := &storeInUse{
+				inUse:                   inUse,
+				activeRunIDs:            activeRunIDs,
+				activeSplitClosingLanes: activeSplitClosingLanes,
+				leasedRunIDs:            leasedRunIDs,
+				busyItems:               busyItems,
+				preservedLanes:          preservedLanes,
+			}
+			if err := l.readStoreInUse(r, st, itemScratchByLane); err != nil {
 				return err
 			}
-			for rows.Next() {
-				var lane, runID string
-				if err := rows.Scan(&lane, &runID); err != nil {
-					rows.Close()
-					return err
-				}
-				inUse[lane] = true
-				if runID != "" {
-					leasedRunIDs[runID] = true
-				}
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-
-			works, byRun, err = readPendingHistory(r)
-			if err != nil {
-				return err
-			}
-			declared, err := definition.ForReader(r)
-			if err != nil {
-				return err
-			}
-			declaredDef = declared.Parsed
-			if faults, err = ReadItemFaults(r); err != nil {
-				return err
-			}
-			activeWorks, abandonedPendingItems, err := activePendingWorkForCollection(r, works, faults)
-			if err != nil {
-				return err
-			}
-			for _, w := range activeWorks {
-				if !w.LaneReleased && w.Decision.LaneID != "" {
-					inUse[w.Decision.LaneID] = true
-				}
-				if w.Decision.ItemID != "" {
-					busyItems[w.Decision.ItemID] = true
-					inUse[w.Decision.ItemID] = true
-				}
-				if w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID != "" {
-					activeRunIDs[w.Decision.RunRequest.RunID] = true
-				}
-			}
-
-			terminalItem := func(itemID string) (bool, error) {
-				state, kind, err := readItemStateAndKind(r, itemID)
-				if errors.Is(err, sql.ErrNoRows) {
-					return true, nil
-				}
-				return isTerminalItemState(declaredDef, kind, state), err
-			}
-			for itemID, f := range faults {
-				if !lanepool.IsPreserveHoldReason(f.Reason) {
-					continue
-				}
-				if terminal, err := terminalItem(itemID); err != nil {
-					return err
-				} else if terminal {
-					continue
-				}
-				busyItems[itemID] = true
-				preservedLanes[itemID] = true
-				inUse[itemID] = true
-				if f.LaneID != "" {
-					preservedLanes[f.LaneID] = true
-					inUse[f.LaneID] = true
-				}
-			}
-
-			decisionRows, err := l.queryEndedLaneRows(r, `SELECT e.object_id, e.payload FROM events e WHERE e.kind = ? AND e.object_type = 'item' AND e.seq = (SELECT MAX(latest.seq) FROM events latest WHERE latest.kind = e.kind AND latest.object_type = e.object_type AND latest.object_id = e.object_id)`, DecisionKind)
-			if err != nil {
-				return err
-			}
-			for decisionRows.Next() {
-				var itemID string
-				var payload []byte
-				if err := decisionRows.Scan(&itemID, &payload); err != nil {
-					decisionRows.Close()
-					return err
-				}
-				var dec Decision
-				if err := json.Unmarshal(payload, &dec); err != nil || dec.Action != ActionHold || !lanepool.IsPreserveHoldReason(dec.Reason) {
-					continue
-				}
-				if terminal, err := terminalItem(itemID); err != nil {
-					decisionRows.Close()
-					return err
-				} else if terminal {
-					continue
-				}
-				preservedLanes[itemID] = true
-				inUse[itemID] = true
-				if dec.LaneID != "" {
-					preservedLanes[dec.LaneID] = true
-					inUse[dec.LaneID] = true
-				}
-			}
-			if err := decisionRows.Err(); err != nil {
-				decisionRows.Close()
-				return err
-			}
-			decisionRows.Close()
-
-			runningSplitLanes, err := splitclosing.RunningLanes(r)
-			if err != nil {
-				return err
-			}
-			for laneID := range runningSplitLanes {
-				activeSplitClosingLanes[laneID] = true
-				inUse[laneID] = true
-			}
-
-			roRows, err := l.queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
-			if err != nil {
-				return err
-			}
-			for roRows.Next() {
-				var id, runID string
-				if err := roRows.Scan(&id, &runID); err != nil {
-					roRows.Close()
-					return err
-				}
-				busyItems[id] = true
-				inUse[id] = true
-				if runID != "" {
-					activeRunIDs[runID] = true
-				}
-			}
-			if err := roRows.Err(); err != nil {
-				roRows.Close()
-				return err
-			}
-			roRows.Close()
-
-			qpRows, err := l.queryEndedLaneRows(r, `SELECT qp.item_id, COALESCE(i.state, '') FROM quota_pauses qp LEFT JOIN items i ON i.item_id = qp.item_id`)
-			if err != nil {
-				return err
-			}
-			for qpRows.Next() {
-				var id, state string
-				if err := qpRows.Scan(&id, &state); err != nil {
-					qpRows.Close()
-					return err
-				}
-				if state == "" || declaredDef.IsFinished(state) || drainmodel.IsStaticTerminalState(state) {
-					continue
-				}
-				busyItems[id] = true
-				inUse[id] = true
-			}
-			if err := qpRows.Err(); err != nil {
-				qpRows.Close()
-				return err
-			}
-			qpRows.Close()
-
-			if _, err := protectUnfinishedAttemptRunsIn(r, l, declaredDef, activeWorks, byRun, activeRunIDs, itemScratchByLane, inUse); err != nil {
-				return err
-			}
+			byRun, faults, declaredDef = st.byRun, st.faults, st.declaredDef
+			activeWorks, abandonedPendingItems := st.activeWorks, st.abandonedPendingItems
 			for _, ps := range poolScratchToCheck {
 				if perErr := func() error {
 					collectable, orphaned, itemID, runState, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
@@ -717,7 +565,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					// An ended run's leftover pending work reserves nothing: its lane stays
 					// warm below the disk bound, but the bound may reclaim it.
 					endedPending := !terminal && waitReason == "" && abandonedPendingItems[itemID]
-					ready := !terminal && state == StateInQueue && waitReason == "" && !endedPending
+					ready := !terminal && storeItemLaneReady(state, waitReason, endedPending)
 					if ready {
 						// A ready lane can be offered or returned to its producer even
 						// when no run or already-computed plan owns it yet.
@@ -3267,4 +3115,284 @@ func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definitio
 		}
 	}
 	return protected, nil
+}
+
+// storeInUse carries the store-backed in_use classification (D-WBE5) between
+// readStoreInUse and its callers. The caller owns the maps and readStoreInUse adds to them;
+// the remaining fields are outputs the caller reads after the call.
+type storeInUse struct {
+	inUse                   map[string]bool
+	activeRunIDs            map[string]bool
+	activeSplitClosingLanes map[string]bool
+	leasedRunIDs            map[string]bool
+	busyItems               map[string]bool
+	preservedLanes          map[string]bool
+
+	works                 map[string]*pendingWork
+	byRun                 map[string]*pendingWork
+	faults                map[string]ItemFault
+	declaredDef           definition.Definition
+	activeWorks           map[string]*pendingWork
+	abandonedPendingItems map[string]bool
+}
+
+// readStoreInUse marks, from one store snapshot, every lane and item that the store alone says
+// holds a worktree in use: leased lanes, pending work, active preserve holds on non-terminal items
+// (stale holds on terminal or removed items are ignored), active split-closing lanes, unsettled
+// read-only runs, non-terminal quota pauses, and the scratch of an item's unfinished attempt.
+// Both collectIdleWorktrees and ReadStoreInUse (tillr-drain why) call it so they agree on in_use.
+// Loop runtime state is not read here; collectIdleWorktrees layers it on top.
+func (l *Loop) readStoreInUse(r *store.Reader, st *storeInUse, itemScratchByLane map[string][]poolScratchEntry) error {
+	inUse, activeRunIDs, activeSplitClosingLanes := st.inUse, st.activeRunIDs, st.activeSplitClosingLanes
+	leasedRunIDs, busyItems, preservedLanes := st.leasedRunIDs, st.busyItems, st.preservedLanes
+	var works, byRun map[string]*pendingWork
+	var faults map[string]ItemFault
+	var declaredDef definition.Definition
+	var err error
+	rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var lane, runID string
+		if err := rows.Scan(&lane, &runID); err != nil {
+			rows.Close()
+			return err
+		}
+		inUse[lane] = true
+		if runID != "" {
+			leasedRunIDs[runID] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	works, byRun, err = readPendingHistory(r)
+	if err != nil {
+		return err
+	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return err
+	}
+	declaredDef = declared.Parsed
+	if faults, err = ReadItemFaults(r); err != nil {
+		return err
+	}
+	activeWorks, abandonedPendingItems, err := activePendingWorkForCollection(r, works, faults)
+	if err != nil {
+		return err
+	}
+	for _, w := range activeWorks {
+		if !w.LaneReleased && w.Decision.LaneID != "" {
+			inUse[w.Decision.LaneID] = true
+		}
+		if w.Decision.ItemID != "" {
+			busyItems[w.Decision.ItemID] = true
+			inUse[w.Decision.ItemID] = true
+		}
+		if w.Decision.RunRequest != nil && w.Decision.RunRequest.RunID != "" {
+			activeRunIDs[w.Decision.RunRequest.RunID] = true
+		}
+	}
+
+	terminalItem := func(itemID string) (bool, error) {
+		state, kind, err := readItemStateAndKind(r, itemID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return isTerminalItemState(declaredDef, kind, state), err
+	}
+	for itemID, f := range faults {
+		if !lanepool.IsPreserveHoldReason(f.Reason) {
+			continue
+		}
+		if terminal, err := terminalItem(itemID); err != nil {
+			return err
+		} else if terminal {
+			continue
+		}
+		busyItems[itemID] = true
+		preservedLanes[itemID] = true
+		inUse[itemID] = true
+		if f.LaneID != "" {
+			preservedLanes[f.LaneID] = true
+			inUse[f.LaneID] = true
+		}
+	}
+
+	decisionRows, err := l.queryEndedLaneRows(r, `SELECT e.object_id, e.payload FROM events e WHERE e.kind = ? AND e.object_type = 'item' AND e.seq = (SELECT MAX(latest.seq) FROM events latest WHERE latest.kind = e.kind AND latest.object_type = e.object_type AND latest.object_id = e.object_id)`, DecisionKind)
+	if err != nil {
+		return err
+	}
+	for decisionRows.Next() {
+		var itemID string
+		var payload []byte
+		if err := decisionRows.Scan(&itemID, &payload); err != nil {
+			decisionRows.Close()
+			return err
+		}
+		var dec Decision
+		if err := json.Unmarshal(payload, &dec); err != nil || dec.Action != ActionHold || !lanepool.IsPreserveHoldReason(dec.Reason) {
+			continue
+		}
+		if terminal, err := terminalItem(itemID); err != nil {
+			decisionRows.Close()
+			return err
+		} else if terminal {
+			continue
+		}
+		preservedLanes[itemID] = true
+		inUse[itemID] = true
+		if dec.LaneID != "" {
+			preservedLanes[dec.LaneID] = true
+			inUse[dec.LaneID] = true
+		}
+	}
+	if err := decisionRows.Err(); err != nil {
+		decisionRows.Close()
+		return err
+	}
+	decisionRows.Close()
+
+	runningSplitLanes, err := splitclosing.RunningLanes(r)
+	if err != nil {
+		return err
+	}
+	for laneID := range runningSplitLanes {
+		activeSplitClosingLanes[laneID] = true
+		inUse[laneID] = true
+	}
+
+	roRows, err := l.queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
+	if err != nil {
+		return err
+	}
+	for roRows.Next() {
+		var id, runID string
+		if err := roRows.Scan(&id, &runID); err != nil {
+			roRows.Close()
+			return err
+		}
+		busyItems[id] = true
+		inUse[id] = true
+		if runID != "" {
+			activeRunIDs[runID] = true
+		}
+	}
+	if err := roRows.Err(); err != nil {
+		roRows.Close()
+		return err
+	}
+	roRows.Close()
+
+	qpRows, err := l.queryEndedLaneRows(r, `SELECT qp.item_id, COALESCE(i.state, '') FROM quota_pauses qp LEFT JOIN items i ON i.item_id = qp.item_id`)
+	if err != nil {
+		return err
+	}
+	for qpRows.Next() {
+		var id, state string
+		if err := qpRows.Scan(&id, &state); err != nil {
+			qpRows.Close()
+			return err
+		}
+		if state == "" || declaredDef.IsFinished(state) || drainmodel.IsStaticTerminalState(state) {
+			continue
+		}
+		busyItems[id] = true
+		inUse[id] = true
+	}
+	if err := qpRows.Err(); err != nil {
+		qpRows.Close()
+		return err
+	}
+	qpRows.Close()
+
+	if _, err := protectUnfinishedAttemptRunsIn(r, l, declaredDef, activeWorks, byRun, activeRunIDs, itemScratchByLane, inUse); err != nil {
+		return err
+	}
+	st.works, st.byRun, st.faults, st.declaredDef = works, byRun, faults, declaredDef
+	st.activeWorks, st.abandonedPendingItems = activeWorks, abandonedPendingItems
+	return nil
+}
+
+// ReadStoreInUse returns the store-backed in_use classification for the lanes in laneIDs under
+// laneRoot, read from the caller's snapshot r. It is the same classification collectIdleWorktrees
+// starts from (readStoreInUse), plus the item-lane rule that a live or interrupted node, or pending
+// between-node work on a non-terminal item, holds that lane's worktree. Loop runtime state and live
+// child processes are not visible here, so a caller without a running loop gets only the store view.
+func ReadStoreInUse(r *store.Reader, laneRoot string, laneIDs []string) (map[string]bool, error) {
+	l := &Loop{cfg: LoopConfig{LaneRoot: laneRoot}}
+	st := &storeInUse{
+		inUse:                   map[string]bool{},
+		activeRunIDs:            map[string]bool{},
+		activeSplitClosingLanes: map[string]bool{},
+		leasedRunIDs:            map[string]bool{},
+		busyItems:               map[string]bool{},
+		preservedLanes:          map[string]bool{},
+	}
+	scratch := map[string][]poolScratchEntry{}
+	for _, laneID := range laneIDs {
+		if !drainmodel.IsPoolLaneName(laneID) {
+			scratch[laneID] = l.scanItemScratchEntries(laneID)
+		}
+	}
+	if err := l.readStoreInUse(r, st, scratch); err != nil {
+		return nil, err
+	}
+	for _, laneID := range laneIDs {
+		if drainmodel.IsPoolLaneName(laneID) || st.inUse[laneID] {
+			continue
+		}
+		if !st.busyItems[laneID] {
+			live, err := itemHasLiveOrInterruptedNode(r, laneID, st.leasedRunIDs, st.activeRunIDs)
+			if err != nil {
+				return nil, err
+			}
+			if live {
+				st.inUse[laneID] = true
+				continue
+			}
+		}
+		var state, waitingOn, kind string
+		hasKind, err := hasItemsKindColumn(r)
+		if err != nil {
+			return nil, err
+		}
+		if hasKind {
+			err = r.QueryRow(`SELECT state, COALESCE(waiting_on, ''), COALESCE(kind, '') FROM items WHERE item_id = ?`, laneID).Scan(&state, &waitingOn, &kind)
+		} else {
+			err = r.QueryRow(`SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, laneID).Scan(&state, &waitingOn)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		terminal := isTerminalItemState(st.declaredDef, kind, state)
+		if terminal {
+			continue
+		}
+		if l.hasPendingBetweenNodeWork(r, laneID, laneID, st.activeWorks, st.byRun, st.faults) {
+			st.inUse[laneID] = true
+			continue
+		}
+		waitReason := l.classifyItemWaitForCollection(r, laneID, state, waitingOn, st.declaredDef, st.faults)
+		endedPending := waitReason == "" && st.abandonedPendingItems[laneID]
+		if storeItemLaneReady(state, waitReason, endedPending) {
+			st.inUse[laneID] = true
+		}
+	}
+	return st.inUse, nil
+}
+
+// storeItemLaneReady reports whether an item lane's store state makes it ready to run, so its
+// worktree is in use: the item is in the queue, nothing waits on it, and its pending work did not
+// end in a run. collectIdleWorktrees and ReadStoreInUse both apply this rule.
+func storeItemLaneReady(state, waitReason string, endedPending bool) bool {
+	return state == StateInQueue && waitReason == "" && !endedPending
 }

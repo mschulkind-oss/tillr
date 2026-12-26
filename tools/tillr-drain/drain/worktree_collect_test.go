@@ -1914,3 +1914,112 @@ func TestWorktreeCollectPreservesObstacleScratchEvidence(t *testing.T) {
 		t.Fatalf("obstacle evidence after scratch GC = (%q, %v)", got, err)
 	}
 }
+
+// TestWorktreeStoreInUseAgreesWithCollectorAndIgnoresStaleHolds pins D-WBE5 from both sides: the
+// store-backed classification that tillr-drain why reads (ReadStoreInUse) must mark a non-terminal
+// preserve hold and an unsettled read-only lane in use, leave a terminal item's stale preserve hold
+// and an ordinary idle lane out of use, and the collector under disk overshoot must keep exactly the
+// in-use lanes.
+func TestWorktreeStoreInUseAgreesWithCollectorAndIgnoresStaleHolds(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	_, preservedWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-preserved", "run-preserved")
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-preserved", RunID: "run-preserved", LaneID: "item-preserved"}, ReasonPreserveFailed, "keep for inspection"); err != nil {
+		t.Fatal(err)
+	}
+	_, readOnlyWorktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-readonly", "run-readonly")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO read_only_runs(run_id, group_id, item_id, lane_id, settled) VALUES('ro-1', 'grp-1', 'item-readonly', 'item-readonly', 0)`)
+		return err
+	})
+	_, staleWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-stale", "run-stale")
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-stale", RunID: "run-stale", LaneID: "item-stale"}, ReasonPreserveFailed, "stale hold"); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-stale'`, StateLanded)
+		return err
+	})
+	_, idleWorktree, _, _, _ := stageFixtureIdleItemDir(t, f, "item-idle", "run-idle")
+	writeCollectFile(t, filepath.Join(idleWorktree, "idle.bin"), strings.Repeat("i", 8192))
+	writeCollectFile(t, filepath.Join(staleWorktree, "stale.bin"), strings.Repeat("s", 8192))
+
+	laneIDs := []string{"item-preserved", "item-readonly", "item-stale", "item-idle"}
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inUse map[string]bool
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		inUse, err = ReadStoreInUse(r, f.laneRoot, laneIDs)
+		return err
+	}); err != nil {
+		t.Fatalf("ReadStoreInUse: %v", err)
+	}
+	s.Close()
+	wantInUse := map[string]bool{"item-preserved": true, "item-readonly": true}
+	for _, lane := range laneIDs {
+		if inUse[lane] != wantInUse[lane] {
+			t.Fatalf("ReadStoreInUse[%s] = %v, want %v (full map %v)", lane, inUse[lane], wantInUse[lane], inUse)
+		}
+	}
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	for _, p := range []string{preservedWorktree, readOnlyWorktree} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("in-use path %s was removed: %v", p, err)
+		}
+	}
+	for _, p := range []string{staleWorktree, idleWorktree} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("path %s should be auto-reclaimed under overshoot, stat err=%v", p, err)
+		}
+	}
+}
+
+// TestWorktreeStoreInUseKeepsReadyQueuedLaneInUse pins the ready rule of D-WBE5: an item lane whose
+// item is in the queue with nothing waiting on it holds its worktree in use in both ReadStoreInUse
+// (tillr-drain why) and the collector, which must not reclaim it under overshoot.
+func TestWorktreeStoreInUseKeepsReadyQueuedLaneInUse(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	_, queuedWorktree, _, _, _ := stageFixtureItemDir(t, f, "item-queued", "run-queued")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = 'item-queued'`, StateInQueue)
+		return err
+	})
+	writeCollectFile(t, filepath.Join(queuedWorktree, "queued.bin"), strings.Repeat("q", 8192))
+
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inUse map[string]bool
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		inUse, err = ReadStoreInUse(r, f.laneRoot, []string{"item-queued"})
+		return err
+	}); err != nil {
+		t.Fatalf("ReadStoreInUse: %v", err)
+	}
+	s.Close()
+	if !inUse["item-queued"] {
+		t.Fatalf("ReadStoreInUse[item-queued] = false, want true for a ready queued lane")
+	}
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(queuedWorktree); err != nil {
+		t.Fatalf("ready queued worktree was reclaimed: %v", err)
+	}
+}
