@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr/checkresult"
 )
 
 func TestLandedRepairWatermarksRequireAPassOnTheLandedTree(t *testing.T) {
@@ -123,6 +125,124 @@ func TestLandedRepairWatermarksRetireNamedSelectorOnlyWithSameTreePass(t *testin
 			}
 			if tc.wantStatus == "green" && (wm.GreenCommit != landed || wm.LastJudgedCommit != landed) {
 				t.Fatalf("selector passing evidence = green commit %q, last judged %q; want landed commit %q", wm.GreenCommit, wm.LastJudgedCommit, landed)
+			}
+		})
+	}
+}
+
+type redSelectorReconcileSteps struct {
+	*predispatchTestSteps
+}
+
+func (s *redSelectorReconcileSteps) JudgeHeavy(context.Context, string, string) ([]HeavyCheck, error) {
+	return nil, nil
+}
+
+func TestRedHeavySelectorsReconcileOncePerTreeWithoutClockRetries(t *testing.T) {
+	ctx := context.Background()
+	const selector = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestRedSelector"
+	f, l := passFixture(t)
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	dir, err := heavyDirectory(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", HeavyRun{
+		BaseSHA: tip, TipSHA: tip, Result: "red", Checks: []HeavyCheck{{CheckID: selector, Result: "fail"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	l.cfg.Steps = &redSelectorReconcileSteps{predispatchTestSteps: &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+		calls++
+		return HeavyCheck{CheckID: id, Result: "pass"}, nil
+	}}}
+	if err := l.startHeavy(ctx, tip); err != nil {
+		t.Fatal(err)
+	}
+	l.heavyState.WG.Wait()
+	if calls != 1 {
+		t.Fatalf("targeted selector calls = %d, want one", calls)
+	}
+
+	// Re-admission after elapsed wall time is not a new event and cannot retry the same debt.
+	l.cfg.Now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+	if err := l.startHeavy(ctx, tip); err != nil {
+		t.Fatal(err)
+	}
+	l.heavyState.WG.Wait()
+	if calls != 1 {
+		t.Fatalf("clock-only retry made calls = %d, want one total", calls)
+	}
+	wm, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wm.Checks[selector]; got.Status != "green" || got.GreenTreeSHA == "" {
+		t.Fatalf("passing targeted receipt did not settle selector on tree: %+v", got)
+	}
+}
+
+func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
+	ctx := context.Background()
+	const selector = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestRedSelector"
+	for _, tc := range []struct {
+		name      string
+		result    string
+		detail    string
+		wrongTree bool
+		wantCalls int
+	}{
+		{name: "failure", result: "fail", wantCalls: 1},
+		{name: "no tests to run", result: "pass", detail: checkresult.DetailFocusedTestAbsent, wantCalls: 1},
+		{name: "wrong tree", result: "pass", wrongTree: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t)
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			dir, err := heavyDirectory(ctx, f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", HeavyRun{
+				BaseSHA: tip, TipSHA: tip, Result: "red", Checks: []HeavyCheck{{CheckID: selector, Result: "fail"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+				calls++
+				return HeavyCheck{CheckID: id, Result: tc.result, Detail: tc.detail}, nil
+			}}
+			_, err = heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree := "intentionally-wrong-tree"
+			if !tc.wrongTree {
+				tree, err = l.revParse(ctx, f.root, tip+"^{tree}")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := l.reconcileRedSelectors(ctx, tip, tree, []string{selector}); err != nil {
+				t.Fatal(err)
+			}
+			wm, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := wm.Checks[selector]; got.Status == "green" {
+				t.Fatalf("unproved receipt settled selector: %+v", got)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("judge calls = %d, want %d", calls, tc.wantCalls)
 			}
 		})
 	}

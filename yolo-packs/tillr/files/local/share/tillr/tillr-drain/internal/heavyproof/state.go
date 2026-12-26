@@ -41,6 +41,9 @@ type State struct {
 	// for a red proof whose repair was deferred to them. It is guarded by Mu and kept for the
 	// process lifetime, so a tip bypasses cadence at most once however trunk moves.
 	DeferredRetried map[string]bool
+	// RedSelectorReconciliations coalesces one-shot targeted proof per failing receipt,
+	// unresolved selector set, and trunk tree. Guarded by Mu; clock ticks do not reset it.
+	RedSelectorReconciliations map[string]bool
 	// LastStatus is the pass-owned status; cap zero still reports distance from green.
 	LastStatus string
 	// RevertTipPoll optionally shortens the revert gate's trunk poll interval (tests).

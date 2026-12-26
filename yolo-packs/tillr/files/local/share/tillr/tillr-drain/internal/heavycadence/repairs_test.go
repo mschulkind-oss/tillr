@@ -69,6 +69,57 @@ func TestCheckDueUnknownRunWithFailedAndErroredChecksClears(t *testing.T) {
 	}
 }
 
+func TestCheckDueAcceptsSameTreeTargetedProofOfRedSelector(t *testing.T) {
+	ctx := context.Background()
+	root, shas := initTestRepo(t, 3)
+	red, advanced := shas[1], shas[2]
+	dir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, value any) {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := heavy.HeavyRun{TipSHA: red, Result: "red", Checks: []heavy.HeavyCheck{{CheckID: "named-selector", Result: "fail"}}}
+	write(filepath.Join(dir, "heavy.json"), run)
+	RecordRun(ctx, root, red, "red", time.Now().Add(-time.Hour))
+	tree, err := heavy.GitOutput(ctx, root, "rev-parse", red+"^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWatermarks := func(greenCommit, greenTree string) {
+		t.Helper()
+		write(filepath.Join(dir, heavy.CheckWatermarksFile), heavy.CheckWatermarks{
+			Version: heavy.CheckWatermarksVersion,
+			Checks: map[string]heavy.CheckWatermark{
+				"named-selector": {CheckID: "named-selector", Status: "green", GreenCommit: greenCommit, GreenTreeSHA: greenTree},
+			},
+		})
+	}
+	policy := testbudgets.HeavyCadencePolicy{IntervalMinutes: 120, CommitThreshold: 40}
+	writeWatermarks(red, tree)
+	if !redChecksProved(ctx, root, dir, "", red, run) {
+		t.Fatalf("redChecksProved rejected same-tree targeted receipt: run=%+v tree=%s", run, tree)
+	}
+	if due, reason := CheckDue(ctx, root, "", policy, red, time.Now()); !due || reason != "red-checks-cleared" {
+		t.Fatalf("same-tree targeted proof: due=%v reason=%s", due, reason)
+	}
+	writeWatermarks(red, "wrong-tree")
+	if due, reason := CheckDue(ctx, root, "", policy, advanced, time.Now()); due || reason != RedChecksUnproved {
+		t.Fatalf("same commit proof on a different current tree: due=%v reason=%s", due, reason)
+	}
+}
+
 func TestFileBestEffortRepairsStampsGeneratedTrunkRepair(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

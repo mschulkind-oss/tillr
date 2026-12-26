@@ -92,7 +92,7 @@ func ShouldRun(
 		return false, "trunk-proof-disable-commit", nil
 	}
 	if st.LastResult == "red" {
-		if redChecksCleared && st.LastTipSHA != tipSHA {
+		if redChecksCleared {
 			return true, "red-checks-cleared", nil
 		}
 		return false, RedChecksUnproved, nil

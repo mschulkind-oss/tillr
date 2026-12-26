@@ -289,10 +289,16 @@ func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run 
 		}
 		found = true
 		proof := wm.Checks[check.CheckID]
-		if proof.Status != "green" || proof.GreenCommit == "" || proof.GreenCommit == run.TipSHA {
+		if proof.Status != "green" || proof.GreenCommit == "" {
 			return false
 		}
-		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", run.TipSHA, proof.GreenCommit); err != nil {
+		if proof.GreenCommit == run.TipSHA {
+			runTree, err := heavy.GitOutput(ctx, root, "rev-parse", run.TipSHA+"^{tree}")
+			currentTree, currentErr := heavy.GitOutput(ctx, root, "rev-parse", tip+"^{tree}")
+			if err != nil || currentErr != nil || proof.GreenTreeSHA == "" || proof.GreenTreeSHA != runTree || runTree != currentTree {
+				return false
+			}
+		} else if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", run.TipSHA, proof.GreenCommit); err != nil {
 			return false
 		}
 		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip); err != nil {

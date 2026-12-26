@@ -2,13 +2,16 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -322,6 +325,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		faultRetry = l.faultRetryOwed(ctx, tip)
 		deferredRetry = l.deferredRepairOwed(ctx, tip)
 		if due, reason := l.heavyCadenceDue(ctx, tip); !due && !deferredRetry && (!faultRetry || reason == heavycadence.RedChecksUnproved) {
+			if reason == heavycadence.RedChecksUnproved {
+				l.startRedSelectorReconciliation(ctx, tip)
+			}
 			return nil
 		}
 	}
@@ -2037,4 +2043,114 @@ func (l *Loop) scheduleQueueProof(ctx context.Context, tip string, checks []stri
 
 func (l *Loop) runQueueFullProof(ctx context.Context, tip string, checks []string, exec ProofCheckExec) (FullProofOutcome, error) {
 	return heavyproof.RunFullProof(ctx, graphwire.Writer{Path: l.cfg.Store}, l.trunkRef(), tip, checks, exec, nil)
+}
+
+type requiredHeavyStep interface {
+	JudgeRequired(context.Context, string, string, string) (HeavyCheck, error)
+}
+
+// startRedSelectorReconciliation schedules a bounded, advisory proof outside the
+// ordinary lane path. The identity includes the red receipt, unresolved set, and tree;
+// it is claimed before launch so clock-driven admission checks cannot retry it.
+func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
+	if l.cfg.Root == "" || tip == "" {
+		return
+	}
+	status, err := heavy.ReadStatusForBranch(ctx, l.cfg.Root, l.cfg.Store, l.trunkRef())
+	if err != nil || status.Result != "red" {
+		return
+	}
+	tree, err := l.revParse(ctx, l.cfg.Root, tip+"^{tree}")
+	if err != nil || tree == "" {
+		return
+	}
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		return
+	}
+	wm, err := heavy.ReadCheckWatermarks(ctx, l.cfg.Root, dir, l.cfg.Store, nil)
+	if err != nil {
+		return
+	}
+	var unresolved []string
+	for _, check := range status.FailingChecks {
+		if !fixer.IsNamedGoTestSelector(check.CheckID) {
+			continue
+		}
+		watermark := wm.Checks[check.CheckID]
+		if watermark.Status == "green" && watermark.GreenTreeSHA == tree {
+			continue
+		}
+		unresolved = append(unresolved, check.CheckID)
+	}
+	if len(unresolved) == 0 {
+		return
+	}
+	sort.Strings(unresolved)
+	identity := status.TipCommit + "\x00" + strings.Join(unresolved, "\x00") + "\x00" + tree
+	sum := sha256.Sum256([]byte(identity))
+	key := hex.EncodeToString(sum[:])
+
+	l.heavyState.Mu.Lock()
+	if l.heavyState.RedSelectorReconciliations == nil {
+		l.heavyState.RedSelectorReconciliations = map[string]bool{}
+	}
+	if l.heavyState.RedSelectorReconciliations[key] {
+		l.heavyState.Mu.Unlock()
+		return
+	}
+	l.heavyState.RedSelectorReconciliations[key] = true
+	l.heavyState.WG.Add(1)
+	l.heavyState.Mu.Unlock()
+
+	go func() {
+		defer l.heavyState.WG.Done()
+		if err := l.reconcileRedSelectors(ctx, tip, tree, unresolved); err != nil && ctx.Err() == nil {
+			l.reportf("loop: advisory red-selector reconciliation at %s: %v\n", shortSHA(tip), err)
+		}
+	}()
+}
+
+// reconcileRedSelectors runs only the named selectors in an isolated detached checkout.
+// A pass is recorded only when the exact selector returned pass on the still-current tree.
+func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree string, selectors []string) error {
+	step, ok := l.cfg.Steps.(requiredHeavyStep)
+	if !ok || len(selectors) == 0 {
+		return nil
+	}
+	work, release, err := l.acquireDetachedWorktree(ctx, tip)
+	if err != nil {
+		return err
+	}
+	defer release()
+	workTree, err := l.revParse(ctx, work, "HEAD^{tree}")
+	if err != nil || workTree != expectedTree {
+		return nil
+	}
+	var passed []string
+	for _, selector := range selectors {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		check, err := step.JudgeRequired(ctx, work, selector, "")
+		if err != nil || check.CheckID != selector || check.Result != "pass" ||
+			check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent ||
+			check.Detail == checkresult.DetailFocusedTestSkipped {
+			continue
+		}
+		passed = append(passed, selector)
+	}
+	if len(passed) == 0 {
+		return nil
+	}
+	currentTree, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{tree}")
+	if err != nil || currentTree != expectedTree {
+		return nil
+	}
+	currentTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return nil
+	}
+	l.recordWatermarkProofAndDerive(ctx, currentTip, passed)
+	return nil
 }
