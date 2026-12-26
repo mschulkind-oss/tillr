@@ -2,7 +2,7 @@
 title: "statemap liveness, bounded-retry, and non-retryable-error checks"
 status: accepted
 stage: DECIDED
-updated: 2026-12-25
+updated: 2026-12-26
 planning-actions: none
 next: "Build the automatic-recovery rules (SM011-SM013), then close the nine parked fault states"
 depends-on:
@@ -411,12 +411,17 @@ The decision and the write are separate. A pure function takes the fault, the op
 | :--- | :--- |
 | Two items fault for the same cause | The second joins the open investigation. Store write transactions run one at a time. |
 | Joining would make a `blocked_by` cycle | A new investigation is created, keyed by the cause and the faulted item. |
-| The reason has its own automatic recovery (an owed retry, a closed-backend probe) | That recovery goes first. Admission follows on the first pass where none is pending. |
+| The reason has its own automatic recovery (an owed retry, a closed-backend probe) | That recovery goes first. For `infrastructure-repeat`, while the recorded failure's backend is closed according to `ReadInfrastructureClosedFrom` in `tools/tillr-drain/internal/planner/backend_availability.go` (projected from recorded `backend_outcomes` and probe events, bridged by `readInfrastructureClosedFrom` in `tools/tillr-drain/drain/planner_bridge.go` and called by `recoveredInfrastructureClears` in `tools/tillr-drain/drain/infrastructure_hold.go`), a `D-OD21` probe is pending and admission waits; admission follows on the first pass after `releaseRecoveredInfrastructureRepeatFaults` where the backend is open and no qualifying recovery cleared the fault. |
 | The repository does not hold the drain's source | The investigation goes to the `mechanic` seat, not to `build`. |
 | The faulted item is itself a repair or investigation item | It joins one shared investigation for the `design` seat. A fault on that shared item records the trunk tip and drain binary it failed on, and is released when either changes. |
 | Faults already open when this ships | The next pass admits them. No migration is needed. |
 
 **Settlement.** The sweep that clears faults from finished items (`Sweep` in `tools/tillr-drain/internal/itemfaultclear`) releases the fault when the investigation reaches any terminal state. Today a requested item that is closed without landing does not release it. A landed fix to the drain still waits for the binary roll first.
+
+**Early clearance and retry supersession** *(designer's decision, open to owner overturn).* The `blocked_by` edge written by admission represents the active fault's clearing fact, not an independent dependency.
+
+- **Clearing an admitted fault early removes its fault-owned edge and hold.** Whenever any path clears an active item-fact fault before `Sweep` settles it — manual `ClearItemFault` / `ClearItemFaultHoldBy`, `AuthorizeRetry`, `restage-lane`, or local automatic recovery (`releaseMissingWorktreePreserveFaults`, `releasePreUpgradeSettleFaults`, `releaseRecoveredInfrastructureRepeatFaults`) — `ClearItemFaultWithTx` in `tools/tillr-drain/internal/runhistory/item_fault.go` removes the fault-owned `blocked_by` edge `(f.ItemID, f.ClearItem)` from `item_edges` in the same transaction and clears active `item-fault` holds using each hold's recorded `authorized_mover` (handling both `"drain"`-authorized admitted holds and legacy `"operator"`-authorized holds, because `item.ClearHold` enforces exact mover equality). Leaving the edge behind would block the manual or recovery exits required by [section 8.7](#87-the-exit-for-each-parked-state) and permanently orphan the edge once the fault is no longer active for `Sweep` to scan. The investigation item itself stays open in the queue to diagnose the underlying cause, and any other `blocked_by` edges on the item stay intact.
+- **Planner precedence while active and when superseded by a retry.** While an admitted fault is active and not superseded, the planner holds the item under `fault.Reason` (evaluated ahead of dependency edges in `tools/tillr-drain/internal/planner/plan.go`), never replacing the fault reason with generic `blocked`. When an active unrefused `drain.retry` supersedes a transient or candidate fault in planning (`faultSuperseded`) before dispatch clears the fault, the planner excludes only that superseded fault's own `(fault.ClearItem, "blocked_by")` edge from dependency blocking so the retry plans, reports in `why`, and dispatches (clearing the fault and deleting the edge on dispatch); any other unsatisfied dependency edge still blocks.
 
 **A returning fault.** If the cause is still there, the fault is raised again and admits a new investigation that names the previous one. The third investigation of one cause on one item goes to the `design` seat, matching the three-attempt ceiling in [operating ruling 1.8](../reference/operating-rulings.md).
 

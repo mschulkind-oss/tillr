@@ -2,7 +2,7 @@
 title: "statemap liveness, bounded-retry, and non-retryable-error checks: implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-25
+updated: 2026-12-26
 planning-actions: none
 next: "Build sml-10 in four parts: admission-path, retry-withdrawal, stale-base-mechanic, and hold-lifecycle-spec"
 depends-on:
@@ -67,6 +67,8 @@ The tree at `b147968a` has 18 specs (`fd -e sm . tools`): 10 routers and 8 stora
 - **Do not add an edge from `faulted` back to `unjudged`.** It makes a cycle through `running`, which holds locks, and brings in `SM007` and `SM010`. The design uses `fault_released`.
 - **`fileRoutineHoldDefectTx` returns an empty string when filing fails,** and the fault is then recorded unlinked with no error. That is the failed admission the design forbids hiding.
 - **`RecordEdge` writes nothing, and says nothing, for a missing item or a cycle.** Admission must be able to tell.
+- **`ClearItemFaultWithTx` must remove the fault-owned `blocked_by` edge and clear both `"drain"` and `"operator"` holds.** Admitted faults write `AuthorizedMover: "drain"` and a `blocked_by` edge to `f.ClearItem`, while `item.ClearHold` enforces exact mover equality and existing `ClearItemFaultWithTx` / `ClearItemFaultHoldBy` hardcode `"operator"` and leave `item_edges` intact. Clear each active `item-fault` hold with its recorded `authorized_mover`, delete `(f.ItemID, f.ClearItem, 'blocked_by')` inside `ClearItemFaultWithTx` when `f.ClearKind == "item"` and `f.ClearItem != ""`, and drop the duplicate `"operator"` hold-clear call in `ClearItemFaultHoldBy`.
+- **Retry supersession in `internal/planner/plan.go` must exclude the superseded fault's own `ClearItem` edge.** When `faultSuperseded` is true and `fault.ClearKind == "item"` with `fault.ClearItem != ""`, ignore only `(fault.ClearItem, "blocked_by")` during dependency blocking so a seeded `drain.retry` plans, reports, and dispatches cleanly without weakening unrelated `blocked_by` edges.
 - **The `mechanic` seat currently refuses `restage-lane` in `tools/tillr-run/shims/lib/store.sh` (`shim__mechanic_cli_allow`) and omits it in `tools/tillr-run/backends/brief-template-mechanic.md`.** Allow `restage-lane` under the `drain)` case in `shim__mechanic_cli_allow`, document it in the mechanic brief template with its `D-OD22` checks and `--by` attribution, and add shim test coverage.
 - **Retry withdrawal must bind to the authorization instance, not bare `RetryID(itemID, runID)`.** `runhistory.RetryID` is deterministic per `(itemID, runID)`, and both `ReadRetries` and `ReadRetriesForItems` read active retries. Keying withdrawal on the recorded authorization instance keeps an intervening operator replacement intact, and both readers must filter withdrawn instances.
 - **In `hold-lifecycle.sm`, six states will need `role=fault`, and `withdraw_refused_retry` must be unguarded (none of the six declares `role=fault` yet at `f832432b`).** When `hold-lifecycle-spec` adds roles, mark all six fault states `role=fault`: the four parked states (`triage_fault_held`, `stale_base_fault_held`, `non_retryable_fault_held`, `retry_refused`) plus the two `held` states (`transient_fault_held` and `candidate_fault_held`) ([section 8.7](./statemap-liveness.md#87-the-exit-for-each-parked-state), [`D-SML9`](./statemap-liveness.md#D-SML9)). Under `SM012`, `retry_refused -> unheld` (`withdraw_refused_retry`) must be an unguarded automatic transition with a witness, not a guarded edge.
