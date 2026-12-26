@@ -148,7 +148,8 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 			}
 			bundleDecoded := false
 			if c.kind == escalatedKind {
-				if !acceptsEscalations || c.escalatedTo == "owner" || (c.escalationRung == 1 && c.escalatedTo == "") {
+				ownerEscalation := c.escalatedTo == "owner" && (owner == "operator-session" || owner == "owner")
+				if !acceptsEscalations || (c.escalatedTo == "owner" && !ownerEscalation) || (c.escalationRung == 1 && c.escalatedTo == "") {
 					continue
 				}
 				if err := json.Unmarshal(bundle, &c.notice.Bundle); err != nil {
@@ -163,7 +164,7 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 				if c.settlement == "settled" || (c.epState != "open" && (triageFailed || c.escalationRung >= 2)) {
 					continue
 				}
-				if c.escalationRung >= 2 && !receiverMatchesOwner(c.escalatedTo, owner) {
+				if c.escalationRung >= 2 && !ownerEscalation && !receiverMatchesOwner(c.escalatedTo, owner) {
 					continue
 				}
 			} else {

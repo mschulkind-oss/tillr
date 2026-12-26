@@ -881,6 +881,11 @@ func startBuildWatcher(ctx context.Context) *buildWatcher {
 	}
 	bw.installedPath = installedPath
 	bw.launcherPath = launcherPath(installedPath)
+	if managed := strings.TrimSpace(os.Getenv("TILLR_WATCH_MANAGED_BIN")); managed != "" {
+		if abs, err := filepath.Abs(managed); err == nil {
+			bw.launcherPath = filepath.Clean(abs)
+		}
+	}
 	bw.runningInfo = runningInfo
 
 	// fsnotify is the fast path; the poll in watch() is the one that also covers

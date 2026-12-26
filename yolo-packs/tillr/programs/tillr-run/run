@@ -479,4 +479,7 @@ if [ -n "${TILLR_LAUNCHER_PREBUILD:-}" ]; then
 	exit 0
 fi
 resolve "$built"
+if [ "$bin" = tillr-watch ]; then
+	export TILLR_WATCH_MANAGED_BIN="$current"
+fi
 exec "$built" "$@"

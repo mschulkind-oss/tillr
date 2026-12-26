@@ -404,6 +404,10 @@ func TestEscalationRung3BoundsIdempotencyAndReopenReset(t *testing.T) {
 	if escCount != 1 {
 		t.Fatalf("expected 1 escalated event after repeated Rung 2 passes, got %d", escCount)
 	}
+	pending, err := eval.Pending(ctx, "operator-session")
+	if err != nil || len(pending) != 1 || pending[0].Bundle.Escalation == nil || pending[0].Bundle.Escalation.EscalatedTo != "operator-session" {
+		t.Fatalf("expected operator-session to receive the rung-2 promotion, got %+v (err=%v)", pending, err)
+	}
 
 	// Pass 3 (past loop_down_owner_bound = 15m): promotes to Rung 3.
 	now = now.Add(DefaultLoopDownOwnerBound)
@@ -436,10 +440,14 @@ func TestEscalationRung3BoundsIdempotencyAndReopenReset(t *testing.T) {
 		t.Fatalf("expected 2 escalated events (rung 2 + rung 3), got %d", escCount)
 	}
 
-	// Rung 3 is excluded from operator-session Pending and surfaced in ReadAlertEpisodes.
-	pending, err := eval.Pending(ctx, "operator-session")
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("expected 0 pending for operator-session at Rung 3, got %d (err=%v)", len(pending), err)
+	// The new owner escalation notice wakes the operator while preserving its
+	// owner routing and full escalation brief.
+	pending, err = eval.Pending(ctx, "operator-session")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("expected 1 pending owner escalation for operator-session, got %d (err=%v)", len(pending), err)
+	}
+	if pending[0].Bundle.Escalation == nil || pending[0].Bundle.Escalation.EscalatedTo != "owner" {
+		t.Fatalf("owner escalation routing/brief was not preserved: %+v", pending[0].Bundle.Escalation)
 	}
 	var ledger AlertLedger
 	if err := s.ReadTx(ctx, func(rd *store.Reader) error {

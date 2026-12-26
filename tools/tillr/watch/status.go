@@ -1015,8 +1015,9 @@ func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccep
 			return err
 		}
 		if kind == escalatedKind {
-			if acceptsEscalations && escalatedTo != "owner" && !(escRung == 1 && escalatedTo == "") &&
-				(escRung < 2 || (epState == "open" && settlement != "settled" && receiverMatchesOwner(escalatedTo, owner.Owner))) {
+			ownerEscalation := escalatedTo == "owner" && (owner.Owner == "operator-session" || owner.Owner == "owner")
+			if acceptsEscalations && (escalatedTo != "owner" || ownerEscalation) && !(escRung == 1 && escalatedTo == "") &&
+				(escRung < 2 || (epState == "open" && settlement != "settled" && (ownerEscalation || receiverMatchesOwner(escalatedTo, owner.Owner)))) {
 				owner.Pending++
 			}
 			continue

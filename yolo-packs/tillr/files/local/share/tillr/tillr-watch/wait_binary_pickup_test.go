@@ -85,6 +85,68 @@ func TestWaitReexecsInPlaceWhenLauncherSymlinkRetargeted(t *testing.T) {
 	}
 }
 
+func TestWaitPicksUpManagedPackPointerSwapFromResolvedBuild(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	v1 := filepath.Join(binDir, "v1")
+	v2 := filepath.Join(binDir, "v2")
+	if err := os.Mkdir(v1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(v2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	v1bin, v2bin := filepath.Join(v1, "tillr-watch"), filepath.Join(v2, "tillr-watch")
+	copyExecutable(t, self, v1bin)
+	copyExecutable(t, self, v2bin)
+	current := filepath.Join(binDir, "current")
+	if err := os.Symlink(v1bin, current); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(binDir, "managed-watch")
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexport TILLR_WATCH_MANAGED_BIN=\""+current+"\"\nexec \""+v1bin+"\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s, rules := fixture(t, false)
+	genFile := filepath.Join(t.TempDir(), "generations.log")
+	child := startInstalledWatchChildEnv(t, wrapper, []string{"TILLR_WATCH_TEST_GEN_FILE=" + genFile},
+		"wait", "--store", s.Path(), "--owner", "operator-session", "--rules", rules, "--no-shipped-rules", "--no-reminders", "--seen-through", "0", "--timeout", "30s")
+	eventually(t, func() bool {
+		var attached int
+		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='operator-session' AND waiting_since IS NOT NULL`).Scan(&attached)
+		})
+		return err == nil && attached == 1
+	})
+	pid := child.cmd.Process.Pid
+	tmp := current + ".tmp"
+	if err := os.Symlink(v2bin, tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, current); err != nil {
+		t.Fatal(err)
+	}
+	waitForGenerations(t, genFile, 2)
+	if child.cmd.Process.Pid != pid {
+		t.Fatalf("pid changed across managed-build re-exec: got %d, want %d", child.cmd.Process.Pid, pid)
+	}
+	if _, err := os.Stat(v1bin); err != nil {
+		t.Fatalf("v1 image should remain intact: %v", err)
+	}
+	fact(t, s, `{"item_id":"item-a"}`)
+	fact(t, s, `{"item_id":"item-a"}`)
+	if err := child.wait(t); err != nil {
+		t.Fatalf("expected exit 0 after notice, got err=%v out=%q stderr=%q", err, child.out.String(), child.stderr.String())
+	}
+	if !strings.Contains(child.out.String(), "--owner 'operator-session'") || !strings.Contains(child.out.String(), "--no-reminders") || !strings.Contains(child.out.String(), "--seen-through ") {
+		t.Fatalf("re-arm did not preserve wait options: %q", child.out.String())
+	}
+}
+
 func TestWaitReexecsInPlaceWhenParentDirectoryReplaced(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
