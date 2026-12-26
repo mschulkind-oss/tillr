@@ -545,7 +545,8 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 	} else if d.Returned != nil && d.RunRequest != nil && (d.RunRequest.SessionTurn || d.WorkerSessionReason == "resume-failed" || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) || gateBuildReturn(d.Returned) || conflictBuildReturn(d.Returned) || pieceScopeReturn(d.Returned) || readOnlyBoundaryReturn(d.Returned)) {
 		old = d.Returned.WorkerSession
 	}
-	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned) && !(d.Action == ActionRetry && d.NodeIndex > 0 && d.SplitDonor == nil)) {
+	allowSplitDonorCarry := d.NodeIndex > 0 && d.SplitDonor != nil && d.ReusedAttempt > 0
+	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned) && !(d.Action == ActionRetry && d.NodeIndex > 0 && d.SplitDonor == nil) && !allowSplitDonorCarry) {
 		return nil
 	}
 	fromAttempt := d.ReusedAttempt
