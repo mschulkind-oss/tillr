@@ -241,7 +241,15 @@ type Settings struct {
 	Hooks               Hooks
 	Pool                Pool
 	Storage             Storage
+	Logging             Logging
 	Land                Land
+}
+
+// Logging configures optional tillr structured logging.
+type Logging struct {
+	Levels       string
+	MaxBytes     int64
+	SegmentBytes int64
 }
 
 // Pool configures per-item lane worktree reuse: selective clean exclusions,
@@ -685,7 +693,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			s.ContextDAG = enabled
 			continue
 		}
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" && table != "land" {
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "charter" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "preservation" && table != "review" && table != "mechanic" && table != "outside_work" && table != "working_methods" && table != "ci" && table != "tickets" && table != "origin" && table != "conditions" && table != "hooks" && table != "pool" && table != "scope" && table != "tools" && table != "storage" && table != "logging" && table != "land" {
 			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, charter, prose, intake, lanes, worktrees, sync, scope, tools, candidate_size, preservation, review, mechanic, outside_work, working_methods, ci, tickets, origin, conditions, hooks, pool, storage or land)")
 		}
 		if table == "charter" {
@@ -736,6 +744,32 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				return Settings{}, err
 			}
 			s.Storage = storageCfg
+			continue
+		}
+		if table == "logging" {
+			for _, key := range keys(values) {
+				value := values[key]
+				switch key {
+				case "levels":
+					v, ok := value.(string)
+					if !ok {
+						return Settings{}, refuse("logging.levels", "a string")
+					}
+					s.Logging.Levels = v
+				case "max_bytes", "segment_bytes":
+					v, ok := value.(int64)
+					if !ok || v <= 0 {
+						return Settings{}, refuse("logging."+key, "a positive integer")
+					}
+					if key == "max_bytes" {
+						s.Logging.MaxBytes = v
+					} else {
+						s.Logging.SegmentBytes = v
+					}
+				default:
+					return Settings{}, refuse("logging."+key, "a known logging setting")
+				}
+			}
 			continue
 		}
 		if table == "land" {
