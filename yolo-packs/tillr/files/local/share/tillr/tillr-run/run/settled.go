@@ -63,8 +63,9 @@ type settledMonitor struct {
 	// providerError is the provider's message when this execution's last assistant turn
 	// ended with stopReason "error"; a later assistant turn that did not clears it.
 	// parked says a landing-call offer was staged, which is an ending of its own.
-	providerError string
-	parked        bool
+	providerError    string
+	parked           bool
+	deferredDelivery bool
 	// fault is the adapter's own fault record, read from the run's scratch directory.
 	fault           map[string]any
 	after           func(time.Duration) <-chan time.Time
@@ -85,6 +86,14 @@ type settledMonitor struct {
 	walled bool
 	// openBash holds the ids of bash tool calls that started and have not ended.
 	openBash map[string]struct{}
+}
+
+func (m *settledMonitor) hasDeferredLandOffer() bool {
+	if !isClaudeBackend(m.backend) || strings.TrimSpace(m.durable) == "" {
+		return false
+	}
+	offer, err := readBlockingCallRecord(filepath.Join(m.durable, "landing-offer.json"))
+	return err == nil && offer != nil && blockingCallString(offer, "tool") == "land" && blockingCallString(offer, "call_id") != ""
 }
 
 // updateBlockingPause synchronizes idle timers with a live call-blocks offer.

@@ -259,6 +259,17 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			obsErr := monitor.observe()
 			monitor.observeSilenceLiveness()
+			if !monitor.deferredDelivery && monitor.hasDeferredLandOffer() && ctx.Err() == nil {
+				// A captured Claude land call is already the run's ending. Stop the harness
+				// before background notifications can prompt an extra turn; this is a normal
+				// deferred delivery, not an external interruption or adapter fault.
+				monitor.deferredDelivery = true
+				monitor.parked = true
+				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+					return <-done, false, false, cleanupErr
+				}
+				return <-done, false, false, nil
+			}
 			if obsErr == nil {
 				monitor.silence.noteProgress(monitor.silenceRevision())
 			}

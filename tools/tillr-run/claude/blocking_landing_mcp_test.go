@@ -122,6 +122,29 @@ func waitForOffer(t *testing.T, durable, callID string) map[string]any {
 	}
 }
 
+func TestBlockingObstacleDoesNotOverwriteRecordedLandOffer(t *testing.T) {
+	durable := t.TempDir()
+	path := filepath.Join(durable, LandingOfferFile)
+	original := []byte(`{"tool":"land","call_id":"land-1","commit":"abc","base":"def"}`)
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	session := startBlockingMCPSession(t, context.Background(), mcpServerOptions{durable: durable, blocking: true})
+	session.call(1, obstacleTool, map[string]any{"kind": "tooling", "paths": "tools/failing"}, "obstacle-1")
+	isError, text := toolResult(t, session.reply())
+	if !isError || !strings.Contains(text, "land delivery is already recorded") {
+		t.Fatalf("obstacle result = (isError %v, %q), want a refusal preserving the land offer", isError, text)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(original) {
+		t.Fatalf("landing-offer.json changed: got %s, want %s", got, original)
+	}
+}
+
 func TestBlockingEndingToolsUnblockOnAnswerOrSettlement(t *testing.T) {
 	cases := []struct {
 		name          string

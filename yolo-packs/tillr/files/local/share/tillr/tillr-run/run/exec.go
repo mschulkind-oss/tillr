@@ -1193,6 +1193,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		payload.ExitCode = &code
 		payload.EndCause = EndRepeatingCall
 		payload.RepeatingCall = monitor.repeating
+	case monitor.deferredDelivery:
+		// The Claude subprocess was stopped after tillr captured its deferred land
+		// offer. Preserve the adapter's deferred-delivery exit contract (exit 4).
+		code := 4
+		payload.State = StateExited
+		payload.ExitCode = &code
+		payload.EndCause = EndNormalExit
 	case monitor.end != nil:
 		code := cmd.ProcessState.ExitCode()
 		payload.State = StateExited

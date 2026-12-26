@@ -181,6 +181,12 @@ func blockingEndingToolName(name string) string {
 func callBlockingEndingTool(ctx context.Context, params map[string]any, opts mcpServerOptions) (map[string]any, error) {
 	tool := blockingEndingToolName(strField(params, "name"))
 	arguments, _ := params["arguments"].(map[string]any)
+	if tool == "obstacle" {
+		if offer, err := readBlockingRecord(filepath.Join(opts.durable, LandingOfferFile)); err == nil &&
+			strField(offer, "tool") == "land" && strField(offer, "call_id") != "" {
+			return blockingToolError("a land delivery is already recorded for this run; the obstacle was not recorded"), nil
+		}
+	}
 	meta, _ := params["_meta"].(map[string]any)
 	callID := strings.TrimSpace(strField(meta, "claudecode/toolUseId"))
 	if callID == "" {
