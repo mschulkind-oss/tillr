@@ -13,6 +13,47 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestLoopRunStartsWithAlreadyLandedFixerReceipt(t *testing.T) {
+	ctx := context.Background()
+	const fixerID = "fixer-main-81a911465a3f"
+	f := newRefusalLoopFixture(t, fixerID)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	at := l.cfg.Now().UTC()
+	const landedCommit = "9b167dce9b0886d98c82925509ae65c33e8c2630"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET repair_kind='trunk-fixer' WHERE item_id=?`, fixerID); err != nil {
+			return err
+		}
+		landingID := "landing_" + fixerID + "_1"
+		body, err := json.Marshal(map[string]any{"landing_id": landingID, "item_id": fixerID, "result": "landed", "trunk_after": landedCommit})
+		if err != nil {
+			return err
+		}
+		seq, err := tx.Append(event.Event{Kind: "land.landing", ObjectType: "landing", ObjectID: &landingID, Payload: body, At: at})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,kind,base_sha,head_sha,trunk_before,trunk_after,gated_tree,landed_tree,conflict_paths,event_seq)
+			VALUES(?,?,?,'verdict','landed','final','base','head','base',?,'tree','tree','[]',?)`, landingID, fixerID, "run-"+fixerID, landedCommit, seq)
+		return err
+	})
+
+	result, err := l.Run(ctx)
+	if err != nil || result.Stop == StopFault {
+		t.Fatalf("Loop.Run rejected the existing final landing receipt: result=%+v err=%v", result, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, fixerID).Scan(&state); err != nil {
+			return err
+		}
+		if state != StateLanded {
+			t.Fatalf("fixer state after startup recovery = %q, want %q", state, StateLanded)
+		}
+		return nil
+	})
+}
+
 func TestReconcileLandedItemsMovesStuckInQueueToLanded(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t, "item-stuck", "item-reverted", "item-reopened", "item-design-doc", "item-running")
