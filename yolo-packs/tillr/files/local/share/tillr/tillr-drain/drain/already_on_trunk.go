@@ -246,8 +246,8 @@ func (l *Loop) preflightTrunkBeforeDispatch(ctx context.Context, d Decision, bas
 
 // preflightStaleCommits is the zero-LLM already-resolved screen for an item whose document
 // preflight did not settle. An item qualifies only on its first dispatch (no runs row) and
-// with at least one criterion. Its mechanical leads come from the bounded first-parent
-// history at the trunk tip; `Resolves via:` pointer leads are not read here. Only a match runs the
+// with at least one criterion. Its mechanical leads come from verified `Resolves via:`
+// pointers and from the bounded first-parent history at the trunk tip. Only a match runs the
 // read-only verify check, outside any store transaction. A passing check settles the item
 // elsewhere against the verified tip; an unmet check records the audit event and dispatches.
 // Zero matches, ineligible items, and unusable verifiers all dispatch without a write.
@@ -321,6 +321,39 @@ func (l *Loop) preflightStaleCommits(ctx context.Context, d Decision, baseSHA, b
 	text := joinNonEmpty(parts, "\n\n")
 
 	var cands []docintake.PreflightCandidate
+	leadCommits, leadItems := docintake.ExtractResolvesViaLeads(text, d.ItemID)
+	for _, lead := range leadCommits {
+		full, err := l.leadOnTrunk(ctx, lead, head)
+		if err != nil {
+			if paused := pausedError(ctx, err); paused != nil {
+				return false, paused
+			}
+			l.reportf("loop: %s ignores commit lead %s: %v\n", d.ItemID, lead, err)
+			continue
+		}
+		if full != "" {
+			cands = append(cands, docintake.PreflightCandidate{SHA: full, Basis: docintake.BasisResolvesVia, Priority: 0})
+		}
+	}
+	for _, other := range leadItems {
+		trunkAfter, err := l.landedItemTrunkAfter(ctx, other)
+		if err != nil {
+			return l.preflightFailOpen(ctx, d.ItemID, err)
+		}
+		if trunkAfter == "" {
+			continue
+		}
+		full, err := l.leadOnTrunk(ctx, trunkAfter, head)
+		if err != nil {
+			if paused := pausedError(ctx, err); paused != nil {
+				return false, paused
+			}
+			continue
+		}
+		if full != "" {
+			cands = append(cands, docintake.PreflightCandidate{SHA: full, Basis: docintake.BasisResolvesVia, Priority: 0})
+		}
+	}
 	commits, err := l.firstParentTrunk(ctx, head)
 	if err != nil {
 		return l.preflightFailOpen(ctx, d.ItemID, err)
@@ -482,6 +515,48 @@ func (l *Loop) staleScreenChecked(ctx context.Context, itemID, head string, shas
 		}
 	}
 	return false, nil
+}
+
+// leadOnTrunk resolves a commit lead to a full SHA and keeps it only when that commit is an
+// ancestor of the trunk tip. An unknown revision yields "" and no error.
+func (l *Loop) leadOnTrunk(ctx context.Context, rev, head string) (string, error) {
+	full, err := resolveCommit(ctx, l.cfg.Root, rev)
+	if err != nil || full == "" {
+		return "", err
+	}
+	ok, err := containsCommit(ctx, l.cfg.Root, full, head)
+	if err != nil || !ok {
+		return "", err
+	}
+	return full, nil
+}
+
+// landedItemTrunkAfter returns the trunk commit of an item's current landing when the item is
+// landed. Anything else, including a reverted landing or an unknown item, yields "".
+func (l *Loop) landedItemTrunkAfter(ctx context.Context, id string) (string, error) {
+	var out string
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		var state string
+		err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, id).Scan(&state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if state != StateLanded {
+			return nil
+		}
+		landing, err := item.CurrentLanding(r, id)
+		if err != nil {
+			return err
+		}
+		if landing != nil {
+			out = landing.TrunkAfter
+		}
+		return nil
+	})
+	return out, err
 }
 
 // firstParentTrunk reads the bounded first-parent history at head, newest first. Malformed lines

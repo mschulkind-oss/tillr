@@ -277,6 +277,112 @@ func TestPreDispatchStaleScreenStrictAncestorCreditsTip(t *testing.T) {
 	}
 }
 
+// TestPreDispatchStaleScreenResolvesViaLeads covers verified and invalid `Resolves via:` pointers.
+// A verified lead triggers the check and settles; an invalid lead is ignored, so the item
+// dispatches its build with no verify run and no stale-check event.
+func TestPreDispatchStaleScreenResolvesViaLeads(t *testing.T) {
+	cases := []struct {
+		name       string
+		setup      func(s *staleScreenFixture) (words string)
+		wantVerify bool
+	}{
+		{
+			name: "valid-commit-ancestor-triggers-and-settles",
+			setup: func(s *staleScreenFixture) string {
+				c := s.commit("notes.txt", "docs: unrelated notes change")
+				return "Remove the index cache\nResolves via: commit:" + c + "\n"
+			},
+			wantVerify: true,
+		},
+		{
+			name: "nonexistent-commit-is-ignored",
+			setup: func(s *staleScreenFixture) string {
+				return "Remove the index cache\nResolves via: commit:0123456789abcdef0123456789abcdef01234567\n"
+			},
+		},
+		{
+			name: "non-ancestor-commit-is-ignored",
+			setup: func(s *staleScreenFixture) string {
+				runGit(s.t, s.f.root, "checkout", "-qb", "side-branch", "HEAD~1")
+				side := s.commit("side.txt", "side: not on trunk")
+				runGit(s.t, s.f.root, "checkout", "-q", TrunkRef)
+				s.commit("later.txt", "chore: advance trunk")
+				return "Remove the index cache\nResolves via: commit:" + side + "\n"
+			},
+		},
+		{
+			name: "landed-item-lead-triggers-and-settles",
+			setup: func(s *staleScreenFixture) string {
+				other := s.file("Landed elsewhere work\n")
+				c := s.commit("landed.txt", "docs: landed elsewhere")
+				fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, other); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,'run-other','v','landed','b','h',?,?,1)`, "land-"+other, other, c, c)
+					return err
+				})
+				return "Remove the index cache\nResolves via: item:" + other + "\n"
+			},
+			wantVerify: true,
+		},
+		{
+			name: "reverted-landed-item-lead-is-ignored",
+			setup: func(s *staleScreenFixture) string {
+				other := s.file("Reverted elsewhere work\n")
+				c := s.commit("reverted.txt", "docs: landed then reverted")
+				fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, other); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,'run-other','v','landed','b','h',?,?,1)`, "land-"+other, other, c, c); err != nil {
+						return err
+					}
+					// A drain.revert for this landing removes it from CurrentLanding.
+					_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (2,'drain.revert','landing',?,?)`,
+						c, `{"result":"reverted","landing":"`+c+`","item_id":"`+other+`","run_id":"run-other"}`)
+					return err
+				})
+				return "Remove the index cache\nResolves via: item:" + other + "\n"
+			},
+		},
+		{
+			name: "queued-item-lead-is-ignored",
+			setup: func(s *staleScreenFixture) string {
+				other := s.file("Queued elsewhere work\n")
+				return "Remove the index cache\nResolves via: item:" + other + "\n"
+			},
+		},
+		{
+			name: "missing-item-lead-is-ignored",
+			setup: func(s *staleScreenFixture) string {
+				return "Remove the index cache\nResolves via: item:item-missing\n"
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStaleScreenFixture(t)
+			words := tc.setup(s)
+			id := s.file(words)
+			s.pass(3)
+			if got := len(s.verifyRuns) == 1; got != tc.wantVerify {
+				t.Fatalf("verify runs = %v, want a verify run = %v", s.verifyRuns, tc.wantVerify)
+			}
+			if tc.wantVerify {
+				s.wantResolved(id, s.trunkTip())
+				return
+			}
+			if s.workerRuns(id) == 0 {
+				t.Fatalf("worker runs = %v, want the build dispatched directly", s.steps.runs)
+			}
+			if evs := s.staleEvents(id); len(evs) != 0 {
+				t.Fatalf("stale-check events = %+v, want none for an ignored lead", evs)
+			}
+		})
+	}
+}
+
 // TestPreDispatchStaleScreenUnmetSuppressesThenReverifiesAdvancedHead drives the loop's repeated
 // screening directly, so the item keeps zero dispatched runs between passes. It covers an unmet
 // check at H1, a repeat at H1 that launches nothing, and a changed head H2 that re-verifies and
@@ -394,6 +500,29 @@ func TestPreDispatchStaleScreenSkipsIneligibleAndUnavailable(t *testing.T) {
 				t.Fatalf("stale-check events = %+v, want none", evs)
 			}
 		})
+	}
+}
+
+// TestPreDispatchStaleScreenIgnoresSelfItemLead: an item that names itself in Resolves via: is not
+// its own closer, so the screen finds no lead and launches no verify run.
+func TestPreDispatchStaleScreenIgnoresSelfItemLead(t *testing.T) {
+	s := newStaleScreenFixture(t)
+	id := s.file("Remove the index cache\n")
+	// The subject must not name the item, or explicit-id would match it without the self lead.
+	s.commit("notes.txt", "docs: unrelated notes change")
+	fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE request_words SET words = words || ? WHERE item_id = ?`, "Resolves via: item:"+id+"\n", id)
+		return err
+	})
+	s.pass(3)
+	if len(s.verifyRuns) != 0 {
+		t.Fatalf("verify runs = %v, want none for a self lead", s.verifyRuns)
+	}
+	if s.workerRuns(id) == 0 {
+		t.Fatalf("worker runs = %v, want the build dispatched directly", s.steps.runs)
+	}
+	if evs := s.staleEvents(id); len(evs) != 0 {
+		t.Fatalf("stale-check events = %+v, want none", evs)
 	}
 }
 
