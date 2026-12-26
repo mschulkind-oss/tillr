@@ -339,7 +339,13 @@ func BlockConflictPaths(recorded StagedItem, c item.Conflict) []string {
 		return []string{file}
 	}
 	if c.BodyRef == "" {
-		return []string{"docs/"}
+		// The item's own design document is writable whatever tree it sits in: docs/ covers the
+		// usual layout, and a nested design document (wharf/docs/...) is added by name.
+		paths := []string{"docs/"}
+		if own := conflictDocPath(recorded.DesignDoc, ""); own != "" && !strings.HasPrefix(own, "docs/") {
+			paths = append(paths, own)
+		}
+		return paths
 	}
 	paths := []string{file}
 	add := func(p string) {

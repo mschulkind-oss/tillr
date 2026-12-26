@@ -117,3 +117,17 @@ func TestBlockConflictPathsPermitsOwnDesignDocCompanionPlan(t *testing.T) {
 		t.Fatalf("BlockConflictPaths = %v, want %v", got, want)
 	}
 }
+
+// A filed request has no item block, so its design run's fence is docs/. An item whose design
+// document sits under a nested docs tree must still be able to edit that document, because the
+// conflict answer always covers the item's own design_doc.
+func TestBlockConflictPathsFiledRequestPermitsNestedOwnDesignDoc(t *testing.T) {
+	t.Parallel()
+	recorded := StagedItem{DesignDoc: "wharf/docs/design/x.md"}
+	c := item.Conflict{Text: "OBSTACLE: owner\nQUESTION: which option\n"}
+	got := BlockConflictPaths(recorded, c)
+	want := []string{"docs/", "wharf/docs/design/x.md"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("BlockConflictPaths = %v, want %v", got, want)
+	}
+}
