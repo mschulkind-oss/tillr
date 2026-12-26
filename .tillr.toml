@@ -1,12 +1,12 @@
 breaker_tillr_bug_route = "file-item"
 
+# Opt in to context-DAG briefs and background compaction scouts for benchmarking.
+context_dag = false
+
 [logging]
 levels = "all=info,drain.start=debug,drain.wake=debug,drain.pass=debug,drain.plan=debug,drain.heavy=debug,drain.fixer=debug,drain.restart=debug,drain.custody=debug,store.wal=debug,loop.dispatch=debug,run.adapter=debug,run.offer=debug"
 max_bytes = 2147483648
 segment_bytes = 67108864
-
-# Opt in to context-DAG briefs and background compaction scouts for benchmarking.
-context_dag = false
 
 [charter]
 # Runs this repository on the shipped git-lean charter (single-pass build + review, no plan/verify/compliance ceremony).
