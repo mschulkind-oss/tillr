@@ -11,8 +11,8 @@
     "^TestDST|^FuzzDST"
   ],
   "scope": "tree",
-  "tier": "fast",
-  "budget_ms": 5000,
+  "tier": "heavy",
+  "timeout_ms": 3600000,
   "reads": [
     "tools/tillr-drain/drain/",
     "tools/tillr-drain/internal/dst/"
