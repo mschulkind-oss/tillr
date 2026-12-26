@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -495,4 +496,11 @@ func heldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 // internal/planner.BelowMilestoneCutoffIDs).
 func BelowMilestoneCutoffIDs(r *store.Reader) (map[string]bool, bool, error) {
 	return internalplanner.BelowMilestoneCutoffIDs(r)
+}
+
+// milestoneCutoffHoldFor answers the cutoff hold reason for one planner row (empty when the
+// row may run past the cutoff), given whether the row is a milestone member. The drain pass
+// reads it from rows already in hand.
+func milestoneCutoffHoldFor(cutoff *heavy.MilestoneCutoff, row itemRow, member bool) string {
+	return internalplanner.MilestoneCutoffHoldWithMembership(cutoff, row, member)
 }

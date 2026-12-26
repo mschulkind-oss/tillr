@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/admission"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -45,13 +46,14 @@ func TestDrainCreationStampsIntakeSourceGenerated(t *testing.T) {
 
 	// 2. internal/invariants/file.go: invariants.File stamps intake_source = "generated".
 	filed, err := invariants.File(ctx, invariants.Filing{
-		Store:   storePath,
-		Prefix:  DefectItemPrefix,
-		Utility: Utility,
-		Version: Version,
-		Seat:    TrunkFixerSeat,
-		Rank:    TrunkFixerRank,
-		Now:     time.Date(2026, 12, 2, 0, 1, 0, 0, time.UTC),
+		Store:      storePath,
+		Prefix:     DefectItemPrefix,
+		Utility:    Utility,
+		Version:    Version,
+		Seat:       TrunkFixerSeat,
+		Rank:       TrunkFixerRank,
+		Now:        time.Date(2026, 12, 2, 0, 1, 0, 0, time.UTC),
+		RepairKind: cutoffadmission.RepairDefect,
 	}, []invariants.Violation{{
 		Kind:    "test-invariant",
 		Subject: "subject-1",
@@ -70,12 +72,16 @@ func TestDrainCreationStampsIntakeSourceGenerated(t *testing.T) {
 	defer rs.Close()
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
 		for _, id := range []string{defectID, filed[0].ItemID} {
-			var got string
-			if err := r.QueryRow(`SELECT intake_source FROM items WHERE item_id = ?`, id).Scan(&got); err != nil {
-				t.Fatalf("read intake_source for %s: %v", id, err)
+			var got, kind string
+			if err := r.QueryRow(`SELECT intake_source, repair_kind FROM items WHERE item_id = ?`, id).Scan(&got, &kind); err != nil {
+				t.Fatalf("read intake_source and repair_kind for %s: %v", id, err)
 			}
 			if got != item.IntakeSourceGenerated {
 				t.Errorf("%s intake_source=%q want %q", id, got, item.IntakeSourceGenerated)
+			}
+			// Both are defects the loop filed, so each carries the defect kind that admits it.
+			if kind != cutoffadmission.RepairDefect {
+				t.Errorf("%s repair_kind=%q want %q", id, kind, cutoffadmission.RepairDefect)
 			}
 		}
 		return nil

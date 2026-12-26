@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/handaction"
@@ -116,16 +117,19 @@ type itemPayload struct {
 	WorkflowArgs map[string]any `json:"workflow_args,omitempty"`
 	// Topics is set by document sync to replace inherited frontmatter tags. Other producers
 	// leave it nil and manage explicitly filed topics alongside their request.
-	Topics           *[]string `json:"topics,omitempty"`
-	JudgeMode        string    `json:"judge_mode"`
-	IntakeSource     string    `json:"intake_source,omitempty"`
-	RoadmapMilestone string    `json:"roadmap_milestone,omitempty"`
-	Category         string    `json:"category,omitempty"`
-	Express          bool      `json:"express"`
-	Exclusive        bool      `json:"exclusive"`
-	TrunkRepair      bool      `json:"trunk_repair"`
-	DueAt            *int64    `json:"due_at,omitempty"`
-	RecurIntervalMs  *int64    `json:"recur_interval_ms,omitempty"`
+	Topics       *[]string `json:"topics,omitempty"`
+	JudgeMode    string    `json:"judge_mode"`
+	IntakeSource string    `json:"intake_source,omitempty"`
+	// RepairKind is accepted only to restate the kind the item already has. A record never
+	// sets one: the loop's filing code does (ApplyFiledAsRepair).
+	RepairKind       string `json:"repair_kind,omitempty"`
+	RoadmapMilestone string `json:"roadmap_milestone,omitempty"`
+	Category         string `json:"category,omitempty"`
+	Express          bool   `json:"express"`
+	Exclusive        bool   `json:"exclusive"`
+	TrunkRepair      bool   `json:"trunk_repair"`
+	DueAt            *int64 `json:"due_at,omitempty"`
+	RecurIntervalMs  *int64 `json:"recur_interval_ms,omitempty"`
 	// TimeoutMS is the item's own wall timeout for its write stages; 0 means none.
 	TimeoutMS int64  `json:"timeout_ms,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -171,6 +175,23 @@ func ApplyFiledBy(ctx context.Context, tx *store.Tx, env record.Envelope, by str
 // ApplyFiledWithSource is ApplyFiledBy for a producer that also stamps the door on creation.
 func ApplyFiledWithSource(ctx context.Context, tx *store.Tx, env record.Envelope, by, intakeSource string) (record.Envelope, error) {
 	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, IntakeSource: intakeSource})
+}
+
+// ApplyFiledAsRepair files one of the loop's own repairs: it stamps the generated door and
+// the repair kind the filing code names (cutoffadmission.ValidRepairKind). The kind is written
+// only by this call, never by a record, so a repair that passes a milestone cutoff passes
+// on a stored fact rather than on its name.
+func ApplyFiledAsRepair(ctx context.Context, tx *store.Tx, env record.Envelope, by, repairKind string) (record.Envelope, error) {
+	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, IntakeSource: IntakeSourceGenerated, RepairKind: repairKind})
+}
+
+// readStoredRepairKind answers the repair kind stored on an existing item (” when none).
+func readStoredRepairKind(r *store.Reader, id string) (string, error) {
+	var kind string
+	if err := r.QueryRow(`SELECT COALESCE(repair_kind, '') FROM items WHERE item_id = ?`, id).Scan(&kind); err != nil {
+		return "", Internalf("reading the repair kind of %q: %v", id, err)
+	}
+	return kind, nil
 }
 
 // ApplyWithReceipt records an authorized finished-state move with its reason and actor.
@@ -223,6 +244,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	if receipt.IntakeSource != "" && !ValidIntakeSource(receipt.IntakeSource) {
 		return record.Envelope{}, Internalf("invalid caller intake_source %q", receipt.IntakeSource)
+	}
+	if receipt.RepairKind != "" && (!cutoffadmission.ValidRepairKind(receipt.RepairKind) || receipt.IntakeSource != IntakeSourceGenerated) {
+		return record.Envelope{}, Internalf("repair kind %q needs a known kind and intake_source %q", receipt.RepairKind, IntakeSourceGenerated)
 	}
 	if payload.Category != "" && !ValidCategory(payload.Category) {
 		return record.Envelope{}, Rejectionf("invalid-category", payload.ItemID,
@@ -392,6 +416,34 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			return record.Envelope{}, Rejectionf("intake-source-not-allowed", payload.ItemID,
 				"charter %q does not allow creating items with intake_source %q (accepted commands: %s; allowed intake_sources: %s)",
 				d.Name, payload.IntakeSource, acceptedIntakeCommands(d.IntakeSources), strings.Join(d.IntakeSources, ", "))
+		}
+	}
+	// A record never sets a repair kind: it may restate the one the item already has. The
+	// loop's filing code passes its kind beside the record (ApplyFiledAsRepair), and an
+	// item keeps the kind it has, so a kind is written once.
+	storedRepairKind := ""
+	if existing {
+		storedRepairKind, err = readStoredRepairKind(tx.Reader(), payload.ItemID)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+	}
+	if payload.RepairKind != "" && payload.RepairKind != storedRepairKind {
+		return record.Envelope{}, Rejectionf("repair-kind-reserved", payload.ItemID,
+			"only the loop's filing code sets repair_kind; item %q has repair kind %q and the record claims %q", payload.ItemID, storedRepairKind, payload.RepairKind)
+	}
+	payload.RepairKind = ""
+	repairKindWrite := ""
+	if receipt.RepairKind != "" {
+		door := payload.IntakeSource
+		if existing {
+			door = storedItemPayload.IntakeSource
+		}
+		switch {
+		case door == IntakeSourceGenerated:
+			repairKindWrite = receipt.RepairKind
+		case !existing:
+			return record.Envelope{}, Internalf("repair kind %q needs intake_source %q, not %q", receipt.RepairKind, IntakeSourceGenerated, door)
 		}
 	}
 	if len(d.Kinds) == 0 {
@@ -570,11 +622,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			insertState = initialState
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, shared_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, due_at, recur_interval_ms, timeout_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, shared_paths, rank, roadmap_file, rank_before, seat, prose, workflow, workflow_args, judge_mode, intake_source, roadmap_milestone, category, express, exclusive, trunk_repair, repair_kind, due_at, recur_interval_ms, timeout_ms)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, insertState, payload.DesignDoc, env.CreatedAt.UnixMilli(),
 			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
-			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
+			repairKindWrite, nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
 		); err != nil {
 			return record.Envelope{}, Internalf("writing the item: %v", err)
 		}
@@ -589,6 +641,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			   title = ?, kind = ?, body_ref = ?, task = ?, state = ?,
 			   design_doc = ?, updated_at = ?,
 			   allowed_paths = ?, shared_paths = ?, rank = ?, roadmap_file = ?, rank_before = ?, seat = ?, prose = ?, workflow = ?, workflow_args = ?, judge_mode = ?, roadmap_milestone = ?, category = ?, express = ?, exclusive = ?, trunk_repair = ?,
+			   repair_kind = CASE WHEN repair_kind = '' THEN ? ELSE repair_kind END,
 			   due_at = ?, recur_interval_ms = ?, timeout_ms = ?,
 			   waiting_on = CASE WHEN ? IN (?, ?) THEN waiting_on ELSE '' END,
 			   underlying_state = CASE WHEN ? IN (?, ?) THEN underlying_state ELSE '' END,
@@ -598,7 +651,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State,
 			payload.DesignDoc, env.CreatedAt.UnixMilli(),
 			allowedPaths, sharedPaths, payload.Rank, payload.RoadmapFile, payload.RankBefore, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.RoadmapMilestone, payload.Category, payload.Express, payload.Exclusive, payload.TrunkRepair,
-			nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
+			repairKindWrite, nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs), payload.TimeoutMS,
 			payload.State, lc.Blocked, lc.Closed,
 			payload.State, lc.Blocked, lc.Closed,
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,

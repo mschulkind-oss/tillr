@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -202,7 +203,7 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 				CreatedAt:     in.Now.UTC(),
 				Payload:       payload,
 			}
-			if _, err := item.ApplyFiledWithSource(ctx, tx, env, drainmodel.Utility, item.IntakeSourceGenerated); err != nil {
+			if _, err := item.ApplyFiledAsRepair(ctx, tx, env, drainmodel.Utility, cutoffadmission.RepairHeavyCheck); err != nil {
 				return err
 			}
 			if in.Reportf != nil {

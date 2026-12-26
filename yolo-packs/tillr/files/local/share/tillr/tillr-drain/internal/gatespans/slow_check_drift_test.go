@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
@@ -283,12 +284,15 @@ func TestSlowCheckDriftDeduplicationRefreshAndSequence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		var state, rank, seat, intake, critText string
-		if err := r.QueryRow(`SELECT state, rank, seat, intake_source FROM items WHERE item_id = 'slow-check-go-affected'`).Scan(&state, &rank, &seat, &intake); err != nil {
+		var state, rank, seat, intake, kind, critText string
+		if err := r.QueryRow(`SELECT state, rank, seat, intake_source, repair_kind FROM items WHERE item_id = 'slow-check-go-affected'`).Scan(&state, &rank, &seat, &intake, &kind); err != nil {
 			return err
 		}
 		if state != drainmodel.StateInQueue || rank != "" || seat != item.SeatBuild || intake != item.IntakeSourceGenerated {
 			t.Fatalf("unexpected item row: state=%q rank=%q seat=%q intake=%q", state, rank, seat, intake)
+		}
+		if kind != cutoffadmission.RepairSlowCheck {
+			t.Fatalf("slow-check repair_kind = %q, want %q", kind, cutoffadmission.RepairSlowCheck)
 		}
 		if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id = 'slow-check-go-affected' AND criterion_id = ?`, SlowCheckCriterion).Scan(&critText); err != nil {
 			return err

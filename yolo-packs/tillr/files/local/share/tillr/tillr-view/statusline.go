@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -651,6 +652,11 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 	itemByID := make(map[string]storeItem, len(items))
 	admitted := map[string]bool{}
 	if cutoff != nil {
+		// The cutoff reads each item's stored door and repair kind, which the running
+		// domain's rows do not carry yet.
+		if err := fillItemIntakeSources(r, items); err != nil {
+			return nil, nil, 0, err
+		}
 		for _, it := range items {
 			itemByID[it.ItemID] = it
 		}
@@ -672,37 +678,17 @@ func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[st
 	return queue, admittedQueued, blocked, nil
 }
 
-// statuslineMilestoneCutoffHolds applies generated-repair and milestone membership exceptions
-// before evaluating lexical cutoffs, matching the planner's admission ordering.
+// statuslineMilestoneCutoffHolds reports whether the status line counts the item as held
+// behind the cutoff. It is the shared admission decision (cutoffadmission.Decide) on the item's
+// stored facts, so the status line agrees with the planner and check-in.
 func statuslineMilestoneCutoffHolds(cutoff *heavy.MilestoneCutoff, item storeItem, admitted bool) bool {
-	if cutoff == nil || cutoff.Rank == "" {
-		return false
-	}
-	if statuslineIsGeneratedRepair(item.ItemID) {
-		return false
-	}
-	if cutoff.Kind == "milestone" {
-		return !admitted
-	}
-	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
-		return false
-	}
-	if item.Express && (item.Rank == "" || item.Rank <= cutoff.Rank) {
-		return false
-	}
-	return item.Rank == "" || item.Rank > cutoff.Rank
-}
-
-func statuslineIsGeneratedRepair(itemID string) bool {
-	for _, prefix := range []string{
-		"fixer-", "defect-", "flaky-", "slow-check-", "heavy-repair-", "sync-remote-",
-		"repair-disabled-", "revert-main-", "disable-main-",
-	} {
-		if strings.HasPrefix(itemID, prefix) {
-			return true
-		}
-	}
-	return false
+	return cutoffadmission.Decide(cutoff, cutoffadmission.Subject{
+		ItemID:       item.ItemID,
+		IntakeSource: item.StoredIntakeSource,
+		RepairKind:   item.RepairKind,
+		Express:      item.Express,
+		Rank:         item.Rank,
+	}, admitted).Held
 }
 
 // readStatuslineCutoffStarvation reads the planner's latest transition. Blocker updates

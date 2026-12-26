@@ -209,7 +209,19 @@ func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t 
 	f, l := passFixture(t, "item-m1", "item-m2", "item-post", "item-request-early", "item-exp", "fixer-main-abc123", "defect-xyz")
 	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// The two repairs carry the stored facts their filing code writes: the generated door
+		// and their repair kind. Admission reads those, never the name.
 		_, err := tx.Exec(`UPDATE items SET
+			intake_source = CASE item_id
+				WHEN 'fixer-main-abc123' THEN 'generated'
+				WHEN 'defect-xyz' THEN 'generated'
+				ELSE intake_source
+			END,
+			repair_kind = CASE item_id
+				WHEN 'fixer-main-abc123' THEN 'trunk-fixer'
+				WHEN 'defect-xyz' THEN 'defect'
+				ELSE ''
+			END,
 			rank = CASE item_id
 				WHEN 'item-request-early' THEN '001'
 				WHEN 'item-m1' THEN 'a'
@@ -283,6 +295,53 @@ func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t 
 	for _, row := range ans.Rows {
 		if row.ItemID == "item-post" && row.Decision.Action != ActionDispatch {
 			t.Fatalf("item-post after clear = %s (%s), want dispatch", row.Decision.Action, row.Reason)
+		}
+	}
+}
+
+// TestMilestoneCutoffHoldsRepairNamedItemsWithoutStoredCredential pins that a name alone
+// admits nothing past a milestone cutoff: each item below is named like a repair or is an
+// owner-comment follow-up, and none holds a stored repair credential, so each is held.
+func TestMilestoneCutoffHoldsRepairNamedItemsWithoutStoredCredential(t *testing.T) {
+	ids := []string{"item-m2", "fixer-main-nodoor", "defect-nodoor", "defect-applied", "item-followup-owner"}
+	f, l := passFixture(t, ids...)
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET
+			roadmap_milestone = CASE item_id WHEN 'item-m2' THEN 'v0.9: Reliable local storage' ELSE '' END,
+			rank = CASE item_id WHEN 'item-m2' THEN 'am' ELSE 'b' END,
+			intake_source = CASE item_id
+				WHEN 'fixer-main-nodoor' THEN ''
+				WHEN 'defect-nodoor' THEN ''
+				WHEN 'defect-applied' THEN 'apply'
+				WHEN 'item-followup-owner' THEN 'generated'
+				ELSE intake_source
+			END,
+			repair_kind = ''`)
+		return err
+	})
+	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
+		t.Fatalf("SetCutoff(v0.9): %v", err)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	lanes := []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7", "lane-express-1"}
+	var ans WhyAnswer
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var err error
+		ans, err = Why(r, Pass{AvailableLanes: &lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatalf("Why: %v", err)
+	}
+	byID := map[string]WhyRow{}
+	for _, row := range ans.Rows {
+		byID[row.ItemID] = row
+	}
+	for _, id := range ids[1:] {
+		row := byID[id]
+		if row.Decision.Action != ActionHold || !row.BehindCutoff || !strings.Contains(row.Reason, "held behind milestone cutoff v0.9") {
+			t.Fatalf("%s = %+v (reason %q), want held behind milestone cutoff v0.9", id, row.Decision, row.Reason)
 		}
 	}
 }

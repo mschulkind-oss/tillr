@@ -491,11 +491,14 @@ type ItemRow struct {
 	Workflow  string
 	// WorkflowArgs binds the item's own workflow's top-level args (item's workflow_args):
 	// nil for an item that supplies none, which is every document-declared item.
-	WorkflowArgs     map[string]any
-	Command          *flowgraph.WorkflowStage
-	ItemID           string
-	Kind             string
-	IntakeSource     string
+	WorkflowArgs map[string]any
+	Command      *flowgraph.WorkflowStage
+	ItemID       string
+	Kind         string
+	// IntakeSource is the stored door (never the ID-derived fallback), which admission reads.
+	IntakeSource string
+	// RepairKind is the stored repair kind the loop filed the item as ('' for other work).
+	RepairKind       string
 	Category         string
 	RoadmapMilestone string
 	// RoadmapFile is the roadmap the item was synced from, empty when no roadmap sync wrote it.

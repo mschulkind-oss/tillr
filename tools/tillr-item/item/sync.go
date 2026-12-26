@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/mschulkind-oss/tillr-item/docshare"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -561,7 +562,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledWithSource(ctx, tx, env, SyncFiler, IntakeSourceGenerated); err != nil {
+		if _, err := ApplyFiledAsRepair(ctx, tx, env, SyncFiler, cutoffadmission.RepairDisabledTest); err != nil {
 			return SyncReport{}, err
 		}
 		report.Created = append(report.Created, plan.disabledRepair.ItemID)

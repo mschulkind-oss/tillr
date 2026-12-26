@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -421,6 +422,22 @@ func TestSyncFaceQueuesDisabledTestRepairs(t *testing.T) {
 	}
 	if repairID == "" {
 		t.Fatalf("created = %v, want a repair-disabled-* item", rec.Payload.Created)
+	}
+
+	// The repair sync files carries the disabled-test kind that admits it past a cutoff.
+	rs, err := store.OpenRead(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kind string
+	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT repair_kind FROM items WHERE item_id = ?`, repairID).Scan(&kind)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rs.Close()
+	if kind != cutoffadmission.RepairDisabledTest {
+		t.Fatalf("%s repair_kind = %q, want %q", repairID, kind, cutoffadmission.RepairDisabledTest)
 	}
 
 	// Second sync with nothing new uncovered files nothing.

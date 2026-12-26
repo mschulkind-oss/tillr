@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/gate"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/goflags"
@@ -705,7 +706,7 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 		default:
 			return readFailure(scanErr)
 		}
-		if _, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); err != nil {
+		if _, err := item.ApplyFiledAsRepair(ctx, tx, env, Utility, cutoffadmission.RepairDefect); err != nil {
 			return err
 		}
 		created = true

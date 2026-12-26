@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 	"math"
 	"os"
@@ -694,7 +695,7 @@ func fileOrRefreshSlowCheckSlice(
 			CreatedAt:     now.UTC(),
 			Payload:       payload,
 		}
-		_, err = item.ApplyFiledWithSource(ctx, tx, env, drainmodel.Utility, item.IntakeSourceGenerated)
+		_, err = item.ApplyFiledAsRepair(ctx, tx, env, drainmodel.Utility, cutoffadmission.RepairSlowCheck)
 		return err
 	})
 	return resultID, err

@@ -169,6 +169,7 @@ remaining-followup-required
 remaining-label
 remaining-without-deferred
 reopen-reason-missing
+repair-kind-reserved
 report-path
 request-closed
 request-differs

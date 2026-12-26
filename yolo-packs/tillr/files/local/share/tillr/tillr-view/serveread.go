@@ -77,8 +77,12 @@ type storeItem struct {
 	State        string
 	DesignDoc    string
 	IntakeSource string
-	UpdatedAtMS  int64
-	AllowedPaths []string
+	// StoredIntakeSource and RepairKind are the stored facts admission reads (filled with
+	// IntakeSource); IntakeSource itself may be derived from the ID.
+	StoredIntakeSource string
+	RepairKind         string
+	UpdatedAtMS        int64
+	AllowedPaths       []string
 	// Rank is the item's place in the queue's order (schema 5): a sparse lexical token,
 	// empty for an item the queue sorts after every ranked one.
 	Rank             string
@@ -1049,7 +1053,12 @@ func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
 	if cols["workflow"] {
 		wfExpr = "COALESCE(workflow, '')"
 	}
+	repairExpr := "''"
+	if cols["repair_kind"] {
+		repairExpr = "COALESCE(repair_kind, '')"
+	}
 	storedByID := make(map[string]string, len(items))
+	repairByID := make(map[string]string, len(items))
 	workflowByID := make(map[string]string, len(items))
 	const batchSize = 200
 	for start := 0; start < len(items); start += batchSize {
@@ -1063,18 +1072,21 @@ func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
 			args[i] = it.ItemID
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		metaRows, err := r.Query(`SELECT item_id, `+intakeExpr+`, `+wfExpr+` FROM items WHERE item_id IN (`+placeholders+`)`, args...)
+		metaRows, err := r.Query(`SELECT item_id, `+intakeExpr+`, `+wfExpr+`, `+repairExpr+` FROM items WHERE item_id IN (`+placeholders+`)`, args...)
 		if err != nil {
 			return err
 		}
 		for metaRows.Next() {
-			var id, stored, wf string
-			if err := metaRows.Scan(&id, &stored, &wf); err != nil {
+			var id, stored, wf, repair string
+			if err := metaRows.Scan(&id, &stored, &wf, &repair); err != nil {
 				metaRows.Close()
 				return err
 			}
 			if stored != "" {
 				storedByID[id] = stored
+			}
+			if repair != "" {
+				repairByID[id] = repair
 			}
 			if wf != "" {
 				workflowByID[id] = wf
@@ -1087,6 +1099,12 @@ func fillItemIntakeSources(r *store.Reader, items []storeItem) error {
 		metaRows.Close()
 	}
 
+	// The stored door and repair kind are what a milestone cutoff's admission reads. IntakeSource
+	// below may be derived from the ID for display, so the stored value is kept apart.
+	for i := range items {
+		items[i].StoredIntakeSource = storedByID[items[i].ItemID]
+		items[i].RepairKind = repairByID[items[i].ItemID]
+	}
 	var missingIdx []int
 	for i := range items {
 		if s := storedByID[items[i].ItemID]; s != "" {

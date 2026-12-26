@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -28,6 +29,9 @@ type Filing struct {
 	Utility string
 	Version string
 	Now     time.Time
+	// RepairKind is the cutoffadmission.Repair* kind every item this filing files carries. It is
+	// required: a filed violation is a loop repair, and only its kind lets it pass a cutoff.
+	RepairKind string
 	// SeatMapped answers whether a backend policy maps the seat. A defect whose seat is
 	// unmapped cannot be built, so no item waits on it: the report stands, the stall does
 	// not. Nil means every seat is mapped.
@@ -50,6 +54,9 @@ type Filed struct {
 func File(ctx context.Context, f Filing, violations []Violation) ([]Filed, error) {
 	if len(violations) == 0 {
 		return nil, nil
+	}
+	if !cutoffadmission.ValidRepairKind(f.RepairKind) {
+		return nil, fmt.Errorf("invariant filing needs a known repair kind, not %q", f.RepairKind)
 	}
 	s, err := store.Open(ctx, f.Store, true)
 	if err != nil {
@@ -110,7 +117,7 @@ func fileOne(ctx context.Context, tx *store.Tx, f Filing, v Violation) (Filed, e
 			CreatedAt:     f.Now.UTC(),
 			Payload:       payload,
 		}
-		if _, err := item.ApplyFiledWithSource(ctx, tx, env, f.Utility, item.IntakeSourceGenerated); err != nil {
+		if _, err := item.ApplyFiledAsRepair(ctx, tx, env, f.Utility, f.RepairKind); err != nil {
 			return filed, err
 		}
 		filed.Created = true

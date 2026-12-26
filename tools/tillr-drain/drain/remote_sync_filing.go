@@ -8,6 +8,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -224,10 +225,10 @@ func (l *Loop) fileRemoteSyncStep(ctx context.Context, tx *store.Tx, st remoteSy
 		return Internalf("encoding remote-sync item: %v", err)
 	}
 	at := l.cfg.Now().UTC()
-	if _, err := item.ApplyFiledWithSource(ctx, tx, record.Envelope{
+	if _, err := item.ApplyFiledAsRepair(ctx, tx, record.Envelope{
 		RecordVersion: 1, Kind: item.RecordKind, ID: "item-" + st.ItemID,
 		Producer: record.Producer{System: "tillr", Utility: Utility, Version: Version}, CreatedAt: at, Payload: payload,
-	}, Utility, item.IntakeSourceGenerated); err != nil {
+	}, Utility, cutoffadmission.RepairRemoteSync); err != nil {
 		return err
 	}
 	if problem != "" {

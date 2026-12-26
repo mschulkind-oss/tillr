@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/heavy"
@@ -1376,7 +1377,16 @@ func readCheckinQueue(r *store.Reader, s *checkinSnapshot) error {
 		blocked = `EXISTS(SELECT 1 FROM item_edges e LEFT JOIN items b ON b.item_id=e.blocked_by
 		 WHERE e.item_id=i.item_id AND e.kind IS NOT 'derived_from' AND coalesce(b.state,'') NOT IN ('landed','closed','resolved-elsewhere'))`
 	}
-	rows, err := r.Query(`SELECT i.item_id, i.state, i.rank, i.roadmap_milestone, i.express,
+	// The stored door and repair kind are what admission reads; they are '' on a store
+	// that predates the column, which admits nothing on them.
+	intakeCol, repairCol := "''", "''"
+	if itemColumnExists(r, "intake_source") {
+		intakeCol = "COALESCE(i.intake_source, '')"
+	}
+	if itemColumnExists(r, "repair_kind") {
+		repairCol = "COALESCE(i.repair_kind, '')"
+	}
+	rows, err := r.Query(`SELECT i.item_id, i.state, i.rank, i.roadmap_milestone, i.express, ` + intakeCol + `, ` + repairCol + `,
 	 (` + active + `), (` + held + `), (` + blocked + `)
 	 FROM items i WHERE i.state IN ('in-queue','blocked')
 	 ORDER BY CASE WHEN i.rank='' THEN 1 ELSE 0 END, i.rank, i.item_id`)
@@ -1385,12 +1395,13 @@ func readCheckinQueue(r *store.Reader, s *checkinSnapshot) error {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, state, rank, milestone string
+		var id, state, rank, milestone, intake, repair string
 		var express, active, held, blocked bool
-		if err := rows.Scan(&id, &state, &rank, &milestone, &express, &active, &held, &blocked); err != nil {
+		if err := rows.Scan(&id, &state, &rank, &milestone, &express, &intake, &repair, &active, &held, &blocked); err != nil {
 			return err
 		}
-		if active || !checkinAboveCutoff(cutoff.Cutoff, id, rank, milestone) {
+		subject := cutoffadmission.Subject{ItemID: id, IntakeSource: intake, RepairKind: repair, Express: express, Rank: rank}
+		if active || !checkinAboveCutoff(cutoff.Cutoff, subject, milestone) {
 			continue
 		}
 		p := &s.Ordinary
@@ -1415,11 +1426,19 @@ func readCheckinQueue(r *store.Reader, s *checkinSnapshot) error {
 	return rows.Err()
 }
 
-func checkinAboveCutoff(c *heavy.MilestoneCutoff, id, rank, milestone string) bool {
-	if c == nil || c.Rank == "" || (rank != "" && rank <= c.Rank) || id == c.ItemID || (c.Kind == "milestone" && c.Milestone != "" && milestone == c.Milestone) {
-		return true
-	}
-	return slices.ContainsFunc([]string{"fixer-", "defect-", "flaky-", "slow-check-", "heavy-repair-", "sync-remote-", "repair-disabled-", "revert-main-", "disable-main-"}, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+// checkinAboveCutoff answers whether the check-in counts an item as above the cutoff (not
+// held behind it). It is the shared admission decision; milestone membership stays the
+// roadmap heading the cutoff names.
+func checkinAboveCutoff(c *heavy.MilestoneCutoff, s cutoffadmission.Subject, milestone string) bool {
+	member := c != nil && c.Kind == "milestone" && c.Milestone != "" && milestone == c.Milestone
+	return !cutoffadmission.Decide(c, s, member).Held
+}
+
+// itemColumnExists reports whether the items table has the named column.
+func itemColumnExists(r *store.Reader, name string) bool {
+	var n int
+	err := r.QueryRow(`SELECT count(*) FROM pragma_table_info('items') WHERE name = ?`, name).Scan(&n)
+	return err == nil && n > 0
 }
 
 type checkinAction struct {

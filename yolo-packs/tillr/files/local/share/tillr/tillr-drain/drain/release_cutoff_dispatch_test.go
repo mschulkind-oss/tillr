@@ -79,7 +79,7 @@ func TestMilestoneCutoffBlocksDispatchAfterRestart(t *testing.T) {
 		t.Fatal("restarted dispatch pass ran no in-cutoff item; the held assertion is vacuous")
 	}
 	for _, p := range mustPlan(t, restarted) {
-		if p.decision.ItemID == "item-post" && p.decision.Reason != milestoneHoldReason {
+		if p.decision.ItemID == "item-post" && !holdReasonMatches(p.decision.Reason, milestoneHoldReason) {
 			t.Fatalf("restarted pass reason = %q, want %q (matching why)", p.decision.Reason, milestoneHoldReason)
 		}
 	}
@@ -112,7 +112,7 @@ func TestMilestoneCutoffHoldsPersistedContinuationAfterRestart(t *testing.T) {
 		if p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry {
 			t.Fatalf("restarted pass dispatched the persisted continuation for item-post (%s, %s) while why reports %q", p.decision.Action, p.decision.Reason, whyReason)
 		}
-		if p.decision.Action != ActionHold || p.decision.Reason != milestoneHoldReason {
+		if p.decision.Action != ActionHold || !holdReasonMatches(p.decision.Reason, milestoneHoldReason) {
 			t.Fatalf("restarted continuation = (%s, %q), want (hold, %q) matching why", p.decision.Action, p.decision.Reason, milestoneHoldReason)
 		}
 	}
@@ -202,7 +202,7 @@ func TestCutoffHoldsQueuedDesignRetryAsHold(t *testing.T) {
 	_, l := cutoffDesignRetryFixture(t)
 	const wantReason = "held behind milestone cutoff v0.9"
 	p := decisionFor(t, l, "item-a")
-	if p.decision.Action != ActionHold || p.decision.Reason != wantReason {
+	if p.decision.Action != ActionHold || !holdReasonMatches(p.decision.Reason, wantReason) {
 		t.Fatalf("queued design retry behind the cutoff planned as (%s, %q), want (hold, %q): %+v", p.decision.Action, p.decision.Reason, wantReason, p.decision)
 	}
 }
@@ -268,4 +268,11 @@ func TestMilestoneCutoffUsesMembershipAndDependencyClosure(t *testing.T) {
 			t.Errorf("%s held despite milestone membership/dependency closure; held=%v", id, held)
 		}
 	}
+}
+
+// holdReasonMatches answers whether a hold reason is want. The planner appends the missing
+// stored fact to a hold past a cutoff (" (no intake_source is stored)"), so a hold matches
+// its bare reason with or without that detail.
+func holdReasonMatches(got, want string) bool {
+	return got == want || strings.HasPrefix(got, want+" (")
 }

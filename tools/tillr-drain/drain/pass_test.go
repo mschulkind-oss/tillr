@@ -226,7 +226,7 @@ func assertOnlyDispatchDecline(t *testing.T, path string, before int, d Decision
 	if err := json.Unmarshal(e.Payload, &decline); err != nil {
 		t.Fatal(err)
 	}
-	if decline.DecisionID != d.DecisionID || decline.LaneID != d.LaneID || decline.RunID != d.RunRequest.RunID || decline.Reason != reason {
+	if decline.DecisionID != d.DecisionID || decline.LaneID != d.LaneID || decline.RunID != d.RunRequest.RunID || !holdReasonMatches(decline.Reason, reason) {
 		t.Fatalf("decline payload %s, want decision %s, lane %s, run %s, reason %q", e.Payload, d.DecisionID, d.LaneID, d.RunRequest.RunID, reason)
 	}
 }

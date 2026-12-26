@@ -56,6 +56,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
@@ -3316,10 +3317,7 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
 func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
-	if p.milestoneCutoff != nil && p.milestoneCutoff.Kind == "milestone" && p.milestoneCutoffAdmitted[item.ItemID] {
-		return ""
-	}
-	return MilestoneCutoffHold(p.milestoneCutoff, item)
+	return milestoneCutoffHold(p.milestoneCutoff, item, p.milestoneCutoffAdmitted[item.ItemID])
 }
 
 // MilestoneAdmittedSet returns the shared milestone membership and graph-admission fixed point.
@@ -3331,31 +3329,37 @@ func MilestoneAdmittedSet(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[s
 	return admitted, nil
 }
 
+// MilestoneCutoffHold answers the hold reason for an item that may not run past cutoff, or
+// "" when it may. The decision is cutoffadmission.Decide, the one predicate every reader of a
+// cutoff calls. A milestone item's membership is not known here, so it counts as outside;
+// callers that know it (the planner) use milestoneCutoffHold directly.
 func MilestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow) string {
-	if cutoff == nil || cutoff.Rank == "" {
+	return milestoneCutoffHold(cutoff, item, false)
+}
+
+// MilestoneCutoffHoldWithMembership is MilestoneCutoffHold for a caller that has already
+// decided the item's milestone membership (member is true when the item is inside the
+// milestone cutoff's membership).
+func MilestoneCutoffHoldWithMembership(cutoff *heavy.MilestoneCutoff, item ItemRow, member bool) string {
+	return milestoneCutoffHold(cutoff, item, member)
+}
+
+func milestoneCutoffHold(cutoff *heavy.MilestoneCutoff, item ItemRow, admitted bool) string {
+	v := cutoffadmission.Decide(cutoff, cutoffadmission.Subject{
+		ItemID:       item.ItemID,
+		IntakeSource: item.IntakeSource,
+		RepairKind:   item.RepairKind,
+		Express:      item.Express,
+		Rank:         item.Rank,
+	}, admitted)
+	if !v.Held {
 		return ""
 	}
-	if strings.HasPrefix(item.ItemID, "fixer-") ||
-		strings.HasPrefix(item.ItemID, drainmodel.DefectItemPrefix) ||
-		triage.IsGeneratedRepair(item.ItemID) ||
-		drainmodel.IsReleaseStabilizationItem(item.ItemID) {
-		return ""
+	reason := drainmodel.ReasonHeldBehindMilestoneCutoff + " " + cutoff.Target
+	if v.Missing != "" {
+		reason += " (" + v.Missing + ")"
 	}
-	if cutoff.Kind == "item" && cutoff.ItemID != "" && item.ItemID == cutoff.ItemID {
-		return ""
-	}
-	if item.Express && (item.Rank == "" || item.Rank <= cutoff.Rank) {
-		return ""
-	}
-	// Milestone cutoffs are membership boundaries; lexical placement ranks do not admit
-	// legacy/unmilestoned items. The caller handles the milestone/dependency allowlist.
-	if cutoff.Kind == "milestone" {
-		return drainmodel.ReasonHeldBehindMilestoneCutoff + " " + cutoff.Target
-	}
-	if item.Rank != "" && item.Rank <= cutoff.Rank {
-		return ""
-	}
-	return drainmodel.ReasonHeldBehindMilestoneCutoff + " " + cutoff.Target
+	return reason
 }
 
 // HeldBehindMilestoneCutoffByID evaluates the stored milestone cutoff for one item with the same
@@ -7357,6 +7361,7 @@ func itemSelect(r *store.Reader) (string, error) {
 	closeReasonCol := "''"
 	kindCol := "''"
 	intakeSourceCol := "''"
+	repairKindCol := "''"
 	categoryCol := "''"
 	milestoneCol := "''"
 	trunkRepairCol := "0"
@@ -7401,6 +7406,11 @@ func itemSelect(r *store.Reader) (string, error) {
 		if hasIntakeSource {
 			intakeSourceCol = "COALESCE(intake_source, '')"
 		}
+		if hasRepairKind, err := hasItemsColumn(r, "repair_kind"); err != nil {
+			return "", storelog.ReadFailure(err)
+		} else if hasRepairKind {
+			repairKindCol = "COALESCE(repair_kind, '')"
+		}
 		if hasCat, err := hasItemsColumn(r, "category"); err != nil {
 			return "", storelog.ReadFailure(err)
 		} else if hasCat {
@@ -7422,7 +7432,7 @@ func itemSelect(r *store.Reader) (string, error) {
 			roadmapFileCol = "COALESCE(roadmap_file, '')"
 		}
 	}
-	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, ` + closeReasonCol + `, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + repairKindCol + `, ` + categoryCol + `, ` + milestoneCol + `, ` + trunkRepairCol + `, COALESCE(title, ''), state, ` + closeReasonCol + `, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + `, ` + roadmapFileCol + `, ` + timeoutCol + ` FROM items `, nil
 }
 
@@ -7430,7 +7440,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 	var row ItemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.CloseReason, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile, &row.TimeoutMS); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.RepairKind, &row.Category, &row.RoadmapMilestone, &row.TrunkRepair, &row.Title, &row.State, &row.CloseReason, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding, &row.RoadmapFile, &row.TimeoutMS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ItemRow{}, err
 		}

@@ -99,6 +99,34 @@ func TestStatuslineShowsMilestoneCutoffSeparatelyFromBlocked(t *testing.T) {
 }
 
 func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
+	// The repair carries the stored facts the loop's filing writes: intake_source generated
+	// and a repair kind. Its name alone would not admit it.
+	payload := statuslineCutoffPayload(t, `intake_source, repair_kind) VALUES
+			('item-cutoff','Cutoff item','in-queue',1,'r-00080','',''),
+			('heavy-repair-go-sig-tools-tillr-github.com-mschulkind-oss-til-3','Generated repair','in-queue',2,'zi2zi2hu','generated','heavy-check')`)
+	if payload.Queued != 2 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 || payload.PastCutoff != 0 {
+		t.Fatalf("queue counts = %+v; generated repair behind the cutoff must match why --above-cutoff admission", payload)
+	}
+	if !strings.Contains(payload.Text, " · cutoff item-cutoff · ") || strings.Contains(payload.Text, "past cutoff") {
+		t.Fatalf("want cutoff name but no past-cutoff count: %q", payload.Text)
+	}
+}
+
+// TestStatuslineHoldsRepairNamedItemWithoutStoredFacts is the name-only case: an item named
+// like a heavy repair, with no stored door or repair kind, is held behind the cutoff.
+func TestStatuslineHoldsRepairNamedItemWithoutStoredFacts(t *testing.T) {
+	payload := statuslineCutoffPayload(t, `intake_source, repair_kind) VALUES
+			('item-cutoff','Cutoff item','in-queue',1,'r-00080','',''),
+			('heavy-repair-go-sig-tools-tillr-github.com-mschulkind-oss-til-3','Named repair','in-queue',2,'zi2zi2hu','','')`)
+	if payload.PastCutoff != 1 {
+		t.Fatalf("past cutoff = %d, want 1: a repair name with no stored facts must not be admitted: %+v", payload.PastCutoff, payload)
+	}
+}
+
+// statuslineCutoffPayload stores the two items of a cutoff test (the columns in tail end
+// the INSERT's column list) with an item cutoff at r-00080 and returns the --json payload.
+func statuslineCutoffPayload(t *testing.T, tail string) statuslinePayload {
+	t.Helper()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)
@@ -106,9 +134,7 @@ func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
-			('item-cutoff','Cutoff item','in-queue',1,'r-00080'),
-			('heavy-repair-go-sig-tools-tillr-github.com-mschulkind-oss-til-3','Generated repair','in-queue',2,'zi2zi2hu')`); err != nil {
+		if _, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, rank, ` + tail); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES
@@ -129,12 +155,7 @@ func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Queued != 2 || payload.AdmittedQueued == nil || *payload.AdmittedQueued != 2 || payload.PastCutoff != 0 {
-		t.Fatalf("queue counts = %+v; generated repair behind the cutoff must match why --above-cutoff admission", payload)
-	}
-	if !strings.Contains(payload.Text, " · cutoff item-cutoff · ") || strings.Contains(payload.Text, "past cutoff") {
-		t.Fatalf("want cutoff name but no past-cutoff count: %q", payload.Text)
-	}
+	return payload
 }
 
 func TestStatuslineRevisionFallsBackWhenVCSRevisionIsAbsent(t *testing.T) {

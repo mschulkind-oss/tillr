@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbudgets"
@@ -99,15 +100,18 @@ func TestFileBestEffortRepairsStampsGeneratedTrunkRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rs.Close()
-	var itemID, intakeSource string
+	var itemID, intakeSource, repairKind string
 	var trunkRepair bool
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT item_id, intake_source, trunk_repair FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&itemID, &intakeSource, &trunkRepair)
+		return r.QueryRow(`SELECT item_id, intake_source, repair_kind, trunk_repair FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&itemID, &intakeSource, &repairKind, &trunkRepair)
 	}); err != nil {
 		t.Fatalf("read filed heavy repair: %v", err)
 	}
 	if intakeSource != item.IntakeSourceGenerated {
 		t.Fatalf("%s intake_source = %q, want %q", itemID, intakeSource, item.IntakeSourceGenerated)
+	}
+	if repairKind != cutoffadmission.RepairHeavyCheck {
+		t.Fatalf("%s repair_kind = %q, want %q", itemID, repairKind, cutoffadmission.RepairHeavyCheck)
 	}
 	if !trunkRepair {
 		t.Fatalf("%s trunk_repair = false, want true", itemID)

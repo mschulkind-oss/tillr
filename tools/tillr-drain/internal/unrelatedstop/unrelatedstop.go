@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
@@ -186,7 +187,7 @@ func File(ctx context.Context, f Filing, s Stop) (bool, error) {
 			Producer:  record.Producer{System: "tillr", Utility: f.Utility, Version: f.Version},
 			CreatedAt: f.Now.UTC(), Payload: payload,
 		}
-		if _, err := item.ApplyFiledWithSource(ctx, tx, env, f.Utility, item.IntakeSourceGenerated); err != nil {
+		if _, err := item.ApplyFiledAsRepair(ctx, tx, env, f.Utility, cutoffadmission.RepairDefect); err != nil {
 			return err
 		}
 		body, err := json.Marshal(s)

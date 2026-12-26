@@ -426,8 +426,8 @@ func TestNameOnlyInOneConstantAndOnlyLifecycleConsumers(t *testing.T) {
 				// tillr-cli is allowed because doctor validates [charter].definition and store charter drift;
 				// setupcheck is allowed because it resolves built-in charters and charter workflows.
 				if value == "github.com/mschulkind-oss/tillr/definition" &&
-					filepath.Base(module) != "tillr-store" && filepath.Base(module) != "tillr-item" && filepath.Base(module) != "tillr-drain" && filepath.Base(module) != "tillr-view" && filepath.Base(module) != "tillr-watch" && filepath.Base(module) != "tillr-cli" && filepath.Dir(path) != defDir && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "watch") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "loops") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "setupcheck") {
-					t.Errorf("utility other than store, item, drain, view, watch, loops, setupcheck or cli imports definition: %s", path)
+					filepath.Base(module) != "tillr-store" && filepath.Base(module) != "tillr-item" && filepath.Base(module) != "tillr-drain" && filepath.Base(module) != "tillr-view" && filepath.Base(module) != "tillr-watch" && filepath.Base(module) != "tillr-cli" && filepath.Dir(path) != defDir && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "watch") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "loops") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "setupcheck") && filepath.Clean(filepath.Dir(path)) != filepath.Join(defDir, "..", "cutoffadmission") {
+					t.Errorf("utility other than store, item, drain, view, watch, loops, setupcheck, cutoffadmission or cli imports definition: %s", path)
 				}
 			}
 			if n == 0 {

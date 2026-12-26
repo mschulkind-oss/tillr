@@ -29,6 +29,9 @@ type MoveReceipt struct {
 	// IntakeSource names the door that created an item when the record itself omits
 	// intake_source. Ignored on updates to existing items.
 	IntakeSource string
+	// RepairKind names the repair kind of an item the loop files. Only ApplyFiledAsRepair
+	// sets it, with IntakeSource generated; it is written once (see cutoffadmission.Decide).
+	RepairKind string
 	// ReserveApplyIntakeSource is set by the CLI apply face so records claiming any
 	// intake_source other than "apply" are refused as intake-source-reserved.
 	ReserveApplyIntakeSource bool

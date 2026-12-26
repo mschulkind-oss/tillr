@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -307,7 +308,7 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 		default:
 			return readFailure(scanErr)
 		}
-		if _, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); err != nil {
+		if _, err := item.ApplyFiledAsRepair(ctx, tx, env, Utility, cutoffadmission.RepairDefect); err != nil {
 			return err
 		}
 		created = true
@@ -409,7 +410,7 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	owned := []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")}
 	filing := invariants.Filing{
 		Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
-		Utility: Utility, Version: Version, Now: now,
+		Utility: Utility, Version: Version, Now: now, RepairKind: cutoffadmission.RepairDefect,
 		SeatMapped: func(seat string) bool {
 			p := l.currentPolicy()
 			return p == nil || len(p.SeatList(seat)) != 0

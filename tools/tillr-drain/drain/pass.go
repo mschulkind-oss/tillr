@@ -35,7 +35,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
-	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
@@ -6204,27 +6203,13 @@ var effectfulPassSteps = []effectfulPassStep{
 	},
 }
 
-// passItemBelowCutoff mirrors the planner's release-cutoff predicate while the planner's
-// already-loaded item rows are still in hand. The observer can then classify that snapshot
-// without opening another long state.db read transaction.
+// passItemBelowCutoff reports whether a planner row is held behind the milestone cutoff. It
+// is the planner's admission (cutoffadmission.Decide) applied to rows already in hand, so the
+// observer can classify that snapshot without opening another long state.db read
+// transaction. Membership here is the roadmap heading the cutoff names, as check-in keeps it.
 func passItemBelowCutoff(cutoff *heavy.MilestoneCutoff, row itemRow) bool {
-	if cutoff == nil || cutoff.Rank == "" {
-		return false
-	}
-	if strings.HasPrefix(row.ItemID, "fixer-") || strings.HasPrefix(row.ItemID, DefectItemPrefix) ||
-		triage.IsGeneratedRepair(row.ItemID) || IsReleaseStabilizationItem(row.ItemID) {
-		return false
-	}
-	if cutoff.Kind == "milestone" && cutoff.Milestone != "" && row.RoadmapMilestone == cutoff.Milestone {
-		return false
-	}
-	if cutoff.Kind == "item" && cutoff.ItemID != "" && row.ItemID == cutoff.ItemID {
-		return false
-	}
-	if row.Express && (row.Rank == "" || row.Rank <= cutoff.Rank) {
-		return false
-	}
-	return row.Rank == "" || row.Rank > cutoff.Rank
+	member := cutoff != nil && cutoff.Kind == "milestone" && cutoff.Milestone != "" && row.RoadmapMilestone == cutoff.Milestone
+	return milestoneCutoffHoldFor(cutoff, row, member) != ""
 }
 
 // observeCutoffStalled records whether the drain is stalled above an active milestone cutoff:

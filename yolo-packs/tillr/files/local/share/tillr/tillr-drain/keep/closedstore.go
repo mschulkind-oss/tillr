@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 )
 
 // ClosedStoreGrace is how long a loop must hold no handle on its store, continuously,
@@ -108,6 +109,7 @@ func (w *ClosedStoreWatch) fileDefect(at time.Time) func(context.Context, invari
 			Filing: invariants.Filing{
 				Store: w.Store, Prefix: drainmodel.DefectItemPrefix, Rank: "000", Seat: item.SeatBuild,
 				Utility: drainmodel.Utility, Version: drainmodel.Version, Now: at,
+				RepairKind: cutoffadmission.RepairDefect,
 			},
 		}, []invariants.Violation{v})
 		return err

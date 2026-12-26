@@ -10,6 +10,7 @@ import (
 	"time"
 
 	_ "github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -179,7 +180,7 @@ func TestInvariantDefectFileDeduplicatesAndWires(t *testing.T) {
 	ctx := context.Background()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t, seedItem("item-a", "in-progress", old), seedItem("item-b", "landed", old))
-	f := Filing{Store: path, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
+	f := Filing{Store: path, Prefix: "defect-", RepairKind: cutoffadmission.RepairDefect, Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
 	v := Violation{Kind: KindRunDead, Subject: "r1", Observed: "seen", Stalled: []string{"item-a", "item-b", "item-gone"}}
 	first, err := File(ctx, f, []Violation{v})
 	if err != nil || len(first) != 1 || !first[0].Created || len(first[0].Waiting) != 1 || first[0].Waiting[0] != "item-a" {
@@ -199,7 +200,7 @@ func TestInvariantDefectForUnmappedSeatDoesNotBlockItem(t *testing.T) {
 	ctx := context.Background()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t, seedItem("item-a", "in-queue", old))
-	f := Filing{Store: path, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch,
+	f := Filing{Store: path, Prefix: "defect-", RepairKind: cutoffadmission.RepairDefect, Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch,
 		SeatMapped: func(string) bool { return false }}
 	v := Violation{Kind: KindIdleLane, Subject: "item-a", Observed: "seen", Stalled: []string{"item-a"}}
 	got, err := File(ctx, f, []Violation{v})
@@ -366,7 +367,7 @@ func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
 		seedItem("item-e", "in-progress", old),
 		seedItem("item-f", "in-queue", old),
 	)
-	filing := Filing{Store: consumerStore, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
+	filing := Filing{Store: consumerStore, Prefix: "defect-", RepairKind: cutoffadmission.RepairDefect, Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
 	if _, err := Route(ctx, Routing{Root: consumerRoot, Filing: filing, ManagedKinds: CheckKinds}, allKinds); err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +411,7 @@ func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
 		seedItem("item-e", "in-progress", old),
 		seedItem("item-f", "in-queue", old),
 	)
-	tillrFiling := Filing{Store: tillrStore, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
+	tillrFiling := Filing{Store: tillrStore, Prefix: "defect-", RepairKind: cutoffadmission.RepairDefect, Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
 	if _, err := Route(ctx, Routing{Root: tillrRoot, Filing: tillrFiling, ManagedKinds: CheckKinds}, allKinds); err != nil {
 		t.Fatal(err)
 	}

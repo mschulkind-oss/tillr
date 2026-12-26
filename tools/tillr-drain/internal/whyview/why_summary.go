@@ -210,9 +210,10 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 	holds := map[string]*WhyHoldReason{}
 	cutoffTotal, cutoffAdmitted := 0, 0
 	for _, queued := range items {
-		pastCutoff := !admitted[queued.ItemID] && planner.MilestoneCutoffHold(cutoff, planner.ItemRow{
+		pastCutoff := planner.MilestoneCutoffHoldWithMembership(cutoff, planner.ItemRow{
 			ItemID: queued.ItemID, Rank: queued.Rank, RoadmapMilestone: queued.RoadmapMilestone, Express: queued.Express,
-		}) != ""
+			IntakeSource: queued.IntakeSource, RepairKind: queued.RepairKind,
+		}, admitted[queued.ItemID]) != ""
 		if out.Cutoff != nil {
 			cutoffTotal++
 			if !pastCutoff {
@@ -285,6 +286,7 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 
 type whySummaryItem struct {
 	ItemID, Rank, RoadmapMilestone, State string
+	IntakeSource, RepairKind              string
 	Express, Active                       bool
 }
 
@@ -292,7 +294,7 @@ func readWhySummaryItems(r *store.Reader) ([]whySummaryItem, error) {
 	rows, err := r.Query(`WITH active_items AS MATERIALIZED (
 		SELECT DISTINCT item_id FROM runs WHERE state IN ('staged','running','stopping') AND item_id IS NOT NULL
 	)
-	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), i.state, COALESCE(i.express, 0), a.item_id IS NOT NULL
+	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), i.state, COALESCE(i.express, 0), COALESCE(i.intake_source, ''), COALESCE(i.repair_kind, ''), a.item_id IS NOT NULL
 	FROM items i LEFT JOIN active_items a ON a.item_id = i.item_id
 	WHERE i.state IN ('in-queue','blocked') ORDER BY i.item_id`)
 	if err != nil {
@@ -302,7 +304,7 @@ func readWhySummaryItems(r *store.Reader) ([]whySummaryItem, error) {
 	var items []whySummaryItem
 	for rows.Next() {
 		var item whySummaryItem
-		if err := rows.Scan(&item.ItemID, &item.Rank, &item.RoadmapMilestone, &item.State, &item.Express, &item.Active); err != nil {
+		if err := rows.Scan(&item.ItemID, &item.Rank, &item.RoadmapMilestone, &item.State, &item.Express, &item.IntakeSource, &item.RepairKind, &item.Active); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
