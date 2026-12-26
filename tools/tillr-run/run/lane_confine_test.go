@@ -134,6 +134,57 @@ func TestLaneMountOpsCarvesOutSharedTier2Caches(t *testing.T) {
 	}
 }
 
+func TestLaneMountOpsCarvesOutTempDirs(t *testing.T) {
+	c, repo := laneFixture(t)
+	tmpDir := filepath.Join(repo, ".tillr", "ephemeral", "tr-123-1")
+	runTmpDir := filepath.Join(repo, ".tillr", "lanes", "item-a", "run-tmp")
+	goTmpDir := filepath.Join(repo, ".tillr", "ephemeral", "go-tmp")
+	env := []string{
+		"TMPDIR=" + tmpDir,
+		"TILLR_RUN_TMPDIR=" + runTmpDir,
+		"GOTMPDIR=" + goTmpDir,
+	}
+	c.TempDirs = laneTempDirs(env)
+	ops := laneMountOps(c)
+	idx := func(dst string, ro bool) int {
+		for i, m := range ops {
+			if m.Dst == dst && m.ReadOnly == ro {
+				return i
+			}
+		}
+		t.Fatalf("missing mount %s ro=%v in %+v", dst, ro, ops)
+		return -1
+	}
+	tillr := idx(filepath.Join(repo, ".tillr"), true)
+	for _, dir := range []string{tmpDir, runTmpDir, goTmpDir} {
+		if idx(dir, false) < tillr {
+			t.Fatalf("writable temp dir %s precedes the read-only .tillr mount", dir)
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Fatalf("expected temp dir %s to be created before sandbox setup: %v", dir, err)
+		}
+	}
+
+	// Read-only lane runs must still mount TMPDIR under .tillr/ephemeral writable,
+	// while never mounting a temp dir inside TargetDir writable.
+	c.ReadOnly = true
+	insideTarget := filepath.Join(c.TargetDir, "evil-tmp")
+	c.TempDirs = append(c.TempDirs, insideTarget)
+	roOps := laneMountOps(c)
+	foundTmp := false
+	for _, m := range roOps {
+		if m.Dst == tmpDir && !m.ReadOnly {
+			foundTmp = true
+		}
+		if m.Dst == insideTarget && !m.ReadOnly {
+			t.Fatalf("read-only lane mounted temp dir inside TargetDir writable: %+v", m)
+		}
+	}
+	if !foundTmp {
+		t.Fatalf("read-only lane did not mount TMPDIR %s writable in %+v", tmpDir, roOps)
+	}
+}
+
 func TestConfinementFallbackDiagnosticIsStructured(t *testing.T) {
 	dir := t.TempDir()
 	if err := recordConfinementFallback(dir, "run-9", "CLONE_NEWPID|CLONE_NEWNS unavailable: operation not permitted"); err != nil {

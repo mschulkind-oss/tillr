@@ -188,3 +188,72 @@ func TestPiExitTwoAfterProviderActivityStillRecordsAlarms(t *testing.T) {
 		t.Fatal("exit 2 after provider activity recorded no extraction alarm")
 	}
 }
+
+func TestAgyPreTurnRefusalRecordsNoExtractionAlarms(t *testing.T) {
+	ensureTestRunBin(t)
+	s, root := leaseFixture(t)
+	laneRoot := filepath.Join(root, "lanes")
+	laneDir := filepath.Join(laneRoot, "lane-1")
+	workDir := filepath.Join(laneDir, "worktree")
+	binDir := filepath.Join(root, "bin")
+	for _, d := range []string{workDir, binDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePreflightLane(t, laneDir, minimalPiBrief)
+	// Fake agy that must never start because mktemp fails before the first turn.
+	fakeAgy := "#!/bin/sh\nprintf '%s\\n' 'provider must not start' >&2\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(fakeAgy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Fake mktemp that fails with EROFS before agy is ever launched.
+	fakeMktemp := "#!/bin/sh\nprintf '%s\\n' 'mktemp: Read-only file system' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "mktemp"), []byte(fakeMktemp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TILLR_TRACE_DIR", filepath.Join(root, "trace"))
+
+	backendsDir, err := filepath.Abs("../backends")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := "run-agy-mktemp-refusal"
+	env, err := run.Exec(context.Background(), s, run.Request{
+		RunID:          runID,
+		ItemID:         "item-1",
+		LaneID:         "lane-1",
+		Backend:        "agy",
+		WorkingDir:     "worktree",
+		EndingContract: `{"kind":"finish_node","required_tools":["finish_node"]}`,
+		Command:        []string{filepath.Join(backendsDir, "agy", "run-agy"), "--backend", "agy", "--model", "fixture/model"},
+	}, run.ExecOptions{
+		LaneRoot:    laneRoot,
+		BackendsDir: backendsDir,
+		Now:         time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.ExitCode == nil || *rec.ExitCode != 2 {
+		got := -1
+		if rec.ExitCode != nil {
+			got = *rec.ExitCode
+		}
+		rawLog, _ := os.ReadFile(filepath.Join(laneDir, runID+".log"))
+		t.Fatalf("pre-turn refusal exit = %d, want 2 (log=%q)", got, string(rawLog))
+	}
+	marker, err := os.ReadFile(filepath.Join(run.ScratchDir(laneDir, runID), "side-duties", run.PreflightRefusedFile))
+	if err != nil || !strings.Contains(string(marker), "cannot create scratch file") {
+		t.Fatalf("preflight marker missing or wrong: %v %q", err, marker)
+	}
+	if active := sideDutyFailures(t, s); len(active) != 0 {
+		t.Fatalf("pre-turn agy refusal recorded extraction alarms: %v", active)
+	}
+}

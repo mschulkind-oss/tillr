@@ -53,6 +53,26 @@ func sharedCacheDirs(laneRoot string, env []string) []string {
 	return dirs
 }
 
+// laneTempDirs collects TMPDIR, TILLR_RUN_TMPDIR, and GOTMPDIR from env so confined
+// lane runs keep their scratch temp directories writable even when nested under .tillr.
+func laneTempDirs(env []string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, key := range []string{"TMPDIR", "TILLR_RUN_TMPDIR", "GOTMPDIR"} {
+		d := strings.TrimSpace(lookupEnvValue(env, key))
+		if d == "" {
+			continue
+		}
+		clean := filepath.Clean(d)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		dirs = append(dirs, clean)
+	}
+	return dirs
+}
+
 // canonicalPathWithMissing resolves symlinks on the longest existing ancestor of p
 // and rejoins any not-yet-created tail, so isUnder checks work before os.MkdirAll.
 func canonicalPathWithMissing(p string) string {
@@ -101,6 +121,7 @@ type LaneConfinement struct {
 	TraceDir    string
 	ShimLogDir  string
 	CacheDirs   []string
+	TempDirs    []string
 	ReadOnly    bool
 }
 
@@ -139,20 +160,22 @@ func laneMountOps(c LaneConfinement) []MountOp {
 		ro := c.ReadOnly && dir == targetCanon && targetCanon != artifactCanon
 		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: ro})
 	}
-	for _, dir := range c.CacheDirs {
-		if dir == "" {
-			continue
+	for _, group := range [][]string{c.CacheDirs, c.TempDirs} {
+		for _, dir := range group {
+			if dir == "" {
+				continue
+			}
+			dir = canonicalPathWithMissing(dir)
+			if seen[dir] || !isUnder(dir, tillrDir) {
+				continue
+			}
+			if c.ReadOnly && targetCanon != "" && (dir == targetCanon || isUnder(dir, targetCanon)) {
+				continue
+			}
+			seen[dir] = true
+			_ = os.MkdirAll(dir, 0o755)
+			mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: false})
 		}
-		dir = canonicalPathWithMissing(dir)
-		if seen[dir] || !isUnder(dir, tillrDir) {
-			continue
-		}
-		if c.ReadOnly && targetCanon != "" && (dir == targetCanon || isUnder(dir, targetCanon)) {
-			continue
-		}
-		seen[dir] = true
-		_ = os.MkdirAll(dir, 0o755)
-		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: false})
 	}
 	if c.ReadOnly && targetCanon != "" && targetCanon != artifactCanon && !seen[targetCanon] {
 		if exists(targetCanon) {
@@ -248,6 +271,7 @@ func confineLaneRun(cmd *exec.Cmd, laneRoot, artifactDir, briefDir, workDir, dur
 		TraceDir:    lookupEnvValue(env, "TILLR_TRACE_DIR"),
 		ShimLogDir:  shimLogDir,
 		CacheDirs:   sharedCacheDirs(laneRoot, env),
+		TempDirs:    laneTempDirs(env),
 		ReadOnly:    lookupEnvValue(env, "TILLR_ACCESS") == AccessReadOnly,
 	}
 	reason, err := prepareLaneConfinementCmd(cmd, c)

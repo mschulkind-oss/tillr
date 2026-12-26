@@ -157,7 +157,7 @@ if [ "$probe" -eq 1 ]; then
     if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
         set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
     fi
-    probe_prompt=$(mktemp "${TMPDIR:-/tmp}/tillr-probe-prompt.XXXXXX") || refuse "cannot create scratch file for probe prompt"
+    probe_prompt=$(mktemp "${TMPDIR:-/tmp}/tillr-probe-prompt.XXXXXX") || refuse_preflight "cannot create scratch file for probe prompt"
     printf 'Reply with one word: ok. Do not use any tools.\n' > "$probe_prompt"
     probe_rc=0
     run_probe_harness agy "$probe_prompt" "$@" || probe_rc=$?
@@ -168,7 +168,7 @@ fi
 err=$(lane_path "$brief" stream.err)
 # A continuation replaces only the first prompt, never the staged brief.
 if [ "${TILLR_SESSION_MODE:-new}" = resume ] && [ -z "${TILLR_RESUME_PROMPT_FILE:-}" ]; then
-    refuse "resume mode requires TILLR_RESUME_PROMPT_FILE"
+    refuse_preflight "resume mode requires TILLR_RESUME_PROMPT_FILE"
 fi
 prompt=${TILLR_RESUME_PROMPT_FILE:-$brief}
 
@@ -271,9 +271,9 @@ conv_id=
 turn_prompt=$prompt
 nudge_file=$(lane_path "$brief" ending-nudge.md)
 audit_verify=$(lane_path "$brief" audit-verify.json)
-turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse "cannot create scratch file for the turn envelope"
-fifo=$(mktemp -u "${TMPDIR:-/tmp}/run-agy-fifo.XXXXXX") || refuse "cannot create scratch fifo for live stream"
-mkfifo "$fifo" || refuse "cannot create fifo for live stream"
+turn_out=$(mktemp "${TMPDIR:-/tmp}/run-agy-turn.XXXXXX") || refuse_preflight "cannot create scratch file for the turn envelope"
+fifo=$(mktemp -u "${TMPDIR:-/tmp}/run-agy-fifo.XXXXXX") || refuse_preflight "cannot create scratch fifo for live stream"
+mkfifo "$fifo" || refuse_preflight "cannot create fifo for live stream"
 audit_tmp=
 cleanup_turn_files() {
     rm -f -- "$turn_out" "$fifo" ${audit_tmp:+"$audit_tmp"}
