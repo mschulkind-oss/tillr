@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/backgroundtask"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
@@ -702,8 +703,12 @@ type Loop struct {
 	passTimer            *loopPassTimer
 	beforeRecordLoopPass func()
 	processCPUTelemetry  loopTelemetryTrackers
-	procRoot             string
-	selfPID              int
+	// spendReport and tmpSweep are report-only or housekeeping work kept off the
+	// synchronous startup and dispatch path; see backgroundtask.Task.
+	spendReport backgroundtask.Task
+	tmpSweep    backgroundtask.Task
+	procRoot    string
+	selfPID     int
 	// keepWAL and walKeeper are the store's checkpoint owner, lastCheckpoint is the clock
 	// reading of its last checkpoint, restartPending is whether that cycle left the log
 	// unrestarted, notRestarted counts consecutive log.not-restarted outcomes, and
@@ -1291,6 +1296,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			result, err = faultResult(result, heartbeatErr)
 		}
 		l.waitProcessCPU()
+		l.spendReport.Wait()
+		l.tmpSweep.Wait()
 	}()
 	// Deferred calls run last-first: the end-runs sweep below runs after the
 	// examinations are cancelled and drained, so a wall continuation an
@@ -1346,14 +1353,17 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.reportf("%s\n", line)
 	}
 	// Cost is observation only. An unavailable measurement is explicit, but
-	// cannot withhold work that the planner would otherwise dispatch.
-	if window, err := spend.Read(ctx, l.cfg.Store, l.cfg.Now()); err != nil {
-		l.reportf("loop: spend, last 24h: unavailable: %v\n", err)
-		l.recordSideDutyFailure(ctx, "spend-report", fmt.Sprintf("loop 24h spend report unavailable: %v", err))
-	} else {
-		l.reportf("loop: %s\n", window)
-		l.clearSideDutyFailure(ctx, "spend-report")
-	}
+	// cannot withhold work that the planner would otherwise dispatch, so the
+	// 24-hour window is read in the background and joined when the loop exits.
+	l.spendReport.Trigger(func() {
+		if window, err := spend.Read(ctx, l.cfg.Store, l.cfg.Now()); err != nil {
+			l.reportf("loop: spend, last 24h: unavailable: %v\n", err)
+			l.recordSideDutyFailure(ctx, "spend-report", fmt.Sprintf("loop 24h spend report unavailable: %v", err))
+		} else {
+			l.reportf("loop: %s\n", window)
+			l.clearSideDutyFailure(ctx, "spend-report")
+		}
+	})
 	l.checkBuildMetadata(ctx)
 	if err := l.startDefinition(ctx); err != nil {
 		return faultResult(result, err)
@@ -1537,9 +1547,13 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		endCPU := pt.StartPhase("record_process_cpu")
 		l.recordProcessCPUIfDue(ctx)
 		endCPU()
-		if err := l.sweepStaleTmpDirsIfDue(); err != nil {
-			l.reportf("loop: tmp sweep: %v\n", err)
-		}
+		// The /tmp sweep is housekeeping; it runs in the background so a due sweep
+		// never delays this pass's dispatch.
+		l.tmpSweep.Trigger(func() {
+			if err := l.sweepStaleTmpDirsIfDue(); err != nil {
+				l.reportf("loop: tmp sweep: %v\n", err)
+			}
+		})
 		l.sweepStaleLoopPresenceIfDue(ctx)
 		l.mu.Lock()
 		dispatched := result.Dispatched
