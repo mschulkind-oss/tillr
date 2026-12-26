@@ -837,7 +837,7 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 	var checks []HeavyCheck
 	for _, check := range proof.checks {
 		id := check["check_id"]
-		if check["result"] == string(checkresult.Pass) && id != "" && !fixer.IsNamedGoTestSelector(id) {
+		if check["result"] == string(checkresult.Pass) && id != "" {
 			ids = append(ids, id)
 			checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
 		}
@@ -886,7 +886,7 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 	provedIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
-		if id == "" || fixer.IsNamedGoTestSelector(id) {
+		if id == "" {
 			continue
 		}
 		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
