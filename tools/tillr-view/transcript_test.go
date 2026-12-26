@@ -655,6 +655,26 @@ func TestTranscriptReadsTheClaudeBackendsStream(t *testing.T) {
 	}
 }
 
+func TestTranscriptSurfacesADecodeErrorInsteadOfSilentTruncation(t *testing.T) {
+	h := newTranscriptHarness(t)
+	h.writeLog(
+		`{"type":"session","version":3,"id":"s-1","timestamp":"1970-01-01T00:00:02.000Z","cwd":"/work"}`,
+		`{"type":]}`,
+		`{"type":"result","num_turns":1,"duration_ms":25}`,
+	)
+
+	got := h.page(transcriptQuery{Limit: 50})
+	if len(got.Entries) != 1 || got.Entries[0].Kind != entryNotice {
+		t.Fatalf("entries before the decode error = %s, want the session notice", kinds(got.Entries))
+	}
+	if got.Sources.Log.State != stateUnreadable || !strings.Contains(got.Sources.Log.Note, "decode") {
+		t.Fatalf("log source is %+v, want a named decode error", got.Sources.Log)
+	}
+	if got.EpistemicState != stateUnreadable || !strings.Contains(got.Note, "log") {
+		t.Fatalf("transcript is %q/%q, want an unreadable log report", got.EpistemicState, got.Note)
+	}
+}
+
 // TestTranscriptSaysWhenALogYieldsNothing pins that a present log with no recognized line
 // reports it, with the count, rather than looking like a run that said nothing.
 func TestTranscriptSaysWhenALogYieldsNothing(t *testing.T) {

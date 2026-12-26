@@ -1100,9 +1100,23 @@ func (obs *observations) transcript(run storeRun, query transcriptQuery) transcr
 		walk.keepLast = true
 	}
 	page := walk.run()
+	var sourceErrors []string
+	for _, source := range sources {
+		if source.err == nil {
+			continue
+		}
+		source.state = stateUnreadable
+		source.note = fmt.Sprintf("decode stopped at byte %d: %v", source.offset, source.err)
+		sourceErrors = append(sourceErrors, fmt.Sprintf("%s at byte %d: %v", source.name, source.offset, source.err))
+	}
+	out.Sources = transcriptSourcesOf(sources)
+	if len(sourceErrors) > 0 {
+		out.EpistemicState = stateUnreadable
+		out.Note = "the transcript stopped reading because its source could not be decoded: " + strings.Join(sourceErrors, "; ")
+	}
 	// a log that is there and was read to its end without one line it recognized is a gap, and
 	// the count says how much was dropped, so it cannot pass for a run that said nothing
-	if log := sources[1]; log.state == statePresent && log.done && log.lines > 0 && log.produced == 0 {
+	if log := sources[1]; log.err == nil && log.state == statePresent && log.done && log.lines > 0 && log.produced == 0 {
 		out.Sources.Log.State = stateUnparsed
 		out.Sources.Log.Note = fmt.Sprintf("%d lines were read and none was a message, a tool call or a notice this reader knows", log.lines)
 		out.EpistemicState = stateUnobservedSeam

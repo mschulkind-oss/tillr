@@ -467,18 +467,35 @@ func (e *Engine) ingestTicket(ctx context.Context, t contract.ExternalTicket, co
 		}
 
 		// Check if this item was deduplicated by Layer 2 (dedup_key / words_hash) and already has a link.
-
-		var existingLinkCount int
-		if err := tx.Reader().QueryRow(
-			`SELECT count(*) FROM external_ticket_links WHERE bridge_name = ? AND external_id = ? AND direction = 'inbound' AND item_id = ?`,
+		// A prior landed cycle deactivates its link; matching the same item again reuses and
+		// reactivates that row so the external ticket keeps one active inbound lifecycle link.
+		var existingLinkID string
+		linkErr := tx.Reader().QueryRow(
+			`SELECT link_id FROM external_ticket_links
+			 WHERE bridge_name = ? AND external_id = ? AND direction = 'inbound' AND item_id = ?
+			 ORDER BY active DESC, updated_at DESC, link_id
+			 LIMIT 1`,
 			e.bridge.Name, t.ExternalID, itemID,
-		).Scan(&existingLinkCount); err != nil {
-			return err
-		}
-		if existingLinkCount > 0 {
-			// Ensure it is active if it wasn't just deactivated, or if Layer 2 returned an existing item.
+		).Scan(&existingLinkID)
+		if linkErr == nil {
+			if _, err := tx.Exec(`
+				UPDATE external_ticket_links
+				SET active = 1,
+					external_url = ?, external_project = ?, external_status = ?,
+					thread_id = ?, reply_to_id = ?,
+					last_seen_cursor = CASE WHEN ? != '' THEN ? ELSE last_seen_cursor END,
+					updated_at = ?
+				WHERE link_id = ?`,
+				t.URL, t.Project, t.Status, threadID, replyToID,
+				eventCursor, eventCursor, nowUnix, existingLinkID,
+			); err != nil {
+				return err
+			}
 			out = ticketOutcome{Deduplicated: true, ItemID: itemID}
 			return nil
+		}
+		if !errors.Is(linkErr, sql.ErrNoRows) {
+			return linkErr
 		}
 
 		linkID := fmt.Sprintf("lnk-%s-%s-%s", e.bridge.Name, t.ExternalID, itemID)

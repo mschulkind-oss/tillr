@@ -437,6 +437,74 @@ func TestIngestTicketEchoSuppressionAndAtomicPersistence(t *testing.T) {
 	}
 }
 
+func TestIngestTicketReactivatesInactiveLinkOnLayer2Dedup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, st := setupUnitTestRepoAndStore(t)
+	eng, err := New(Options{
+		RepoRoot: repo,
+		Store:    st,
+		Bridge:   unitBridge("gh"),
+		Client:   &stubClient{},
+		Now:      func() time.Time { return time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ticket := contract.ExternalTicket{
+		ExternalID: "101",
+		Title:      "Keep the existing intake link",
+		Body:       "The same request must remain linked after a replay.",
+		Kind:       "bug",
+		Status:     "open",
+		Reporter:   "alice",
+	}
+	first, err := eng.ingestTicket(ctx, ticket, nil, "", "", "c1")
+	if err != nil {
+		t.Fatalf("first ingest: %v", err)
+	}
+	if !first.Created || first.ItemID == "" {
+		t.Fatalf("first ingest = %+v, want one created item", first)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`UPDATE external_ticket_links SET active = 0 WHERE bridge_name = ? AND external_id = ? AND item_id = ?`,
+			"gh", ticket.ExternalID, first.ItemID,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("deactivate link: %v", err)
+	}
+
+	second, err := eng.ingestTicket(ctx, ticket, nil, "", "", "c2")
+	if err != nil {
+		t.Fatalf("deduplicated ingest: %v", err)
+	}
+	if !second.Deduplicated || second.Created || second.ItemID != first.ItemID {
+		t.Fatalf("deduplicated ingest = %+v, want item %s", second, first.ItemID)
+	}
+
+	var active, inactive int
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(
+			`SELECT count(*) FROM external_ticket_links WHERE bridge_name = ? AND external_id = ? AND item_id = ? AND direction = 'inbound' AND active = 1`,
+			"gh", ticket.ExternalID, first.ItemID,
+		).Scan(&active); err != nil {
+			return err
+		}
+		return r.QueryRow(
+			`SELECT count(*) FROM external_ticket_links WHERE bridge_name = ? AND external_id = ? AND item_id = ? AND direction = 'inbound' AND active = 0`,
+			"gh", ticket.ExternalID, first.ItemID,
+		).Scan(&inactive)
+	}); err != nil {
+		t.Fatalf("read link states: %v", err)
+	}
+	if active != 1 || inactive != 0 {
+		t.Fatalf("matching link states active=%d inactive=%d, want active=1 inactive=0", active, inactive)
+	}
+}
+
 func TestIngestTicket3LayerDedupAndReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
