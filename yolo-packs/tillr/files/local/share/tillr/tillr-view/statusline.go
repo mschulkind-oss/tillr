@@ -428,12 +428,10 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		} else {
 			out.ExpressTargetLanes = running.Lanes.Express.Total
 		}
-		out.OrdinaryCapacity = readiness.CapacityPool{Workers: out.RunningLanes, Examining: running.Lanes.Examining,
-			Reserved: max(0, running.Lanes.Ordinary.Leased-out.RunningLanes), Limit: out.TargetLanes}
-		out.OrdinaryCapacity.SetOccupied()
-		out.ExpressCapacity = readiness.CapacityPool{Workers: out.ExpressRunningLanes,
-			Reserved: max(0, running.Lanes.Express.Leased-out.ExpressRunningLanes), Limit: out.ExpressTargetLanes}
-		out.ExpressCapacity.SetOccupied()
+		out.OrdinaryCapacity = readiness.ProjectCapacity(out.RunningLanes, running.Lanes.Examining,
+			max(0, running.Lanes.Ordinary.Leased-out.RunningLanes), out.TargetLanes)
+		out.ExpressCapacity = readiness.ProjectCapacity(out.ExpressRunningLanes, 0,
+			max(0, running.Lanes.Express.Leased-out.ExpressRunningLanes), out.ExpressTargetLanes)
 
 		activeItems := make(map[string]bool, len(running.Active))
 		for _, run := range running.Active {
@@ -456,7 +454,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		if cutoff != nil {
 			out.Cutoff = cutoff.Target
 			// Queue candidates already exclude items blocked by state or dependency.
-			out.PastCutoff = out.Queued - *admittedQueued
+			out.PastCutoff = readiness.PastCutoffCount(out.Queued, *admittedQueued)
 		}
 		out.Blocked = blocked
 		if err := readStatuslineQueueHolds(r, queue, now, &out); err != nil {

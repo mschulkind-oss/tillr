@@ -56,15 +56,16 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now 
 	}
 	out.QueueInputSeq = seq
 	out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held
-	out.QueueBuckets = make(map[string]int, len(holdrules.Buckets))
-	for _, bucket := range holdrules.Buckets {
-		out.QueueBuckets[string(bucket)] = 0
-	}
-	out.QueueBuckets[string(holdrules.BucketReady)] = summary.Runnable
+	buckets := readiness.QueueBuckets()
+	readiness.AddQueueBucket(buckets, holdrules.BucketReady, summary.Runnable)
 	for _, h := range summary.Holds {
 		out.QueueHolds = append(out.QueueHolds, statuslineQueueHold(h))
 		bucket := holdrules.For(h.Reason).Bucket
-		out.QueueBuckets[string(bucket)] += h.Count
+		readiness.AddQueueBucket(buckets, bucket, h.Count)
+	}
+	out.QueueBuckets = make(map[string]int, len(buckets))
+	for bucket, count := range buckets {
+		out.QueueBuckets[string(bucket)] = count
 	}
 	return nil
 }

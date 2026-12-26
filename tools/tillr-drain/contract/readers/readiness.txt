@@ -1,6 +1,10 @@
 CheckNoLaneHold
 ClassifyCircuitBreakerKind
 CapacityPool
+ProjectCapacity
+QueueBuckets
+AddQueueBucket
+PastCutoffCount
 DispositionCacheStatus
 ClassifyQueue
 Edge

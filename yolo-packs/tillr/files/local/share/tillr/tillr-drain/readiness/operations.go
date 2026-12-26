@@ -3,6 +3,7 @@ package readiness
 import (
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -19,6 +20,37 @@ type CapacityPool struct {
 // SetOccupied derives the total from the disjoint slot classes.
 func (p *CapacityPool) SetOccupied() {
 	p.Occupied = p.Workers + p.Examining + p.Reserved
+}
+
+// ProjectCapacity constructs the shared disjoint worker-capacity projection.
+func ProjectCapacity(workers, examining, reserved, limit int) CapacityPool {
+	pool := CapacityPool{Workers: workers, Examining: examining, Reserved: reserved, Limit: limit}
+	pool.SetOccupied()
+	return pool
+}
+
+// QueueBuckets returns the closed five-bucket queue projection with zeroes included.
+func QueueBuckets() map[holdrules.Bucket]int {
+	buckets := make(map[holdrules.Bucket]int, len(holdrules.Buckets))
+	for _, bucket := range holdrules.Buckets {
+		buckets[bucket] = 0
+	}
+	return buckets
+}
+
+// AddQueueBucket adds count to a queue bucket, ignoring values outside the closed vocabulary.
+func AddQueueBucket(buckets map[holdrules.Bucket]int, bucket holdrules.Bucket, count int) {
+	for _, known := range holdrules.Buckets {
+		if bucket == known {
+			buckets[bucket] += count
+			return
+		}
+	}
+}
+
+// PastCutoffCount returns the queue rows outside the admitted set.
+func PastCutoffCount(total, admitted int) int {
+	return max(0, total-admitted)
 }
 
 // DispositionCacheStatus names the evidence quality of the cached queue projection.

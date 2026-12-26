@@ -51,9 +51,21 @@ func TestDispositionCacheStatusFlagsStaleAndPartial(t *testing.T) {
 }
 
 func TestCapacityPoolOccupiedIsDisjointSum(t *testing.T) {
-	pool := CapacityPool{Workers: 2, Examining: 4, Reserved: 1, Limit: 10}
-	pool.SetOccupied()
+	pool := ProjectCapacity(2, 4, 1, 10)
 	if pool.Occupied != 7 {
 		t.Fatalf("occupied = %d, want workers + examining + reserved = 7", pool.Occupied)
+	}
+}
+
+func TestQueueBucketsUseClosedFiveBucketProjection(t *testing.T) {
+	buckets := QueueBuckets()
+	AddQueueBucket(buckets, "ready", 2)
+	AddQueueBucket(buckets, "waiting", 1)
+	AddQueueBucket(buckets, "unknown", 9)
+	if len(buckets) != 5 || buckets["ready"] != 2 || buckets["waiting"] != 1 || buckets["faulted"] != 0 {
+		t.Fatalf("queue buckets = %v, want the five canonical buckets with unknown values ignored", buckets)
+	}
+	if got := PastCutoffCount(7, 4); got != 3 {
+		t.Fatalf("past-cutoff = %d, want 3", got)
 	}
 }

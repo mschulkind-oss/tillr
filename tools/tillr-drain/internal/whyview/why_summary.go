@@ -87,16 +87,13 @@ func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Tim
 	if err != nil {
 		return out, storelog.ReadFailure(err)
 	}
+	out.Buckets = readiness.QueueBuckets()
 	if plan != nil {
 		cacheStatus, ageMS, err := readiness.DispositionCacheStatus(r, now)
 		if err != nil {
 			return out, storelog.ReadFailure(err)
 		}
 		out.Disposition = &WhyDispositionSummary{InputSeq: plan.InputSeq, AgeMS: ageMS, Complete: plan.Complete, CacheStatus: cacheStatus}
-		out.Buckets = make(map[holdrules.Bucket]int, len(holdrules.Buckets))
-		for _, bucket := range holdrules.Buckets {
-			out.Buckets[bucket] = 0
-		}
 	}
 	if plan != nil || out.Cutoff != nil {
 		if err := out.readQueue(r, state.Cutoff, plan); err != nil {
@@ -193,8 +190,8 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	out.Capacity.Ordinary.SetOccupied()
-	out.Capacity.Express.SetOccupied()
+	out.Capacity.Ordinary = readiness.ProjectCapacity(out.Capacity.Ordinary.Workers, out.Capacity.Ordinary.Examining, out.Capacity.Ordinary.Reserved, out.Capacity.Ordinary.Limit)
+	out.Capacity.Express = readiness.ProjectCapacity(out.Capacity.Express.Workers, out.Capacity.Express.Examining, out.Capacity.Express.Reserved, out.Capacity.Express.Limit)
 	return nil
 }
 
@@ -211,12 +208,16 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 		}
 	}
 	holds := map[string]*WhyHoldReason{}
+	cutoffTotal, cutoffAdmitted := 0, 0
 	for _, queued := range items {
 		pastCutoff := !admitted[queued.ItemID] && planner.MilestoneCutoffHold(cutoff, planner.ItemRow{
 			ItemID: queued.ItemID, Rank: queued.Rank, RoadmapMilestone: queued.RoadmapMilestone, Express: queued.Express,
 		}) != ""
-		if pastCutoff {
-			out.Cutoff.PastCutoff++
+		if out.Cutoff != nil {
+			cutoffTotal++
+			if !pastCutoff {
+				cutoffAdmitted++
+			}
 		}
 		if plan == nil {
 			continue
@@ -235,7 +236,7 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 					h = &WhyHoldReason{Reason: reason, Bucket: holdrules.BucketWaiting}
 					holds[reason] = h
 				}
-				out.Buckets[h.Bucket]++
+				readiness.AddQueueBucket(out.Buckets, h.Bucket, 1)
 				h.Count++
 				if len(h.Examples) < 3 {
 					h.Examples = append(h.Examples, queued.ItemID)
@@ -249,7 +250,7 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 			continue
 		}
 		if entry.Runnable {
-			out.Buckets[holdrules.BucketReady]++
+			readiness.AddQueueBucket(out.Buckets, holdrules.BucketReady, 1)
 			continue
 		}
 		reason := entry.Hold.Reason
@@ -260,11 +261,14 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 			h = &WhyHoldReason{Reason: reason, Bucket: holdrules.For(reason).Bucket}
 			holds[reason] = h
 		}
-		out.Buckets[h.Bucket]++
+		readiness.AddQueueBucket(out.Buckets, h.Bucket, 1)
 		h.Count++
 		if len(h.Examples) < 3 {
 			h.Examples = append(h.Examples, queued.ItemID)
 		}
+	}
+	if out.Cutoff != nil {
+		out.Cutoff.PastCutoff = readiness.PastCutoffCount(cutoffTotal, cutoffAdmitted)
 	}
 	for _, h := range holds {
 		out.HoldsByReason = append(out.HoldsByReason, *h)
