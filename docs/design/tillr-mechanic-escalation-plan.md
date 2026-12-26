@@ -2,7 +2,7 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-25
+updated: 2026-12-26
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
@@ -24,6 +24,16 @@ vantage:
 Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; `s1`, `s3`, and `s9` carry `Cancelled by ruling:` markers so sync closes any open stored item and does not queue them again. Tasks `s4`–`s8` have no open questions; `s5` is the explicit gated revert slice, never an automatic repair route. `s9` is already satisfied by `Policy.CheckEscalate` (`3ec96100`) and owns no code change or dispatch.
 
 [`D-MC12`](./tillr-mechanic-escalation.md#D-MC12) (2026-12-25, designer) is not one of the tasks below. A filed request builds it: only a valid verdict spends the retry breaker's mechanic allowance, and a run that ended without one is re-armed within limits. The work is in `settleBreakerTriage` ([`workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go)), `readBreakerTriages` and `BreakerTriageDecision` ([`breaker_triage.go`](../../tools/tillr-drain/internal/planner/breaker_triage.go)), and the `triage_breaker` event in [`run-recovery.sm`](../../tools/tillr-drain/internal/runrecovery/run-recovery.sm) with its generated Go and [transition table](../reference/run-recovery-transitions.md). The new event kind follows invariant 5.
+
+[`D-MC13`](./tillr-mechanic-escalation.md#D-MC13) (2026-12-26, designer) is not one of the tasks below either. A filed request builds it: a mechanic retry is bound to one edit revision, one commit and named findings, as [What a mechanic retry is bound to](./tillr-mechanic-escalation.md#what-a-mechanic-retry-is-bound-to) describes. The work reaches these places:
+
+- **Verdict and briefs:** the `findings` field in [`mechanic_verdict.go`](../../tools/tillr-run/run/mechanic_verdict.go), and the mechanic and retry briefs in [`stage.go`](../../tools/tillr-drain/drain/stage.go).
+- **Refusal record:** the `unmet_criteria` list, filled where [`judge.go`](../../tools/tillr-drain/drain/judge.go) builds the verifier's refusal findings.
+- **Capture and stamp:** `BreakerTriageDecision` and `BreakerTriage` in [`breaker_triage.go`](../../tools/tillr-drain/internal/planner/breaker_triage.go), the `Decision` fields in [`types.go`](../../tools/tillr-drain/internal/planner/types.go), and `settleBreakerTriage` in [`workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go). `item.CurrentEditRevision` reads the revision.
+- **Check and start:** `BreakerRetryBrief` and `MechanicResetSince` in [`breaker_triage.go`](../../tools/tillr-drain/internal/planner/breaker_triage.go), both the ordinary and the conflict-answer paths that call `BreakerRetryBrief` in [`plan.go`](../../tools/tillr-drain/internal/planner/plan.go), and [`retry_candidate.go`](../../tools/tillr-drain/drain/retry_candidate.go). `MechanicResetSince` must still prevent resuming the old session. `retryCandidate` returns nothing for a gate refusal, so this retry needs a wider lookup.
+- **Spend:** `recordDispatchStaged` in [`start_stage.go`](../../tools/tillr-drain/drain/start_stage.go). The new `drain.breaker-retry-spent` event follows invariant 5.
+- **Generation:** reuse the attempt filter in [`repeated_ending.go`](../../tools/tillr-drain/internal/runhistory/repeated_ending.go). Event sequence numbers alone cannot define a generation, because resets read from the `retries` and `request_amendments` tables carry sequence number 0.
+- **Existing tests that change:** `TestBreakerRetryWithBriefStartsFreshWorkerSession` expects the retry to start on the trunk, and the `retry once` case of `TestBreakerMechanicSettlement` retries a token-only trip with no refusal. Both are in [`breaker_triage_test.go`](../../tools/tillr-drain/drain/breaker_triage_test.go).
 
 Key live-tree invariants that every task must preserve:
 

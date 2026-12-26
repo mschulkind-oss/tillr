@@ -2,7 +2,7 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain"
 status: accepted
 stage: DECIDED
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - tillr
   - drain
@@ -446,6 +446,7 @@ Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md
 | <a id="D-MC10"></a>[`D-MC10`](#D-MC10) | **Designer's sequencing decision, reconciled 2026-12-22.** Keep Tasks `s1`–`s8`; `s9` is satisfied by the global escalation-policy rule. The remaining question-free work is `s4`–`s8`; `s5` is an explicit gated recovery tool and is never an automatic threshold action. | 2026-11-27, amended 2026-12-22 | [Build Slices](#build-slices) | Partly (`s1`–`s3` built; five tasks remain) |
 | <a id="D-MC11"></a>[`D-MC11`](#D-MC11) | **Designer's decision (from an operator request); the owner may overturn this.** Narrow [`D-MC5`](#D-MC5): an `item.conflict` event with `status == "answered"` starts a new convergence epoch only the first time that answer is recorded for the item. Two events carry the same answer when `conflict_id`, `design_run_id`, `design_answer_run_id`, `design_answer` and `answer_detail` are all equal. Compare with every earlier `answered` event for the item, not only the previous one, because a `closed` event usually sits between two copies. Commit fields such as `objector_head_sha`, `answer_head` and `cut_sha` are left out: they change when the drain moves or drops a commit, not when someone answers. A new conflict or a new design run's answer still starts an epoch. The refusal count (`resetsEpoch` in `tools/tillr-drain/internal/mechanic/readings.go`) and `tillr item show` (`currentMechanicReadings` in `tools/tillr-item/item/mechanic_readings.go`) use one shared rule, kept in `tools/tillr-item/item/`. The [`R-MC1`](#R-MC1) thresholds do not change. This replaces the narrower rule `8647140a` put in `resetsEpoch`, which ignores an `answered` event only when that conflict's previous status is `closed` and did not change `tillr item show`. **Rejected:** keeping that previous-status rule, since it ignores a new answer that directly follows `closed` and still resets for a repeated answer that follows another `answered` event; resetting on a changed `objector_head_sha`, since a moved commit is not an answer; and skipping only the duplicate event, since the drain needs the reopened record to build again ([`D-SCH2`](./spent-conflict-head.md#D-SCH2)). | 2026-12-24, reconciled with `8647140a` 2026-12-25, designer, from an operator request | [§3](#3-fixed-thresholds-in-tillrtoml-and-live-readings) | No (built with [`D-SCH4`](./spent-conflict-head.md#D-SCH4)) |
 | <a id="D-MC12"></a>[`D-MC12`](#D-MC12) | **Designer's decision (from an operator request); the owner may overturn this.** Only a valid mechanic verdict spends the retry breaker's one mechanic allowance. An infra-invalid ending is recorded as `drain.breaker-triage-invalid`, leaves the allowance unspent, and holds the item for the whale. The drain re-arms the mechanic only after the mechanic environment changes, and never after three infra-invalid endings on one item. This applies [Landing Principle 5](./landing-principles.md#5-only-verdicts-charge) to the breaker. It keeps the one-diagnosis limit in [`OQ-QB5`](./drain-quota-burn-and-scope-controls.md#OQ-QB5) and [`D-MC1`](#D-MC1), because an infra-invalid ending gives no diagnosis. **Rejected:** re-arming at once with nothing changed, since the same fault would repeat; one re-arm per new binary with no total limit, since this repository rolls new binaries often; never re-arming, since that leaves the item stranded after the fault is fixed; and a flag on `drain.breaker-triage` instead of a new kind, since an older binary counts every event of that kind as a spent allowance. | 2026-12-25, designer, from an operator request | [Retry breaker triage](#retry-breaker-triage) | No |
+| <a id="D-MC13"></a>[`D-MC13`](#D-MC13) | **Designer's decision (from an operator request); the owner may overturn this.** Bind `retry_with_brief` to one edit revision, one commit and one breaker generation, and require structured findings, at least one of which matches a refusal recorded in that generation. Without a match, the item goes to the whale. The drain stamps the authorization with what it captured when it dispatched the mechanic, and spends it in the transaction that records `drain.staged`. A retry with a preserved candidate starts from that candidate in a fresh session, and lost commits take the `candidate-lost` hold. The breaker reason never selects a destination. **Rejected:** a special case for the token ceiling, since the match rule already covers it; matching against `refusal_causes`, since those strings carry test and assertion text; stamping at settlement, since an edit made during the mechanic run would go unnoticed; binding to the trunk tip, since every landing would void the retry; spending when the run is claimed, since a staging failure would use up the authorization with no run; and restarting from the base, since that discards the work the findings describe. | 2026-12-26, designer, from an operator request | [What a mechanic retry is bound to](#what-a-mechanic-retry-is-bound-to) | No |
 
 ---
 
@@ -461,7 +462,73 @@ The [per-item retry breaker](./drain-quota-burn-and-scope-controls.md#OQ-QB5) st
 - **Re-arming:** at the next planning pass, the drain may dispatch the mechanic again only if the current environment differs from the environment of every earlier infra-invalid ending on the item. An unknown binary digest never counts as a change. Three infra-invalid endings on one item, across all generations, end automatic re-arming, and the whale keeps the hold. The limit of three follows [operating ruling 1.8](../reference/operating-rulings.md#18-hard-three-attempt-ceiling-and-idle-timer-spin-down).
 - **Items already stranded:** older `drain.breaker-triage` events whose disposition is `escalate_whale` and whose whole diagnosis is the generated text `mechanic ended without a valid verdict (<run state>)` are read as infra-invalid endings with an unknown environment. They count toward the limit of three, and the first identified environment re-arms them. Stored events are not rewritten.
 
-The mechanic returns a structured decision, not a change. It may ask to close the item with a full commit SHA reachable from trunk, authorize exactly one fresh attempt with its diagnostic brief, hand off to the split-design workflow for amendment or splitting, report a tillr defect, or escalate to the whale. If a live conflict or an exhausted auxiliary workflow rules out amendment or splitting, the whale gets the diagnosis instead. For tillr defects, `breaker_tillr_bug_route` accepts `"escalate-whale"` (the default for consumers) or `"file-item"` (self-hosted tillr). The latter files or joins a deduplicated defect and makes the original item wait on it.
+The mechanic returns a structured decision, not a change. It may ask to close the item with a full commit SHA reachable from trunk, authorize exactly one fresh attempt with its diagnostic brief ([bound as described below](#what-a-mechanic-retry-is-bound-to)), hand off to the split-design workflow for amendment or splitting, report a tillr defect, or escalate to the whale. If a live conflict or an exhausted auxiliary workflow rules out amendment or splitting, the whale gets the diagnosis instead. For tillr defects, `breaker_tillr_bug_route` accepts `"escalate-whale"` (the default for consumers) or `"file-item"` (self-hosted tillr). The latter files or joins a deduplicated defect and makes the original item wait on it.
+
+#### What a mechanic retry is bound to
+
+*Designer's decision ([`D-MC13`](#D-MC13), 2026-12-26, from an operator request); the owner may overturn this. Not built yet.* Until this is built, a `retry_with_brief` verdict carries only prose and is bound to no revision or commit. The planner also sets no retry candidate for it, so the worker starts on the trunk without the refused commits.
+
+Three terms are used below:
+
+- **Breaker generation:** the item's runs since its last breaker reset, as `EvaluateCircuitBreaker` in [`repeated_ending.go`](../../tools/tillr-drain/internal/runhistory/repeated_ending.go) selects them. An operator retry, an amendment and an edit are resets. A mechanic verdict is not.
+- **Bound commit** *(coined here)*: the commit the mechanic's findings describe. It is the head of the preserved candidate from the last run that finished before the mechanic. If that run left no candidate, it is that run's recorded base. It is not the trunk tip, so a moving trunk does not change it.
+- **Retry authorization** *(coined here)*: the drain's permission to start one run from one `retry_with_brief` verdict. It is stored on that verdict's `drain.breaker-triage` event. It is not an operator retry, and it does not reset the breaker generation.
+
+**The breaker reason is a fact, not a route.** The mechanic's brief states why dispatch stopped. No drain code maps any reason, including the token ceiling, to a verdict or a destination.
+
+**Findings.** A `retry_with_brief` verdict carries a `findings` list. The verdict's existing 8,192-byte limit covers the whole list, so there is no separate limit on entries. Each entry has:
+
+| Field | Content |
+| :--- | :--- |
+| `criterion` or `check` | Exactly one of them: a criterion id such as `c5`, or a check name |
+| `problem` | What is still wrong; not empty |
+| `paths` | One or more repository-relative paths; an absolute path or one containing `..` is refused |
+
+**At least one finding must match a recorded refusal.** When the verdict settles, the drain compares names exactly with the `drain.refusal` events of the item's current breaker generation, leaving out runs the breaker acquits:
+
+- **A `criterion`** matches a criterion the refusal records as not done. `verify_feedback.findings[].criterion` holds one only when the verifier classified its findings. The build must therefore record every not-done criterion id in a new `unmet_criteria` list on the refusal. The drain never reads ids out of the `detail` prose.
+- **A `check`** matches an entry of `failing_checks`. For a refusal with no criterion and no failing check, such as `fence` or `conflict`, it matches the refusal's `step`.
+- **`refusal_causes`** is not compared. Its strings join a check, a test and an assertion, so a plain check name would not equal them.
+
+The mechanic's brief lists every name that can match, because the refusal payloads it shows are cut at 1,200 characters.
+
+If the list is missing or empty, any entry breaks the table above, or nothing matches, the drain refuses the retry. The item goes to the whale with the diagnosis and the reason for the refusal. The verdict still spends the mechanic allowance ([`D-MC12`](#D-MC12)). A generation with no recorded refusal can never match, so a trip on the token ceiling alone cannot become a retry.
+
+**Stamping.** When the drain dispatches the mechanic, it captures the item's `edit_revision`, the bound commit, the run that commit came from, and the breaker generation. When the verdict settles, it copies them into the authorization. The mechanic never supplies them, and any that it sends are ignored. Because they are captured at dispatch, an edit made while the mechanic was reading voids the authorization.
+
+**Checking and spending.** An authorization is valid only while all of these hold:
+
+1. Its breaker generation is still the current one.
+2. The item's `edit_revision` equals the stamped one.
+3. The bound commit, resolved again the same way without counting the mechanic's own run, equals the stamped one.
+4. No run has spent it.
+
+The planner makes the decision: it checks all four before it offers the retry. The drain makes the write: the transaction that records `drain.staged` checks all four again and records the spend, as a new `drain.breaker-retry-spent` event that names the mechanic run and the retry run. Nothing else writes that event.
+
+| What happens | Result |
+| :--- | :--- |
+| A check fails in the staging transaction | Nothing is staged, the claim is withdrawn, and the next planning pass decides again |
+| The drain stops before that transaction commits | The authorization is unspent |
+| The drain stops after it commits | The same run id is launched again; a second run never starts |
+| The authorization is invalid and the breaker is still tripped | No run starts. The breaker hold stands for the whale and names the failed check |
+| An edit, an amendment or an operator retry reset the breaker | No hold is left to stand. Ordinary dispatch decides, without the authorization or its findings |
+| A `retry_with_brief` event has no stamp because it was recorded before this was built | It is not a valid authorization |
+
+**Where the retry starts.** It always uses a fresh worker session.
+
+- **With a preserved candidate:** it starts at the writing step, from the bound commit with that candidate's recorded base. It does not replay the candidate onto a newer trunk first. This covers every refusal that left commits, including a gate refusal. A reverted landing or a failed live check is not a preserved candidate, because that work already reached the trunk.
+- **When those commits cannot be restored:** the item takes the existing `candidate-lost` hold. It never falls back to the base, and the authorization stays unspent.
+- **With no candidate:** it starts on the current trunk, as today.
+- **When a raised conflict is waiting for design:** the design run that answers it is the one run the authorization starts. It is checked and spent the same way. How that run picks its starting commit does not change.
+
+The brief of the run it starts shows the diagnosis, then every finding with its name, problem and paths.
+
+**Done means** tests show all of these:
+
+- A token-only trip with no refusal never starts a retry.
+- After the edit revision or the bound commit changes, no run starts from the authorization.
+- One authorization starts at most one run, including across a drain restart.
+- A retry with a preserved candidate starts from its commits, with the findings in its brief.
 
 ## Build Slices
 
