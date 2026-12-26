@@ -65,7 +65,10 @@ A row can contain both a defect and a feature. Only the defect inherits the case
   collectable scratch under settled `lane_closing-*` and other non-item-row lanes, prevents
   double-counted byte subtraction with a bounded re-measure continuation pass so overshoots clear
   in a single pass, and tracks `preservedLanes` plus non-pool stage locks so preserved, locked,
-  and active-run worktrees and scratch stay untouched (`wbe1`, zero open-question waits).
+  and active-run worktrees and scratch stay untouched (`wbe1`, zero open-question waits). Decided
+  and not built, from consumer request `TILLR-543`: measure less often while over budget
+  ([`D-WBE8`](design/worktree-budget-largest-eviction.md#D-WBE8)), and no slot-idle alarm while an
+  active worker holds the disk ([`D-WBE9`](design/worktree-budget-largest-eviction.md#D-WBE9)).
 
 32. [RAM-backed workspace scratch, with usage measured and bounded](reference/workspace-tmpfs-scratch.md):
     built and graduated to reference. Bounds each check and run to private RAM-backed scratch,

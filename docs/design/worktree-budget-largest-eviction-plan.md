@@ -2,7 +2,7 @@
 title: "Evict largest idle lane scratch and worktree dirs when worktree disk budget overshoots - implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-12-25
+updated: 2026-12-26
 planning-actions: none
 depends-on:
   - worktree-budget-largest-eviction.md
@@ -34,6 +34,10 @@ Decisions [`D-WBE1`](./worktree-budget-largest-eviction.md#D-WBE1)–[`D-WBE7`](
   - In `tools/tillr-drain/drain/workflow.go`, `settleConflictAnswerMechanical` and `advanceNode` do not copy `amendment-statement.json` or `split-statement.json` into durable `nodeOutputsDir(l.cfg.Root, rec.RunID)` (`<root>/.tillr/loop/<runID>/artifacts/`), and `settleConflictAnswerMechanical` validates `amendmentSettleAmended` but not `amendmentSettleSplit`.
   - In `tools/tillr-drain/drain/node_brief.go`, `LaneStager.conflictCheckInputs` reads `amendmentStatementFile` and `splitStatementFile` only from `run.DurableDir` with no `nodeOutputsDir` fallback.
   - In `tools/tillr-drain/internal/judgesettle/candidate.go`, `tools/tillr-drain/drain/loop.go`, and `tools/tillr-drain/drain/blocked.go`, `Candidate` has no `AnswerRunID` field (`RunID` on `n2` landing is `n2`'s run ID), and `recordBlockAnswerThen` discards `splitRaw` (`amendRaw, _ = l.readRewriteAnswerFiles(...)`) while `recordBlockAnswerWith` has no `item.FileSplit` branch.
+
+## Work built outside this plan
+
+[`D-WBE8`](./worktree-budget-largest-eviction.md#D-WBE8) (measure less often while over budget) and [`D-WBE9`](./worktree-budget-largest-eviction.md#D-WBE9) (no slot-idle alarm while an active worker holds the disk) come from consumer request `TILLR-543`. They are designer's decisions, which the owner may overturn, and neither is built yet. The two parts split from that request build them, so this plan has no task for either. `wbe2` and the `D-WBE8` part both change `tools/tillr-drain/drain/worktree_collect.go`; neither needs the other first.
 
 ## Map and traps
 

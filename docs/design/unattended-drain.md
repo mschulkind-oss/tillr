@@ -482,7 +482,11 @@ built on `main`)*:
   emit `drain.slot-idle` and `drain.slot-idle-cleared` using worker-slot accounting (`c4106486`),
   observed by
   [`tools/tillr-watch/rules/drain-slot-idle.toml`](../../tools/tillr-watch/rules/drain-slot-idle.toml)
-  (`df42aea9`, refined in `74afd0f5`).
+  (`df42aea9`, refined in `74afd0f5`). The rule is silent when the drain is waiting on purpose: every
+  reason is a dispatch-scope pause or a backend quota window. A third such wait is decided and not
+  built yet: the disk budget is full and an active worker holds it
+  ([`D-WBE9`](./worktree-budget-largest-eviction.md#D-WBE9), a designer's decision the owner may
+  overturn). A full disk with no active worker still alarms.
 - **Same class twice:** `itemPayload.IncidentClass` (`json:"incident_class,omitempty"`) in
   [`tools/tillr-item/item/apply.go`](../../tools/tillr-item/item/apply.go) records `incident_class`
   on `item.add` when supplied (`c4106486`), observed by
