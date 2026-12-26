@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // D-JL12 (docs/reference/tillr-judge-and-lifecycle.md, row 1a): the second identical squash
@@ -106,7 +107,9 @@ func (l *Loop) conflictCycleOf(ctx context.Context, itemID string) (conflictCycl
 // the current trunk, records the conflict as a restart (which answers the candidate's open
 // landing call), and releases the dirty and repair holds recorded for the run. The planner
 // then dispatches the item's workflow from its first stage (returnedEnding).
-func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, landed LandOutcome, key, mainSHA string, successor *Decision) error {
+func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, landed LandOutcome, key, mainSHA string, successor *Decision) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainRestart, tlog.Debug, "restart_conflicted", tlog.Int("conflict_path_count", len(landed.ConflictPaths)))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {
 		return err
 	}
@@ -127,7 +130,9 @@ func (l *Loop) restartConflicted(ctx context.Context, candidate Candidate, lande
 	return nil
 }
 
-func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, landed LandOutcome, key string, successor *Decision) error {
+func (l *Loop) recordConflictRestart(ctx context.Context, candidate Candidate, landed LandOutcome, key string, successor *Decision) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainRestart, tlog.Debug, "record_conflict_restart", tlog.Int("conflict_path_count", len(landed.ConflictPaths)))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if err := l.checkItemTerminal(ctx, candidate.ItemID, "conflict"); err != nil {
 		return err
 	}
@@ -257,7 +262,9 @@ func rebaseConflictCycleStart(r *store.Reader, itemID string) (int64, error) {
 
 // holdRepeatedRebaseConflict stops the deterministic repeat rather than sending the same
 // immutable commit through the same immutable rebase again.
-func (l *Loop) holdRepeatedRebaseConflict(ctx context.Context, candidate Candidate, landed LandOutcome, priorRunID string, successor *Decision) error {
+func (l *Loop) holdRepeatedRebaseConflict(ctx context.Context, candidate Candidate, landed LandOutcome, priorRunID string, successor *Decision) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainRestart, tlog.Debug, "hold_repeated_rebase_conflict", tlog.Int("conflict_path_count", len(landed.ConflictPaths)))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {
 		return err
 	}

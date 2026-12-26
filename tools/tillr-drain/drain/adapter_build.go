@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 var adapterBuildOnce sync.Once
@@ -103,6 +105,7 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 	index := s.standardAdapterArg(argv)
 	mergedEnv := append(withoutProcessEnv(s.baseEnv(), "TILLR_LOOP_ADAPTER_BUILD", "TILLR_DRAIN_EXEC_LOOP_ADAPTER"), s.ChildEnv...)
 	mergedEnv = append(mergedEnv, env...)
+	mergedEnv = append(mergedEnv, tlog.EnvForChild(ctx)...)
 	var cmd *exec.Cmd
 	if index >= 0 {
 		exe, err := os.Executable()

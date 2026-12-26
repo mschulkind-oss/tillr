@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // FixerProvedKind records a trunk fixer resolved by a green heavy proof: the proved
@@ -276,7 +277,9 @@ type DefectProbeStep interface {
 // The fixer's own state does not matter — one parked on the owner is resolved the same
 // way — because the trunk-broken hold it carries is about the trunk, and the proof shows
 // its check green. An older proof that does not list its passed checks resolves nothing.
-func (l *Loop) resolveProvedFixers(ctx context.Context) error {
+func (l *Loop) resolveProvedFixers(ctx context.Context) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainFixer, tlog.Debug, "resolve_proved_fixers")
+	defer func() { span.End(tlogOutcome(err)) }()
 	if l.cfg.Root == "" || l.cfg.Store == "" {
 		return nil
 	}
@@ -547,7 +550,9 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 // disabled-tests list at that commit (or the trunk tip) still disables an entry with
 // failed_on matching the fixer's target commit. Fixers that are not in StateInQueue or
 // that already have a live run are left untouched.
-func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
+func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainFixer, tlog.Debug, "cancel_stale_queued_fixers")
+	defer func() { span.End(tlogOutcome(err)) }()
 	if l.cfg.Root == "" || l.cfg.Store == "" {
 		return nil
 	}
@@ -819,7 +824,9 @@ func (l *Loop) cancelStaleQueuedFixers(ctx context.Context) error {
 // refs/tillr/green commit proves the commit named in their filing criterion. A live
 // run remains in control of its item; resolving only idle in-queue items also leaves a
 // deliberate blocked repair for the owner.
-func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) error {
+func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainFixer, tlog.Debug, "cancel_stale_queued_heavy_repairs")
+	defer func() { span.End(tlogOutcome(err)) }()
 	if l.cfg.Root == "" || l.cfg.Store == "" {
 		return nil
 	}

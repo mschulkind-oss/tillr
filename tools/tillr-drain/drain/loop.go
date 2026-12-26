@@ -61,6 +61,7 @@ import (
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
+	"github.com/mschulkind-oss/tillr/tlog"
 	"github.com/mschulkind-oss/tillr/vantage"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -1166,6 +1167,8 @@ func (l *Loop) DomainPolicy() *tillrpolicy.EffectivePolicy {
 // that made it is gone.
 func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	startupStarted := time.Now()
+	_, startupSpan := tlog.Start(ctx, tlog.DrainStart, tlog.Info, "loop_startup")
+	defer func() { startupSpan.End(tlogOutcome(err)) }()
 	var safetyStartupTime, documentStartupTime, laneStartupTime, actorSeedStartupTime time.Duration
 	phaseStarted := startupStarted
 	if err := AuthorizeCheckoutRoot(l.cfg.Root); err != nil {
@@ -1507,6 +1510,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopStartupHousekeeping := l.startStartupHousekeeping(actorsCtx)
 	defer stopStartupHousekeeping()
 	l.reportf("loop: startup ready in %s (safety/reconciliation=%s documents=%s lane staging=%s actor seed=%s)\n", time.Since(startupStarted).Round(time.Millisecond), safetyStartupTime.Round(time.Millisecond), documentStartupTime.Round(time.Millisecond), laneStartupTime.Round(time.Millisecond), actorSeedStartupTime.Round(time.Millisecond))
+	startupSpan.End("ready")
+	_, shutdownSpan := tlog.Start(ctx, tlog.DrainStart, tlog.Info, "loop_shutdown")
+	defer func() { shutdownSpan.End(tlogOutcome(err), tlog.Str("stop_reason", result.Stop)) }()
 	err = l.runPasses(ctx, &result)
 	if err != nil || result.Stop == StopFault {
 		l.markFaultExit()
@@ -2084,6 +2090,14 @@ func diedOfStopSignal(err error) bool {
 // pair Run returns. Without it a loop that could not open its store wrote a record whose
 // stop, detail and status were empty — a file that exists and says nothing, which reads as a
 // loop that stopped for no reason rather than as one that never started.
+// tlogOutcome is the span outcome for a step that returned err.
+func tlogOutcome(err error) string {
+	if err != nil {
+		return "error"
+	}
+	return "ok"
+}
+
 func faultResult(result LoopResult, err error) (LoopResult, error) {
 	result.Stop = StopFault
 	result.Detail = err.Error()
@@ -4182,6 +4196,8 @@ func (l *Loop) runAlreadySettled(ctx context.Context, runID string) (bool, error
 // failover, and the gate/land/verdict section. It runs in the lane's own goroutine, so a
 // lane's candidate is judged and landed as soon as its own run ends.
 func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record, log, mainSHA, tick string, at time.Time, result *LoopResult, timing *PassTiming, watched []string, deferJudge bool) (outcome laneOutcome) {
+	ctx, span := tlog.Start(ctx, tlog.DrainCustody, tlog.Info, "settle", tlog.Str("item_id", decision.ItemID))
+	defer func() { span.End(tlogOutcome(outcome.err), tlog.Str("stop_reason", outcome.stop)) }()
 	prepared := false
 	defer l.checkInvariants(ctx, "settlement")
 	defer func() {
@@ -6685,7 +6701,9 @@ func (l *Loop) finalLandedReceipt(ctx context.Context, candidate Candidate) (str
 	return trunkAfter, found, err
 }
 
-func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (string, bool, error) {
+func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (_ string, _ bool, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainCustody, tlog.Info, "settle_durable_landed_run", tlog.Str("item_id", candidate.ItemID))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if err := l.recordLandedRepairWatermarks(ctx, candidate, trunkAfter); err != nil {
 		return "", false, err
 	}
@@ -6788,7 +6806,9 @@ func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, 
 
 // landCandidate retries a retained, already-gated tree without another run or gate.
 // Land still validates the verdict's tree binding and recomputes the squash.
-func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *LoopResult, timing *PassTiming) (string, bool, error) {
+func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *LoopResult, timing *PassTiming) (_ string, _ bool, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainCustody, tlog.Info, "land_candidate", tlog.Str("item_id", candidate.ItemID))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if stop, handled, err := l.settleUnavailableCandidate(ctx, candidate, candidate.BaseSHA); handled {
 		return stop, false, err
 	}
@@ -8614,7 +8634,9 @@ func (l *Loop) cachedVantageQuestions() QuestionSource {
 // seedActorCaches runs one initial pass of trunk/worktree/quota/comment cache
 // population at Loop.Run startup before entering the pure scheduling pass loop,
 // so the very first scheduling pass can select assignments with zero subprocesses.
-func (l *Loop) seedActorCaches(ctx context.Context, result *LoopResult) error {
+func (l *Loop) seedActorCaches(ctx context.Context, result *LoopResult) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainStart, tlog.Info, "seed_actor_caches")
+	defer func() { span.End(tlogOutcome(err)) }()
 	if err := l.refreshQuotasForced(ctx); err != nil {
 		return err
 	}
@@ -8666,7 +8688,9 @@ func (l *Loop) runInlineHousekeeping(ctx context.Context, result *LoopResult, ge
 // actors before an ExitWhenDrained loop exits as queue-drained, reporting
 // whether any actor changed store state or started background work (such as an
 // after-merge heavy proof) that requires another scheduling pass.
-func (l *Loop) settleActorsBeforeDrained(ctx context.Context, result *LoopResult) (bool, error) {
+func (l *Loop) settleActorsBeforeDrained(ctx context.Context, result *LoopResult) (_ bool, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainCustody, tlog.Info, "settle_actors_before_drained")
+	defer func() { span.End(tlogOutcome(err)) }()
 	beforeSnap := l.cachedWorktreeSnapshot()
 	beforeSeq, err := l.readEventHeadSeq(ctx)
 	if err != nil {

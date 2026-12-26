@@ -19,6 +19,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/subprocenv"
+	"github.com/mschulkind-oss/tillr/tlog"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
@@ -446,6 +447,7 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	}
 	scratchDir, _ := settings.ResolveScratchDir(s.Root, s.childEnvValue)
 	runEnv = lanepool.SharedCacheEnv(runEnv, scratchDir, s.LaneRoot, "")
+	runEnv = append(runEnv, tlog.EnvForChild(ctx)...)
 	childSpec(runEnv, s.LaneRoot).Apply(cmd)
 	// Both streams are regular files: even stdout must survive replacement of
 	// the loop. Close the parent's handles immediately after inheritance so the

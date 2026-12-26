@@ -37,6 +37,7 @@ import (
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const HeavyCleanupRecoveredKind = "drain.heavy-cleanup-recovered"
@@ -1388,7 +1389,9 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, _ *ProcessSteps, han
 	}
 }
 
-func (l *Loop) acquireHeavySettlementLock(ctx context.Context) (*heavyrun.LoopLock, error) {
+func (l *Loop) acquireHeavySettlementLock(ctx context.Context) (_ *heavyrun.LoopLock, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainHeavy, tlog.Debug, "acquire_settlement_lock")
+	defer func() { span.End(tlogOutcome(err)) }()
 	for {
 		hold, busy, holdErr := acquireLoopLock(ctx, l.cfg.Root)
 		if holdErr != nil {
@@ -1416,7 +1419,9 @@ func (l *Loop) acquireHeavySettlementLock(ctx context.Context) (*heavyrun.LoopLo
 	}
 }
 
-func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done heavyrun.HeavyProofDone) error {
+func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done heavyrun.HeavyProofDone) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainHeavy, tlog.Debug, "settle_detached_proof", tlog.Int("run_count", len(done.Attempt.Runs)), tlog.Bool("interrupted", done.Interrupted), tlog.Bool("busy", done.Attempt.Busy))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if done.Interrupted && len(done.Attempt.Runs) == 0 {
 		l.clearDetachedHeavyFiles(dir)
 		return heavyrun.CancelHeavyError(done.CancelReason)
@@ -2174,7 +2179,9 @@ func (l *Loop) setRedSelectorDispositions(ctx context.Context, tip, tree string,
 
 // reconcileRedSelectors runs named selectors in an isolated detached checkout and
 // persists each disposition before moving to the next selector.
-func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree string, selectors []string) error {
+func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree string, selectors []string) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainHeavy, tlog.Debug, "reconcile_red_selectors", tlog.Int("selector_count", len(selectors)))
+	defer func() { span.End(tlogOutcome(err)) }()
 	if len(selectors) == 0 {
 		return nil
 	}
