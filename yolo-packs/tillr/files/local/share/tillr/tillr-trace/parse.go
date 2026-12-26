@@ -60,6 +60,8 @@ var (
 		[]byte(`"user"`),
 		[]byte(`"result"`),
 		[]byte(`"rate_limit_event"`),
+		[]byte(`"init"`),
+		[]byte(`"step_update"`),
 	}
 
 	turnMarkers = [][]byte{
@@ -68,6 +70,8 @@ var (
 		[]byte(`"system"`),
 		[]byte(`"assistant"`),
 		[]byte(`"result"`),
+		[]byte(`"init"`),
+		[]byte(`"step_update"`),
 	}
 
 	globalSeq atomic.Int64
@@ -586,6 +590,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 	var summary LogSummary
 	seam := "pi-log"
 	claudeSeam := "claude-log"
+	agySeam := "agy-log"
 	recognized := false
 
 	modelSeen := make(map[string]bool)
@@ -609,6 +614,38 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 	var claudeResultCost float64
 	var hasClaudeResultCost bool
 
+	// AGY stream-json state (`{"event":"init"|"step_update"|"result",...}`).
+	var agyModel string
+	var agyTurns int
+	var hasAgyResult bool
+	var agyIn, agyOut, agyCacheR, agyReasoning int64
+	var hasAgyTokens bool
+	var agyCost float64
+	var hasAgyCost bool
+	readAgyUsage := func(u map[string]any) {
+		if len(u) == 0 {
+			return
+		}
+		var in, out, cacheR, reason int64
+		var anyTok bool
+		if n, ok := asInt64(u["input_tokens"]); ok {
+			in, anyTok = n, true
+		}
+		if n, ok := asInt64(u["output_tokens"]); ok {
+			out, anyTok = n, true
+		}
+		if n, ok := asInt64(u["cache_read_tokens"]); ok {
+			cacheR, anyTok = n, true
+		}
+		if n, ok := asInt64(u["thinking_tokens"]); ok {
+			reason, anyTok = n, true
+		}
+		if anyTok {
+			agyIn, agyOut, agyCacheR, agyReasoning = in, out, cacheR, reason
+			hasAgyTokens = true
+		}
+	}
+
 	err := streamJSONL(path, markers, func(obj any, parsed, complete bool) bool {
 		if !stream.feed(parsed, complete) {
 			return false
@@ -621,6 +658,66 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			return true
 		}
 		kind, _ := asString(event["type"])
+		if kind == "" {
+			if agyEvent, _ := asString(event["event"]); agyEvent != "" {
+				switch agyEvent {
+				case "init":
+					recognized = true
+					if convID, ok := asString(event["conversation_id"]); ok && convID != "" && trace.SessionID == nil {
+						tc := trace.clone()
+						tc.SessionID = &convID
+						trace = tc
+					}
+					if initObj := asMap(event["init"]); len(initObj) > 0 {
+						if m, ok := asString(initObj["model"]); ok && m != "" {
+							agyModel = m
+							addModel(m)
+						}
+					}
+					spanID := "session-header"
+					sum := "session agy"
+					if trace != nil && trace.SessionID != nil {
+						sum = "session " + *trace.SessionID
+					}
+					rows.add("run.lifecycle", trace, nowISO(), nil, nil, &agySeam, &spanID, &sum, map[string]any{
+						"state": "started",
+					})
+				case "step_update":
+					recognized = true
+					if stepObj := asMap(event["step_update"]); len(stepObj) > 0 {
+						if txt, ok := asString(stepObj["text"]); ok && txt != "" {
+							finalText = txt
+						}
+						readAgyUsage(asMap(stepObj["usage"]))
+					}
+				case "result":
+					recognized = true
+					hasAgyResult = true
+					resObj := asMap(event["result"])
+					if len(resObj) == 0 {
+						resObj = event
+					}
+					if convID, ok := asString(resObj["conversation_id"]); ok && convID != "" && trace.SessionID == nil {
+						tc := trace.clone()
+						tc.SessionID = &convID
+						trace = tc
+					}
+					if resp, ok := asString(resObj["response"]); ok && resp != "" {
+						finalText = resp
+					}
+					if n, ok := asInt64(resObj["num_turns"]); ok && n > 0 {
+						agyTurns = int(n)
+					}
+					if c, ok := asFloat(resObj["total_cost_usd"]); ok {
+						agyCost, hasAgyCost = c, true
+					} else if c, ok := asFloat(resObj["cost_usd"]); ok {
+						agyCost, hasAgyCost = c, true
+					}
+					readAgyUsage(asMap(resObj["usage"]))
+				}
+				return true
+			}
+		}
 		switch kind {
 		case "session":
 			recognized = true
@@ -1289,6 +1386,53 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 		if hasClaudeResultCost {
 			summary.CostUSD = claudeResultCost
 			summary.HasCost = true
+		}
+	}
+	if hasAgyResult || hasAgyTokens {
+		routeID := "agy"
+		if agyModel != "" {
+			routeID = "agy:" + agyModel
+		}
+		turnTrace := trace.clone()
+		turnTrace.RouteID = &routeID
+		dispModel := agyModel
+		if dispModel == "" {
+			dispModel = "None"
+		}
+		sum := fmt.Sprintf("agy/%s", dispModel)
+		spanID := "turn-001"
+		var costField any
+		if hasAgyCost {
+			costField = agyCost
+			summary.CostUSD = agyCost
+			summary.HasCost = true
+		}
+		rows.add("llm.turn", turnTrace, nowISO(), nil, nil, &agySeam, &spanID, &sum, map[string]any{
+			"provider":       "agy",
+			"model":          agyModel,
+			"response_model": agyModel,
+			"upstream_route": agyModel,
+			"thinking_level": nil,
+			"tokens": map[string]any{
+				"in":          agyIn,
+				"out":         agyOut,
+				"cache_read":  agyCacheR,
+				"cache_write": int64(0),
+				"reasoning":   agyReasoning,
+			},
+			"cost_usd": costField,
+		})
+		if agyTurns > 0 {
+			summary.Turns = agyTurns
+		} else if summary.Turns == 0 {
+			summary.Turns = 1
+		}
+		if hasAgyTokens {
+			summary.TokensIn = agyIn
+			summary.TokensOut = agyOut
+			summary.CacheRead = agyCacheR
+			summary.Reasoning = agyReasoning
+			summary.HasTokens = true
 		}
 	}
 

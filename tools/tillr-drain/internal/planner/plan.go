@@ -2519,6 +2519,8 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 			donor, hasWholeDonor := p.splitWholeDonor(item.ItemID)
 			useSplitDonor := false
+			splitReusedAttempt := 0
+			splitCallRunID := ""
 			if hasWholeDonor {
 				if _, retrying := retries[item.ItemID]; !retrying && e == nil && p.nodeCounts[item.ItemID] == 0 && w != nil && loadErr == nil && !retainedGraph {
 					slot := flowgraph.EvaluatorSlot(w)
@@ -2553,6 +2555,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						if d, idx, ok := amendedSplitDonor(ac.Call, workBase, w); ok {
 							if !ac.RequiresCandidateChange {
 								resumeNode = idx
+								splitCallRunID = ac.Call.RunID
 							}
 							donor = d
 							useSplitDonor = true
@@ -2571,8 +2574,27 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 							resumeNode = idx
 							donor = d
 							useSplitDonor = true
+							splitCallRunID = call.RunID
 						}
 					}
+				}
+			}
+			if useSplitDonor && resumeNode > 0 && splitCallRunID != "" && w != nil && loadErr == nil {
+				var inputsOK bool
+				var callAttempt int
+				if err := p.withReader(func(r *store.Reader) error {
+					var rErr error
+					callAttempt, inputsOK, rErr = resolveSplitCallReuseAttempt(r, item.ItemID, splitCallRunID, p.nodeCounts[item.ItemID], p.nextAttempt(item.ItemID), w, resumeNode)
+					return rErr
+				}); err != nil {
+					return nil, nil, storelog.ReadFailure(err)
+				}
+				if !inputsOK {
+					resumeNode = 0
+					useSplitDonor = false
+					donor = nil
+				} else if callAttempt > 0 {
+					splitReusedAttempt = callAttempt
 				}
 			}
 			if w != nil && loadErr == nil {
@@ -2735,6 +2757,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					if useSplitDonor {
 						decision.SplitDonor = donor
 						decision.NodeBaseSHA = donor.SHA
+					}
+					if splitReusedAttempt > 0 {
+						decision.ReusedAttempt = splitReusedAttempt
 					}
 					if c := decision.RetryCandidate; c != nil && c.Available && !useSplitDonor {
 						if w.Stages[resumeNode].ID == flowgraph.EvaluatorSlot(w) {
@@ -3278,6 +3303,22 @@ func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 
 func amendedDesignDonor(call item.SplitCall) *item.SplitDonor {
 	return &item.SplitDonor{RunID: call.RunID, Ref: call.DonorRef, SHA: call.DonorSHA, BaseSHA: call.BaseSHA}
+}
+
+func resolveSplitCallReuseAttempt(r *store.Reader, itemID, callRunID string, fallbackAttempt, nextAttempt int, w *flowgraph.Workflow, resumeNode int) (int, bool, error) {
+	callAttempt := fallbackAttempt
+	var found int
+	err := r.QueryRow(`SELECT attempt FROM node_runs WHERE item_id=? AND run_id=? LIMIT 1`, itemID, callRunID).Scan(&found)
+	if err == nil && found > 0 {
+		callAttempt = found
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	inputsOK, err := flowgraph.StageRequiredInputsPresent(r, itemID, callAttempt, nextAttempt, w, resumeNode)
+	if err != nil {
+		return 0, false, err
+	}
+	return callAttempt, inputsOK, nil
 }
 
 func amendedSplitDonor(call item.SplitCall, workBase string, w *flowgraph.Workflow) (*item.SplitDonor, int, bool) {
