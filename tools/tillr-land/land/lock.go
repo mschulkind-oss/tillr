@@ -91,23 +91,56 @@ func lockPid(record map[string]any) (int, bool) {
 	return 0, false
 }
 
-func lockProcessAlive(pid int) bool {
+// lockProcessAlive answers whether the holder named by pid is still running. A recorded
+// startTime (the holder's /proc/<pid>/stat starttime token) must match the live process:
+// a pid the kernel has since handed to another process is a different holder. An empty
+// startTime, from a record written before starttime was recorded, is not checked.
+func lockProcessAlive(pid int, startTime string) bool {
 	if pid <= 0 {
 		return false
 	}
 	if err := syscall.Kill(pid, 0); err != nil {
 		return err != syscall.ESRCH
 	}
-	// A zombie has closed every descriptor already, so it no longer holds the lock.
-	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
-		text := string(data)
-		if end := strings.LastIndexByte(text, ')'); end >= 0 {
-			if strings.HasPrefix(strings.TrimSpace(text[end+1:]), "Z") {
-				return false
-			}
+	// Linux only: /proc/<pid>/stat is absent elsewhere, and then the pid is all there is.
+	if state, live, ok := procStat(pid); ok {
+		if startTime != "" && live != startTime {
+			return false
+		}
+		// A zombie has closed every descriptor already, so it no longer holds the lock.
+		if state == "Z" {
+			return false
 		}
 	}
 	return true
+}
+
+// procStat reads a process's state letter and starttime token from /proc/<pid>/stat. The
+// command name sits in parentheses and may contain spaces, so the fields are read after the
+// last ')'; starttime is field 22, the twentieth field after the name.
+func procStat(pid int) (state, startTime string, ok bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return "", "", false
+	}
+	text := string(data)
+	end := strings.LastIndexByte(text, ')')
+	if end < 0 {
+		return "", "", false
+	}
+	fields := strings.Fields(text[end+1:])
+	if len(fields) < 20 {
+		return "", "", false
+	}
+	return fields[0], fields[19], true
+}
+
+// procStartTime answers this process's starttime token, or "" where /proc has none.
+func procStartTime(pid int) string {
+	if _, start, ok := procStat(pid); ok {
+		return start
+	}
+	return ""
 }
 
 func lockHostname() string {
@@ -131,7 +164,8 @@ func staleLock(path string) (map[string]any, bool) {
 		return nil, false
 	}
 	pid, ok := lockPid(record)
-	if !ok || lockProcessAlive(pid) {
+	startTime, _ := record["starttime"].(string)
+	if !ok || lockProcessAlive(pid, startTime) {
 		return nil, false
 	}
 	if host, ok := record["host"].(string); ok && host != "" && host != lockHostname() {
@@ -174,6 +208,9 @@ func (l *Lock) writeLockRecord(stale map[string]any) {
 		"pid":  os.Getpid(),
 		"host": lockHostname(),
 		"at":   l.now().UnixMilli(),
+	}
+	if start := procStartTime(os.Getpid()); start != "" {
+		record["starttime"] = start
 	}
 	if stale != nil {
 		pid, _ := lockPid(stale)

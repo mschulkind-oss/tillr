@@ -302,7 +302,7 @@ func reclaimOwnLock(path string) bool {
 		return false
 	}
 	pid, ok := lockPid(record)
-	if !ok || lockProcessAlive(pid) {
+	if !ok || lockProcessAlive(pid, "") {
 		return false
 	}
 	aside := path + ".stale-" + randomHex(6)

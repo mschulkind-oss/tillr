@@ -2793,13 +2793,7 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 		}
 		cmd.WaitDelay = 30 * time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
-			// A killed add leaves its registration locked "initializing"; clear it now
-			// rather than leave it for a later run.
-			if _, _, _, uerr := unlockRegisteredWorktree(context.WithoutCancel(ctx), s.Root, "", dir); uerr == nil {
-				_ = exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", dir).Run()
-			}
-			_ = os.RemoveAll(dir)
-			_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
+			s.clearFailedAdd(context.WithoutCancel(ctx), dir)
 			return Externalf("checking out %s: %v: %s", shortSHA(rev), err, strings.TrimSpace(string(out)))
 		}
 		return nil
@@ -2816,6 +2810,27 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 		}
 	}
 	return dir, cleanup, nil
+}
+
+// unlockAfterFailedAdd is the unlock a failed add clears its own registration with; a
+// variable so a test can make the unlock fail, which a real git rarely does.
+var unlockAfterFailedAdd = unlockRegisteredWorktree
+
+// clearFailedAdd clears what a killed or failed `git worktree add` at dir left behind. A
+// registration that unlocks is removed as usual. One that will not unlock is removed with
+// `remove --force --force`, which drops a locked entry; if that fails too, dir is kept,
+// because deleting a directory under a locked registration leaves an entry that prune never
+// clears.
+func (s *ProcessSteps) clearFailedAdd(ctx context.Context, dir string) {
+	if _, _, _, err := unlockAfterFailedAdd(ctx, s.Root, "", dir); err != nil {
+		if exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", "--force", dir).Run() != nil {
+			return
+		}
+	} else {
+		_ = exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", dir).Run()
+	}
+	_ = os.RemoveAll(dir)
+	_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
 }
 
 // clearAbandonedReplays removes the replay worktrees an interrupted `git worktree add`

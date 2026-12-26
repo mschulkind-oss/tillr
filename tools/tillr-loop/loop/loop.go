@@ -799,6 +799,10 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 	return steps, nil
 }
 
+// closeStepOutput closes a step's stdout file. It is a variable so a test can make the close
+// fail, which a real file rarely does.
+var closeStepOutput = func(f *os.File) error { return f.Close() }
+
 func invoke(step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	cmd := exec.Command(step.Argv[0], step.Argv[1:]...)
 	cmd.Dir = step.Cwd
@@ -821,17 +825,24 @@ func invoke(step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 		if err != nil {
 			return ExitExternal, err
 		}
-		defer outFile.Close()
 		cmd.Stdout = outFile
 	} else {
 		cmd.Stdout = stdout
 	}
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	if outFile != nil {
+		// A step's stdout is its record: a close that fails after a successful run means the
+		// bytes may not be on disk, so it fails the step. A failed run keeps its own error.
+		if closeErr := closeStepOutput(outFile); closeErr != nil && runErr == nil {
+			return ExitExternal, closeErr
+		}
+	}
+	if runErr != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if errors.As(runErr, &exitErr) {
 			return exitErr.ExitCode(), nil
 		}
-		return ExitExternal, err
+		return ExitExternal, runErr
 	}
 	return ExitPass, nil
 }

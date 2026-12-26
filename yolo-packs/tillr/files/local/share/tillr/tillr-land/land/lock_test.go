@@ -211,3 +211,69 @@ func TestTryAcquireNonBlocking(t *testing.T) {
 	}
 	second.Release()
 }
+
+// selfStartTime reads this process's /proc/<pid>/stat starttime token, the identity a lander
+// records next to its pid. It skips where /proc has none.
+func selfStartTime(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Skipf("no /proc/self/stat to identify this process: %v", err)
+	}
+	text := string(data)
+	fields := strings.Fields(text[strings.LastIndexByte(text, ')')+1:])
+	if len(fields) < 20 {
+		t.Fatalf("/proc/self/stat has no starttime field: %q", text)
+	}
+	return fields[19]
+}
+
+// A recorded pid that is alive but whose starttime differs is a reused pid: the holder that
+// wrote the record is gone, so the record is stale and taken over. The negative control is
+// the same live pid with its matching starttime, which is refused as a live holder.
+func TestTheLandLockTakesOverAHolderWhosePidWasReused(t *testing.T) {
+	t.Parallel()
+	start := selfStartTime(t)
+	path := filepath.Join(scratch(t), "land.lock")
+	holdLock(t, path, map[string]any{
+		"kind": "tillr-land", "pid": os.Getpid(), "at": time.Now().UnixMilli(),
+		"starttime": "999999999999999",
+	})
+
+	lock, err := land.OpenLock(path)
+	if err != nil {
+		t.Fatalf("opening the lock failed: %v", err)
+	}
+	if _, err := lock.Acquire(context.Background(), time.Second); err != nil {
+		t.Fatalf("a reused pid wedged the landing: %v", err)
+	}
+	defer lock.Release()
+	record := readHolder(t, path)
+	took, ok := record["took_over"].(map[string]any)
+	if !ok {
+		t.Fatalf("the reused-pid holder was not taken over: %v", record)
+	}
+	if pid, _ := took["pid"].(float64); int(pid) != os.Getpid() {
+		t.Fatalf("the takeover names pid %v, want %d: %v", took["pid"], os.Getpid(), record)
+	}
+	if got, _ := record["starttime"].(string); got != start {
+		t.Fatalf("the new holder records starttime %q, want this process's %q", got, start)
+	}
+}
+
+func TestTheLandLockRefusesALiveHolderWithItsStartTime(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(scratch(t), "land.lock")
+	holdLock(t, path, map[string]any{
+		"kind": "tillr-land", "pid": os.Getpid(), "at": time.Now().UnixMilli(),
+		"starttime": selfStartTime(t),
+	})
+
+	lock, err := land.OpenLock(path)
+	if err != nil {
+		t.Fatalf("opening the lock failed: %v", err)
+	}
+	if _, err := lock.Acquire(context.Background(), 100*time.Millisecond); err == nil {
+		t.Fatal("a live holder with its own starttime was preempted")
+	}
+}

@@ -1005,6 +1005,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// The worker started cleanly: record the hand-off from the run that held the lane
 	// before this one, so a lane's children refusal can clear once the next node runs.
 	if err := recordWorkerStarted(writeCtx, workerRecords, workerStarted{RunID: req.RunID, ItemID: req.ItemID, LaneID: laneID, EndedRunID: predecessorRunID}); err != nil {
+		logFile.Close()
 		return record.Envelope{}, Internalf("recording the %s event for %q: %v", WorkerStartedKind, req.RunID, err)
 	}
 	var note string
