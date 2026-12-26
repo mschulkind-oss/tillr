@@ -112,6 +112,59 @@ func seedScaleWorker(t *testing.T, tx *store.Tx, lane, runID string, express boo
 	}
 }
 
+func TestScaleHoldExpressItemWorktreesWithoutOverrideDoesNotDeadlock(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Now()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		seedScaleWorker(t, tx, "item-exp", "run-exp", true, 1)
+		return scalepause.Record(tx, scalepause.Worker{RunID: "run-exp", ItemID: "item-exp", LaneID: "item-exp"}, scalepause.Express, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := &Loop{cfg: LoopConfig{
+		Store:         path,
+		ItemWorktrees: true,
+		Lanes:         []string{"lane-1", "lane-2", "lane-3", "lane-4"},
+		Now:           func() time.Time { return at },
+	}}
+	d := Decision{ItemID: "item-exp", LaneID: "item-exp", RunRequest: &run.Request{RunID: "run-exp", Backend: "alpha"}}
+	done := make(chan struct {
+		held bool
+		err  error
+	}, 1)
+	go func() {
+		held, err := l.scaleHold(ctx, d, "run-exp")
+		done <- struct {
+			held bool
+			err  error
+		}{held: held, err: err}
+	}()
+
+	select {
+	case got := <-done:
+		if got.err != nil || got.held {
+			t.Fatalf("scaleHold express release = %v, %v; want released without a hold", got.held, got.err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("scaleHold deadlocked resolving the express target while holding scale.mu")
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		h, err := scalepause.Lookup(r, "run-exp")
+		if h != nil {
+			t.Errorf("a released express hold still has a scale pause row: %+v", h)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestScaleHoldKeepsPausedRunDormantUntilRoom(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.db")

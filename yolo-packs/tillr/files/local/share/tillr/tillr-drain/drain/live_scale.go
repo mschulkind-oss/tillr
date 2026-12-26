@@ -1348,6 +1348,14 @@ func (l *Loop) scaleTarget(pool string) (int, bool) {
 	return ordinaryLaneCount(l.lanes()), true
 }
 
+// scaleTargetLocked resolves a target while scale.mu is already held.
+func (l *Loop) scaleTargetLocked(pool string) (int, bool) {
+	if pool == scalepause.Express {
+		return l.expressAgentLimitLocked()
+	}
+	return ordinaryLaneCount(l.lanes()), true
+}
+
 // acknowledgeScale records each saved target this loop now enforces, so `scale --wait`
 // can tell the next pass saw it. It writes only when a value changed.
 func (l *Loop) acknowledgeScale(ctx context.Context) error {
@@ -1510,7 +1518,7 @@ func (l *Loop) scaleHold(ctx context.Context, d Decision, runID string) (bool, e
 	}
 	held := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		target, bounded := l.scaleTarget(hold.Pool)
+		target, bounded := l.scaleTargetLocked(hold.Pool)
 		running, err := scalepause.Running(tx.Reader(), hold.Pool, l.cfg.Now())
 		if err != nil {
 			return err

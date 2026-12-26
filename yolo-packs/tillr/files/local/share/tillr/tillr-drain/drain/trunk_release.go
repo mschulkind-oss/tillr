@@ -245,9 +245,18 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		// fixer is resolved without landing or without a separate fixer-proved event.
 		return underlying, nil
 	}
-	green, err := provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
+	selectedBase, err := provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 	if err != nil {
 		return "", err
+	}
+	if selectedBase == "" && l.cfg.Root != "" {
+		selectedBase, err = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil {
+			return "", err
+		}
+	}
+	if selectedBase == "" {
+		return "", nil
 	}
 	if state != StateLanded {
 		if quarantined, err := l.fixerQuarantinedAtTip(ctx, r, fixer); err != nil {
@@ -276,27 +285,25 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		if proved == "" {
 			return "", nil
 		}
-		if green != "" {
-			if _, _, hasProofRow, tipErr := trunkproof.ReadTip(r, green); tipErr == nil && hasProofRow {
-				th, err := readTrunkHistory(r)
-				if err != nil {
-					return "", err
-				}
-				ok, err := trunkproof.CanClearTrunkRedHold(r, proved, green, func(ancestor, descendant string) (bool, error) {
-					return proofPastRed(ctx, l.cfg.Root, th.Lost, ancestor, descendant)
-				})
-				if err != nil || !ok {
-					return "", err
-				}
-			} else {
-				th, err := readTrunkHistory(r)
-				if err != nil {
-					return "", err
-				}
-				ok, err := proofPastRed(ctx, l.cfg.Root, th.Lost, proved, green)
-				if err != nil || !ok {
-					return "", err
-				}
+		if _, _, hasProofRow, tipErr := trunkproof.ReadTip(r, selectedBase); tipErr == nil && hasProofRow {
+			th, err := readTrunkHistory(r)
+			if err != nil {
+				return "", err
+			}
+			ok, err := trunkproof.CanClearTrunkRedHold(r, proved, selectedBase, func(ancestor, descendant string) (bool, error) {
+				return proofPastRed(ctx, l.cfg.Root, th.Lost, ancestor, descendant)
+			})
+			if err != nil || !ok {
+				return "", err
+			}
+		} else {
+			th, err := readTrunkHistory(r)
+			if err != nil {
+				return "", err
+			}
+			ok, err := proofPastRed(ctx, l.cfg.Root, th.Lost, proved, selectedBase)
+			if err != nil || !ok {
+				return "", err
 			}
 		}
 		return underlying, nil
@@ -304,7 +311,7 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 	// A waiter is not a dependency edge. Check its landing before clearing it,
 	// using the same proof rule as ordinary blockers, so the fresh run cannot
 	// start from a green pointer that still excludes the repair.
-	waits, err := unprovedBlockers(ctx, r, l.cfg.Root, green, "",
+	waits, err := unprovedBlockers(ctx, r, l.cfg.Root, selectedBase, "",
 		map[string]string{fixer: StateLanded}, map[string][]itemEdge{id: {{Target: fixer, Kind: item.EdgeKindBlockedBy}}})
 	if err != nil {
 		return "", err

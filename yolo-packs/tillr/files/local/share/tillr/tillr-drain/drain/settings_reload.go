@@ -55,16 +55,22 @@ func (l *Loop) mechanicSettings() *settings.MechanicSettings {
 // ExpressBonusSpec) wins, followed by repository settings, the resolved per-user/environment
 // default, and finally the built-in ratio.
 func (l *Loop) expressAgentLimit() (limit int, set bool) {
+	l.scale.mu.Lock()
+	limit, set = l.expressAgentLimitLocked()
+	l.scale.mu.Unlock()
+	return limit, set
+}
+
+// expressAgentLimitLocked resolves the express target while scale.mu is already held.
+func (l *Loop) expressAgentLimitLocked() (limit int, set bool) {
 	if !l.cfg.ItemWorktrees {
 		return 0, false
 	}
 	if saved := l.scale.express.Load(); saved != nil {
 		return *saved, true
 	}
-	l.scale.mu.Lock()
 	ov := l.scale.expressOverride
 	hasOv := l.scale.hasExpressOverride
-	l.scale.mu.Unlock()
 	if hasOv {
 		return runtimeconfig.ResolveExpressLimit(ordinaryLaneCount(l.lanes()), 0, ov, true)
 	}

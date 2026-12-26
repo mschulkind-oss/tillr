@@ -1167,6 +1167,59 @@ func TestReleaseTrunkAcquittalsSkipsLandedBlockerAndBusyExaminationInQueue(t *te
 	})
 }
 
+func TestOpenFixerProofOutsideTipDoesNotReleaseWaiter(t *testing.T) {
+	ctx := context.Background()
+	f, l, fixerID, red := fixerRoutingFixture(t)
+	l.gatePolicy.LaneBase = "tip"
+	trunk := l.trunkRef()
+	parent := runGit(t, f.root, "rev-parse", red+"^")
+	runGit(t, f.root, "checkout", "-q", "-b", "proof-branch", parent)
+	writeForkFile(t, filepath.Join(f.root, "proof-only.txt"), "not on selected tip\n")
+	runGit(t, f.root, "add", "proof-only.txt")
+	runGit(t, f.root, "commit", "-qm", "proof on divergent branch")
+	proof := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", trunk)
+
+	trunkGreen, err := l.trunkGreenForFixer(ctx, fixerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trunkGreen {
+		t.Fatal("test fixture unexpectedly has a globally green proof for the fixer")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(trunkHistoryDDL); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO trunk_history(id, observed_tip, lost_tip) VALUES(1, ?, ?)`, red, red); err != nil {
+			return err
+		}
+		return appendEffect(tx, FixerProvedKind, fixerID, fixerProof{
+			FixerItem: fixerID,
+			Green:     proof,
+			Checks:    []string{"go-tool/unit"},
+		}, l.cfg.Now().Add(time.Minute))
+	})
+
+	s, err := store.OpenRead(ctx, f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		released, err := l.repairedTrunkWaiter(ctx, r, "item-spare", fixerID, StateInQueue, false)
+		if err != nil {
+			return err
+		}
+		if released != "" {
+			t.Fatalf("repairedTrunkWaiter released %q with proof %s outside selected tip %s", released, proof, red)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTrunkFixerWaiterUnblocksOnResolvedElsewhereOrClosedWithoutProofEvent(t *testing.T) {
 	ctx := context.Background()
 	for _, terminalState := range []string{StateResolvedElsewhere, "closed"} {
