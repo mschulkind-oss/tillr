@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/subprocenv"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // DefaultFallbackPollInterval is 15 seconds: the fallback store reconciliation
@@ -382,7 +383,18 @@ func (l *Loop) triggerWaitDuration(ctx context.Context, leases []LaneLease, at t
 	return wait
 }
 
-func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (string, error) {
+func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (stop string, err error) {
+	started := time.Now()
+	wakeReason := "unknown"
+	ctx, span := tlog.Start(ctx, tlog.DrainWake, tlog.Info, "wait_for_trigger", tlog.Int("lease_count", len(leases)))
+	defer func() {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		span.End(outcome, tlog.Str("wake_reason", wakeReason), tlog.DurMS("wait_dur_ms", time.Since(started)), tlog.Int("lease_count", len(leases)))
+		tlog.Event(ctx, tlog.DrainWake, tlog.Info, "wake.selected", tlog.Str("wake_reason", wakeReason), tlog.DurMS("dur_ms", time.Since(started)))
+	}()
 	defer l.startPassPhase("wait_for_trigger")()
 	if err := l.checkStopRequested(ctx); err != nil {
 		if stoppedByOperator(ctx, err) {
@@ -471,6 +483,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				return stop, err
 			}
 		case <-restartWaitCh:
+			wakeReason = "restart"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
@@ -480,6 +493,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-rollIdle:
+			wakeReason = "roll_idle"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
@@ -489,6 +503,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-l.triageWake:
+			wakeReason = "triage"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
@@ -500,6 +515,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			l.dispatchOutsideWorkTriage(ctx)
 			return "", nil
 		case <-notifyWake:
+			wakeReason = "notification"
 			l.actors.SignalWhaleDuty()
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
@@ -513,6 +529,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-passWake:
+			wakeReason = "pass_signal"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
@@ -525,6 +542,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-timerC:
+			wakeReason = "fallback_timer"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
 					result.Detail = "the loop was asked to stop while waiting for a trigger"
@@ -548,6 +566,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			return "", nil
 		case <-ctx.Done():
+			wakeReason = "context_cancelled"
 			result.Detail = "the loop was asked to stop while waiting for a trigger"
 			return StopOperatorStop, nil
 		}

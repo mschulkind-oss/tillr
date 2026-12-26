@@ -58,22 +58,41 @@ import (
 	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/storepath"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // main flushes the SQLite trace on every route out of the process: before os.Exit,
 // which skips defers, and through the deferred call when a panic unwinds this
 // goroutine. Tracing off, each flush is one atomic load.
 func main() {
-	defer store.FlushSQLiteTraceAtExit()
-	if os.Getenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER") == "1" {
-		_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
-		code := loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-		store.FlushSQLiteTraceAtExit()
-		os.Exit(code)
-	}
-	code := dispatch(os.Args[1:])
-	store.FlushSQLiteTraceAtExit()
+	code := func() (code int) {
+		defer store.FlushSQLiteTraceAtExit()
+		root := traceRepositoryRoot(os.Args[1:])
+		cfg, _ := settings.Read(root)
+		flush, _ := tlog.Init(tlog.Config{Levels: cfg.Logging.Levels, MaxBytes: cfg.Logging.MaxBytes, SegmentBytes: cfg.Logging.SegmentBytes, Binary: "tillr-drain", Root: root})
+		defer flush()
+		if os.Getenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER") == "1" {
+			_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
+			return loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+		}
+		return dispatch(os.Args[1:])
+	}()
 	os.Exit(code)
+}
+
+func traceRepositoryRoot(args []string) string {
+	root, _ := os.Getwd()
+	for i, arg := range args {
+		if arg == "--root" && i+1 < len(args) {
+			root = args[i+1]
+		} else if strings.HasPrefix(arg, "--root=") {
+			root = strings.TrimPrefix(arg, "--root=")
+		}
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	return root
 }
 
 // recordSinkName is the one runner this lane has, named for the caller and for the refusal

@@ -44,6 +44,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 func init() {
@@ -1509,7 +1510,15 @@ func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.T
 	}, nil, at, onlyItem, refs, plans, leases, wtSnap, disposition)
 }
 
-func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) error {
+func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) (err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainPlan, tlog.Debug, "read_pass_plans")
+	defer func() {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		span.End(outcome, tlog.Int("admitted_count", len(*plans)), tlog.Int("lease_count", len(*leases)))
+	}()
 	// Sample before reading either cached document prerequisites or questions.
 	// A refresh during planning must invalidate even a newly captured idle state.
 	docsGen := l.actors.DocsGen.Load()
@@ -4061,11 +4070,19 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 
 // pass advances each item's one planned transition without waiting for a sibling.
 // A fixed point waits on completion, expiry, polling, or operator cancellation.
-func (l *Loop) pass(ctx context.Context, result *LoopResult) (string, error) {
+func (l *Loop) pass(ctx context.Context, result *LoopResult) (stop string, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainPass, tlog.Info, "pass")
+	defer func() {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		span.End(outcome, tlog.Str("stop_reason", stop))
+	}()
 	if err := l.probeConditions(ctx); err != nil {
 		l.reportf("loop: probing conditions: %v\n", err)
 	}
-	stop, err := l.passMode(ctx, result)
+	stop, err = l.passMode(ctx, result)
 	l.pruneLoopState()
 	l.mu.Lock()
 	l.invariantTracker.AdvancePass()
@@ -4257,6 +4274,14 @@ func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
 }
 
 func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, err error) {
+	ctx, span := tlog.Start(ctx, tlog.DrainPass, tlog.Info, "pass_mode")
+	defer func() {
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
+		span.End(outcome, tlog.Str("stop_reason", stop))
+	}()
 	if l.cfg.Store != "" && len(l.sessionOptions) == 0 {
 		if ws, werr := store.Open(ctx, l.cfg.Store, false); werr == nil {
 			defer ws.Close()
