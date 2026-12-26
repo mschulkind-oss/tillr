@@ -155,6 +155,7 @@ type logger struct {
 	done    chan struct{}
 	dropped atomic.Int64
 	closed  sync.Once
+	sendMu  sync.RWMutex
 	sink    Sink
 }
 
@@ -261,6 +262,8 @@ func Event(ctx context.Context, m Module, v Level, msg string, attrs ...Attr) {
 		b, _ = json.Marshal(map[string]any{"ts": r["ts"], "module": m, "level": v.String(), "msg": "record exceeded maximum size", "truncated": true})
 		b = append(b, '\n')
 	}
+	l.sendMu.RLock()
+	defer l.sendMu.RUnlock()
 	select {
 	case l.q <- record{b}:
 	default:
@@ -323,7 +326,7 @@ func (s *Span) End(outcome string, attrs ...Attr) {
 }
 func EnvForChild(ctx context.Context) []string {
 	out := []string{}
-	for _, k := range []string{"TILLR_LOG", "TILLR_LOG_ROOT"} {
+	for _, k := range []string{"TILLR_LOG", "TILLR_LOG_ROOT", "TILLR_TRACE_ID", "TILLR_PARENT_SPAN_ID"} {
 		if v, ok := os.LookupEnv(k); ok {
 			out = append(out, k+"="+v)
 		} else if l := current.Load(); l != nil {
@@ -352,7 +355,10 @@ func (l *logger) run() {
 }
 func (l *logger) close() {
 	l.closed.Do(func() {
+		current.CompareAndSwap(l, nil)
+		l.sendMu.Lock()
 		close(l.q)
+		l.sendMu.Unlock()
 		select {
 		case <-l.done:
 		case <-time.After(2 * time.Second):
