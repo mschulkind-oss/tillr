@@ -853,11 +853,42 @@ shim__git_check_mechanic() {
     esac
 }
 
+# shim__git_unscoped_fixture: with no live repository known (TILLR_REPO_COMMON_DIR unset), does the
+# invocation run in a fixture repository under $TMPDIR? Its effective cwd (after -C) and any git
+# directory it names (--git-dir or GIT_DIR) must sit there and outside the lane's own paths.
+shim__git_unscoped_fixture() {
+    [ -n "${TMPDIR:-}" ] || return 1
+    __guf_tmp=$(shim_phys "$TMPDIR" 1) || return 1
+    __guf_cwd=$(shim__git_effective_cwd)
+    __guf_gd=${GIT_DIR:-}
+    eval "set -- $__gq"
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --git-dir)
+                [ $# -ge 2 ] || break
+                __guf_gd=$2
+                shift 2
+                ;;
+            --git-dir=*)
+                __guf_gd=${1#--git-dir=}
+                shift
+                ;;
+            *) shift ;;
+        esac
+    done
+    shim__git_path_live "$__guf_cwd" && return 1
+    if [ -n "$__guf_gd" ]; then
+        __guf_gd=$(shim_phys "$__guf_gd" 1) || return 1
+        shim_within "$__guf_gd" "$__guf_tmp" || return 1
+    fi
+    shim_within "$__guf_cwd" "$__guf_tmp"
+}
+
 # shim__git_hooks_scope <args...>: succeeds when the hooks-bypass rules apply to this invocation:
 # no live repository is known (TILLR_REPO_COMMON_DIR unset), or the command addresses the live
-# repository or worktree. An ephemeral repository elsewhere (a fixture under $TMPDIR) is exempt.
+# repository or worktree. An ephemeral repository elsewhere (a fixture under $TMPDIR) is exempt, and
+# a read-only ls-remote bypasses nothing.
 shim__git_hooks_scope() {
-    [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || return 0
     # Probe the repository only when an argument could trip a rule; plain commands never need it.
     __ghs_hit=0
     for __ghs_a in "$@"; do
@@ -867,6 +898,13 @@ shim__git_hooks_scope() {
     done
     [ "$__ghs_hit" = 1 ] || return 1
     shim__git_scan "$@"
+    [ "$__gsub" = ls-remote ] && return 1
+    if [ -z "${TILLR_REPO_COMMON_DIR:-}" ]; then
+        if shim__git_unscoped_fixture; then
+            return 1
+        fi
+        return 0
+    fi
     __greal=$(shim_resolve git) || return 0
     case $__gsub in
         init)

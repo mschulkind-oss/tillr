@@ -212,3 +212,39 @@ func TestShimGitPathInvocationPinsConfigEnvWithoutShimVars(t *testing.T) {
 		t.Fatalf("expected read-only refusal via PATH without TILLR_SHIM_*, got err=%v out=%q", err, out)
 	}
 }
+
+// With no live repository pinned, the hooks-bypass rule applies everywhere except a fixture repository
+// under $TMPDIR: its cwd (or -C target) and any git directory it names must sit there. A read-only
+// ls-remote is exempt either way; a --git-dir outside $TMPDIR keeps the rule in force.
+func TestShimGitHooksScopeWithoutLiveRepoSparesTMPDIRFixtures(t *testing.T) {
+	tmp := canonicalPath(t.TempDir())
+	t.Setenv("TMPDIR", tmp)
+	fixture := filepath.Join(tmp, "fx")
+	mustMkdir(t, fixture)
+	elsewhere := canonicalPath(t.TempDir())
+	elsewhere = filepath.Join(elsewhere, "not-tmp")
+	mustMkdir(t, elsewhere)
+	cfg := shimGitConfig{}
+	hookless := []string{"-c", "core.hooksPath=/dev/null"}
+	cases := []struct {
+		name string
+		cwd  string
+		args []string
+		want bool
+	}{
+		{"fixture cwd status allowed", fixture, append(append([]string{}, hookless...), "status"), false},
+		{"fixture -C from elsewhere allowed", elsewhere, append([]string{"-C", fixture}, append(append([]string{}, hookless...), "status")...), false},
+		{"fixture ls-remote allowed", elsewhere, append(append([]string{}, hookless...), "ls-remote", fixture), false},
+		{"elsewhere status refused", elsewhere, append(append([]string{}, hookless...), "status"), true},
+		{"fixture cwd --git-dir outside TMPDIR refused", fixture, append([]string{"--git-dir=/workspace/repo/.git"}, append(append([]string{}, hookless...), "status")...), true},
+		{"fixture cwd commit --no-verify allowed", fixture, []string{"commit", "-q", "--allow-empty", "--no-verify", "-m", "x"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(tc.cwd)
+			if got := cfg.hooksScope(tc.args); got != tc.want {
+				t.Fatalf("hooksScope(%q) = %v, want %v", tc.args, got, tc.want)
+			}
+		})
+	}
+}

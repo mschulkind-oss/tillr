@@ -1504,6 +1504,39 @@ func TestGitShimHooksBypassIsScopedToTheLiveRepository(t *testing.T) {
 	}
 }
 
+// TestGitShimHooksBypassSparesReadOnlyAndFixtureInvocations pins the narrowed hooks-bypass rule: a
+// read-only `ls-remote` never runs hooks or moves refs, so it is allowed even with core.hooksPath set
+// against the live repository, and a fixture repository under $TMPDIR is exempt. A hook-bypassing
+// mutation on the live lane worktree stays refused.
+func TestGitShimHooksBypassSparesReadOnlyAndFixtureInvocations(t *testing.T) {
+	r := newLaneRig(t)
+	cases := []struct {
+		name   string
+		script string
+		refuse bool
+	}{
+		{"live worktree ls-remote -c hooksPath allowed", `git -c core.hooksPath=/dev/null ls-remote ` + r.root, false},
+		{"live worktree status -c hooksPath refused", `git -c core.hooksPath=/dev/null status`, true},
+		{"live worktree commit --no-verify refused", `git commit -q --allow-empty --no-verify -m x`, true},
+		{"fixture under TMPDIR -C -c hooksPath allowed", `git init -q "$TMPDIR/ls-fx" && git -C "$TMPDIR/ls-fx" -c core.hooksPath=/dev/null status`, false},
+		{"fixture ls-remote -c hooksPath allowed", `git init -q "$TMPDIR/ls-fx2" && git -c core.hooksPath=/dev/null ls-remote "$TMPDIR/ls-fx2"`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errOut, code := r.run(t, nil, "/bin/sh", "-c", "cd "+r.lane1+" && "+tc.script)
+			if !tc.refuse {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, errOut)
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(errOut, "tillr-shim (git/") {
+				t.Fatalf("exit %d stderr %q", code, errOut)
+			}
+		})
+	}
+}
+
 // A consumer repository has no tools/tillr-gate, so its whole-suite refusal must not send the worker
 // to gate shards that do not exist; it names the targeted package run and the land-side gate instead.
 func TestGoShimConsumerRepoRefusalNamesNoGateShards(t *testing.T) {

@@ -873,10 +873,14 @@ func (c shimGitConfig) hooksScope(args []string) bool {
 	if !hit {
 		return false
 	}
-	if c.repoCommonDir == "" {
-		return true
-	}
 	scan := scanGitArgs(args)
+	// A read-only ls-remote runs no hooks and moves no refs, so it bypasses nothing.
+	if scan.sub == "ls-remote" {
+		return false
+	}
+	if c.repoCommonDir == "" {
+		return !c.unscopedFixture(scan)
+	}
 	switch scan.sub {
 	case "init":
 		return c.pathLive(initTargetPath(scan.global, scan.rest))
@@ -893,6 +897,25 @@ func (c shimGitConfig) hooksScope(args []string) bool {
 		}
 	}
 	return false
+}
+
+// unscopedFixture reports whether, with no live repository known, the invocation runs in a fixture
+// repository under $TMPDIR: its effective cwd (after -C) and any git directory it names must sit
+// there and outside the lane's own paths.
+func (c shimGitConfig) unscopedFixture(scan gitScanResult) bool {
+	tmp := os.Getenv("TMPDIR")
+	if tmp == "" {
+		return false
+	}
+	tmp = canonicalPath(tmp)
+	cwd, gitDir := effectiveCwdAndGitDir(scan.global)
+	if c.pathLive(cwd) {
+		return false
+	}
+	if gitDir != "" && !shimWithinPath(canonicalPath(gitDir), tmp) {
+		return false
+	}
+	return shimWithinPath(cwd, tmp)
 }
 
 func (c shimGitConfig) checkHooks(args []string) (int, bool) {
