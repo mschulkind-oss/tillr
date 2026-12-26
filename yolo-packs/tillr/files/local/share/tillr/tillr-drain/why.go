@@ -162,6 +162,7 @@ func whyFace(args []string) int {
 	var answer drain.WhyAnswer
 	var costs bytes.Buffer
 	rewriteNote := ""
+	var blockers RootBlockers
 	var livePriority *drain.ProcessPrioritySummary
 	var wtInUse map[string]bool
 	var wtAgentLimit int
@@ -246,6 +247,13 @@ func whyFace(args []string) int {
 		if err == nil && !*asJSON && itemID == "" {
 			err = landedCosts(r, &costs)
 		}
+		if err == nil && itemID != "" {
+			if snap, serr := readRootBlockerSnapshot(r); serr != nil {
+				err = serr
+			} else {
+				blockers = rootBlockers(snap, itemID)
+			}
+		}
 		if err == nil {
 			if absorbed, ok, rerr := heavy.LatestRewrite(r); rerr != nil {
 				err = rerr
@@ -256,6 +264,18 @@ func whyFace(args []string) int {
 		return err
 	}); err != nil {
 		return fail(err)
+	}
+	if itemID != "" {
+		rowByID := make(map[string]drain.WhyRow, len(answer.Rows))
+		for _, row := range answer.Rows {
+			rowByID[row.ItemID] = row
+		}
+		for i := range blockers.Roots {
+			if row, ok := rowByID[blockers.Roots[i].ItemID]; ok {
+				blockers.Roots[i].Reason = row.Reason
+				blockers.Roots[i].Mover = row.Mover
+			}
+		}
 	}
 	if *aboveCutoff {
 		filterWhyAboveCutoff(&answer)
@@ -294,8 +314,9 @@ func whyFace(args []string) int {
 						OmittedDetails     []string                      `json:"omitted_details,omitempty"`
 						ProcessPriority    *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
 						Cutoff             *heavy.CutoffState            `json:"cutoff,omitempty"`
+						RootBlockers       RootBlockers                  `json:"root_blockers"`
 						drain.WhyRow
-					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.OmittedDetails, answer.ProcessPriority, answer.Cutoff, row}
+					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.QuestionsIndex, answer.OmittedDetails, answer.ProcessPriority, answer.Cutoff, blockers, row}
 				}
 				if err := enc.Encode(report); err != nil {
 					return fail(drain.Externalf("writing why: %v", err))
@@ -306,6 +327,9 @@ func whyFace(args []string) int {
 					}
 					if row.UnblockCommand != "" {
 						fmt.Printf("unblock: %s\n", row.UnblockCommand)
+					}
+					for _, line := range rootBlockerLines(blockers) {
+						fmt.Println(line)
 					}
 					fmt.Println(formatWhyLanes(answer.Lanes, answer.LanesSource))
 					if line := formatWhyWorktrees(answer.Worktrees); line != "" {
