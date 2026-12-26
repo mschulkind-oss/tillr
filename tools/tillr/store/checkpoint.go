@@ -13,6 +13,9 @@ import (
 	"syscall"
 )
 
+// WALTruncateThreshold is the physical WAL size at which a heartbeat attempts TRUNCATE.
+const WALTruncateThreshold int64 = 32 << 20
+
 // This file decides who checkpoints the store's write-ahead log (WAL), the copy of the
 // log's frames back into the database file, and so who pays the flushes that go with it.
 //
@@ -100,15 +103,18 @@ type CheckpointOwner struct {
 // file when it restarts it, so it is the largest the log has been since it was created,
 // unless Truncated says TruncateLog emptied it.
 type Checkpointed struct {
-	Busy          bool
-	LogFrames     int
-	CopiedFrames  int
-	Restarted     bool
-	WriterBusy    bool
-	PinBusy       bool
-	Truncated     bool
-	FenceTimedOut bool // an in-process read outlasted the cycle's read-fence budget (checkpointFenceBudget)
-	LogBytes      int64
+	Busy              bool
+	LogFrames         int
+	CopiedFrames      int
+	Restarted         bool
+	WriterBusy        bool
+	PinBusy           bool
+	Truncated         bool
+	TruncateAttempted bool
+	TruncateBusy      bool
+	TruncateBefore    int64
+	FenceTimedOut     bool // an in-process read outlasted the cycle's read-fence budget (checkpointFenceBudget)
+	LogBytes          int64
 	// An owner's cycle that missed the restart (not Restarted, WriterBusy or PinBusy) names
 	// this process's reads that were in the way (read_fence.go): the top-level reads begun
 	// during the cycle, in all and by call site, and the reads still open when a beat ran out
@@ -393,6 +399,38 @@ func (o *CheckpointOwner) Checkpoint(ctx context.Context) (Checkpointed, error) 
 	c, err := o.ownerCycle().run(ctx, trace)
 	trace.finish(err)
 	return c, err
+}
+
+// TruncateOwnedLog attempts a bounded TRUNCATE checkpoint using this owner's writer. Unlike
+// TruncateLog it does not claim maintenance ownership or refuse other open handles: SQLite
+// reports readers/writers as busy, which is an honest retryable outcome for the next heartbeat.
+func (o *CheckpointOwner) TruncateOwnedLog(ctx context.Context) (Checkpointed, error) {
+	before := logBytes(o.writer.path)
+	if before < WALTruncateThreshold {
+		return Checkpointed{LogBytes: before}, nil
+	}
+	c := Checkpointed{TruncateAttempted: true, TruncateBefore: before}
+	conn, err := o.writer.db.Conn(ctx)
+	if err != nil {
+		return c, fmt.Errorf("store: opening owned truncate connection: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout=100`); err != nil {
+		return c, fmt.Errorf("store: setting bounded truncate busy timeout: %w", err)
+	}
+	var busy int
+	err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames)
+	_, resetErr := conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA busy_timeout=%d`, o.writer.busyTimeout.Milliseconds()))
+	if err != nil {
+		return c, fmt.Errorf("store: truncating owned log: %w", err)
+	}
+	if resetErr != nil {
+		return c, fmt.Errorf("store: restoring checkpoint busy timeout: %w", resetErr)
+	}
+	c.ran, c.TruncateBusy = true, busy != 0
+	c.Truncated = !c.TruncateBusy && logBytes(o.writer.path) < before
+	c.LogBytes = logBytes(o.writer.path)
+	return c, nil
 }
 
 // Close runs the owner's closing cycle, then releases ownership and closes the writer and

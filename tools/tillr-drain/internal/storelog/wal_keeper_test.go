@@ -2,13 +2,131 @@ package storelog
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestWALKeeperSizeGatedTruncateRetriesPinnedWAL(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	seed, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	value := strings.Repeat("w", 4000)
+	if err := writer.WriteTx(ctx, func(tx *store.Tx) error {
+		for i := 0; i < 8500; i++ {
+			if _, err := tx.Exec(`INSERT INTO meta(key,value) VALUES (?,?)`, fmt.Sprintf("large-%d", i), value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := OpenWALKeeper(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	reader, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	started, release := make(chan struct{}), make(chan struct{})
+	readDone := make(chan error, 1)
+	go func() {
+		readDone <- reader.ReadTx(ctx, func(r *store.Reader) error {
+			var count int
+			if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&count); err != nil {
+				return err
+			}
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+	if err := writer.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta(key,value) VALUES ('later','preserved')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var busy store.Checkpointed
+	if err := CheckpointIfDue(ctx, CheckpointParams{Owner: owner, Due: true, Now: time.Now(), AfterCheckpoint: func(c store.Checkpointed) { busy = c }}); err != nil {
+		t.Fatal(err)
+	}
+	if !busy.TruncateAttempted || !busy.TruncateBusy || busy.Truncated {
+		t.Fatalf("pinned WAL outcome = %+v, want busy non-truncated", busy)
+	}
+	close(release)
+	if err := <-readDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var done store.Checkpointed
+	if err := CheckpointIfDue(ctx, CheckpointParams{Owner: owner, Due: true, Now: time.Now(), AfterCheckpoint: func(c store.Checkpointed) { done = c }}); err != nil {
+		t.Fatal(err)
+	}
+	if !done.Truncated || done.TruncateBusy || done.LogBytes >= store.WALTruncateThreshold {
+		t.Fatalf("retry outcome = %+v, want truncated below threshold", done)
+	}
+	if err := writer.ReadTx(ctx, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT count(*) FROM meta WHERE key LIKE 'large-%'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 8500 {
+			t.Errorf("read %d base commits, want 8500", count)
+		}
+		var later string
+		return r.QueryRow(`SELECT value FROM meta WHERE key='later'`).Scan(&later)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWALKeeperDoesNotTruncateBelowThreshold(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	seed, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := OpenWALKeeper(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	var got store.Checkpointed
+	if err := CheckpointIfDue(ctx, CheckpointParams{Owner: owner, Due: true, Now: time.Now(), AfterCheckpoint: func(c store.Checkpointed) { got = c }}); err != nil {
+		t.Fatal(err)
+	}
+	if got.TruncateAttempted {
+		t.Fatalf("small WAL triggered TRUNCATE: %+v", got)
+	}
+}
 
 func TestWALKeeperWaitsForLongAndBackToBackReaders(t *testing.T) {
 	t.Parallel()

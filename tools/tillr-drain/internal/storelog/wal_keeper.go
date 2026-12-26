@@ -257,12 +257,13 @@ type CheckpointParams struct {
 	// RefreshBusy, when set, receives a RefreshSession error that is SQLite's busy answer
 	// (store.IsBusy) and how long the refresh waited; the cycle is then not run this tick
 	// and CheckpointIfDue answers nil. When nil, a busy refresh is returned like any other.
-	RefreshBusy      func(err error, waited time.Duration)
-	BeforeCheckpoint func()
-	AfterCheckpoint  func(store.Checkpointed)
-	RecordState      func(now time.Time, c store.Checkpointed) int
-	RecordMissed     func(ctx context.Context, c store.Checkpointed, consecutive int, at time.Time)
-	Report           func(c store.Checkpointed)
+	RefreshBusy         func(err error, waited time.Duration)
+	BeforeCheckpoint    func()
+	AfterCheckpoint     func(store.Checkpointed)
+	ReportTruncateError func(error)
+	RecordState         func(now time.Time, c store.Checkpointed) int
+	RecordMissed        func(ctx context.Context, c store.Checkpointed, consecutive int, at time.Time)
+	Report              func(c store.Checkpointed)
 }
 
 // CheckpointIfDue runs one checkpoint cycle when due, using callbacks for
@@ -303,11 +304,20 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		c, err = p.Owner.Checkpoint(ctx)
-		if p.AfterCheckpoint != nil {
-			p.AfterCheckpoint(c)
-		}
 		if err != nil {
 			return err
+		}
+		truncated, truncateErr := p.Owner.TruncateOwnedLog(ctx)
+		if truncateErr != nil {
+			if p.ReportTruncateError != nil {
+				p.ReportTruncateError(truncateErr)
+			}
+		} else if truncated.TruncateAttempted {
+			c.TruncateAttempted, c.TruncateBusy = true, truncated.TruncateBusy
+			c.TruncateBefore, c.Truncated, c.LogBytes = truncated.TruncateBefore, truncated.Truncated, truncated.LogBytes
+		}
+		if p.AfterCheckpoint != nil {
+			p.AfterCheckpoint(c)
 		}
 		// A missed restart with no in-process read in the way usually means a writer
 		// committed between the bulk checkpoint and the restart probe. The owner has
@@ -397,6 +407,13 @@ func RecordCheckpointNotRestarted(ctx context.Context, storePath string, initial
 // ReportCheckpoint reports one checkpoint cycle's outcome and returns the updated
 // missedRestarts and reportedLogFrames counters.
 func ReportCheckpoint(c store.Checkpointed, missedRestarts, reportedLogFrames int, reportf func(string, ...any)) (int, int) {
+	if c.TruncateAttempted && reportf != nil {
+		outcome := "not-truncated"
+		if c.Truncated {
+			outcome = "truncated"
+		}
+		reportf("loop: size-gated WAL TRUNCATE %s (before %d bytes, after %d bytes; busy=%t)\n", outcome, c.TruncateBefore, c.LogBytes, c.TruncateBusy)
+	}
 	switch {
 	case c.Restarted:
 		if missedRestarts > 0 && reportf != nil {
