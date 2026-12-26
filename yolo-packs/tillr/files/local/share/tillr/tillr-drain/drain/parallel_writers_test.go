@@ -60,7 +60,7 @@ func TestParallelWritersClaimPinAndJoin(t *testing.T) {
 
 	// With 2 lanes, claimParallelWithWorks claims both work/p1 and work/p2.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if err := l.claimParallelWithWorks(tx, &d, nil, nil, nil); err != nil {
+		if err := l.claimParallelWithWorks(tx, &d, l.rotationLanes(), nil, nil, nil); err != nil {
 			return err
 		}
 		if err := startNode(tx, d); err != nil {
@@ -536,7 +536,7 @@ func pwsSettleGroup(t *testing.T) (refusalLoopFixture, *Loop, Decision, string) 
 	}
 	stampDecisionRequest(d, d.RunRequest)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if err := l.claimParallelWithWorks(tx, &d, nil, nil, nil); err != nil {
+		if err := l.claimParallelWithWorks(tx, &d, l.rotationLanes(), nil, nil, nil); err != nil {
 			return err
 		}
 		if err := startNode(tx, d); err != nil {

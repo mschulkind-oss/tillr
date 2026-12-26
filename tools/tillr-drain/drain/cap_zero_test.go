@@ -180,7 +180,7 @@ func TestParallelGroupStartsOnlyChildrenWithCapRoom(t *testing.T) {
 		},
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return l.claimParallelWithWorks(tx, &d, nil, nil, nil)
+		return l.claimParallelWithWorks(tx, &d, l.rotationLanes(), nil, nil, nil)
 	})
 	var got []string
 	for _, node := range d.Parallel {

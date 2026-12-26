@@ -140,7 +140,7 @@ func TestWithoutReplacementClaimParallel(t *testing.T) {
 		RunRequest: l.cfg.Policy.Request("item-comp-wor", "lane-1", "run-e1", "b1"),
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		return l.claimParallelWithWorks(tx, &d, nil, nil, map[string]bool{})
+		return l.claimParallelWithWorks(tx, &d, l.rotationLanes(), nil, nil, map[string]bool{})
 	}); err != nil {
 		t.Fatalf("claimParallelWithWorks: %v", err)
 	}

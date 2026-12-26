@@ -47,20 +47,22 @@ func dispatchQuotaOpen(r *store.Reader, d Decision, shut map[string]bool, policy
 }
 
 // claimParallel chooses the ready readers from the same store transaction as the
-// item's claim. A writer always keeps the lane to itself.
-func (l *Loop) claimParallel(tx *store.Tx, d *Decision) error {
-	return l.claimParallelFrom(tx, d, nil)
+// item's claim. A writer always keeps the lane to itself. rotation is the rotationLanes
+// snapshot the caller took before opening tx: taking laneMu under the open write deadlocks
+// with a lane refusal recording its event.
+func (l *Loop) claimParallel(tx *store.Tx, d *Decision, rotation []string) error {
+	return l.claimParallelFrom(tx, d, rotation, nil)
 }
 
-func (l *Loop) claimParallelFrom(tx *store.Tx, d *Decision, byRun map[string]*pendingWork) error {
-	return l.claimParallelWithShut(tx, d, byRun, nil)
+func (l *Loop) claimParallelFrom(tx *store.Tx, d *Decision, rotation []string, byRun map[string]*pendingWork) error {
+	return l.claimParallelWithShut(tx, d, rotation, byRun, nil)
 }
 
-func (l *Loop) claimParallelWithShut(tx *store.Tx, d *Decision, byRun map[string]*pendingWork, shut map[string]bool) error {
-	return l.claimParallelWithWorks(tx, d, nil, byRun, shut)
+func (l *Loop) claimParallelWithShut(tx *store.Tx, d *Decision, rotation []string, byRun map[string]*pendingWork, shut map[string]bool) error {
+	return l.claimParallelWithWorks(tx, d, rotation, nil, byRun, shut)
 }
 
-func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun map[string]*pendingWork, shut map[string]bool) error {
+func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, rotation []string, works, byRun map[string]*pendingWork, shut map[string]bool) error {
 	if d.Workflow == nil || evaluatorNode(*d) || len(d.Parallel) > 0 {
 		return nil
 	}
@@ -98,7 +100,7 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		if d.Workflow.Stages[d.NodeIndex].Kind != "command" && (d.RunRequest == nil || active[d.RunRequest.RunID] == "") {
 			used++
 		}
-		agentBudget = max(0, l.effectiveOrdinaryLaneLimit(l.rotationLanes())-used)
+		agentBudget = max(0, l.effectiveOrdinaryLaneLimit(rotation)-used)
 	}
 	indices := []int{d.NodeIndex}
 	candidates := []int{}

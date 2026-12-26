@@ -2568,8 +2568,9 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	var work *pendingWork
 	trunkSHA := *mainSHA
 	// A staging refusal can hold laneMu while recording an event. Take the
-	// lane-rotation snapshot before opening the write transaction.
-	rotation := l.rotationLanes()
+	// lane-rotation snapshots before opening the write transaction: nothing below may
+	// ask for laneMu while the write is open.
+	rotation, outLanes := l.rotationLanes(), l.outLanes()
 	// The decision asks git (the trunk tip, the green pointer, ancestry, a block's body
 	// at a commit) and files (the item's definition body, its workflow) about rows it
 	// reads here, so the write is gathered: each of those is fetched with no write open,
@@ -2906,7 +2907,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			isMechanic := isMechanicDecision(d, targetRow)
 			if !isCommandDecision(d) && d.DeskDocument == "" && !strings.HasPrefix(d.LaneID, "desk-") {
-				retainedContinuation := work != nil && (work.Ready || d.WorkflowRestart) && !work.LaneReleased && !l.outLanes()[d.LaneID]
+				retainedContinuation := work != nil && (work.Ready || d.WorkflowRestart) && !work.LaneReleased && !outLanes[d.LaneID]
 				if !retainedContinuation {
 					nodes := parallelNodes(d)
 					neededAgents := func(active map[string]string) (int, error) {
@@ -3264,7 +3265,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					seatShut[b] = true
 				}
 			}
-			if err := l.claimParallelWithWorks(tx, &d, works, designHistory, seatShut); err != nil {
+			if err := l.claimParallelWithWorks(tx, &d, rotation, works, designHistory, seatShut); err != nil {
 				return err
 			}
 			if d.DesignContinuationFrom != "" && d.RunRequest.SessionTurn && seatShut[d.RunRequest.Backend] {

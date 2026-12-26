@@ -27,7 +27,7 @@ func TestRetainedParallelQuotaAdmission(t *testing.T) {
 				for i := 1; i <= 3; i++ {
 					d.Workflow.Stages[i].Seat = "secondary"
 				}
-				fixtureWrite(t, f, func(tx *store.Tx) error { return l.claimParallel(tx, &d) })
+				fixtureWrite(t, f, func(tx *store.Tx) error { return l.claimParallel(tx, &d, l.rotationLanes()) })
 				base := runGit(t, f.root, "rev-parse", TrunkRef)
 				fixtureWrite(t, f, func(tx *store.Tx) error {
 					if closed != "unfinished-primary" {
@@ -103,7 +103,7 @@ func TestParallelQuotaAdmissionChecksSiblingBackends(t *testing.T) {
 						return err
 					}
 				})
-				fixtureWrite(t, f, func(tx *store.Tx) error { return l.claimParallel(tx, &d) })
+				fixtureWrite(t, f, func(tx *store.Tx) error { return l.claimParallel(tx, &d, l.rotationLanes()) })
 				found := false
 				for _, sibling := range d.Parallel {
 					if sibling.RunRequest.Backend == "blocked" {
