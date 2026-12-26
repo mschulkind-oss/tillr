@@ -545,12 +545,14 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 	} else if d.Returned != nil && d.RunRequest != nil && (d.RunRequest.SessionTurn || d.WorkerSessionReason == "resume-failed" || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) || gateBuildReturn(d.Returned) || conflictBuildReturn(d.Returned) || pieceScopeReturn(d.Returned) || readOnlyBoundaryReturn(d.Returned)) {
 		old = d.Returned.WorkerSession
 	}
-	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned)) {
+	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned) && !(d.Action == ActionRetry && d.NodeIndex > 0 && d.SplitDonor == nil)) {
 		return nil
 	}
-	fromAttempt := 0
-	if old != nil {
+	fromAttempt := d.ReusedAttempt
+	if old != nil && old.Attempt > 0 {
 		fromAttempt = old.Attempt
+	} else if fromAttempt == 0 && d.Returned != nil && d.Returned.WorkerSession != nil {
+		fromAttempt = d.Returned.WorkerSession.Attempt
 	}
 	for i := 0; i < d.NodeIndex; i++ {
 		id := d.Workflow.Stages[i].ID

@@ -2358,6 +2358,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			routed := item
 			resumeNode := 0
 			retainedGraph := false
+			retainedFrom := 0
+			var reused []string
+			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
 			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
@@ -2369,6 +2372,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					if s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) && s.Workflow.Stages[s.NodeIndex].Access == "write" {
 						w, resumeNode, loadErr = s.Workflow, s.NodeIndex, nil
 						retainedGraph = true
+						retainedFrom = s.Attempt
 					}
 				}
 			}
@@ -2430,8 +2434,6 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}
 				}
 			}
-			var reused []string
-			reusedFrom := 0
 			if !retainedGraph && e == nil {
 				if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
 					orig := p.inputDecision(conflict.RunID)
@@ -2468,6 +2470,30 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						resumeNode = 0
 						retainedGraph = true
 					}
+				}
+			}
+			if retainedGraph && resumeNode > 0 && w != nil && loadErr == nil && hasNodes {
+				fromAttempt := reusedFrom
+				if fromAttempt == 0 {
+					fromAttempt = retainedFrom
+				}
+				if fromAttempt == 0 && e != nil && e.WorkerSession != nil {
+					fromAttempt = e.WorkerSession.Attempt
+				}
+				var inputsOK bool
+				if err := p.withReader(func(r *store.Reader) error {
+					var rErr error
+					inputsOK, rErr = flowgraph.StageRequiredInputsPresent(r, item.ItemID, fromAttempt, p.nextAttempt(item.ItemID), w, resumeNode)
+					return rErr
+				}); err != nil {
+					return nil, nil, storelog.ReadFailure(err)
+				}
+				if !inputsOK {
+					retainedGraph = false
+					resumeNode = 0
+					reused = nil
+					reusedFrom = 0
+					e = nil
 				}
 			}
 			if _, retrying := retries[item.ItemID]; retrying && !retainedGraph && w != nil && loadErr == nil && hasNodes {

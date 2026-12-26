@@ -154,3 +154,79 @@ func TestRetainedReadersRequiresDeclaredOutputsAndRetainedUpstream(t *testing.T)
 		}
 	})
 }
+
+func TestStageRequiredInputsPresent(t *testing.T) {
+	w := &Workflow{
+		Name:    "plan-work-verify",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{
+				ID:      "plan",
+				Kind:    "agent",
+				Seat:    "plan",
+				Access:  "read_only",
+				Outputs: map[string]string{"verification_plan": "json"},
+			},
+			{
+				ID:     "work",
+				Kind:   "agent",
+				Seat:   "build",
+				Access: "write",
+				Inputs: map[string]string{"verification_plan": "json"},
+			},
+		},
+		Edges: []WorkflowEdge{
+			{From: "plan", FromOutput: "verification_plan", To: "work", ToInput: "verification_plan"},
+		},
+	}
+
+	t.Run("returns true when verification_plan exists via node_reused across attempts", func(t *testing.T) {
+		s := openFlowgraphOrderTestStore(t)
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			for _, q := range []string{
+				`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'plan','run-p1','passed')`,
+				`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'plan','run-p1','verification_plan','json','abc','/tmp/vp.json')`,
+				`INSERT INTO node_reused(item_id,attempt,node_id,source_attempt) VALUES('item-a',2,'plan',1)`,
+			} {
+				if _, err := tx.Exec(q); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			var err error
+			ok, err = StageRequiredInputsPresent(r, "item-a", 2, 3, w, 1)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Fatalf("StageRequiredInputsPresent = false, want true")
+		}
+	})
+
+	t.Run("returns false when required verification_plan is missing from node_artifacts", func(t *testing.T) {
+		s := openFlowgraphOrderTestStore(t)
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'plan','run-p1','passed')`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			var err error
+			ok, err = StageRequiredInputsPresent(r, "item-a", 1, 2, w, 1)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			t.Fatalf("StageRequiredInputsPresent = true, want false")
+		}
+	})
+}

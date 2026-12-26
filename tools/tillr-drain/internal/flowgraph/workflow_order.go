@@ -48,6 +48,40 @@ func RetainedReaders(r *store.Reader, id string, prev int, w *Workflow) (int, []
 	return first, kept, nil
 }
 
+// StageRequiredInputsPresent reports whether every required non-optional input of
+// w.Stages[resumeNode] has a passed producer run (resolved via ReturnedNodeSource) and
+// a matching artifact row in node_artifacts.
+func StageRequiredInputsPresent(r *store.Reader, itemID string, fromAttempt, beforeAttempt int, w *Workflow, resumeNode int) (bool, error) {
+	if w == nil || resumeNode <= 0 || resumeNode >= len(w.Stages) {
+		return true, nil
+	}
+	stage := w.Stages[resumeNode]
+	for _, e := range w.Edges {
+		if e.To != stage.ID || e.ToInput == "" || stage.OptionalInputs[e.ToInput] {
+			continue
+		}
+		source, ok, err := ReturnedNodeSource(r, itemID, fromAttempt, beforeAttempt, e.From)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+		var present int
+		err = r.QueryRow(
+			`SELECT 1 FROM node_artifacts a JOIN node_runs n ON n.item_id=a.item_id AND n.attempt=a.attempt AND n.node_id=a.node_id AND n.run_id=a.run_id WHERE a.item_id=? AND a.attempt=? AND a.node_id=? AND a.name=? AND n.outcome='passed'`,
+			itemID, source, e.From, e.FromOutput,
+		).Scan(&present)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 func readerStageRetainable(r *store.Reader, itemID string, prev int, w *Workflow, stage WorkflowStage, keptSet map[string]bool) (bool, error) {
 	for _, e := range w.Edges {
 		if e.To == stage.ID && !keptSet[e.From] {
