@@ -1,0 +1,19 @@
+# Heavy trunk proof observability: Observatory live panel + log viewer, Pi popup dialog, footer progress, and Time-to-Fix-Red (TTFR) metrics
+
+## Owner Intent (2026-12-22)
+Give operators and agents clear, real-time visibility into heavy trunk proofs and red-trunk recovery across all surfaces, plus backward-looking metrics proving whether red-trunk policies help or hurt overall delivery speed.
+
+## 1. Observatory: Live Heavy-Proof Panel & Scrolling Log Viewer
+- Dedicated live Heavy Trunk Proof panel in Observatory showing:
+  - How many proofs are running (and any queued/superseded proofs), exact target SHA vs `HEAD` vs `refs/tillr/green`, start time, elapsed wall & jail-CPU time, and **why** each proof was triggered (post-land batch, manual, fixer verification, etc.).
+  - Per-check live table: passed / running / failed / pending checks (with durations and failure counts), updated live as `drain.heavy-progress` / check results arrive.
+  - **Clickable live scrolling log viewer** for any running or recently completed proof check (use a well-maintained pre-built frontend log-viewer component rather than hand-rolling virtualized ANSI log scrolling).
+
+## 2. Footer & Cross-Agent Status + Pi Slash-Command Popup Dialog
+- **Cross-agent footer (`tillr-view statusline`):** Upgrade the terse `proof running <sha> 23m` segment to show live progress at a glance (e.g. `proof 42d4a1d0 11/18 23m` or active failing count when red checks have already appeared), working identically across Pi, Claude Code, and any shell.
+- **Pi-native popup dialog (slash command, e.g. `/tillr` or `/tillr-proof` in `yolo-packs/tillr` Pi extension):** Opens an interactive TUI overlay showing live heavy-proof status, per-check pass/fail progress, active `fixer-main-*` items, held `trunk-already-red` count, and a scrollable tail of the active proof log without polluting the conversation transcript.
+
+## 3. Time-to-Fix-Red (TTFR) & Red-Trunk Impact Metrics
+- Extend `tillr-view efficiency` / Observatory metrics (coordinating with `item-idea-74e870c15d` and `item-request-dbf0fd90cc`) to track:
+  - **Time-to-Fix-Red (`TTFR`):** elapsed wall seconds **and** load-invariant `jail_cpu_sec` from first red heavy proof to green proof (or acquittal/quarantine), plus per-episode count of red checks and active `fixer-main-*` attempts.
+  - **Red-trunk drag:** how many candidate landings were held (`trunk-already-red`), how much wall/CPU time was lost to red-trunk holds, and whether heavy-proof blocking vs. rolling policy improved or degraded net `landings/hr` and `TTFR`.
