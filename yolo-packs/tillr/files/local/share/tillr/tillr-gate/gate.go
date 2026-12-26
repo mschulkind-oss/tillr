@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -170,11 +171,11 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 		out.check.DurationMS = time.Since(started).Milliseconds()
 		triage.flush()
 		header := []string{gateHeader(program, root, "it could not be started", time.Since(started), 0, wholePath)}
-		if writeTriage(&out, triagePath, triage, header) != nil {
-			return out
-		}
 		out.failure = externalf("the gate program %q could not be started: %v; its triage is %s",
 			strings.Join(program.Command, " "), err, triagePath)
+		if writeErr := writeTriage(&out, triagePath, triage, header); writeErr != nil {
+			out.failure = errors.Join(out.failure, writeErr)
+		}
 		return out
 	}
 	if cmd.Process != nil {
@@ -249,8 +250,8 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 		header = append(header, "watchdog CPU source: "+out.check.CPUSource)
 	}
 	header = append(header, budgetNotes(VerdictPayload{Checks: []VerdictCheck{out.check}})...)
-	if writeTriage(&out, triagePath, triage, header) != nil {
-		return out
+	if writeErr := writeTriage(&out, triagePath, triage, header); writeErr != nil {
+		out.failure = errors.Join(out.failure, writeErr)
 	}
 	return out
 }

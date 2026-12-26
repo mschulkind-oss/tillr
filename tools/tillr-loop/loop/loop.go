@@ -1112,8 +1112,12 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 	if err != nil {
 		return 0, &Refusal{Code: ExitExternal, Message: "cannot run revision check: " + err.Error()}
 	}
+	base := "HEAD"
+	if kind == "rolling" && args.since != "" {
+		base = args.since
+	}
 	argv := []string{
-		runner, "checks", "--heavy-tree", "--base", "HEAD", "--head", "HEAD",
+		runner, "checks", "--heavy-tree", "--base", base, "--head", "HEAD",
 		"--worktree", ".", "--checks", checksDir, "--logs", logs,
 	}
 	if kind != "rolling" {

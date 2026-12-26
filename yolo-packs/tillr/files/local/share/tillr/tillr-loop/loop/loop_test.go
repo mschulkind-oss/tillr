@@ -1069,11 +1069,12 @@ func TestRevisionHooksAndFixerGate(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		flags  []string
+		prefix string
 		suffix string
 	}{
-		{"replay", []string{"--only", "heavy-one"}, " --only heavy-one"},
-		{"rolling", []string{"--all"}, ""},
-		{"rolling", []string{"--since", f.base}, ""},
+		{"replay", []string{"--only", "heavy-one"}, heavy, " --only heavy-one"},
+		{"rolling", []string{"--all"}, heavy, ""},
+		{"rolling", []string{"--since", f.base}, "checks --heavy-tree --base " + f.base + " --head HEAD --worktree . --checks tools/gate/checks --logs " + logs, ""},
 	} {
 		for _, codeStr := range []string{"0", "1", "2", "4", "6"} {
 			f.clearLog()
@@ -1084,8 +1085,8 @@ func TestRevisionHooksAndFixerGate(t *testing.T) {
 				t.Fatalf("%s %v code=%d want=%d stdout=%q stderr=%q", tc.name, tc.flags, code, wantCode, stdout, stderr)
 			}
 			calls := f.calls()
-			if len(calls) != 3 || !strings.HasPrefix(calls[0], heavy+"/") {
-				t.Fatalf("%s %v calls=%v", tc.name, tc.flags, calls)
+			if len(calls) != 3 || !strings.HasPrefix(calls[0], tc.prefix+"/") {
+				t.Fatalf("%s %v calls=%v, want prefix %q", tc.name, tc.flags, calls, tc.prefix)
 			}
 			if tc.suffix != "" && !strings.HasSuffix(calls[0], tc.suffix) {
 				t.Fatalf("%s %v missing suffix %q in %q", tc.name, tc.flags, tc.suffix, calls[0])
