@@ -5803,7 +5803,10 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				stmtRun := statementRunID(candidate)
 				amendRaw, splitRaw := l.readRewriteAnswerFiles(candidate.LaneID, stmtRun)
 				if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
-					if _, splitErr := parseSplitStatement(ans.Raw); splitErr != nil {
+					if splitErr := validateObstacleSplit(ctx, l.cfg.Store, candidate.ItemID, ans.Raw, l.cfg.Now().UTC()); splitErr != nil {
+						if !isStatementRejection(splitErr) {
+							return "", false, splitErr
+						}
 						if refErr := l.refuseObstacleAmendment(ctx, *candidate.BlockConflict, candidate.RunID, "split statement", splitErr.Error()); refErr != nil {
 							return "", false, refErr
 						}

@@ -2857,14 +2857,17 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 			}
 		}
 		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
-			if _, parseErr := parseSplitStatement(ans.Raw); parseErr != nil {
+			if valErr := validateObstacleSplit(ctx, l.cfg.Store, d.ItemID, ans.Raw, l.cfg.Now().UTC()); valErr != nil {
+				if !isStatementRejection(valErr) {
+					return true, valErr
+				}
 				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 					return true, err
 				}
-				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "split statement", parseErr.Error()); refErr != nil {
+				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "split statement", valErr.Error()); refErr != nil {
 					return true, refErr
 				}
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, parseErr.Error()); stop != "" {
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, valErr.Error()); stop != "" {
 					return true, retainedAfter(d.LaneID, stop)
 				}
 				return true, l.markExamined(ctx, d)

@@ -86,6 +86,8 @@ var (
 	triageDocument                   = docintake.TriageDocument
 	requestVersion                   = docintake.RequestVersion
 	parseSplitStatement              = docintake.ParseSplitStatement
+	validateObstacleSplit            = docintake.ValidateSplitStatement
+	isStatementRejection             = docintake.IsStatementRejection
 	splitClosingHoldPresentation     = docintake.SplitClosingHoldPresentation
 	readItemTitles                   = docintake.ReadItemTitles
 	readItemTitlesFor                = docintake.ReadItemTitlesFor

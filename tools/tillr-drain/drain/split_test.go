@@ -1109,3 +1109,132 @@ func TestVerifierSplitAnswerHonorsDigestWithoutGeneration(t *testing.T) {
 		})
 	}
 }
+
+// overCapSplit is a split whose "typed-admission" part carries five criteria of its own, one more
+// than MaxRequestFilerCriteria allows. It is the statement the design seat wrote in the refused
+// request (D-WBE7, docs/design/worktree-budget-largest-eviction.md Section 2.7).
+const overCapSplit = `{
+  "parts": [
+    {"label":"typed-admission", "title":"Typed admission", "share":"Admit typed requests", "leaves":{"rest":"Keep the rest"}, "criteria":["T1","T2","T3","T4","T5"], "required":true},
+    {"label":"rest", "title":"The rest", "share":"Keep the rest", "leaves":{"typed-admission":"Admit typed requests"}, "criteria":["R1"], "required":true}
+  ],
+  "coverage": {"c5":[{"clause":"A works；", "part":"typed-admission"},{"clause":"B works.", "part":"rest"}], "c6":[{"closing_check":true}]}
+}`
+
+// writeNodeOutputStatement writes a statement into the durable node outputs of runID, where the
+// conflict-answer statements survive lane scratch collection (D-WBE7).
+func writeNodeOutputStatement(t *testing.T, l *Loop, runID, name, body string) {
+	t.Helper()
+	dir := nodeOutputsDir(l.cfg.Root, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A split the store refuses is a statement rejection, and the dry run writes no part.
+func TestValidateObstacleSplitRefusesOverCapPartAndWritesNothing(t *testing.T) {
+	f, l, parent := splitFixture(t)
+	ctx := context.Background()
+	before := countRows(t, f, `SELECT COUNT(*) FROM items`)
+	err := validateObstacleSplit(ctx, f.storePath, parent, []byte(overCapSplit), l.cfg.Now())
+	if err == nil || !isStatementRejection(err) || !strings.Contains(err.Error(), `part "typed-admission": a request carries 4 fixed criteria and at most 4 of its own`) {
+		t.Fatalf("over-cap split: err = %v, statement rejection = %v; want the typed-admission cap refusal", err, isStatementRejection(err))
+	}
+	if got := countRows(t, f, `SELECT COUNT(*) FROM items`); got != before {
+		t.Fatalf("dry run wrote parts: items %d -> %d", before, got)
+	}
+	if err := validateObstacleSplit(ctx, f.storePath, parent, []byte(splitExample), l.cfg.Now()); err != nil {
+		t.Fatalf("valid split refused: %v", err)
+	}
+	if got := countRows(t, f, `SELECT COUNT(*) FROM items`); got != before {
+		t.Fatalf("valid dry run wrote parts: items %d -> %d", before, got)
+	}
+}
+
+// A conflict-answer n2 whose n1 split statement the store refuses is refused as an obstacle
+// statement, with no settle-failed hold and no part filed (the post-land path in answerBlock).
+func TestAnswerBlockRefusesOverCapSplitWithoutSettleFailedHold(t *testing.T) {
+	f, l, parent := splitFixture(t)
+	ctx := context.Background()
+	n1, n2 := "run-"+parent+"-a1-n1", "run-"+parent+"-a2-n2"
+	writeNodeOutputStatement(t, l, n1, "split-statement.json", overCapSplit)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return item.RecordConflict(tx, item.Conflict{ConflictID: "conflict-" + n2, ItemID: parent, RunID: n1, Text: "a conflict", Status: "awaiting", WaitingOn: "design", DesignRunID: n2, BlockedCriteria: []string{}}, l.cfg.Now())
+	})
+	before := countRows(t, f, `SELECT COUNT(*) FROM items`)
+	c, _ := conflictOf(t, f, parent)
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	candidate := Candidate{ItemID: parent, RunID: n2, AnswerRunID: n1, LaneID: "lane-1", HeadSHA: head, BaseSHA: head, BlockConflict: &c, ConflictAnswerOnTrunk: true}
+	if err := l.answerBlock(ctx, candidate); err != nil {
+		t.Fatalf("answerBlock: %v; want the statement refused, not an error", err)
+	}
+	if fault, held := faultOf(t, f, parent); held {
+		t.Fatalf("refused split left a hold: %+v", fault)
+	}
+	if got, _ := conflictOf(t, f, parent); got.Status != "raised" || got.WaitingOn != "design" {
+		t.Fatalf("conflict = %+v, want raised to design", got)
+	}
+	if got := countRows(t, f, `SELECT COUNT(*) FROM items`); got != before {
+		t.Fatalf("refused split filed parts: items %d -> %d", before, got)
+	}
+}
+
+// releaseSplitStatementSettleFaults clears a pre-fix settle-failed hold whose saved split statement
+// the store still refuses, re-raising the conflict to design, and leaves holds it cannot prove.
+func TestReleaseSplitStatementSettleFaultsClearsOnlyRejectedSplitHold(t *testing.T) {
+	f, l, parent := splitFixture(t)
+	ctx := context.Background()
+	const unrelated, orphan = "queue-before", "queue-after"
+	n1, n2 := "run-"+parent+"-a1-n1", "run-"+parent+"-a2-n2"
+	writeNodeOutputStatement(t, l, n1, "split-statement.json", overCapSplit)
+	rejection := validateObstacleSplit(ctx, f.storePath, parent, []byte(overCapSplit), l.cfg.Now())
+	if rejection == nil {
+		t.Fatal("over-cap split was not refused")
+	}
+	detail := ActionJudge + ": " + rejection.Error()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// The check run n2 was dispatched as the conflict-answer check of n1, so its statement is n1's.
+		if err := appendEffect(tx, dispatchStartedKind, n2, pendingWork{Decision: Decision{ItemID: parent, LaneID: "lane-1", AnswerRunID: n1}}, l.cfg.Now()); err != nil {
+			return err
+		}
+		conflict := func(id string, runID string) item.Conflict {
+			return item.Conflict{ConflictID: "conflict-" + runID, ItemID: id, RunID: n1, Text: "a conflict", Status: "awaiting", WaitingOn: "design", DesignRunID: runID, BlockedCriteria: []string{}}
+		}
+		if err := item.RecordConflict(tx, conflict(parent, n2), l.cfg.Now()); err != nil {
+			return err
+		}
+		// No saved split statement for this one: its detail alone does not prove a refusal.
+		if err := item.RecordConflict(tx, conflict(orphan, "run-"+orphan+"-a2-n2"), l.cfg.Now()); err != nil {
+			return err
+		}
+		if err := l.holdItemFaultTx(tx, Candidate{ItemID: parent, RunID: n2, LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+			return err
+		}
+		if err := l.holdItemFaultTx(tx, Candidate{ItemID: orphan, RunID: "run-" + orphan + "-a2-n2", LaneID: "lane-1"}, ReasonSettleFailed, detail); err != nil {
+			return err
+		}
+		return l.holdItemFaultTx(tx, Candidate{ItemID: unrelated, RunID: "run-" + unrelated + "-a1-n1", LaneID: "lane-1"}, ReasonSettleFailed, "judge: some other failure")
+	})
+	before := countRows(t, f, `SELECT COUNT(*) FROM items`)
+	if err := l.releaseSplitStatementSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseSplitStatementSettleFaults: %v", err)
+	}
+	if fault, held := faultOf(t, f, parent); held {
+		t.Fatalf("rejected split hold still held: %+v", fault)
+	}
+	if got, _ := conflictOf(t, f, parent); got.Status != "raised" || got.WaitingOn != "design" || !strings.Contains(got.Text, rejection.Error()) {
+		t.Fatalf("conflict = %+v, want raised to design with the rejection reason", got)
+	}
+	if _, held := faultOf(t, f, orphan); !held {
+		t.Fatal("hold with no saved split statement was released")
+	}
+	if _, held := faultOf(t, f, unrelated); !held {
+		t.Fatal("unrelated settle-failed hold was released")
+	}
+	if got := countRows(t, f, `SELECT COUNT(*) FROM items`); got != before {
+		t.Fatalf("release filed parts: items %d -> %d", before, got)
+	}
+}

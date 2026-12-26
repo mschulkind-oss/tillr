@@ -238,3 +238,135 @@ func (l *Loop) releaseAnswerDefinitionSettleFaults(ctx context.Context) error {
 	}
 	return nil
 }
+
+// releaseSplitStatementSettleFaults clears pre-fix settle-failed holds written when a filed
+// request's conflict-answer split statement was refused by the store after landing (D-WBE7).
+// A hold is released only when the item's awaiting conflict still names a saved n1 split
+// statement that the store refuses now, with the same reason the hold records. The conflict is
+// then raised back to design with that reason, and the examination closes after the clear so
+// the landed candidate is not published again. Every other settle-failed hold is left as it is.
+func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	type heldSplit struct {
+		fault    ItemFault
+		conflict item.Conflict
+		runID    string
+		stmtRun  string
+	}
+	var held []heldSplit
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		_, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(faults))
+		for id, f := range faults {
+			if f.Reason == ReasonSettleFailed && (strings.HasPrefix(f.Detail, ActionJudge+": ") || strings.HasPrefix(f.Detail, ActionSettle+": ")) {
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			f := faults[id]
+			c, ok := conflicts[f.ItemID]
+			if !ok || c.Status != "awaiting" || c.QuestionRef != "" || c.TriageVersion != "" || c.BodyRef != "" {
+				continue
+			}
+			runID := f.RunID
+			if runID == "" {
+				runID = c.DesignRunID
+			}
+			if runID == "" {
+				continue
+			}
+			stmtRun, err := orphanedAnswerRunID(r, f.ItemID, runID, byRun[runID])
+			if err != nil {
+				return err
+			}
+			held = append(held, heldSplit{fault: f, conflict: c, runID: runID, stmtRun: stmtRun})
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	at := l.cfg.Now().UTC()
+	for _, h := range held {
+		f := h.fault
+		amendRaw, splitRaw := l.readRewriteAnswerFiles(f.LaneID, h.stmtRun)
+		ans := parseRewriteDesignAnswer(amendRaw, splitRaw, "")
+		if ans.Kind != amendmentSettleSplit {
+			continue
+		}
+		valErr := validateObstacleSplit(ctx, l.cfg.Store, f.ItemID, ans.Raw, at)
+		if valErr == nil {
+			continue
+		}
+		if !isStatementRejection(valErr) {
+			return valErr
+		}
+		if f.Detail != ActionJudge+": "+valErr.Error() && f.Detail != ActionSettle+": "+valErr.Error() {
+			continue
+		}
+		if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: f.ItemID, RunID: h.runID, NodeID: "check", LaneID: f.LaneID}); err != nil {
+			if isRunReleaseFailed(err) {
+				continue
+			}
+			return err
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := refuseTerminalItem(tx.Reader(), f.ItemID, ActionSettle); err != nil {
+				return err
+			}
+			faults, err := ReadItemFaults(tx.Reader())
+			if err != nil {
+				return err
+			}
+			cur, ok := faults[f.ItemID]
+			if !ok || cur.Reason != ReasonSettleFailed || cur.Detail != f.Detail {
+				return nil
+			}
+			conflicts, err := item.ReadConflicts(tx.Reader())
+			if err != nil {
+				return err
+			}
+			c, ok := conflicts[f.ItemID]
+			if !ok || c.Status != "awaiting" || c.ConflictID != h.conflict.ConflictID {
+				return nil
+			}
+			if _, err := refuseObstacleStatement(ctx, tx, c, h.stmtRun, "split statement", valErr.Error(), at); err != nil {
+				return err
+			}
+			if err := clearItemFault(tx, cur, at); err != nil {
+				return err
+			}
+			if cur.RunID != "" {
+				// Appended after the clear, so recoverClearedSettleFaultCandidates does not
+				// re-publish the candidate of an examination that already settled.
+				if err := appendEffect(tx, examinationDoneKind, cur.RunID, struct{}{}, at); err != nil {
+					return err
+				}
+			}
+			return closeStaleExaminationTx(tx, f.LaneID, h.runID, at)
+		})
+		s.Close()
+		if err != nil {
+			return err
+		}
+		l.reportf("loop: cleared settle-failed hold on %s: split statement %s is refused, conflict %s is raised to design\n", f.ItemID, h.stmtRun, h.conflict.ConflictID)
+	}
+	return nil
+}

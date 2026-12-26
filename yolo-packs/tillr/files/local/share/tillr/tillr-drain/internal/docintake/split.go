@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -47,6 +48,48 @@ func ParseSplitStatement(raw []byte) (item.SplitStatement, error) {
 		return item.SplitStatement{}, drainmodel.Usagef("invalid split statement: %v", err)
 	}
 	return statement, nil
+}
+
+// errSplitDryRunAccepted ends the dry run of a split statement that the store accepts, so its
+// write transaction rolls back and nothing is filed.
+var errSplitDryRunAccepted = errors.New("split statement accepted by dry run")
+
+// ValidateSplitStatement reports whether the store would file raw as parts of parentID now,
+// without writing any of them: ParseSplitStatement, then item.FileSplit inside a write
+// transaction that always rolls back (D-WBE7). A refusal of the statement answers true from
+// IsStatementRejection; a store or I/O failure does not, and the caller propagates it.
+func ValidateSplitStatement(ctx context.Context, dbPath, parentID string, raw []byte, at time.Time) error {
+	statement, err := ParseSplitStatement(raw)
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := item.FileSplit(ctx, tx, parentID, statement, at); err != nil {
+			return err
+		}
+		return errSplitDryRunAccepted
+	})
+	if errors.Is(err, errSplitDryRunAccepted) {
+		return nil
+	}
+	return err
+}
+
+// IsStatementRejection reports whether err is the store refusing a split statement: a usage
+// error from ParseSplitStatement, or a rejection or usage error from item.FileSplit. Any other
+// error is a store or I/O failure, which says nothing about the statement.
+func IsStatementRejection(err error) bool {
+	var usage *drainmodel.ExitError
+	if errors.As(err, &usage) && usage.Code == record.ExitUsage {
+		return true
+	}
+	var refused *item.ExitError
+	return errors.As(err, &refused) && (refused.Code == record.ExitNegative || refused.Code == record.ExitUsage)
 }
 
 // CheckSplitJSONSurrogates walks escapes before any JSON decoding can discard

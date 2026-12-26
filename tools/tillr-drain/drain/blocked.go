@@ -958,6 +958,16 @@ type answerDefinitionError struct{ detail string }
 
 func (e *answerDefinitionError) Error() string { return e.detail }
 
+// answerStatementError is a landed answer's n1 statement that the store refuses when it is filed
+// (for example a split part over the request criteria cap). The write that raised it is rolled
+// back whole, and the statement is refused back to design instead of held as settle-failed (D-WBE7).
+type answerStatementError struct {
+	kind   string
+	detail string
+}
+
+func (e *answerStatementError) Error() string { return e.detail }
+
 // answerBlock records a landed design answer: the trunk's document is synced and the
 // conflict answered for the build seat. A prose-rewrite item is generated, never declared,
 // and its block is its original item's (item.ProseRewriteOriginal), so the document is
@@ -969,6 +979,10 @@ func (l *Loop) answerBlock(ctx context.Context, candidate Candidate) error {
 	var held *answerDefinitionError
 	if errors.As(err, &held) {
 		return l.holdItemFault(ctx, candidate, ReasonDefinitionSyncFailed, held.detail)
+	}
+	var refused *answerStatementError
+	if errors.As(err, &refused) {
+		return l.refuseObstacleAmendment(ctx, *candidate.BlockConflict, statementRunID(candidate), refused.kind, refused.detail)
 	}
 	return err
 }
@@ -1166,6 +1180,15 @@ func statementRunID(candidate Candidate) string {
 	return candidate.RunID
 }
 
+// statementRefusal types a store refusal of an n1 statement as an answerStatementError, so the
+// write rolls back and answerBlock refuses the statement. Any other error propagates unchanged.
+func statementRefusal(kind string, err error) error {
+	if isStatementRejection(err) {
+		return &answerStatementError{kind: kind, detail: err.Error()}
+	}
+	return err
+}
+
 // recordBlockAnswerWith is recordBlockAnswerThen with a filed request's amendment bytes passed
 // in, so a caller that already read and validated them records those bytes and no second read
 // can swap them for an empty answer.
@@ -1252,10 +1275,10 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		} else if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
 			statement, err := parseSplitStatement(ans.Raw)
 			if err != nil {
-				return err
+				return statementRefusal("split statement", err)
 			}
 			if _, err := item.FileSplit(ctx, tx, c.ItemID, statement, l.cfg.Now().UTC()); err != nil {
-				return err
+				return statementRefusal("split statement", err)
 			}
 			c.Status, c.WaitingOn, c.Mover = "closed", "build", ""
 			c.DesignRunID, c.AnswerHead, c.AnswerDetail = stmtRun, candidate.HeadSHA, "Split statement filed"
@@ -1265,7 +1288,7 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		} else if len(amendRaw) > 0 {
 			c.AnswerHead = candidate.HeadSHA
 			if _, updated, err := recordObstacleAmendment(ctx, tx, c, stmtRun, amendRaw, l.cfg.Now().UTC()); err != nil {
-				return err
+				return statementRefusal("amendment statement", err)
 			} else {
 				c = updated
 				// The recorded amendment is the latest design answer: it leads the resumed result.
@@ -2218,8 +2241,12 @@ func (l *Loop) reconcileOrphanedConflictCheck(ctx context.Context, o orphanedCon
 				cause, amendRaw = "", ans.Raw
 			}
 		case amendmentSettleSplit:
-			if _, err := parseSplitStatement(ans.Raw); err == nil {
+			err := validateObstacleSplit(ctx, l.cfg.Store, o.itemID, ans.Raw, at)
+			switch {
+			case err == nil:
 				cause, splitRaw = "", ans.Raw
+			case !isStatementRejection(err):
+				return err
 			}
 		}
 	}
@@ -2252,6 +2279,15 @@ func (l *Loop) settleOrphanedConflictCheck(ctx context.Context, o orphanedConfli
 	err := l.recordBlockAnswerWith(ctx, candidate, amendRaw, splitRaw, func(tx *store.Tx) error {
 		return closeStaleExaminationTx(tx, o.laneID, runID, at)
 	})
+	var refused *answerStatementError
+	if errors.As(err, &refused) {
+		return l.writeOrphanedConflictCheck(ctx, func(tx *store.Tx) error {
+			if _, err := refuseObstacleStatement(ctx, tx, c, statementRunID(candidate), refused.kind, refused.detail, at); err != nil {
+				return err
+			}
+			return closeStaleExaminationTx(tx, o.laneID, runID, at)
+		})
+	}
 	var held *answerDefinitionError
 	if !errors.As(err, &held) {
 		if err == nil {

@@ -1793,6 +1793,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.releaseAnswerDefinitionSettleFaults(ctx); err != nil {
 			return err
 		}
+		if err := l.releaseSplitStatementSettleFaults(ctx); err != nil {
+			return err
+		}
 		if err := l.releaseTerminalSettleFaults(ctx); err != nil {
 			return err
 		}
