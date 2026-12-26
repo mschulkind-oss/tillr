@@ -303,6 +303,10 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err != nil {
 		return SyncReport{}, err
 	}
+	milestones, err := scanRoadmapMilestones(r, in)
+	if err != nil {
+		return SyncReport{}, err
+	}
 	plan, err := planSync(ctx, r, in)
 	if err != nil {
 		return SyncReport{}, err
@@ -319,6 +323,9 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			}
 		}
 		return finishReport(plan.report), nil
+	}
+	if err := writeRoadmapMilestones(tx, milestones); err != nil {
+		return SyncReport{}, err
 	}
 	report := plan.report
 	report.Created, report.Updated = []string{}, []string{}

@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	coreheavy "github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -86,7 +88,8 @@ func SetCutoff(
 			}
 		}
 		if previous != nil && previous.Target == resolved.Target && previous.Kind == resolved.Kind &&
-			previous.Rank == resolved.Rank && previous.ItemID == resolved.ItemID && previous.Milestone == resolved.Milestone {
+			previous.Rank == resolved.Rank && previous.ItemID == resolved.ItemID && previous.Milestone == resolved.Milestone &&
+			previous.MilestoneID == resolved.MilestoneID && previous.RoadmapFile == resolved.RoadmapFile && previous.Position == resolved.Position {
 			return nil
 		}
 		raw, err := json.Marshal(resolved)
@@ -188,6 +191,16 @@ func resolveMilestoneCutoff(r *store.Reader, target string) (MilestoneCutoff, er
 		}
 	}
 
+	roadmapRows, err := coreheavy.ReadRoadmapMilestones(r)
+	if err != nil {
+		return MilestoneCutoff{}, err
+	}
+	for _, m := range roadmapRows {
+		if m.ID == target {
+			return milestoneCutoffFor(r, target, m)
+		}
+	}
+
 	if hasMilestoneCol {
 		norm := strings.TrimSpace(strings.TrimLeft(target, "#"))
 		if norm != "" {
@@ -211,20 +224,11 @@ func resolveMilestoneCutoff(r *store.Reader, target string) (MilestoneCutoff, er
 			if matched, err := matchMilestoneHeading(milestones, norm); err != nil {
 				return MilestoneCutoff{}, err
 			} else if matched != "" {
-				itemID, rank, err := openMilestoneBoundary(r, matched)
-				if errors.Is(err, sql.ErrNoRows) {
-					return MilestoneCutoff{}, fmt.Errorf("cutoff: milestone %q has no open ranked items", matched)
-				}
+				row, err := milestoneRowForHeading(r, matched)
 				if err != nil {
 					return MilestoneCutoff{}, err
 				}
-				return MilestoneCutoff{
-					Target:    target,
-					Kind:      "milestone",
-					Rank:      rank,
-					ItemID:    itemID,
-					Milestone: matched,
-				}, nil
+				return milestoneCutoffFor(r, target, row)
 			}
 		}
 	}
@@ -242,20 +246,69 @@ func resolveMilestoneCutoff(r *store.Reader, target string) (MilestoneCutoff, er
 	return MilestoneCutoff{}, fmt.Errorf("cutoff: --stop-after %q did not match any item, synced milestone, or valid rank token", target)
 }
 
-// openMilestoneBoundary selects the last live member of a milestone. Roadmap ranks
-// form an r- namespace; if present, legacy placement ranks cannot move that boundary
-// into a different namespace and accidentally lift later-milestone work into range.
-func openMilestoneBoundary(r *store.Reader, milestone string) (string, string, error) {
-	var itemID, rank string
-	err := r.QueryRow(
-		`SELECT item_id, rank FROM items
-WHERE roadmap_milestone = ? AND rank != ''
-  AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')
-ORDER BY CASE WHEN rank GLOB 'r-*' THEN 0 ELSE 1 END, rank DESC, item_id DESC LIMIT 1`,
-		milestone,
-	).Scan(&itemID, &rank)
-	return itemID, rank, err
+// milestoneCutoffFor builds the cutoff for one roadmap milestone and its open boundary.
+func milestoneCutoffFor(r *store.Reader, target string, row coreheavy.RoadmapMilestone) (MilestoneCutoff, error) {
+	cutoff := MilestoneCutoff{
+		Target:      target,
+		Kind:        "milestone",
+		Milestone:   row.Heading,
+		MilestoneID: row.ID,
+		RoadmapFile: row.RoadmapFile,
+		Position:    row.Position,
+	}
+	itemID, rank, err := coreheavy.MilestoneBoundary(r, &cutoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MilestoneCutoff{}, fmt.Errorf("cutoff: milestone %q has no open ranked items", row.Heading)
+	}
+	if err != nil {
+		return MilestoneCutoff{}, err
+	}
+	cutoff.ItemID = itemID
+	cutoff.Rank = rank
+	return cutoff, nil
 }
+
+// milestoneRowForHeading returns the one roadmap milestone a heading names. A new cutoff needs an
+// ID, so a heading without one is refused with the line to add under it.
+func milestoneRowForHeading(r *store.Reader, heading string) (coreheavy.RoadmapMilestone, error) {
+	rows, err := coreheavy.ReadRoadmapMilestones(r)
+	if err != nil {
+		return coreheavy.RoadmapMilestone{}, err
+	}
+	var same, withID []coreheavy.RoadmapMilestone
+	for _, m := range rows {
+		if m.Heading == heading {
+			same = append(same, m)
+			if m.ID != "" {
+				withID = append(withID, m)
+			}
+		}
+	}
+	switch {
+	case len(withID) == 1:
+		return withID[0], nil
+	case len(withID) > 1:
+		places := make([]string, len(withID))
+		for i, m := range withID {
+			places[i] = fmt.Sprintf("%s:%d (%s)", m.RoadmapFile, m.Line, m.ID)
+		}
+		return coreheavy.RoadmapMilestone{}, fmt.Errorf("cutoff: milestone heading %q is ambiguous (%s); stop after its ID instead", heading, strings.Join(places, ", "))
+	case len(same) > 0:
+		return coreheavy.RoadmapMilestone{}, fmt.Errorf("cutoff: milestone %q has no ID; add this line directly under its heading in %s:%d, then sync: %s",
+			heading, same[0].RoadmapFile, same[0].Line, milestoneAnchorLine(heading))
+	}
+	return coreheavy.RoadmapMilestone{}, fmt.Errorf("cutoff: milestone %q has no ID; add this line directly under its heading, then sync: %s",
+		heading, milestoneAnchorLine(heading))
+}
+
+// milestoneAnchorLine is the line that gives a heading a milestone ID. The ID is derived from the
+// heading text once, here; after that the line is the permanent name and the heading may change.
+func milestoneAnchorLine(heading string) string {
+	slug := strings.Trim(milestoneSlugRun.ReplaceAllString(strings.ToLower(heading), "-"), "-")
+	return fmt.Sprintf(`<a id="ms-%s"></a>`, slug)
+}
+
+var milestoneSlugRun = regexp.MustCompile(`[^a-z0-9]+`)
 
 func matchMilestoneHeading(milestones []string, norm string) (string, error) {
 	var boundary, prefix []string

@@ -19,9 +19,16 @@ type MilestoneCutoff struct {
 	Rank      string `json:"rank"`
 	ItemID    string `json:"item_id,omitempty"`
 	Milestone string `json:"milestone,omitempty"`
-	Source    string `json:"source,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	UpdatedBy string `json:"updated_by,omitempty"`
+	// MilestoneID is the permanent ms- anchor of the milestone; a cutoff that has one decides
+	// membership by it, not by the heading text. Empty for a cutoff stored by heading.
+	MilestoneID string `json:"milestone_id,omitempty"`
+	// RoadmapFile and Position are the milestone's place in its roadmap, as last synced. They
+	// are kept when the ID later disappears from the roadmap.
+	RoadmapFile string `json:"roadmap_file,omitempty"`
+	Position    int    `json:"position,omitempty"`
+	Source      string `json:"source,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
+	UpdatedBy   string `json:"updated_by,omitempty"`
 }
 
 // CutoffState is the persisted milestone cutoff state.
@@ -92,7 +99,7 @@ func resolveDynamicMilestoneCutoff(r *store.Reader, cutoff *MilestoneCutoff) err
 	}
 	switch cutoff.Kind {
 	case "milestone":
-		if cutoff.Milestone == "" {
+		if cutoff.Milestone == "" && cutoff.MilestoneID == "" {
 			return nil
 		}
 		var hasItems bool
@@ -103,14 +110,20 @@ func resolveDynamicMilestoneCutoff(r *store.Reader, cutoff *MilestoneCutoff) err
 		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name='roadmap_milestone'`).Scan(&hasMilestone); err != nil || hasMilestone == 0 {
 			return err
 		}
-		var itemID, rank string
-		err := r.QueryRow(
-			`SELECT item_id, rank FROM items
-WHERE roadmap_milestone = ? AND rank != ''
-  AND state NOT IN ('landed', 'closed', 'resolved-elsewhere')
-ORDER BY CASE WHEN rank GLOB 'r-*' THEN 0 ELSE 1 END, rank DESC, item_id DESC LIMIT 1`,
-			cutoff.Milestone,
-		).Scan(&itemID, &rank)
+		if cutoff.MilestoneID != "" {
+			// Refresh the label and place from the roadmap rows. A missing ID keeps the stored ones.
+			rows, err := ReadRoadmapMilestones(r)
+			if err != nil {
+				return err
+			}
+			for _, m := range rows {
+				if m.ID == cutoff.MilestoneID {
+					cutoff.Milestone, cutoff.RoadmapFile, cutoff.Position = m.Heading, m.RoadmapFile, m.Position
+					break
+				}
+			}
+		}
+		itemID, rank, err := MilestoneBoundary(r, cutoff)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

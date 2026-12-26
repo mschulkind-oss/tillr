@@ -39,6 +39,7 @@ func cutoffSplitFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 				ELSE '' END`)
 		return err
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -224,6 +225,7 @@ func TestObserveCutoffStalledReusesPassSnapshotFor650Items(t *testing.T) {
 		}
 		return nil
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}

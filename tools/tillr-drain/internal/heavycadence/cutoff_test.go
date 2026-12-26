@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	coreheavy "github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,6 +46,10 @@ func TestMilestoneCutoffUsesOpenRankedMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+	seedRoadmapMilestones(t, storePath, "docs/roadmap.md",
+		coreheavy.RoadmapMilestone{Position: 1, Heading: milestone, ID: "ms-active-consumers", Line: 10},
+		coreheavy.RoadmapMilestone{Position: 2, Heading: laterMilestone, ID: "ms-later-work", Line: 20},
+	)
 
 	cutoff, _, err := SetCutoff(ctx, storePath, "Milestone 2", "operator", "alice", time.Now(), nil)
 	if err != nil {
@@ -94,6 +99,9 @@ func TestMilestoneCutoffRejectsMilestoneWithoutOpenRankedMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+	seedRoadmapMilestones(t, storePath, "docs/roadmap.md",
+		coreheavy.RoadmapMilestone{Position: 1, Heading: "Empty milestone", ID: "ms-empty", Line: 10},
+	)
 
 	if _, _, err := SetCutoff(ctx, storePath, "Empty milestone", "operator", "alice", time.Now(), nil); err == nil {
 		t.Fatal("expected error for milestone without open ranked members")
@@ -130,6 +138,11 @@ func TestMilestoneCutoffStoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+
+	seedRoadmapMilestones(t, storePath, "docs/roadmap.md",
+		coreheavy.RoadmapMilestone{Position: 1, Heading: "v0.9: Reliable local storage", ID: "ms-reliable-local-storage", Line: 10},
+		coreheavy.RoadmapMilestone{Position: 2, Heading: "v1.0: Offline client", ID: "ms-offline-client", Line: 20},
+	)
 
 	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 

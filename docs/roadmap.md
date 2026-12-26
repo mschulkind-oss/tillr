@@ -36,6 +36,8 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 
 ## Milestone 1 — Finish Ticket Zero
 
+<a id="ms-finish-ticket-zero"></a>
+
 **Value delivered:** One admitted ticket can reach verified closeout from a clean clone without operator rescue. **Why here:** Four contracts shipped on 2026-12-24; only `TILLR-86` is still open. **Exit cutoff:** Land and verify `tsp1`–`tsp3`: `[storage]`, Tier 2 spillover, run-log placement, and bounded settled-worktree garbage collection.
 
 <a id="milestone-1--ticket-zero"></a>
@@ -140,6 +142,8 @@ Every other milestone starts from a clone that can build and run its tests.
 
 ## Milestone 2 — Statemap Law, Closed `needs-owner` Contract & 5-Whys Ratchet
 
+<a id="ms-statemap-law"></a>
+
 **Value delivered:** Every queue state has a defined way forward, and only the owner’s decisions reach the owner. **Why here:** Recovery and reporting need to use the same state contract. **Exit cutoff:** Upgrade `statemap --liveness` with an automatic-only reverse graph and typed roles; close all nine loopholes across `hold-lifecycle.sm`, `run-recovery.sm`, and `heavy-proof.sm`; enforce a small closed `needs-owner` allowlist backed by verified evidence rows; unify `holdrules.go` on `ready · waiting · deferred · needs-owner · faulted`; and turn the 24-hour Three-Legged 5-Whys findings into structural regression guards.
 
 ### Statemap migration and projection follow-ups
@@ -235,6 +239,8 @@ The owner-approved Three-Legged 5-Whys plan adds these M2 P0 guardrails:
 
 ## Milestone 3 — Responsive Store, WAL Fencing & Fast Pass
 
+<a id="ms-responsive-store"></a>
+
 **Pillar 4 — M3 Fast Pass (P0): Single Revisioned Capacity Ledger & `<1s` Event-Delta Planner.**
 Use one revisioned ledger (`workers`, `reservations`, `examinations`, `authorized_borrow`) for the
 scheduler, `statusline`, and `why --summary`; add attributable phase spans around `plan` in
@@ -306,6 +312,8 @@ below 1,000 ms at 10× terminal history, with accounted plan spans and tested id
 
 ## Milestone 4 — Randomized Fault-Injection DST & Transcript Review
 
+<a id="ms-randomized-fault-injection-dst"></a>
+
 **Pillar 3 continuation — M2→M4 (P0/P1): Versioned policy handshake.** Complete the shared policy
 version contract: restart and roll must compare the persisted and candidate policy versions and
 refuse to proceed on mismatch. Add restart/roll tests for matching and mismatching versions; this is
@@ -330,6 +338,8 @@ the M4 closeout for the admission and graph-law work begun in M2.
     and gate-matrix scope wait on the owner's rulings.
 
 ## Milestone 5 — Kill Silent `faulted` States (Runtime Self-Healing & Mechanic)
+
+<a id="ms-kill-silent-faulted-states"></a>
 
 **Pillar 5 — M5, P1: Cross-Session Fault-Class Structural Ratchet.** Fingerprint recovery episodes
 by `(fault_class, violated_invariant)` across items and sessions. Budget exhaustion must automatically
@@ -463,6 +473,8 @@ Verify these core reliability fixes in full drains.
 | **Land-call `left_undone` quote mismatch on split parts** | Normal (`triaged`) | `tools/tillr-drain/drain/` | Decide how a paraphrased `left_undone[].quote` on a land call is refused: one re-prompt with the saved request words, or a retryable worker refusal, instead of a zero-retry `node-output-missing` hold. Also decide whether split-part briefs tell workers not to list sibling parts in `left_undone`. Filed as `item-request-08fc53bbbb`. |
 
 ## Milestone 6 — Honest 5-Bucket Footer, Status & Alert Hygiene
+
+<a id="ms-honest-footer-and-alerts"></a>
 
 **Value delivered:** Operators see which work can move, which work is blocked, and whether an alert still needs attention. **Why here:** The displays must reflect the state and failure facts established in Milestones 2, 4 and 5. **Exit cutoff:** Render capacity as `6/10 lanes · 0/2 express` instead of `ord`/`exp`. Replace `held` with `ready · waiting · deferred · needs-owner · faulted` in `queue_disposition`, including retained candidates, and align `why`, status and the footer. Deduplicate and auto-reconcile `whale-escalation` alerts; distinguish stale quota telemetry from backend closure.
 
@@ -666,6 +678,8 @@ rather than by operator memory.
 
 ## Milestone 7 — Unattended Lane, Lease & Settlement Recovery
 
+<a id="ms-unattended-lane-recovery"></a>
+
 **Value delivered:** Restart and failure recovery return lanes to useful work without losing candidate evidence or duplicating settlement. **Why here:** Reliable store passes and explicit runtime dispositions let recovery distinguish abandoned work from live ownership. **Exit cutoff:** Reclaim dead-worker leases promptly, fingerprint `settle-failed` inputs and validate split-part criteria before settlement, recover detached slots, reap stale `run-live` records, auto-restage clean `stale-base` lanes, and preserve ending-call ownership over restart.
 
 ### 4. A drain that runs unattended
@@ -835,6 +849,8 @@ These designs keep one item’s failure from stopping the loop or reaching a per
 | **In-loop reaping of dead zero-record `run-live` runs** | Normal (`triaged`) | `tools/tillr-drain/internal/selfheal/` + `tools/tillr-drain/drain/` | Detect and reap runs whose OS worker process has exited (e.g. early exit-1 before writing `run.record.json`) with a missing or 0-byte `run.record.json` during live ticks instead of leaving the item wedged in `run-live` until `tillr-drain restart`. |
 
 ## Milestone 8 — Consumer Workflows Across Repos
+
+<a id="ms-consumer-workflows"></a>
 
 **Value delivered:** The same workflow contracts hold outside tillr’s own checkout. **Why here:** Consumers can build on the recovery behavior of the preceding milestones. **Exit cutoff:** Cover the tooling-objection hold (`TILLR-531`), bounded design-answer loops and docs lint repair (`TILLR-532`), external `--store` paths, non-landing charter parity, idempotent `sync`, `doctor` and push diagnostics, and mixed-seat preflight.
 
@@ -1074,6 +1090,8 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 | **Human-friendly item naming & aliases** | Normal (`triaged`) | `tools/tillr-item/` + `tools/tillr-view/` | Encourage or support readable item names / promoted aliases alongside opaque `item-request-*` IDs across CLI and Observatory views. |
 
 ## Milestone 9 — Faster Verification & Throughput Parity
+
+<a id="ms-faster-verification"></a>
 
 **Value delivered:** Verified landings take less time without weakening the proof they carry. **Why here:** Compare throughput after the drain can recover unattended and run consumer workflows consistently. **Exit cutoff:** Deliver affected-test profiles, safe cache and shard reuse, and failed-checks-first re-gating. Verify Wave-Shaper (`ws1` onward), Already-Resolved Evidence Scout hints and `pc20` fail open, then run a blinded comparison with direct isolated agents.
 
@@ -1456,6 +1474,8 @@ These hints never hold an item or add a required step. If they are missing, slow
 | **`tillr-roll` / `go-test-shards` mount & cache fixes** | Normal (`triaged`) | `tools/tillr-drain/heavyrun/` + `tools/tillr-roll/` | Fix `TestSuiteGuardFailsAProofAimedAtTheRealRepository` when the durable scratch directory lives on a separate filesystem mount from the repo root, and resolve `go-test-shards` spurious `internal/abi` / missing `go-build` cache failures (`TestVersion`) and `drain` shard 0 `480s` timeouts. |
 
 ## Milestone 10 — Core/Policy Separation, Contracts & Platform
+
+<a id="ms-core-policy-separation"></a>
 
 **Value delivered:** Projects can adopt or extend tillr without carrying another project’s policy or deployment assumptions. **Why here:** The platform builds on the proven core and keeps consumer contracts stable as legacy paths retire. **Exit cutoff:** Complete Declarative Domain Policy and core separation (`cb1`–`cb6`); retire `pack-sync` and legacy `git-landing`; cover package and upgrade contracts, Observatory Control Room and Benchmark Explorer, sandboxed blind pooling, multi-model judging, and Flapboard DAG routing with human gates.
 

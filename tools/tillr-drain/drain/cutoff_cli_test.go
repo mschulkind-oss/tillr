@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -37,6 +38,7 @@ func TestMilestoneCutoffCLIRoundTrip(t *testing.T) {
 	s.Close()
 
 	// Milestone prefix cutoff.
+	drain.SeedMilestoneIDsForTest(t, storePath)
 	code, out := invoke(t, "cutoff", "--store", storePath, "--stop-after", "v0.9", "--json")
 	if code != 0 {
 		t.Fatalf("stop-after milestone exit=%d out=%s", code, out)

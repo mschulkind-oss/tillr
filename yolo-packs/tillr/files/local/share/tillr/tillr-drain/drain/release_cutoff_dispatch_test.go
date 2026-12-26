@@ -27,6 +27,7 @@ func milestoneCutoffFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 				ELSE '' END`)
 		return err
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -147,6 +148,7 @@ func TestMilestoneCutoffSetAfterPlanningDeclinesApply(t *testing.T) {
 		t.Fatal("pre-cutoff plan did not dispatch item-post; the apply assertion would be vacuous")
 	}
 
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -189,6 +191,7 @@ func cutoffDesignRetryFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 				ELSE '' END`)
 		return err
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -249,6 +252,7 @@ func TestMilestoneCutoffUsesMembershipAndDependencyClosure(t *testing.T) {
 			('m2','dep-one','blocked_by'), ('dep-one','dep-two','blocked_by')`)
 		return err
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "Milestone 2"); err != nil {
 		t.Fatalf("SetCutoff: %v", err)
 	}

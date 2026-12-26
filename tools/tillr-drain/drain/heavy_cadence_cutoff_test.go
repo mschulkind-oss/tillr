@@ -242,6 +242,7 @@ func TestMilestoneCutoffHoldsPostCutoffFeaturesAndAllowsFixersDefectsAndAdHoc(t 
 	})
 
 	// Set cutoff by ## release milestone heading prefix "v0.9" (resolves to item-m2, rank "am").
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -320,6 +321,7 @@ func TestMilestoneCutoffHoldsRepairNamedItemsWithoutStoredCredential(t *testing.
 			repair_kind = ''`)
 		return err
 	})
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}
@@ -372,6 +374,7 @@ func TestMilestoneCutoffEvaluatesDynamicRanksForMilestoneAndAnchorItem(t *testin
 	})
 
 	// 1. Activate milestone cutoff "v0.9" when its highest rank is "am" (item-m2).
+	seedMilestoneIDs(t, f.storePath)
 	if _, _, err := SetCutoff(context.Background(), f.storePath, "v0.9"); err != nil {
 		t.Fatalf("SetCutoff(v0.9): %v", err)
 	}

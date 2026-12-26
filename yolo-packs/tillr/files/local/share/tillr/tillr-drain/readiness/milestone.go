@@ -15,30 +15,18 @@ import (
 // continue together until no additional item is admitted.
 func MilestoneAdmittedSet(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
 	admitted := map[string]bool{}
-	if cutoff == nil || cutoff.Kind != "milestone" || cutoff.Milestone == "" {
+	if cutoff == nil || cutoff.Kind != "milestone" || (cutoff.Milestone == "" && cutoff.MilestoneID == "") {
 		return admitted, nil
 	}
-	cutoffN := milestoneNumber(cutoff.Milestone)
-	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
+	var err error
+	if cutoff.MilestoneID != "" {
+		err = seedByPosition(r, cutoff, admitted)
+	} else {
+		err = seedByHeading(r, cutoff, admitted)
+	}
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id, ms string
-		if err := rows.Scan(&id, &ms); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		n := milestoneNumber(ms)
-		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && ms == cutoff.Milestone) {
-			admitted[id] = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
 	if len(admitted) == 0 {
 		return admitted, nil
 	}
@@ -86,6 +74,114 @@ func MilestoneAdmittedSet(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[s
 			return admitted, nil
 		}
 	}
+}
+
+// seedByHeading admits the items whose milestone heading has the cutoff's number or, when it has
+// none, its exact text. A cutoff stored before milestone IDs keeps this rule.
+func seedByHeading(r *store.Reader, cutoff *heavy.MilestoneCutoff, admitted map[string]bool) error {
+	cutoffN := milestoneNumber(cutoff.Milestone)
+	rows, err := r.Query(`SELECT item_id, COALESCE(roadmap_milestone,'') FROM items`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, ms string
+		if err := rows.Scan(&id, &ms); err != nil {
+			rows.Close()
+			return err
+		}
+		n := milestoneNumber(ms)
+		if (cutoffN > 0 && n > 0 && n <= cutoffN) || (cutoffN == 0 && ms == cutoff.Milestone) {
+			admitted[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return nil
+}
+
+// seedByPosition admits the items whose milestone sits at or before the cutoff's milestone in the
+// same roadmap file. The cutoff's milestone is found by its ID, so renaming or renumbering its
+// heading changes nothing. If the ID is no longer in the roadmap, the place stored on the cutoff
+// stays in force.
+func seedByPosition(r *store.Reader, cutoff *heavy.MilestoneCutoff, admitted map[string]bool) error {
+	milestones, err := heavy.ReadRoadmapMilestones(r)
+	if err != nil {
+		return err
+	}
+	file, position := cutoff.RoadmapFile, cutoff.Position
+	for _, m := range milestones {
+		if m.ID == cutoff.MilestoneID {
+			file, position = m.RoadmapFile, m.Position
+			break
+		}
+	}
+	if file == "" || position == 0 {
+		return nil
+	}
+	byPlace := map[string]heavy.RoadmapMilestone{}
+	for _, m := range milestones {
+		key := m.RoadmapFile + "\x00" + m.Heading
+		if _, ok := byPlace[key]; !ok {
+			byPlace[key] = m
+		}
+	}
+	var hasFile int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name='roadmap_file'`).Scan(&hasFile); err != nil {
+		return err
+	}
+	fileColumn := `''`
+	if hasFile > 0 {
+		fileColumn = `COALESCE(roadmap_file,'')`
+	}
+	rows, err := r.Query(`SELECT item_id, ` + fileColumn + `, COALESCE(roadmap_milestone,'') FROM items`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, itemFile, ms string
+		if err := rows.Scan(&id, &itemFile, &ms); err != nil {
+			return err
+		}
+		m, ok := byPlace[itemFile+"\x00"+ms]
+		if itemFile == "" || !ok {
+			m, ok = uniqueMilestone(milestones, ms)
+		}
+		// A ## section that is not a milestone (no ID and no number) orders nothing, so work under
+		// it is not admitted by position.
+		if ok && isMilestoneRow(m) && m.RoadmapFile == file && m.Position <= position {
+			admitted[id] = true
+		}
+	}
+	return rows.Err()
+}
+
+// isMilestoneRow reports whether a ## heading is a milestone: it has a milestone ID, or its text
+// carries a milestone number.
+func isMilestoneRow(m heavy.RoadmapMilestone) bool {
+	return m.ID != "" || milestoneNumber(m.Heading) > 0
+}
+
+// uniqueMilestone resolves free text to one milestone. The text must match exactly one
+// milestone's ID or heading; anything else resolves to nothing.
+func uniqueMilestone(milestones []heavy.RoadmapMilestone, text string) (heavy.RoadmapMilestone, bool) {
+	if text == "" {
+		return heavy.RoadmapMilestone{}, false
+	}
+	var found []heavy.RoadmapMilestone
+	for _, m := range milestones {
+		if m.ID == text || m.Heading == text {
+			found = append(found, m)
+		}
+	}
+	if len(found) != 1 {
+		return heavy.RoadmapMilestone{}, false
+	}
+	return found[0], true
 }
 
 func milestoneNumber(value string) int {
