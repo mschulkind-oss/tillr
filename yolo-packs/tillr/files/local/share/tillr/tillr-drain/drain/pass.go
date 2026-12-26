@@ -4163,6 +4163,70 @@ func passNeedsImmediateReplan(applied int, tickID string, saturated, liveWorker 
 	return applied > 0 || (tickID != "" && !saturated && !liveWorker && hasDispatchablePlan(plans, inert))
 }
 
+// allowZeroProgressReplan permits one speculative re-plan for each unchanged
+// semantic store frontier. Telemetry and projection-only events do not move that
+// frontier; durable planner transitions do.
+func (l *Loop) allowZeroProgressReplan(ctx context.Context, applied int) (bool, error) {
+	if applied > 0 {
+		l.idleWait.zeroProgressReplans = 0
+		l.idleWait.zeroProgressKnown = false
+		return true, nil
+	}
+	frontier, eventSeq, err := l.semanticPlannerFrontier(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !l.idleWait.zeroProgressKnown || frontier != l.idleWait.zeroProgressFrontier {
+		l.idleWait.zeroProgressFrontier = frontier
+		l.idleWait.zeroProgressReplans = 0
+		l.idleWait.zeroProgressKnown = true
+	}
+	l.idleWait.zeroProgressEventSeq = eventSeq
+	if l.idleWait.zeroProgressReplans >= 1 {
+		return false, nil
+	}
+	l.idleWait.zeroProgressReplans++
+	return true, nil
+}
+
+func (l *Loop) semanticPlannerFrontier(ctx context.Context) (int64, int64, error) {
+	if l.cfg.Store == "" {
+		return 0, 0, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer s.Close()
+	frontier := l.idleWait.zeroProgressFrontier
+	var eventSeq int64
+	afterSeq := l.idleWait.zeroProgressEventSeq
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		eventSeq, err = r.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT seq, kind, object_type FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var seq int64
+			var kind, objectType string
+			if err := rows.Scan(&seq, &kind, &objectType); err != nil {
+				return err
+			}
+			if !isIdleTelemetryEvent(kind, objectType) {
+				frontier = seq
+			}
+		}
+		return rows.Err()
+	})
+	return frontier, eventSeq, err
+}
+
 // laneSaturatedExcept is laneSaturated with the plans at the inert indexes set aside:
 // they offer nothing for a lane, so they neither count as work nor as a berth wait.
 func laneSaturatedExcept(plans []plannedApplication, inert map[int]bool) bool {
@@ -4794,9 +4858,16 @@ plans:
 	// re-plans to the same answer, so it waits for a trigger instead of re-planning at once.
 	saturated := laneSaturatedExcept(plans, inertJudge)
 	if passNeedsImmediateReplan(timing.Applied, timing.TickID, saturated, l.activeCount() > 0, plans, inertJudge) {
-		l.idleWait.detail = ""
-		l.idleWait.nextExpiry = time.Time{}
-		return "", nil
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if allowed {
+			l.idleWait.detail = ""
+			l.idleWait.nextExpiry = time.Time{}
+			return "", nil
+		}
+		return l.waitForTrigger(ctx, leases, at, result)
 	}
 	l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
 	if len(restartWaiting) > 0 || len(restartConflictWaiting) > 0 {
@@ -4806,6 +4877,13 @@ plans:
 	if l.consumeTriageWake() {
 		l.dispatchAlertTriage(ctx)
 		l.dispatchOutsideWorkTriage(ctx)
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return l.waitForTrigger(ctx, leases, at, result)
+		}
 		l.idleWait.detail = ""
 		return "", nil
 	}
@@ -4813,11 +4891,14 @@ plans:
 	stageLaunchBusy := len(l.stageLaunch.Stage.Runs) > 0 || len(l.stageLaunch.Launch.Runs) > 0
 	coordCompleted := l.coordinatorCompletionEpochLocked() != coordEpoch
 	l.mu.Unlock()
-	if !purePass && l.hasSplitClosingResults() {
-		l.idleWait.detail = ""
-		return "", nil
-	}
-	if coordCompleted {
+	if !purePass && l.hasSplitClosingResults() || coordCompleted {
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return l.waitForTrigger(ctx, leases, at, result)
+		}
 		l.idleWait.detail = ""
 		return "", nil
 	}
@@ -4828,6 +4909,13 @@ plans:
 	if l.consumeTriageWake() {
 		l.dispatchAlertTriage(ctx)
 		l.dispatchOutsideWorkTriage(ctx)
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return l.waitForTrigger(ctx, leases, at, result)
+		}
 		l.idleWait.detail = ""
 		return "", nil
 	}
@@ -4848,6 +4936,13 @@ plans:
 		}
 	}
 	if stale || l.completions.Len() > 0 {
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return l.waitForTrigger(ctx, leases, at, result)
+		}
 		return "", nil
 	}
 	if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {
@@ -4859,6 +4954,13 @@ plans:
 			return "", err
 		}
 		if l.rollingRuns(result) != before {
+			allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+			if err != nil {
+				return "", err
+			}
+			if !allowed {
+				return l.waitForTrigger(ctx, leases, at, result)
+			}
 			return "", nil
 		}
 	}
@@ -4870,6 +4972,13 @@ plans:
 		len(l.stageLaunch.Stage.Runs) > 0 || len(l.stageLaunch.Launch.Runs) > 0
 	l.mu.Unlock()
 	if coordChanged || l.actors.PassSignals.Load() != passSignals {
+		allowed, err := l.allowZeroProgressReplan(ctx, timing.Applied)
+		if err != nil {
+			return "", err
+		}
+		if !allowed {
+			return l.waitForTrigger(ctx, leases, at, result)
+		}
 		l.idleWait.detail = ""
 		return "", nil
 	}

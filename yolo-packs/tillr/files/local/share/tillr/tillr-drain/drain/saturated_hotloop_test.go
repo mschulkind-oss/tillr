@@ -204,6 +204,41 @@ func TestPassTimingRecordDoesNotSelfWakeTrigger(t *testing.T) {
 // A pass whose only plans are holds, such as a backend-window hold beside a live worker,
 // re-plans to the same holds. It has nothing to dispatch, so it must wait for a trigger
 // rather than return at once. An inert judge set aside does not count as dispatchable.
+func TestZeroProgressReplanBoundParksAtUnchangedFrontier(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+
+	if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+		t.Fatalf("first speculative replan: allowed=%v err=%v, want allowed", allowed, err)
+	}
+	timing := drainmodel.PassTiming{TickID: "gen-zero-progress-test", AtMS: l.cfg.Now().UnixMilli(), EndMS: l.cfg.Now().UnixMilli()}
+	if err := drainmodel.RecordAccumulatedPassTiming(ctx, f.storePath, &timing); err != nil {
+		t.Fatalf("RecordAccumulatedPassTiming: %v", err)
+	}
+	if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || allowed {
+		t.Fatalf("telemetry must not advance the semantic frontier: allowed=%v err=%v, want parked", allowed, err)
+	}
+}
+
+func TestZeroProgressReplanBoundResetsOnSemanticFrontierAdvance(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := context.Background()
+
+	if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+		t.Fatalf("initial speculative replan: allowed=%v err=%v", allowed, err)
+	}
+	if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || allowed {
+		t.Fatalf("unchanged frontier: allowed=%v err=%v, want parked", allowed, err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, "drain.heavy-progress", "item", "item-a", map[string]any{"item_id": "item-a", "phase": "completed"}, l.cfg.Now().UTC())
+	})
+	if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+		t.Fatalf("semantic completion must immediately admit replanning: allowed=%v err=%v", allowed, err)
+	}
+}
+
 func TestHoldOnlyPassHasNoDispatchableWork(t *testing.T) {
 	hold := func(reason string) plannedApplication {
 		return plannedApplication{decision: Decision{Action: ActionHold, Reason: reason}}

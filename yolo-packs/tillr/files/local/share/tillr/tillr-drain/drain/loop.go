@@ -739,14 +739,18 @@ type Loop struct {
 	// planRows and planDocsGen identify the store rows and document generation
 	// of the latest full plan, guarded by mu.
 	idleWait struct {
-		detail              string
-		planRows            *idleStoreRows
-		planDocsGen         int64
-		nextExpiry          time.Time
-		active              atomic.Bool
-		snapMu              sync.RWMutex
-		snap                *idlePlanState
-		lastPresenceSweepAt time.Time
+		detail               string
+		zeroProgressFrontier int64
+		zeroProgressEventSeq int64
+		zeroProgressReplans  int
+		zeroProgressKnown    bool
+		planRows             *idleStoreRows
+		planDocsGen          int64
+		nextExpiry           time.Time
+		active               atomic.Bool
+		snapMu               sync.RWMutex
+		snap                 *idlePlanState
+		lastPresenceSweepAt  time.Time
 
 		fpMu             sync.Mutex
 		fpReader         *store.Store
