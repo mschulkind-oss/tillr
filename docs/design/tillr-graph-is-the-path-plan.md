@@ -344,7 +344,7 @@ Execute slice 2 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order)
   - **c2:** A `red` ending records current-generation failing-check evidence in `trunk-red`; no bisection or historical attribution is scheduled.
   - **c3:** `TestProofNode`, internal package tests, `TestArchitecture`, and `just pack-sync` pass.
 
-- **Cancelled by ruling:** The former `gp12b` criteria for `"bisect"` nodes, landing attribution, `wrong-judge` attribution, and bisection-based `trunk-check-disabled` filing are retired under [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26). Dependent tasks use `gp12b` only as the full-proof prerequisite.
+The former `gp12b` criteria for `"bisect"` nodes, landing attribution, `wrong-judge` attribution, and bisection-based `trunk-check-disabled` filing are retired under [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26); dependent tasks use `gp12b` only as the full-proof prerequisite.
 
 ### Task gp12c: Execute model-free revert `land attempt`, rule row 22 producer resume, and mechanic filing
 
@@ -353,7 +353,7 @@ Execute slice 3 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order)
 - When the revert `KindLandAttempt` ends `landed`, record the reverted-landing fact so policy rule row 22 adds a `KindResume` node for `L`'s producing session carrying check `K`'s output (delivered as the `reverted` answer to its open landing call where supported) and includes `K` in its next gate run.
 - When the revert `KindLandAttempt` ends `conflict` or `refused`, or when `trunk-red` has `attribution = "wrong-judge"`, file an ordinary remedy-ranked mechanic item starting from the trunk tip (its gate run including `K`), deduplicated at most one open mechanic per `(check_id, attribution)` key, and link `remedy_kind = "mechanic"` and `remedy_item_id` on `trunk-red`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp12b (full-proof prerequisite only; no bisection)
+- **After:** gp12b
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/heavyproof/... && go -C tools/tillr-drain test ./drain -run 'TestRevertAndMechanic|TestRuleRow22'`
@@ -481,7 +481,7 @@ Execute [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) p
 - **Rule row 15 (objection naming `"tooling"`):** in `objection()` (`internal/graphpolicy/policy.go`), emit a defect-item intake request and a queue-edge request `graphstore.QueueEdge{From: <defect-item>, To: <this-item>, Reason: ..., Node: n.ID}` alongside `WaitTooling` naming `<defect-item>` while `<defect-item>` is absent from `Facts.ItemsLanded`, and once `<defect-item>` appears in `Facts.ItemsLanded`, splice `KindTakeIn` (when `Facts.TrunkMoved` holds) followed by `KindResume` of the objector.
 - Add queue-edge helper(s) on `graphwire.Writer` over `graphstore.Store.ChangeQueue` and wire deduplicated tooling defect-item filing via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) through intake in `internal/graphwire/`, `internal/queueplan/`, and `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp12b (full-proof prerequisite only; no bisection), gp15
+- **After:** gp12b, gp15
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... ./internal/queueplan/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyRow14|TestPolicyRow15'`
@@ -527,7 +527,7 @@ Execute the item-node repeated-exception rule of [Section 7](./tillr-graph-is-th
 - When a `fixed` (running/resumed) item node logs a `NoteException` whose normalized observation matches an earlier `NoteException` recorded on that same node, record no ending and add no new node; instead, file one deduplicated defect item through intake via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) carrying both exception records, record the filed defect item id on that running node via a `NoteRecord` in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) (respecting `ReasonEdgeConstrains`, which forbids adding an inter-item `QueueEdge` onto an item holding a `StateFixed` node), and derive a `WaitTooling` wait on that node naming the filed defect item as mover while every other item proceeds (`R6`).
 - While the filed defect item is absent from `Facts.ItemsLanded` (fact kind `"item-landed"` in `graphpolicy.FactKinds`), the dispatcher keeps that `fixed` node waiting instead of relaunching it; once the filed defect item appears in `Facts.ItemsLanded`, the derived wait clears and the same item node resumes under the same node identity. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp9a, gp12b (full-proof prerequisite only; no bisection)
+- **After:** gp9a, gp12b
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestRepeatedItemNodeException'`
