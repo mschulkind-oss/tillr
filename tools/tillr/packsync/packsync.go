@@ -1176,7 +1176,7 @@ func ExpectedProgramBuild(bin, module string) string {
 		return "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
 	}
 	if module == "tillr-view" {
-		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/%s .", module, bin)
+		return fmt.Sprintf("go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
 	}
 	if module == packmirror.StatemapModule {
 		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s ./cmd/%s", module, bin, module)

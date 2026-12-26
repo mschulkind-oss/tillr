@@ -137,6 +137,15 @@ func TestStatuslineCountsGeneratedRepairBehindCutoffAsAdmitted(t *testing.T) {
 	}
 }
 
+func TestStatuslineRevisionFallsBackWhenVCSRevisionIsAbsent(t *testing.T) {
+	if got := statuslineRevision("", "abcdef123456"); got != "abcdef12" {
+		t.Fatalf("fallback revision = %q, want %q", got, "abcdef12")
+	}
+	if got := statuslineRevision("1234567890abcdef", "abcdef123456"); got != "12345678" {
+		t.Fatalf("VCS revision = %q, want it to take precedence over fallback", got)
+	}
+}
+
 func TestStatuslineReportsEmbeddedRevision(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(context.Background(), storePath, true)

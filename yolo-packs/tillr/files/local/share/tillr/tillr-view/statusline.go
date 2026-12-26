@@ -30,20 +30,30 @@ import (
 
 const defaultStatuslineMaxLanes = 12
 
-// statuslineRevisionProvider is replaceable in tests; production reads the embedded VCS revision.
+// buildRevision is set by the tillr pack's build command when Go cannot read VCS metadata.
+var buildRevision string
+
+// statuslineRevisionProvider is replaceable in tests; production prefers embedded VCS metadata.
 var statuslineRevisionProvider = embeddedStatuslineRevision
 
 func embeddedStatuslineRevision() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.revision" {
-			return shortStatuslineRevision(setting.Value)
+	vcsRevision := ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				vcsRevision = setting.Value
+				break
+			}
 		}
 	}
-	return ""
+	return statuslineRevision(vcsRevision, buildRevision)
+}
+
+func statuslineRevision(vcsRevision, fallbackRevision string) string {
+	if revision := shortStatuslineRevision(vcsRevision); revision != "" {
+		return revision
+	}
+	return shortStatuslineRevision(fallbackRevision)
 }
 
 func shortStatuslineRevision(revision string) string {
