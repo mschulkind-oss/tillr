@@ -63,9 +63,6 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 			}
 			switch {
 			case c.Status == "awaiting":
-				if c.DesignBranchHeadSHA != "" {
-					continue
-				}
 				w := byRun[c.DesignRunID]
 				if w == nil || !w.Done {
 					// A workflow node can advance the current per-item pending-work row,
@@ -90,6 +87,15 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 				}
 				f := designFinding{Conflict: c, RunID: c.DesignRunID, Base: w.BaseSHA}
 				log := logTail(rec.ArtifactRefs)
+				if c.DesignBranchHeadSHA != "" {
+					// A pinned design head is kept for the early cut, unless the run's own
+					// terminal outcome is a pre-gate rebase conflict that returned the item.
+					if outcome, _, err := designOutcome(r, c.DesignRunID, rec.State, rec.EndCause); err != nil {
+						return err
+					} else if outcome != "refused at "+RefusalConflict {
+						continue
+					}
+				}
 				if designInterrupted(w, ClassifyAttempt(*rec, log), rec.EndCause) {
 					f.Interrupted = true
 					found = append(found, f)
@@ -200,7 +206,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 				l.routeDesignCycleCeilingTo(ctx, &c, &mark, f.CycleSpent, f.CycleSpend, &reports)
 			} else {
 				c.Text += "\n\n" + designReraiseText(f)
-				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""
+				c.Status, c.WaitingOn, c.DesignRunID, c.DesignBranchHeadSHA, c.Mover = "raised", "design", "", "", ""
 				if f.Infrastructure || (c.TriageVersion == "" && !f.Uncounted && (f.Interrupted || f.Outcome == "refused at "+RefusalGate)) {
 					// Keep the originating run until the next claim. Its immutable
 					// staging files identify the session even after lane reuse.

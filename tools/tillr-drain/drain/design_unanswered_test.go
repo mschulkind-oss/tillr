@@ -822,3 +822,47 @@ func TestAFenceRefusedDesignRunIncludesRefusalDetailInReraisedConflict(t *testin
 		t.Fatalf("re-raised conflict text omitted refusal detail %q:\n%s", detail, c.Text)
 	}
 }
+
+// TILLR-548: a resolving design run whose conflict pinned its design branch head finishes,
+// then hits a pre-gate rebase conflict onto newer trunk. The conflict must leave awaiting
+// and return to the design seat, not stay awaiting the finished run.
+func TestAwaitingConflictWithPinnedHeadSettlesWhenRebaseConflictReturnsIt(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalConflict)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		cs, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := cs["item-a"]
+		c.DesignBranchHeadSHA = "1111111111111111111111111111111111111111"
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	settleDesign(t, l)
+	raisedForDesign(t, f, l, design, "was refused at conflict")
+	if c, _ := conflictOf(t, f, "item-a"); c.DesignBranchHeadSHA != "" {
+		t.Fatalf("settled conflict kept design branch head %s", c.DesignBranchHeadSHA)
+	}
+}
+
+// A pinned design head still belongs to its run when that run ended without a conflict
+// refusal: the early cut keeps resuming it.
+func TestAwaitingConflictWithPinnedHeadKeepsNonConflictDesignRun(t *testing.T) {
+	f, l := designConflictFixture(t)
+	design := endDesignRun(t, f, l, RefusalGate)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		cs, err := item.ReadConflicts(tx.Reader())
+		if err != nil {
+			return err
+		}
+		c := cs["item-a"]
+		c.DesignBranchHeadSHA = "1111111111111111111111111111111111111111"
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
+
+	settleDesign(t, l)
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "awaiting" || c.DesignRunID != design || c.DesignBranchHeadSHA == "" {
+		t.Fatalf("pinned gate-refused design run was settled: %+v", c)
+	}
+}
