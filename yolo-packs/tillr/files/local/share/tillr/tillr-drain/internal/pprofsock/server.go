@@ -2,47 +2,63 @@ package pprofsock
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 	"time"
 )
 
 const SocketName = "pprof.sock"
 
 type Server struct {
-	path     string
-	listener net.Listener
-	http     *http.Server
+	path      string
+	listener  net.Listener
+	http      *http.Server
+	lock      *os.File
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Start binds the private pprof endpoint under root. It never uses DefaultServeMux.
+// A per-path flock held until Close makes socket ownership exclusive, so a second
+// server refuses instead of unlinking a live socket.
 func Start(root string) (*Server, error) {
 	dir := filepath.Join(root, ".tillr", "loop")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, SocketName)
+	lock, err := lockSocket(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
+			lock.Close()
 			return nil, fmt.Errorf("refusing to remove non-socket pprof path %s", path)
 		}
 		if err := os.Remove(path); err != nil {
+			lock.Close()
 			return nil, err
 		}
 	} else if !os.IsNotExist(err) {
+		lock.Close()
 		return nil, err
 	}
 	ln, err := net.Listen("unix", path)
 	if err != nil {
+		lock.Close()
 		return nil, err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		ln.Close()
-		_ = os.Remove(path)
+		lock.Close()
 		return nil, err
 	}
 	mux := http.NewServeMux()
@@ -54,9 +70,26 @@ func Start(root string) (*Server, error) {
 	for _, name := range []string{"goroutine", "heap", "allocs", "block", "mutex", "threadcreate"} {
 		mux.Handle("/debug/pprof/"+name, pprof.Handler(name))
 	}
-	s := &Server{path: path, listener: ln, http: &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}}
+	s := &Server{path: path, listener: ln, http: &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}, lock: lock}
 	go func() { _ = s.http.Serve(ln) }()
 	return s, nil
+}
+
+// lockSocket takes a nonblocking exclusive flock on lockPath. The lock file is left in
+// place on release: removing it would let two servers lock different inodes.
+func lockSocket(lockPath string) (*os.File, error) {
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("pprof socket already owned by another server: %s", lockPath)
+		}
+		return nil, err
+	}
+	return f, nil
 }
 
 func (s *Server) Path() string {
@@ -66,19 +99,26 @@ func (s *Server) Path() string {
 	return s.path
 }
 
+// Close stops serving, removes the socket, and releases socket ownership. Repeated
+// calls return the first result and touch nothing, so a stale Close cannot remove a
+// socket that a later server has bound.
 func (s *Server) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.closeErr
+}
+
+func (s *Server) close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = s.http.Shutdown(ctx)
-	_ = s.listener.Close()
-	err := os.Remove(s.path)
-	if os.IsNotExist(err) {
-		return nil
+	if err := s.http.Shutdown(ctx); err != nil {
+		_ = s.http.Close()
 	}
-	return err
+	// Closing a Unix listener unlinks the socket path it created.
+	_ = s.listener.Close()
+	return s.lock.Close()
 }
 
 // Client returns an HTTP client whose transport dials only the private Unix socket.

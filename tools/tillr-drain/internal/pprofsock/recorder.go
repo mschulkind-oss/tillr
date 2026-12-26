@@ -9,9 +9,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
+
+// stagingPrefix marks a capture directory that is still being written. Staging
+// directories are never counted as retained captures.
+const stagingPrefix = ".staging-"
 
 type Sample struct {
 	CPU        time.Duration
@@ -19,7 +25,7 @@ type Sample struct {
 	HeapBytes  uint64
 }
 type Sampler func() (Sample, error)
-type CaptureFunc func(string, *http.Client, string, float64, Sample, func() time.Time) error
+type CaptureFunc func(context.Context, string, *http.Client, string, float64, Sample, func() time.Time) error
 type RecorderConfig struct {
 	Interval       time.Duration
 	Cooldown       time.Duration
@@ -49,9 +55,16 @@ func defaultSampler() (Sample, error) {
 	return Sample{CPU: cpu, Goroutines: runtime.NumGoroutine(), HeapBytes: memory.HeapAlloc}, nil
 }
 
+// Recorder is a running flight recorder. Close cancels it and waits for the sampling
+// loop and any in-flight capture to exit.
+type Recorder struct {
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+}
+
 // StartRecorder watches process load and writes bounded pprof flight captures without
 // propagating sampling or capture failures into the loop.
-func StartRecorder(ctx context.Context, root string, client *http.Client, cfg RecorderConfig, logf func(string, ...any)) {
+func StartRecorder(parent context.Context, root string, client *http.Client, cfg RecorderConfig, logf func(string, ...any)) *Recorder {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 5 * time.Second
 	}
@@ -79,7 +92,11 @@ func StartRecorder(ctx context.Context, root string, client *http.Client, cfg Re
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	ctx, cancel := context.WithCancel(parent)
+	r := &Recorder{cancel: cancel}
+	r.workers.Add(1)
 	go func() {
+		defer r.workers.Done()
 		ticker := time.NewTicker(cfg.Interval)
 		defer ticker.Stop()
 		prior, havePrior := Sample{}, false
@@ -118,8 +135,10 @@ func StartRecorder(ctx context.Context, root string, client *http.Client, cfg Re
 				}
 				lastCapture = cfg.Now()
 				cpuWindows = 0
+				r.workers.Add(1)
 				go func(trigger string, p float64, s Sample) {
-					if err := cfg.Capture(root, client, trigger, p, s, cfg.Now); err != nil {
+					defer r.workers.Done()
+					if err := cfg.Capture(ctx, root, client, trigger, p, s, cfg.Now); err != nil {
 						logf("warning: automatic pprof capture failed: %v", err)
 						return
 					}
@@ -129,6 +148,17 @@ func StartRecorder(ctx context.Context, root string, client *http.Client, cfg Re
 			}
 		}
 	}()
+	return r
+}
+
+// Close stops the recorder, cancels any in-flight capture request, and returns only
+// after every recorder goroutine has exited.
+func (r *Recorder) Close() {
+	if r == nil {
+		return
+	}
+	r.cancel()
+	r.workers.Wait()
 }
 
 // SamplePercent reports process CPU use relative to wall time, where one fully busy core is 100%.
@@ -139,13 +169,27 @@ func SamplePercent(before, after Sample, elapsed time.Duration) float64 {
 	return float64(after.CPU-before.CPU) / float64(elapsed) * 100
 }
 
-func capture(root string, client *http.Client, trigger string, pct float64, s Sample, now func() time.Time) error {
-	dir := filepath.Join(root, ".tillr", "loop", "profiles", now().UTC().Format("20060102T150405Z")+"-"+trigger)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// capture writes one profile set into a staging directory and renames it to its final
+// name only after meta.json is written. Any failure or cancellation removes the staging
+// directory, so a retained capture is always complete.
+func capture(ctx context.Context, root string, client *http.Client, trigger string, pct float64, s Sample, now func() time.Time) error {
+	profiles := filepath.Join(root, ".tillr", "loop", "profiles")
+	if err := os.MkdirAll(profiles, 0o700); err != nil {
 		return err
 	}
+	stamp := now().UTC().Format("20060102T150405Z") + "-" + trigger
+	staging, err := os.MkdirTemp(profiles, stagingPrefix+stamp+"-")
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 	fetch := func(name, path, query string) error {
-		req, err := http.NewRequest("GET", "http://localhost/debug/pprof/"+path+query, nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", "http://localhost/debug/pprof/"+path+query, nil)
 		if err != nil {
 			return err
 		}
@@ -157,7 +201,7 @@ func capture(root string, client *http.Client, trigger string, pct float64, s Sa
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("%s: %s", path, resp.Status)
 		}
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(filepath.Join(staging, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
@@ -182,7 +226,14 @@ func capture(root string, client *http.Client, trigger string, pct float64, s Sa
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "meta.json"), append(raw, '\n'), 0o600)
+	if err := os.WriteFile(filepath.Join(staging, "meta.json"), append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, filepath.Join(profiles, stamp)); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func prune(root string, retain int) {
@@ -192,7 +243,7 @@ func prune(root string, retain int) {
 	}
 	var dirs []os.DirEntry
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), stagingPrefix) {
 			dirs = append(dirs, e)
 		}
 	}

@@ -2256,7 +2256,9 @@ func loopFace(args []string) int {
 				fmt.Fprintf(os.Stderr, "warning: closing pprof socket: %v\n", err)
 			}
 		}()
-		pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
+		// Deferred after the server close, so the recorder is joined before the socket closes.
+		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
+		defer recorder.Close()
 	}
 	result, err := loop.Run(ctx)
 	if err != nil {
