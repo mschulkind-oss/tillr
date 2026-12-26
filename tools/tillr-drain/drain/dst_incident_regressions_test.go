@@ -76,6 +76,9 @@ func TestDSTIncident_RewrittenTrunkCustodyAcrossRestart(t *testing.T) {
 	ctx := t.Context()
 	f, first := passFixture(t, "item-a")
 	first.cfg.Lanes = []string{"lane-1"}
+	// A trunk-rewritten hold idles until a trigger; the 15s fallback poll would
+	// otherwise be the only wake, so poll at the interval the other DST tests use.
+	first.cfg.StorePollInterval = 5 * time.Millisecond
 	steps := &dirtyPathSteps{t: t, root: f.root, store: f.storePath}
 	first.cfg.Steps = steps
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
@@ -99,6 +102,7 @@ func TestDSTIncident_RewrittenTrunkCustodyAcrossRestart(t *testing.T) {
 	historyPass(t, first, &result)
 	restarted := f.loop(t, steps, &itemContentStager{})
 	restarted.cfg.Lanes = first.cfg.Lanes
+	restarted.cfg.StorePollInterval = first.cfg.StorePollInterval
 	for range 2 {
 		historyPass(t, restarted, &result)
 		restarted.scanAndLand(ctx, &result)
