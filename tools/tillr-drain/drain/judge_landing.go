@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelease"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -1247,14 +1248,62 @@ func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]revi
 		return nil, nil
 	}
 	if v.Verdict == conflictcheck.OutcomePass {
+		// A passing check on checkHead carries across a clean pre-land rebase (D-RJ7).
+		if c.RebasedFromHead == checkHead {
+			carried, err := l.conflictAnswerRebaseCarries(ctx, c, checkRun, checkHead)
+			if err != nil {
+				return nil, err
+			}
+			if carried {
+				return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: c.HeadSHA, Passed: true}}, nil
+			}
+		}
 		return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: true}}, nil
 	}
 	if v.Verdict == conflictcheck.OutcomeContradiction && len(v.Corrections) > 0 && c.Worktree != "" && c.HeadSHA != "" {
 		if parent, err := l.revParse(ctx, c.Worktree, c.HeadSHA+"^"); err == nil && parent == checkHead {
 			return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: c.HeadSHA, Passed: true}}, nil
 		}
+		// A qualifying corrections fixup that was itself rebased: RebasedFromHead names the
+		// fixup, whose parent is checkHead (D-RJ7).
+		if fixup := c.RebasedFromHead; fixup != "" && fixup != c.HeadSHA && c.Worktree != "" {
+			if parent, err := l.revParse(ctx, c.Worktree, fixup+"^"); err == nil && parent == checkHead {
+				carried, err := l.conflictAnswerRebaseCarries(ctx, c, checkRun, fixup)
+				if err != nil {
+					return nil, err
+				}
+				if carried {
+					return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: c.HeadSHA, Passed: true}}, nil
+				}
+			}
+		}
 	}
 	return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: false}}, nil
+}
+
+// conflictAnswerRebaseCarries reports whether the audited commit audited (the checked head,
+// or a corrections fixup on it) survives the drain's pre-land rebase to c.HeadSHA onto
+// c.BaseSHA without a non-mirror change (D-RJ7). The judged base is the base the check
+// recorded for its run, and is inferred only when none was recorded.
+func (l *Loop) conflictAnswerRebaseCarries(ctx context.Context, c Candidate, checkRun, audited string) (bool, error) {
+	if c.Worktree == "" || c.BaseSHA == "" || c.HeadSHA == "" || audited == "" {
+		return false, nil
+	}
+	repo := c.Worktree
+	judgedBase := ""
+	if raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, checkRun), ItemBaseSHAFile)); err == nil {
+		judgedBase = strings.TrimSpace(string(raw))
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	if judgedBase == "" {
+		inferred, ok, err := joinmerge.InferPreUpgradeJudgedBase(ctx, repo, audited, c.BaseSHA)
+		if err != nil || !ok {
+			return false, err
+		}
+		judgedBase = inferred
+	}
+	return joinmerge.RebasePreservesTree(ctx, repo, judgedBase, audited, c.BaseSHA, c.HeadSHA)
 }
 
 // postGateReaders builds each triggered reader with its brief and strict validator.
