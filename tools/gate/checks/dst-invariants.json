@@ -1,0 +1,23 @@
+{
+  "id": "dst-invariants",
+  "label": "tools/tillr-drain DST invariant suite passes",
+  "command": [
+    "go",
+    "-C",
+    "tools/tillr-drain",
+    "test",
+    "./drain",
+    "-run",
+    "^TestDST|^FuzzDST"
+  ],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 5000,
+  "reads": [
+    "tools/tillr-drain/drain/",
+    "tools/tillr-drain/internal/dst/"
+  ],
+  "tools": [
+    "go"
+  ]
+}

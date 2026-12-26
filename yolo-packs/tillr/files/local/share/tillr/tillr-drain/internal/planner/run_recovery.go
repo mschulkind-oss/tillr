@@ -21,10 +21,22 @@ type runRecoveryDisposition struct {
 func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDisposition, error) {
 	var res runrecovery.TransitionResult
 	var err error
+	ctx := context.Background()
 	if runRecoveryStepOverride != nil {
-		res, err = runRecoveryStepOverride(context.Background(), runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+		res, err = runRecoveryStepOverride(ctx, runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
 	} else {
-		res, err = runrecovery.Step(context.Background(), runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+		switch event {
+		case runrecovery.EventEvaluateBreaker:
+			res, err = runrecovery.Step(ctx, runrecovery.StateRunEnded, runrecovery.EventEvaluateBreaker, input, runrecovery.DefaultHandlers{})
+		case runrecovery.EventEvaluateRun:
+			res, err = runrecovery.Step(ctx, runrecovery.StateRunEnded, runrecovery.EventEvaluateRun, input, runrecovery.DefaultHandlers{})
+		case runrecovery.EventEvaluateRepeating:
+			res, err = runrecovery.Step(ctx, runrecovery.StateRunEnded, runrecovery.EventEvaluateRepeating, input, runrecovery.DefaultHandlers{})
+		case runrecovery.EventSettleEvidence:
+			res, err = runrecovery.Step(ctx, runrecovery.StateEvidenceRerunning, runrecovery.EventSettleEvidence, input, runrecovery.DefaultHandlers{})
+		default:
+			res, err = runrecovery.Step(ctx, runrecovery.StateRunEnded, event, input, runrecovery.DefaultHandlers{})
+		}
 	}
 	if err != nil {
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s: %w", event, err)
@@ -35,7 +47,7 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		unexpected, // run_ended: evaluation must leave the input state
 		hold,       // retry_breaker_held
 		unexpected, // mechanic_triaging
-		unexpected, // evidence_rerunning
+		hold,       // evidence_rerunning
 		unexpected, // close_obsolete
 		unexpected, // retry_with_brief
 		unexpected, // amend_or_split
@@ -63,6 +75,8 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		d.action, d.reason = out.Action, out.Reason
 	case runrecovery.SettleRepeatingOutput:
 		d.action, d.reason, d.route, d.nextBackend = out.Action, out.Reason, out.Route, out.NextBackend
+	case runrecovery.SettleEvidenceOutput:
+		d.action, d.reason = out.Action, out.Reason
 	default:
 		return runRecoveryDisposition{}, fmt.Errorf("run-recovery %s returned output type %T", event, res.Output)
 	}

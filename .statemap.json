@@ -2,6 +2,10 @@
   "discover": true,
   "specs": [
     {
+      "spec": "tools/tillr-drain/internal/checkloop/check-round.sm",
+      "live_consumers": { "commands": ["tools/tillr-drain"] }
+    },
+    {
       "spec": "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
       "live_consumers": {
         "commands": ["tools/tillr-drain"],
