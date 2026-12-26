@@ -12,7 +12,9 @@
     "docs/",
     "tools/gate/checks/provenance.json",
     "tools/gate/provenance.awk",
-    "tools/gate/provenance.sh"
+    "tools/gate/provenance.sh",
+    "tools/tillr-gate/",
+    "tools/tillr/"
   ],
   "tools": [
     "sh",

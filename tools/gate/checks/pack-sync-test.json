@@ -14,6 +14,8 @@
     "docs/",
     "tools/",
     "tools/gate/checks/pack-sync-test.json",
+    "tools/tillr-gate/",
+    "tools/tillr/",
     "yolo-packs/statemap/",
     "yolo-packs/tillr/"
   ],

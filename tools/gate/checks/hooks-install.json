@@ -13,7 +13,9 @@
     "bin/hooks-install",
     "hooks/",
     "tests/hooks-install.test.sh",
-    "tools/gate/checks/hooks-install.json"
+    "tools/gate/checks/hooks-install.json",
+    "tools/tillr-gate/",
+    "tools/tillr/"
   ],
   "tools": [
     "sh",

@@ -23,6 +23,7 @@
     "tools/tillr-drain/go.mod",
     "tools/tillr-drain/go.sum",
     "tools/tillr-drain/workflow/",
+    "tools/tillr-gate/",
     "tools/tillr-item/docshare/",
     "tools/tillr-item/go.mod",
     "tools/tillr-item/go.sum",

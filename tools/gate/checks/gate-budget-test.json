@@ -11,6 +11,7 @@
   "timeout_ms": 10000,
   "reads": [
     "tools/gate/",
+    "tools/tillr-gate/",
     "tools/tillr/"
   ],
   "tools": [

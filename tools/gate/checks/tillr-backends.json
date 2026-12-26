@@ -14,7 +14,9 @@
     "config/tillr/",
     "tests/tillr_muse_backend_test.go",
     "tools/gate/checks/tillr-backends.json",
-    "tools/tillr-run/backends/"
+    "tools/tillr-gate/",
+    "tools/tillr-run/backends/",
+    "tools/tillr/"
   ],
   "tools": [
     "go",

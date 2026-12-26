@@ -10,7 +10,9 @@
   "tier": "fast",
   "budget_ms": 300,
   "reads": [
-    "tools/gate/checks/"
+    "tools/gate/checks/",
+    "tools/tillr-gate/",
+    "tools/tillr/"
   ],
   "tools": [
     "go"

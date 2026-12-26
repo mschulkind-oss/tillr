@@ -16,7 +16,9 @@
     "tests/observatory_dev_test.go",
     "tools/gate/checks/observatory-dev.json",
     "tools/observatory/run.sh",
-    "tools/tillr-view/Procfile.dev"
+    "tools/tillr-gate/",
+    "tools/tillr-view/Procfile.dev",
+    "tools/tillr/"
   ],
   "tools": [
     "just",

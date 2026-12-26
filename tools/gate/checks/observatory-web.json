@@ -11,7 +11,9 @@
   "timeout_ms": 900000,
   "reads": [
     "tools/gate/checks/observatory-web.json",
-    "tools/tillr-view/web/"
+    "tools/tillr-gate/",
+    "tools/tillr-view/web/",
+    "tools/tillr/"
   ],
   "tools": [
     "sh",

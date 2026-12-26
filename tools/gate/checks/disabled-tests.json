@@ -10,7 +10,9 @@
   "budget_ms": 200,
   "reads": [
     ".tillr.toml",
-    "tools/gate/disabled-tests.json"
+    "tools/gate/disabled-tests.json",
+    "tools/tillr-gate/",
+    "tools/tillr/"
   ],
   "tools": [
     "go"

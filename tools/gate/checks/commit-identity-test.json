@@ -14,6 +14,7 @@
     "hooks/",
     "tools/gate/",
     "tools/gate/checks/commit-identity-test.json",
+    "tools/tillr-gate/",
     "tools/tillr/"
   ],
   "tools": [

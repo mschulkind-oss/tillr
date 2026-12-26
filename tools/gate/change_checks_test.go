@@ -20,6 +20,13 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// Fixtures allocate from the capacity-checked storage root; publish it as TMPDIR and
+	// GOTMPDIR (read by t.TempDir) so t.TempDir and every test process use the same root the
+	// fixtures check.
+	if root := changeFixtureTempTarget(); root != "" {
+		_ = os.Setenv("TMPDIR", root)
+		_ = os.Setenv("GOTMPDIR", root)
+	}
 	code := m.Run()
 	cleanupTestBinaries()
 	cleanupTillrGateTestBin()
@@ -221,6 +228,11 @@ func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 	envMap["GIT_CONFIG_VALUE_1"] = personal[1]
 	renderLog := filepath.Join(t.TempDir(), "render.log")
 	envMap["RENDER_LOG"] = renderLog
+	// Subprocesses (gate checks, go test) take their temporary files from the same
+	// capacity-checked root that t.TempDir uses.
+	for _, k := range changeFixtureTempEnv {
+		envMap[k] = changeFixtureTempRoot()
+	}
 
 	if withStubUVX {
 		uvx := filepath.Join(bin, "uvx")

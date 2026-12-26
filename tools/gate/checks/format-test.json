@@ -15,6 +15,7 @@
     ".justfile",
     "tests/format_test.go",
     "tools/gate/",
+    "tools/tillr-gate/",
     "tools/tillr/"
   ],
   "tools": [
