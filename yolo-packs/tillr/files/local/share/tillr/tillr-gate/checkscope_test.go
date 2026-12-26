@@ -1021,9 +1021,11 @@ func TestRepoScopedCheckDeclarationsAndFullRunFallback(t *testing.T) {
 	runCase("scoped-module-md", "tools/tillr-drain/README.md", true, map[string]bool{
 		"pack-sync": true,
 	})
-	// Scoped: non-workflow Go module (tillr-gate) runs go-build, go-vet, pack-sync (not workflows).
+	// Scoped: tillr-gate Go source runs go-build, go-vet, pack-sync, and workflows. The
+	// workflows check declares tools/tillr-gate/ in reads because tools/gate depends on
+	// tillr-gate (commit 12a4e240), so its compiled repo-gate binary changes with it.
 	runCase("scoped-tillr-gate-go", "tools/tillr-gate/run.go", true, map[string]bool{
-		"go-build": true, "go-vet": true, "pack-sync": true,
+		"go-build": true, "go-vet": true, "pack-sync": true, "workflows": true,
 	})
 	// Scoped: workflow Go test file skips workflows, runs go-build, go-vet, pack-sync.
 	runCase("scoped-workflow-test", "tools/tillr-watch/main_test.go", true, map[string]bool{
