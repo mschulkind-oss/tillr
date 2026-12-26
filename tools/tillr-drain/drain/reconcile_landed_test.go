@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,13 +21,25 @@ func TestLoopRunStartsWithAlreadyLandedFixerReceipt(t *testing.T) {
 	f := newRefusalLoopFixture(t, fixerID)
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	at := l.cfg.Now().UTC()
-	const landedCommit = "9b167dce9b0886d98c82925509ae65c33e8c2630"
+	redCommit := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", TrunkFixerSHA(fixerID), redCommit)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "landed fixer change")
+	landedCommit := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "green proof after landing")
+	proofCommit := runGit(t, f.root, "rev-parse", TrunkRef)
+	if proofCommit == landedCommit {
+		t.Fatal("fixture green proof must advance beyond the recorded landed commit")
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`UPDATE items SET repair_kind='trunk-fixer' WHERE item_id=?`, fixerID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO item_criteria(item_id,criterion_id,text,state,claim_class) VALUES(?, 'trunk-green', ?, 'not-done', 'verification-only')`, fixerID, "the full gate is green at "+shortSHA(redCommit)+" (red: go-affected)"); err != nil {
+			return err
+		}
+		runID := "run-" + fixerID + "-a1-r1-n1"
 		landingID := "landing_" + fixerID + "_1"
-		body, err := json.Marshal(map[string]any{"landing_id": landingID, "item_id": fixerID, "result": "landed", "trunk_after": landedCommit})
+		body, err := json.Marshal(map[string]any{"landing_id": landingID, "item_id": fixerID, "run_id": runID, "result": "landed", "trunk_after": landedCommit})
 		if err != nil {
 			return err
 		}
@@ -34,12 +48,32 @@ func TestLoopRunStartsWithAlreadyLandedFixerReceipt(t *testing.T) {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,kind,base_sha,head_sha,trunk_before,trunk_after,gated_tree,landed_tree,conflict_paths,event_seq)
-			VALUES(?,?,?,'verdict','landed','final','base','head','base',?,'tree','tree','[]',?)`, landingID, fixerID, "run-"+fixerID, landedCommit, seq)
+			VALUES(?,?,?,'verdict','landed','final',?,?,?,?,'tree','tree','[]',?)`, landingID, fixerID, runID, redCommit, shortSHA(redCommit), redCommit, landedCommit, seq)
 		return err
 	})
 
+	writeGreenProof(t, l, proofCommit, at.Add(time.Minute), []string{"go-affected"})
+	proofs, proofErr := readCheckProofs(ctx, f.root)
+	if proofErr != nil || len(proofs) == 0 || proofs[0].Commit != proofCommit || !proofs[0].Passed([]string{"go-affected"}, 0) {
+		t.Fatalf("fixture green proof is not readable: proofs=%+v err=%v", proofs, proofErr)
+	}
+	laneScratch := filepath.Join(f.laneRoot, fixerID, "scratch", "run-"+fixerID+"-a1-r1-n1")
+	if err := os.MkdirAll(laneScratch, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"ending.json":        `{"cause":"submitted","source":"tool:land"}`,
+		"evidence.json":      `{"format":1,"base_sha":"` + redCommit + `","checks":[]}`,
+		"landing-offer.json": `{"base":"` + redCommit + `","call_id":"fixture-land-call","commit":"` + shortSHA(redCommit) + `","tool":"land"}`,
+		"landing-seen.json":  `{"call_id":"fixture-land-call","session_id":"fixture-session"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(laneScratch, name), []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	result, err := l.Run(ctx)
-	if err != nil || result.Stop == StopFault {
+	if err != nil || result.Stop == StopFault || result.ExitCode == 5 {
 		t.Fatalf("Loop.Run rejected the existing final landing receipt: result=%+v err=%v", result, err)
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
