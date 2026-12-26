@@ -1869,6 +1869,10 @@ states the request as its title gives it. The owner has not yet ruled on scope f
 - **Land metadata, obstacle schema, and partial spend.** Normalize land metadata limits, make the
   required fields of the obstacle schema explicit, and record partial spend for runs reclaimed on a
   lease or silent on their stream instead of recording zero.
+- **Native worktree artifact staging and gather-on-land support.** Stage configurable untracked
+  artifact globs (such as generated render reports) out of linked worktrees before teardown and
+  atomically gather them into the main checkout upon landing an ancestor commit, with TTL pruning for
+  unlanded bundles.
 
 ## Open decisions that block entries
 
