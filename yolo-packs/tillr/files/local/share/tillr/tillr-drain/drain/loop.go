@@ -1489,7 +1489,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		stopClosedProbe = l.startClosedProbeActor(actorsCtx)
 		stopBugClassAudit = l.startWhaleDutyActor(actorsCtx, &result)
-		stopReadFaceTiming = l.startReadFaceTimingActor(actorsCtx)
+		stopReadFaceTiming = l.startLoopReadFaceTimingActor(actorsCtx)
 		stopStage = l.startStageCoordinator(actorsCtx, &result)
 		stopLaunch = l.startLaunchCoordinator(actorsCtx, &result)
 		stopExamine = l.startExamineCoordinator(actorsCtx, &result)

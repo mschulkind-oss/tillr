@@ -17,6 +17,29 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestReadFaceTimingDefaultLoopDoesNotSpawnWhyChild(t *testing.T) {
+	calls := 0
+	l := &Loop{}
+	l.actors.ReadFaceTiming.InitialDelay = 30 * time.Second
+	l.actors.ReadFaceTiming.Executable = func() (string, error) {
+		calls++
+		return "/unused/tillr-drain", nil
+	}
+	l.actors.ReadFaceTiming.Slot.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		return ch, func() {}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := l.startLoopReadFaceTimingActor(ctx)
+	stop()
+	if calls != 0 {
+		t.Fatalf("default loop started the read-face executable %d times", calls)
+	}
+}
+
 func TestReadFaceTimingLoopActorWiring(t *testing.T) {
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
@@ -41,6 +64,7 @@ func TestReadFaceTimingLoopActorWiring(t *testing.T) {
 			Now:   time.Now,
 		},
 	}
+	l.actors.ReadFaceTiming.Faces = []string{"drain.why"}
 	l.actors.ReadFaceTiming.Executable = func() (string, error) { return bin, nil }
 	l.actors.ReadFaceTiming.Slot.Timer = func(d time.Duration) (<-chan time.Time, func()) {
 		ch := make(chan time.Time, 1)
@@ -142,6 +166,7 @@ func TestReadFaceTimingLoopShutdownKillsChildAndWritesNoEvent(t *testing.T) {
 			Now:   time.Now,
 		},
 	}
+	l.actors.ReadFaceTiming.Faces = []string{"drain.why"}
 	l.actors.ReadFaceTiming.Executable = func() (string, error) { return bin, nil }
 	l.actors.ReadFaceTiming.Ceiling = 10 * time.Second
 	l.actors.ReadFaceTiming.Slot.Timer = func(d time.Duration) (<-chan time.Time, func()) {

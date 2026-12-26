@@ -1254,6 +1254,18 @@ func (l *Loop) startLiveRunActor(ctx context.Context, _ *LoopResult) func() {
 	}
 }
 
+// startLoopReadFaceTimingActor keeps the expensive CLI sampler opt-in for loop runs.
+// A non-nil Faces slice is the explicit opt-in; the zero-value loop never starts it.
+func (l *Loop) startLoopReadFaceTimingActor(ctx context.Context) func() {
+	l.mu.Lock()
+	facesConfigured := l.actors.ReadFaceTiming.Faces != nil
+	l.mu.Unlock()
+	if !facesConfigured {
+		return func() {}
+	}
+	return l.startReadFaceTimingActor(ctx)
+}
+
 func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
 	actorCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})

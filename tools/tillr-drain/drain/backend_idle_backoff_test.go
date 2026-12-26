@@ -243,6 +243,7 @@ func TestBackendWindowIdleWaitWakesOnStoreEvent(t *testing.T) {
 func TestBackendWindowIdleWaitSkipsReadFaceTimingChild(t *testing.T) {
 	_, l, _, _ := backendWindowIdleFixture(t, time.Hour)
 	var executableCalls atomic.Int32
+	l.actors.ReadFaceTiming.Faces = []string{"drain.why"}
 	l.actors.ReadFaceTiming.Executable = func() (string, error) {
 		executableCalls.Add(1)
 		return "/bin/true", nil
