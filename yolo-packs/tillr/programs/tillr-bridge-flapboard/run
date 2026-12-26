@@ -171,6 +171,41 @@ elif [ -e "$current" ]; then
 	exit 1
 fi
 
+# Retire hashed binaries that no `current-*` link names. A `<bin>-<sha256>` file in the shared
+# cache is live while some current link points at it; an unreferenced one is removed only
+# once it is older than a 24-hour grace window, so a launcher that has just built a binary
+# and not yet linked it keeps it. A process already running an unlinked binary keeps its
+# inode. It runs after a successful build (and so after `tillr-roll` prebuilds), and it is
+# best effort: a failure here leaves the cache as it was and never fails the launch.
+prune_unreferenced_builds() {
+	[ -d "$cache" ] || return 0
+	_pu_now=$(date +%s 2>/dev/null || printf '0')
+	_pu_refs=' '
+	for _pu_link in "$cache"/current-*; do
+		[ -L "$_pu_link" ] || continue
+		_pu_target=$(resolve_path "$_pu_link") || continue
+		_pu_refs="$_pu_refs${_pu_target##*/} "
+	done
+	for _pu_file in "$cache"/*-*; do
+		[ -f "$_pu_file" ] && [ ! -L "$_pu_file" ] || continue
+		_pu_name=${_pu_file##*/}
+		case $_pu_name in
+		current-*) continue ;;
+		esac
+		_pu_digest=${_pu_name##*-}
+		[ "${#_pu_digest}" -eq 64 ] || continue
+		case $_pu_digest in
+		*[!0-9a-f]*) continue ;;
+		esac
+		case $_pu_refs in
+		*" $_pu_name "*) continue ;;
+		esac
+		_pu_mtime=$(stat -c %Y "$_pu_file" 2>/dev/null || stat -f %m "$_pu_file" 2>/dev/null || printf '%s' "$_pu_now")
+		[ $((_pu_now - _pu_mtime)) -ge 86400 ] || continue
+		rm -f "$_pu_file" "$_pu_file.obs"
+	done
+}
+
 # Opportunistically prune stale per-PID metadata tempfiles left behind by an earlier
 # interrupted or SIGKILL'd invocation whose PID is no longer alive.
 prune_stale_tmps() {
@@ -417,6 +452,7 @@ fi
 # The symlink is what the next invocation's fast path reads. It is written after the
 # binary exists, so a reader never follows it to a half-built file.
 ln -sfn "$built" "$current"
+prune_unreferenced_builds || :
 tree_tmp=$current.tree.$$
 source_tmp=$current.source.$$
 hash_tmp=$current.hash.$$
