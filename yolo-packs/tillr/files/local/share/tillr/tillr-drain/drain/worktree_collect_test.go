@@ -446,6 +446,63 @@ func TestWorktreeCollectLRUOnDiskBoundNotCount(t *testing.T) {
 	}
 }
 
+func TestWorktreeCollectEvictsOlderEqualSizedLaneFirst(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1 << 30
+
+	_, oldWorktree, oldScratch, _, _ := stageFixtureIdleItemDir(t, f, "item-tie-old", "run-tie-old")
+	_, newWorktree, newScratch, _, _ := stageFixtureIdleItemDir(t, f, "item-tie-new", "run-tie-new")
+
+	now := time.Now().UnixMilli()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-tie-old'`, now-20000); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE runs SET finished_at=? WHERE run_id='run-tie-new'`, now-10000)
+		return err
+	})
+
+	initial, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (measure): %v", err)
+	}
+	oldBytes := initial.Items["item-tie-old"].TotalBytes
+	newBytes := initial.Items["item-tie-new"].TotalBytes
+	if newBytes > oldBytes {
+		writeCollectFile(t, filepath.Join(oldScratch, "size-pad.bin"), strings.Repeat("p", int(newBytes-oldBytes)))
+	} else if oldBytes > newBytes {
+		writeCollectFile(t, filepath.Join(newScratch, "size-pad.bin"), strings.Repeat("p", int(oldBytes-newBytes)))
+	}
+	worktreebudget.InvalidateLaneRoot(f.laneRoot)
+
+	initial, err = l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (equal-size measure): %v", err)
+	}
+	oldBytes = initial.Items["item-tie-old"].TotalBytes
+	newBytes = initial.Items["item-tie-new"].TotalBytes
+	if oldBytes != newBytes || oldBytes == 0 {
+		t.Fatalf("tie fixture bytes: old=%d new=%d, want one equal positive size", oldBytes, newBytes)
+	}
+	l.cfg.WorktreeDiskBudgetOverride = oldBytes
+
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (over budget): %v", err)
+	}
+	if _, err := os.Stat(oldWorktree); !os.IsNotExist(err) {
+		t.Fatalf("older equal-sized lane survived, stat err=%v", err)
+	}
+	if _, err := os.Stat(newWorktree); err != nil {
+		t.Fatalf("newer equal-sized lane was evicted: %v", err)
+	}
+	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
+		t.Fatalf("tie eviction left %d bytes over budget %d", snap.TotalBytes, l.cfg.WorktreeDiskBudgetOverride)
+	}
+}
+
 func TestWorktreeCollectEvictsLargestSettledScratchFirst(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
@@ -529,6 +586,16 @@ func TestWorktreeCollectDoesNotDoubleCountLaneScratch(t *testing.T) {
 	}
 	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
 		t.Fatalf("expected whole idle lane collection, stat err=%v", err)
+	}
+	if _, err := os.Stat(oldScratch); !os.IsNotExist(err) {
+		t.Fatalf("overlapping old scratch survived lane collection, stat err=%v", err)
+	}
+	fresh, err := worktreebudget.MeasureLaneRoot(f.laneRoot, nil)
+	if err != nil {
+		t.Fatalf("fresh physical measurement: %v", err)
+	}
+	if snap.TotalBytes != fresh.TotalBytes {
+		t.Fatalf("returned overlap total = %d, fresh physical total = %d", snap.TotalBytes, fresh.TotalBytes)
 	}
 }
 
