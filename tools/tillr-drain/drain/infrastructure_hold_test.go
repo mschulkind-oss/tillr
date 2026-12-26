@@ -435,3 +435,51 @@ func TestReturningInfrastructureRepeatNeedsChangedInputsOrManualProbe(t *testing
 		return nil
 	})
 }
+
+// Two exit-1 endings with empty report bodies are told apart by their raw log's diagnostic
+// lines: distinct lines are not a repeat, identical lines are, and two truly silent endings
+// still hold so a silent crash cannot loop.
+func TestEmptyReportEndingsCompareByRawLogDiagnostic(t *testing.T) {
+	const emptyReport = "# run report\n\nbackend: pi\ncomplete: no\nresult: missing\n\n---\n"
+	ending := func(t *testing.T, id, diagnostic string) (run.Record, string) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, id+".log")
+		body := "{\"type\":\"turn_start\"}\n"
+		if diagnostic != "" {
+			body += diagnostic + "\n"
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return run.Record{RunID: id, ItemID: "item-a", LaneID: "lane-1", Backend: "pi", Route: "model",
+			State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+			ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: path}}}, emptyReport
+	}
+	cases := []struct {
+		name             string
+		first, second    string
+		wantHeldOnRepeat bool
+	}{
+		{"distinct diagnostics are not a repeat", "Error: auth refused", "Error: model not found", false},
+		{"identical diagnostics repeat", "Error: auth refused", "Error: auth refused", true},
+		{"both silent repeat", "", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, l := passFixture(t, "item-a")
+			d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{Backend: "pi"}}
+			first, firstLog := ending(t, "run-empty-1", tc.first)
+			if held, err := l.recordInfrastructureFailure(context.Background(), d, first, firstLog); err != nil || held {
+				t.Fatalf("first empty-report ending = (%v, %v), want recoverable", held, err)
+			}
+			second, secondLog := ending(t, "run-empty-2", tc.second)
+			held, err := l.recordInfrastructureFailure(context.Background(), d, second, secondLog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if held != tc.wantHeldOnRepeat {
+				t.Fatalf("second empty-report ending held = %v, want %v", held, tc.wantHeldOnRepeat)
+			}
+		})
+	}
+}

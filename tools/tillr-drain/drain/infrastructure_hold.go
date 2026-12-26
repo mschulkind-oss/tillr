@@ -63,15 +63,62 @@ func infrastructureWords(rec run.Record, log string) string {
 	if words := stderrSummary(rec.StderrTail); words != "" {
 		return words
 	}
+	if words := lastWordLine(reportBody(log)); words != "" {
+		return words
+	}
+	// An empty report body leaves the adapter's own diagnostic lines in the pinned raw log.
+	return rawLogDiagnosticWords(rec.ArtifactRefs)
+}
+
+// reportBody returns what a run's words may come from. An extracted "# run report" carries
+// synthetic metadata above its "---" separator (result: missing, complete: no, ...), which is
+// not harness error text, so only the body below the separator is read.
+func reportBody(log string) string {
 	log = strings.TrimSpace(log)
-	// Take the last line that carries a letter or digit. A separator such as "---"
-	// is not an ending's words, and two endings must not match on it.
+	if !strings.HasPrefix(log, "# run report") {
+		return log
+	}
 	lines := strings.Split(log, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "---" {
+			return strings.Join(lines[i+1:], "\n")
+		}
+	}
+	return ""
+}
+
+// lastWordLine returns the last line that carries a letter or digit. A separator such as "---"
+// is not an ending's words, and two endings must not match on it.
+func lastWordLine(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+		if hasWord(line) {
 			return line
 		}
+	}
+	return ""
+}
+
+func hasWord(line string) bool {
+	return strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
+}
+
+// rawLogDiagnosticWords returns the last non-JSON word-bearing line of the pinned raw log.
+// Adapter and harness diagnostics land there, while JSONL stream events are routine and are
+// not an ending's words.
+func rawLogDiagnosticWords(refs []run.ArtifactRef) string {
+	const maxBytes = 500
+	lines := strings.Split(rawLogTail(refs), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "{") || !hasWord(line) {
+			continue
+		}
+		if len(line) > maxBytes {
+			line = strings.ToValidUTF8(line[len(line)-maxBytes:], "")
+		}
+		return line
 	}
 	return ""
 }
