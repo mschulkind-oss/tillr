@@ -1,0 +1,24 @@
+{
+  "id": "logging-architecture",
+  "label": "tools/tillr modules pass TestLoggingArchitecture",
+  "command": [
+    "go",
+    "-C",
+    "tools/tillr",
+    "test",
+    "./tlog",
+    "-run",
+    "^TestLoggingArchitecture$"
+  ],
+  "scope": "tree",
+  "tier": "heavy",
+  "offer": true,
+  "budget_ms": 3000,
+  "timeout_ms": 90000,
+  "reads": [
+    "tools/tillr*/"
+  ],
+  "tools": [
+    "go"
+  ]
+}

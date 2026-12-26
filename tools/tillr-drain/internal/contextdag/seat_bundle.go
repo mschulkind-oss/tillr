@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // SeatBundle plans the context nodes for input under seat, resolves each through the cache and
@@ -135,7 +136,11 @@ func resolvePlannedBundle(ctx context.Context, seat string, input RouteInput, cf
 	}
 	b := AssembleBundle(seat, cfg, entries)
 	if b.Truncated {
-		log.Printf("contextdag: seat %s context truncated to %d-byte budget; dropped %v; truncated %v", seat, b.BudgetBytes, b.DroppedNodes, b.TruncatedNodes)
+		tlog.Event(ctx, tlog.DrainPlan, tlog.Warn, "contextdag.context_truncated",
+			tlog.Str("seat", seat),
+			tlog.Int("budget_bytes", b.BudgetBytes),
+			tlog.Int("dropped_nodes", len(b.DroppedNodes)),
+			tlog.Int("truncated_nodes", len(b.TruncatedNodes)))
 	}
 	b.Warnings = append(warnings, b.Warnings...)
 	b.CacheHits, b.CacheMisses, b.SkippedNodes = cacheHits, cacheMisses, skippedNodes
