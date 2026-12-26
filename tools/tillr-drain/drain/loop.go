@@ -1161,6 +1161,9 @@ func (l *Loop) DomainPolicy() *tillrpolicy.EffectivePolicy {
 // disk before the caller is answered (recordResult), so a stop is readable after the process
 // that made it is gone.
 func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
+	startupStarted := time.Now()
+	var safetyStartupTime, documentStartupTime, laneStartupTime, actorSeedStartupTime time.Duration
+	phaseStarted := startupStarted
 	if err := AuthorizeCheckoutRoot(l.cfg.Root); err != nil {
 		return faultResult(result, err)
 	}
@@ -1387,9 +1390,6 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	l.recoverStaleTriageClaims(ctx)
 	l.reconcileOrphanedBaseReplays(ctx)
 	if l.cfg.Store != "" && l.cfg.Root != "" {
-		if _, reapErr := l.reapDeadAndExpired(ctx, l.cfg.Now(), nil); reapErr != nil {
-			l.reportf("loop: startup dead-run reap failed: %v\n", reapErr)
-		}
 		if db, err := store.Open(ctx, l.cfg.Store, false); err == nil {
 			_, _ = candland.RecoverPublishingClaims(ctx, db, l.cfg.Root, l.cfg.Now())
 			if blast, recErr := statepartition.EvaluateAndRecord(ctx, db, "drain-startup", l.cfg.Now()); recErr != nil {
@@ -1399,16 +1399,10 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			}
 			_ = db.Close()
 		}
-		if _, sweepErr := l.startupWorktreeSelfCleanup(ctx); sweepErr != nil {
-			l.reportf("loop: startup worktree self-cleanup failed: %v\n", sweepErr)
-		}
-	}
-	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") {
-		if err := sweepStaleTmpDirs("/tmp"); err != nil {
-			l.reportf("loop: tmp sweep: %v\n", err)
-		}
 	}
 	l.sweepStaleLoopPresence(ctx)
+	safetyStartupTime = time.Since(phaseStarted)
+	phaseStarted = time.Now()
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item
 	// enters the store. A finding does not stop the loop — the documents without one were
@@ -1422,6 +1416,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		return faultResult(result, err)
 	}
+	documentStartupTime = time.Since(phaseStarted)
+	phaseStarted = time.Now()
 	// The lanes are staged once, before the first tick: a bracket names its sibling lanes,
 	// and a lane that does not exist yet cannot be watched. A stop that arrives during
 	// staging is the operator's stop, not a staging failure: the signal is why the git
@@ -1441,6 +1437,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		return faultResult(result, err)
 	}
+	laneStartupTime = time.Since(phaseStarted)
+	phaseStarted = time.Now()
 	l.checkInvariants(ctx, "startup")
 	if l.cfg.MigrateOwnerQuestions {
 		if err := l.migrateOwnerQuestions(ctx, &result); err != nil {
@@ -1475,6 +1473,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			}
 			return faultResult(result, err)
 		}
+		actorSeedStartupTime = time.Since(phaseStarted)
 		l.actors.Active.Store(true)
 		defer l.actors.Active.Store(false)
 		stopSync = l.startSyncActor(actorsCtx, &result)
@@ -1498,6 +1497,12 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			stopLand = l.startLandCoordinator(actorsCtx, &result)
 		}
 	}
+	if l.pollOnly || l.ownerMigrationItem != "" {
+		actorSeedStartupTime = time.Since(phaseStarted)
+	}
+	stopStartupHousekeeping := l.startStartupHousekeeping(actorsCtx)
+	defer stopStartupHousekeeping()
+	l.reportf("loop: startup ready in %s (safety/reconciliation=%s documents=%s lane staging=%s actor seed=%s)\n", time.Since(startupStarted).Round(time.Millisecond), safetyStartupTime.Round(time.Millisecond), documentStartupTime.Round(time.Millisecond), laneStartupTime.Round(time.Millisecond), actorSeedStartupTime.Round(time.Millisecond))
 	err = l.runPasses(ctx, &result)
 	if err != nil || result.Stop == StopFault {
 		l.markFaultExit()

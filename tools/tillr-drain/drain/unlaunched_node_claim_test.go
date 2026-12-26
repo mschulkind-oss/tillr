@@ -202,3 +202,29 @@ func TestALaneOutForAnUnlandedChangeReturnsOnceItsHeadIsPinned(t *testing.T) {
 		t.Fatal("a lane whose head is now pinned stayed out of rotation")
 	}
 }
+
+func TestStartupSeedReconcilesOwnershipBeforeFirstDispatch(t *testing.T) {
+	f, l, steps, decision := node1Claim(t)
+	ctx := context.Background()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, examinationDoneKind, decision.RunRequest.RunID, struct{}{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM dispatches WHERE decision_id=? AND item_id=? AND run_id=?`, decision.DecisionID, decision.ItemID, decision.RunRequest.RunID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free',run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, decision.LaneID, decision.RunRequest.RunID)
+		return err
+	})
+	if err := l.seedActorCaches(ctx, &LoopResult{}); err != nil {
+		t.Fatalf("startup seed: %v", err)
+	}
+	assertClaimRetracted(t, f, decision)
+	if got := decisionFor(t, l, "item-a").decision; got.Action != ActionDispatch || got.RunRequest.RunID != decision.RunRequest.RunID {
+		t.Fatalf("first dispatch was not based on reconciled ownership: %+v", got)
+	}
+	graphPass(t, l, &LoopResult{})
+	if len(steps.runs) == 0 || steps.runs[len(steps.runs)-1].RunID != decision.RunRequest.RunID {
+		t.Fatalf("the reconciled claim was not dispatched: runs=%+v", steps.runs)
+	}
+}

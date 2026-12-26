@@ -1750,8 +1750,8 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	if !l.nonLanding {
 		if collectWorktrees {
 			l.runWorktreeCollection(ctx)
+			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
 		}
-		l.reportRefSweepFailure(l.pruneRunRefs(ctx))
 	}
 	l.recoverStaleTriageClaims(ctx)
 	l.dispatchAlertTriage(ctx)
@@ -2470,6 +2470,40 @@ func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, r
 		releases = append(releases, rel)
 	}
 	return releases, nil
+}
+
+// startStartupHousekeeping launches startup-only cleanup without holding the first
+// dispatch barrier. The returned function cancels and joins the worker on shutdown.
+func startStartupTask(parent context.Context, task func(context.Context)) func() {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		task(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func (l *Loop) startStartupHousekeeping(parent context.Context) func() {
+	return startStartupTask(parent, func(ctx context.Context) {
+		if _, err := l.startupWorktreeSelfCleanup(ctx); err != nil && ctx.Err() == nil {
+			l.reportf("loop: startup worktree self-cleanup failed: %v\n", err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") {
+			if err := sweepStaleTmpDirs("/tmp"); err != nil && ctx.Err() == nil {
+				l.reportf("loop: tmp sweep: %v\n", err)
+			}
+		}
+		if ctx.Err() == nil && !l.nonLanding {
+			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
+		}
+	})
 }
 
 type startupWorktreeCleanupStats struct {
