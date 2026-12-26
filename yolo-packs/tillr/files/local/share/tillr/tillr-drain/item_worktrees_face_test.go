@@ -23,17 +23,24 @@ var (
 	faceSiblingsErr  error
 )
 
+// faceSiblingSource names a sibling package's source directory beside the package directory
+// go test started in. It is absolute, so a case that changes its working directory cannot
+// move it.
+func faceSiblingSource(name string) string {
+	return filepath.Join(drainPackageDir, "..", name)
+}
+
 func faceSiblingBins(t *testing.T) (runBin, itemBin string) {
 	t.Helper()
 	faceSiblingsOnce.Do(func() {
 		faceRunBin = filepath.Join(binDir, "tillr-run")
-		cmd := exec.Command("go", "build", "-C", "../tillr-run", "-o", faceRunBin, ".")
+		cmd := exec.Command("go", "build", "-C", faceSiblingSource("tillr-run"), "-o", faceRunBin, ".")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			faceSiblingsErr = fmt.Errorf("building tillr-run: %v\n%s", err, out)
 			return
 		}
 		faceItemBin = filepath.Join(binDir, "tillr-item")
-		cmd = exec.Command("go", "build", "-C", "../tillr-item", "-o", faceItemBin, ".")
+		cmd = exec.Command("go", "build", "-C", faceSiblingSource("tillr-item"), "-o", faceItemBin, ".")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			faceSiblingsErr = fmt.Errorf("building tillr-item: %v\n%s", err, out)
 			return

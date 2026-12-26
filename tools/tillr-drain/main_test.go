@@ -30,6 +30,19 @@ func drainBin(t testing.TB) string {
 // binDir holds sibling test binaries.
 var binDir string
 
+// drainPackageDir is the package directory as go test started it. Cases change the working
+// directory, so anything that names a sibling source must be resolved from here. It is set
+// at package initialization, before any case runs.
+var drainPackageDir = packageDirAtStart()
+
+func packageDirAtStart() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		panic("reading the package directory: " + err.Error())
+	}
+	return wd
+}
+
 // Scratch lives under os.TempDir() (per-check /tmp on tmpfs when run under tillr-gate or JudgeHeavy).
 func scratchRoot() string {
 	root := os.TempDir()
