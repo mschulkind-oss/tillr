@@ -1523,7 +1523,7 @@
     "reason": "stale-base",
     "class": "needs you",
     "where": "queue",
-    "mover": "design seat; inspect what was searched in the hold detail. For a clean lane whose HEAD holds unlanded commits, run tillr drain restage-lane; clear-fault and retry alone raise this hold again while the item base is off trunk",
+    "mover": "design seat; inspect what was searched in the hold detail. When the item base is off trunk and a clean lane's HEAD holds unlanded commits, run tillr drain restage-lane; when it is on trunk, the detail names a rebase instead; clear-fault and retry alone raise this hold again while the lane is unchanged",
     "handler_kind": "designer",
     "handler_id": "seat:designer",
     "bucket": "faulted",

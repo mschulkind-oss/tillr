@@ -769,15 +769,34 @@ func (l *Loop) holdStaleItemBase(ctx context.Context, lane, itemID, runID, trunk
 	if strings.TrimSpace(preservedRefs) == "" {
 		preservedRefs = "none (no uncommitted work to snapshot)"
 	}
-	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD)%s; the lane was not reset or cleaned; "+
-		"recovery: when the lane is clean and its HEAD holds unlanded commits, run `tillr-drain restage-lane --item %s --run %s` and then run it again with the commit flags it prints; "+
-		"clear-fault and retry alone raise this hold again while the lane's item base is off trunk; when the lane is dirty or in the middle of a Git operation, settle that first",
-		strings.TrimSpace(preservedRefs), pinRef(runID), retainedItem, itemID, runID)
+	onTrunk := itemBase != "" && l.isCommitAncestor(ctx, worktree, itemBase, trunkTip)
+	onHead := itemBase != "" && l.isCommitAncestor(ctx, worktree, itemBase, "HEAD")
+	detail += fmt.Sprintf("; preserved refs: %s; retained candidate ref: %s (pinned to HEAD)%s; the lane was not reset or cleaned; %s",
+		strings.TrimSpace(preservedRefs), pinRef(runID), retainedItem, staleBaseRecoveryAdvice(itemID, runID, itemBase, onTrunk, onHead))
 	c := Candidate{ItemID: itemID, RunID: runID, LaneID: lane, HeadSHA: head}
 	if err := l.holdItemFault(ctx, c, ReasonStaleBase, detail); err != nil {
 		return err
 	}
 	return errItemFaultHeld
+}
+
+// staleBaseRecoveryAdvice is the recovery text of a stale-base hold, chosen by the item base's
+// ancestry (D-OD22 rule 8, D-OD24 rule 5). restage-lane is named only for an item base off trunk,
+// because restageEvidence refuses any other base. The text names no trunk tip, because trunk moves.
+func staleBaseRecoveryAdvice(itemID, runID, itemBase string, onTrunk, onHead bool) string {
+	switch {
+	case !onTrunk:
+		return fmt.Sprintf("recovery: when the lane is clean and its HEAD holds unlanded commits, run `tillr-drain restage-lane --item %s --run %s` and then run it again with the commit flags it prints; "+
+			"clear-fault and retry alone raise this hold again while the lane's item base is off trunk; when the lane is dirty or in the middle of a Git operation, settle that first",
+			itemID, runID)
+	case onHead:
+		return "recovery: the lane's item base is on trunk and on HEAD, so restage-lane does not apply; " +
+			"clear-fault and retry alone raise this hold again until the blocking condition named above is gone"
+	default:
+		return fmt.Sprintf("recovery: the lane's item base is on trunk, so restage-lane does not apply; "+
+			"settle uncommitted files or an unfinished Git operation first, then rebase the lane onto item_base_sha %s, resolve any conflict, and run clear-fault and retry; "+
+			"clear-fault and retry alone raise this hold again while the lane is unchanged", itemBase)
+	}
 }
 
 // settleItemBaseOnTrunkHistory decides a receipt whose item_base_sha is an ancestor of both
@@ -989,10 +1008,12 @@ func (l *Loop) latestEarlierUnlandedRun(ctx context.Context, itemID, runID, repo
 // that base only because it carries a commit the trunk already has under another SHA, such as
 // a design commit landed separately from the build that sits on it (TILLR-472). Git drops the
 // landed duplicate and keeps the rest. The original head stays at
-// refs/tillr/preserved/lane-tip-<sha>, and a rebased-base receipt records the move so later
-// diffs start at the item base. It answers false, with the lane as it was, when the lane has
-// no landed duplicate, holds an earlier node's unlanded work or a merge, already has a
-// receipt, or does not replay cleanly. undo puts the lane back after a refused receipt.
+// refs/tillr/preserved/lane-tip-<sha>, and a rebased-base receipt records the move. Unlanded
+// commits from earlier nodes are kept; the receipt's effective_node_base_sha names the replayed
+// copy of the newest surviving earlier-node commit, so the current node's diff starts after it
+// (D-OD24). It answers false, with the lane as it was, when the lane has no landed duplicate,
+// holds a merge, already has a receipt, or does not replay cleanly. undo puts the lane back
+// after a refused receipt.
 func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID, trunkTip string) (replayed bool, undo func() error, err error) {
 	undo = func() error { return nil }
 	worktree := l.laneTarget(lane)
@@ -1029,6 +1050,7 @@ func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID,
 		return false, undo, err
 	}
 	landed := false
+	dropped := map[string]bool{}
 	for line := range strings.Lines(commits) {
 		sha, onTrunk := strings.CutPrefix(strings.TrimSpace(line), "- ")
 		if !onTrunk {
@@ -1043,15 +1065,14 @@ func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID,
 			return false, undo, nil
 		}
 		landed = true
+		dropped[sha] = true
 	}
 	if !landed {
 		return false, undo, nil
 	}
-	if nodeBase != "" {
-		prior, err := l.git(ctx, worktree, "cherry", itemBase, nodeBase)
-		if err != nil || strings.Contains(prior, "+ ") {
-			return false, undo, err
-		}
+	order, ok, err := l.survivingCommits(ctx, worktree, itemBase, head, nodeBase, dropped)
+	if err != nil || !ok {
+		return false, undo, err
 	}
 	if _, err := l.git(ctx, worktree, "update-ref", preservedPrefix+"lane-tip-"+head, head); err != nil {
 		return false, undo, err
@@ -1082,9 +1103,21 @@ func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID,
 		return false, undo, ctx.Err()
 	}
 	moved, err := l.revParse(ctx, worktree, "HEAD")
+	var nodeEff string
+	if err == nil {
+		var identified bool
+		nodeEff, identified, err = l.replayedNodeBase(ctx, worktree, itemBase, order)
+		if err == nil && !identified {
+			// D-OD24 rule 3: without the replayed node base the receipt would start the current
+			// node's diff at the item base, so the replay is undone and the lane is held.
+			l.reportf("loop: lane %s could not identify the replayed copy of its node base %s; undoing the replay\n", lane, shortSHA(nodeBase))
+			return false, undo, undo()
+		}
+	}
 	if err == nil {
 		err = writeLandingArtifact(filepath.Dir(receipt), trunkgreen.RebasedBaseFile, trunkgreen.RebasedBase{
-			StagedBaseSHA: strings.TrimSpace(fork), EffectiveBaseSHA: itemBase, RebasedFromHead: head, RebasedToHead: moved, Reconciled: true,
+			StagedBaseSHA: strings.TrimSpace(fork), EffectiveBaseSHA: itemBase, EffectiveNodeBaseSHA: nodeEff,
+			RebasedFromHead: head, RebasedToHead: moved, Reconciled: true,
 		})
 	}
 	if err != nil {
@@ -1096,6 +1129,77 @@ func (l *Loop) replayPastLandedSibling(ctx context.Context, lane, itemID, runID,
 	l.reportf("loop: replayed lane %s (run %s) onto its item base %s, dropping commits the trunk already has (head %s is now %s)\n",
 		lane, runID, shortSHA(itemBase), shortSHA(head), shortSHA(moved))
 	return true, undo, nil
+}
+
+// replayOrder is the lane's commits that a replay keeps, oldest first (D-OD24 rule 3). nodeIdx
+// is the index in shas of the newest survivor at or before the recorded node base, or -1 when
+// no earlier-node commit survives.
+type replayOrder struct {
+	shas     []string
+	subjects []string
+	nodeIdx  int
+}
+
+// survivingCommits lists the commits from itemBase to head that a replay keeps: every commit
+// not in dropped (the landed duplicates). It declines (ok false) when nodeBase is set and is
+// not an ancestor of head.
+func (l *Loop) survivingCommits(ctx context.Context, worktree, itemBase, head, nodeBase string, dropped map[string]bool) (order replayOrder, ok bool, err error) {
+	order.nodeIdx = -1
+	if nodeBase != "" && !l.isCommitAncestor(ctx, worktree, nodeBase, head) {
+		return order, false, ctx.Err()
+	}
+	all, err := l.git(ctx, worktree, "rev-list", "--reverse", "--no-merges", itemBase+".."+head)
+	if err != nil {
+		return order, false, err
+	}
+	last, reached := -1, false
+	for _, sha := range strings.Fields(all) {
+		if !dropped[sha] {
+			subject, err := l.git(ctx, worktree, "log", "-1", "--format=%s", sha)
+			if err != nil {
+				return order, false, err
+			}
+			order.shas = append(order.shas, sha)
+			order.subjects = append(order.subjects, strings.TrimSpace(subject))
+			if !reached {
+				last = len(order.shas) - 1
+			}
+		}
+		if nodeBase != "" && sha == nodeBase {
+			reached = true
+		}
+	}
+	if reached {
+		order.nodeIdx = last
+	}
+	return order, true, nil
+}
+
+// replayedNodeBase finds the replayed copy of the node base after the replay: the survivor at
+// order.nodeIdx, read from the commits now on HEAD. It answers identified false when the commits
+// on HEAD do not match the survivors' count and subjects, so the copy cannot be trusted.
+func (l *Loop) replayedNodeBase(ctx context.Context, worktree, itemBase string, order replayOrder) (nodeEff string, identified bool, err error) {
+	out, err := l.git(ctx, worktree, "rev-list", "--reverse", "--no-merges", itemBase+"..HEAD")
+	if err != nil {
+		return "", false, err
+	}
+	shas := strings.Fields(out)
+	if len(shas) != len(order.shas) {
+		return "", false, nil
+	}
+	for i, sha := range shas {
+		subject, err := l.git(ctx, worktree, "log", "-1", "--format=%s", sha)
+		if err != nil {
+			return "", false, err
+		}
+		if strings.TrimSpace(subject) != order.subjects[i] {
+			return "", false, nil
+		}
+	}
+	if order.nodeIdx < 0 {
+		return "", true, nil
+	}
+	return shas[order.nodeIdx], true, nil
 }
 
 func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time, recovering bool, workingDir string) (string, error) {

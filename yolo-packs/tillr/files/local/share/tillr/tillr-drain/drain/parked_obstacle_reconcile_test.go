@@ -303,6 +303,148 @@ func TestStaleItemBaseConflictingReplayRestoresTheLaneAndHolds(t *testing.T) {
 	}
 }
 
+// earlierNodeLane is duplicateSiblingLane with an unlanded commit from an earlier node between
+// the landed design commit and the current node's work. The lane's base_sha names that earlier
+// node, so the current node's diff must start after it.
+func earlierNodeLane(t *testing.T) (f refusalLoopFixture, l *Loop, trunkTip, head, earlier string) {
+	t.Helper()
+	f, l, _, _ = staleItemBaseLane(t, nil)
+	worktree := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(worktree, "design.md"), "the answer\n")
+	runGit(t, worktree, "add", "design.md")
+	runGit(t, worktree, "commit", "-qm", "docs: design answer")
+	sibling := runGit(t, worktree, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(worktree, "earlier.txt"), "earlier node\n")
+	runGit(t, worktree, "add", "earlier.txt")
+	runGit(t, worktree, "commit", "-qm", "feat: earlier node")
+	earlier = runGit(t, worktree, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(worktree, "work.txt"), "work\n")
+	runGit(t, worktree, "add", "work.txt")
+	runGit(t, worktree, "commit", "-qm", "feat: the work")
+	head = runGit(t, worktree, "rev-parse", "HEAD")
+
+	runGit(t, f.root, "cherry-pick", sibling)
+	writeForkFile(t, filepath.Join(f.root, "other.txt"), "other\n")
+	runGit(t, f.root, "add", "other.txt")
+	runGit(t, f.root, "commit", "-qm", "feat: other work")
+	trunkTip = runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), trunkTip+"\n")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), earlier+"\n")
+	return f, l, trunkTip, head, earlier
+}
+
+// A lane with one landed duplicate and one unlanded earlier-node commit is replayed onto its
+// on-trunk item base. The earlier-node commit is kept, base_sha moves to its replayed copy so
+// the current node's diff holds only its own work, and the item is not held (D-OD24 rules 1-3).
+func TestStaleItemBaseReplayKeepsEarlierNodeCommits(t *testing.T) {
+	ctx := context.Background()
+	f, l, trunkTip, head, earlier := earlierNodeLane(t)
+	worktree := l.laneTarget("lane-1")
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBaseForRecovery: %v", err)
+	}
+	if got := runGit(t, worktree, "log", "--reverse", "--format=%s", trunkTip+"..HEAD"); got != "feat: earlier node\nfeat: the work" {
+		t.Fatalf("commits over the item base = %q, want the earlier node then the work", got)
+	}
+	nodeBase := l.laneFile("lane-1", BaseSHAFile)
+	if nodeBase == earlier || nodeBase == "" {
+		t.Fatalf("base_sha = %s, want the replayed copy of the earlier node (not %s)", nodeBase, earlier)
+	}
+	if got := runGit(t, worktree, "log", "-1", "--format=%s", nodeBase); got != "feat: earlier node" {
+		t.Fatalf("base_sha names %q, want the replayed earlier node", got)
+	}
+	if got := runGit(t, worktree, "log", "--reverse", "--format=%s", nodeBase+"..HEAD"); got != "feat: the work" {
+		t.Fatalf("current node's commits = %q, want only the work", got)
+	}
+	if got := l.laneFile("lane-1", ItemBaseSHAFile); got != trunkTip {
+		t.Fatalf("item_base_sha = %s, want %s", got, trunkTip)
+	}
+	if got := runGit(t, f.root, "rev-parse", preservedPrefix+"lane-tip-"+head); got != head {
+		t.Fatalf("preserved original head = %s, want %s", got, head)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("item held: %+v", fault)
+		}
+		return nil
+	})
+}
+
+// staleBaseHoldDetail returns the detail of item-a's active stale-base hold.
+func staleBaseHoldDetail(t *testing.T, f refusalLoopFixture) string {
+	t.Helper()
+	var detail string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held {
+			t.Fatal("item-a is not held")
+		}
+		detail = fault.Detail
+		return nil
+	})
+	return detail
+}
+
+// onTrunkUnlandedLane is a clean lane with one unlanded commit and no landed duplicate. Its
+// item base is the trunk tip, which it does not contain, so its only way off the base is that commit.
+func onTrunkUnlandedLane(t *testing.T) (f refusalLoopFixture, l *Loop, trunkTip string) {
+	t.Helper()
+	f, l, _, trunkTip = staleItemBaseLane(t, nil)
+	worktree := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(worktree, "work.txt"), "work\n")
+	runGit(t, worktree, "add", "work.txt")
+	runGit(t, worktree, "commit", "-qm", "feat: the work")
+	return f, l, trunkTip
+}
+
+// When the item base is on trunk, the hold names a rebase onto that base and never restage-lane,
+// which restageEvidence refuses for such a base. Following the printed rebase settles without
+// raising the hold again (D-OD24 rule 5).
+func TestStaleItemBaseOnTrunkHoldNamesRebaseNotRestage(t *testing.T) {
+	ctx := context.Background()
+	f, l, trunkTip := onTrunkUnlandedLane(t)
+	worktree := l.laneTarget("lane-1")
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), errItemFaultHeld.Error()) {
+		t.Fatalf("error = %v, want errItemFaultHeld", err)
+	}
+	detail := staleBaseHoldDetail(t, f)
+	if strings.Contains(detail, "tillr-drain restage-lane") {
+		t.Fatalf("hold names restage-lane for an item base on trunk: %s", detail)
+	}
+	if !strings.Contains(detail, "rebase the lane onto item_base_sha "+trunkTip) {
+		t.Fatalf("hold does not name the rebase onto %s: %s", trunkTip, detail)
+	}
+	// Follow the printed text: rebase the clean lane onto its item base, then settle again.
+	runGit(t, worktree, "rebase", "-q", trunkTip)
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settle after the printed rebase raised %v, want no hold", err)
+	}
+	if got := runGit(t, worktree, "log", "--format=%s", trunkTip+"..HEAD"); got != "feat: the work" {
+		t.Fatalf("commits over the item base = %q, want the work", got)
+	}
+}
+
+// The recovery text follows the item base's ancestry (D-OD22 rule 8, D-OD24 rule 5): restage-lane
+// only for an item base off trunk, a rebase for one on trunk and off HEAD, and neither for one on
+// both trunk and HEAD.
+func TestStaleBaseRecoveryAdviceFollowsItemBaseAncestry(t *testing.T) {
+	const base = "0123456789abcdef0123456789abcdef01234567"
+	off := staleBaseRecoveryAdvice("item-a", "run-1", base, false, false)
+	if !strings.Contains(off, "tillr-drain restage-lane --item item-a --run run-1") {
+		t.Fatalf("off-trunk advice does not name restage-lane: %s", off)
+	}
+	onTrunk := staleBaseRecoveryAdvice("item-a", "run-1", base, true, false)
+	if strings.Contains(onTrunk, "tillr-drain restage-lane") || !strings.Contains(onTrunk, "rebase the lane onto item_base_sha "+base) {
+		t.Fatalf("on-trunk advice = %s, want a rebase onto %s and no restage-lane", onTrunk, base)
+	}
+	both := staleBaseRecoveryAdvice("item-a", "run-1", base, true, true)
+	if strings.Contains(both, "tillr-drain restage-lane") || strings.Contains(both, "rebase the lane") {
+		t.Fatalf("on-trunk-and-HEAD advice = %s, want neither restage-lane nor a rebase", both)
+	}
+}
+
 // A landing offer made before the replay names the head and base the lane had then. It is
 // still that run's candidate, not an offer without a commit.
 func TestLandingOfferSurvivesALandedSiblingReplay(t *testing.T) {
