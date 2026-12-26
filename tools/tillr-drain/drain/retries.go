@@ -310,10 +310,13 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		runnerPID   int
 		runnerStart string
 	)
-	if err := tx.QueryRow(
-		`SELECT COALESCE(item_id, ''), run_id, COALESCE(lane_id, ''), backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, artifact_refs, COALESCE(started_at, 0), COALESCE(runner_pid, 0), COALESCE(runner_start, '')
-		   FROM runs WHERE run_id = ?`, req.RunID,
-	).Scan(&runItemID, &rec.RunID, &rec.LaneID, &rec.Backend, &rec.Seat, &rec.Workflow, &rec.Node, &rec.State, &rec.EndCause, &exitCode, &refs, &startedAtMS, &runnerPID, &runnerStart); err != nil {
+	scanRun := func(runID string) error {
+		return tx.QueryRow(
+			`SELECT COALESCE(item_id, ''), run_id, COALESCE(lane_id, ''), backend, COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(node, ''), state, COALESCE(end_cause, ''), exit_code, artifact_refs, COALESCE(started_at, 0), COALESCE(runner_pid, 0), COALESCE(runner_start, '')
+			   FROM runs WHERE run_id = ?`, runID,
+		).Scan(&runItemID, &rec.RunID, &rec.LaneID, &rec.Backend, &rec.Seat, &rec.Workflow, &rec.Node, &rec.State, &rec.EndCause, &exitCode, &refs, &startedAtMS, &runnerPID, &runnerStart)
+	}
+	if err := scanRun(req.RunID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			faults, err := ReadItemFaults(tx.Reader())
 			if err != nil {
@@ -323,6 +326,31 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 			if f.RunID == req.RunID && f.Reason == ReasonStageFailed {
 				if req.Acknowledge != "" {
 					return Retry{}, Usagef("--acknowledge %q is not accepted for an unstarted stage-failed run %q. The accepted command: %s", req.Acknowledge, req.RunID, retryCommand(req.ItemID, req.RunID, ""))
+				}
+				if strings.Contains(f.Detail, "node-input-missing") {
+					var latestID string
+					lErr := tx.Reader().QueryRow(
+						`SELECT run_id FROM runs WHERE item_id = ? AND state IN ('exited','failed_to_start','timed_out') ORDER BY COALESCE(finished_at, started_at, 0) DESC, rowid DESC LIMIT 1`,
+						req.ItemID,
+					).Scan(&latestID)
+					if lErr != nil && !errors.Is(lErr, sql.ErrNoRows) {
+						return Retry{}, readFailure(lErr)
+					}
+					if latestID != "" {
+						var exists bool
+						if eErr := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM retries WHERE item_id=? AND supersedes_run_id=?)`, req.ItemID, latestID).Scan(&exists); eErr != nil {
+							return Retry{}, readFailure(eErr)
+						}
+						if !exists {
+							if sErr := scanRun(latestID); sErr == nil {
+								req.RunID = latestID
+								retrySupersedesRunID = latestID
+								goto runLoaded
+							} else if !errors.Is(sErr, sql.ErrNoRows) {
+								return Retry{}, readFailure(sErr)
+							}
+						}
+					}
 				}
 				return authorizeStageRetry(tx, req, f, at)
 			}
@@ -348,6 +376,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 		return Retry{}, readFailure(err)
 	}
+runLoaded:
 	if !runItemID.Valid || runItemID.String != req.ItemID {
 		if runItemID.Valid {
 			return Retry{}, Usagef("run %q belongs to item %q, not %q. The accepted command names its item: %s", req.RunID, runItemID.String, req.ItemID, retryCommand(runItemID.String, req.RunID, ""))

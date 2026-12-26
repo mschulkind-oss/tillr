@@ -1829,6 +1829,11 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		faultSuperseded := faulted && planEval.FaultSuperseded
 		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && docintake.HoldEnabled(def, fault.Reason)
 		workSuperseded := faultSuperseded && planEval.WorkSuperseded
+		if !workSuperseded && !faultHeld && work != nil && !work.Done && work.Ready && work.Candidate == nil && !p.finished(item.State) {
+			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
+				workSuperseded = true
+			}
+		}
 		obsHold, held := p.ObstacleHolds[item.ItemID]
 		if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)
