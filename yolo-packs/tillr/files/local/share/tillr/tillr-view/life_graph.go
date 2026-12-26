@@ -32,17 +32,18 @@ type lifeNode struct {
 	Fog   bool `json:"fog"`
 	Layer int  `json:"layer"`
 	// Chain is the index of the resumes chain the node continues, or -1.
-	Chain      int                 `json:"chain"`
-	Sources    []string            `json:"sources"`
-	Inputs     []string            `json:"inputs,omitempty"`
-	Outputs    []string            `json:"outputs,omitempty"`
-	Claim      *lifeClaim          `json:"claim,omitempty"`
-	Ending     *lifeEnding         `json:"ending,omitempty"`
-	Segments   int                 `json:"segments"`
-	Progress   []string            `json:"progress,omitempty"`
-	Exceptions []string            `json:"exceptions"`
-	Children   []lifeChild         `json:"children,omitempty"`
-	Executions []itemNodeExecution `json:"executions,omitempty"`
+	Chain           int                 `json:"chain"`
+	Sources         []string            `json:"sources"`
+	Inputs          []string            `json:"inputs,omitempty"`
+	Outputs         []string            `json:"outputs,omitempty"`
+	Claim           *lifeClaim          `json:"claim,omitempty"`
+	Ending          *lifeEnding         `json:"ending,omitempty"`
+	Segments        int                 `json:"segments"`
+	Progress        []string            `json:"progress,omitempty"`
+	Exceptions      []string            `json:"exceptions"`
+	Children        []lifeChild         `json:"children,omitempty"`
+	ChildrenUnknown bool                `json:"children_unknown,omitempty"`
+	Executions      []itemNodeExecution `json:"executions,omitempty"`
 }
 
 type lifeClaim struct {
@@ -125,11 +126,12 @@ type itemLife struct {
 
 // lifeInput is what a page adds to the stored graph: the facts a wait is derived from.
 type lifeInput struct {
-	Title        string
-	State        string // projected item state, for the single-node case
-	OpenBlockers []string
-	Mover        string
-	Executions   map[string][]itemNodeExecution
+	Title            string
+	State            string // projected item state, for the single-node case
+	OpenBlockers     []string
+	Mover            string
+	Executions       map[string][]itemNodeExecution
+	ChildrenRecorded map[string]bool
 }
 
 // readGraphstoreItems reads every stored item graph; a store with no graph tables
@@ -410,6 +412,15 @@ func buildItemLife(v graphstore.ItemView, revs []graphstore.Graph, seqs []int64,
 			}
 			ln.Children = append(ln.Children, lifeChild{ID: string(cid), Kind: string(child.Kind), Origin: origin, State: string(child.CurrentState())})
 		}
+		if isLifeAgentNode(n.Kind) && len(ln.Executions) > 0 && len(ln.Children) == 0 {
+			ln.ChildrenUnknown = true
+			for _, execution := range ln.Executions {
+				if in.ChildrenRecorded[execution.RunID] {
+					ln.ChildrenUnknown = false
+					break
+				}
+			}
+		}
 		if n.Kind == graphstore.KindJoin {
 			j := lifeJoin{ID: string(id), Branches: ln.Sources}
 			life.Joins = append(life.Joins, j)
@@ -427,6 +438,16 @@ func buildItemLife(v graphstore.ItemView, revs []graphstore.Graph, seqs []int64,
 	life.Revisions = lifeRevisions(revs, seqs)
 	life.Definition = lifeDefinitionOf(v.Definition, in.Title)
 	return life
+}
+
+func isLifeAgentNode(kind graphstore.Kind) bool {
+	switch kind {
+	case graphstore.KindWork, graphstore.KindRewrite, graphstore.KindTriage, graphstore.KindDesignAnswer,
+		graphstore.KindJudge, graphstore.KindResume, graphstore.KindFork, graphstore.KindBackendMove:
+		return true
+	default:
+		return false
+	}
 }
 
 func lifeDefinitionOf(d graphstore.Definition, fallbackTitle string) lifeDefinition {
@@ -576,10 +597,16 @@ func lifeListRows(views []itemView, stored map[string]graphstore.ItemView) []lif
 // readItemLife reads one item's graph and joins the execution records the page
 // already holds to the node they belong to.
 func readItemLife(r *store.Reader, id string, page itemData) (itemLife, error) {
-	in := lifeInput{Title: page.Item.Title, State: page.Item.Projected.State, Mover: page.Mover, Executions: map[string][]itemNodeExecution{}}
+	in := lifeInput{
+		Title: page.Item.Title, State: page.Item.Projected.State, Mover: page.Mover,
+		Executions: map[string][]itemNodeExecution{}, ChildrenRecorded: map[string]bool{},
+	}
 	if len(page.GraphAttempts) > 0 {
 		for _, n := range page.GraphAttempts[0].Nodes {
 			in.Executions[n.ID] = n.Executions
+			for runID, children := range n.Children {
+				in.ChildrenRecorded[runID] = children.Recorded
+			}
 		}
 	}
 	closed := map[string]bool{}

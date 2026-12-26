@@ -83,6 +83,46 @@ func TestItemLifeRendersCausalGraph(t *testing.T) {
 	}
 }
 
+func TestItemLifeMarksUnknownChildrenButRendersObservedWithinChildren(t *testing.T) {
+	parent := graphstore.NodeID("parent")
+	observedParent := graphstore.NodeID("observed-parent")
+	child := graphstore.NodeID("child")
+	g := graphstore.Graph{
+		ItemID: "item-seed-06", Revision: 1,
+		Nodes: map[graphstore.NodeID]graphstore.Node{
+			parent:         {ID: parent, Kind: graphstore.KindWork},
+			observedParent: {ID: observedParent, Kind: graphstore.KindWork, Children: []graphstore.NodeID{child}},
+			child:          {ID: child, Kind: graphstore.KindHoistedChild, State: graphstore.StateDone},
+		},
+		Edges: []graphstore.Edge{{Type: graphstore.EdgeWithin, From: observedParent, To: child}},
+	}
+	in := lifeInput{
+		Executions: map[string][]itemNodeExecution{
+			"parent":          {{RunID: "run-no-child-report"}},
+			"observed-parent": {{RunID: "run-observed"}},
+		},
+		ChildrenRecorded: map[string]bool{},
+	}
+	life := buildItemLife(graphstore.ItemView{ItemID: "item-seed-06", Graph: g}, nil, nil, in)
+	nodes := map[string]lifeNode{}
+	for _, n := range life.Nodes {
+		nodes[n.ID] = n
+	}
+	if !nodes["parent"].ChildrenUnknown {
+		t.Fatalf("agent node without child reporting must say children are unknown: %+v", nodes["parent"])
+	}
+	if nodes["observed-parent"].ChildrenUnknown || len(nodes["observed-parent"].Children) != 1 || nodes["observed-parent"].Children[0].Origin != "observed" {
+		t.Fatalf("observed within-edge child must be shown instead of unknown: %+v", nodes["observed-parent"])
+	}
+	in.ChildrenRecorded["run-no-child-report"] = true
+	life = buildItemLife(graphstore.ItemView{ItemID: "item-seed-06", Graph: g}, nil, nil, in)
+	for _, n := range life.Nodes {
+		if n.ID == "parent" && n.ChildrenUnknown {
+			t.Fatalf("recorded empty children must not be presented as unknowable: %+v", n)
+		}
+	}
+}
+
 func TestItemWithoutStoredGraphIsOneNode(t *testing.T) {
 	h := newServeHarness(t)
 	status, body, raw := h.get("/api/v1/items/item-seed-02")

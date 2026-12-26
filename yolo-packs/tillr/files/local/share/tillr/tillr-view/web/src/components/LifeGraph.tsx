@@ -16,6 +16,7 @@ function NodeCard({ node, life }: { node: LifeNode; life: ItemLife }) {
     {node.ending ? <p>ending: {node.ending.cause}{node.ending.evidence ? ` · ${node.ending.evidence}` : ""}{node.ending.next_actor ? ` · next: ${node.ending.next_actor}` : ""}</p> : null}
     {node.executions?.map(ex => <p key={ex.run_id}>run <EntityLink kind="run" id={ex.run_id} /> · <a href={ex.log?.transcript_url || `#/run/${encodeURIComponent(ex.run_id)}`}>transcript</a></p>)}
     {node.exceptions.length ? <details open><summary>{node.exceptions.length} exception{node.exceptions.length === 1 ? "" : "s"}</summary><ul>{node.exceptions.map((e, i) => <li key={i}>{e}</li>)}</ul></details> : null}
+    {node.children_unknown ? <p>children: cannot be known</p> : null}
     {node.children?.map(child => <article key={child.id} className="life-child" aria-label={`Hoisted child ${child.id}`}><strong>{child.origin}</strong> · {child.id} · {child.kind} · {child.state}</article>)}
   </article>;
 }

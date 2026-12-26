@@ -852,6 +852,7 @@ export interface LifeNode {
   progress?: string[];
   exceptions: string[];
   children?: { id: string; kind: string; origin: "dispatched" | "observed"; state: string }[];
+  children_unknown?: boolean;
   executions?: ItemNodeExecution[];
 }
 

@@ -30,6 +30,15 @@ test("draws chains, join, fog rule, wait mover, exceptions, children, revisions 
   expect(layers[0].contains(screen.getByRole("article", { name: "Life node w2" }))).toBe(true);
 });
 
+test("renders unknown child reporting separately from observed within children", () => {
+  const graph = { ...life, nodes: [n("unknown", { children_unknown: true }), n("observed", { children: [{ id: "child", kind: "hoisted-child", origin: "observed", state: "done" }] })], layers: [["unknown", "observed"]] };
+  render(<LifeGraph life={graph} />);
+  expect(within(screen.getByRole("article", { name: "Life node unknown" })).getByText("children: cannot be known")).toBeTruthy();
+  const observed = within(screen.getByRole("article", { name: "Life node observed" }));
+  expect(observed.getByRole("article", { name: "Hoisted child child" })).toBeTruthy();
+  expect(observed.queryByText("children: cannot be known")).toBeNull();
+});
+
 test("a single-node item is one node, never an empty graph", () => {
   render(<LifeGraph life={{ ...life, source: "single-node", nodes: [n("item")], layers: [["item"]], chains: [], joins: [], waits: [], exception_count: 0, revisions: [], open_questions: [], definition: { title: "t", differs: false } }} />);
   expect(screen.getAllByRole("article", { name: /Life node/ })).toHaveLength(1);
