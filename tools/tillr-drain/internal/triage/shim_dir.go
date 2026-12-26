@@ -71,6 +71,17 @@ func relWithin(root, dir string) (string, bool) {
 	if root == "" || dir == shimNoDir {
 		return "", false
 	}
+	canonical := func(path string) string {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			return filepath.Clean(real)
+		}
+		return filepath.Clean(path)
+	}
+	root = canonical(root)
+	dir = canonical(dir)
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false

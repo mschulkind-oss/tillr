@@ -183,6 +183,71 @@ func TestPlaceCrowdedAndRepeatedFirst(t *testing.T) {
 		})
 	}
 }
+func TestDSTBugClass_AdversarialRankInsertionPreservesUnrankedTail(t *testing.T) {
+	for _, n := range []int{1, 17, 128} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			prefix := strings.Repeat("a", 64)
+			_, s := placeFixture(t, prefix, "", "", "")
+			writes := 0
+			beforeTail := []string{}
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				rows, err := r.Query(`SELECT item_id FROM items WHERE rank='' ORDER BY item_id`)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return err
+					}
+					beforeTail = append(beforeTail, id)
+				}
+				return rows.Err()
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < n; i++ {
+				id := fmt.Sprintf("new-%03d", i)
+				at := time.Unix(int64(1700000000+i), 0).UTC()
+				if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+					writes++
+					_, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES(?,?,'in-queue','',0)`, id, id)
+					if err != nil {
+						return err
+					}
+					_, err = item.Place(context.Background(), tx, id, item.Destination{To: "last"}, at, "owner", "test")
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var originalTailCount int
+			var firstRank string
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				if err := r.QueryRow(`SELECT count(*) FROM items WHERE rank='' AND item_id IN ('1','2','3')`).Scan(&originalTailCount); err != nil {
+					return err
+				}
+				return r.QueryRow(`SELECT rank FROM items WHERE item_id='0'`).Scan(&firstRank)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if originalTailCount != 3 {
+				t.Fatalf("adversarial insertion re-ranked the original unranked tail: count=%d", originalTailCount)
+			}
+			if len(firstRank) > 64 {
+				t.Fatalf("rank key grew without bound: %d", len(firstRank))
+			}
+			if writes > n+3 {
+				t.Fatalf("bounded write expectation failed: %d writes for %d insertions", writes, n)
+			}
+			if len(beforeTail) != 3 {
+				t.Fatalf("fixture tail length changed before insertion: %v", beforeTail)
+			}
+		})
+	}
+}
+
 func TestPlaceRespacingRetainsUnchangedTargetReceipt(t *testing.T) {
 	// The moved target happens to already have its respaced key. Other rows
 	// change, but its stored receipt must still be echoed rather than zeroed.

@@ -191,3 +191,61 @@ func TestShimDirDefectCriterionFollowsTheDirectory(t *testing.T) {
 		t.Fatalf("small-package criterion refused: %q", plain)
 	}
 }
+
+func TestDSTBugClass_WorktreeScopeAndCommandIndirection(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "clone")
+	if err := os.MkdirAll(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(root, "justfile"), []byte(`import "lib/check.just"
+alias suite := whole
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "lib", "check.just"), []byte("whole:\n\tgo test ./...\n\nnarrow:\n\tgo test ./nested -run '^TestNarrow$'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+
+	sibling := filepath.Join(base, "lanes", "lane-sibling", "scratch")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sibling, "scratch.just"), []byte("check:\n\tgo test ./...\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, filepath.Join(root, "sibling-scratch")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, cwd, command string
+		want               bool
+	}{
+		{"aliased imported recipe whole suite", filepath.Join(root, "nested"), "just suite", true},
+		{"sibling lane scratch alias refused", filepath.Join(root, "nested"), "just -f ../sibling-scratch/scratch.just check", false},
+		{"narrow sibling fixture permitted", filepath.Join(root, "nested"), "just -f ../lib/check.just narrow", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := commandRunsWholeSuite(root, tc.cwd, tc.command, map[string]bool{}, 0)
+			if tc.want && !got {
+				t.Fatalf("underlying whole-suite command from worktree cwd %q was not classified: %q", tc.cwd, tc.command)
+			}
+			if !tc.want && got {
+				t.Fatalf("out-of-scope scratch or narrow command was misclassified: %q", tc.command)
+			}
+		})
+	}
+}

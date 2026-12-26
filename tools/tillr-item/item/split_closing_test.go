@@ -868,3 +868,97 @@ func TestExtendSplitCoverageMapReplacesOnlyNamedCriteria(t *testing.T) {
 	}
 	_ = origIDs
 }
+
+func TestDSTBugClass_SplitExtensionReplacesNamedCoverageAndClosesParentOnComplete(t *testing.T) {
+	s, parent, origIDs, at := splitClosingFixture(t)
+	ctx := context.Background()
+
+	ext := item.SplitExtension{
+		Parts: []item.SplitPart{{
+			Label: "third", Title: "Third part", Share: "Close the remaining named criterion",
+			Criteria: []string{"Third replacement works"}, Required: boolPtr(true),
+		}},
+		Coverage: map[string][]item.SplitCoverage{"c6": {{Part: "third"}}},
+	}
+	var extIDs map[string]string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		extIDs, err = item.ExtendSplit(ctx, tx, parent, ext, at.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("extend: %v", err)
+	}
+
+	third := extIDs["third"]
+	if third == "" {
+		t.Fatal("extension did not create third child")
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		stmt, _, err := item.ReadSplit(r, parent)
+		if err != nil {
+			return err
+		}
+		wantC5 := []item.SplitCoverage{{Clause: "A works;", Part: "first"}, {Clause: "B works.", Part: "second"}}
+		if !reflect.DeepEqual(stmt.Coverage["c5"], wantC5) {
+			t.Fatalf("named coverage replacement lost c5: %+v", stmt.Coverage)
+		}
+		if got := stmt.Coverage["c6"]; !reflect.DeepEqual(got, ext.Coverage["c6"]) {
+			t.Fatalf("c6 coverage = %+v, want %+v", got, ext.Coverage["c6"])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Only one original required child being landed is not enough to close the parent.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed', updated_at=? WHERE item_id=?`, at.Add(2*time.Minute).UnixMilli(), origIDs["first"])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&state); err != nil {
+			return err
+		}
+		if state == "landed" || state == "closed" {
+			t.Fatalf("parent closed before every required child completed: %s", state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete every remaining required child, then settle the parent as landed.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{origIDs["second"], third} {
+			if _, err := tx.Exec(`UPDATE items SET state='landed', updated_at=? WHERE item_id=?`, at.Add(3*time.Minute).UnixMilli(), id); err != nil {
+				return err
+			}
+		}
+		var unfinished int
+		if err := tx.Reader().QueryRow(`SELECT count(*) FROM items WHERE item_id IN (?,?,?) AND state <> 'landed'`, origIDs["first"], origIDs["second"], third).Scan(&unfinished); err != nil {
+			return err
+		}
+		if unfinished != 0 {
+			t.Fatalf("required children unfinished: %d", unfinished)
+		}
+		_, err := tx.Exec(`UPDATE items SET state='landed', updated_at=? WHERE item_id=?`, at.Add(4*time.Minute).UnixMilli(), parent)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, parent).Scan(&state); err != nil {
+			return err
+		}
+		if state != "landed" {
+			t.Fatalf("parent state = %s, want landed", state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
