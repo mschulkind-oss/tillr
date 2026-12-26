@@ -3082,6 +3082,11 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			proceed, preErr := l.preflightTrunkBeforeDispatch(ctx, decision, baseSHA)
 			if preErr != nil {
 				endPrepare()
+				if errors.Is(preErr, errRestartPending) {
+					// A restart pause is not a stage failure: return it so the
+					// loop pauses cleanly without faulting the item.
+					return nil, preErr
+				}
 				if holdErr := failStage("pre-dispatch trunk preflight", preErr); holdErr != nil {
 					return nil, holdErr
 				}

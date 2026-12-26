@@ -3,10 +3,13 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +21,24 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+// PreflightStaleCheckedKind is the audit event one pre-dispatch screen writes after its
+// read-only closing check: outcome resolved when the check passed and the item settled,
+// unmet when the check ran, did not pass, and the build dispatches.
+const PreflightStaleCheckedKind = "drain.preflight-stale-checked"
+
+// preflightStaleChecked is the payload of PreflightStaleCheckedKind. HeadSHA is the trunk tip
+// the verdict evaluated; CandidateSHAs are the screening leads, never a resolution credit.
+type preflightStaleChecked struct {
+	ItemID        string   `json:"item_id"`
+	HeadSHA       string   `json:"head_sha"`
+	CandidateSHAs []string `json:"candidate_shas"`
+	MatchBasis    string   `json:"match_basis"`
+	VerifyRunID   string   `json:"verify_run_id"`
+	Outcome       string   `json:"outcome"`
+	UnmetCriteria []string `json:"unmet_criteria"`
+	Findings      string   `json:"findings,omitempty"`
+}
 
 // LandAlreadyOnTrunk is the lander's refusal for a change the trunk already carries
 // (tillr-land's `already-on-trunk`): the squash reproduced the tip's own tree, so nothing
@@ -206,7 +227,7 @@ func (l *Loop) preflightTrunkBeforeDispatch(ctx context.Context, d Decision, bas
 		HasBlockConflict: d.BlockConflict != nil,
 	}, readDoc)
 	if !outcome.Resolved {
-		return true, nil
+		return l.preflightStaleCommits(ctx, d, baseSHA, bodyRef)
 	}
 	l.reportf("loop: pre-dispatch trunk preflight resolved %s (%s): resolving it elsewhere\n", d.ItemID, outcome.Reason)
 	runID := ""
@@ -221,6 +242,304 @@ func (l *Loop) preflightTrunkBeforeDispatch(ctx context.Context, d Decision, bas
 		return false, err
 	}
 	return false, nil
+}
+
+// preflightStaleCommits is the zero-LLM already-resolved screen for an item whose document
+// preflight did not settle. An item qualifies only on its first dispatch (no runs row) and
+// with at least one criterion. Its mechanical leads come from the bounded first-parent
+// history at the trunk tip; `Resolves via:` pointer leads are not read here. Only a match runs the
+// read-only verify check, outside any store transaction. A passing check settles the item
+// elsewhere against the verified tip; an unmet check records the audit event and dispatches.
+// Zero matches, ineligible items, and unusable verifiers all dispatch without a write.
+func (l *Loop) preflightStaleCommits(ctx context.Context, d Decision, baseSHA, bodyRef string) (bool, error) {
+	if d.RunRequest == nil || d.BlockConflict != nil || d.SplitCall != nil || d.RewriteCall != nil || d.FilingRead || len(d.LeftUndone) > 0 ||
+		item.IsCommentItem(d.ItemID) || IsTrunkFixer(d.ItemID) || IsDisabledRepair(d.ItemID) || IsDefectItem(d.ItemID) {
+		return true, nil
+	}
+	if baseSHA == "" {
+		baseSHA = l.trunkRef()
+	}
+	head, err := resolveCommit(ctx, l.cfg.Root, baseSHA)
+	if err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	if head == "" {
+		return true, nil
+	}
+	var (
+		eligible           bool
+		title, task, prose string
+		words              []byte
+	)
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		// A preflight verify run is read-only and never a worker dispatch, so it does not make the
+		// item in-flight. Otherwise a later pass at a moved trunk head could never re-verify.
+		var one int
+		err := r.QueryRow(`SELECT 1 FROM runs WHERE item_id = ? AND run_id NOT LIKE 'preflight-%' LIMIT 1`, d.ItemID).Scan(&one)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var criteria int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM item_criteria WHERE item_id = ?`, d.ItemID).Scan(&criteria); err != nil {
+			return err
+		}
+		if criteria == 0 {
+			return nil
+		}
+		if err := r.QueryRow(`SELECT COALESCE(title,''), COALESCE(task,''), COALESCE(prose,'') FROM items WHERE item_id = ?`, d.ItemID).Scan(&title, &task, &prose); err != nil {
+			return err
+		}
+		if words, err = item.RequestWords(r, d.ItemID); err != nil {
+			return err
+		}
+		eligible = true
+		return nil
+	}); err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	if !eligible {
+		return true, nil
+	}
+
+	// The companion-plan task named by body_ref is read at the trunk tip the verdict judges.
+	bodySection := ""
+	if rel, _, ok := strings.Cut(bodyRef, "#"); ok && rel != "" {
+		if doc, ok := l.preflightDoc(ctx, head, rel); ok {
+			bodySection = item.DefinitionBodyContent(bodyRef, d.ItemID, []byte(doc))
+		}
+	}
+	var parts []string
+	if len(words) > 0 {
+		parts = append(parts, string(words))
+	} else {
+		parts = append(parts, title, task, prose)
+	}
+	parts = append(parts, bodySection)
+	text := joinNonEmpty(parts, "\n\n")
+
+	var cands []docintake.PreflightCandidate
+	commits, err := l.firstParentTrunk(ctx, head)
+	if err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	cands = append(cands, docintake.EvaluateStaleCommitPreflight(docintake.StaleCommitInput{ItemID: d.ItemID, BodyRef: bodyRef, Title: title}, commits)...)
+	ranked := docintake.RankPreflightCandidates(cands)
+	if len(ranked) == 0 {
+		return true, nil
+	}
+	shas := make([]string, 0, len(ranked))
+	for _, c := range ranked {
+		shas = append(shas, c.SHA)
+	}
+	basis := ranked[0].Basis
+	checked, err := l.staleScreenChecked(ctx, d.ItemID, head, shas)
+	if err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	if checked {
+		return true, nil
+	}
+
+	v, err := l.runAlreadyOnTrunkCheck(ctx, alreadyOnTrunkCheck{
+		itemID:   d.ItemID,
+		runID:    "preflight-" + d.RunRequest.RunID,
+		repo:     l.cfg.Root,
+		head:     head,
+		commits:  shas,
+		trigger:  fmt.Sprintf("Pre-dispatch trunk screening matched %d candidate trunk commit lead(s) (first match basis %s) before launching a worker. Treat them as leads, not proof: judge each criterion against the trunk tip.", len(shas), basis),
+		words:    []byte(text),
+		pool:     "pre-dispatch-already-resolved",
+		replaces: d.RunRequest.RunID,
+	})
+	if err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	if !v.Parsed {
+		return true, nil
+	}
+	if v.Outcome.Pass {
+		return l.settlePreflightVerified(ctx, d, head, shas, basis, v)
+	}
+	var unmet []string
+	for _, u := range v.Outcome.Unmet {
+		unmet = append(unmet, u.CriterionID)
+	}
+	if unmet == nil {
+		unmet = []string{}
+	}
+	if err := l.recordPreflightStale(ctx, preflightStaleChecked{
+		ItemID: d.ItemID, HeadSHA: head, CandidateSHAs: shas, MatchBasis: basis, VerifyRunID: v.VerifyRunID,
+		Outcome: "unmet", UnmetCriteria: unmet, Findings: v.Findings,
+	}); err != nil {
+		return l.preflightFailOpen(ctx, d.ItemID, err)
+	}
+	l.reportf("loop: %s pre-dispatch trunk screen not upheld at %s (%s); the build dispatches\n", d.ItemID, shortSHA(head), v.VerifyRunID)
+	return true, nil
+}
+
+// settlePreflightVerified closes an item whose verified check passed, against the trunk tip the
+// verdict evaluated. It writes state, ends the item's unfinished runs, and records the audit
+// event in one store transaction. The matched commits stay screening leads in the reason and
+// the event, and are never credited as ResolvesVia.
+func (l *Loop) settlePreflightVerified(ctx context.Context, d Decision, head string, shas []string, basis string, v alreadyOnTrunkVerdict) (bool, error) {
+	reason := fmt.Sprintf("pre-dispatch trunk screen verified trunk tip %s by read-only run %s; screening leads %s (%s)", shortSHA(head), v.VerifyRunID, joinShortSHAs(shas), basis)
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, StateResolvedElsewhere); err != nil {
+			return err
+		}
+		_, err := item.SetStateWithReceipt(ctx, tx, d.ItemID, StateResolvedElsewhere, at, item.MoveReceipt{
+			ResolvesVia: "commit:" + head,
+			Reason:      reason,
+			By:          "run:" + v.VerifyRunID,
+		})
+		if rejection, ok := item.RejectionOf(err); ok && rejection.Rule == "already-landed" {
+			err = finishPreflightWithFinalReceipt(ctx, tx, d.ItemID, reason, at, err)
+		}
+		if err != nil {
+			return err
+		}
+		if err := endItemUnfinishedRunsInTx(ctx, tx, d.ItemID, d.RunRequest.RunID, at); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, PreflightStaleCheckedKind, "item", d.ItemID, preflightStaleChecked{
+			ItemID: d.ItemID, HeadSHA: head, CandidateSHAs: shas, MatchBasis: basis, VerifyRunID: v.VerifyRunID,
+			Outcome: "resolved", UnmetCriteria: []string{},
+		}, at)
+	})
+	if err != nil {
+		var termErr *itemTerminalError
+		if errors.As(err, &termErr) {
+			return false, nil
+		}
+		return false, err
+	}
+	l.reportf("loop: %s resolved elsewhere by the pre-dispatch trunk screen: %s\n", d.ItemID, reason)
+	return false, nil
+}
+
+// recordPreflightStale appends the audit event for a check that ran and did not pass.
+func (l *Loop) recordPreflightStale(ctx context.Context, ev preflightStaleChecked) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendEffectOn(tx, PreflightStaleCheckedKind, "item", ev.ItemID, ev, at)
+	})
+}
+
+// staleScreenChecked reports whether an earlier check already evaluated this trunk tip against
+// this candidate set or a superset. A check at a different tip never suppresses, so trunk that
+// moved gets re-verified even when the candidates are unchanged.
+func (l *Loop) staleScreenChecked(ctx context.Context, itemID, head string, shas []string) (bool, error) {
+	var payloads []string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq`, PreflightStaleCheckedKind, itemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				return err
+			}
+			payloads = append(payloads, p)
+		}
+		return rows.Err()
+	}); err != nil {
+		return false, err
+	}
+	for _, p := range payloads {
+		var ev preflightStaleChecked
+		if err := json.Unmarshal([]byte(p), &ev); err != nil || ev.HeadSHA != head {
+			continue
+		}
+		have := map[string]bool{}
+		for _, sha := range ev.CandidateSHAs {
+			have[sha] = true
+		}
+		covered := true
+		for _, sha := range shas {
+			if !have[sha] {
+				covered = false
+				break
+			}
+		}
+		if covered {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// firstParentTrunk reads the bounded first-parent history at head, newest first. Malformed lines
+// are skipped.
+func (l *Loop) firstParentTrunk(ctx context.Context, head string) ([]docintake.StaleCommit, error) {
+	out, err := l.git(ctx, l.cfg.Root, "log", "--first-parent", "-n", strconv.Itoa(docintake.DefaultStaleCommitWindow), "--format=%H%x1f%s", head)
+	if err != nil {
+		return nil, err
+	}
+	var commits []docintake.StaleCommit
+	for _, line := range strings.Split(out, "\n") {
+		sha, subject, ok := strings.Cut(line, "\x1f")
+		if !ok || len(sha) != 40 {
+			continue
+		}
+		commits = append(commits, docintake.StaleCommit{SHA: sha, Subject: subject, Pos: len(commits)})
+	}
+	return commits, nil
+}
+
+// preflightDoc reads a repository document at the trunk tip, falling back to the checkout.
+func (l *Loop) preflightDoc(ctx context.Context, head, rel string) (string, bool) {
+	if out, err := l.git(ctx, l.cfg.Root, "show", head+":"+rel); err == nil {
+		return out, true
+	}
+	raw, err := os.ReadFile(filepath.Join(l.cfg.Root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", false
+	}
+	return string(raw), true
+}
+
+// preflightFailOpen keeps a screen that could not run from holding dispatch. A restart or a
+// cancelled context is returned so the loop pauses instead of reading it as unavailable.
+func (l *Loop) preflightFailOpen(ctx context.Context, itemID string, err error) (bool, error) {
+	if paused := pausedError(ctx, err); paused != nil {
+		return false, paused
+	}
+	l.reportf("loop: %s pre-dispatch trunk screen could not run (%v); dispatching normally\n", itemID, err)
+	return true, nil
+}
+
+func joinNonEmpty(parts []string, sep string) string {
+	var kept []string
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			kept = append(kept, t)
+		}
+	}
+	return strings.Join(kept, sep)
+}
+
+func joinShortSHAs(shas []string) string {
+	short := make([]string, 0, len(shas))
+	for _, sha := range shas {
+		short = append(short, shortSHA(sha))
+	}
+	return strings.Join(short, ", ")
 }
 
 func (l *Loop) resolvePreflightElsewhere(ctx context.Context, itemID, runID, baseSHA, reason string) error {

@@ -140,6 +140,7 @@ drain.pi-settled-idle-cleared
 drain.plan-quick
 drain.plan-quick-refused
 drain.post-landing-action
+drain.preflight-stale-checked
 drain.prepared-candidate
 drain.prepause-compact
 drain.process-cpu
@@ -166,6 +167,7 @@ drain.retry-token-ceiling
 drain.retry.ack
 drain.retry.design
 drain.retry.stage
+drain.retry.withdraw
 drain.revert
 drain.revert-machinery-cleared
 drain.revert-machinery-failed

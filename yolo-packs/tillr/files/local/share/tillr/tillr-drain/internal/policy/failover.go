@@ -385,9 +385,12 @@ func readPriorRunsCommon(
 		}
 		nodeRows.Close()
 	}
-	runsWhere := `item_id IS NOT NULL`
+	// A pre-dispatch preflight verify run (preflight-<worker run>) is a read-only closing check, not
+	// an attempt at the item's work. Counting it would make a build whose staging is then refused
+	// look run-link-missing, and the item would never be offered again.
+	runsWhere := `item_id IS NOT NULL AND run_id NOT LIKE 'preflight-%'`
 	if itemFilter != "" {
-		runsWhere = itemFilter
+		runsWhere = itemFilter + ` AND run_id NOT LIKE 'preflight-%'`
 	}
 	rows, err := r.Query(
 		`SELECT item_id, run_id, backend, state, exit_code, COALESCE(end_cause, ''), artifact_refs, event_seq, started_at, rowid, `+isNode+`
