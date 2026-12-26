@@ -729,15 +729,14 @@ func TestAdvanceFromConflictAnswerKeepsTheConflict(t *testing.T) {
 	}
 }
 
-// TestAdvanceNodeDropsDesignerSessionAcrossHarnesses: a successor stage on another backend
-// (conflict-answer answer on pi-designer -> check on claude) must not inherit the finished
-// node's pinned session, which would be passed to the other harness as --resume.
+// TestAdvanceNodeDropsDesignerSessionAcrossHarnesses: a successor node owns a fresh session,
+// regardless of whether its backend matches the finished node's backend.
 func TestAdvanceNodeDropsDesignerSessionAcrossHarnesses(t *testing.T) {
 	for _, tc := range []struct {
-		name, prev, want string
+		name, prev string
 	}{
-		{"cross-harness", "pi-designer", ""},
-		{"same-backend", "fixture", "pi-session-1"},
+		{"cross-harness", "pi-designer"},
+		{"same-backend", "fixture"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRefusalLoopFixture(t, "item-a")
@@ -763,15 +762,15 @@ func TestAdvanceNodeDropsDesignerSessionAcrossHarnesses(t *testing.T) {
 				Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, ConflictID: "conflict-1",
 				BlockConflict:          &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design"},
 				DesignContinuationFrom: "run-origin", DesignerSessionID: "pi-session-1",
-				RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-item-a-a1-n1", Backend: tc.prev, WorkingDir: WorktreeDir},
+				RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-item-a-a1-n1", Backend: tc.prev, WorkingDir: WorktreeDir, Resume: true, SessionTurn: true, ResumePrompt: "old node delta"},
 			}
 			l.cfg.Policy.Seats = map[string]string{"design": tc.prev, "review": "fixture"}
 			if err := l.advanceNode(ctx, d, base, ""); err != nil {
 				t.Fatalf("advanceNode: %v", err)
 			}
 			w := advancedWork(t, f)
-			if w.Decision.DesignerSessionID != tc.want || w.Decision.RunRequest.Resume || w.Decision.RunRequest.SessionTurn {
-				t.Fatalf("check stage session = %q resume=%v turn=%v, want %q and no resume", w.Decision.DesignerSessionID, w.Decision.RunRequest.Resume, w.Decision.RunRequest.SessionTurn, tc.want)
+			if w.Decision.DesignerSessionID != "" || w.Decision.DesignContinuationFrom != "" || w.Decision.RunRequest.Resume || w.Decision.RunRequest.SessionTurn {
+				t.Fatalf("check stage inherited predecessor session: session=%q continuation=%q resume=%v turn=%v", w.Decision.DesignerSessionID, w.Decision.DesignContinuationFrom, w.Decision.RunRequest.Resume, w.Decision.RunRequest.SessionTurn)
 			}
 		})
 	}

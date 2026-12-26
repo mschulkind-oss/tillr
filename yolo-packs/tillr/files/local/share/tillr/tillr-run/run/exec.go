@@ -481,7 +481,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.RunID != "" {
 		contOutputs = filepath.Join(filepath.Dir(root), "loop", req.RunID, "artifacts")
 	}
-	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir, contAccess, contOutputs)
+	priorConversation := req.SessionTurn
+	if req.Resume {
+		priorLog := filepath.Join(artifactDir, req.RunID+".log")
+		if info, statErr := os.Stat(priorLog); statErr == nil && info.Size() > 0 {
+			priorConversation = true
+		}
+	}
+	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir, contAccess, contOutputs, priorConversation)
 	if err != nil {
 		return record.Envelope{}, err
 	}

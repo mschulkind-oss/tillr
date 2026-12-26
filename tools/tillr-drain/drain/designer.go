@@ -17,6 +17,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func preferredResumeFailureLine(stderr, log string) string {
+	for _, source := range []string{stderr, log} {
+		for _, line := range strings.Split(source, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "No conversation found with session ID:") {
+				return line
+			}
+		}
+	}
+	return ""
+}
+
 // Compaction is dispatch work, not a timer. Its session/checkpoint journal
 // reconciles interrupted completion before another dispatch can pay again.
 func (l *Loop) compactDesigner(ctx context.Context, d Decision) error {
@@ -274,9 +286,12 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 			}
 		}
 	}
-	words := strings.TrimSpace(rec.StderrTail)
+	words := preferredResumeFailureLine(rec.StderrTail, rawLogTail(rec.ArtifactRefs))
 	if words == "" {
-		words = strings.TrimSpace(rawLogTail(rec.ArtifactRefs))
+		words = strings.TrimSpace(rec.StderrTail)
+		if words == "" {
+			words = strings.TrimSpace(rawLogTail(rec.ArtifactRefs))
+		}
 	}
 	if words == "" {
 		words = strings.TrimSpace(rec.EndingException)

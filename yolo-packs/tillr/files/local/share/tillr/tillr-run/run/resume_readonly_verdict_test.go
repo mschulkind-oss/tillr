@@ -23,7 +23,7 @@ func TestResumedReadOnlyContinuationNamesCurrentVerdictPath(t *testing.T) {
 		}
 		outputs := filepath.Join(dir, "loop", "run-review-r2", "artifacts")
 		req := Request{RunID: "run-review-r2", ItemID: "item-r", LaneID: "lane-r", Backend: "alpha", Resume: true, SessionTurn: sessionTurn, Access: AccessReadOnly}
-		_, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, AccessReadOnly, outputs)
+		_, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, AccessReadOnly, outputs, true)
 		if err != nil {
 			t.Fatal(err)
 		}

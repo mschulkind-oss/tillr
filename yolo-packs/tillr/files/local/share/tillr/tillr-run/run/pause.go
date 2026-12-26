@@ -430,7 +430,7 @@ func continuationSessionID(ctx context.Context, s *store.Store, req Request, lan
 // prepareContinuation supplies the adapter's first prompt without replacing the
 // staged brief. A non-resumable adapter gets a new UUID, but the run and lane stay.
 func prepareContinuation(req Request, kind, lane, worktree, durable string) (string, string, error) {
-	mode, prompt, _, _, err := prepareContinuationSession(req, kind, lane, worktree, durable, "", "")
+	mode, prompt, _, _, err := prepareContinuationSession(req, kind, lane, worktree, durable, "", "", req.Resume || req.SessionTurn)
 	return mode, prompt, err
 }
 
@@ -440,9 +440,9 @@ func prepareContinuation(req Request, kind, lane, worktree, durable string) (str
 // access and outputsDir name the run's access and its own writable artifacts directory. A
 // read-only continuation is told to write only there: a resumed session keeps the prior
 // run's absolute artifacts path in its context, and that directory is read-only.
-func prepareContinuationSession(req Request, kind, lane, worktree, durable, access, outputsDir string) (string, string, string, string, error) {
+func prepareContinuationSession(req Request, kind, lane, worktree, durable, access, outputsDir string, hasPriorConversation bool) (string, string, string, string, error) {
 	mode, session, resumeReason := "new", "", ""
-	if !req.Resume && !req.SessionTurn {
+	if (!req.Resume && !req.SessionTurn) || !hasPriorConversation {
 		return mode, "", "", "", nil
 	}
 	mode = "resume"

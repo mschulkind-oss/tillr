@@ -377,6 +377,15 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	}
 	next := d
 	next.Parallel = nil
+	// Continuation state belongs to the node that produced it, not to its successor.
+	next.DesignContinuationFrom = ""
+	next.DesignContinuationHead = ""
+	next.DesignerSessionID = ""
+	if next.RunRequest != nil {
+		next.RunRequest.Resume = false
+		next.RunRequest.SessionTurn = false
+		next.RunRequest.ResumePrompt = ""
+	}
 	// Successors normally keep the repaired checkout, not the return dispatch mode.
 	next.Returned = nil
 	next.RetryCandidate = nil

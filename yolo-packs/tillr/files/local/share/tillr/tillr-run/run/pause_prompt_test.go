@@ -109,6 +109,26 @@ func TestContinuationUsesOnlyThisRunsReportAndConsumesRestartNotice(t *testing.T
 	})
 }
 
+func TestContinuationStartsFreshWhenSessionHasNoConversation(t *testing.T) {
+	base := t.TempDir()
+	lane := filepath.Join(base, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	durable := filepath.Join(base, "durable")
+	for _, dir := range []string{lane, worktree, durable} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := Request{RunID: "judge-node", Resume: true}
+	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "new" || prompt != "" || freshSession != "" || resumeReason != "" {
+		t.Fatalf("unstarted session selected continuation: mode=%q prompt=%q fresh=%q reason=%q", mode, prompt, freshSession, resumeReason)
+	}
+}
+
 func TestSessionTurnUsesDeltaPromptWithoutReplayingBrief(t *testing.T) {
 	dir := t.TempDir()
 	lane := filepath.Join(dir, "lane")
@@ -124,7 +144,7 @@ func TestSessionTurnUsesDeltaPromptWithoutReplayingBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := Request{RunID: "run-2", SessionTurn: true, ResumePrompt: "Prior verdict: fix criterion 2. Current delta: only check.go changed."}
-	mode, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "")
+	mode, promptPath, _, _, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +198,7 @@ func TestContinuationRecordsInterruptedAndContinuedProvenance(t *testing.T) {
 		}
 	}
 	req := Request{RunID: "run-ic", ItemID: "item-ic", LaneID: "lane-ic", Backend: "alpha", Resume: true}
-	mode, promptPath, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "")
+	mode, promptPath, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable, "", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
