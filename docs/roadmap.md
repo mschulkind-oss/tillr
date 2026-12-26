@@ -212,7 +212,71 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
 | **Auto-clear `waiting_on` on answered `open-questions`, retire graduated `stage-failed` & dropped `backend-closed`** | High (`triaged`) | `tools/tillr-item/` + `tools/tillr-drain/` | Clear `waiting_on` and return `sync-design` items to `in-queue` when `open-questions` reach zero, auto-retire `stage-failed` items/alerts when source docs graduate, and auto-retire `backend-closed` alarms for backends dropped from active policy. | `H2`, `H8` |
 - [**Add the Already-Resolved Evidence Scout**](design/pre-dispatch-already-resolved-check.md). Gather proof that queued work is already on trunk before a lane is spent on it, starting with the wave-shaper's `already_satisfied` hints. Keep the bounded zero-LLM screen, and settle `resolved-elsewhere` only after the independent read-only closing check. An item that reaches a free slot before the scout gets to it runs normally.
 
-## Milestone 3 — Randomized Fault-Injection DST & Transcript Review
+## Milestone 3 — Responsive Store, WAL Fencing & Fast Pass
+
+**Value delivered:** The loop and its read commands remain responsive under load. **Why here:** The operator-facing state contract comes first so performance work can preserve the same answers. **Exit cutoff:** Fence WAL checkpoints around `closed_backend_probe.go`, fix `withPollReaderMode` starvation, use a planning `ReadTx`, and measure then address the remaining `plan` and `why` hot paths.
+
+### Store reads and event storage
+
+8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](design/tiered-storage-and-event-compaction.md)
+   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.):
+   splits the monolithic
+   `state.db` into three independent tiers (hot operational `state.db` under `50 MB`, separate
+   `telemetry.db` with `5m`/`1h`/`1d` rollups, and cold `history.db` terminal item summaries plus
+   compressed `.tillr/archive/` bundles), paired with content-addressed `payload_blobs`
+   deduplication and a crash-safe five-phase compaction and migration pipeline
+   ([`OQ-TS1`](design/tiered-storage-and-event-compaction.md#OQ-TS1) and
+   [`OQ-TS5`](design/tiered-storage-and-event-compaction.md#OQ-TS5) settled by owner rulings;
+   [`OQ-TS2`](design/tiered-storage-and-event-compaction.md#OQ-TS2) through
+   [`OQ-TS4`](design/tiered-storage-and-event-compaction.md#OQ-TS4) settled as designer's
+   decisions in the [Decision Ledger](design/tiered-storage-and-event-compaction.md#decision-ledger);
+   ready for the `plan` seat).
+
+29. [A probe for a closed backend](design/tillr-closed-backend-probe.md): one failed run stops
+    closing a backend for every seat until a person probes it.
+
+38. [Storage](design/tillr-storage.md): the usage repairs and the structure comparison are
+    complete. The trials met the pre-committed stop condition in today's multi-process SQLite
+    record, so the settled design stops at S2 behind `graphstore` and retires S3/S4; no writer
+    process or per-item-log migration is scheduled.
+
+66. [Read-face timing](reference/tillr-read-face-timing.md): a slow read command is measured and
+    alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
+    `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
+    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); graduated to `CURRENT`.
+
+### Additional reliability and consumer work
+
+1. **Eliminate `tillr-drain` D-state stalls.** Reduce filesystem lock waits during steady-state drain passes. The digest caching half is in [Milestone 3](#read-path-and-digest-costs). *(high priority)*
+
+2. **Prevent SQLite WAL checkpoint starvation, worktree budget deadlocks, and keeper false stops.** Run periodic `PRAGMA wal_checkpoint(PASSIVE)` / `TRUNCATE` under drain contention, enforce hard `.tillr/` worktree budget limits without deadlocking or hiding eviction targets, and stop `tillr-keep` from exiting on transient stale lock files with bounded backoff.
+
+3. **Reduce `tillr-drain` VFS `dentry`/`fstatat` churn and context-switch overhead (`csw/s`) under multi-lane load.**
+
+### Read path and digest costs
+
+1. **Make `tillr-drain why` fast.** Answer why an item is not running from facts the loop already has, without a fresh document walk. `956aba6b` removed one slow path. Measure the remaining time on a large live store before choosing the next fix.
+
+2. **Cache `siblings.selfDigest` across processes.** `489b980c` skips needless hashing and caches the digest inside one process. Each short-lived command that needs the digest still hashes the full binary once, so measure that cost and share the result between processes if it matters.
+
+3. [Absolute latency budgets and the slow-pass alarm](design/latency-budgets-and-slow-pass-slo.md)
+   ([build plan](design/latency-budgets-and-slow-pass-slo-plan.md)): time planning, dispatch, keeper
+   restart, the `tillr` build and focused test packages against fixed limits after merge, and alarm
+   when three of the last five recorded passes are slow instead of only above `120` seconds
+   (`lb1`–`lb5`, zero open-question waits). The existing growth checks cannot see a path that is slow
+   at every store size, so these limits tell the rest of this milestone whether its work was enough.
+
+#### Reliability campaign cases (Milestone 3)
+
+| Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
+| :--- | :--- | :--- | :--- | :--- |
+| **AIMD `wall_cpu_stretch` guard** | High (`triaged`) | `tools/tillr-drain/drain/` (AIMD) | Guard near-zero CPU denominators in AIMD `wall_cpu_stretch` calculation and require PSI corroboration before halving lanes (stops `495x-603x` false positives collapsing lanes 10 to 2). | `H6` |
+| **Eliminate idle SQLite reads & tight tickers** | High (`triaged`) | `tools/tillr-store/` + `tools/tillr-drain/` | Gate idle SQLite reads on `PRAGMA data_version`/cursor and back off 10–50ms supervisor tickers without changing event or capacity accounting. | `H6` |
+| **`tillr-view statusline` latency & `--ansi --width`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode. | `N1` |
+| **Cross-repo concurrent `tillr-run` PSI throttling & host lane coordination** | **High / P1** (`triaged`) | `tools/tillr-drain/internal/aimd/`, `tools/tillr-drain/drain/` | Wire existing `/proc/pressure/cpu` PSI readings into `tillr-drain` dispatch backoff when host CPU pressure or load spikes, and coordinate cross-repo lane budgets and cgroup CPU weights with `yolo-jail`. | `H6` |
+| **Fix `tillr-watch` 217% CPU spin & move watchers/drains to batch scheduling** | **High / P1** (`triaged`) | `tools/tillr-watch/` (`wake.go`) + `tools/tillr-drain/` | Eliminate the busy spin in `tillr-watch wait` and run `tillr-watch`, `tillr-drain`, and background watchers at batch/low priority (`NI=15` / `SCHED_BATCH` / `ionice -c 3`) so they never preempt interactive sessions. | `H6` |
+
+## Milestone 4 — Randomized Fault-Injection DST & Transcript Review
 
 **Value delivered:** Reproducible failures reveal lost work, stuck transitions, and dishonest status before a live drain hits them. **Why here:** Exercise the state contract from Milestone 2 before relying on individual recovery fixes. **Exit cutoff:** Build a composable fault-injection adapter on `internal/dst`, a five-bucket oracle that checks each tick, and a Markdown narrative transcript generator; run seeded random fault cohorts and audit their transcripts.
 
@@ -232,7 +296,7 @@ The 2026-12-04 queue milestone: make sure Tier 0 actually happens - unify every 
     end without live credentials. Core fake and scenario slices proceed while command exposure
     and gate-matrix scope wait on the owner's rulings.
 
-## Milestone 4 — Kill Silent `faulted` States (Runtime Self-Healing & Mechanic)
+## Milestone 5 — Kill Silent `faulted` States (Runtime Self-Healing & Mechanic)
 
 **Value delivered:** The drain recovers actionable runtime failures or records a precise cause and next step. **Why here:** The state contract and fault-injection tests give these repairs a shared target and a way to prove it. **Exit cutoff:** Infra-invalid endings never spend the one-shot mechanic budget. `run-link-missing` and `command-fault` have typed dispositions and origins respectively, `format-refusal` is distinct from `boundary-scope-escape`, and `infrastructure-repeat` distinguishes missing results from stale sessions. Retain inner gate exit-4 triage logs, regenerate corrupt staged briefs, and validate `node-output-missing` in-session.
 
@@ -330,7 +394,7 @@ Verify these core reliability fixes in full drains.
 
 8. **Extract `FATAL ERROR:` / OOM summary lines before tailing stderr in `drain.infrastructure-failure` and `drain.backend-outcome`.** Preserve V8/runtime fatal OOM lines instead of truncating to the last 5 stack-frame lines.
 
-#### Reliability campaign cases (Milestone 4)
+#### Reliability campaign cases (Milestone 5)
 
 | Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
 | :--- | :--- | :--- | :--- | :--- |
@@ -352,16 +416,16 @@ Verify these core reliability fixes in full drains.
 | **`git-lean` `work-then-judge@v1` judge `CHANGES REQUESTED` vs. `RESULT: done` contradiction** | **High / P1** (`triaged`) | `tools/tillr-drain/drain/` + `tools/tillr-run/` | Enforce a stricter judge footer/verdict contract in `work-then-judge@v1` / `tillr-run` or detect `CHANGES REQUESTED` contradicting `RESULT: done` so rejected candidates route back to `work` with blockers instead of being recorded as `submitted` and forwarded to `tillr-loop gate`. | `H3` |
 | **Passing-judge `run-link-missing` & `settle-failed` vs. `waiting_on` reconciliation** | **High / P1** (`triaged`) | `tools/tillr-drain/internal/planner/plan.go`, `tools/tillr-drain/drain/why.go` | `64312a64e` surfaces concrete `run_id`, `state`/`end_cause`, and `--acknowledge unjudged` retry command in `tillr drain why` for `run-unjudged` holds. Remaining work: investigate/fix passing `judge` runs (`stated_ending: submitted`) falling through `mayBeARetry` into `run-link-missing`, and reconcile `settle-failed` vs. `waiting_on: design` projection between `why` and `item show`. | `R4`, `H1` |
 
-#### Longer-horizon follow-ups (Milestone 4)
+#### Longer-horizon follow-ups (Milestone 5)
 
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
 | **Charter-configurable plain boundary excludes, atomic `drain-*.json` writes & `LEFT-UNDONE` details** | Normal (`triaged`) | `tools/tillr-drain/` + `tools/tillr-view/` | Support charter-configured excludes and byte limits in `TakePlainBoundary`, write `.tillr/loop/drain-*.json` atomically (and tolerate 0-byte files in `tillr-view`), and surface `LEFT-UNDONE` criterion/artifact details instead of generic `node-output-missing`. |
 | **Land-call `left_undone` quote mismatch on split parts** | Normal (`triaged`) | `tools/tillr-drain/drain/` | Decide how a paraphrased `left_undone[].quote` on a land call is refused: one re-prompt with the saved request words, or a retryable worker refusal, instead of a zero-retry `node-output-missing` hold. Also decide whether split-part briefs tell workers not to list sibling parts in `left_undone`. Filed as `item-request-08fc53bbbb`. |
 
-## Milestone 5 — Honest 5-Bucket Footer, Status & Alert Hygiene
+## Milestone 6 — Honest 5-Bucket Footer, Status & Alert Hygiene
 
-**Value delivered:** Operators see which work can move, which work is blocked, and whether an alert still needs attention. **Why here:** The displays must reflect the state and failure facts established in Milestones 2–4. **Exit cutoff:** Render capacity as `6/10 lanes · 0/2 express` instead of `ord`/`exp`. Replace `held` with `ready · waiting · deferred · needs-owner · faulted` in `queue_disposition`, including retained candidates, and align `why`, status and the footer. Deduplicate and auto-reconcile `whale-escalation` alerts; distinguish stale quota telemetry from backend closure.
+**Value delivered:** Operators see which work can move, which work is blocked, and whether an alert still needs attention. **Why here:** The displays must reflect the state and failure facts established in Milestones 2, 4 and 5. **Exit cutoff:** Render capacity as `6/10 lanes · 0/2 express` instead of `ord`/`exp`. Replace `held` with `ready · waiting · deferred · needs-owner · faulted` in `queue_disposition`, including retained candidates, and align `why`, status and the footer. Deduplicate and auto-reconcile `whale-escalation` alerts; distinguish stale quota telemetry from backend closure.
 
 ### 8. Watching and alerts
 
@@ -532,7 +596,7 @@ rather than by operator memory.
 
 2. **Digest stranded leases and holds.** List leases with no live worker and holds that nothing is due to clear, each with its next action. Include this section in the repeat-endings report; one periodic audit owns both.
 
-#### Reliability campaign cases (Milestone 5)
+#### Reliability campaign cases (Milestone 6)
 
 | Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
 | :--- | :--- | :--- | :--- | :--- |
@@ -545,7 +609,7 @@ rather than by operator memory.
 | **`tillr drain why` `cost per seat` and `median cost` `unknown` on partial missing runs** | Low (`triaged`) | `tools/tillr-drain/landed_cost.go` | Aggregate known run/item costs in `cost per seat:` and `median cost, last 20 landed build items:` (reporting partial-sample exclusion) instead of collapsing the entire summary to `unknown` when an older item lacks cost data. | `N1` |
 | **Fix `tillr-status` footer reporting active lanes as quiet longer than run duration** | Normal (`triaged`) | `yolo-packs/tillr/` (`tillr-status.ts`) + `tools/tillr-view/` | Ensure `tillr-status.ts` / `tillr-view running --json` clamps or derives active-lane quiet duration from the current run's start/activity timestamps so active lanes never show quiet times exceeding their elapsed runtime. | `N1` |
 
-#### Consumer feature follow-ups (Milestone 5)
+#### Consumer feature follow-ups (Milestone 6)
 
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
@@ -553,77 +617,13 @@ rather than by operator memory.
 | **`tillr-view` loop-dir `LOG` path, restart header, `perf-log --store` & `events --tail`** | Normal (`triaged`) | `tools/tillr-view/` | Point `LOG` to `<root>/.tillr/loop/<runID>/`, show pending restart-drain status and clear stale `loop: fault` on heartbeat, and add `--store` to `perf-log` plus `--tail`/`--limit` to `events` (role-based running capacity breakdown shipped). |
 | **Opt-in `--max-weekly-pct` quota gating** | Normal (`triaged`) | `tools/tillr/` + `tools/tillr-drain/` | Add an opt-in `--max-weekly-pct <N>` quota ceiling (unset by default so interactive runs remain uncapped) wired to live Codex and AGY weekly quota exposure from `tokenbadger` and `yolo-jail`; halt new dispatches and surface a quota-pause hold once the run/window reaches the configured share. |
 
-#### Longer-horizon follow-ups (Milestone 5)
+#### Longer-horizon follow-ups (Milestone 6)
 
 | Work Item | Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar |
 | :--- | :--- | :--- | :--- |
 | **Clear `rolling-unknown` alarm when `heavy_gate` supersedes `rolling`** | Normal (`triaged`) | `tools/tillr-drain/drain/` + `tools/tillr-drain/alarms/` | Clear or avoid latching `rolling-unknown` when `heavy_gate` (`tillr-gate`) supersedes `rolling` proofs on newer trunk commits. |
 | **`tillr-status` host API stability & downstream lane-inspector ownership** | Normal (`triaged`) | `tools/tillr-view/` + `yolo-packs/tillr/` | Decide whether `tillr` owns the interactive Pi lane-inspector extension (`registerFooterHook`/`registerInspectorHook` host API) or stabilizes and documents the host extension API so downstream lane inspectors do not break on `registerRenderer` drift. |
 | **Non-root `statusline` store discovery** | Normal (`triaged`) | `tools/tillr-view/` | Allow `tillr-view statusline` / footer to discover or follow active non-root drain stores (external charter bundle support has shipped). |
-
-## Milestone 6 — Responsive Store, WAL Fencing & Fast Pass
-
-**Value delivered:** The loop and its read commands remain responsive under load. **Why here:** The operator-facing state contract comes first so performance work can preserve the same answers. **Exit cutoff:** Fence WAL checkpoints around `closed_backend_probe.go`, fix `withPollReaderMode` starvation, use a planning `ReadTx`, and measure then address the remaining `plan` and `why` hot paths.
-
-### Store reads and event storage
-
-8. [Tiered storage and semantic event compaction: keeping `state.db` hot without deleting history](design/tiered-storage-and-event-compaction.md)
-   (**Partly shipped:** `tillr-store compact --telemetry` and `--telemetry-only` landed at `fe881602`.):
-   splits the monolithic
-   `state.db` into three independent tiers (hot operational `state.db` under `50 MB`, separate
-   `telemetry.db` with `5m`/`1h`/`1d` rollups, and cold `history.db` terminal item summaries plus
-   compressed `.tillr/archive/` bundles), paired with content-addressed `payload_blobs`
-   deduplication and a crash-safe five-phase compaction and migration pipeline
-   ([`OQ-TS1`](design/tiered-storage-and-event-compaction.md#OQ-TS1) and
-   [`OQ-TS5`](design/tiered-storage-and-event-compaction.md#OQ-TS5) settled by owner rulings;
-   [`OQ-TS2`](design/tiered-storage-and-event-compaction.md#OQ-TS2) through
-   [`OQ-TS4`](design/tiered-storage-and-event-compaction.md#OQ-TS4) settled as designer's
-   decisions in the [Decision Ledger](design/tiered-storage-and-event-compaction.md#decision-ledger);
-   ready for the `plan` seat).
-
-29. [A probe for a closed backend](design/tillr-closed-backend-probe.md): one failed run stops
-    closing a backend for every seat until a person probes it.
-
-38. [Storage](design/tillr-storage.md): the usage repairs and the structure comparison are
-    complete. The trials met the pre-committed stop condition in today's multi-process SQLite
-    record, so the settled design stops at S2 behind `graphstore` and retires S3/S4; no writer
-    process or per-item-log migration is scheduled.
-
-66. [Read-face timing](reference/tillr-read-face-timing.md): a slow read command is measured and
-    alerted on without the read writing to the store. Built on `main` across Slice 1 (`rft1`,
-    `c857afb9`, single-flight sampler and `drain.read-face-timing` event) and Slice 2 (`rft2`,
-    `5f868cfa`, live-baseline-calibrated `read-face-slow.toml` watch rules); graduated to `CURRENT`.
-
-### Additional reliability and consumer work
-
-1. **Eliminate `tillr-drain` D-state stalls.** Reduce filesystem lock waits during steady-state drain passes. The digest caching half is in [Milestone 6](#read-path-and-digest-costs). *(high priority)*
-
-2. **Prevent SQLite WAL checkpoint starvation, worktree budget deadlocks, and keeper false stops.** Run periodic `PRAGMA wal_checkpoint(PASSIVE)` / `TRUNCATE` under drain contention, enforce hard `.tillr/` worktree budget limits without deadlocking or hiding eviction targets, and stop `tillr-keep` from exiting on transient stale lock files with bounded backoff.
-
-3. **Reduce `tillr-drain` VFS `dentry`/`fstatat` churn and context-switch overhead (`csw/s`) under multi-lane load.**
-
-### Read path and digest costs
-
-1. **Make `tillr-drain why` fast.** Answer why an item is not running from facts the loop already has, without a fresh document walk. `956aba6b` removed one slow path. Measure the remaining time on a large live store before choosing the next fix.
-
-2. **Cache `siblings.selfDigest` across processes.** `489b980c` skips needless hashing and caches the digest inside one process. Each short-lived command that needs the digest still hashes the full binary once, so measure that cost and share the result between processes if it matters.
-
-3. [Absolute latency budgets and the slow-pass alarm](design/latency-budgets-and-slow-pass-slo.md)
-   ([build plan](design/latency-budgets-and-slow-pass-slo-plan.md)): time planning, dispatch, keeper
-   restart, the `tillr` build and focused test packages against fixed limits after merge, and alarm
-   when three of the last five recorded passes are slow instead of only above `120` seconds
-   (`lb1`–`lb5`, zero open-question waits). The existing growth checks cannot see a path that is slow
-   at every store size, so these limits tell the rest of this milestone whether its work was enough.
-
-#### Reliability campaign cases (Milestone 6)
-
-| Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
-| :--- | :--- | :--- | :--- | :--- |
-| **AIMD `wall_cpu_stretch` guard** | High (`triaged`) | `tools/tillr-drain/drain/` (AIMD) | Guard near-zero CPU denominators in AIMD `wall_cpu_stretch` calculation and require PSI corroboration before halving lanes (stops `495x-603x` false positives collapsing lanes 10 to 2). | `H6` |
-| **Eliminate idle SQLite reads & tight tickers** | High (`triaged`) | `tools/tillr-store/` + `tools/tillr-drain/` | Gate idle SQLite reads on `PRAGMA data_version`/cursor and back off 10–50ms supervisor tickers without changing event or capacity accounting. | `H6` |
-| **`tillr-view statusline` latency & `--ansi --width`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode. | `N1` |
-| **Cross-repo concurrent `tillr-run` PSI throttling & host lane coordination** | **High / P1** (`triaged`) | `tools/tillr-drain/internal/aimd/`, `tools/tillr-drain/drain/` | Wire existing `/proc/pressure/cpu` PSI readings into `tillr-drain` dispatch backoff when host CPU pressure or load spikes, and coordinate cross-repo lane budgets and cgroup CPU weights with `yolo-jail`. | `H6` |
-| **Fix `tillr-watch` 217% CPU spin & move watchers/drains to batch scheduling** | **High / P1** (`triaged`) | `tools/tillr-watch/` (`wake.go`) + `tools/tillr-drain/` | Eliminate the busy spin in `tillr-watch wait` and run `tillr-watch`, `tillr-drain`, and background watchers at batch/low priority (`NI=15` / `SCHED_BATCH` / `ionice -c 3`) so they never preempt interactive sessions. | `H6` |
 
 ## Milestone 7 — Unattended Lane, Lease & Settlement Recovery
 
@@ -1714,7 +1714,7 @@ Last because it changes how tillr is delivered and nothing about what it does.
 - **Constant-time critical paths.** The [complexity design](design/constant-time-critical-paths.md) is `stage: BUILT`; `ct0` through `ct6` shipped active-set projections and indexes, bounded filesystem and Git walks, keyset paging, and the fast query-plan plus heavy scale-invariance guards.
 - **Fast-path landing and batch-audit foundations.** The [design](design/fast-path-landing-and-batch-code-audit.md) is `stage: BUILT`: `fp-1` regenerator settings, `fp-2` soft disjoint dispatch, `fp-3` the routine single-worker path, `fp-4` the detached ten-commit audit, and `fp-5` land-time regeneration through the drain are shipped.
 - **Remaining state-machine migrations.** The [remaining-migrations brief](design/statemap-remaining-migrations.md) is `stage: BUILT`; the generated route owners and policy bindings are tree-audited, while the repository's liveness check remains the regression guard.
-- **Live hold reasons beside statusline queue counts.** From the [statusline hold-reasons design](design/statusline-queue-hold-reasons.md), `slh1` and `slh2` shipped indexed queue-hold classification in `tools/tillr-drain/readiness` and `holdrules.BaseReason`, plus runnable, held, and grouped hold-reason reporting in `tillr-view statusline` text and `--json`. The design's five-bucket text is decided and not built; it belongs to Milestone 5.
+- **Live hold reasons beside statusline queue counts.** From the [statusline hold-reasons design](design/statusline-queue-hold-reasons.md), `slh1` and `slh2` shipped indexed queue-hold classification in `tools/tillr-drain/readiness` and `holdrules.BaseReason`, plus runnable, held, and grouped hold-reason reporting in `tillr-view statusline` text and `--json`. The design's five-bucket text is decided and not built; it belongs to Milestone 6.
 - **Warm lane pool retirement.** The warm slot pool and warm-pool-only placement/configuration paths are retired; per-item staging, detached proof slots, and bounded worktree GC remain the only supported lane lifecycle.
 - **WAL checkpoint fences, preserved-lane recovery, and historical stop labels.** Released pass read fences sooner, batched local hold reads, retried race-only checkpoint misses with fair checkpoint fences, labeled prior repeated stops as historical in `tillr-view`, recovered preserved lanes after trunk repair, released retry-owned item blocks and proven dependency waits, preserved busy silent processes, and reused applicable `no-split` decisions.
 - **Deduplication, conflict-answer guards, and worktree eviction.** Auto-released resolved tooling-defect waits, settled `conflict-answer` without ping-pong and bounded orphan restarts, excluded `no-split` churn after answered design runs, deduplicated heavy-red attribution and per-SHA trunk fixers with acquittal release, returned ephemeral tooling obstacles to workers without filing blocking defects, and evicted idle worktrees largest-first.
@@ -1893,7 +1893,7 @@ The former Wave 2 index is grouped by theme. The original case labels are preser
 
 - [Milestone 1](#reliability-campaign-cases-milestone-1)
 - [Milestone 2](#reliability-campaign-cases-milestone-2)
-- [Milestone 4](#reliability-campaign-cases-milestone-4)
+- [Milestone 3](#reliability-campaign-cases-milestone-3)
 - [Milestone 5](#reliability-campaign-cases-milestone-5)
 - [Milestone 6](#reliability-campaign-cases-milestone-6)
 - [Milestone 7](#reliability-campaign-cases-milestone-7)
@@ -1906,8 +1906,8 @@ The former Wave 2 index is grouped by theme. The original case labels are preser
 The former Wave 5 optimization, token-efficiency, release, and architecture work is now grouped with the milestone it supports.
 
 - [Milestone 1](#longer-horizon-follow-ups-milestone-1)
-- [Milestone 4](#longer-horizon-follow-ups-milestone-4)
 - [Milestone 5](#longer-horizon-follow-ups-milestone-5)
+- [Milestone 6](#longer-horizon-follow-ups-milestone-6)
 - [Milestone 7](#longer-horizon-follow-ups-milestone-7)
 - [Milestone 8](#longer-horizon-follow-ups-milestone-8)
 - [Milestone 9](#longer-horizon-follow-ups-milestone-9)
@@ -1965,7 +1965,7 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   is directed by `D-SIP1` to bind-mount the same resolved `[lanes] protected_paths` entries
   read-only (not yet wired into `laneMountOps`).
 
-- **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Milestone 3 DST and Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
+- **Quint-to-Veil (Lean 4) inductive protocol proofs.** Once Milestone 4 DST and Quint multi-actor model checking plus SQLite `events` trace validation are established, project the highest-risk Quint protocol specs into Lean 4 via `quint/lean` (Veil) only if unbounded inductive proofs are needed beyond finite model checking and simulation.
 
 - **Compacted designer handoff and design-to-build lineage.** At the end of a design run, compact the designer session into one small, warm handoff artifact that carries the settled decisions, the open questions and the file pointers a builder needs. It sits between cold-start file re-hunting and resuming a full session whose cache has expired. Link each build item to the design item it came from, so [`conflict-answer`](reference/tillr-conflict-answer-check.md) can inherit that handoff together with the builder's `conflict.json` and diff, without the design-to-build item-ID boundary blocking it. Picking it up means a small paired replay of cold start, expired-cache resume and the compacted handoff on the same items, and a ruling on the result before the handoff is wired into default workflows.
 
