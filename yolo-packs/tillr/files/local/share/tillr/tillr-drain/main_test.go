@@ -235,7 +235,7 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 	if strings.Contains(help, "\x1b[") {
 		t.Errorf("--help emitted ANSI:\n%q", help)
 	}
-	for _, face := range []string{"plan", "once", "retry", "boundary", "loop", "why"} {
+	for _, face := range []string{"plan", "once", "retry", "boundary", "loop", "why", "pprof"} {
 		if !strings.Contains(help, face) {
 			t.Errorf("--help does not name the face %q: %s", face, out)
 		}
@@ -246,6 +246,9 @@ func TestHelpIsTheFaceSurface(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "Usage of tillr-drain plan") {
 		t.Errorf("plan --help does not name the face's flags: %s", out)
+	}
+	if code, out = invoke(t, "pprof", "--help"); code != 0 || !strings.Contains(string(out), "-kind") {
+		t.Errorf("pprof --help exit %d: %s", code, out)
 	}
 	if code, out = invoke(t, "bogus", "--help"); code != 2 {
 		t.Errorf("a face that does not exist exited %d, want 2: %s", code, out)

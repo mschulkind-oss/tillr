@@ -40,6 +40,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/liverun"
 	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
+	"github.com/mschulkind-oss/tillr-drain/internal/pprofsock"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/workingmethods"
@@ -116,6 +117,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return policyFace(rest)
 	case "profile":
 		return profileFace(rest)
+	case "pprof":
+		return pprofFace(rest)
 	case "method":
 		return methodFace(rest)
 	case "plan":
@@ -1102,7 +1105,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, context, why, workers, policy, profile, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, pprof, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
@@ -2225,6 +2228,17 @@ func loopFace(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	loopmem.Start(ctx.Done(), 0)
+	pprofServer, pprofErr := pprofsock.Start(*root)
+	if pprofErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: pprof socket unavailable: %v\n", pprofErr)
+	} else {
+		defer func() {
+			if err := pprofServer.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: closing pprof socket: %v\n", err)
+			}
+		}()
+		pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
+	}
 	result, err := loop.Run(ctx)
 	if err != nil {
 		return fail(err)

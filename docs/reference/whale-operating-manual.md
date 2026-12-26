@@ -166,6 +166,12 @@ mover. A broken adapter, missing worktree, absent question, or retry failure is 
   [roadmap](../roadmap.md). See [consumer pickup](tillr-distribution.md#consumer-pickup) for
   resolution comments.
 
+### Profiling live CPU / goroutines
+
+`tillr-drain pprof --root /workspace --kind cpu --seconds 10` prints ranked CPU functions; use `--out FILE` to retain the raw profile.
+`tillr-drain pprof --root /workspace --kind goroutine` prints live goroutine stacks.
+Use `tillr-drain pprof --root /workspace --list` or `--latest` to inspect automatic flight captures.
+
 ## Manual landing
 
 For a manual cherry-pick, verify the candidate before landing and compare the landed artifact
