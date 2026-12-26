@@ -1517,7 +1517,15 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err != nil {
 			outcome = "error"
 		}
-		span.End(outcome, tlog.Int("admitted_count", len(*plans)), tlog.Int("lease_count", len(*leases)))
+		planCount := 0
+		if plans != nil {
+			planCount = len(*plans)
+		}
+		leaseCount := 0
+		if leases != nil {
+			leaseCount = len(*leases)
+		}
+		span.End(outcome, tlog.Int("admitted_count", planCount), tlog.Int("lease_count", leaseCount))
 	}()
 	// Sample before reading either cached document prerequisites or questions.
 	// A refresh during planning must invalidate even a newly captured idle state.
