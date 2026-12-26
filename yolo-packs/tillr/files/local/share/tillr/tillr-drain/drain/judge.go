@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/criterionsupersession"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/shimbypass"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -489,7 +490,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		var executionError error
 		var judgeRec run.Record
 		var judgeLog string
+		resumedRun := false
 		if resumedRequest != nil {
+			resumedRun = true
 			req := *resumedRequest
 			resumedRequest = nil
 			prepareJudgeRequestAccessAndGroup(&req)
@@ -793,6 +796,36 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				receipt = nil
 				continue
 			}
+		}
+		// A judge that resumed a session the harness no longer has exits with the harness's
+		// missing-session diagnostic and writes no verdict. The session is gone, not the verdict:
+		// retry once as a fresh judge with the full brief instead of refusing the candidate as
+		// verify-no-verdict. A fresh run has a new session id, so its own ending cannot repeat
+		// this branch: the retry is never resumed.
+		if judgeRec.RunID != "" && (resumedRun || receipt.Request.Resume || receipt.Request.SessionTurn) &&
+			judgeRec.State == run.StateExited && internalplanner.IsMissingSessionFailure(judgeRec, judgeLog) && ctx.Err() == nil {
+			if c.Evaluator == nil {
+				open, err := l.recordedBackendOpen(ctx, receipt.Request.Backend)
+				if err != nil {
+					return c, false, err
+				}
+				if !open {
+					return c, false, fmt.Errorf("%w: backend %s", errJudgeBackendHeld, receipt.Request.Backend)
+				}
+			}
+			req := receipt.Request
+			nextID, err := l.nextUnusedJudgeRunID(ctx, req.RunID, "fresh")
+			if err != nil {
+				return c, false, err
+			}
+			req.RunID = nextID
+			req = l.refreshJudgeRequest(req)
+			req.Resume, req.SessionTurn, req.ResumePrompt, req.FreshSession = false, false, "", false
+			replacementRequest = &req
+			receipt = nil
+			c.Judge = nil
+			l.reportf("loop: re-judging %s in a fresh session; the resumed judge session is gone\n", c.ItemID)
+			continue
 		}
 		if len(receipt.Raw) == 0 && judgeQuotaRefusal(judgeRec) {
 			if _, err := os.Lstat(outputPath); os.IsNotExist(err) {
