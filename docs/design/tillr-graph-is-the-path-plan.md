@@ -145,7 +145,7 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 5: ro
 
 ### Task gp6: Make prose `rewrite` a graph node and keep definition edits on the item branch
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 6: implement policy rule row 2 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) so items with intake prose findings start with a `rewrite` node on a cheap seat followed by the item's template, store branch-revised item definitions in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) keyed by the revising node ([`D-GP9`](./tillr-graph-is-the-path.md#decision-ledger), R11), and delete standalone rewrite-item creation. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 6: implement policy rule row 2 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) so items with intake prose findings start with a `rewrite` node on a cheap seat followed by the item's template, store branch-revised item definitions in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) keyed by the revising node ([`D-GP9`](./tillr-graph-is-the-path.md#decision-ledger), R11), and retain the intake behavior that reports findings without creating standalone rewrite items. Prove these changes without live dispatch or a Git commit; that integration belongs to `gp9a` and `gp9b`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp4
 - **Seat:** build
@@ -153,8 +153,8 @@ Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 6: im
 - **Verify:** `go -C tools/tillr test ./graphstore/... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestRewriteNode|TestDefinitionOnBranch'`
 - **Criteria:**
   - **c1:** Rule row 2 adds a `rewrite` node ahead of the item's template when intake reports prose findings, and standalone rewrite items are no longer created.
-  - **c2:** Edits to the item's block or design document by `rewrite` (or `triage`/`design answer`) commit on the item branch and update the item's definition-in-force in `graphstore` for downstream briefs, judge, and gate while keeping trunk sync definitions distinct (`D-GP9`).
-  - **c3:** Tests verify prose rewrite execution and definition-in-force precedence, `TestArchitecture` passes, and `just pack-sync` is clean.
+  - **c2:** `graphstore` persists a branch definition revision keyed by the revising `rewrite`, `triage`, or `design answer` node and exposes the latest revision as the definition in force for downstream briefs, judge, and gate. Trunk sync is recorded separately and cannot overwrite that revision (`D-GP9`). Prove the write and read plumbing with a supplied revision payload, without dispatching a live node or producing a Git commit.
+  - **c3:** Isolated policy and graphstore-backed tests prove the rewrite precedes its template and that the branch revision takes precedence over trunk sync. `TestArchitecture` passes and `just pack-sync` is clean.
 
 ### Task gp7: Route gate refusals back to the producer via policy rule row 9 and retire legacy refusal routing
 
@@ -203,7 +203,7 @@ Execute the pure policy-table slice of [Section 13](./tillr-graph-is-the-path.md
 
 Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (designer engineering decision, 2026-12-06; the owner may overturn it):
 - Add fog-node selection and claim/dispatch orchestration in a new `tools/tillr-drain/internal/fogdispatch/` package (with `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`) and any supporting claim/list helpers in `tools/tillr-drain/internal/graphwire/`, invoked statelessly from existing `tools/tillr-drain/drain/` files via `graphwire.Writer{Path: l.cfg.Store}`. Do **not** add fields or mutexes to `struct Loop` (currently at `maxLoopFields = 148`, `maxLoopMutexes = 22`) and do **not** add new non-test `.go` files to `drain/` (`drainAllowlist`).
-- Claim and execute ready fog nodes of kinds `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
+- Claim and execute ready fog nodes of kinds `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
 - Wire the dispatcher **beside** the existing legacy paths without deleting any legacy path yet, so all existing `drain/` tests stay green until `gp9b`–`gp9f` retire each legacy subsystem one by one. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9
@@ -211,8 +211,8 @@ Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-t
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestFogNodeDispatcher|TestBackendMove|TestIdenticalRepeatDiagnosis'`
 - **Criteria:**
-  - **c1:** `tools/tillr-drain/internal/fogdispatch/` (layer 3) and `tools/tillr-drain/drain/` claim and execute ready fog `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` nodes from `graphstore` via `graphwire.Writer` without adding `Loop` fields/mutexes or new `drain/` domain files.
-  - **c2:** Existing legacy dispatch paths remain intact so existing `drain/` tests stay green while fog-node dispatch is exercised end-to-end.
+  - **c1:** `tools/tillr-drain/internal/fogdispatch/` (layer 3) and `tools/tillr-drain/drain/` claim and execute ready fog `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` nodes from `graphstore` via `graphwire.Writer` without adding `Loop` fields/mutexes or new `drain/` domain files.
+  - **c2:** `TestFogNodeDispatcher` proves that a live rewrite is claimed and dispatched, commits its definition edits on the item branch, and records the revision as the definition in force for the template that follows it. Existing legacy dispatch paths remain intact and existing `drain/` tests stay green.
   - **c3:** `TestFogNodeDispatcher`, `TestBackendMove`, `TestIdenticalRepeatDiagnosis`, `TestArchitecture`, and `just pack-sync` pass.
 
 ### Task gp9b: Retire the deferred legacy gate-refusal dispatch path
@@ -227,7 +227,7 @@ Execute the gate-refusal legacy-retirement slice of [Section 13](./tillr-graph-i
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9|TestGateRefusalCheckRemovedAtTip|TestGateRefusalMixedTipChecks|TestFogNodeDispatcher'`
 - **Criteria:**
   - **c1:** `gateBuildReturn`, `gateBuildSession`, the gate-refusal branch of `returnedBrief`, and `moveLaneOntoTip` inside `handleUndeclaredAtTipGateRefusal` are removed from `tools/tillr-drain/drain/`, with live gate refusals dispatched through `graphstore` fog nodes.
-  - **c2:** Migrated gate-refusal and `D-GP18` drain tests, `TestFogNodeDispatcher`, `TestArchitecture`, and `just pack-sync` pass.
+  - **c2:** Migrated gate-refusal and `D-GP18` drain tests, `TestFogNodeDispatcher` (including the live rewrite and item-branch commit proof from `gp9a`), `TestArchitecture`, and `just pack-sync` pass after legacy gate-refusal dispatch is removed.
 
 ### Task gp9c: Retire the deferred legacy design-conflict dispatch path
 
@@ -493,7 +493,7 @@ Execute [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) p
 Execute [Section 5.6](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own) (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/), [`tools/tillr/definition/`](../../tools/tillr/definition/), and the definition check surface:
 - Invoke an external policy program declared by a non-default definition in the extension-point hook shape ([`tillr-core-and-git-landing.md#5-the-extension-points`](./tillr-core-and-git-landing.md#5-the-extension-points)), passing the serialized item graph and permitted `Facts` JSON and reading back a `(Transformation, []Wait)` payload.
 - Apply every foreign policy transformation exclusively through [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) `Store.Transform` so all ten [Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) fog-of-war checks refuse invalid foreign transformations without mutating the graph.
-- In the definition check, evaluate each declared fixture against the foreign policy program **twice** and refuse any program whose two responses differ, enforcing Section 5.6 purity verification. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+- In `tillr-drain loop --check`, run each `graph_policy_fixtures` input through the `graph-policy` hook **twice** and check both decoded answers against each other and `want`, using the comparison and refusal rules in [Section 5.6](./tillr-graph-is-the-path.md#56-another-definition-supplies-its-own). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp3
 - **Seat:** build
@@ -501,7 +501,7 @@ Execute [Section 5.6](./tillr-graph-is-the-path.md#56-another-definition-supplie
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... -run 'TestForeignPolicy'`
 - **Criteria:**
   - **c1:** A definition declaring an external policy hook program is invoked in the definition hook shape with item graph + permitted `Facts` JSON and returns a `(Transformation, []Wait)` response that is validated and applied through `tools/tillr/graphstore` `Store.Transform` (enforcing all ten Section 4.3 refusal checks).
-  - **c2:** The definition check evaluates every fixture twice against the external policy program and refuses any non-deterministic program whose two answers differ.
+  - **c2:** The definition check evaluates every fixture twice and refuses a mismatched, invalid, or incorrect response with the fixture and failure named. JSON object order and whitespace alone do not cause refusal.
   - **c3:** `TestForeignPolicy` tests cover valid foreign transformations, store-refused foreign transformations, and non-deterministic double-evaluation refusal; `TestArchitecture` and `just pack-sync` pass.
 
 ### Task gp20: Schedule ready graph nodes in Section 6 nearest-to-done order and enforce open-seat / rung-free policy
@@ -537,8 +537,8 @@ Execute the item-node repeated-exception rule of [Section 7](./tillr-graph-is-th
 ### Task gp22: Remove unreachable `when_outcome` shorthand fog nodes in `graphpolicy.Evaluate`
 
 Execute [Section 3.5](./tillr-graph-is-the-path.md#35-edges) and `D-IG6` ([Section 12.1](./tillr-graph-is-the-path.md#121-the-item-graph-ledger)) for template `when_outcome` shorthand (designer engineering decision, 2026-12-16; the owner may overturn it) across [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/), [`tools/tillr-drain/internal/graphpolicy/`](../../tools/tillr-drain/internal/graphpolicy/), and [`tools/tillr-drain/internal/graphwire/`](../../tools/tillr-drain/internal/graphwire/):
-- Carry each template edge's closed `WhenOutcome` shorthand (`""`, `"pass"`, `"fail"`, `"skip"` from `WorkflowEdge.WhenOutcome` in [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go)) when seeding fog nodes into [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) (without adding a general condition language on `graphstore.Edge`), preserving existing fog-of-war refusal checks in `CheckTransform` ([`tools/tillr/graphstore/fog.go`](../../tools/tillr/graphstore/fog.go)) and `storetest`.
-- In `graphpolicy.Evaluate` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)), when a done predecessor's stated `Ending.Cause` makes a fog node's required `when_outcome` impossible to satisfy, emit that fog node (and transitively any downstream fog nodes whose `EdgeAfter`/`EdgeInput` predecessors are all removed) in `Transformation.Remove` (with their fog edges in `Transformation.RemoveEdges`), applied atomically through `graphwire.Writer.Apply` / `graphstore.Store.Transform` so fixed nodes and recorded premises are never touched. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+- Carry each template edge's closed `WhenOutcome` shorthand (`""`, `"pass"`, `"fail"`, `"skip"` from `WorkflowEdge.WhenOutcome` in [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go)) when seeding fog nodes into [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) as `graphstore.Edge.WhenOutcome` (`when_outcome` in graph JSON), without adding a general condition language, preserving existing fog-of-war refusal checks in `CheckTransform` ([`tools/tillr/graphstore/fog.go`](../../tools/tillr/graphstore/fog.go)) and `storetest`.
+- In `graphpolicy.Evaluate` ([`tools/tillr-drain/internal/graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go)), when the kind and stated `Ending.Cause` of a done predecessor map to a different outcome than the fog node requires, using the table in [Section 3.5](./tillr-graph-is-the-path.md#35-edges), emit that fog node (and transitively any downstream fog nodes whose `EdgeAfter`/`EdgeInput` predecessors are all removed) in `Transformation.Remove` (with their fog edges in `Transformation.RemoveEdges`), applied atomically through `graphwire.Writer.Apply` / `graphstore.Store.Transform` so fixed nodes and recorded premises are never touched. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp3
 - **Seat:** build
