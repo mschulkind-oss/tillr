@@ -76,9 +76,8 @@ func TestReadItemDecisionAndResolveHold(t *testing.T) {
 	defer s.Close()
 	if err := s.WriteTx(ctx, func(w *store.Tx) error {
 		for _, q := range []string{
-			`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
 			`CREATE TABLE dispatches (decision_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, dispatched_at INTEGER NOT NULL, lane_id TEXT, run_id TEXT, seat TEXT, pass_id TEXT, deferred_by TEXT)`,
-			`INSERT INTO items VALUES ('item-a', 'in-queue')`,
+			`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-a', 'item-a', 'in-queue', 1)`,
 			`INSERT INTO dispatches VALUES ('d1', 'item-a', 'hold', 'gate-failed', 1000, '', '', '', 'p1', '')`,
 			`INSERT INTO dispatches VALUES ('d2', 'item-a', 'hold', 'trunk-foreign-identity', 1500, '', '', '', 'p2', '')`,
 			`INSERT INTO dispatches VALUES ('d3', 'item-a', 'hold', 'gate-failed', 2000, '', '', '', 'p3', '')`,
