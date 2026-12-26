@@ -1,6 +1,7 @@
 package amendment_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/amendment"
@@ -123,4 +124,64 @@ func indexString(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+func TestLeftUndoneAnswerSchemaGuidance(t *testing.T) {
+	t.Parallel()
+	pending := []item.LeftUndoneEntry{
+		{EntryID: "lu-1", RunID: "r1", HeadSHA: "h1", CriterionID: "c5", Reason: "other-seat", Evidence: "ev1"},
+	}
+	schema := amendment.LeftUndoneAnswerSchema()
+	for _, want := range []string{`"entries"`, `"entry_id"`, `"status":"stands"|"rejected"|"owner"`, `"note"`, `"owner_question"`} {
+		if !strings.Contains(schema, want) {
+			t.Fatalf("schema %q missing %s", schema, want)
+		}
+	}
+
+	t.Run("brief prints the exact schema", func(t *testing.T) {
+		brief := amendment.LeftUndoneBriefTask(amendment.LeftUndoneBriefContext{
+			ItemID:     "item-x",
+			Entries:    pending,
+			DurableDir: t.TempDir(),
+		})
+		if !strings.Contains(brief, schema) {
+			t.Fatalf("brief does not print the schema %q:\n%s", schema, brief)
+		}
+	})
+
+	cases := map[string]struct {
+		answer string
+		want   string
+	}{
+		"invalid status": {
+			answer: `{"entries":[{"entry_id":"lu-1","status":"maybe"}]}`,
+			want:   `invalid left-undone status "maybe" for lu-1`,
+		},
+		"missing entries": {
+			answer: `{"owner_question":"?"}`,
+			want:   "must include entries",
+		},
+		"malformed JSON": {
+			answer: `{"entries":[`,
+			want:   "malformed left-undone-answer.json",
+		},
+		"missing pending answer": {
+			answer: `{"entries":[{"entry_id":"other","status":"stands"}]}`,
+			want:   "missing an answer for pending entry lu-1",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			res := amendment.ParseLeftUndoneDesignAnswer([]byte(tc.answer), nil, pending, "")
+			if res.Kind != amendment.LeftUndoneSettleMalformed {
+				t.Fatalf("kind = %q, want malformed", res.Kind)
+			}
+			if !strings.Contains(res.ErrorReason, tc.want) {
+				t.Fatalf("ErrorReason %q missing %q", res.ErrorReason, tc.want)
+			}
+			if !strings.Contains(res.ErrorReason, schema) {
+				t.Fatalf("ErrorReason %q does not carry the schema %q", res.ErrorReason, schema)
+			}
+		})
+	}
 }

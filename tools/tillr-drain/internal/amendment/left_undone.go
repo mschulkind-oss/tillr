@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,24 @@ const (
 	LeftUndoneSettleMalformed  LeftUndoneSettleKind = "malformed"
 	LeftUndoneSettleUnanswered LeftUndoneSettleKind = "unanswered"
 )
+
+// LeftUndoneAnswerSchema is the exact required shape of left-undone-answer.json. The design
+// brief prints it and every validation error carries it, so a refused design run tells the
+// worker what to write instead of only what was wrong.
+func LeftUndoneAnswerSchema() string {
+	statuses := []string{item.LeftUndoneStatusStands, item.LeftUndoneStatusRejected, item.LeftUndoneStatusOwner}
+	quoted := make([]string, 0, len(statuses))
+	for _, s := range statuses {
+		quoted = append(quoted, strconv.Quote(s))
+	}
+	return fmt.Sprintf(`{"entries":[{"entry_id":"<pending entry_id>","status":%s,"note":"<finding>"}],"owner_question":"<question, only with status owner>"}`,
+		strings.Join(quoted, "|"))
+}
+
+// leftUndoneAnswerError appends the exact schema to a left-undone-answer.json validation message.
+func leftUndoneAnswerError(format string, args ...any) string {
+	return fmt.Sprintf(format, args...) + fmt.Sprintf("; %s must be exactly %s (entries is required and needs one object per pending entry_id)", LeftUndoneAnswerFile, LeftUndoneAnswerSchema())
+}
 
 // LeftUndoneAnswerPayload is the JSON schema for left-undone-answer.json.
 type LeftUndoneAnswerPayload struct {
@@ -202,9 +221,9 @@ func LeftUndoneBriefTask(ctx LeftUndoneBriefContext) string {
 			"For each entry, decide whether it stands, is rejected (request is right as written), or requires the owner.\n\n"+
 			"End with one of:\n"+
 			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share under `docs/` (such as updating a `docs/design/` doc or slice table), you must either commit that `docs/` edit on this lane before ending, defer it via `deferred_cases` in `amendment-statement.json`, or split ownership via `split-statement.json` in `%s` (instead of `amendment-statement.json`).\n"+
-			"2. If any entry is rejected: write `%s` (`{\"entries\":[{\"entry_id\":\"...\",\"status\":\"stands\"|\"rejected\",\"note\":\"...\"}]}`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
+			"2. If any entry is rejected: write `%s` (exact shape `%s`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
 			"3. If a genuine owner choice remains, amend the owning `status: draft` (`stage: DESIGN`) design under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to conflict-whale or drain.",
-		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath,
+		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath, LeftUndoneAnswerSchema(),
 	)
 }
 
@@ -308,13 +327,13 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 		if err := json.Unmarshal(answerRaw, &payload); err != nil {
 			return LeftUndoneDesignResult{
 				Kind:        LeftUndoneSettleMalformed,
-				ErrorReason: fmt.Sprintf("malformed %s: %v", LeftUndoneAnswerFile, err),
+				ErrorReason: leftUndoneAnswerError("malformed %s: %v", LeftUndoneAnswerFile, err),
 			}
 		}
 		if len(payload.Entries) == 0 {
 			return LeftUndoneDesignResult{
 				Kind:        LeftUndoneSettleMalformed,
-				ErrorReason: fmt.Sprintf("%s must include entries", LeftUndoneAnswerFile),
+				ErrorReason: leftUndoneAnswerError("%s must include entries", LeftUndoneAnswerFile),
 			}
 		}
 		// Allow matching by order if entry_id was omitted and counts match.
@@ -338,7 +357,7 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 			default:
 				return LeftUndoneDesignResult{
 					Kind:        LeftUndoneSettleMalformed,
-					ErrorReason: fmt.Sprintf("invalid left-undone status %q for %s", ans.Status, ans.EntryID),
+					ErrorReason: leftUndoneAnswerError("invalid left-undone status %q for %s (allowed: stands, rejected, owner)", ans.Status, ans.EntryID),
 				}
 			}
 			byID[ans.EntryID] = ans
@@ -347,7 +366,7 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 			if _, ok := byID[p.EntryID]; !ok {
 				return LeftUndoneDesignResult{
 					Kind:        LeftUndoneSettleMalformed,
-					ErrorReason: fmt.Sprintf("%s is missing an answer for pending entry %s", LeftUndoneAnswerFile, p.EntryID),
+					ErrorReason: leftUndoneAnswerError("%s is missing an answer for pending entry %s", LeftUndoneAnswerFile, p.EntryID),
 				}
 			}
 		}
