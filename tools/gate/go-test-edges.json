@@ -2596,10 +2596,14 @@
         "TestBrainstormBriefValidationAndRefusal",
         "TestBugClassAuditSeedClusters",
         "TestLoadRepoBugClassAuditConfig"
+      ],
+      "docs/": [
+        "TestDesignShelfAuditOnRepository"
       ]
     },
     "reads": [
-      "config/tillr/loops/"
+      "config/tillr/loops/",
+      "docs/"
     ]
   },
   "github.com/mschulkind-oss/tillr/packsync": {
