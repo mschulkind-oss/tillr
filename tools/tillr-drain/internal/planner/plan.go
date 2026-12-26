@@ -1651,10 +1651,12 @@ func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEd
 			continue
 		}
 		_, waiting := p.waits[row.ItemID]
+		pausedWork := *work
+		pausedWork.CutoffHold = p.pendingCutoffHold(row)
 		var d Decision
 		if err := p.withReader(func(r *store.Reader) error {
 			var err error
-			d, err = pendingDecisionExcept(r, work, p.At, p.inputs[row.ItemID], p.Tick.BriefTemplate, p.Policy, p.Shut, p.Tick.GatesInFlight, p.Tick.OwnExaminationLane, p.Tick.OwnExaminationRunID, waiting)
+			d, err = pendingDecisionExcept(r, &pausedWork, p.At, p.inputs[row.ItemID], p.Tick.BriefTemplate, p.Policy, p.Shut, p.Tick.GatesInFlight, p.Tick.OwnExaminationLane, p.Tick.OwnExaminationRunID, waiting)
 			return err
 		}); err != nil {
 			return nil, err
@@ -1947,7 +1949,9 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 				} else {
 					if err := p.withReader(func(r *store.Reader) error {
 						var err error
-						decision, err = pendingDecisionExcept(r, definitionWork(def, work), at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.OwnExaminationLane, tick.OwnExaminationRunID, waiting)
+						pendingDef := definitionWork(def, work)
+						pendingDef.CutoffHold = p.pendingCutoffHold(item)
+						decision, err = pendingDecisionExcept(r, pendingDef, at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.OwnExaminationLane, tick.OwnExaminationRunID, waiting)
 						return err
 					}); err != nil {
 						return nil, nil, storelog.ReadFailure(err)
@@ -3369,6 +3373,13 @@ func (p *planner) heldBehindMilestoneCutoff(item ItemRow) string {
 	return milestoneCutoffHold(p.milestoneCutoff, item, p.milestoneCutoffAdmitted[item.ItemID])
 }
 
+// pendingCutoffHold is the cutoff hold the pass's pending decisions use for item, decided from
+// the cutoff and membership this pass already loaded, so they read no store state per item.
+func (p *planner) pendingCutoffHold(item ItemRow) *string {
+	hold := heldBehindCutoffSnapshot(p.milestoneCutoff, p.milestoneCutoffAdmitted, item)
+	return &hold
+}
+
 // MilestoneAdmittedSet returns the shared milestone membership and graph-admission fixed point.
 func MilestoneAdmittedSet(r *store.Reader, cutoff *heavy.MilestoneCutoff) (map[string]bool, error) {
 	admitted, err := readiness.MilestoneAdmittedSet(r, cutoff)
@@ -3435,13 +3446,20 @@ func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 	}
 	for _, it := range items {
 		if it.ItemID == itemID {
-			if admitted[itemID] {
-				return "", nil
-			}
-			return MilestoneCutoffHold(state.Cutoff, it), nil
+			return heldBehindCutoffSnapshot(state.Cutoff, admitted, it), nil
 		}
 	}
 	return "", nil
+}
+
+// heldBehindCutoffSnapshot is the hold HeldBehindMilestoneCutoffByID answers for item, given the
+// cutoff and the membership already loaded: an admitted item, or any item with no cutoff, is
+// not held.
+func heldBehindCutoffSnapshot(cutoff *heavy.MilestoneCutoff, admitted map[string]bool, item ItemRow) string {
+	if cutoff == nil || cutoff.Rank == "" || admitted[item.ItemID] {
+		return ""
+	}
+	return MilestoneCutoffHold(cutoff, item)
 }
 
 // BelowMilestoneCutoffIDs returns the IDs of the items the active milestone cutoff holds behind it,

@@ -307,6 +307,16 @@ func conflictAnswerOrphanedRestartRepeats(d Decision) bool {
 	return turns >= 1 && kind == "restart" && d.WorkflowRestart && d.InfrastructureFrom == "" && !d.UnreadReportRestart && d.RepeatedCall == nil
 }
 
+// pendingMilestoneCutoffHold is the cutoff hold for a pending continuation. A planning pass
+// precomputes it from the cutoff it loaded; a caller without one (the restart path) reads the
+// stored cutoff for this item.
+func pendingMilestoneCutoffHold(r *store.Reader, work *pendingWork, itemID string) (string, error) {
+	if work.CutoffHold != nil {
+		return *work.CutoffHold, nil
+	}
+	return heldBehindMilestoneCutoffByID(r, itemID)
+}
+
 func pendingDecisionExcept(r *store.Reader, work *pendingWork, at time.Time, inputs *RunInputs, template *string, policy *Policy, shut map[string]bool, gates int, exceptLane, exceptRunID string, waiting bool) (Decision, error) {
 	return pendingDecisionInternal(r, work, at, inputs, template, policy, shut, gates, exceptLane, exceptRunID, waiting, nil, nil)
 }
@@ -409,7 +419,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		}
 		// A milestone cutoff holds continuations too: a loop restart resumes Ready work without
 		// fresh planning, so the same predicate `tillr-drain why` uses must gate it here.
-		if holdReason, err := heldBehindMilestoneCutoffByID(r, d.ItemID); err != nil {
+		if holdReason, err := pendingMilestoneCutoffHold(r, work, d.ItemID); err != nil {
 			return Decision{}, err
 		} else if holdReason != "" {
 			d.Action, d.Reason, d.From, d.To = ActionHold, holdReason, "held", ""

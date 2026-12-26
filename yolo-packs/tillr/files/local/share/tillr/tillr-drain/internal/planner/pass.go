@@ -62,6 +62,10 @@ type PendingWork struct {
 	HeldStage      *stager.HeldLaneStage     `json:"held_stage,omitempty"`
 	NeedsStage     bool                      `json:"needs_stage,omitempty"`
 	ReleasePending string                    `json:"release_pending,omitempty"`
+	// CutoffHold is the milestone-cutoff hold for this item, precomputed by the planning pass
+	// from the cutoff it already loaded. Nil means not precomputed: the pending decision then
+	// reads the stored cutoff for this one item.
+	CutoffHold *string `json:"-"`
 
 	ResumeAfterRestart    bool      `json:"-"`
 	InterruptedProvenance string    `json:"-"`

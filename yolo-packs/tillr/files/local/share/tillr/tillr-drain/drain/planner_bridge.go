@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -488,7 +489,12 @@ func heldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 	return internalplanner.HeldByDispatchScope(r, itemID)
 }
 
+// cutoffByIDLookups counts per-item cutoff re-reads (heldBehindMilestoneCutoffByID). A planning
+// pass reads the cutoff once and must not re-read it per pending item; the scale test pins that.
+var cutoffByIDLookups atomic.Int64
+
 func heldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, error) {
+	cutoffByIDLookups.Add(1)
 	return internalplanner.HeldBehindMilestoneCutoffByID(r, itemID)
 }
 
