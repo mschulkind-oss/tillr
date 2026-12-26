@@ -1233,9 +1233,9 @@ survives a restart; none records a failing criterion verdict:
 | `host-boundary-violation` | A recorded boundary conviction. | `tillr drain acquit`. |
 | `candidate-record-mismatch` | The lane's HEAD differs from the recorded candidate. | `clear-fault` or a retry. |
 | `definition-sync-failed` | The item's document cannot be synced. | Correcting the block on the trunk; the hold then ends by itself. |
-| `stage-failed` | The run could not be staged. | Fix the staging fault, then `clear-fault`. |
+| `stage-failed` | The run could not be staged. | The drain admits an investigation item to fix the staging fault; the hold clears when that item finishes. `clear-fault` clears it sooner. |
 | `decision-collision` | The decision id is recorded with other columns. | `clear-fault`. |
-| `settle-failed` | An item-local error while settling or judging. | `clear-fault`. |
+| `settle-failed` | An item-local error while settling or judging. | The drain admits an investigation item to fix the settle error; the hold clears when that item finishes. `clear-fault` clears it sooner. |
 | `pack-sync-failed` | The mirror could not be regenerated. | `clear-fault`. |
 | `preserve-failed` | Uncommitted work could not be saved. | `clear-fault` ([preservation](#earlier-uncommitted-work)). |
 

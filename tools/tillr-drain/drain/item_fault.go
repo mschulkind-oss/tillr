@@ -171,14 +171,36 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if l.admitsInvestigation(f) {
 		seq, err := l.admitItemFaultTx(tx, f, faults)
 		if err == nil {
+			if err := stepAdmission(res.To, f, true); err != nil {
+				return 0, err
+			}
 			return seq, nil
 		}
 		// The admission rolled back: the fault stays open and unlinked, with the error the
 		// next pass retries from (retryItemFaultAdmissions).
+		if err := stepAdmission(res.To, f, false); err != nil {
+			return 0, err
+		}
 		f.AdmissionError = err.Error()
 		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
 	}
 	return l.writeItemFaultRowsTx(tx, f, faults)
+}
+
+// stepAdmission steps the hold lifecycle on the outcome of one admission transaction (design
+// section 8.6): the committed edge when the fault, its investigation, the hold and the
+// blocked_by edge were written together, otherwise the failed self-loop that leaves the fault
+// where it is and never counts as progress.
+func stepAdmission(from holdlifecycle.State, f ItemFault, committed bool) error {
+	_, err := holdlifecycle.Step(context.Background(), from, holdlifecycle.EventAdmitInvestigation, holdlifecycle.AdmitInvestigationInput{
+		ItemID:      f.ItemID,
+		FaultReason: f.Reason,
+		Committed:   committed,
+	}, holdlifecycle.DefaultHandlers{})
+	if err != nil {
+		return fmt.Errorf("admit investigation for fault %q through hold lifecycle: %w", f.Reason, err)
+	}
+	return nil
 }
 
 // admitsInvestigation reports whether an item fault is admitted to an investigation item. A

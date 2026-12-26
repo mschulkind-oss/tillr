@@ -3,6 +3,7 @@ package itemfaultclear
 // This file is the blocked_by edge and the clearing sweep.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
@@ -176,6 +178,16 @@ func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 			return i, err
 		}
 		if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND kind=?`, f.ItemID, f.ClearItem, edgeBlockedBy); err != nil {
+			return i, err
+		}
+		// The investigation reached a finished state, so the admitted fault settles (design
+		// section 8.7). The step follows the clearing it names, in the same transaction.
+		if _, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateInvestigating, holdlifecycle.EventSettleInvestigation, holdlifecycle.SettleInvestigationInput{
+			ItemID:          f.ItemID,
+			FaultReason:     f.Reason,
+			InvestigationID: f.ClearItem,
+			Resolution:      states[f.ItemID],
+		}, holdlifecycle.DefaultHandlers{}); err != nil {
 			return i, err
 		}
 	}

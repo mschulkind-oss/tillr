@@ -862,18 +862,36 @@ func (l *Loop) withdrawRefusedRetries(ctx context.Context, plans []plannedApplic
 	}
 	defer st.Close()
 	at := l.cfg.Now().UTC()
-	return st.WriteTx(ctx, func(tx *store.Tx) error {
+	var withdrawn []runhistory.RetryWithdrawPayload
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		withdrawn = withdrawn[:0]
 		for _, w := range refused {
 			ok, err := runhistory.WithdrawRefusedRetry(tx, w, at)
 			if err != nil {
 				return err
 			}
 			if ok {
-				l.reportf("loop: withdrew refused retry %s for %s: %s\n", w.RetryID, w.ItemID, w.Refusal)
+				withdrawn = append(withdrawn, w)
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// The router steps once the withdrawals are committed, so a replaced or failed
+	// instance never moves the item out of retry_refused.
+	for _, w := range withdrawn {
+		if _, err := holdlifecycle.Step(ctx, holdlifecycle.StateRetryRefused, holdlifecycle.EventWithdrawRefusedRetry, holdlifecycle.WithdrawRefusedRetryInput{
+			ItemID:  w.ItemID,
+			RetryID: w.RetryID,
+			Refusal: w.Refusal,
+		}, holdlifecycle.DefaultHandlers{}); err != nil {
+			return fmt.Errorf("withdraw refused retry %q through hold lifecycle: %w", w.RetryID, err)
+		}
+		l.reportf("loop: withdrew refused retry %s for %s: %s\n", w.RetryID, w.ItemID, w.Refusal)
+	}
+	return nil
 }
 
 // AuthorizeRegate records an operator's authorization to gate a refused candidate's

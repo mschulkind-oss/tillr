@@ -227,6 +227,28 @@ func (DefaultHandlers) ClearActiveFault(_ context.Context, _ ClearFaultInput) (C
 	return ClearFaultOutput{Cleared: true}, nil
 }
 
+// InvestigationCommitted holds when the admission transaction wrote the fault, its
+// investigation, the hold, and the blocked_by edge together (design section 8.6).
+func (DefaultHandlers) InvestigationCommitted(_ context.Context, in AdmitInvestigationInput) (bool, error) {
+	return in.Committed, nil
+}
+
+// InvestigationNotCommitted holds when the admission transaction rolled back. The fault
+// stays where it is, unlinked, and the next pass retries the admission.
+func (DefaultHandlers) InvestigationNotCommitted(_ context.Context, in AdmitInvestigationInput) (bool, error) {
+	return !in.Committed, nil
+}
+
+// ReleaseInvestigatedFault releases an admitted fault once its investigation item settled.
+func (DefaultHandlers) ReleaseInvestigatedFault(_ context.Context, _ SettleInvestigationInput) (SettleInvestigationOutput, error) {
+	return SettleInvestigationOutput{Cleared: true}, nil
+}
+
+// WithdrawRefusedRetryRecord reports that the withdrawal of one refused retry was written.
+func (DefaultHandlers) WithdrawRefusedRetryRecord(_ context.Context, _ WithdrawRefusedRetryInput) (WithdrawRefusedRetryOutput, error) {
+	return WithdrawRefusedRetryOutput{Withdrawn: true}, nil
+}
+
 func (DefaultHandlers) ExplainHoldOrRetry(_ context.Context, in ExplainStatusInput) (ExplainStatusOutput, error) {
 	switch {
 	case in.Action == ActionRetry && in.RetryID != "" &&

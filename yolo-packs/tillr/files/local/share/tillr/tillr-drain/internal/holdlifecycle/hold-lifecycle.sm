@@ -4,8 +4,10 @@ machine hold_lifecycle
     Hold and retry clearing lifecycle across retries, plan, pass, and why in
     tillr-drain. Governs which fault holds an operator retry or regate may
     clear, when a retry supersedes a transient fault or a retained candidate
-    hold, when a dispatch transaction clears a superseded fault, and how why
-    explains the resulting hold or retry state.
+    hold, when a dispatch transaction clears a superseded fault, when a fault
+    is admitted to an investigation item and that investigation settles, when
+    a refused retry is withdrawn, and how why explains the resulting hold or
+    retry state.
 
 error exec_setup_refused non_retryable escalate=non_retryable_fault_held
 
@@ -15,33 +17,41 @@ error decision_collision non_retryable escalate=non_retryable_fault_held
 
 error host_boundary_violation non_retryable escalate=non_retryable_fault_held
 
-state unheld initial
+actor drain    trigger=automatic
+actor operator trigger=manual
+actor whale    trigger=manual
+actor view     trigger=observation
+
+state unheld initial role=idle
   rationale: Item has no active fault hold in item_faults.
 
-state transient_fault_held held
+state transient_fault_held held role=fault
   rationale: Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes.
 
-state candidate_fault_held held
+state candidate_fault_held held role=fault
   rationale: Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone.
 
-state triage_fault_held human_wait held
+state triage_fault_held human_wait held role=fault
   owner whale
   rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
 
-state stale_base_fault_held human_wait held
+state stale_base_fault_held human_wait held role=fault
   owner seat:designer
   rationale: Preserved stale-base work requires an explicit design-seat recovery before retry.
 
 state stale_base_restage terminal
   rationale: A clean or safely advanced stale base is restaged without an item fault.
 
-state non_retryable_fault_held held
+state non_retryable_fault_held held role=fault
   rationale: Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal.
+
+state investigating role=operational
+  rationale: Item has an active fault held by an open investigation item that names it as the clearing fact. The fault leaves this state when that investigation settles, or sooner by an operator or whale action.
 
 state retry_authorized
   rationale: Item has an active, unrefused operator retry authorization ready to plan or dispatch.
 
-state retry_refused
+state retry_refused role=fault
   rationale: Derived from an active retry authorization whose acknowledgment does not match the run outcome (retry-judged or retry-unjudged); not an item-fault record.
 
 state cleared terminal
@@ -79,6 +89,18 @@ event clear_fault
 event explain_status
   input  { ItemID string, Action string, Reason string, RetryID string, SupersedesRunID string, LaneID string, HasWork bool, WorkDone bool, WorkHasCandidate bool, WorkRunID string, RetryLaneWait bool, FaultReason string, FaultDetail string }
   output { Why string, TableReason string, Mover string, WaitingOnRunID string }
+
+event admit_investigation
+  input  { ItemID string, FaultReason string, Committed bool }
+  output { Admitted bool }
+
+event settle_investigation
+  input  { ItemID string, FaultReason string, InvestigationID string, Resolution string }
+  output { Cleared bool }
+
+event withdraw_refused_retry
+  input  { ItemID string, RetryID string, Refusal string }
+  output { Withdrawn bool }
 
 subsystem fault_classification
   rationale:
@@ -146,10 +168,105 @@ subsystem stale_base_settlement
     actor  drain
     code   "holdStaleItemBase in tools/tillr-drain/drain/trunk_repair.go"
 
+subsystem fault_admission
+  rationale:
+    Admits an active fault to its investigation item in the transaction that
+    writes the fault. A committed admission moves the fault to investigating;
+    a failed admission leaves the fault where it is, and the next pass retries
+    it. A failed admission never counts as progress.
+
+  from triage_fault_held on admit_investigation -> investigating
+    guard  InvestigationCommitted
+    actor  drain
+    admission committed
+    code   "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from triage_fault_held on admit_investigation -> triage_fault_held
+    guard   InvestigationNotCommitted
+    actor   drain
+    admission failed
+    witness "admission_retried_next_pass"
+    code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from stale_base_fault_held on admit_investigation -> investigating
+    guard  InvestigationCommitted
+    actor  drain
+    admission committed
+    code   "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from stale_base_fault_held on admit_investigation -> stale_base_fault_held
+    guard   InvestigationNotCommitted
+    actor   drain
+    admission failed
+    witness "admission_retried_next_pass"
+    code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from non_retryable_fault_held on admit_investigation -> investigating
+    guard  InvestigationCommitted
+    actor  drain
+    admission committed
+    code   "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from non_retryable_fault_held on admit_investigation -> non_retryable_fault_held
+    guard   InvestigationNotCommitted
+    actor   drain
+    admission failed
+    witness "admission_retried_next_pass"
+    code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from transient_fault_held on admit_investigation -> investigating
+    guard  InvestigationCommitted
+    actor  drain
+    admission committed
+    code   "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from transient_fault_held on admit_investigation -> transient_fault_held
+    guard   InvestigationNotCommitted
+    actor   drain
+    admission failed
+    witness "admission_retried_next_pass"
+    code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from candidate_fault_held on admit_investigation -> investigating
+    guard  InvestigationCommitted
+    actor  drain
+    admission committed
+    code   "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+  from candidate_fault_held on admit_investigation -> candidate_fault_held
+    guard   InvestigationNotCommitted
+    actor   drain
+    admission failed
+    witness "admission_retried_next_pass"
+    code    "admitItemFaultTx in tools/tillr-drain/drain/item_fault.go"
+
+subsystem investigation_settlement
+  rationale:
+    An admitted fault leaves investigating when its investigation item reaches
+    a finished state. The sweep releases the fault and its blocked_by edge.
+
+  from investigating on settle_investigation -> cleared
+    effect ReleaseInvestigatedFault
+    actor  drain
+    code   "Sweep in tools/tillr-drain/internal/itemfaultclear/itemfaultclear.go"
+
+subsystem refused_retry_withdrawal
+  rationale:
+    Withdraws one refused retry authorization so the planner ignores it. The
+    drain never supplies the missing acknowledgment, and a replaced
+    authorization is left alone.
+
+  from retry_refused on withdraw_refused_retry -> unheld
+    effect  WithdrawRefusedRetryRecord
+    actor   drain
+    witness "refused_retry_withdrawn"
+    code    "withdrawRefusedRetries in tools/tillr-drain/drain/retries.go"
+
 subsystem operator_retry_and_regate
   rationale:
     Operator retry and regate authorizations clear eligible holds atomically
-    and refuse ineligible holds before recording an authorization.
+    and refuse ineligible holds before recording an authorization. An operator
+    or whale may act on an investigating fault before its investigation settles.
 
   from unheld on authorize_retry -> retry_authorized
     guard  CanAuthorizeUnheldRetry
@@ -180,6 +297,30 @@ subsystem operator_retry_and_regate
     witness "retry_authorized_for_candidate_supersession"
     code    "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
 
+  from investigating on authorize_retry -> retry_authorized
+    guard  TransientFaultMatchesRetryRun
+    effect ClearFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from investigating on authorize_retry -> retry_authorized
+    guard  TriageFaultClearableByRetry
+    effect ClearTriageFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from investigating on authorize_retry -> retry_authorized
+    guard  StaleBaseFaultClearableByRetry
+    effect ClearFaultForRetry
+    actor  operator
+    code   "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
+  from investigating on authorize_retry -> investigating
+    guard   CandidateFaultAllowsRetryRecord
+    actor   operator
+    witness "retry_authorized_for_candidate_supersession"
+    code    "AuthorizeRetry in tools/tillr-drain/drain/retries.go"
+
   from retry_refused on authorize_retry -> retry_authorized
     guard  ReplacementAckMatchesOutcome
     effect ReplaceRetryAck
@@ -198,10 +339,17 @@ subsystem operator_retry_and_regate
     actor  operator
     code   "AuthorizeRegate in tools/tillr-drain/drain/retries.go"
 
+  from investigating on authorize_regate -> cleared
+    guard  IsVerifyTriageFault
+    effect ClearVerifyTriageForRegate
+    actor  operator
+    code   "AuthorizeRegate in tools/tillr-drain/drain/retries.go"
+
 subsystem planner_hold_and_retry_evaluation
   rationale:
     Pure planner evaluation of fault holds, transient retry supersession,
-    candidate supersession, and retry acknowledgment refusals.
+    candidate supersession, and retry acknowledgment refusals. Self-loops
+    re-evaluate a hold without changing it, so they are observations.
 
   from transient_fault_held on evaluate_plan -> retry_authorized
     guard  PlanRetrySupersedesTransientFault
@@ -213,6 +361,7 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
+    trigger observation
     witness "hold_evaluated"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
@@ -226,6 +375,7 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
+    trigger observation
     witness "hold_evaluated"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
@@ -233,6 +383,7 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
+    trigger observation
     witness "hold_evaluated"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
@@ -240,6 +391,7 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
+    trigger observation
     witness "hold_evaluated"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
@@ -247,13 +399,14 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanFaultHoldActive
     effect  HoldOnFaultInPlan
     actor   drain
+    trigger observation
     witness "hold_evaluated"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
   from unheld on evaluate_plan -> retry_refused
     guard  PlanRetryRefused
     effect HoldRefusedRetryInPlan
-    actor  operator
+    actor  drain
     code   "ClassifyFaultState in tools/tillr-drain/internal/holdlifecycle/classify.go"
 
   from unheld on evaluate_plan -> retry_authorized
@@ -265,7 +418,8 @@ subsystem planner_hold_and_retry_evaluation
   from retry_refused on evaluate_plan -> retry_refused
     guard   PlanRetryRefused
     effect  HoldRefusedRetryInPlan
-    actor   operator
+    actor   drain
+    trigger observation
     witness "retry_refusal_retained"
     code    "(*planner).planItems in tools/tillr-drain/internal/planner/plan.go"
 
@@ -273,6 +427,7 @@ subsystem planner_hold_and_retry_evaluation
     guard   PlanRetryAuthorized
     effect  AllowRetryInPlan
     actor   drain
+    trigger observation
     witness "retry_ready_in_plan"
     code    "(*planner).planItems in tools/tillr-drain/drain/plan.go"
 
@@ -318,54 +473,59 @@ subsystem dispatch_and_clear
     actor  operator
     code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
 
+  from investigating on clear_fault -> cleared
+    effect ClearActiveFault
+    actor  operator
+    code   "ClearItemFaultHoldBy in tools/tillr-drain/drain/item_fault.go"
+
 subsystem why_explanation
   rationale:
     Read-only explanation projection of hold and retry status in tillr drain why.
 
   from unheld on explain_status -> unheld
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from transient_fault_held on explain_status -> transient_fault_held
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from candidate_fault_held on explain_status -> candidate_fault_held
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from triage_fault_held on explain_status -> triage_fault_held
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from stale_base_fault_held on explain_status -> stale_base_fault_held
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from non_retryable_fault_held on explain_status -> non_retryable_fault_held
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from retry_authorized on explain_status -> retry_authorized
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
 
   from retry_refused on explain_status -> retry_refused
     effect  ExplainHoldOrRetry
-    actor   drain
+    actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
