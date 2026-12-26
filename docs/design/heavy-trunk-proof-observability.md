@@ -1,11 +1,11 @@
 ---
 title: "Heavy trunk proof observability: Observatory live panel, scrolling log viewer, cross-agent footer, Pi popup, and Time-to-Fix-Red metrics"
-status: draft
-stage: DESIGN
+status: accepted
+stage: DECIDED
 owner: mschulkind
 created: 2026-12-22
-updated: 2026-12-25
-next: "Owner settles OQ-HPO1, OQ-HPO2, and OQ-HPO3; then the design seat cuts the five slices into build items"
+updated: 2026-12-26
+next: "Plan seat turns the five slices into build tasks in the companion plan"
 depends_on:
   - docs/design/observatory-control-room.md
   - docs/design/constant-time-critical-paths.md
@@ -20,19 +20,25 @@ depends_on:
 
 > **In short.** Give operators and coding agents real-time, check-level visibility into running, queued, and superseded heavy trunk proofs across Observatory, the cross-agent `tillr-view statusline` footer, and a Pi TUI overlay—backed by a bounded read-only API, a safe byte-cursor log-tail endpoint feeding a pre-built ANSI log viewer, and load-invariant Time-to-Fix-Red (`TTFR`) plus red-trunk drag metrics inside `tillr-view efficiency`.
 
-**Why it matters.** Heavy trunk proofs regularly run for tens of minutes across many declared checks, yet today an operator sees only `proof running 23m` in footers and three summary lines on `/trunk` with no per-check live table, no trigger reason, no queued or superseded proof visibility, and no clickable log viewer. Worse, `tillr` records no episode-level Time-to-Fix-Red (`TTFR`) or red-trunk hold drag, so operators cannot prove whether heavy-proof blocking or decoupled rolling policy helps or hurts net `landings/hr` and recovery speed.
+**Why it matters.** Heavy trunk proofs regularly run for tens of minutes across many declared checks, yet today an operator sees only `proof running 23m` in footers and three summary lines on `/trunk` with no per-check live table, no trigger reason, no queued or superseded proof visibility, and no clickable log viewer. Worse, `tillr` records no episode-level Time-to-Fix-Red (`TTFR`) or red-trunk hold drag, so operators cannot see how net `landings/hr` and recovery speed compare under heavy-proof blocking and decoupled rolling policy.
 
 **The shape.** Five additive slices grounded in the current tree (`20376062`):
 
 - **Producer metadata:** small extensions in `tools/tillr-drain` (`trigger_reason`, `proof_id`, `planned_checks`, `heavy_policy_mode`, and a liveness-checked `heavy-queued.json` intent file).
 - **Bounded read API and log tail:** a constant-time read projection (`GET /api/v1/trunk/heavy-proofs`, `tillr-view heavy-proof --json`) and symlink-safe byte-cursor log-tail reader (`GET /api/v1/trunk/heavy-proofs/{proof_id}/checks/{check_id}/log`, `tillr-view heavy-proof log`).
 - **Observatory live panel:** a **Heavy Trunk Proof** panel on `/trunk` with a pre-built virtualized ANSI log viewer.
-- **Cross-agent footer and Pi popup:** richer `tillr-view statusline` check-progress formatting (`proof 42d4a1d0 11/18 23m`, `(N red)` badge) plus a Pi TUI popup overlay via `ctx.ui.custom(..., { overlay: true })`.
+- **Cross-agent footer and Pi popup:** richer `tillr-view statusline` check-progress formatting (`proof 42d4a1d0 11/18 23m`, `(N red)` badge) plus a Pi TUI popup overlay, opened with `/tillr-proof`, via `ctx.ui.custom(..., { overlay: true })`.
 - **`TTFR` and red-trunk drag metrics:** wall and load-invariant `jail_cpu_sec` `TTFR` plus disjoint red-trunk drag and policy-regime comparisons added to the landed `tillr-view efficiency` engine. An episode counts as repaired by code only when a record ties a landing to each check that failed.
 
 **Origin.** Saved idea [`item-idea-31c93e33e1`](../ideas/item-idea-31c93e33e1.txt) (2026-12-22). It asks to be coordinated with `item-idea-74e870c15d`, now designed in [Cgroup-scoped AIMD and efficiency telemetry](./cgroup-aimd-and-efficiency-telemetry.md), and `item-request-dbf0fd90cc`, which that design treats as [Drain efficiency metrics](./drain-efficiency-metrics.md).
 
-**Needs your ruling:** Three open owner questions—[`OQ-HPO1`](#OQ-HPO1) (the Pi popup slash-command name and namespace), [`OQ-HPO2`](#OQ-HPO2) (how headline `TTFR` separates verified code repair from quarantines, reruns, and overlapping red checks), and [`OQ-HPO3`](#OQ-HPO3) (the evidence standard for blocking-vs-rolling policy comparisons: descriptive observational summaries only versus a controlled comparison before claiming a policy helped or hurt). Every other mechanism below (`D-HPO1` through `D-HPO8`) is a **designer decision that the owner may overturn**.
+**Status:** 2026-12-26. Nothing is built. The five slices are ready for the `plan` seat.
+
+**Needs your ruling:** None. Everything below is a **designer decision that the owner may overturn**: the mechanisms `D-HPO1` through `D-HPO8`, and three choices settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents):
+
+- [`OQ-HPO1`](#OQ-HPO1): the Pi popup opens with `/tillr-proof`.
+- [`OQ-HPO2`](#OQ-HPO2): the headline `TTFR` is the time from first red proof until trunk clears by any means, always shown beside the time for recorded code repairs.
+- [`OQ-HPO3`](#OQ-HPO3): the blocking-vs-rolling comparison shows the measured difference and never says a policy caused it. The saved idea asks whether a policy "improved or degraded" delivery, so this answers less than it asks; [Section 6.2](#62-red-trunk-drag-and-blocking-vs-rolling-policy-comparison-d-hpo7) says why.
 
 ---
 
@@ -163,10 +169,11 @@ Per the owner's saved intent, **do not hand-roll virtualized ANSI log scrolling*
 
 ### 5.2 Pi-Native TUI Popup Dialog (`D-HPO5`)
 
-*Designer decision (2026-12-22; owner may overturn); slash command name awaits [`OQ-HPO1`](#OQ-HPO1).*
+*Designer decision (2026-12-22, revised 2026-12-26; owner may overturn).*
 
 Extend `yolo-packs/tillr/files/extensions/` (co-located with `tillr-status.ts`, sharing its store-discovery and zero-direct-SQLite invariant) with an interactive Pi TUI overlay component:
 
+- **Command ([`OQ-HPO1`](#OQ-HPO1)):** `/tillr-proof` opens the overlay and takes no arguments. With no proof running, it opens on the most recent ended proof and the header says none is running; with no recorded proof at all, it says so. `/tillr-status` keeps its existing arguments (`on | off | refresh | inspect`). `/tillr` stays unregistered, so a later overlay covering lanes and the queue can take that name.
 - **Overlay mechanism:** Uses Pi's `ctx.ui.custom(factory, { overlay: true, ... })` API so the popup renders as a floating interactive TUI modal and closes cleanly without emitting any user/assistant messages into the conversation transcript. In headless or RPC sessions where `ctx.ui.custom` is unavailable (or when `.tillr/state.db` is absent), it notifies cleanly via `ctx.ui.notify` and exits without throwing.
 - **Data transport (zero direct SQLite):** Shells out via async `execFile` exclusively to `tillr-view heavy-proof --store <path> --json` (every `2000ms` while open) and `tillr-view heavy-proof log --store <path> --proof <id> --check <id> --tail-bytes 32768` / `--after <offset>` (every `1500ms` while the selected check is active and follow mode is on), tearing down all timers and child processes on `Esc`/`q` or session shutdown.
 - **Layout & keybindings:**
@@ -182,7 +189,7 @@ Extend `yolo-packs/tillr/files/extensions/` (co-located with `tillr-status.ts`, 
 
 ### 6.1 Red-Trunk Episode Model, Repair Provenance, and `TTFR` Accounting (`D-HPO6`)
 
-*Designer decision (2026-12-22, revised 2026-12-25; owner may overturn); headline aggregation awaits [`OQ-HPO2`](#OQ-HPO2).*
+*Designer decision (2026-12-22, revised 2026-12-26; owner may overturn).*
 
 A **red-trunk episode** is derived deterministically from recorded store events, landing/quarantine records, and `telemetry.db` cgroup CPU counters, keeping **proof outcome** strictly separate from **repair provenance**:
 
@@ -215,16 +222,28 @@ A **red-trunk episode** is derived deterministically from recorded store events,
      - The check and each of its failing selectors ran, enabled, and passed in the closing proof.
   5. `unattributed_green`: every other green close. This covers an unrelated ordinary landing, a hand-made fix or revert with no link, an external commit or rewrite, an episode where only some checks have links, and a failing check that did not run in the closing proof.
 
-  Only class 4 enters `ttfr_code_repaired`. **An `unattributed_green` episode counts only toward `ttfr_time_to_green`,** and no other series.
+  Only class 4 enters `ttfr_code_repaired`. **An `unattributed_green` episode counts toward the headline `ttfr` and `ttfr_time_to_green`,** and never toward the repair, mitigation or rerun series.
 
   **What a reader can check.** Each episode stores `repair_links[]` (`check_id`, `evidence_kind`, event sequence, `item_id`, landing commit) and, when unattributed, `unlinked_checks[]` with a reason for each. A link shows that the change was made for that failure. It does not prove that the change was the cause of the pass, and the field help says so. Links name checks, not single tests, so a fix for one test in a check also links that check's other failures; `link_granularity: "check"` states this.
 
   Some real repairs, mostly ones made by hand, will be reported as unattributed. That is the intended error: `ttfr_code_repaired` may miss a repair but does not claim one without a record. `unattributed_count` is shown beside the median so the size of the gap is visible.
-- **Distinct summary series:** Project **`ttfr_time_to_green`** (all episodes closing with `resolution_outcome == "green_proof"`, regardless of provenance), **`ttfr_code_repaired`** (strictly `repair_provenance == "code_repaired"`), **`ttfr_mitigated`** (`quarantined_then_green` and `mitigated_without_green`), and **`ttfr_rerun_cleared`** (`rerun_cleared`). Which series serves as the primary headline awaits [`OQ-HPO2`](#OQ-HPO2).
-- **Mandatory provenance verification cases (Slice 5):** Unit and integration tests must explicitly verify:
+- **Headline and breakdown ([`OQ-HPO2`](#OQ-HPO2)):** The headline is **`ttfr`** *(coined here)*: `t_resolve - t_red` over every closed episode, whatever its class. The saved idea defines the metric this way: "from first red heavy proof to green proof (or acquittal/quarantine)". It measures one continuous stretch of red trunk, so overlapping failures give one episode, not several. Four narrower series sit under it:
+
+  | Series | Episodes counted |
+  | :--- | :--- |
+  | `ttfr_time_to_green` | `resolution_outcome` is `green_proof`, whatever the class |
+  | `ttfr_code_repaired` | `code_repaired` only |
+  | `ttfr_mitigated` | `quarantined_then_green` and `mitigated_without_green` |
+  | `ttfr_rerun_cleared` | `rerun_cleared` only |
+
+  - Each series reports its episode count, median and P90. A series with no episodes reports a count of `0` and `null` times, never a time of `0`.
+  - **The headline is never shown alone.** Disabling a failing test also clears trunk, and quickly, so a low headline does not by itself mean fast repair. Every surface that prints `ttfr` prints the `ttfr_code_repaired` median and the episode count of each class beside it.
+  - An episode belongs to the query window that contains its `t_resolve`.
+  - Per-check red times appear in an episode's detail, not in the summary.
+- **Mandatory provenance verification cases (Slice 5):** Every case that closes an episode also updates the headline `ttfr`. Unit and integration tests must explicitly verify:
   - *Passing rerun:* a red proof on `red_tip_sha` followed by a green rerun on `red_tip_sha` (zero intervening code landings) classifies as `resolution_outcome: "green_proof"`, `repair_provenance: "rerun_cleared"`, updates `ttfr_time_to_green` and `ttfr_rerun_cleared`, and leaves `ttfr_code_repaired` unchanged.
   - *Green after quarantine:* a red proof failing check/selector `X`, followed by a quarantine/disable landing (`disable-main-*` or `disabled-tests.json` addition for `X`) and a subsequent green heavy proof where `X` is skipped/disabled, classifies as `resolution_outcome: "green_proof"`, `repair_provenance: "quarantined_then_green"`, updates `ttfr_mitigated` and `ttfr_time_to_green`, and leaves `ttfr_code_repaired` unchanged.
-  - *Unrelated landing:* flaky check `X` fails, an ordinary item with no repair link lands and changes `tree_sha`, and `X` runs enabled and passes in the next proof. This classifies as `unattributed_green`, updates only `ttfr_time_to_green`, leaves `ttfr_code_repaired` unchanged, and lists `X` in `unlinked_checks[]`. The case repeats with the unrelated item touching a file that `X` reads, with the same result.
+  - *Unrelated landing:* flaky check `X` fails, an ordinary item with no repair link lands and changes `tree_sha`, and `X` runs enabled and passes in the next proof. This classifies as `unattributed_green`, updates `ttfr_time_to_green` and no other narrower series, leaves `ttfr_code_repaired` unchanged, and lists `X` in `unlinked_checks[]`. The case repeats with the unrelated item touching a file that `X` reads, with the same result.
   - *Partly linked:* checks `X` and `Y` fail, a fixer linked only to `X` lands, and both pass. This classifies as `unattributed_green`, with `Y` in `unlinked_checks[]`.
   - *Linked landing that did not work:* a fixer linked to `X` lands, the next proof still fails `X`, then an unrelated change lands and `X` passes. This classifies as `unattributed_green`, because the only linked landing is not after `last_red_tip`.
   - *Fixer closed by a passing rerun:* a fixer for `X` ends with `drain.fixer-proved` and no landing of its own. This never classifies as `code_repaired`.
@@ -240,7 +259,7 @@ A **red-trunk episode** is derived deterministically from recorded store events,
 
 ### 6.2 Red-Trunk Drag and Blocking-vs-Rolling Policy Comparison (`D-HPO7`)
 
-*Designer decision (2026-12-22, revised 2026-12-25; owner may overturn); policy-comparison evidence standard awaits [`OQ-HPO3`](#OQ-HPO3).*
+*Designer decision (2026-12-22, revised 2026-12-26; owner may overturn).*
 
 Within any query window `[t_0, t_1]` (default `24h`, `7d`, `30d`, or explicit `--since`/`--until`), project:
 
@@ -259,8 +278,11 @@ Within any query window `[t_0, t_1]` (default `24h`, `7d`, `30d`, or explicit `-
    - Idle lane opportunity cost while blocked is surfaced separately via `idle_reasons.trunk_repair_lock` from [Observatory Control Room Section 5.2](./observatory-control-room.md#52-per-pass-slot-capacity-attribution), keeping wall opportunity cost cleanly separated from burned CPU.
 4. **Blocking vs. Decoupled-Rolling policy stratification (`policy_comparison`):**
    - Stratify observed windows by `heavy_policy_mode` (`blocking` vs `decoupled_rolling`, stamped by `D-HPO1` plus a lightweight `drain.policy-changed` event whenever effective mode toggles).
-   - For each regime, record raw per-regime facts and sample sizes: `observed_hours`, `completed_episodes`, `landings_count`, `net_landings_per_hr`, `net_landings_per_jail_cpu_hr` (load-invariant throughput), `ttfr_code_repaired_wall_p50_sec`, `ttfr_code_repaired_jail_cpu_p50_sec`, `ttfr_time_to_green_wall_p50_sec`, `held_landings_per_hr`, and `red_trunk_wasted_cpu_pct`, alongside confounding-context metadata (`median_target_lanes`, active `backend_profiles[]`, and `declared_check_count_range`).
-   - **Evidence standard deferred to owner ([`OQ-HPO3`](#OQ-HPO3)):** Screening out small sample counts alone cannot prove that a policy *caused* faster or slower delivery because workload mix, lane targets, quotas, and test suites drift across windows. Whether `tillr-view efficiency` and Observatory report **descriptive observational summaries only** (never issuing an automated causal "improved/degraded" verdict), require a **controlled comparison protocol** before making any impact claim, or emit an observational delta after a chosen sample floor is left open in [`OQ-HPO3`](#OQ-HPO3).
+   - For each regime, record raw per-regime facts and sample sizes: `observed_hours`, `completed_episodes`, `landings_count`, `net_landings_per_hr`, `net_landings_per_jail_cpu_hr` (load-invariant throughput), `ttfr_wall_p50_sec`, `ttfr_code_repaired_wall_p50_sec`, `ttfr_code_repaired_jail_cpu_p50_sec`, `ttfr_time_to_green_wall_p50_sec`, `held_landings_per_hr`, and `red_trunk_wasted_cpu_pct`, alongside confounding-context metadata (`median_target_lanes`, active `backend_profiles[]`, and `declared_check_count_range`).
+   - An episode during which the mode changed belongs to neither regime and is counted in `mixed_policy_episodes`. An episode whose mode is `"unknown"` is counted in `unknown_policy_episodes`.
+   - **What the comparison may claim ([`OQ-HPO3`](#OQ-HPO3)):** It shows both regimes side by side with the numeric difference for each metric, labeled "observed difference, not proof of cause". It never says that a policy improved or degraded delivery, at any sample size. The two regimes ran at different times, with different work, lane targets, quotas and test suites, and a larger sample does not remove those differences. The adopted principle [`truthful-observable-state`](../operating-principles.md#adopted-general-principles) allows only claims that trace back to recorded events, and no recorded event says why a rate changed.
+   - **Small samples:** A regime with fewer than `3` completed episodes or less than `6` observed hours carries `low_sample: true`, and every surface shows that caution beside its numbers. The flag changes the label only; it hides nothing. A regime with no data reports `null` metrics and no difference.
+   - **Getting a causal answer:** An operator can alternate the two modes over matched periods and read each period with `--since` and `--until`. This design adds no way to mark or schedule such an experiment.
 
 ### 6.3 Shared `tillr-view efficiency` Seam (`D-HPO8`)
 
@@ -288,51 +310,14 @@ Within any query window `[t_0, t_1]` (default `24h`, `7d`, `30d`, or explicit `-
 **What done looks like:**
 1. While a heavy proof runs on `tillr` itself, `/trunk` shows the live proof target vs. `HEAD` vs. `refs/tillr/green`, trigger reason, elapsed wall & jail-CPU, queued/superseded proofs, and a live-updating per-check table where clicking any running or completed check opens a smooth pre-built ANSI scrolling log viewer.
 2. `tillr-view statusline` (and Pi's below-editor widget) displays `proof <sha> <done>/<total> <age>` (plus `(<n> red)` when failures appear) identically in Pi, Claude Code, and any shell.
-3. Invoking the Pi popup slash command opens an interactive TUI overlay showing live proof checks, active `fixer-main-*` items, held `trunk-already-red` count, and a scrollable live log tail without adding a single message to the conversation transcript.
-4. `tillr-view efficiency --json` and Observatory `/performance` + `/trunk` report completed and ongoing `TTFR` (wall and load-invariant `jail_cpu_sec`) separating `ttfr_code_repaired` from `ttfr_time_to_green`, `ttfr_mitigated`, and `ttfr_rerun_cleared` (verified with the passing-rerun, green-after-quarantine and unrelated-landing test cases), the recorded link behind every episode counted as a code repair, per-episode red-check and fixer-attempt counts, `trunk-already-red` hold counts and disjoint wall/CPU drag, and blocking-vs-rolling regime metrics under the evidence standard settled in [`OQ-HPO3`](#OQ-HPO3).
+3. Running `/tillr-proof` in Pi opens an interactive TUI overlay showing live proof checks, active `fixer-main-*` items, held `trunk-already-red` count, and a scrollable live log tail without adding a single message to the conversation transcript.
+4. `tillr-view efficiency --json` and Observatory `/performance` + `/trunk` report completed and ongoing `TTFR` (wall and load-invariant `jail_cpu_sec`), with the headline `ttfr` always beside `ttfr_code_repaired` and the class counts, and `ttfr_code_repaired` kept separate from `ttfr_time_to_green`, `ttfr_mitigated`, and `ttfr_rerun_cleared` (verified with the passing-rerun, green-after-quarantine and unrelated-landing test cases), the recorded link behind every episode counted as a code repair, per-episode red-check and fixer-attempt counts, `trunk-already-red` hold counts and disjoint wall/CPU drag, and blocking-vs-rolling regime metrics with their observed differences and no claim of cause.
 
 ---
 
 ## 8. Open Questions
 
-1. <a id="OQ-HPO1"></a>💬 **[`OQ-HPO1`](#OQ-HPO1)** — Which slash command should open the Pi heavy-proof popup dialog in `yolo-packs/tillr`?
-
-   - **Option A:** Register `/tillr-proof` for the heavy-proof overlay, keep `/tillr-status` (`on | off | refresh | inspect`) unchanged, and register the overlay as the default `TillrInspectorHook` so `/tillr-status inspect` also opens it. *Pros:* narrow, self-explanatory command that does not claim the broad `/tillr` root namespace before a multi-tab Pi control room exists. *Cons:* slightly longer to type than `/tillr`.
-   - **Option B:** Register `/tillr` as the primary interactive Pi overlay command (opening directly to Heavy Proof today, with `/tillr proof` as an alias and room for future tabs like lanes, queue, and efficiency). *Pros:* shortest command name and single memorable entry point. *Cons:* sets an expectation of a broader multi-tab Pi TUI immediately.
-   - **Option C:** Add `/tillr-status proof` as a subcommand under the existing `/tillr-status` command only (no new top-level slash command). *Pros:* zero new top-level commands. *Cons:* awkward to type frequently during red-trunk triage.
-
-   <!-- vantage: question id=OQ-HPO1 leaning="Option A: /tillr-proof plus wiring as the default TillrInspectorHook keeps the command focused and avoids claiming the broad /tillr namespace prematurely." -->
-
-   _Leaning:_ Option A: `/tillr-proof` plus wiring as the default `TillrInspectorHook` keeps the command focused and avoids claiming the broad `/tillr` namespace prematurely.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-2. <a id="OQ-HPO2"></a>💬 **[`OQ-HPO2`](#OQ-HPO2)** — How should headline `TTFR` handle overlapping red checks and separate verified code repair from quarantines and passing reruns?
-
-   - **Option A:** Use **whole-trunk episode `TTFR`** (`t_red` to trunk clear) as the headline metric (with per-check `TTFR` in the breakdown), and **split headline summary stats by repair provenance** ([Section 6.1](#61-red-trunk-episode-model-repair-provenance-and-ttfr-accounting-d-hpo6)): primary **`ttfr_code_repaired`** (strictly `repair_provenance == "code_repaired"`, requiring a recorded repair link from a non-quarantine landing to every failing check, and un-disabled passing execution of every failing check/unit) reported beside **`ttfr_time_to_green`** (any passing proof, and the only series that counts a green with no recorded repair), **`ttfr_mitigated`** (`quarantined_then_green`, `quarantined`, `acquitted`), and **`ttfr_rerun_cleared`** (passing rerun without a code landing). *Pros:* matches actual `refs/tillr/green` outage duration while preventing flaky reruns, unrelated landings, or test-disabling followed by a green proof from silently improving the repair metric. *Cons:* displays distinct repair vs. time-to-green series, and leaves hand-made fixes with no recorded link out of the repair series.
-   - **Option B:** Label the sole headline metric **Time-to-Green-Proof (`ttfr_time_to_green`)** across all resolutions (green proof after code repair, green proof after quarantine, passing rerun, or direct acquittal/quarantine), keeping `repair_provenance` strictly on per-episode rows rather than splitting headline summaries. *Pros:* single honest headline number matching time until trunk clears without claiming code-repair causality. *Cons:* does not separate genuine repair speed from test disabling or flake reruns at the top level.
-   - **Option C:** Report per-check `TTFR` (time each individual failing check stays red, split by `repair_provenance`) as the sole headline metric instead of whole-trunk episode `TTFR`. *Pros:* isolates independent regressions when two unrelated checks fail concurrently. *Cons:* hides continuous trunk outage length when overlapping regressions keep `refs/tillr/green` stalled back-to-back.
-
-   <!-- vantage: question id=OQ-HPO2 leaning="Option A: whole-trunk episode TTFR splitting verified ttfr_code_repaired from ttfr_time_to_green, ttfr_mitigated, and ttfr_rerun_cleared matches refs/tillr/green outages while preventing passing reruns, unrelated landings and green-after-quarantine from counting as repairs." -->
-
-   _Leaning:_ Option A: whole-trunk episode `TTFR` splitting verified `ttfr_code_repaired` from `ttfr_time_to_green`, `ttfr_mitigated`, and `ttfr_rerun_cleared` matches `refs/tillr/green` outages while preventing passing reruns, unrelated landings and green-after-quarantine from counting as repairs.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
-
-3. <a id="OQ-HPO3"></a>💬 **[`OQ-HPO3`](#OQ-HPO3)** — What evidence standard should `tillr-view efficiency` and Observatory require for comparing heavy-proof `blocking` vs. `decoupled_rolling` policies?
-
-   - **Option A:** **Descriptive observational comparisons only (no causal verdict).** Stratify windows by `heavy_policy_mode` and display per-regime metrics (`net_landings_per_hr`, `net_landings_per_jail_cpu_hr`, `TTFR`, hold drag, sample sizes, and confounding context such as lane target, backend profile, and check count), explicitly labelled as observational/non-causal with a low-sample caution when counts are small; never render an automated *"policy improved/degraded delivery speed"* verdict. *Pros:* immediately useful for operator inspection without making unsupported causal claims from confounded before/after windows. *Cons:* proving causality requires an external controlled experiment run by the operator.
-   - **Option B:** **Require a controlled comparison protocol before claiming either policy helped or hurt.** Show raw per-regime totals only by default, and enable cross-regime impact deltas/verdicts only over explicitly marked controlled experiments (for example, alternating ABAB regime windows with matched lane target, backend profile, and active declared check set). *Pros:* enforces causal rigor before attributing throughput or `TTFR` shifts to policy. *Cons:* adds experiment-marking plumbing and delays cross-regime comparison summaries until a controlled trial is run.
-   - **Option C:** **Observational delta/verdict after a minimum sample floor** (such as `>= 3` completed red episodes and `>= 6h` observed per regime, or another owner-set threshold), surfacing a direct improved/degraded indicator once both regimes clear the floor. *Pros:* automatic dashboard verdict once enough historical data accumulates. *Cons:* sample-size thresholds alone do not control for workload, test-suite, or quota confounders and can attribute unrelated changes to heavy-proof policy.
-
-   <!-- vantage: question id=OQ-HPO3 leaning="Option A: report descriptive per-regime observational comparisons with explicit sample sizes and confounding context, and never emit automated causal improved/degraded verdicts without a controlled experiment." -->
-
-   _Leaning:_ Option A: report descriptive per-regime observational comparisons with explicit sample sizes and confounding context, and never emit automated causal "improved/degraded" verdicts without a controlled experiment.
-
-   **Answer:**
-   > _(empty, fill in when decided)_
+None. [`OQ-HPO1`](#OQ-HPO1), [`OQ-HPO2`](#OQ-HPO2) and [`OQ-HPO3`](#OQ-HPO3) are settled in the [Decision Ledger](#decision-ledger) as designer decisions, which the owner may overturn.
 
 ---
 
@@ -344,13 +329,13 @@ Within any query window `[t_0, t_1]` (default `24h`, `7d`, `30d`, or explicit `-
 | <a id="D-HPO2"></a>`D-HPO2` | Bounded constant-time read projection (`GET /api/v1/trunk/heavy-proofs`, `tillr-view heavy-proof --json`), symlink-confined byte-cursor log-tail API/CLI (`.../log`), and `heavy-proof` WS invalidation ([Section 3](#3-bounded-read-projection-log-tail-api-and-cli-d-hpo2)) | Designer decision (2026-12-22, revised 2026-12-25; owner may overturn) | Builds on the landed `heavy_proof_summary` row, bounds every other `drain.heavy-progress` read, keeps `/api/v1/ws` invalidation-only, and prevents arbitrary path traversal. |
 | <a id="D-HPO3"></a>`D-HPO3` | Live Heavy Trunk Proof panel on Observatory `/trunk` (clickable summary on Pulse per `D-OCR9`) using `@melloware/react-logviewer` (with `@xterm/xterm` verified fallback if React 19 peer deps conflict) ([Section 4](#4-observatory-live-heavy-proof-panel--pre-built-log-viewer-d-hpo3)) | Designer decision (2026-12-22; owner may overturn) | Honors owner intent to use a maintained pre-built virtualized ANSI log viewer rather than hand-rolling one, while safeguarding React 19 build compatibility. |
 | <a id="D-HPO4"></a>`D-HPO4` | Backward-compatible `tillr-view statusline` upgrade (`proof <sha> <done>/<total> <age>` and `(<n> red)` when failing checks appear) preserving `tillr-status.ts` exported seams ([Section 5.1](#51-cross-agent-footer-progress-tillr-view-statusline-d-hpo4)) | Designer decision (2026-12-22; owner may overturn) | Single producer delivers identical progress across Pi, Claude Code, and any shell without breaking existing consumers. |
-| <a id="D-HPO5"></a>`D-HPO5` | Pi TUI popup overlay via `ctx.ui.custom(..., { overlay: true })` shelling out exclusively to `tillr-view heavy-proof` (zero direct SQLite) and wired as default `TillrInspectorHook` ([Section 5.2](#52-pi-native-tui-popup-dialog-d-hpo5)) | Designer decision (2026-12-22; owner may overturn) | Keeps conversation transcripts clean, respects `tillr-status.ts`'s zero-direct-SQLite boundary, and degrades safely in headless/RPC hosts. |
-| <a id="D-HPO6"></a>`D-HPO6` | Deterministic red-trunk episode state machine separating proof outcome (`resolution_outcome`) from repair provenance. `code_repaired` needs a recorded repair link for every failing check; a green with no such link is `unattributed_green` and counts only toward `ttfr_time_to_green`. Explicit left/right censoring (`open_episode`) and the `D-AIMD3` evidence states for jail CPU ([Section 6.1](#61-red-trunk-episode-model-repair-provenance-and-ttfr-accounting-d-hpo6)) | Designer decision (2026-12-22, revised 2026-12-25; owner may overturn) | Prevents passing reruns, unrelated landings and green proofs after quarantine from counting as repairs, avoids right-censoring bias during live outages, and never fabricates CPU when cgroup counters are absent. |
-| <a id="D-HPO7"></a>`D-HPO7` | Disjoint red-trunk CPU drag buckets (`wasted_gate_and_replay`, `fixer_and_revert`, `red_and_superseded_proof`), deduplicated calendar hold wall time, and per-regime `heavy_policy_mode` stratification with sample counts and confounding metadata, summed from `drain.lane-cpu` alone ([Section 6.2](#62-red-trunk-drag-and-blocking-vs-rolling-policy-comparison-d-hpo7)) | Designer decision (2026-12-22, revised 2026-12-25; owner may overturn) | Eliminates double-counting across concurrent held items and records raw per-regime facts without hardcoding a causal evidence standard ahead of [`OQ-HPO3`](#OQ-HPO3). |
+| <a id="D-HPO5"></a>`D-HPO5` | Pi TUI popup overlay via `ctx.ui.custom(..., { overlay: true })` shelling out exclusively to `tillr-view heavy-proof` (zero direct SQLite) and wired as default `TillrInspectorHook` ([Section 5.2](#52-pi-native-tui-popup-dialog-d-hpo5)) | Designer decision (2026-12-22, revised 2026-12-26; owner may overturn) | Keeps conversation transcripts clean, respects `tillr-status.ts`'s zero-direct-SQLite boundary, and degrades safely in headless/RPC hosts. |
+| <a id="D-HPO6"></a>`D-HPO6` | Deterministic red-trunk episode state machine separating proof outcome (`resolution_outcome`) from repair provenance. `code_repaired` needs a recorded repair link for every failing check; a green with no such link is `unattributed_green` and never counts as a repair. Explicit left/right censoring (`open_episode`) and the `D-AIMD3` evidence states for jail CPU ([Section 6.1](#61-red-trunk-episode-model-repair-provenance-and-ttfr-accounting-d-hpo6)) | Designer decision (2026-12-22, revised 2026-12-26; owner may overturn) | Prevents passing reruns, unrelated landings and green proofs after quarantine from counting as repairs, avoids right-censoring bias during live outages, and never fabricates CPU when cgroup counters are absent. |
+| <a id="D-HPO7"></a>`D-HPO7` | Disjoint red-trunk CPU drag buckets (`wasted_gate_and_replay`, `fixer_and_revert`, `red_and_superseded_proof`), deduplicated calendar hold wall time, and per-regime `heavy_policy_mode` stratification with sample counts and confounding metadata, summed from `drain.lane-cpu` alone ([Section 6.2](#62-red-trunk-drag-and-blocking-vs-rolling-policy-comparison-d-hpo7)) | Designer decision (2026-12-22, revised 2026-12-26; owner may overturn) | Eliminates double-counting across concurrent held items and records per-regime facts without claiming cause ([`OQ-HPO3`](#OQ-HPO3)). |
 | <a id="D-HPO8"></a>`D-HPO8` | Add a `red_trunk` sub-object to the landed efficiency engine in `tools/tillr-view/efficiency.go`, and through it to `GET /api/v1/efficiency` and Observatory `/performance` + `/trunk` once tasks `ef1b`, `ef2` and `ef3` land, respecting [`OQ-OR1`](../reference/observatory-redesign.md#usage-without-dollar-prices) on HTML pages ([Section 6.3](#63-shared-tillr-view-efficiency-seam-d-hpo8)) | Designer decision (2026-12-22, revised 2026-12-25; owner may overturn) | One computation serves this idea, `item-idea-74e870c15d` and `item-request-dbf0fd90cc`, with no duplicate command, route or package. |
-| [`OQ-HPO1`](#OQ-HPO1) | Pi heavy-proof popup slash command name (`/tillr-proof` vs `/tillr` vs `/tillr-status proof`) | Open (unsettled; designer leaning Option A) | Genuine product/UX naming call left open in the saved idea. |
-| [`OQ-HPO2`](#OQ-HPO2) | Headline `TTFR` handling of overlapping red checks and repair provenance (`ttfr_code_repaired` vs `ttfr_time_to_green` vs per-check) | Open (unsettled; designer leaning Option A) | Genuine metric-policy call affecting whether test disabling, passing reruns or unrelated landings can mask slow code repairs. |
-| [`OQ-HPO3`](#OQ-HPO3) | Evidence standard for blocking-vs-rolling heavy-proof policy comparisons (descriptive observational only vs controlled protocol vs observational threshold) | Open (unsettled; designer leaning Option A) | Sample-size thresholds alone cannot prove policy causality across confounded windows; requires an explicit policy ruling. |
+| <a id="OQ-HPO1"></a>[`OQ-HPO1`](#OQ-HPO1) | Open the Pi heavy-proof popup with `/tillr-proof`, and make it the default `/tillr-status inspect` view ([Section 5.2](#52-pi-native-tui-popup-dialog-d-hpo5)) | Designer decision, 2026-12-26 (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn) | The saved idea offers `/tillr` and `/tillr-proof` as examples, so either name satisfies it, and a rename is cheap. `/tillr` is rejected for now because it suggests a wider control room that does not exist. A `/tillr-status proof` subcommand is rejected because it is slow to type during a red trunk. |
+| <a id="OQ-HPO2"></a>[`OQ-HPO2`](#OQ-HPO2) | The headline `ttfr` covers the whole red episode, however trunk cleared, and is always shown beside `ttfr_code_repaired` and the episode count of each class ([Section 6.1](#61-red-trunk-episode-model-repair-provenance-and-ttfr-accounting-d-hpo6)) | Designer decision, 2026-12-26 (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn) | The saved idea defines the metric as ending at a green proof "or acquittal/quarantine". Making `ttfr_code_repaired` the headline is rejected because it departs from that definition and leaves out every episode with no recorded repair link. A headline without its breakdown is rejected because disabling a test would look like a fast repair. Per-check time as the headline is rejected because it hides how long trunk stayed red. |
+| <a id="OQ-HPO3"></a>[`OQ-HPO3`](#OQ-HPO3) | The policy comparison shows observed differences with sample sizes and context, and never claims that a policy caused them ([Section 6.2](#62-red-trunk-drag-and-blocking-vs-rolling-policy-comparison-d-hpo7)) | Designer decision, 2026-12-26 (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn) | The adopted principle [`truthful-observable-state`](../operating-principles.md#adopted-general-principles) decides this. A verdict after a minimum sample is rejected because sample size does not control for workload, lane target or test-suite changes. Tooling for controlled experiments is rejected for now; an operator can run one with `--since` and `--until`. |
 
 ---
 
@@ -360,23 +345,21 @@ Within any query window `[t_0, t_1]` (default `24h`, `7d`, `30d`, or explicit `-
 
 - **Theme:** Trunk Observability & Efficiency
 
-Operators and coding agents currently have to inspect raw files or wait blindly while heavy trunk proofs run for tens of minutes, and `tillr` lacks episode-level Time-to-Fix-Red and red-trunk hold drag metrics to evaluate blocking versus rolling heavy-proof policies. Once the owner settles the three open questions on the Pi popup command name, the headline Time-to-Fix-Red provenance policy, and the blocking-versus-rolling comparison evidence standard, this design-seat follow-up folds those rulings into the design and companion plan and cuts the work into five small, file-fenced build items covering producer metadata, the bounded proof and log-tail read surfaces, the Observatory panel with a pre-built ANSI log viewer, the cross-agent footer and Pi popup overlay, and the shared efficiency metrics.
+Operators and coding agents currently have to inspect raw files or wait blindly while heavy trunk proofs run for tens of minutes, and `tillr` has no Time-to-Fix-Red or red-trunk hold metrics. The design is settled. What remains is to turn its five slices into small, file-fenced build tasks in the companion plan.
 
 **Outcomes:**
 
-- Record the owner's rulings on all three open questions and advance the design document to accepted status.
-- Emit five ordered, testable build items carrying provenance from the saved idea, including passing-rerun, green-after-quarantine and unrelated-landing test cases for the repair metric.
-- Refresh the companion implementation plan and clear the roadmap's open-decision hold in the same commit.
+- Write five ordered, testable build tasks: producer metadata, the bounded proof and log-tail read surfaces, the Observatory panel with a pre-built ANSI log viewer, the cross-agent footer and Pi popup, and the efficiency metrics.
+- Replace the companion plan seed with those tasks.
 
 **Agent Details:**
 
-- **Ref:** [Section 2](#2-producer-metadata-and-queued-proof-contract-d-hpo1) through [Section 8](#8-open-questions) and [the companion plan seed](./heavy-trunk-proof-observability-plan.md).
-- **Where:** `docs/design/heavy-trunk-proof-observability.md`, `docs/design/heavy-trunk-proof-observability-plan.md`, and `docs/roadmap.md`.
-- **Verify:** Run `uvx vantage-check` on all touched Markdown documents and confirm every emitted build item has a disjoint path fence, testable acceptance criteria (including the passing-rerun, green-after-quarantine and unrelated-landing cases for Slice 5), `from="item-idea-31c93e33e1"`, and explicit `blocked_by` ordering.
+- **Ref:** [Section 2](#2-producer-metadata-and-queued-proof-contract-d-hpo1) through [Section 7](#7-failure-modes-concurrency-and-what-done-looks-like) and [the companion plan seed](./heavy-trunk-proof-observability-plan.md).
+- **Where:** `docs/design/heavy-trunk-proof-observability.md` and `docs/design/heavy-trunk-proof-observability-plan.md`.
+- **Verify:** Run `uvx vantage-check` on the touched documents and `tillr item sync --check-plan` on the companion plan.
 
 <!-- tillr: item id="item-design-heavy-proof-observability-slices" seat="design" from="item-idea-31c93e33e1" paths="docs/design/heavy-trunk-proof-observability.md,docs/design/heavy-trunk-proof-observability-plan.md,docs/roadmap.md" prose="2" -->
 
-- **c1:** [`OQ-HPO1`](#OQ-HPO1), [`OQ-HPO2`](#OQ-HPO2), and [`OQ-HPO3`](#OQ-HPO3) are settled in the [Decision Ledger](#decision-ledger) with dated owner rulings, folded into the body sections, and the frontmatter transitions to `status: accepted` and `stage: DECIDED`.
-- **c2:** Five build-seat item blocks carrying `from="item-idea-31c93e33e1"` are added in dependency order, covering heavy-proof producer metadata and `heavy-queued.json`, bounded read projection and safe log-tail HTTP/CLI faces, the Observatory `/trunk` live heavy-proof panel with a pre-built virtualized ANSI log viewer, the `tillr-view statusline` check-progress upgrade and Pi popup overlay, and `TTFR` (separating `repair_provenance` from `resolution_outcome`, with a recorded repair link required for `code_repaired` and test cases for a passing rerun, green after quarantine, and an unrelated landing that must classify as `unattributed_green`), red-trunk drag, and blocking-vs-rolling policy metrics under the settled [`OQ-HPO3`](#OQ-HPO3) standard in `tillr-view efficiency`.
-- **c3:** [The companion plan](./heavy-trunk-proof-observability-plan.md) is updated in the same commit with concrete file-fenced tasks and targeted verification commands, including passing-rerun, green-after-quarantine and unrelated-landing tests and live verification against `tillr` itself.
-- **c4:** [The tillr roadmap](../roadmap.md) clears the open-decision row for this design and `uvx vantage-check` passes with zero errors on all touched documents.
+- **c1:** [The companion plan](./heavy-trunk-proof-observability-plan.md) is `status: accepted` and `stage: DECIDED`, and holds one task per slice under `## Tasks`, in dependency order, each with its files, criteria and targeted verification command.
+- **c2:** The efficiency task carries every provenance test case of [Section 6.1](#61-red-trunk-episode-model-repair-provenance-and-ttfr-accounting-d-hpo6). It requires the headline `ttfr` to appear with its breakdown, and the policy comparison to claim no cause.
+- **c3:** `uvx vantage-check` passes with zero errors on the touched documents.

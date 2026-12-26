@@ -1563,10 +1563,8 @@ Promoted per the owner's 2026-12-04 direction to run in parallel alongside Tier 
    CLI; a live panel with a log viewer on `/trunk`; check progress in the footer and a Pi popup; and
    Time-to-Fix-Red and red-trunk cost in `tillr-view efficiency`. Slice 1 edits
    `tools/tillr-drain/`, so it does not fit the view-only `+1` berth. Slice 5 follows the owed
-   [efficiency tasks](design/drain-efficiency-metrics-plan.md). Waits on
-   [`OQ-HPO1`](design/heavy-trunk-proof-observability.md#OQ-HPO1),
-   [`OQ-HPO2`](design/heavy-trunk-proof-observability.md#OQ-HPO2) and
-   [`OQ-HPO3`](design/heavy-trunk-proof-observability.md#OQ-HPO3).
+   [efficiency tasks](design/drain-efficiency-metrics-plan.md). The design is settled with no open
+   question; the build plan is next.
 
 ### 9. Packaging and contracts
 
@@ -1865,7 +1863,6 @@ are not listed.
 | 18 | **[`OQ-KR1`](design/known-red-ledger.md#OQ-KR1) and [`OQ-KR2`](design/known-red-ledger.md#OQ-KR2): Authoritative storage home for the unified Known-Red ledger, and whether a repo policy toggle may allow related candidates to ship past a still-failing regression.** | See the questions in the source. | [Known-Red ledger](design/known-red-ledger.md#OQ-KR1) | Unifying disabled tests and known-red trunk checks on top of test-runner adapters |
 | 19 | **[`OQ-DMA1`](design/condition-cleared-dead-man-alarms.md#OQ-DMA1) to [`OQ-DMA3`](design/condition-cleared-dead-man-alarms.md#OQ-DMA3): Whether a machine that stays broken after repeated recovery attempts pages the owner even while a whale is attached (narrowing [`OQ-WO2`](reference/whale-operating-model-and-alert-escalation.md#OQ-WO2)), how to enforce a fresh recovery subagent on each re-fire, and how far a silence filed by anyone but the owner may hold back escalation.** | See the questions in the source. | [Condition-cleared dead-man alarms](design/condition-cleared-dead-man-alarms.md#OQ-DMA1) | All build slices of [condition-cleared dead-man alarms](design/condition-cleared-dead-man-alarms.md) |
 | 20 | **[`OQ-AIMD1`](design/cgroup-aimd-and-efficiency-telemetry.md#OQ-AIMD1) and [`OQ-AIMD2`](design/cgroup-aimd-and-efficiency-telemetry.md#OQ-AIMD2): Whether AIMD v2 may scale above an operator-set `ordinary_lanes` target via an explicit adaptive ceiling, and whether to amend Operating Ruling 3.8's `85%/92%` CPU PSI rails to a jail-local `10%–25%` positive pressure target with hard memory/I/O safety-rail precedence.** | See the questions in the source. | [Cgroup-scoped AIMD v2 and decomposed efficiency telemetry](design/cgroup-aimd-and-efficiency-telemetry.md#OQ-AIMD1) | Cgroup-scoped AIMD v2 controller and decomposed efficiency telemetry slices |
-| 21 | **[`OQ-HPO1`](design/heavy-trunk-proof-observability.md#OQ-HPO1) to [`OQ-HPO3`](design/heavy-trunk-proof-observability.md#OQ-HPO3): Slash command name for the Pi heavy-proof popup, which Time-to-Fix-Red figure is the headline, and what evidence a blocking-vs-rolling policy comparison needs.** | See the questions in the source. | [Heavy trunk proof observability](design/heavy-trunk-proof-observability.md#OQ-HPO1) | All build slices of [heavy trunk proof observability](design/heavy-trunk-proof-observability.md) |
 
 [`OQ-QB5`](design/drain-quota-burn-and-scope-controls.md#OQ-QB5) is settled (2026-12-07), amended only for the 45-minute worker timeout by the 2026-12-18 no-short-timeout ruling, and is not listed. Its build tasks `qb7` and `qb8` are built.
 
