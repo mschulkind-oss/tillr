@@ -57,6 +57,9 @@ func storedItem(r *store.Reader, id string) (itemPayload, bool, error) {
 	if payload.Criteria, err = readCriteria(r, id); err != nil {
 		return itemPayload{}, false, err
 	}
+	if payload.CriterionEdited, err = criterionEditedInPlace(r, id); err != nil {
+		return itemPayload{}, false, err
+	}
 	if payload.BlockedBy, payload.After, err = readEdges(r, id); err != nil {
 		return itemPayload{}, false, err
 	}

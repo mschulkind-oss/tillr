@@ -403,6 +403,9 @@ func editItemTx(ctx context.Context, tx *store.Tx, in EditItemInput) (EditItemRe
 		return EditItemResult{}, Internalf("reading request_words for %s: %v", itemID, err)
 	}
 	if in.RequestWords != nil && !hasRequestWords {
+		if route := syncDesignCriterionRoute(r, itemID); route != "" {
+			return EditItemResult{}, Rejectionf("not-a-request", itemID, "item %q is not a filed request and has no request_words: a sync-design item's criterion is changed with %s", itemID, route)
+		}
 		return EditItemResult{}, Rejectionf("not-a-request", itemID, "item %q is not a filed request and has no request_words", itemID)
 	}
 
@@ -803,6 +806,21 @@ func checkEditRevisionBinding(r *store.Reader, v verdictPayload) error {
 	return Rejectionf("edit-stale", v.ItemID,
 		"this verdict was judged under edit_revision %d, but the item's current edit_revision is %d: the item is judged again under the current revision",
 		v.EditRevision, current)
+}
+
+// criterionEditedInPlace reports whether an in-place edit (tillr-item edit) has ever changed
+// the item's criteria. Sync keeps such a criterion rather than regenerating it.
+func criterionEditedInPlace(r *store.Reader, itemID string) (bool, error) {
+	history, err := EditHistory(r, itemID)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range history {
+		if criteriaChanged(e.Before.Criteria, e.After.Criteria) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // EditHistory returns all in-place edit history entries for an item, newest-first.

@@ -988,6 +988,7 @@ func planExistingDesignMirrorTransition(
 	milestoneChanged := stored.RoadmapMilestone != milestone
 	topicsChanged := !sameTopicValues(stored.Topics, topics)
 	criterionChanged := judged == "" &&
+		!stored.CriterionEdited &&
 		len(stored.Criteria) == 1 &&
 		stored.Criteria[0].CriterionID == "c1" &&
 		criterionText != "" &&
@@ -1241,7 +1242,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			}
 			next.Topics = reopenTopics
 			next.State = desired.state
-			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
+			next.Criteria = refreshDesignCriteria(stored, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
 				next.Rank = ""
 				out.parkedIDs = append(out.parkedIDs, id)
@@ -1422,7 +1423,7 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 			}
 			next.Topics = reopenTopics
 			next.State = desired.state
-			next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
+			next.Criteria = refreshDesignCriteria(stored, designCriterionText(target, desired.seat, cp))
 			if desired.state == d.Blocked {
 				next.Rank = ""
 				out.parkedIDs = append(out.parkedIDs, id)
@@ -1951,7 +1952,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		next := stored
 		next.State = d.Ready
 		next.Seat = desired.seat
-		next.Criteria = refreshDesignCriteria(stored.Criteria, designCriterionText(target, desired.seat, cp))
+		next.Criteria = refreshDesignCriteria(stored, designCriterionText(target, desired.seat, cp))
 		if desired.state != d.Blocked && InOrder(desired.state) && next.Rank == "" {
 			var last string
 			if err := tx.Reader().QueryRow(`SELECT COALESCE(MAX(rank),'') FROM items`).Scan(&last); err != nil {
@@ -2088,12 +2089,14 @@ func isGeneratedDesignCriterion(text string) bool {
 		strings.HasPrefix(text, "Verify ")
 }
 
-func refreshDesignCriteria(stored []criterion, criterionText string) []criterion {
-	next := append([]criterion(nil), stored...)
+// refreshDesignCriteria resets the criterion states of a reopened design item and, unless an
+// in-place edit has changed its criterion, regenerates a generated c1 for the new seat.
+func refreshDesignCriteria(stored itemPayload, criterionText string) []criterion {
+	next := append([]criterion(nil), stored.Criteria...)
 	for i := range next {
 		next[i].State = ""
 	}
-	if len(next) == 1 && next[0].CriterionID == "c1" && criterionText != "" && isGeneratedDesignCriterion(next[0].Text) {
+	if !stored.CriterionEdited && len(next) == 1 && next[0].CriterionID == "c1" && criterionText != "" && isGeneratedDesignCriterion(next[0].Text) {
 		next[0].Text = criterionText
 	}
 	return next

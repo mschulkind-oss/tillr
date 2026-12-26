@@ -124,6 +124,9 @@ func requireFiledRequest(r *store.Reader, itemID string) error {
 		return Internalf("checking request words of %s: %v", itemID, err)
 	}
 	if words == 0 {
+		if route := syncDesignCriterionRoute(r, itemID); route != "" {
+			return Rejectionf("not-a-request", itemID, "item %q is not a filed request: a sync-design item's criterion is changed with %s", itemID, route)
+		}
 		return Rejectionf("not-a-request", itemID, "item %q is not a filed request: an item declared by a block in a document keeps its existing path", itemID)
 	}
 	var parent int
@@ -134,6 +137,17 @@ func requireFiledRequest(r *store.Reader, itemID string) error {
 		return Rejectionf("split-parent", itemID, "item %q is a split parent and is never amended: call on the part the flaw concerns", itemID)
 	}
 	return nil
+}
+
+// syncDesignCriterionRoute names the supported route for changing the criterion of an item
+// that sync-design generated, or returns "" for any other item. A sync-design item has no
+// filed request words, so its criterion is changed through tillr-item edit, which sync keeps.
+func syncDesignCriterionRoute(r *store.Reader, itemID string) string {
+	source, err := ResolveIntakeSource(r, itemID)
+	if err != nil || source != IntakeSourceSyncDesign {
+		return ""
+	}
+	return fmt.Sprintf("tillr-item edit --item %s --criterion <text> --by <who>", itemID)
 }
 
 func normalizeFlawIDs(itemID string, flaws []string) ([]string, error) {

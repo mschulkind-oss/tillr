@@ -58,9 +58,13 @@ type itemPayload struct {
 	HandAction int         `json:"hand_action,omitempty"`
 	Finding    *Finding    `json:"finding,omitempty"`
 	Criteria   []criterion `json:"criteria"`
-	BlockedBy  []string    `json:"blocked_by"`
-	After      []string    `json:"after,omitempty"`
-	DesignDoc  string      `json:"design_doc,omitempty"`
+	// CriterionEdited is set by storedItem when an in-place edit has changed the item's
+	// criteria. Sync keeps an edited criterion instead of regenerating it. It is read from
+	// item_edit_history and never written to an event or the item row.
+	CriterionEdited bool     `json:"-"`
+	BlockedBy       []string `json:"blocked_by"`
+	After           []string `json:"after,omitempty"`
+	DesignDoc       string   `json:"design_doc,omitempty"`
 	// AllowedPaths is the item's fence: the repo-relative path prefixes a run's change
 	// may include (design §3's Fence section). An item that names none has no fence, which
 	// is legal to store — an item outlives any one run — and refused by staging, where a
