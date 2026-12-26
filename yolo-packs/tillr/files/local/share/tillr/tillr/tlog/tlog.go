@@ -326,6 +326,13 @@ func EnvForChild(ctx context.Context) []string {
 	for _, k := range []string{"TILLR_LOG", "TILLR_LOG_ROOT"} {
 		if v, ok := os.LookupEnv(k); ok {
 			out = append(out, k+"="+v)
+		} else if l := current.Load(); l != nil {
+			if k == "TILLR_LOG" && l.cfg.Levels != "" {
+				out = append(out, k+"="+l.cfg.Levels)
+			}
+			if k == "TILLR_LOG_ROOT" && l.cfg.Root != "" {
+				out = append(out, k+"="+l.cfg.Root)
+			}
 		}
 	}
 	if ids, ok := ctx.Value(spanKey{}).(spanIDs); ok {
@@ -373,12 +380,27 @@ func (l *logger) prune(path string) error {
 	return nil
 }
 
-func (l *logger) fileSink(b []byte) error {
-	dir := filepath.Join(l.cfg.Root, ".tillr", "logs")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+func ensurePrivateDir(path string) error {
+	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return err
 	}
-	if err := os.Chmod(filepath.Dir(dir), 0700); err != nil {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return fmt.Errorf("tlog: refusing non-directory or symlink %s", path)
+	}
+	return os.Chmod(path, 0700)
+}
+
+func (l *logger) fileSink(b []byte) error {
+	tillrDir := filepath.Join(l.cfg.Root, ".tillr")
+	if err := ensurePrivateDir(tillrDir); err != nil {
+		return err
+	}
+	dir := filepath.Join(tillrDir, "logs")
+	if err := ensurePrivateDir(dir); err != nil {
 		return err
 	}
 	lock, e := os.OpenFile(filepath.Join(dir, l.cfg.Binary+".lock"), os.O_CREATE|os.O_RDWR, 0600)
