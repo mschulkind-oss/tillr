@@ -1876,6 +1876,10 @@ states the request as its title gives it. The owner has not yet ruled on scope f
   artifact globs (such as generated render reports) out of linked worktrees before teardown and
   atomically gather them into the main checkout upon landing an ancestor commit, with TTL pruning for
   unlanded bundles.
+- **Daemon log hygiene and startup fault summary.** Suppress no-op AIMD headroom transitions (`N -> N`
+  while idle), identical `policy change X -> X` entries, missing document-block warnings on generated
+  items, and single-cycle WAL checkpoint misses; print fault IDs and reasons in startup reconciliation
+  summaries and populate build revision metadata.
 
 ## Open decisions that block entries
 
