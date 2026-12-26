@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -128,6 +129,13 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	defer wake.close()
 	bw := startBuildWatcher(ctx)
 	defer bw.close()
+	// A store schema the running build cannot read is an upgrade in flight, not a
+	// store fault: re-exec into the upgraded binary, or exit with a re-arm notice.
+	defer func() {
+		if code == record.ExitIncompatible && isStoreSchemaIncompatible(resultErr) {
+			code, resultErr = schemaIncompatibleWait(out, opts, bw, resultErr)
+		}
+	}()
 	deadline := opts.deadline
 	if deadline == nil {
 		if opts.hooks != nil && opts.hooks.deadline != nil {
@@ -200,7 +208,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	var lastDuties []dutyHandoff
 	for {
 		if bw.stale() {
-			return 0, &reexecBuildError{installedPath: bw.installedPath}
+			return 0, &reexecBuildError{installedPath: bw.launcherPath}
 		}
 		wake.beginPass()
 		if opts.hooks != nil && opts.hooks.onPass != nil {
@@ -383,7 +391,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		}
 		reason, err := wake.next(bw.waitCtx, deadline)
 		if bw.stale() {
-			return 0, &reexecBuildError{installedPath: bw.installedPath}
+			return 0, &reexecBuildError{installedPath: bw.launcherPath}
 		}
 		if err != nil {
 			return waitStoreFailure(ctx, err)
@@ -396,10 +404,16 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	}
 }
 
-// foregroundRecheck is the missed-hint recheck period for the foreground
-// waiter, whose addressed duty handoffs must not wait for a dropped hint.
+// operatorSessionOwner is the receiver of escalated alerts. Escalations such as
+// drain.invariant-alert carry no wake topic, so this waiter depends on the
+// missed-hint recheck to see them promptly.
+const operatorSessionOwner = "operator-session"
+
+// foregroundRecheck is the missed-hint recheck period for the foreground and
+// operator-session waiters: addressed duty handoffs and escalated alerts must
+// not wait for a hint that may never arrive.
 func foregroundRecheck(owner string) time.Duration {
-	if owner == defaultStoreOwner {
+	if owner == defaultStoreOwner || owner == operatorSessionOwner {
 		return missedHintRecheck
 	}
 	return 0
@@ -722,8 +736,36 @@ func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
 }
 
 func staleBuildWait(out io.Writer, opts waitOptions) (int, error) {
-	_, err := fmt.Fprintf(out, "tillr watch: running build is older than the installed build; attach again\nre-arm: %s\n", opts.rearm(opts.rearmThrough))
+	return incompatibleWait(out, opts, "tillr watch: running build is older than the installed build; attach again")
+}
+
+func incompatibleWait(out io.Writer, opts waitOptions, notice string) (int, error) {
+	_, err := fmt.Fprintf(out, "%s\nre-arm: %s\n", notice, opts.rearm(opts.rearmThrough))
 	return record.ExitIncompatible, err
+}
+
+// isStoreSchemaIncompatible reports a store whose schema this build cannot read
+// (newer than it supports, or older than the migrations it links).
+func isStoreSchemaIncompatible(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "is newer than supported version") ||
+		strings.Contains(err.Error(), "predates versioned migrations")
+}
+
+// schemaIncompatibleWait answers a runtime schema incompatibility: re-exec in
+// place when an upgraded installed binary exists, else exit ExitIncompatible with
+// a re-arm notice, keeping the cause on the error.
+func schemaIncompatibleWait(out io.Writer, opts waitOptions, bw *buildWatcher, cause error) (int, error) {
+	if bw.replacementExists() {
+		return 0, &reexecBuildError{installedPath: bw.launcherPath}
+	}
+	code, err := incompatibleWait(out, opts, "tillr watch: store schema is incompatible with this build; attach again")
+	if err != nil {
+		return code, err
+	}
+	return code, cause
 }
 
 type reexecBuildError struct {
@@ -736,6 +778,10 @@ func (e *reexecBuildError) Error() string {
 
 func reexecWait(installedPath string, opts waitOptions, out io.Writer) (int, error) {
 	if os.Getenv(disableReexecEnv) == "1" || (opts.hooks != nil && opts.hooks.disableReexec) {
+		return staleBuildWait(out, opts)
+	}
+	// With no replacement at the launcher path there is nothing to re-exec into.
+	if _, err := os.Stat(installedPath); err != nil {
 		return staleBuildWait(out, opts)
 	}
 	now := time.Now()
@@ -794,14 +840,22 @@ func nextReexecEnv(env []string, now time.Time) ([]string, bool) {
 	return out, true
 }
 
+// buildPollInterval bounds how long a retargeted launcher, a replaced parent
+// directory, or a missed fsnotify event can keep a stale build waiting.
+const buildPollInterval = time.Second
+
 type buildWatcher struct {
+	// installedPath is the executable this process runs from, symlinks resolved.
 	installedPath string
-	runningInfo   os.FileInfo
-	watcher       *fsnotify.Watcher
-	waitCtx       context.Context
-	cancelWait    context.CancelFunc
-	detected      atomic.Bool
-	done          chan struct{}
+	// launcherPath is the path the process was started through (argv[0]). A
+	// package manager retargets the launcher symlink without touching installedPath.
+	launcherPath string
+	runningInfo  os.FileInfo
+	watcher      *fsnotify.Watcher
+	waitCtx      context.Context
+	cancelWait   context.CancelFunc
+	detected     atomic.Bool
+	done         chan struct{}
 }
 
 func startBuildWatcher(ctx context.Context) *buildWatcher {
@@ -809,9 +863,11 @@ func startBuildWatcher(ctx context.Context) *buildWatcher {
 	bw := &buildWatcher{
 		waitCtx:    waitCtx,
 		cancelWait: cancelWait,
+		done:       make(chan struct{}),
 	}
 	exe, err := os.Executable()
 	if err != nil {
+		close(bw.done)
 		return bw
 	}
 	installedPath := filepath.Clean(strings.TrimSuffix(exe, " (deleted)"))
@@ -820,61 +876,103 @@ func startBuildWatcher(ctx context.Context) *buildWatcher {
 		runningInfo, err = os.Stat(exe)
 	}
 	if err != nil {
+		close(bw.done)
 		return bw
 	}
 	bw.installedPath = installedPath
+	bw.launcherPath = launcherPath(installedPath)
 	bw.runningInfo = runningInfo
 
-	w, err := fsnotify.NewWatcher()
-	if err != nil {
-		return bw
+	// fsnotify is the fast path; the poll in watch() is the one that also covers
+	// a replaced parent directory, which detaches the watch.
+	if w, err := fsnotify.NewWatcher(); err == nil {
+		bw.watcher = w
+		_ = w.Add(filepath.Dir(bw.launcherPath))
+		_ = w.Add(filepath.Dir(installedPath))
 	}
-	if err := w.Add(filepath.Dir(installedPath)); err != nil {
-		w.Close()
-		return bw
-	}
-	bw.watcher = w
-	bw.done = make(chan struct{})
 	go bw.watch()
 	return bw
 }
 
+// launcherPath is the absolute path argv[0] names, resolved through PATH when
+// it is bare; installedPath when that cannot be established.
+func launcherPath(installedPath string) string {
+	if len(os.Args) == 0 || os.Args[0] == "" {
+		return installedPath
+	}
+	arg0 := os.Args[0]
+	if !strings.Contains(arg0, "/") {
+		found, err := exec.LookPath(arg0)
+		if err != nil {
+			return installedPath
+		}
+		arg0 = found
+	}
+	abs, err := filepath.Abs(arg0)
+	if err != nil {
+		return installedPath
+	}
+	return abs
+}
+
 func (bw *buildWatcher) watch() {
 	defer close(bw.done)
+	var events <-chan fsnotify.Event
+	var errs <-chan error
+	if bw.watcher != nil {
+		events, errs = bw.watcher.Events, bw.watcher.Errors
+	}
+	ticker := time.NewTicker(buildPollInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-bw.waitCtx.Done():
 			return
-		case ev, ok := <-bw.watcher.Events:
-			if !ok {
+		case <-ticker.C:
+			if bw.stale() {
+				bw.cancelWait()
 				return
 			}
-			if filepath.Clean(ev.Name) != bw.installedPath {
+		case ev, ok := <-events:
+			if !ok {
+				events = nil
 				continue
 			}
-			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) != 0 {
-				if bw.stale() {
-					bw.cancelWait()
-					return
-				}
+			if !bw.watchedName(filepath.Clean(ev.Name)) {
+				continue
 			}
-		case _, ok := <-bw.watcher.Errors:
-			if !ok {
+			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) != 0 && bw.stale() {
+				bw.cancelWait()
 				return
+			}
+		case _, ok := <-errs:
+			if !ok {
+				errs = nil
 			}
 		}
 	}
 }
 
+func (bw *buildWatcher) watchedName(name string) bool {
+	return name == bw.launcherPath || name == bw.installedPath
+}
+
+// stale reports that the process no longer runs the build the launcher names:
+// the launcher now resolves to another file, or nothing is installed at either
+// path any more. A timestamp change on the same file is not stale.
 func (bw *buildWatcher) stale() bool {
 	if bw.detected.Load() {
 		return true
 	}
-	if bw.runningInfo == nil || bw.installedPath == "" {
+	if bw.runningInfo == nil || bw.launcherPath == "" {
 		return false
 	}
-	installedInfo, err := os.Stat(bw.installedPath)
+	installedInfo, err := os.Stat(bw.launcherPath)
 	if err != nil {
+		if os.IsNotExist(err) && bw.installedMissing() {
+			bw.detected.Store(true)
+			return true
+		}
 		return false
 	}
 	if !os.SameFile(bw.runningInfo, installedInfo) {
@@ -882,6 +980,25 @@ func (bw *buildWatcher) stale() bool {
 		return true
 	}
 	return false
+}
+
+// installedMissing reports that nothing exists at the resolved executable path:
+// the running build was unlinked and not replaced.
+func (bw *buildWatcher) installedMissing() bool {
+	_, err := os.Stat(bw.installedPath)
+	return os.IsNotExist(err)
+}
+
+// replacementExists reports an installed executable other than the running build.
+func (bw *buildWatcher) replacementExists() bool {
+	if bw == nil || bw.launcherPath == "" {
+		return false
+	}
+	info, err := os.Stat(bw.launcherPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	return bw.runningInfo == nil || !os.SameFile(bw.runningInfo, info)
 }
 
 func (bw *buildWatcher) close() {
