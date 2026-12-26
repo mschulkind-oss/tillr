@@ -1891,7 +1891,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				return true, fixErr
 			}
 			if !applied {
-				return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, verdict.Contradictions)
+				return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, verdict.Contradictions, false)
 			}
 			head = fixupHead
 		}
@@ -2942,11 +2942,40 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 			return true, l.markExamined(ctx, d)
 		}
 	}
+	contradictions, err := l.conflictAnswerPreCheck(ctx, target, candBase, head)
+	if err != nil {
+		return true, err
+	}
+	if len(contradictions) > 0 {
+		return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, contradictions, true)
+	}
 	return false, nil
 }
 
-func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision, rec run.Record, base, head string, contradictions []conflictcheck.Contradiction) error {
+// conflictAnswerPreCheck runs the zero-cost path and symbol linter over the answer's
+// added docs/ lines (candBase..head) against the candidate worktree. Zero findings
+// pass the answer on to the LLM check node unchanged.
+func (l *Loop) conflictAnswerPreCheck(ctx context.Context, target, candBase, head string) ([]conflictcheck.Contradiction, error) {
+	if candBase == "" || head == "" || candBase == head {
+		return nil, nil
+	}
+	diff, err := l.git(ctx, target, "diff", candBase+".."+head)
+	if err != nil {
+		return nil, err
+	}
+	return conflictcheck.LintAnswerDiff(diff, conflictcheck.RootLintInputs(target)), nil
+}
+
+// settleConflictAnswerContradiction settles tree contradictions found in an answer. The
+// check node passes precheck false and cites its own run; the deterministic pre-check that
+// runs before check passes precheck true and cites the answer run itself, pinned at head.
+func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision, rec run.Record, base, head string, contradictions []conflictcheck.Contradiction, precheck bool) error {
 	answerRunID := workflowNodeRunID(d, 0)
+	finder := "Check run " + rec.RunID
+	if precheck {
+		answerRunID = rec.RunID
+		finder = "Deterministic path/symbol pre-check"
+	}
 	mark := designUnanswered{
 		ConflictID:     d.BlockConflict.ConflictID,
 		ItemID:         d.ItemID,
@@ -2973,7 +3002,7 @@ func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision
 		return err
 	}
 	c := *d.BlockConflict
-	c.Text += "\n\nCheck run " + rec.RunID + " found tree contradictions in " + answerRunID + ":\n\n" + conflictcheck.FormatContradictions(contradictions)
+	c.Text += "\n\n" + finder + " found tree contradictions in " + answerRunID + ":\n\n" + conflictcheck.FormatContradictions(contradictions)
 	conflictMarks := conflictDesignMarks(marks, c.ConflictID)
 	if earlier, repeat := designRepeatOf(conflictMarks, mark); repeat {
 		l.routeDesignRepeat(ctx, &c, &mark, earlier)

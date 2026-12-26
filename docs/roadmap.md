@@ -1058,7 +1058,7 @@ Reduce review cost and bank verified progress without admitting the later platfo
    open-question waits; up-front plan-seat sizing before attempt 1 is deferred to its own
    `sizing` follow-up to be evaluated against
    [proportionate ceremony](design/proportionate-ceremony-and-drain-velocity.md)).
-3. **Add the zero-cost front door for `conflict-answer` `check`.** Put a deterministic path and symbol linter in front of the expensive [check seat](reference/tillr-conflict-answer-check.md).
+3. **Add the zero-cost front door for `conflict-answer` `check`.** Put a deterministic path and symbol linter in front of the expensive [check seat](reference/tillr-conflict-answer-check.md). The [design](design/conflict-answer-path-symbol-linter.md) is settled and the linter is built; folding the design into the check reference remains.
 4. **Drop the unused `open` step from `scouted-design`.** Remove the expensive step in [designer scouts](design/tillr-designer-scouts.md) ahead of the unified Context DAG and Designer Context pass.
 5. **Make split decisions cheap and early.** Complete lean-charter consolidation on `git-lean`, move `split-call` to the cheap `plan` seat, and let workers end `work` nodes early with a split.
 

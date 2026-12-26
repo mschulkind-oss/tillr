@@ -1802,3 +1802,141 @@ func TestConflictAnswerCheckNoVerdictPreservesCommittedCandidate(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictAnswerPreCheckFailsFastBeforeCheck(t *testing.T) {
+	t.Run("missing path settles answer-contradiction and never dispatches check", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "docs/answer-item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		if err := os.MkdirAll(filepath.Join(lane, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(lane, "docs", "answer-item-a.md"), "# Clarify item-a\n\n- **c1:** the loader is in `docs/nothere/loader.md`.\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer citing a missing path")
+
+		rec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, "Updated.\nRESULT: done\n", base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		c, ok := conflictOf(t, f, "item-a")
+		if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != rec.RunID {
+			t.Fatalf("conflict = %+v (ok=%v), want raised/design DesignRunID=%s", c, ok, rec.RunID)
+		}
+		if !strings.Contains(c.Text, "Deterministic path/symbol pre-check") || !strings.Contains(c.Text, "docs/nothere/loader.md") {
+			t.Fatalf("conflict text lacks the pre-check finding:\n%s", c.Text)
+		}
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			outcomes, err := workflowOutcomes(r, d.ItemID, d.Attempt)
+			if err != nil {
+				return err
+			}
+			if outcomes["answer"] != "failed" || outcomes["check"] != "" {
+				t.Fatalf("outcomes = %v, want answer=failed check=''", outcomes)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConflictAnswerPreCheckCarvedOutAdvancesAndIdenticalRepeatRoutesWhale(t *testing.T) {
+	t.Run("carved-out new file advances answer to check without raising", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "docs/answer-item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		if err := os.MkdirAll(filepath.Join(lane, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(lane, "docs", "answer-item-a.md"), "# Clarify item-a\n\n- **c1:** `docs/nothere/loader.md` is a new file to create.\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer carving out a new file")
+
+		rec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		if _, err := l.settleNode(context.Background(), d, rec, "Updated.\nRESULT: done\n", base, &res, false); err != nil {
+			t.Fatalf("settleNode err = %v", err)
+		}
+		if c, ok := conflictOf(t, f, "item-a"); ok && c.Status == "raised" {
+			t.Fatalf("carved-out answer raised a contradiction: %+v", c)
+		}
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			works, _, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			if works["item-a"] == nil || works["item-a"].Decision.NodeIndex != 1 {
+				t.Fatalf("works[item-a] = %+v, want check node (NodeIndex=1)", works["item-a"])
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("identical deterministic finding on repeat routes to whale", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "docs/answer-item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		if err := os.MkdirAll(filepath.Join(lane, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(lane, "docs", "answer-item-a.md"), "# Clarify item-a\n\n- **c1:** the loader is in `docs/nothere/loader.md`.\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer v1 citing a missing path")
+		rec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		if handled, err := l.settleNode(context.Background(), d, rec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("answer v1 settleNode = (%v, %v)", handled, err)
+		}
+		c1, ok := conflictOf(t, f, "item-a")
+		if !ok || c1.Status != "raised" || c1.WaitingOn != "design" {
+			t.Fatalf("after v1 conflict = %+v (ok=%v), want raised/design", c1, ok)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+			return err
+		})
+		p2 := decisionFor(t, l, "item-a")
+		ok2, work2, err := l.applyPlan(context.Background(), p2, base, l.cfg.Now())
+		if err != nil || !ok2 {
+			t.Fatalf("applyPlan attempt 2: ok=%v err=%v", ok2, err)
+		}
+		d2 := work2.Decision
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		if err := os.MkdirAll(filepath.Join(lane, "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(lane, "docs", "answer-item-a.md"), "# Clarify item-a\n\n- **c1:** still in `docs/nothere/loader.md`.\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer v2 with the same missing path")
+		rec2 := makeTerminalRunRecord(t, d2, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec2) })
+		if handled, err := l.settleNode(context.Background(), d2, rec2, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("answer v2 settleNode = (%v, %v)", handled, err)
+		}
+		cFinal, ok := conflictOf(t, f, "item-a")
+		if !ok || cFinal.Status != "whale" || cFinal.WaitingOn != "whale" {
+			t.Fatalf("identical deterministic repeat must route to whale, got %+v (ok=%v)", cFinal, ok)
+		}
+	})
+}

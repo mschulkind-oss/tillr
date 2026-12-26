@@ -3,7 +3,7 @@ title: "Deterministic path and symbol pre-check before conflict-answer@v1 check"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-25
 tags:
   - tillr
   - drain
@@ -21,7 +21,7 @@ vantage:
 
 # Deterministic path and symbol pre-check before `conflict-answer@v1` `check`
 
-**Status:** 2026-12-17. Decided; implementation has not started. Verified against `9e7632d06231`. [`D-CAPSL1`](#D-CAPSL1) through [`D-CAPSL5`](#D-CAPSL5) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the filed operator request, standing owner rulings in [`docs/reference/operating-rulings.md`](../reference/operating-rulings.md), and the existing [`conflict-answer@v1`](../reference/tillr-conflict-answer-check.md) contract), not owner rulings; the owner may overturn any of them.
+**Status:** 2026-12-25. Decided and built in `tools/tillr-drain/internal/conflictcheck/lint.go`. Sections 2.2 to 2.4 and 3 were tightened on that date, after a run over the pages in `docs/reference/` showed citation forms that the first rules wrongly reported. [Section 4.1 of the check reference](../reference/tillr-conflict-answer-check.md#41-answer-stage-gates-and-non-committing-bypass) does not list the pre-check yet. The design was first verified against `9e7632d06231`. [`D-CAPSL1`](#D-CAPSL1) through [`D-CAPSL5`](#D-CAPSL5) in the [Decision Ledger](#6-decision-ledger) are designer's decisions (synthesized from the filed operator request, standing owner rulings in [`docs/reference/operating-rulings.md`](../reference/operating-rulings.md), and the existing [`conflict-answer@v1`](../reference/tillr-conflict-answer-check.md) contract), not owner rulings; the owner may overturn any of them.
 
 > **In short.** Before `conflict-answer@v1` spends a `review`-seat LLM run on `check`, `(*Loop).settleConflictAnswerMechanical` runs a fourth free mechanical stage: a pure, language-agnostic diff linter in `tools/tillr-drain/internal/conflictcheck/` that checks non-carved-out backticked repository file paths and file-anchored or repo-package-qualified symbol references against the candidate worktree at `head_sha`. Any contradiction fails fast through the existing `answer-contradiction` settlement path (resuming `answer`'s warm session and escalating identical repeats); zero findings pass through unchanged to the full LLM `check` stage.
 
@@ -77,15 +77,15 @@ Add the following new types and functions for the builder to implement in `tools
 ### 2.2 Fenced code blocks and inline backtick tokenization
 
 - **Fenced code block exclusion:** For each changed `docs/` file in the diff, resolve each added line's 1-based target line number from its `@@ -oldStart,oldCount +newStart,newCount @@` hunk header. When `in.ReadFile(docPath)` succeeds, scan the file once for triple-backtick (```` ``` ````) and triple-tilde (`~~~`) fence toggles so added lines inside fenced code blocks (example payloads, proposed code snippets, shell commands) are skipped even when a diff hunk begins mid-fence. If `in.ReadFile` is nil or returns an error (such as in a pure diff-only unit test), fall back to tracking fence toggles across the hunk's context and added lines.
-- **Inline code extraction:** On each non-fenced added line, extract inline single-backtick spans (`` `...` ``). Ignore empty spans, spans containing whitespace (multi-word commands or prose), URLs (`http://`, `https://`, `mailto:`), CLI flags starting with `-`, environment variables starting with `$`, and spans containing placeholder or glob characters (`<`, `>`, `*`, `?`, `{`, `}`, `...`, `[`, `]`, `~`).
+- **Inline code extraction:** On each non-fenced added line, extract inline single-backtick spans (`` `...` ``). Ignore empty spans, spans containing whitespace (multi-word commands or prose), URLs (`http://`, `https://`, `mailto:`), CLI flags starting with `-`, environment variables starting with `$`, and spans containing placeholder or glob characters (`<`, `>`, `*`, `?`, `{`, `}`, `...`, `[`, `]`, `~`). Drop multi-backtick spans first: backticks inside them are literal text, not citations.
 
 ### 2.3 Rule A - Backticked repository file paths (`missing-path`)
 
-A backticked token is checked as a repository file path candidate when, after splitting off any trailing `#fragment` or `:line` suffix (preserving `#fragment` for Rule B):
+A backticked token is checked as a repository file path candidate when, after splitting off any trailing `#fragment` or line suffix such as `:3` or `:3-5` (preserving `#fragment` for Rule B):
 
-1. It contains at least one `/` and does not start with `/`, `./`, `../`, or `~`.
+1. It contains at least one `/`, has no remaining `:` (as in `origin/main:docs/roadmap.md`), and does not start with `/`, `./`, `../`, or `~`.
 2. It passes `NormalizePath` and contains no obvious illustrative placeholder path segment (`example`, `foo`, `bar`, `baz`, `path/to`, `your-`).
-3. Either its first path segment is present in `in.RootDirs`, or its basename ends with a recognized source/doc/config extension (`.go`, `.md`, `.json`, `.toml`, `.yaml`, `.yml`, `.sh`, `.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.rs`, `.sql`, `.txt`, `.cfg`, `.ini`).
+3. Its first path segment is present in `in.RootDirs`. Any other path may be shortened to its package, local to one machine, or from another repository, so its absence from the worktree proves nothing. The LLM `check` stage still reads it.
 4. The citing line is not carved out by [Section 3](#3-plain-prose-carve-out-policy-d-capsl3).
 5. `in.Exists(cleanPath)` returns `false`. (Any new `docs/` file committed by `answer` itself exists at `head_sha` and passes automatically.)
 
@@ -104,6 +104,8 @@ Because the pre-check fails fast before the LLM `check` stage, symbol linting mu
 1. **File-anchored symbol citations:**
    - **Direct anchor token:** A backticked `cleanPath#Symbol` where `cleanPath` is an existing non-`docs/` file (`in.Exists(cleanPath)` is true and `cleanPath` is not under `docs/` and not `.md`) and `Symbol` matches an identifier or dotted receiver/member identifier (`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`, normalizing pointer-receiver prose like `(*Loop).settleNode` to `Loop.settleNode`).
    - **Same-line file co-citation:** A line that cites an existing non-`docs/` file `cleanPath` (in backticks or as a Markdown link target resolving to an existing non-`docs/` file) and binds one or more backticked symbol tokens to it in an explicit local pattern: `` `Sym` in `cleanPath` ``, `` `Sym` (`cleanPath`) ``, `` `Sym` (in `cleanPath`) ``, or `` `cleanPath` (`Sym`, ...) ``. To avoid flagging prose words, JSON keys, or CLI tokens, `Sym` must match the identifier pattern above, have length at least 3, and either contain an uppercase letter, an underscore, or a dot (or be immediately preceded by a declaration noun such as `func`, `type`, `struct`, `interface`, `const`, `var`, `method`, `function`, or `class`).
+   - **Exclusions:** Rule B.1 emits nothing for a directory or a file it cannot read, because neither shows that a symbol is absent. It also skips prose and data files (`.md`, `.json`, `.toml`, `.yaml`, `.yml`, `.txt`, `.cfg`, `.ini`), which hold keys rather than declarations; tokens that are file names, such as `store_test.go`; and line anchors, such as `#L12`.
+   - **Binding limits:** The declaration noun counts only when it is the word directly before the symbol. In the `` `cleanPath` (`Sym`, ...) `` form, the list ends at the first prose word, and a parenthetical that names another file binds nothing. A link whose label is a different path from its target binds nothing. When the cited file is followed directly by another code file, as in `` `Sym` in `a.go`, `b.go` ``, the symbol binds to neither, because either file may hold it. A call such as `` `Sym(ctx)` `` is checked as `Sym`.
    - **Lookup:** Read `cleanPath` via `in.ReadFile(cleanPath)`. For a plain identifier `Sym`, pass when `containsSymbol(text, Sym)` is true. For dotted `Prefix.Member`, pass when `containsSymbol(text, Sym)` or (`containsSymbol(text, Prefix) && containsSymbol(text, Member)`) is true.
    - **Contradiction shape:** `Category: CategoryWrongSymbolOrType`, `Path: docPath`, `Claim: trimmedLine`, `Checked: cleanPath`, `SymbolOrKey: Sym`, `Actual: "symbol <Sym> was not found in <cleanPath> at head_sha (if this is a new symbol to add, state explicitly on the line that it is new or to be added)"`.
 
@@ -125,7 +127,8 @@ Because the pre-check fails fast before the LLM `check` stage, symbol linting mu
 - **No custom marker syntax:** Standing owner rulings forbid requiring special doc tags or `tillr` markup in repository Markdown ([Section 2.2](../reference/operating-rulings.md#22-keep-tillr-core-language-agnostic-and-markup-light) and [Section 3.9](../reference/operating-rulings.md#39-no-tillr-leakage-into-repository-documents) of `operating-rulings.md`).
 - **Plain-English line-level carve-out:** Strip inline backtick spans from the added line before matching (so identifier substrings like `NewClient` or `AddHook` inside backticks do not exempt unrelated tokens unless the surrounding prose marks creation), lowercase the remaining prose, and skip Rule A / Rule B flagging on that line when whole-word / phrase matching finds either:
   - **Creation / future-addition prose:** `new`, `create`, `creates`, `creating`, `created`, `add`, `adds`, `adding`, `added`, `introduce`, `introduces`, `introducing`, `introduced`, `propose`, `proposed`, `proposing`, `author`, `authoring`, `define`, `defines`, `defining`, `implement`, `implements`, `implementing`, `to be created`, `to be added`, `will live`, `not yet`, `planned`; or
-  - **Absence / negative / contrastive / illustrative prose:** `does not exist`, `do not exist`, `doesn't exist`, `missing`, `absent`, `no such`, `not found`, `removed`, `deleted`, `renamed`, `replaced`, `replaces`, `instead of`, `rather than`, `no longer`, `never`, `forbid`, `forbids`, `forbidden`, `e.g.`, `example`, `for example`, `hypothetical`, `illustrative`.
+  - **Absence / negative / contrastive / illustrative prose:** `does not exist`, `do not exist`, `doesn't exist`, `missing`, `absent`, `no such`, `not found`, `removed`, `deleted`, `renamed`, `replaced`, `replaces`, `instead of`, `rather than`, `no longer`, `formerly`, `retired`, `graduated`, `never`, `forbid`, `forbids`, `forbidden`, `e.g.`, `example`, `for example`, `hypothetical`, `illustrative`.
+- **Name-level carve-out:** Skip a single cited name, not the whole line, when `no`, `not`, `without` or `lacks` comes before it with at most one word between, as in "no default `max_wait`".
 - **Self-correcting behavior on omission:** If a conflict answer cites a genuinely new file or symbol without stating in plain English on that line that it is new/to be added, the pre-check's `Actual` message explicitly instructs `answer` in its warm session to mark it as new in plain prose. That clarifies the spec for the builder and passes the pre-check on the next turn without custom markup.
 - **Rejected alternatives (from the conflict brief):**
   1. *Exempt paths/symbols added in the answer's own diff:* rejected because `answer` is write-fenced to `docs/` and does not commit Go/source files (while newly added `docs/` files already exist at `head_sha` and pass `Exists`).
