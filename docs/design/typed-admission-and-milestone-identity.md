@@ -3,7 +3,7 @@ title: "An item passes a milestone cutoff on stored facts, never on its name"
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-25
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - tillr
   - design
@@ -179,7 +179,57 @@ The roadmap assigns this check to Milestone 4: restart and roll compare the runn
 - **Nothing recorded means version 1,** the format in use when this ships.
 - **The check runs before anything stops or is installed,** beside the checks in [restart build verification](./keep-restart-build-verification.md). On a mismatch, or if either value cannot be read, the command refuses, names both values, and leaves the running loop untouched.
 
-Restart and roll use the same function.
+Restart and roll use the same function. The three parts below settle where the version is kept, how the range is stated, and what counts as unreadable.
+
+### Where the version is kept (`D-TAM7`)
+
+The version is one row in the store's existing `meta` table: key `policy.format_version`, value a whole number written in decimal. `meta` is a key and value table, so a new key needs no new table or column, and `store.SchemaVersion` stays at 10. The [older-schema rules](./restart-older-schema-compatibility.md) are therefore not involved.
+
+The loop writes the row in the same transaction as its `drain.build-started` event, in `publishDrainBuild` ([`restart.go`](../../tools/tillr-drain/drain/restart.go)). That code runs on a cold start and after an in-place restart, once any store migration is done. If the write fails, the loop does not start, as for the event today.
+
+The version and the lowest version a program can read are two constants in the drain's `policy` package, next to the code that decodes the policy. Both are 1 when this ships.
+
+**Rejected:** a new table or column, because one number does not justify a schema upgrade; a file beside the store, because it could disagree with the store it describes.
+
+### How the range is stated and compared (`D-TAM8`)
+
+The replacement program makes the comparison itself, inside `tillr-drain loop --check`. It holds its own range and can already read the store, so no other program has to parse a range. `--check` reads the recorded version right after it checks the store's schema version.
+
+- **In range:** `--check` carries on, and prints the recorded version and its range as one line on standard error. The `--json` record on standard output does not change, so the files under `tools/tillr-drain/contract/loop-check/` stay as they are.
+- **Out of range or unreadable:** `--check` exits 3 (`record.ExitIncompatible`), as it does for a store with a newer schema. The message gives the recorded version and the range.
+
+Every path to a new loop must run that check on the new program first:
+
+| Command | Where the check runs | What this work adds |
+| :--- | :--- | :--- |
+| `tillr-drain restart` | The running loop checks the candidate before replacing itself, and answers `refused` on failure. | Nothing |
+| `tillr-drain keep --restart`, source checkout | `just tillr-build` checks the staged program before the first rename. | Nothing |
+| `tillr-drain keep --restart`, no build step | Nowhere today. | When a loop is running, run the installed program's loop check, with the arguments the new keeper will use, before stopping the keeper. A failure refuses the restart. |
+| `just tillr-roll` | `CheckLoopCompatibility` checks the staged program before anything is installed. | Nothing |
+
+A failed roll with exit 3 already raises the `store-roll-blocked` alarm for the operator. A policy mismatch uses that alarm too, and its detail line names the versions.
+
+`tillr-view restart` replaces only the observatory, so it is not checked. A loop started by hand, or by the keeper after an exit, is not a restart or a roll. It is not refused, and it records its own version.
+
+> [!WARNING]
+> A program built before this check ships cannot compare versions. The change that first raises the version above 1 must therefore also raise `store.SchemaVersion`, because those older programs already refuse a store with a newer schema.
+
+**Rejected:** a separate flag or subcommand, because each caller would have to run and parse it as well as `--check`; a comparison written in each caller, because restart and roll could then disagree.
+
+### Absent and unreadable (`D-TAM9`)
+
+`Store.Meta` ([`open.go`](../../tools/tillr/store/open.go)) already tells a missing row from a failed read: it returns nil for the first and an error for the second.
+
+| What the read finds | Result |
+| :--- | :--- |
+| No row | Version 1. A loop built before this check is running, or no loop has started on this store. |
+| A whole number, 1 or higher | That version is compared with the range. |
+| Any other value, including empty, zero or negative | Refused. The message quotes the value. |
+| The read fails | Refused. The message gives the error. |
+
+A missing row is never an error, because the first upgrade to a program with this check must be able to pass it.
+
+**Rejected:** having the store migration write the row, because the migration is not the running loop and cannot know which policy format that loop uses.
 
 ---
 
@@ -208,7 +258,7 @@ Each slice lands alone, with its tests in the same commit.
 | Milestone identity | Typed admission, which edits the same code | Renaming and renumbering a cutoff's milestone leaves the held set unchanged. Each row of the [Section 1](#1-milestone-identity-d-tam1) table behaves as written. |
 | Root blockers | none | A chain several steps deep, a nested split, a shared root, a loop, a closed blocker and a missing item each give the [Section 3](#3-root-blockers-and-split-leaves-d-tam4) result. |
 | Docs Wave 2 audit | none | A stale entry, a duplicate and an outdated list entry each fail the test. |
-| Policy version check | none | Restart and roll both proceed in range, and both refuse out of range with the old loop still running. |
+| Policy version check | none | Restart and roll both proceed in range, and both refuse out of range with the old loop still running. A changed policy hash with the same format version is not refused. Restart here means `tillr-drain restart` and both forms of `keep --restart` in [Section 4](#4-policy-version-check-d-tam5). Each row of the [absent and unreadable table](#absent-and-unreadable-d-tam9) gives its result. A starting loop records its version. |
 
 The first four complete the Milestone 2 work. The policy version check belongs to Milestone 4 and does not hold them up.
 
@@ -227,4 +277,7 @@ Every row is a **designer's decision (from an operator request); the owner may o
 | <a id="D-TAM3"></a>`D-TAM3` | Real loop repairs keep passing, as the owner ruled on 2026-12-03, because every repair filer stores a repair kind, and unfinished repairs the loop is recorded as having filed get one at upgrade. | 2026-12-25 | [Section 2](#2-admission-credentials-d-tam2-d-tam3) | No |
 | <a id="D-TAM4"></a>`D-TAM4` | `tillr drain why <id>` lists root blockers and split leaves with their paths. | 2026-12-25 | [Section 3](#3-root-blockers-and-split-leaves-d-tam4) | No |
 | <a id="D-TAM5"></a>`D-TAM5` | Restart and roll compare a policy format version against the range the replacement can read, before anything stops. | 2026-12-25 | [Section 4](#4-policy-version-check-d-tam5) | No |
+| <a id="D-TAM7"></a>`D-TAM7` | The running loop records the version in the `meta` row `policy.format_version`, in the transaction that records its build. The store schema version does not change. **Rejected:** a new table or column; a file beside the store. | 2026-12-26 | [Section 4](#where-the-version-is-kept-d-tam7) | No |
+| <a id="D-TAM8"></a>`D-TAM8` | The replacement compares the recorded version with its own range inside `tillr-drain loop --check`, and exits 3 on a mismatch. `keep --restart` without a build step gains that check when a loop is running. The change that first raises the version above 1 also raises the store schema version. **Rejected:** a separate flag or subcommand; a comparison in each caller. | 2026-12-26 | [Section 4](#how-the-range-is-stated-and-compared-d-tam8) | No |
+| <a id="D-TAM9"></a>`D-TAM9` | A missing row means version 1. A failed read, or a value that is not a whole number of 1 or more, refuses. **Rejected:** a row written by the store migration. | 2026-12-26 | [Section 4](#absent-and-unreadable-d-tam9) | No |
 | <a id="D-TAM6"></a>`D-TAM6` | Docs Wave 2 is the graduation design's inventory. This work adds only the audit test. | 2026-12-25 | [Section 5](#5-docs-wave-2-d-tam6) | No |
