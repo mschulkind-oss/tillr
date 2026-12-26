@@ -76,8 +76,9 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 		}
 	}
 	ordinary, express := answer.Capacity.Ordinary, answer.Capacity.Express
-	fmt.Fprintf(w, "capacity: ordinary %d/%d active (%d idle) | express %d/%d active (%d idle) | %s | active alarms: %d\n",
-		ordinary.Active, ordinary.Limit, max(0, ordinary.Limit-ordinary.Active), express.Active, express.Limit, max(0, express.Limit-express.Active), loop, len(answer.Alarms))
+	fmt.Fprintf(w, "capacity: ordinary %d/%d occupied (%d workers, %d gating, %d reserved) | express %d/%d occupied (%d workers, %d gating, %d reserved) | %s | active alarms: %d\n",
+		ordinary.Occupied, ordinary.Limit, ordinary.Workers, ordinary.Examining, ordinary.Reserved,
+		express.Occupied, express.Limit, express.Workers, express.Examining, express.Reserved, loop, len(answer.Alarms))
 	if c := answer.Cutoff; c != nil {
 		scope := "admitted items only"
 		if !c.AdmittedOnly {
@@ -88,8 +89,12 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 		fmt.Fprintln(w, "cutoff: none")
 	}
 	if d := answer.Disposition; d != nil {
-		fmt.Fprintf(w, "disposition: cached | input_seq: %d | age: %s | complete: %t | coverage: %d/%d in-queue (all)\n",
-			d.InputSeq, whySummaryDuration(d.AgeMS), d.Complete, d.Covered, d.Total)
+		cacheState := d.CacheStatus
+		if cacheState == "stale" {
+			cacheState = "STALE"
+		}
+		fmt.Fprintf(w, "disposition: %s | input_seq: %d | age: %s | complete: %t | coverage: %d/%d in-queue (all)\n",
+			cacheState, d.InputSeq, whySummaryDuration(d.AgeMS), d.Complete, d.Covered, d.Total)
 		fmt.Fprint(w, "buckets (cached):")
 		for _, bucket := range holdrules.Buckets {
 			fmt.Fprintf(w, " %s=%d", bucket, answer.Buckets[bucket])

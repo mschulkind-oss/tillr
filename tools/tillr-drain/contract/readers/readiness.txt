@@ -1,5 +1,7 @@
 CheckNoLaneHold
 ClassifyCircuitBreakerKind
+CapacityPool
+DispositionCacheStatus
 ClassifyQueue
 Edge
 EdgeKindAfter

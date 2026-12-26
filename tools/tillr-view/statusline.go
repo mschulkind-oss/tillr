@@ -111,7 +111,7 @@ type statuslineLane struct {
 }
 
 // statuslinePayload is the structured JSON output of `tillr-view statusline --json`.
-// When QueueInputSeq is present, RunnableQueued and HeldQueued add up to Queued.
+// Queue and capacity values share the drain's public read-model types.
 type statuslinePayload struct {
 	Text                string `json:"text"`
 	Revision            string `json:"revision,omitempty"`
@@ -121,32 +121,36 @@ type statuslinePayload struct {
 	ExpressRunningLanes int    `json:"express_running_lanes"`
 	// ExaminingLanes counts lanes held by a tillr-gate examination; OccupiedLanes is
 	// running plus examining. MaxExaminingAgeMS is the oldest examination's age.
-	ExaminingLanes     int                   `json:"examining_lanes,omitempty"`
-	OccupiedLanes      int                   `json:"occupied_lanes,omitempty"`
-	MaxExaminingAgeMS  int64                 `json:"max_examining_age_ms,omitempty"`
-	ExpressTargetLanes int                   `json:"express_target_lanes"`
-	QueueInputSeq      *int64                `json:"queue_input_seq,omitempty"`
-	Queued             int                   `json:"queued"`
-	AdmittedQueued     *int                  `json:"admitted_queued,omitempty"`
-	Cutoff             string                `json:"cutoff,omitempty"`
-	PastCutoff         int                   `json:"past_cutoff,omitempty"`
-	RunnableQueued     int                   `json:"runnable_queued"`
-	HeldQueued         int                   `json:"held_queued"`
-	QueueHolds         []statuslineQueueHold `json:"queue_holds,omitempty"`
-	Blocked            int                   `json:"blocked"`
-	Starvation         *statuslineStarvation `json:"starvation,omitempty"`
-	Trunk              *statuslineTrunk      `json:"trunk,omitempty"`
-	Alarms             int                   `json:"alarms"`
-	LoopActive         bool                  `json:"loop_active"`
-	CongestionState    string                `json:"congestion_state"`
-	CacheHitPct        float64               `json:"cache_hit_pct"`
-	TimeGoodputPct     float64               `json:"time_goodput_pct"`
-	GateQueueWaitP50MS int64                 `json:"gate_queue_wait_p50_ms"`
-	CPUBusyPct         *float64              `json:"cpu_busy_pct,omitempty"`
-	IdleGapPct         *float64              `json:"idle_gap_pct,omitempty"`
-	Profile            *profileSummary       `json:"profile,omitempty"`
-	GatePolicy         *gatePolicySummary    `json:"gate_policy,omitempty"`
-	Lanes              []statuslineLane      `json:"lanes"`
+	ExaminingLanes     int                    `json:"examining_lanes,omitempty"`
+	OccupiedLanes      int                    `json:"occupied_lanes,omitempty"`
+	OrdinaryCapacity   readiness.CapacityPool `json:"ordinary_capacity"`
+	ExpressCapacity    readiness.CapacityPool `json:"express_capacity"`
+	DispositionStatus  string                 `json:"disposition_status,omitempty"`
+	MaxExaminingAgeMS  int64                  `json:"max_examining_age_ms,omitempty"`
+	ExpressTargetLanes int                    `json:"express_target_lanes"`
+	QueueInputSeq      *int64                 `json:"queue_input_seq,omitempty"`
+	Queued             int                    `json:"queued"`
+	AdmittedQueued     *int                   `json:"admitted_queued,omitempty"`
+	Cutoff             string                 `json:"cutoff,omitempty"`
+	PastCutoff         int                    `json:"past_cutoff,omitempty"`
+	RunnableQueued     int                    `json:"runnable_queued"`
+	HeldQueued         int                    `json:"held_queued"`
+	QueueHolds         []statuslineQueueHold  `json:"queue_holds,omitempty"`
+	QueueBuckets       map[string]int         `json:"queue_buckets,omitempty"`
+	Blocked            int                    `json:"blocked"`
+	Starvation         *statuslineStarvation  `json:"starvation,omitempty"`
+	Trunk              *statuslineTrunk       `json:"trunk,omitempty"`
+	Alarms             int                    `json:"alarms"`
+	LoopActive         bool                   `json:"loop_active"`
+	CongestionState    string                 `json:"congestion_state"`
+	CacheHitPct        float64                `json:"cache_hit_pct"`
+	TimeGoodputPct     float64                `json:"time_goodput_pct"`
+	GateQueueWaitP50MS int64                  `json:"gate_queue_wait_p50_ms"`
+	CPUBusyPct         *float64               `json:"cpu_busy_pct,omitempty"`
+	IdleGapPct         *float64               `json:"idle_gap_pct,omitempty"`
+	Profile            *profileSummary        `json:"profile,omitempty"`
+	GatePolicy         *gatePolicySummary     `json:"gate_policy,omitempty"`
+	Lanes              []statuslineLane       `json:"lanes"`
 
 	QueueLastPlanned *statuslineLastPlannedQueue `json:"queue_last_planned,omitempty"`
 }
@@ -377,9 +381,15 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 
 		// The statusline target is the ordinary worker limit. Examinations and
 		// separately configured roles must not inflate or exhaust that count.
-		out.RunningLanes = running.Lanes.Ordinary.Leased
-		// Express lanes run outside the ordinary limit: they get their own counts.
-		out.ExpressRunningLanes = running.Lanes.Express.Leased
+		out.RunningLanes = 0
+		out.ExpressRunningLanes = 0
+		for _, run := range running.Active {
+			if run.Express {
+				out.ExpressRunningLanes++
+			} else {
+				out.RunningLanes++
+			}
+		}
 		out.ExaminingLanes = running.Lanes.Examining
 		out.OccupiedLanes = running.Lanes.Occupied
 		for _, ex := range running.Examining {
@@ -418,6 +428,12 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		} else {
 			out.ExpressTargetLanes = running.Lanes.Express.Total
 		}
+		out.OrdinaryCapacity = readiness.CapacityPool{Workers: out.RunningLanes, Examining: running.Lanes.Examining,
+			Reserved: max(0, running.Lanes.Ordinary.Leased-out.RunningLanes), Limit: out.TargetLanes}
+		out.OrdinaryCapacity.SetOccupied()
+		out.ExpressCapacity = readiness.CapacityPool{Workers: out.ExpressRunningLanes,
+			Reserved: max(0, running.Lanes.Express.Leased-out.ExpressRunningLanes), Limit: out.ExpressTargetLanes}
+		out.ExpressCapacity.SetOccupied()
 
 		activeItems := make(map[string]bool, len(running.Active))
 		for _, run := range running.Active {
@@ -745,27 +761,53 @@ func statuslineQueuedCount(p statuslinePayload) string {
 		age := formatCompactAge(time.Duration(last.AgeMS) * time.Millisecond)
 		coverage := ""
 		if last.Covered < p.Queued {
-			coverage = fmt.Sprintf(", %d covered", last.Covered)
+			coverage = fmt.Sprintf(", %d classified", last.Covered)
 		}
-		return fmt.Sprintf("%d queued (last planned %s ago%s: %d ready, %d held)", p.Queued,
-			age, coverage, last.Runnable, last.Held)
+		label := "cached"
+		if p.DispositionStatus == "stale" {
+			label = "STALE cache"
+		}
+		return fmt.Sprintf("%d queued (%s %s ago%s: %d ready)", p.Queued,
+			label, age, coverage, last.Runnable)
 	}
-	ready := p.RunnableQueued
-	held := p.HeldQueued
 	if p.QueueInputSeq == nil && p.Queued > 0 {
 		return fmt.Sprintf("%d queued (readiness unavailable)", p.Queued)
 	}
-	if ready == 0 && held == 0 {
+	if p.QueueBuckets == nil {
+		if p.RunnableQueued > 0 {
+			return fmt.Sprintf("%d ready", p.RunnableQueued)
+		}
 		return ""
 	}
-	if held > 0 {
-		return fmt.Sprintf("%d ready (%d held)", ready, held)
+	order := []string{"ready", "waiting", "deferred", "needs-owner", "faulted"}
+	var buckets []string
+	for _, name := range order {
+		if count := p.QueueBuckets[name]; count > 0 {
+			buckets = append(buckets, fmt.Sprintf("%d %s", count, name))
+		}
 	}
-	return fmt.Sprintf("%d ready", ready)
+	return strings.Join(buckets, ", ")
 }
 
-// formatStatuslineExpress is the express-lane segment, empty when no express lane is active or
-// configured. It sits beside the ordinary count and never adds to it.
+// formatStatuslineCapacity renders disjoint capacity classes without calling a lease a worker.
+func formatStatuslineCapacity(pool readiness.CapacityPool, label string) string {
+	var slots []string
+	if pool.Workers > 0 || (pool.Examining == 0 && pool.Reserved == 0) {
+		slots = append(slots, fmt.Sprintf("%dw", pool.Workers))
+	}
+	if pool.Examining > 0 {
+		slots = append(slots, fmt.Sprintf("%dg", pool.Examining))
+	}
+	if pool.Reserved > 0 {
+		slots = append(slots, fmt.Sprintf("%dr", pool.Reserved))
+	}
+	if pool.Limit > 0 {
+		return strings.Join(slots, "+") + fmt.Sprintf("/%d %s", pool.Limit, label)
+	}
+	return strings.Join(slots, "+") + " " + label
+}
+
+// formatStatuslineExpress is retained for compatibility with callers that render the legacy pair.
 func formatStatuslineExpress(running, target int) string {
 	switch {
 	case target > 0 && running <= target:
@@ -800,12 +842,36 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	} else {
 		parts = append(parts, statuslineTillrLabel(p.Revision, fmt.Sprintf("%d lanes", p.RunningLanes)))
 	}
-	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
-		parts = append(parts, seg)
+	ordinaryCapacity := p.OrdinaryCapacity
+	if ordinaryCapacity.Limit == 0 && ordinaryCapacity.Occupied == 0 {
+		ordinaryCapacity = readiness.CapacityPool{Workers: p.RunningLanes, Limit: p.TargetLanes}
 	}
-	if p.ExaminingLanes > 0 {
+	if p.OrdinaryCapacity.Limit > 0 {
+		parts = append(parts, fmt.Sprintf("%d workers", ordinaryCapacity.Workers))
+	}
+	if ordinaryCapacity.Examining > 0 {
+		parts = append(parts, fmt.Sprintf("%d gating", ordinaryCapacity.Examining))
+	}
+	if ordinaryCapacity.Reserved > 0 {
+		parts = append(parts, fmt.Sprintf("%d reserved", ordinaryCapacity.Reserved))
+	}
+	if ordinaryCapacity.Examining == 0 && p.ExaminingLanes > 0 {
 		parts = append(parts, fmt.Sprintf("%d gating", p.ExaminingLanes))
 	}
+	expressCapacity := p.ExpressCapacity
+	if expressCapacity.Limit == 0 && expressCapacity.Occupied == 0 {
+		expressCapacity = readiness.CapacityPool{Workers: p.ExpressRunningLanes, Limit: p.ExpressTargetLanes}
+	}
+	if seg := formatStatuslineExpress(expressCapacity.Workers, expressCapacity.Limit); seg != "" {
+		parts = append(parts, seg)
+	}
+	switch p.DispositionStatus {
+	case "stale":
+		parts = append(parts, "STALE queue cache")
+	case "current", "cached", "partial", "missing":
+		parts = append(parts, "queue "+p.DispositionStatus)
+	}
+
 	if p.MaxExaminingAgeMS >= longGateAfterMS {
 		parts = append(parts, "gate age "+formatCompactAge(time.Duration(p.MaxExaminingAgeMS)*time.Millisecond))
 	}
@@ -822,7 +888,7 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, fmt.Sprintf("%d blocked", p.Blocked))
 	}
 	if p.Starvation != nil {
-		starved := fmt.Sprintf("starved: %d ready, %d held", p.Starvation.LoopReady, p.Starvation.StuckHeld)
+		starved := fmt.Sprintf("starved: %d ready, %d stuck", p.Starvation.LoopReady, p.Starvation.StuckHeld)
 		if len(p.Starvation.StuckHeldIDs) > 0 {
 			starved += " (" + p.Starvation.StuckHeldIDs[0] + ")"
 		}

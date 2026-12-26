@@ -55,6 +55,8 @@ symbol heavy CutoffState
 symbol heavy UnprovedLine
 symbol hostedci Read
 symbol hostedci Target
+symbol holdrules BucketReady
+symbol holdrules Buckets
 symbol holdrules For
 symbol holdrules Rules
 symbol holdrules Unknown
@@ -82,6 +84,7 @@ symbol quota ProbeInterval
 symbol quota QuotaStatus
 symbol quota QuotaWindow
 symbol quota ReadStatuses
+symbol readiness CapacityPool
 symbol readiness CheckNoLaneHold
 symbol readiness Edge
 symbol readiness History
@@ -93,6 +96,7 @@ symbol readiness QueueItem
 symbol readiness ReadForItems
 symbol readiness ReadItemDecision
 symbol readiness ReadLatestDecisions
+symbol readiness DispositionCacheStatus
 symbol readiness ReadQueueDispositionAt
 symbol readiness ReadStoppedRun
 symbol readiness ResolveHold

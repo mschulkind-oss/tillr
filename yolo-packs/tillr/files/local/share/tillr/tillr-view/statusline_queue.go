@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -33,6 +34,11 @@ type statuslineLastPlannedQueue struct {
 
 // Keep historical counts separate from the current queue partition.
 func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now time.Time, out *statuslinePayload) error {
+	status, _, err := readiness.DispositionCacheStatus(r, now)
+	if err != nil {
+		return err
+	}
+	out.DispositionStatus = status
 	if len(queue) == 0 {
 		return nil
 	}
@@ -50,8 +56,15 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now 
 	}
 	out.QueueInputSeq = seq
 	out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held
+	out.QueueBuckets = make(map[string]int, len(holdrules.Buckets))
+	for _, bucket := range holdrules.Buckets {
+		out.QueueBuckets[string(bucket)] = 0
+	}
+	out.QueueBuckets[string(holdrules.BucketReady)] = summary.Runnable
 	for _, h := range summary.Holds {
 		out.QueueHolds = append(out.QueueHolds, statuslineQueueHold(h))
+		bucket := holdrules.For(h.Reason).Bucket
+		out.QueueBuckets[string(bucket)] += h.Count
 	}
 	return nil
 }

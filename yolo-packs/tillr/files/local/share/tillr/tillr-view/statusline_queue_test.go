@@ -118,7 +118,7 @@ func statuslineBoth(t *testing.T, storePath string) statuslinePayload {
 // queueSegment is the text segment that reports queue inventory.
 func queueSegment(text string) string {
 	for _, seg := range strings.Split(text, " · ") {
-		if strings.Contains(seg, "ready") {
+		if strings.Contains(seg, "ready") || strings.Contains(seg, "waiting") || strings.Contains(seg, "deferred") || strings.Contains(seg, "needs-owner") || strings.Contains(seg, "faulted") {
 			return seg
 		}
 	}
@@ -198,7 +198,7 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 			if !reflect.DeepEqual(p.QueueHolds, want) {
 				t.Errorf("queue_holds = %+v, want %+v", p.QueueHolds, want)
 			}
-			if got := queueSegment(p.Text); got != "0 ready (2 held)" {
+			if got := queueSegment(p.Text); got != "2 faulted" {
 				t.Errorf("queue segment = %q", got)
 			}
 			if !strings.HasPrefix(p.Text, prefix) {
@@ -222,8 +222,8 @@ func TestStatuslineQueueHoldReasons(t *testing.T) {
 		labels      []string
 		segment     string
 	}{
-		{"mixed ready breaker backend and cutoff", map[string]string{"a": "", "b": tokenBreakerReason, "c": "backend-window", "d": "held behind milestone cutoff"}, 1, 3, []string{"backend-window", "milestone-cutoff", "token-budget"}, "1 ready (3 held)"},
-		{"all held", map[string]string{"a": "run-link-missing", "b": "repeating-call"}, 0, 2, []string{"repeating-call", "run-link-missing"}, "0 ready (2 held)"},
+		{"mixed ready breaker backend and cutoff", map[string]string{"a": "", "b": tokenBreakerReason, "c": "backend-window", "d": "held behind milestone cutoff"}, 1, 3, []string{"backend-window", "milestone-cutoff", "token-budget"}, "1 ready, 1 waiting, 1 deferred, 1 faulted"},
+		{"all held", map[string]string{"a": "run-link-missing", "b": "repeating-call"}, 0, 2, []string{"repeating-call", "run-link-missing"}, "2 faulted"},
 		{"all ready including capacity waits", map[string]string{"a": "", "b": "agent-limit", "c": "no-lane"}, 3, 0, nil, "3 ready"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,7 +249,7 @@ func TestStatuslineQueueDispositionAfterBuildStarted(t *testing.T) {
 	execStatuslineStore(t, path, runddl.RunDDL, queuedItemSQL("dispatched", "a"), queuedItemSQL("ready", "b"), queuedItemSQL("held", "c"))
 	seedStatuslineDisposition(t, path, true, map[string]string{"dispatched": "", "ready": "", "held": tokenBreakerReason})
 	before := statuslineBoth(t, path)
-	if before.Queued != 3 || queueSegment(before.Text) != "2 ready (1 held)" {
+	if before.Queued != 3 || queueSegment(before.Text) != "2 ready, 1 faulted" {
 		t.Fatalf("unexpected queue before dispatch: %+v", before)
 	}
 
@@ -259,7 +259,7 @@ func TestStatuslineQueueDispositionAfterBuildStarted(t *testing.T) {
 		fmt.Sprintf(`INSERT INTO events (ts,kind,object_type,object_id,payload)
 			VALUES (%d,'drain.build-started','build','drain-1','{"role":"drain","pid":1}')`, statuslineQueueNow.UnixMilli()))
 	after := statuslineBoth(t, path)
-	if after.Queued != 2 || after.RunnableQueued != 1 || after.HeldQueued != 1 || queueSegment(after.Text) != "1 ready (1 held)" ||
+	if after.Queued != 2 || after.RunnableQueued != 1 || after.HeldQueued != 1 || queueSegment(after.Text) != "1 ready, 1 faulted" ||
 		after.QueueInputSeq == nil || before.QueueInputSeq == nil || *after.QueueInputSeq != *before.QueueInputSeq {
 		t.Fatalf("unexpected queue after drain.build-started: %+v", after)
 	}
@@ -298,7 +298,7 @@ func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
 	last := p.QueueLastPlanned
 	if last == nil || last.Covered != 2 || last.Runnable != 2 || last.Held != 0 || last.AgeMS != 60000 ||
 		p.QueueInputSeq != nil || p.RunnableQueued != 0 || p.HeldQueued != 0 ||
-		!strings.Contains(p.Text, "2 queued (last planned 1m ago: 2 ready, 0 held)") {
+		!strings.Contains(p.Text, "2 queued (cached 1m ago: 2 ready)") {
 		t.Fatalf("recent historical queue was not labeled separately: %+v", p)
 	}
 	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_remove(payload,'$.items.b')`)
@@ -306,7 +306,7 @@ func TestStatuslineQueueDispositionUnavailable(t *testing.T) {
 	last = p.QueueLastPlanned
 	if last == nil || last.Covered != 1 || last.Runnable != 1 || last.Held != 0 || last.AgeMS != 60000 ||
 		p.Queued != 2 || p.QueueInputSeq != nil || p.RunnableQueued != 0 || p.HeldQueued != 0 ||
-		!strings.Contains(p.Text, "2 queued (last planned 1m ago, 1 covered: 1 ready, 0 held)") {
+		!strings.Contains(p.Text, "2 queued (cached 1m ago, 1 classified: 1 ready)") {
 		t.Fatalf("partial historical coverage was not labeled: %+v", p)
 	}
 	execStatuslineStore(t, path, `UPDATE queue_disposition SET payload=json_remove(payload,'$.items.a')`)

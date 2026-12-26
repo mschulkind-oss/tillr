@@ -35,10 +35,7 @@ type WhyCapacity struct {
 	Express  WhyPoolCapacity `json:"express"`
 }
 
-type WhyPoolCapacity struct {
-	Active int `json:"active"`
-	Limit  int `json:"limit"`
-}
+type WhyPoolCapacity = readiness.CapacityPool
 
 type WhyCutoffSummary struct {
 	Name         string `json:"name"`
@@ -47,11 +44,12 @@ type WhyCutoffSummary struct {
 }
 
 type WhyDispositionSummary struct {
-	InputSeq int64  `json:"input_seq"`
-	AgeMS    *int64 `json:"age_ms"`
-	Complete bool   `json:"complete"`
-	Covered  int    `json:"covered"`
-	Total    int    `json:"total"`
+	InputSeq    int64  `json:"input_seq"`
+	AgeMS       *int64 `json:"age_ms"`
+	Complete    bool   `json:"complete"`
+	CacheStatus string `json:"cache_status"`
+	Covered     int    `json:"covered"`
+	Total       int    `json:"total"`
 }
 
 type WhyHoldReason struct {
@@ -90,7 +88,11 @@ func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Tim
 		return out, storelog.ReadFailure(err)
 	}
 	if plan != nil {
-		out.Disposition = &WhyDispositionSummary{InputSeq: plan.InputSeq, AgeMS: whyElapsedMS(now, plan.ReadAtMS), Complete: plan.Complete}
+		cacheStatus, ageMS, err := readiness.DispositionCacheStatus(r, now)
+		if err != nil {
+			return out, storelog.ReadFailure(err)
+		}
+		out.Disposition = &WhyDispositionSummary{InputSeq: plan.InputSeq, AgeMS: ageMS, Complete: plan.Complete, CacheStatus: cacheStatus}
 		out.Buckets = make(map[holdrules.Bucket]int, len(holdrules.Buckets))
 		for _, bucket := range holdrules.Buckets {
 			out.Buckets[bucket] = 0
@@ -153,7 +155,7 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 	FROM active a LEFT JOIN items i ON i.item_id = a.item_id
 	UNION ALL
 	SELECT COALESCE(prior.item_id, ''), l.lane_id, COALESCE(NULLIF(prior.seat, ''), i.seat, ''),
-		l.state, 0, COALESCE(i.express, 0)
+		CASE WHEN l.retention_state = 'examining' THEN 'examining' ELSE l.state END, 0, COALESCE(i.express, 0)
 	FROM lanes l LEFT JOIN runs prior ON prior.run_id = l.run_id
 	LEFT JOIN items i ON i.item_id = COALESCE(prior.item_id, l.lane_id)
 	WHERE l.state = 'leased' AND (l.leased_until IS NULL OR l.leased_until > ?)
@@ -171,17 +173,29 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 			return err
 		}
 		if seat != item.SeatMechanic && !desk.DocumentDesk(lane) && lane != drainmodel.CodeAuditLane {
+			pool := &out.Capacity.Ordinary
 			if express || drainmodel.IsExpressLane(lane) {
-				out.Capacity.Express.Active++
-			} else {
-				out.Capacity.Ordinary.Active++
+				pool = &out.Capacity.Express
+			}
+			switch state {
+			case "running", "stopping":
+				pool.Workers++
+			case "examining":
+				pool.Examining++
+			default:
+				pool.Reserved++
 			}
 		}
 		if id != "" && (state == "running" || state == "stopping") {
 			out.Running = append(out.Running, WhyRunningItem{ItemID: id, Seat: seat, ElapsedMS: whyElapsedMS(now, started)})
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	out.Capacity.Ordinary.SetOccupied()
+	out.Capacity.Express.SetOccupied()
+	return nil
 }
 
 func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneCutoff, plan *readiness.QueueDisposition) error {
