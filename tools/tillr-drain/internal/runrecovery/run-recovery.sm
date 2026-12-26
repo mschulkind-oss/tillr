@@ -15,6 +15,9 @@ state retry_breaker_held
 state mechanic_triaging
   rationale: A single read-only mechanic run diagnoses the tripped breaker.
 
+state evidence_rerunning
+  rationale: The drain re-runs the step whose verdict or declared artifact is missing, once, on the same candidate.
+
 state close_obsolete terminal
   rationale: Close on evidence of a commit already on trunk.
 
@@ -70,8 +73,12 @@ event triage_breaker
   output { Action string }
 
 event settle_mechanic
-  input { Verdict string, MayAmend bool, FileTillrBug bool }
+  input { Verdict string, MayAmend bool, FileTillrBug bool, EvidenceConfirmedMissing bool }
   output { Action string }
+
+event settle_evidence
+  input { EvidenceMissing bool, RerunCount int, TypedRefusal bool, ReproducedInfra bool, ItemLocalCause bool, SignatureItems int, OpenDefect bool }
+  output { Action string, Reason string }
 
 event recover
   input { ItemID string }
@@ -165,9 +172,38 @@ subsystem breaker_triage
     effect FileDefectAndWait
     actor  drain
 
+  from mechanic_triaging on settle_mechanic -> evidence_rerunning
+    guard  MechanicRecoversEvidence
+    effect RerunEvidenceStep
+    actor  drain
+
   from mechanic_triaging on settle_mechanic -> escalate_whale
     guard  MechanicNeedsWhale
     effect EscalateMechanic
+    actor  drain
+
+subsystem evidence_recovery
+  rationale: A missing verdict or declared artifact gets one re-run of its step before any defect is filed. A defect is filed or joined only under the defect rule; otherwise the item goes to the whale.
+
+  from evidence_rerunning on settle_evidence -> generation_cleared
+    guard  EvidenceNowPresent
+    effect ResumeOrdinarySettlement
+    actor  drain
+
+  from evidence_rerunning on settle_evidence -> evidence_rerunning
+    guard   EvidenceRerunPending
+    bounded RerunCount max=1 escalate=escalate_whale escalate_effect=EscalateEvidence
+    effect  DispatchEvidenceRerun
+    actor   drain
+
+  from evidence_rerunning on settle_evidence -> file_defect_and_wait
+    guard  EvidenceDefectEligible
+    effect FileEvidenceDefect
+    actor  drain
+
+  from evidence_rerunning on settle_evidence -> escalate_whale
+    guard  EvidenceNeedsWhale
+    effect EscalateEvidence
     actor  drain
 
 subsystem held_recovery

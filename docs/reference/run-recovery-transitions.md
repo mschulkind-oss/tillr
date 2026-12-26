@@ -44,7 +44,13 @@ stateDiagram-v2
     mechanic_triaging --> retry_with_brief: settle_mechanic [MechanicRetriesWithBrief]
     mechanic_triaging --> amend_or_split: settle_mechanic [MechanicAmendsOrSplits]
     mechanic_triaging --> file_defect_and_wait: settle_mechanic [MechanicFilesDefect]
+    mechanic_triaging --> evidence_rerunning: settle_mechanic [MechanicRecoversEvidence]
     mechanic_triaging --> escalate_whale: settle_mechanic [MechanicNeedsWhale]
+    evidence_rerunning --> generation_cleared: settle_evidence [EvidenceNowPresent]
+    evidence_rerunning --> evidence_rerunning: settle_evidence [EvidenceRerunPending] / RerunCount < 1
+    evidence_rerunning --> escalate_whale: exhausted (RerunCount >= 1) / escalate_effect EscalateEvidence
+    evidence_rerunning --> file_defect_and_wait: settle_evidence [EvidenceDefectEligible]
+    evidence_rerunning --> escalate_whale: settle_evidence [EvidenceNeedsWhale]
     escalate_whale --> generation_cleared: recover
     run_link_missing_held --> generation_cleared: recover
     run_unjudged_held --> generation_cleared: recover
@@ -64,6 +70,7 @@ stateDiagram-v2
 | `run_ended` | initial | — | — | One call-local evaluation of an ended run or repeating-call settlement. |
 | `retry_breaker_held` | normal | — | — | The attempt breaker has stopped ordinary dispatch. |
 | `mechanic_triaging` | normal | — | — | A single read-only mechanic run diagnoses the tripped breaker. |
+| `evidence_rerunning` | normal | — | — | The drain re-runs the step whose verdict or declared artifact is missing, once, on the same candidate. |
 | `close_obsolete` | terminal | — | — | Close on evidence of a commit already on trunk. |
 | `retry_with_brief` | terminal | — | — | Authorize one fresh attempt with the mechanic's findings. |
 | `amend_or_split` | terminal | — | — | Hand off to the design seat to amend or split the item. |
@@ -102,11 +109,23 @@ Spend one automatic diagnosis per item on a valid verdict, re-arm the mechanic o
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicRearmIsDenied` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain` | — |
 | `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRecoversEvidence` | — | `RerunEvidenceStep` -> `{Action}` | `evidence_rerunning` | `drain` | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain` | — |
+
+### evidence_recovery
+
+A missing verdict or declared artifact gets one re-run of its step before any defect is filed. A defect is filed or joined only under the defect rule; otherwise the item goes to the whale.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNowPresent` | — | `ResumeOrdinarySettlement` -> `{Action, Reason}` | `generation_cleared` | `drain` | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceRerunPending` | `RerunCount < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateEvidence` | `DispatchEvidenceRerun` -> `{Action, Reason}` | `evidence_rerunning` | `drain` | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceDefectEligible` | — | `FileEvidenceDefect` -> `{Action, Reason}` | `file_defect_and_wait` | `drain` | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNeedsWhale` | — | `EscalateEvidence` -> `{Action, Reason}` | `escalate_whale` | `drain` | — |
 
 ### held_recovery
 

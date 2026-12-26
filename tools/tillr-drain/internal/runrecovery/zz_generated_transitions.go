@@ -15,6 +15,7 @@ const (
 	StateRunEnded           State = "run_ended"
 	StateRetryBreakerHeld   State = "retry_breaker_held"
 	StateMechanicTriaging   State = "mechanic_triaging"
+	StateEvidenceRerunning  State = "evidence_rerunning"
 	StateCloseObsolete      State = "close_obsolete"
 	StateRetryWithBrief     State = "retry_with_brief"
 	StateAmendOrSplit       State = "amend_or_split"
@@ -28,7 +29,7 @@ const (
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
+func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateRunEnded:
@@ -46,6 +47,11 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onMechanicTriaging(), nil
+	case StateEvidenceRerunning:
+		if onEvidenceRerunning == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onEvidenceRerunning(), nil
 	case StateCloseObsolete:
 		if onCloseObsolete == nil {
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
@@ -104,7 +110,7 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateFreshAttempt, StateGenerationCleared:
+	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateFreshAttempt, StateGenerationCleared:
 		return true
 	default:
 		return false
@@ -153,11 +159,12 @@ const (
 	EventSettleRepeating   Event = "settle_repeating"
 	EventTriageBreaker     Event = "triage_breaker"
 	EventSettleMechanic    Event = "settle_mechanic"
+	EventSettleEvidence    Event = "settle_evidence"
 	EventRecover           Event = "recover"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onRecover func() R) (R, error) {
+func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onSettleEvidence func() R, onRecover func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventEvaluateBreaker:
@@ -190,6 +197,11 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onSettleMechanic(), nil
+	case EventSettleEvidence:
+		if onSettleEvidence == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleEvidence(), nil
 	case EventRecover:
 		if onRecover == nil {
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
@@ -203,7 +215,7 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventRecover:
+	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventSettleEvidence, EventRecover:
 		return true
 	default:
 		return false
@@ -268,13 +280,29 @@ type TriageBreakerOutput struct {
 }
 
 type SettleMechanicInput struct {
-	Verdict      string
-	MayAmend     bool
-	FileTillrBug bool
+	Verdict                  string
+	MayAmend                 bool
+	FileTillrBug             bool
+	EvidenceConfirmedMissing bool
 }
 
 type SettleMechanicOutput struct {
 	Action string
+}
+
+type SettleEvidenceInput struct {
+	EvidenceMissing bool
+	RerunCount      int
+	TypedRefusal    bool
+	ReproducedInfra bool
+	ItemLocalCause  bool
+	SignatureItems  int
+	OpenDefect      bool
+}
+
+type SettleEvidenceOutput struct {
+	Action string
+	Reason string
 }
 
 type RecoverInput struct {
@@ -334,7 +362,12 @@ type Handlers interface {
 	MechanicRetriesWithBrief(ctx context.Context, in SettleMechanicInput) (bool, error)
 	MechanicAmendsOrSplits(ctx context.Context, in SettleMechanicInput) (bool, error)
 	MechanicFilesDefect(ctx context.Context, in SettleMechanicInput) (bool, error)
+	MechanicRecoversEvidence(ctx context.Context, in SettleMechanicInput) (bool, error)
 	MechanicNeedsWhale(ctx context.Context, in SettleMechanicInput) (bool, error)
+	EvidenceNowPresent(ctx context.Context, in SettleEvidenceInput) (bool, error)
+	EvidenceRerunPending(ctx context.Context, in SettleEvidenceInput) (bool, error)
+	EvidenceDefectEligible(ctx context.Context, in SettleEvidenceInput) (bool, error)
+	EvidenceNeedsWhale(ctx context.Context, in SettleEvidenceInput) (bool, error)
 	HoldBreaker(ctx context.Context, in EvaluateBreakerInput) (EvaluateBreakerOutput, error)
 	ClearBreaker(ctx context.Context, in EvaluateBreakerInput) (EvaluateBreakerOutput, error)
 	HoldMissingRun(ctx context.Context, in EvaluateRunInput) (EvaluateRunOutput, error)
@@ -351,7 +384,12 @@ type Handlers interface {
 	RetryWithBrief(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
 	AmendOrSplit(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
 	FileDefectAndWait(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
+	RerunEvidenceStep(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
 	EscalateMechanic(ctx context.Context, in SettleMechanicInput) (SettleMechanicOutput, error)
+	ResumeOrdinarySettlement(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
+	DispatchEvidenceRerun(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
+	EscalateEvidence(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
+	FileEvidenceDefect(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
 	ClearHeldRecovery(ctx context.Context, in RecoverInput) (RecoverOutput, error)
 }
 
@@ -454,6 +492,23 @@ func asSettleMechanicInput(input any) (SettleMechanicInput, error) {
 		return *v, nil
 	default:
 		return SettleMechanicInput{}, fmt.Errorf("event %q expects SettleMechanicInput, got %T", EventSettleMechanic, input)
+	}
+}
+
+func asSettleEvidenceInput(input any) (SettleEvidenceInput, error) {
+	if input == nil {
+		return SettleEvidenceInput{}, nil
+	}
+	switch v := input.(type) {
+	case SettleEvidenceInput:
+		return v, nil
+	case *SettleEvidenceInput:
+		if v == nil {
+			return SettleEvidenceInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SettleEvidenceInput{}, fmt.Errorf("event %q expects SettleEvidenceInput, got %T", EventSettleEvidence, input)
 	}
 }
 
@@ -676,6 +731,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				}
 				return TransitionResult{From: state, Event: event, To: StateFileDefectAndWait, Guard: "MechanicFilesDefect", Effect: "FileDefectAndWait", Actor: "drain", Output: out}, nil
 			}
+			if ok, err := h.MechanicRecoversEvidence(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.RerunEvidenceStep(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateEvidenceRerunning, Guard: "MechanicRecoversEvidence", Effect: "RerunEvidenceStep", Actor: "drain", Output: out}, nil
+			}
 			if ok, err := h.MechanicNeedsWhale(ctx, in); err != nil {
 				return TransitionResult{}, err
 			} else if ok {
@@ -684,6 +748,57 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "MechanicNeedsWhale", Effect: "EscalateMechanic", Actor: "drain", Output: out}, nil
+			}
+		}
+	case StateEvidenceRerunning:
+		switch event {
+		case EventSettleEvidence:
+			in, err := asSettleEvidenceInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.EvidenceNowPresent(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.ResumeOrdinarySettlement(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "EvidenceNowPresent", Effect: "ResumeOrdinarySettlement", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.EvidenceRerunPending(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				if int64(in.RerunCount) >= 1 {
+					out, err := h.EscalateEvidence(ctx, in)
+					if err != nil {
+						return TransitionResult{}, err
+					}
+					return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "EvidenceRerunPending", Effect: "EscalateEvidence", Actor: "drain", Escalated: true, Output: out}, nil
+				}
+				out, err := h.DispatchEvidenceRerun(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateEvidenceRerunning, Guard: "EvidenceRerunPending", Effect: "DispatchEvidenceRerun", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.EvidenceDefectEligible(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.FileEvidenceDefect(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateFileDefectAndWait, Guard: "EvidenceDefectEligible", Effect: "FileEvidenceDefect", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.EvidenceNeedsWhale(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.EscalateEvidence(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "EvidenceNeedsWhale", Effect: "EscalateEvidence", Actor: "drain", Output: out}, nil
 			}
 		}
 	case StateEscalateWhale:

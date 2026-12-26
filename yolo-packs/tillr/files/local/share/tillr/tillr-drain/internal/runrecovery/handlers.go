@@ -5,12 +5,15 @@ import (
 )
 
 const (
-	actionHold           = "hold"
-	actionRetry          = "retry"
-	actionFresh          = "fresh"
-	reasonRunLinkMissing = "run-link-missing"
-	reasonRunUnjudged    = "run-unjudged"
-	reasonRepeatingCall  = "repeating-call"
+	actionHold             = "hold"
+	actionRetry            = "retry"
+	actionFresh            = "fresh"
+	reasonRunLinkMissing   = "run-link-missing"
+	reasonRunUnjudged      = "run-unjudged"
+	reasonRepeatingCall    = "repeating-call"
+	verdictRecoverEvidence = "recover_evidence"
+	reasonEvidenceMissing  = "evidence-missing"
+	reasonEvidenceDefect   = "evidence-defect"
 )
 
 // DefaultHandlers implements the pure guards and effects declared by
@@ -150,12 +153,48 @@ func (DefaultHandlers) MechanicFilesDefect(_ context.Context, in SettleMechanicI
 	return in.Verdict == string(StateFileDefectAndWait) && in.FileTillrBug, nil
 }
 
+func (DefaultHandlers) MechanicRecoversEvidence(_ context.Context, in SettleMechanicInput) (bool, error) {
+	return in.Verdict == verdictRecoverEvidence && in.EvidenceConfirmedMissing, nil
+}
+
 func (h DefaultHandlers) MechanicNeedsWhale(ctx context.Context, in SettleMechanicInput) (bool, error) {
 	closeItem, _ := h.MechanicClosesObsolete(ctx, in)
 	retry, _ := h.MechanicRetriesWithBrief(ctx, in)
 	amend, _ := h.MechanicAmendsOrSplits(ctx, in)
 	file, _ := h.MechanicFilesDefect(ctx, in)
-	return !closeItem && !retry && !amend && !file, nil
+	evidence, _ := h.MechanicRecoversEvidence(ctx, in)
+	return !closeItem && !retry && !amend && !file && !evidence, nil
+}
+
+// EvidenceNowPresent: the re-run produced the verdict or artifact, so the item continues
+// through its ordinary settlement.
+func (DefaultHandlers) EvidenceNowPresent(_ context.Context, in SettleEvidenceInput) (bool, error) {
+	return !in.EvidenceMissing, nil
+}
+
+// EvidenceRerunPending: the evidence is still missing and the step has not been re-run yet.
+func (DefaultHandlers) EvidenceRerunPending(_ context.Context, in SettleEvidenceInput) (bool, error) {
+	return in.EvidenceMissing && in.RerunCount == 0, nil
+}
+
+// evidenceDefectAllowed is the defect rule: a typed tooling refusal, or a reproduced infrastructure
+// fault with no cause inside the item that is either already on an open defect or seen on at
+// least two items. A fault seen on one item alone files nothing.
+func evidenceDefectAllowed(in SettleEvidenceInput) bool {
+	if in.TypedRefusal {
+		return true
+	}
+	return in.ReproducedInfra && !in.ItemLocalCause && (in.OpenDefect || in.SignatureItems >= 2)
+}
+
+// EvidenceDefectEligible: the evidence is still missing after its one re-run and the defect rule holds.
+func (DefaultHandlers) EvidenceDefectEligible(_ context.Context, in SettleEvidenceInput) (bool, error) {
+	return in.EvidenceMissing && in.RerunCount >= 1 && evidenceDefectAllowed(in), nil
+}
+
+// EvidenceNeedsWhale: the evidence is still missing after its re-run and the defect rule does not hold.
+func (DefaultHandlers) EvidenceNeedsWhale(_ context.Context, in SettleEvidenceInput) (bool, error) {
+	return in.EvidenceMissing && in.RerunCount >= 1 && !evidenceDefectAllowed(in), nil
 }
 
 func (DefaultHandlers) CloseObsolete(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
@@ -172,6 +211,26 @@ func (DefaultHandlers) AmendOrSplit(_ context.Context, _ SettleMechanicInput) (S
 
 func (DefaultHandlers) FileDefectAndWait(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
 	return SettleMechanicOutput{Action: string(StateFileDefectAndWait)}, nil
+}
+
+func (DefaultHandlers) RerunEvidenceStep(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
+	return SettleMechanicOutput{Action: string(StateEvidenceRerunning)}, nil
+}
+
+func (DefaultHandlers) ResumeOrdinarySettlement(_ context.Context, _ SettleEvidenceInput) (SettleEvidenceOutput, error) {
+	return SettleEvidenceOutput{Action: actionRetry, Reason: reasonEvidenceMissing}, nil
+}
+
+func (DefaultHandlers) DispatchEvidenceRerun(_ context.Context, _ SettleEvidenceInput) (SettleEvidenceOutput, error) {
+	return SettleEvidenceOutput{Action: string(StateEvidenceRerunning), Reason: reasonEvidenceMissing}, nil
+}
+
+func (DefaultHandlers) EscalateEvidence(_ context.Context, _ SettleEvidenceInput) (SettleEvidenceOutput, error) {
+	return SettleEvidenceOutput{Action: string(StateEscalateWhale), Reason: reasonEvidenceMissing}, nil
+}
+
+func (DefaultHandlers) FileEvidenceDefect(_ context.Context, _ SettleEvidenceInput) (SettleEvidenceOutput, error) {
+	return SettleEvidenceOutput{Action: string(StateFileDefectAndWait), Reason: reasonEvidenceDefect}, nil
 }
 
 func (DefaultHandlers) EscalateMechanic(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {

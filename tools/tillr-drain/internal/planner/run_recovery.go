@@ -35,6 +35,7 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		unexpected, // run_ended: evaluation must leave the input state
 		hold,       // retry_breaker_held
 		unexpected, // mechanic_triaging
+		unexpected, // evidence_rerunning
 		unexpected, // close_obsolete
 		unexpected, // retry_with_brief
 		unexpected, // amend_or_split
