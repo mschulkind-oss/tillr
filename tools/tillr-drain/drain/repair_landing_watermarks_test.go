@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -186,6 +187,91 @@ func TestRedHeavySelectorsReconcileOncePerTreeWithoutClockRetries(t *testing.T) 
 	}
 }
 
+func TestRedSelectorReconciliationPublishesEachPassAndRecordsDispositions(t *testing.T) {
+	ctx := context.Background()
+	const first = "go-test:tools/tillr-drain:./drain:TestFirst"
+	const second = "go-test:tools/tillr-drain:./drain:TestSecond"
+	const third = "go-test:tools/tillr-drain:./drain:TestThird"
+	for _, tc := range []struct {
+		name       string
+		advance    bool
+		wantSecond string
+		wantThird  string
+	}{
+		{name: "second fails", wantSecond: "failed"},
+		{name: "trunk advances", advance: true, wantSecond: "superseded", wantThird: "superseded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t)
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			tree, err := l.revParse(ctx, f.root, tip+"^{tree}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+				calls++
+				if id == second && tc.advance {
+					writeForkFile(t, filepath.Join(f.root, "advanced"), "new tree\n")
+					runGit(t, f.root, "add", "advanced")
+					runGit(t, f.root, "commit", "-qm", "test: advance trunk during selector reconciliation")
+				}
+				if id == second && !tc.advance {
+					return HeavyCheck{CheckID: id, Result: "fail", Detail: "exit 1"}, nil
+				}
+				return HeavyCheck{CheckID: id, Result: "pass"}, nil
+			}}
+			selectors := []string{first, second}
+			if tc.advance {
+				selectors = append(selectors, third)
+			}
+			if err := l.reconcileRedSelectors(ctx, tip, tree, selectors); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 2 {
+				t.Fatalf("judge calls = %d, want 2", calls)
+			}
+			dir, err := heavy.Directory(ctx, f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wm, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := wm.Checks[first]; got.Status != "green" || got.GreenTreeSHA != tree {
+				t.Fatalf("first passing selector watermark = %+v, want green tree %s", got, tree)
+			}
+			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, redSelectorReconciliationFile))
+			assertDisposition := func(selector, want string) {
+				t.Helper()
+				got, ok := ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)]
+				if !ok || got.Status != want || got.UpdatedAt.IsZero() {
+					t.Fatalf("disposition for %s = %+v (present %v), want %s with timestamp", selector, got, ok, want)
+				}
+			}
+			assertDisposition(first, "settled")
+			assertDisposition(second, tc.wantSecond)
+			if tc.advance {
+				assertDisposition(third, tc.wantThird)
+			}
+		})
+	}
+}
+
+func readRedSelectorReconciliations(t *testing.T, path string) redSelectorReconciliations {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger redSelectorReconciliations
+	if err := json.Unmarshal(raw, &ledger); err != nil {
+		t.Fatal(err)
+	}
+	return ledger
+}
+
 func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 	ctx := context.Background()
 	const selector = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestRedSelector"
@@ -240,6 +326,17 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 			}
 			if got := wm.Checks[selector]; got.Status == "green" {
 				t.Fatalf("unproved receipt settled selector: %+v", got)
+			}
+			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, redSelectorReconciliationFile))
+			disposition, ok := ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)]
+			if !ok || disposition.Status != "failed" {
+				t.Fatalf("unproved receipt disposition = %+v (present %v), want failed", disposition, ok)
+			}
+			if tc.name == "no tests to run" && !strings.Contains(disposition.Reason, "no-tests") {
+				t.Fatalf("no-tests disposition reason = %q", disposition.Reason)
+			}
+			if tc.wrongTree && !strings.Contains(disposition.Reason, "unusable") {
+				t.Fatalf("wrong-tree disposition reason = %q, want unusable", disposition.Reason)
 			}
 			if calls != tc.wantCalls {
 				t.Fatalf("judge calls = %d, want %d", calls, tc.wantCalls)

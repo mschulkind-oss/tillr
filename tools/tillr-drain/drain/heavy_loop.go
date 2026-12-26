@@ -2111,46 +2111,162 @@ func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
 	}()
 }
 
-// reconcileRedSelectors runs only the named selectors in an isolated detached checkout.
-// A pass is recorded only when the exact selector returned pass on the still-current tree.
+const redSelectorReconciliationFile = "selector-reconciliation.json"
+
+type redSelectorDisposition struct {
+	FailingTip string    `json:"failing_tip"`
+	Selector   string    `json:"selector"`
+	Tree       string    `json:"tree"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type redSelectorReconciliations struct {
+	Version      int                               `json:"version"`
+	UpdatedAt    time.Time                         `json:"updated_at"`
+	Dispositions map[string]redSelectorDisposition `json:"dispositions"`
+}
+
+func redSelectorDispositionKey(tip, selector, tree string) string {
+	return tip + "\x00" + selector + "\x00" + tree
+}
+
+func (l *Loop) recordRedSelectorDisposition(ctx context.Context, tip, selector, tree, status, reason string) error {
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, redSelectorReconciliationFile)
+	ledger := redSelectorReconciliations{Version: 1, Dispositions: map[string]redSelectorDisposition{}}
+	if raw, readErr := os.ReadFile(path); readErr == nil {
+		if err := json.Unmarshal(raw, &ledger); err != nil {
+			return fmt.Errorf("decode %s: %w", redSelectorReconciliationFile, err)
+		}
+		if ledger.Version != 1 || ledger.Dispositions == nil {
+			return fmt.Errorf("invalid %s version or dispositions", redSelectorReconciliationFile)
+		}
+	} else if !os.IsNotExist(readErr) {
+		return readErr
+	}
+	now := time.Now().UTC()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now().UTC()
+	}
+	ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)] = redSelectorDisposition{
+		FailingTip: tip, Selector: selector, Tree: tree, Status: status, Reason: reason, UpdatedAt: now,
+	}
+	ledger.UpdatedAt = now
+	return heavyrun.PublishHeavyJSON(dir, redSelectorReconciliationFile, ledger)
+}
+
+func (l *Loop) setRedSelectorDispositions(ctx context.Context, tip, tree string, selectors []string, status, reason string) error {
+	for _, selector := range selectors {
+		if err := l.recordRedSelectorDisposition(ctx, tip, selector, tree, status, reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reconcileRedSelectors runs named selectors in an isolated detached checkout and
+// persists each disposition before moving to the next selector.
 func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree string, selectors []string) error {
-	step, ok := l.cfg.Steps.(requiredHeavyStep)
-	if !ok || len(selectors) == 0 {
+	if len(selectors) == 0 {
 		return nil
+	}
+	if err := l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors, "pending", "awaiting targeted proof"); err != nil {
+		return err
+	}
+	step, ok := l.cfg.Steps.(requiredHeavyStep)
+	if !ok {
+		return l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors, "failed", "unusable: required heavy judge unavailable")
 	}
 	work, release, err := l.acquireDetachedWorktree(ctx, tip)
 	if err != nil {
+		_ = l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors, "failed", "unusable: "+err.Error())
 		return err
 	}
 	defer release()
 	workTree, err := l.revParse(ctx, work, "HEAD^{tree}")
 	if err != nil || workTree != expectedTree {
-		return nil
+		reason := "unusable: detached checkout tree mismatch"
+		if err != nil {
+			reason = "unusable: " + err.Error()
+		}
+		return l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors, "failed", reason)
 	}
-	var passed []string
-	for _, selector := range selectors {
+	for i, selector := range selectors {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		check, err := step.JudgeRequired(ctx, work, selector, "")
-		if err != nil || check.CheckID != selector || classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Pass ||
-			check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent ||
-			check.Detail == checkresult.DetailFocusedTestSkipped {
+		check, judgeErr := step.JudgeRequired(ctx, work, selector, "")
+		currentTree, treeErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{tree}")
+		if treeErr != nil || currentTree != expectedTree {
+			reason := "trunk tree advanced during reconciliation"
+			if treeErr != nil {
+				reason = "unable to verify current trunk tree: " + treeErr.Error()
+			}
+			return l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors[i:], "superseded", reason)
+		}
+		if judgeErr != nil {
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "judge exit/error: "+judgeErr.Error()); err != nil {
+				return err
+			}
 			continue
 		}
-		passed = append(passed, selector)
+		if check.CheckID != selector {
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: judge returned a different selector"); err != nil {
+				return err
+			}
+			continue
+		}
+		outcome := classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome
+		if check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent {
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "no-tests: "+check.Detail); err != nil {
+				return err
+			}
+			continue
+		}
+		if outcome != checkresult.Pass || check.Detail == checkresult.DetailFocusedTestSkipped {
+			reason := "judge result: " + check.Result
+			if check.Detail != "" {
+				reason += " (" + check.Detail + ")"
+			}
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", reason); err != nil {
+				return err
+			}
+			continue
+		}
+		currentTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil {
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: unable to resolve trunk tip: "+err.Error()); err != nil {
+				return err
+			}
+			continue
+		}
+		l.recordWatermarkProofAndDerive(ctx, currentTip, []string{selector})
+		dir, err := heavy.Directory(ctx, l.cfg.Root)
+		if err != nil {
+			return err
+		}
+		watermarks, err := heavy.ReadCheckWatermarks(ctx, l.cfg.Root, dir, l.cfg.Store, nil)
+		if err != nil {
+			return err
+		}
+		watermark := watermarks.Checks[selector]
+		if watermark.Status != "green" || watermark.GreenTreeSHA != expectedTree {
+			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: same-tree watermark publication did not complete"); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "settled", "exact selector passed on expected tree"); err != nil {
+			return err
+		}
 	}
-	if len(passed) == 0 {
-		return nil
-	}
-	currentTree, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{tree}")
-	if err != nil || currentTree != expectedTree {
-		return nil
-	}
-	currentTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-	if err != nil {
-		return nil
-	}
-	l.recordWatermarkProofAndDerive(ctx, currentTip, passed)
 	return nil
 }
