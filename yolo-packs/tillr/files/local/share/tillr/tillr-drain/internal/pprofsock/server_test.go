@@ -8,8 +8,18 @@ import (
 	"testing"
 )
 
+func shortTempRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("", "ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
+}
+
 func TestServerServesPprofAndRemovesSocket(t *testing.T) {
-	root := t.TempDir()
+	root := shortTempRoot(t)
 	s, err := Start(root)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +60,7 @@ func TestServerServesPprofAndRemovesSocket(t *testing.T) {
 }
 
 func TestServerSocketOwnershipSurvivesDuplicateAndRepeatedClose(t *testing.T) {
-	root := t.TempDir()
+	root := shortTempRoot(t)
 	a, err := Start(root)
 	if err != nil {
 		t.Fatal(err)

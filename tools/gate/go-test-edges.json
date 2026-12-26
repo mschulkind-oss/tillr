@@ -3317,6 +3317,69 @@
       "yolo-packs/tillr/tasks/"
     ]
   },
+  "github.com/mschulkind-oss/tillr/tlog": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-bridge/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-cli/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-drain/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-gate/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-item/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-land/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-loop/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-roll/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-run/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-store/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-trace/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-view/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr-watch/": [
+        "TestLoggingArchitecture"
+      ],
+      "tools/tillr/": [
+        "TestLoggingArchitecture"
+      ]
+    },
+    "reads": [
+      "tools/tillr-bridge/",
+      "tools/tillr-cli/",
+      "tools/tillr-drain/",
+      "tools/tillr-gate/",
+      "tools/tillr-item/",
+      "tools/tillr-land/",
+      "tools/tillr-loop/",
+      "tools/tillr-roll/",
+      "tools/tillr-run/",
+      "tools/tillr-store/",
+      "tools/tillr-trace/",
+      "tools/tillr-view/",
+      "tools/tillr-watch/",
+      "tools/tillr/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr/watch": {
     "builds": [],
     "read_tests": {

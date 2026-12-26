@@ -65,19 +65,22 @@ import (
 // which skips defers, and through the deferred call when a panic unwinds this
 // goroutine. Tracing off, each flush is one atomic load.
 func main() {
-	code := func() (code int) {
-		defer store.FlushSQLiteTraceAtExit()
-		root := traceRepositoryRoot(os.Args[1:])
-		cfg, _ := settings.Read(root)
-		flush, _ := tlog.Init(tlog.Config{Levels: cfg.Logging.Levels, MaxBytes: cfg.Logging.MaxBytes, SegmentBytes: cfg.Logging.SegmentBytes, Binary: "tillr-drain", Root: root})
-		defer flush()
-		if os.Getenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER") == "1" {
-			_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
-			return loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-		}
-		return dispatch(os.Args[1:])
-	}()
+	defer store.FlushSQLiteTraceAtExit()
+	code := runMain(os.Args[1:])
+	store.FlushSQLiteTraceAtExit()
 	os.Exit(code)
+}
+
+func runMain(args []string) int {
+	root := traceRepositoryRoot(args)
+	cfg, _ := settings.Read(root)
+	flush, _ := tlog.Init(tlog.Config{Levels: cfg.Logging.Levels, MaxBytes: cfg.Logging.MaxBytes, SegmentBytes: cfg.Logging.SegmentBytes, Binary: "tillr-drain", Root: root})
+	defer flush()
+	if os.Getenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER") == "1" {
+		_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
+		return loop.Main(args, os.Stdin, os.Stdout, os.Stderr)
+	}
+	return dispatch(args)
 }
 
 func traceRepositoryRoot(args []string) string {

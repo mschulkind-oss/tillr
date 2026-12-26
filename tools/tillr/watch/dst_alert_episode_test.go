@@ -37,7 +37,10 @@ func TestDSTBugClass_AlertEpisodeIdentityAcrossResolutionAndRestart(t *testing.T
 	episodes := func() (int64, string) {
 		var n int64
 		var id string
-		lifecycleRead(t, s, `SELECT COUNT(*), COALESCE(MAX(alert_id),'') FROM alert_episodes WHERE rule_id='episode-identity'`, &n, &id)
+		lifecycleRead(t, s, `SELECT COUNT(*) FROM alert_episodes WHERE rule_id='episode-identity'`, &n)
+		if n > 0 {
+			lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE rule_id='episode-identity' ORDER BY episode_num DESC LIMIT 1`, &id)
+		}
 		return n, id
 	}
 	wakes := func(alertID string) int64 {
