@@ -142,6 +142,15 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					candidate := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: f.RunID, Cause: f.Cause, Key: f.Key, InputDigest: digest}
 					f.RepeatOf, _ = designDigestRepeatOf(append(conflictDesignMarks(marks[c.ConflictID], c.ConflictID), candidate), c.ItemID)
 				}
+				if f.RepeatOf == "" {
+					// Every design launch of this conflict spends the allowance, whatever the
+					// ending: once it is spent, the loop holds on the whale instead of launching.
+					spending := designUnanswered{ConflictID: c.ConflictID, ItemID: c.ItemID, RunID: f.RunID, Reraised: true, Cause: f.Cause, Key: f.Key, InputDigest: digest}
+					if spent := reraiseAllowanceSpent(conflictDesignMarks(marks[c.ConflictID], c.ConflictID), spending); spent >= contradictionCycleCeiling {
+						f.CycleSpent = spent
+						f.CycleSpend = itemSpendTextOf(r, c.ItemID)
+					}
+				}
 				if pin, err := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+c.DesignRunID+"^{commit}"); err == nil {
 					if pin = strings.TrimSpace(pin); pin != "" && pin != f.Base {
 						f.Head = pin
@@ -187,6 +196,8 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 					c.Text += "\n\nDesign run " + f.RunID + "'s commit " + shortSHA(f.Head) + " is pinned at refs/tillr/runs/" + f.RunID + "."
 				}
 				l.routeDesignRepeatTo(ctx, &c, &mark, f.RepeatOf, &reports)
+			} else if f.CycleSpent > 0 {
+				l.routeDesignCycleCeilingTo(ctx, &c, &mark, f.CycleSpent, f.CycleSpend, &reports)
 			} else {
 				c.Text += "\n\n" + designReraiseText(f)
 				c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", "", ""

@@ -61,22 +61,7 @@ func (l *Loop) itemSpendText(ctx context.Context, itemID string) string {
 	defer r.Close()
 	var out string
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
-		spends, err := runhistory.ReadItemSpends(tx, []string{itemID})
-		if err != nil {
-			return err
-		}
-		sp := spends[itemID]
-		if sp == nil || (sp.Tokens == nil && sp.CostUSD == nil) {
-			out = "not reported"
-			return nil
-		}
-		out = fmt.Sprintf("%d runs", sp.Runs)
-		if sp.CostUSD != nil {
-			out += fmt.Sprintf(", $%.2f", *sp.CostUSD)
-		}
-		if sp.Tokens != nil {
-			out += fmt.Sprintf(", %d tokens", *sp.Tokens)
-		}
+		out = itemSpendTextOf(tx, itemID)
 		return nil
 	})
 	if err != nil {
@@ -85,10 +70,38 @@ func (l *Loop) itemSpendText(ctx context.Context, itemID string) string {
 	return out
 }
 
+// itemSpendTextOf formats an item's total reported spend from an open read.
+func itemSpendTextOf(tx *store.Reader, itemID string) string {
+	spends, err := runhistory.ReadItemSpends(tx, []string{itemID})
+	if err != nil {
+		return "unavailable"
+	}
+	sp := spends[itemID]
+	if sp == nil || (sp.Tokens == nil && sp.CostUSD == nil) {
+		return "not reported"
+	}
+	out := fmt.Sprintf("%d runs", sp.Runs)
+	if sp.CostUSD != nil {
+		out += fmt.Sprintf(", $%.2f", *sp.CostUSD)
+	}
+	if sp.Tokens != nil {
+		out += fmt.Sprintf(", %d tokens", *sp.Tokens)
+	}
+	return out
+}
+
 // routeDesignCycleCeiling moves a conflict to the whale (if active) else owner when its
-// answer and check loop reaches the cycle ceiling, in place of another design run.
-func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, mark *designUnanswered, cycles int) {
-	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, cycles, l.itemSpendText(ctx, c.ItemID))
+// reraise allowance is spent, in place of another design run. spend is the item's spend text.
+func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string) {
+	var reports reportBuffer
+	l.routeDesignCycleCeilingTo(ctx, c, mark, spent, spend, &reports)
+	l.flushReports(reports)
+}
+
+// routeDesignCycleCeilingTo routes as routeDesignCycleCeiling does, but buffers its report
+// line in reports so a caller inside a WriteTx callback emits it only after the commit.
+func (l *Loop) routeDesignCycleCeilingTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string, reports *reportBuffer) {
+	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, spent, spend)
 	if err := l.routeEscalation(ctx, c, false); err != nil {
 		route := escalation.RouteEscalation(escalation.Input{})
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
@@ -96,7 +109,7 @@ func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, ma
 	c.DesignRunID = mark.RunID
 	mark.Reraised = false
 	mark.CycleCeiling = true
-	l.reportf("loop: %s conflict %s goes to %s: circuit breaker after %d answer and check cycles (design run %s)\n", c.ItemID, c.ConflictID, c.WaitingOn, cycles, mark.RunID)
+	reports.addf("loop: %s conflict %s goes to %s: circuit breaker after %d design launches (design run %s)\n", c.ItemID, c.ConflictID, c.WaitingOn, spent, mark.RunID)
 }
 
 // readItemDesignMarks reads an item's design records in a read transaction, outside the

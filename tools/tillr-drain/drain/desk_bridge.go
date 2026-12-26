@@ -108,8 +108,8 @@ func designCauseText(m designUnanswered) string { return desk.DesignCauseText(m)
 func designRepeatQuestion(c item.Conflict, latest designUnanswered, earlier string) string {
 	return desk.DesignRepeatQuestion(c, latest, earlier)
 }
-func contradictionCycles(marks []designUnanswered, latest designUnanswered) int {
-	return desk.ContradictionCycles(marks, latest)
+func reraiseAllowanceSpent(marks []designUnanswered, latest designUnanswered) int {
+	return desk.ReraiseAllowanceSpent(marks, latest)
 }
 func designCycleCeilingQuestion(c item.Conflict, latest designUnanswered, cycles int, spend string) string {
 	return desk.DesignCycleCeilingQuestion(c, latest, cycles, spend)

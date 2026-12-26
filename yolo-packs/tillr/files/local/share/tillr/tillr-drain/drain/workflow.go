@@ -3018,8 +3018,8 @@ func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision
 	conflictMarks := conflictDesignMarks(marks, c.ConflictID)
 	if earlier, repeat := designRepeatOf(conflictMarks, mark); repeat {
 		l.routeDesignRepeat(ctx, &c, &mark, earlier)
-	} else if cycles := contradictionCycles(conflictMarks, mark); cycles >= contradictionCycleCeiling {
-		l.routeDesignCycleCeiling(ctx, &c, &mark, cycles)
+	} else if spent := reraiseAllowanceSpent(conflictMarks, mark); spent >= contradictionCycleCeiling {
+		l.routeDesignCycleCeiling(ctx, &c, &mark, spent, l.itemSpendText(ctx, c.ItemID))
 	} else {
 		c.Status, c.WaitingOn, c.DesignRunID, c.Mover = "raised", "design", answerRunID, ""
 	}

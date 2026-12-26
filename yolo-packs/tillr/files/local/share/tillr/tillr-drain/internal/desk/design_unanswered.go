@@ -92,6 +92,10 @@ type DesignFinding struct {
 	Feedback             string
 	// InputDigest is the ended run's ConflictAnswerInputDigest, written on its record.
 	InputDigest string
+	// CycleSpent is the allowance's launch count when this ending spends the last of it, zero
+	// otherwise; CycleSpend is the item's spend text for the hold that ending raises.
+	CycleSpent int
+	CycleSpend string
 }
 
 // DesignRefusal is the subset of a drain.refusal payload that design outcome reading uses.
