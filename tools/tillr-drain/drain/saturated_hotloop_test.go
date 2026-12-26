@@ -239,6 +239,47 @@ func TestZeroProgressReplanBoundResetsOnSemanticFrontierAdvance(t *testing.T) {
 	}
 }
 
+func TestZeroProgressReplanIgnoresPassBookkeepingButWakesOnInputChange(t *testing.T) {
+	bookkeeping := []struct {
+		kind       string
+		objectType string
+	}{
+		{"drain.examination-claimed", "run"},
+		{"drain.examination-released", "run"},
+		{"drain.lane-released", "lane"},
+		{"statemachine.transition", "item"},
+	}
+	for _, tc := range bookkeeping {
+		t.Run(tc.kind, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			ctx := context.Background()
+			if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+				t.Fatalf("initial speculative replan: allowed=%v err=%v", allowed, err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return appendEffectOn(tx, tc.kind, tc.objectType, "bookkeeping", map[string]any{"pass": "zero-progress"}, l.cfg.Now().UTC())
+			})
+			if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || allowed {
+				t.Fatalf("pass bookkeeping replenished the speculative replan allowance: allowed=%v err=%v, want parked", allowed, err)
+			}
+		})
+	}
+
+	t.Run("external item update", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		ctx := context.Background()
+		if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+			t.Fatalf("initial speculative replan: allowed=%v err=%v", allowed, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffectOn(tx, "item.update", "item", "item-a", map[string]any{"state": "ready"}, l.cfg.Now().UTC())
+		})
+		if allowed, err := l.allowZeroProgressReplan(ctx, 0); err != nil || !allowed {
+			t.Fatalf("real item input change must immediately admit replanning: allowed=%v err=%v", allowed, err)
+		}
+	})
+}
+
 func TestHoldOnlyPassHasNoDispatchableWork(t *testing.T) {
 	hold := func(reason string) plannedApplication {
 		return plannedApplication{decision: Decision{Action: ActionHold, Reason: reason}}

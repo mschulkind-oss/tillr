@@ -4188,6 +4188,18 @@ func (l *Loop) allowZeroProgressReplan(ctx context.Context, applied int) (bool, 
 	return true, nil
 }
 
+// isZeroProgressBookkeepingEvent identifies events a zero-progress pass may emit
+// while examining and releasing work. They are durable records, but do not represent
+// external planner input and must not replenish that pass's speculative replan.
+func isZeroProgressBookkeepingEvent(kind string) bool {
+	switch kind {
+	case "drain.examination-claimed", "drain.examination-released", "drain.lane-released", "statemachine.transition":
+		return true
+	default:
+		return false
+	}
+}
+
 func (l *Loop) semanticPlannerFrontier(ctx context.Context) (int64, int64, error) {
 	if l.cfg.Store == "" {
 		return 0, 0, nil
@@ -4217,7 +4229,7 @@ func (l *Loop) semanticPlannerFrontier(ctx context.Context) (int64, int64, error
 			if err := rows.Scan(&seq, &kind, &objectType); err != nil {
 				return err
 			}
-			if !isIdleTelemetryEvent(kind, objectType) {
+			if !isIdleTelemetryEvent(kind, objectType) && !isZeroProgressBookkeepingEvent(kind) {
 				frontier = seq
 			}
 		}
