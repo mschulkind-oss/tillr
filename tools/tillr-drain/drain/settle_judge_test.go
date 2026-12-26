@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	_ "modernc.org/sqlite"
 )
 
 type countingJudgeSteps struct {
@@ -431,6 +433,134 @@ func TestClaimSettledJudgeSkipsFinishedDesignDocsAndReusesSavedQuestions(t *test
 			t.Fatalf("QuestionsCmd invoked %d times, want 1 (reused saved index)", calls)
 		}
 	})
+}
+
+func TestReadItemJudgeMode(t *testing.T) {
+	t.Run("migrated", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "state.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY, judge_mode TEXT);
+			INSERT INTO items(item_id, judge_mode) VALUES ('populated', 'agent'), ('empty', ''), ('null', NULL)`); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		s, err := store.Open(context.Background(), path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			for _, tc := range []struct {
+				itemID string
+				want   string
+			}{
+				{itemID: "populated", want: "agent"},
+				{itemID: "empty", want: ""},
+				{itemID: "null", want: ""},
+				{itemID: "missing", want: ""},
+			} {
+				got, err := readItemJudgeMode(r, tc.itemID)
+				if err != nil {
+					return err
+				}
+				if got != tc.want {
+					t.Errorf("readItemJudgeMode(%q) = %q, want %q", tc.itemID, got, tc.want)
+				}
+			}
+
+			rows, err := r.Query(`EXPLAIN QUERY PLAN `+itemJudgeModeQuery, "populated")
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var detail string
+			for rows.Next() {
+				var id, parent, unused int
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					return err
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if !strings.Contains(detail, "SEARCH items") || !strings.Contains(detail, "item_id") {
+				t.Errorf("judge_mode query plan is not an indexed item_id lookup: %q", detail)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("unmigrated", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "state.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY); INSERT INTO items(item_id) VALUES ('legacy')`); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		s, err := store.Open(context.Background(), path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			for _, itemID := range []string{"legacy", "missing"} {
+				got, err := readItemJudgeMode(r, itemID)
+				if err != nil {
+					return err
+				}
+				if got != "" {
+					t.Errorf("readItemJudgeMode(%q) = %q, want empty legacy default", itemID, got)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestClaimCandidateGateIgnoresUnrelatedCorruptFence(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Lanes = []string{"lane-1"}
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	candidate := Candidate{
+		ItemID:   "item-a",
+		LaneID:   "lane-1",
+		RunID:    d.RunRequest.RunID,
+		Worktree: l.lanePath("lane-1"),
+		BaseSHA:  runGit(t, f.root, "rev-parse", TrunkRef),
+		HeadSHA:  runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"),
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET allowed_paths = '{corrupt' WHERE item_id = 'item-b'`); err != nil {
+			return err
+		}
+		return appendEffect(tx, candidateReadyKind, candidate.RunID, candidate, l.cfg.Now())
+	})
+
+	claim, err := l.claimCandidateGate(context.Background(), candidate.ItemID, candidate.RunID, l.cfg.Now().UTC())
+	if err != nil {
+		t.Fatalf("claimCandidateGate decoded an unrelated fence: %v", err)
+	}
+	if !claim.claimed {
+		t.Fatal("claimCandidateGate did not claim the candidate")
+	}
 }
 
 func assertCandidateRecordedNotDone(t *testing.T, storePath, itemID string) {

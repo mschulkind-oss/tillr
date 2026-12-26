@@ -710,6 +710,25 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 	return found, nil
 }
 
+const itemJudgeModeQuery = `SELECT COALESCE(judge_mode, '') FROM items WHERE item_id = ?`
+
+// readItemJudgeMode preserves the empty default used by legacy stores and by
+// missing or nullable rows without hydrating any other item metadata.
+func readItemJudgeMode(r *store.Reader, itemID string) (string, error) {
+	hasJudgeMode, err := hasItemsColumn(r, "judge_mode")
+	if err != nil || !hasJudgeMode {
+		return "", err
+	}
+	var judgeMode string
+	if err := r.QueryRow(itemJudgeModeQuery, itemID).Scan(&judgeMode); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return judgeMode, nil
+}
+
 // claimCandidateGate claims exclusive gate ownership of (itemID, runID) by a
 // direct per-item compare-and-set in one WriteTx, without calling planDefinition
 // or checking numbered-lane preemption (D-SN3, D-SN4).
@@ -792,16 +811,9 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 			if err != nil {
 				return err
 			}
-			var judgeMode string
-			itemRows, err := readItems(r)
+			judgeMode, err := readItemJudgeMode(r, itemID)
 			if err != nil {
 				return err
-			}
-			for _, row := range itemRows {
-				if row.ItemID == itemID {
-					judgeMode = row.JudgeMode
-					break
-				}
 			}
 			if _, _, held, err := candidateReviewBackendHold(r, work, judgeMode, policy, shut); err != nil {
 				return err
