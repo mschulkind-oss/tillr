@@ -299,3 +299,73 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	}
 	return stale, err
 }
+
+// staleBaseRestageBy names the loop's own restage on the retry and the cleared fault.
+const staleBaseRestageBy = "drain:restage-stale-base"
+
+// restageHeldStaleBases clears the stale-base holds the loop can clear without losing work
+// (operating ruling 3.11). For a clean, inactive lane whose unlanded head the hold saved, it runs
+// RestageLane in its two forms: read the evidence, then act on exactly that evidence. The retry
+// replays the saved work onto trunk, and the ordinary gate and landing judge the result. Every
+// other lane keeps its hold and its investigation, and so does an item the loop has already
+// restaged, until an operator authorizes a retry.
+func (l *Loop) restageHeldStaleBases(ctx context.Context) error {
+	if l.nonLanding || l.cfg.Store == "" {
+		return nil
+	}
+	var held []ItemFault
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason != ReasonStaleBase || f.RunID == "" || !strings.Contains(f.Detail, staleBaseNoCandidateClassKey) {
+				continue
+			}
+			var repeated bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM retries a WHERE a.item_id=? AND a.requested_by=?
+				AND NOT EXISTS(SELECT 1 FROM retries b WHERE b.item_id=a.item_id AND b.rowid>a.rowid AND b.requested_by NOT LIKE 'drain%'))`,
+				f.ItemID, staleBaseRestageBy).Scan(&repeated); err != nil {
+				return err
+			}
+			if !repeated {
+				held = append(held, f)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	sort.Slice(held, func(i, j int) bool { return held[i].Seq < held[j].Seq })
+	if l.staleBaseChecked == nil {
+		l.staleBaseChecked = map[string]bool{}
+	}
+	for _, f := range held {
+		req := RestageRequest{ItemID: f.ItemID, RunID: f.RunID, By: staleBaseRestageBy, automatic: true}
+		res, err := l.RestageLane(ctx, req)
+		if err == nil {
+			req.Head, req.ItemBase, req.Trunk = res.Head, res.ItemBase, res.Trunk
+			req.Why = "stale-base hold on a clean lane whose unlanded work is saved"
+			res, err = l.RestageLane(ctx, req)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			if isStoreBusyError(err) || isStoreSchemaNewerError(err) {
+				return err
+			}
+			// Each reason is reported once for a hold.
+			if key := fmt.Sprintf("restage:%d:%v", f.Seq, err); !l.staleBaseChecked[key] {
+				l.staleBaseChecked[key] = true
+				l.reportf("loop: %s stays held by %s: %v\n", f.ItemID, f.Reason, err)
+			}
+			continue
+		}
+		l.reportf("loop: restaged %s on trunk %s and authorized one retry of run %s; its unlanded work is saved at %s\n",
+			f.ItemID, shortSHA(res.Trunk), f.RunID, res.PreservedRef)
+		l.signalPassWake()
+	}
+	return nil
+}

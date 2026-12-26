@@ -1072,7 +1072,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			return err
 		}
 		if restoredFromPin != "" {
-			s.replayPinOntoBase(ctx, primaryWorktree, restoredFromPin, spec.BaseSHA)
+			// The recorded item base is spec.BaseSHA, so a pin that conflicts with it cannot be
+			// this attempt's start: settlement would hold the lane as stale-base every time.
+			if !s.replayPinOntoBase(ctx, primaryWorktree, restoredFromPin, spec.BaseSHA) && spec.DesignContinuationHead == "" {
+				if ref, err := s.startOnBaseSavingPin(ctx, primaryWorktree, restoredFromPin, spec.BaseSHA); err != nil {
+					return err
+				} else if ref != "" && !classifyOnly {
+					brief += fmt.Sprintf("\n## Earlier work saved\n\nThe last attempt's commits (tip %s) conflict with trunk %s, so this lane starts on trunk without them. They are saved at `%s`. Read them with `git log -p %s..%s` and redo the parts this item still needs.\n",
+						shortSHA(restoredFromPin), shortSHA(spec.BaseSHA), ref, spec.BaseSHA, ref)
+				}
+			}
 		}
 	}
 	if isNodeCheckout && spec.Node != nil {
@@ -1530,24 +1539,42 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 // base when the pin does not descend from it. The pin is the last candidate the lane held,
 // and a trunk commit can land between that candidate and the attempt that continues it
 // (measured 2026-11-28: the pin sat on the trunk commit just before the recorded base, and the
-// gate then refused the pair every pass). A replay that does not apply leaves the worktree on
-// the pin; the gate guard (replayOffBaseCandidate) then routes or holds it by name.
-func (s *LaneStager) replayPinOntoBase(ctx context.Context, worktree, pinned, base string) {
+// gate then refused the pair every pass). It returns false when the replay does not apply, and
+// leaves the worktree on the pin: a fresh attempt then starts on the base (startOnBaseSavingPin),
+// and for a continued attempt the gate guard (replayOffBaseCandidate) routes or holds it by name.
+func (s *LaneStager) replayPinOntoBase(ctx context.Context, worktree, pinned, base string) bool {
 	if base == "" || base == pinned {
-		return
+		return true
 	}
 	if _, err := s.git(ctx, worktree, "merge-base", "--is-ancestor", base, pinned); err == nil {
-		return
+		return true
 	}
 	fork, err := s.git(ctx, worktree, "merge-base", base, pinned)
 	fork = strings.TrimSpace(fork)
 	if err != nil || fork == "" {
-		return
+		return false
 	}
 	if _, err := s.git(ctx, worktree, "rebase", "--onto", base, fork); err != nil {
 		_, _ = s.git(ctx, worktree, "rebase", "--abort")
 		_, _ = s.git(ctx, worktree, "reset", "-q", "--hard", pinned)
+		return false
 	}
+	return true
+}
+
+// startOnBaseSavingPin saves the pinned commit at refs/tillr/preserved/lane-tip-<pin> and moves
+// the worktree to base. It returns "" and leaves the worktree on the pin when the save cannot be
+// read back, so the work is never dropped.
+func (s *LaneStager) startOnBaseSavingPin(ctx context.Context, worktree, pinned, base string) (string, error) {
+	ref := preservedPrefix + "lane-tip-" + pinned
+	_, _ = s.git(ctx, worktree, "update-ref", ref, pinned, strings.Repeat("0", 40))
+	if got, err := s.git(ctx, worktree, "rev-parse", "--verify", ref+"^{commit}"); err != nil || strings.TrimSpace(got) != pinned {
+		return "", ctx.Err()
+	}
+	if _, err := s.git(ctx, worktree, "reset", "-q", "--hard", base); err != nil {
+		return "", Externalf("starting lane on base %s after saving %s: %v", shortSHA(base), ref, err)
+	}
+	return ref, nil
 }
 
 func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, worktree, baseSHA string) error {

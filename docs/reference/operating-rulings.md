@@ -442,3 +442,5 @@ Permit one typed, proof-backed, clean two-phase automatic `restage-lane` mechani
 recovery only when all existing refs and worktrees are preserved and verified clean. Any dirty,
 ambiguous, or conflicting case escalates to the operator. There is zero unattended destructive
 fallback. The resumed work still passes through the ordinary gate and landing.
+*Enforced by:* `restageHeldStaleBases` in `tools/tillr-drain/drain/stale_base.go`, which runs at most
+once for an item until someone other than the drain authorizes a retry.

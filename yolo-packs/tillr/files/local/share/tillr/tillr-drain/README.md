@@ -1273,8 +1273,24 @@ lane's `HEAD`, item base and trunk and prints the exact command to run next. Tha
 adds `--head`, `--item-base`, `--trunk` and `--why`, and it refuses if any value has changed.
 It saves the `HEAD` at `refs/tillr/preserved/lane-tip-<head>` before it moves the lane and both
 base files to trunk. It ends the held run as examined and unjudged, and authorizes one retry.
-It lands nothing and only an operator runs it; the loop never does. `clear-fault` and `retry`
-alone raise the stale-base hold again while the item base is off trunk.
+It lands nothing. `clear-fault` and `retry` alone raise the stale-base hold again while the item
+base is off trunk.
+
+The loop also restages a held lane itself, as `drain:restage-stale-base`, under
+[operating ruling 3.11](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/operating-rulings.md#311-narrow-automatic-stale-base-restaging).
+It reads the three commits, then acts on exactly those commits, with these differences from the
+command:
+
+- The run's saved snapshot must hold the lane's `HEAD`, and the lane must be leased to the held run
+  or be the item's own idle lane.
+- The item base may be on trunk when it is not on `HEAD`. The command refuses that lane.
+- It restages an item once. A second stale-base hold stays until someone other than the drain
+  authorizes a retry.
+
+A dirty, active, moved or unsaved lane stays held, and the loop reports the reason once. A fresh
+attempt whose kept commit conflicts with trunk no longer starts on that commit: staging saves it
+at `refs/tillr/preserved/lane-tip-<commit>`, starts the lane on trunk, and names the ref in the
+brief.
 
 ## Faults that stop the whole loop
 

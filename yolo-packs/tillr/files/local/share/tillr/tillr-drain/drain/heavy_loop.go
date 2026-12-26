@@ -1855,6 +1855,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.releaseStaleBaseConflicts(ctx); err != nil {
 			return err
 		}
+		if err := l.restageHeldStaleBases(ctx); err != nil {
+			return err
+		}
 		if _, err := l.advanceSplitClosingChecks(ctx, mainSHA, result); err != nil {
 			return err
 		}

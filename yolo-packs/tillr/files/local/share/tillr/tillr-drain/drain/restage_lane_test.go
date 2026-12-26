@@ -287,3 +287,196 @@ func TestRestageLaneRefusesWithoutMutation(t *testing.T) {
 		})
 	}
 }
+
+// heldStaleLane settles a clean lane with unlanded work off its item base, so the drain itself
+// raises the stale-base hold and saves the snapshot. onTrunk selects the shape: an item base that
+// is the trunk tip the lane does not contain, or a base that is on neither trunk nor HEAD. The
+// lane stays leased to the held run, as it does in a live loop.
+func heldStaleLane(t *testing.T, onTrunk bool) (f refusalLoopFixture, l *Loop, head, runID string) {
+	t.Helper()
+	ctx := context.Background()
+	f, l, trunkTip := onTrunkUnlandedLane(t)
+	runID = "run-item-a-a1"
+	if !onTrunk {
+		off := runGit(t, f.root, "commit-tree", trunkTip+"^{tree}", "-m", "base from before a rewrite")
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemBaseSHAFile), off+"\n")
+	}
+	head = runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD")
+	owner, err := l.currentLoopOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := json.Marshal(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// This loop's own live session must not count as another holder of the lane.
+		if _, err := tx.Exec(`INSERT INTO drain_sessions(session_id,started_at,refreshed_at,next_pass_at,loop_owner) VALUES('sess-own',1,1,?,?)`, l.cfg.Now().UnixMilli()+3600_000, session); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET state='exited', exit_code=0 WHERE run_id=?`, runID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES('lane-1','leased','leased',?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state='leased', retention_state='leased', run_id=excluded.run_id, leased_until=NULL`, runID)
+		return err
+	})
+	if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunkTip, l.cfg.Now().UTC()); !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settle error = %v, want errItemFaultHeld", err)
+	}
+	return f, l, head, runID
+}
+
+func staleBaseHeld(t *testing.T, f refusalLoopFixture) bool {
+	t.Helper()
+	held := false
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, held = readFaultsForTest(t, r)["item-a"]
+		return nil
+	})
+	return held
+}
+
+// The loop clears a stale-base hold on a clean lane itself (operating ruling 3.11): the unlanded
+// head is saved, the lane and both base files move to trunk, the lane is free, and one retry is
+// authorized. Settling the lane again does not raise the hold.
+func TestHeldStaleBaseLaneRestagesAutomatically(t *testing.T) {
+	for name, onTrunk := range map[string]bool{"item-base-on-trunk": true, "item-base-off-trunk": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, head, runID := heldStaleLane(t, onTrunk)
+			var report strings.Builder
+			l.cfg.Report = &report
+			trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+			if err := l.restageHeldStaleBases(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if staleBaseHeld(t, f) {
+				t.Fatalf("stale-base hold is still active: %s", report.String())
+			}
+			for _, ref := range []string{preservedPrefix + "lane-tip-" + head, preservedPrefix + runID + "^1"} {
+				if got := runGit(t, f.root, "rev-parse", ref); got != head {
+					t.Fatalf("%s = %s, want saved head %s", ref, got, head)
+				}
+			}
+			assertLaneClean(t, l.laneTarget("lane-1"), trunk)
+			for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+				if got := l.laneFile("lane-1", name); got != trunk {
+					t.Fatalf("%s = %s, want trunk %s", name, got, trunk)
+				}
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var retries int
+				var by, laneState string
+				if err := r.QueryRow(`SELECT COUNT(*), MAX(requested_by) FROM retries WHERE item_id='item-a' AND supersedes_run_id=?`, runID).Scan(&retries, &by); err != nil {
+					return err
+				}
+				if retries != 1 || by != staleBaseRestageBy {
+					t.Fatalf("retries = %d by %q, want one by %q", retries, by, staleBaseRestageBy)
+				}
+				if err := r.QueryRow(`SELECT state FROM lanes WHERE lane_id='lane-1'`).Scan(&laneState); err != nil {
+					return err
+				}
+				if laneState != "idle" {
+					t.Fatalf("lane state = %q, want idle", laneState)
+				}
+				return nil
+			})
+			if _, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", runID, "", trunk, l.cfg.Now().UTC()); err != nil {
+				t.Fatalf("settling the restaged lane = %v, want no hold", err)
+			}
+			if err := l.restageHeldStaleBases(ctx); err != nil {
+				t.Fatalf("second pass: %v", err)
+			}
+		})
+	}
+}
+
+// Anything short of a clean, saved, inactive lane keeps the hold for the investigation and changes
+// neither the lane nor its base files.
+func TestHeldStaleBaseLaneStaysHeldWhenNotProvedSafe(t *testing.T) {
+	cases := map[string]func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string){
+		"dirty": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			writeForkFile(t, filepath.Join(l.laneTarget("lane-1"), "dirty.txt"), "uncommitted\n")
+		},
+		"head-moved-past-snapshot": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			runGit(t, l.laneTarget("lane-1"), "commit", "--allow-empty", "-qm", "later work")
+		},
+		"snapshot-missing": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			runGit(t, f.root, "update-ref", "-d", preservedPrefix+runID)
+		},
+		"lane-tip-ref-conflicts": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			runGit(t, f.root, "update-ref", preservedPrefix+"lane-tip-"+head, TrunkRef)
+		},
+		"run-still-active": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.active == nil {
+				l.active = map[string]bool{}
+			}
+			l.active[runID] = true
+		},
+		"pool-lane-not-leased-to-the-run": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL WHERE lane_id='lane-1'`)
+				return err
+			})
+		},
+		"already-restaged-automatically": func(t *testing.T, f refusalLoopFixture, l *Loop, head, runID string) {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO retries(retry_id,item_id,supersedes_run_id,requested_by,reason,requested_at) VALUES('retry-old','item-a','run-item-a-a0',?,'x',1)`, staleBaseRestageBy)
+				return err
+			})
+		},
+	}
+	refusals := map[string]string{
+		"dirty":                           "uncommitted or untracked",
+		"head-moved-past-snapshot":        "not lane HEAD",
+		"snapshot-missing":                "no saved snapshot",
+		"lane-tip-ref-conflicts":          "already names",
+		"run-still-active":                "still being examined",
+		"pool-lane-not-leased-to-the-run": "not leased to held run",
+		"already-restaged-automatically":  "", // not tried again, so nothing is reported
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, l, head, runID := heldStaleLane(t, true)
+			var report strings.Builder
+			l.cfg.Report = &report
+			change(t, f, l, head, runID)
+			worktree := l.laneTarget("lane-1")
+			before := []string{runGit(t, worktree, "rev-parse", "HEAD"), runGitAllowEmpty(t, worktree, "status", "--porcelain"), l.laneFile("lane-1", BaseSHAFile), l.laneFile("lane-1", ItemBaseSHAFile)}
+			if err := l.restageHeldStaleBases(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			after := []string{runGit(t, worktree, "rev-parse", "HEAD"), runGitAllowEmpty(t, worktree, "status", "--porcelain"), l.laneFile("lane-1", BaseSHAFile), l.laneFile("lane-1", ItemBaseSHAFile)}
+			if strings.Join(after, "|") != strings.Join(before, "|") {
+				t.Fatalf("declined restage changed the lane:\nbefore %q\nafter  %q", before, after)
+			}
+			if !staleBaseHeld(t, f) {
+				t.Fatal("hold was cleared without a proved restage")
+			}
+			if want := refusals[name]; (want == "") != (report.Len() == 0) || !strings.Contains(report.String(), want) {
+				t.Fatalf("report = %q, want one naming %q", report.String(), want)
+			}
+		})
+	}
+}
+
+// A loop that stops after the reset and before the retry is authorized finishes on a later pass.
+func TestHeldStaleBaseRestageFinishesAfterInterruption(t *testing.T) {
+	ctx := context.Background()
+	f, l, head, runID := heldStaleLane(t, true)
+	trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", preservedPrefix+"lane-tip-"+head, head)
+	if err := l.resetStaleBaseLaneToTrunk(ctx, "lane-1", runID, trunk); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil { // the loop step that calls the restage
+		t.Fatal(err)
+	}
+	if staleBaseHeld(t, f) {
+		t.Fatal("interrupted restage left the hold active")
+	}
+	assertLaneClean(t, l.laneTarget("lane-1"), trunk)
+}

@@ -1678,6 +1678,58 @@ func TestStageReplaysCollectedPinOntoRecordedBase(t *testing.T) {
 	}
 }
 
+// A fresh attempt whose kept pin conflicts with the recorded base starts on that base, not on the
+// pin. A lane left on the pin records an item base its HEAD lacks, which settlement can only hold as
+// stale-base. The pinned work stays reachable and the brief names it.
+func TestStageConflictingPinStartsOnRecordedBase(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeCountOverride = 10
+	itemID := "item-stage-pin"
+	itemDir, wt, _, _, _ := stageFixtureItemDir(t, f, itemID, "run-item-stage-pin-a1-n1")
+	writeCollectFile(t, filepath.Join(wt, "shared.txt"), "from the pin\n")
+	runGit(t, wt, "add", "shared.txt")
+	runGit(t, wt, "commit", "-qm", "feat: pinned work")
+	pin := runGit(t, wt, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", itemPinRef(itemID), pin)
+	runGit(t, f.root, "worktree", "remove", "--force", wt)
+
+	writeCollectFile(t, filepath.Join(f.root, "shared.txt"), "from trunk\n")
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "feat: conflicting trunk work")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'criterion 1', 'open')`, itemID)
+		return err
+	})
+
+	tpl := filepath.Join(f.root, "brief-template.md")
+	writeCollectFile(t, tpl, "# {{ITEM_ID}}\n{{TASK}}\n")
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: tpl}
+	if err := stager.Stage(ctx, StageSpec{
+		ItemID: itemID, RunID: "run-item-stage-pin-a2-n1", LaneID: itemID, WorkingDir: WorktreeDir,
+		BaseSHA: base, ItemBaseSHA: base,
+		Returned: &ReturnedEnding{RunID: "run-item-stage-pin-a1-n1", Cause: "refused"},
+		Node:     &WorkflowStage{ID: "build", Seat: "build", Access: "write"},
+	}); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	assertLaneClean(t, wt, base)
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if got := readLaneFileForTest(t, filepath.Join(itemDir, name)); got != base {
+			t.Fatalf("%s = %s, want %s", name, got, base)
+		}
+	}
+	saved := preservedPrefix + "lane-tip-" + pin
+	if got := runGit(t, f.root, "rev-parse", saved); got != pin {
+		t.Fatalf("%s = %s, want %s", saved, got, pin)
+	}
+	if brief := readLaneFileForTest(t, filepath.Join(itemDir, BriefFile)); !strings.Contains(brief, saved) {
+		t.Fatalf("brief does not name the saved work %s:\n%s", saved, brief)
+	}
+}
+
 func clearSavedJudgeReceiptRaw(t *testing.T, root, runID string) {
 	t.Helper()
 	path := filepath.Join(RunDir(root, runID), judgeReceiptFile)
