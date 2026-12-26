@@ -116,6 +116,21 @@ test("parseStatuslineOutput parses valid JSON and ignores leading diagnostic lin
 	assert.equal(parseStatuslineOutput('{"running_lanes": 2}\n'), null);
 });
 
+test("formatStatuslineWidget preserves revisioned tillr labels at priority 1", () => {
+	const payload = parseStatuslineOutput(JSON.stringify({
+		...SAMPLE_ACTIVE_PAYLOAD,
+		text: "3 queued · tillr@1b97c9e1 5/10 lanes",
+		revision: "1b97c9e1",
+	}));
+	assert.equal(payload?.revision, "1b97c9e1");
+
+	const [line] = formatStatuslineWidget(payload, 200, makeTheme());
+	assert.ok(
+		line.startsWith("<accent>tillr@1b97c9e1</accent> <success>5/10 lanes</success><dim> · </dim><muted>3 queued</muted>"),
+		line,
+	);
+});
+
 test("formatStatuslineWidget formats active, idle, paused, and stale states with theming", () => {
 	const theme = makeTheme();
 	const activeLines = formatStatuslineWidget(SAMPLE_ACTIVE_PAYLOAD, 400, theme);

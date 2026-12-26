@@ -66,6 +66,7 @@ export interface TillrLiveClock {
 /** Structured JSON payload emitted by `tillr-view statusline --json`. */
 export interface TillrStatuslinePayload {
 	text: string;
+	revision?: string;
 	running_lanes: number;
 	examining_lanes?: number;
 	occupied_lanes?: number;
@@ -314,6 +315,7 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 				const value = asOptionalNumber(raw[key]);
 				if (value !== undefined) payload[key] = value;
 			}
+			if (typeof raw.revision === "string") payload.revision = raw.revision;
 			if (typeof raw.loop_active === "boolean") payload.loop_active = raw.loop_active;
 			if (Array.isArray(raw.lanes)) {
 				payload.lanes = raw.lanes
@@ -378,16 +380,17 @@ function styleSegment(
 	const trimmed = segment.trim();
 	if (!trimmed) return "";
 
-	if (trimmed.startsWith("tillr ")) {
-		const rest = trimmed.slice("tillr ".length);
+	const tillrPrefix = trimmed.match(/^(tillr(?:@[0-9a-f]+)?) (.*)$/i);
+	if (tillrPrefix) {
+		const [, label, rest] = tillrPrefix;
 		if (rest === "stopped" || rest === "idle") {
-			return `${fg("accent", "tillr")} ${fg("dim", rest)}`;
+			return `${fg("accent", label)} ${fg("dim", rest)}`;
 		}
 		if (rest === "paused") {
-			return `${fg("accent", "tillr")} ${fg("warning", "paused")}`;
+			return `${fg("accent", label)} ${fg("warning", "paused")}`;
 		}
 		// A stopped loop's lane counts describe orphaned work, not a healthy loop.
-		return `${fg("accent", "tillr")} ${fg(loopStopped ? "warning" : "success", rest)}`;
+		return `${fg("accent", label)} ${fg(loopStopped ? "warning" : "success", rest)}`;
 	}
 	if (trimmed.startsWith("⚠")) {
 		return fg("error", trimmed);
@@ -564,7 +567,7 @@ export function formatStatuslineWidget(
 
 	const priority = (segment: string): number => {
 		if (segment.startsWith("⚠") || segment === "stale") return 0;
-		if (segment.startsWith("tillr ") || segment.startsWith("keeper dead") || segment.startsWith("starved:")) return 1;
+		if (/^tillr(?:@[0-9a-f]+)? /i.test(segment) || segment.startsWith("keeper dead") || segment.startsWith("starved:")) return 1;
 		if (/^\d+\/\d+ express$|^\d+ express$/.test(segment)) return 2;
 		if (/^(?:\d+ )?(?:ready|queued|blocked)$| held\)/.test(segment)) return 3;
 		if (segment.startsWith("✗ red") || segment.startsWith("✓ ") || /^(?:red|green|heavy fault|stale heavy fault)\b/.test(segment) || segment.startsWith("proof running")) return 4;
