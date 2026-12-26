@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,45 @@ import (
 )
 
 const defaultStatuslineMaxLanes = 12
+
+// statuslineRevisionProvider is replaceable in tests; production reads the embedded VCS revision.
+var statuslineRevisionProvider = embeddedStatuslineRevision
+
+func embeddedStatuslineRevision() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" {
+			return shortStatuslineRevision(setting.Value)
+		}
+	}
+	return ""
+}
+
+func shortStatuslineRevision(revision string) string {
+	revision = strings.TrimSpace(revision)
+	if len(revision) < 7 {
+		return ""
+	}
+	for _, r := range revision {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return ""
+		}
+	}
+	if len(revision) > 8 {
+		revision = revision[:8]
+	}
+	return revision
+}
+
+func statuslineTillrLabel(revision, label string) string {
+	if revision != "" {
+		return "tillr@" + revision + " " + label
+	}
+	return "tillr " + label
+}
 
 // longGateAfterMS is how long an examining gate may hold its lane before the statusline
 // names its age; matches the footer's LONG_GATE_AFTER_MS.
@@ -64,6 +104,7 @@ type statuslineLane struct {
 // When QueueInputSeq is present, RunnableQueued and HeldQueued add up to Queued.
 type statuslinePayload struct {
 	Text                string `json:"text"`
+	Revision            string `json:"revision,omitempty"`
 	Charter             string `json:"charter,omitempty"`
 	RunningLanes        int    `json:"running_lanes"`
 	TargetLanes         int    `json:"target_lanes"`
@@ -497,6 +538,7 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	}
 
 	out.LoopActive = loopActive
+	out.Revision = shortStatuslineRevision(statuslineRevisionProvider())
 	out.Text = formatStatuslineText(out, loopActive, stopReason, hasThru, now)
 	return out, nil
 }
@@ -737,16 +779,16 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	}
 	if !loopActive && p.RunningLanes == 0 && p.ExpressRunningLanes == 0 {
 		if strings.HasPrefix(stopReason, "keeper dead") {
-			parts = append(parts, stopReason)
+			parts = append(parts, statuslineTillrLabel(p.Revision, stopReason))
 		} else if stopReason == "paused" {
-			parts = append(parts, "tillr paused")
+			parts = append(parts, statuslineTillrLabel(p.Revision, "paused"))
 		} else {
-			parts = append(parts, "tillr stopped")
+			parts = append(parts, statuslineTillrLabel(p.Revision, "stopped"))
 		}
 	} else if p.TargetLanes > 0 {
-		parts = append(parts, fmt.Sprintf("tillr %d/%d lanes", p.RunningLanes, p.TargetLanes))
+		parts = append(parts, statuslineTillrLabel(p.Revision, fmt.Sprintf("%d/%d lanes", p.RunningLanes, p.TargetLanes)))
 	} else {
-		parts = append(parts, fmt.Sprintf("tillr %d lanes", p.RunningLanes))
+		parts = append(parts, statuslineTillrLabel(p.Revision, fmt.Sprintf("%d lanes", p.RunningLanes)))
 	}
 	if seg := formatStatuslineExpress(p.ExpressRunningLanes, p.ExpressTargetLanes); seg != "" {
 		parts = append(parts, seg)
@@ -757,7 +799,7 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 	if p.MaxExaminingAgeMS >= longGateAfterMS {
 		parts = append(parts, "gate age "+formatCompactAge(time.Duration(p.MaxExaminingAgeMS)*time.Millisecond))
 	}
-	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") && !strings.HasPrefix(parts[len(parts)-1], "keeper dead") {
+	if !loopActive && strings.HasPrefix(stopReason, "keeper dead") && !strings.Contains(parts[len(parts)-1], stopReason) {
 		parts = append(parts, stopReason)
 	}
 	if line := formatStatuslineCutoff(p.Cutoff, p.PastCutoff); line != "" {
