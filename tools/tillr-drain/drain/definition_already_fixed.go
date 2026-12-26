@@ -91,14 +91,7 @@ func (l *Loop) closingCheckAlreadyOnTrunk(ctx context.Context, d Decision, obs O
 		return claimCheck{}, err
 	}
 	pol := l.currentPolicy()
-	if pol == nil || d.RunRequest == nil {
-		return claimCheck{}, nil
-	}
-	backends := pol.SeatList("verify")
-	if len(backends) == 0 {
-		return claimCheck{}, nil
-	}
-	if l.checkRestartAdmission(ctx, false) != nil {
+	if pol == nil || d.RunRequest == nil || len(pol.SeatList("verify")) == 0 {
 		return claimCheck{}, nil
 	}
 	repo, baseSHA := l.definitionObstacleBase(d)
@@ -111,79 +104,182 @@ func (l *Loop) closingCheckAlreadyOnTrunk(ctx context.Context, d Decision, obs O
 	if head, err = resolveCommit(ctx, repo, head); err != nil || head == "" {
 		return claimCheck{}, err
 	}
-	tree, err := l.revParse(ctx, repo, head+"^{tree}")
-	if err != nil {
-		return claimCheck{}, err
-	}
-	runID := "claim-" + d.RunRequest.RunID
-	_, laneDir, durableDir := splitclosing.Dirs(l.cfg.Root, l.cfg.LaneRoot, l.laneDirPath, runID)
-	claim := trunkclaim.Claim{
-		ItemID: d.ItemID, RunID: runID, Target: repo, Head: head, Tree: tree,
-		Output: filepath.Join(durableDir, evalOutputFile), Seats: seatLines(pol),
-		Commits: []string{commitSHA},
-	}
 	var words []byte
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error
-		if words, err = item.RequestWords(r, d.ItemID); err != nil {
-			return err
+		words, err = item.RequestWords(r, d.ItemID)
+		return err
+	}); err != nil {
+		return claimCheck{}, err
+	}
+	v, err := l.runAlreadyOnTrunkCheck(ctx, alreadyOnTrunkCheck{
+		itemID:   d.ItemID,
+		runID:    "claim-" + d.RunRequest.RunID,
+		repo:     repo,
+		head:     head,
+		commits:  []string{commitSHA},
+		words:    words,
+		pool:     "already-on-trunk",
+		replaces: d.RunRequest.RunID,
+	})
+	if err != nil {
+		return claimCheck{}, err
+	}
+	if !v.Parsed {
+		return claimCheck{}, nil
+	}
+	if !v.Outcome.Pass {
+		return claimCheck{Unmet: v.Findings}, nil
+	}
+	if err := l.resolveVerifiedAlreadyOnTrunk(ctx, d, commitSHA, v.VerifyRunID); err != nil {
+		return claimCheck{}, err
+	}
+	return claimCheck{Resolved: true}, nil
+}
+
+// alreadyOnTrunkCheck is one read-only verify closing check over a trunk tip.
+type alreadyOnTrunkCheck struct {
+	itemID string
+	// runID names the verifier run: "claim-<worker run>" after a definition obstacle,
+	// "preflight-<worker run>" before the first dispatch.
+	runID string
+	repo  string
+	// head is the full trunk commit the verdict must evaluate.
+	head    string
+	commits []string
+	// trigger says what raised the check; "" keeps the post-obstacle wording.
+	trigger string
+	// words are the item's words for the brief. Empty words add no section.
+	words []byte
+	// pool and replaces name the ad-hoc capacity request the verifier waits on.
+	pool     string
+	replaces string
+}
+
+// alreadyOnTrunkVerdict is one reading of a closing check. Parsed false means no usable
+// verdict was read, so the check settled nothing and the caller decides what that means.
+type alreadyOnTrunkVerdict struct {
+	Parsed      bool
+	Outcome     trunkclaim.Outcome
+	Findings    string
+	VerifyRunID string
+}
+
+// pausedError is the error a check returns when the loop is restarting or its context was
+// cancelled, so the caller pauses instead of reading the check as unavailable.
+func pausedError(ctx context.Context, err error) error {
+	if errors.Is(err, errRestartPending) {
+		return err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return nil
+}
+
+// stepErr is the error a failed runner step leaves: a pending restart or a cancelled context
+// wins over the step's own error, so the caller pauses instead of reading the check as faulted.
+func stepErr(ctx context.Context, err error) error {
+	if paused := pausedError(ctx, err); paused != nil {
+		return paused
+	}
+	return err
+}
+
+// runAlreadyOnTrunkCheck stages the brief, runs the verify seat against the trunk tip, and
+// reads its verdict. It is the one runner for both closing checks. It writes nothing to the
+// store and runs no Git write, so callers may hold it outside any store transaction. An
+// unavailable or unusable verifier returns Parsed false with a nil error; only a restart, a
+// cancelled context, or a staging failure returns an error.
+func (l *Loop) runAlreadyOnTrunkCheck(ctx context.Context, c alreadyOnTrunkCheck) (alreadyOnTrunkVerdict, error) {
+	pol := l.currentPolicy()
+	if pol == nil {
+		return alreadyOnTrunkVerdict{}, nil
+	}
+	backends := pol.SeatList("verify")
+	if len(backends) == 0 {
+		return alreadyOnTrunkVerdict{}, nil
+	}
+	if err := l.checkRestartAdmission(ctx, false); err != nil {
+		if paused := pausedError(ctx, err); paused != nil {
+			return alreadyOnTrunkVerdict{}, paused
 		}
-		rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), d.ItemID)
+		return alreadyOnTrunkVerdict{}, nil
+	}
+	tree, err := l.revParse(ctx, c.repo, c.head+"^{tree}")
+	if err != nil {
+		return alreadyOnTrunkVerdict{}, stepErr(ctx, err)
+	}
+	_, laneDir, durableDir := splitclosing.Dirs(l.cfg.Root, l.cfg.LaneRoot, l.laneDirPath, c.runID)
+	claim := trunkclaim.Claim{
+		ItemID: c.itemID, RunID: c.runID, Target: c.repo, Head: c.head, Tree: tree,
+		Output: filepath.Join(durableDir, evalOutputFile), Seats: seatLines(pol),
+		Commits: c.commits, Trigger: c.trigger,
+	}
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT criterion_id, text FROM item_criteria WHERE item_id=? ORDER BY `+itemmeta.CriterionOrderSQL("criterion_id"), c.itemID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var c trunkclaim.Criterion
-			if err := rows.Scan(&c.ID, &c.Text); err != nil {
+			var cr trunkclaim.Criterion
+			if err := rows.Scan(&cr.ID, &cr.Text); err != nil {
 				return err
 			}
-			claim.Criteria = append(claim.Criteria, c)
+			claim.Criteria = append(claim.Criteria, cr)
 		}
 		return rows.Err()
 	}); err != nil {
-		return claimCheck{}, err
+		return alreadyOnTrunkVerdict{}, stepErr(ctx, err)
 	}
 	brief := trunkclaim.Brief(claim)
-	if len(words) > 0 {
-		brief += requestWordsSuffix(words)
+	if len(c.words) > 0 {
+		brief += requestWordsSuffix(c.words)
 	}
-	if err := splitclosing.StageBriefFiles(l.cfg.Root, runID, laneDir, durableDir, brief, braceLiteralCount(brief)); err != nil {
-		return claimCheck{}, err
+	if err := splitclosing.StageBriefFiles(l.cfg.Root, c.runID, laneDir, durableDir, brief, braceLiteralCount(brief)); err != nil {
+		return alreadyOnTrunkVerdict{}, stepErr(ctx, err)
 	}
-	req := *pol.Request(d.ItemID, splitclosing.LaneID(runID), runID, backends[0])
+	req := *pol.Request(c.itemID, splitclosing.LaneID(c.runID), c.runID, backends[0])
 	req.Seat = "verify"
 	pinRequestBriefToLane(&req, laneDir)
-	release, err := l.waitAcquireAdHocCapSlot(ctx, runID, splitclosing.LaneID(runID), d.ItemID, req.Backend, req.Seat, "already-on-trunk", d.RunRequest.RunID)
+	release, err := l.waitAcquireAdHocCapSlot(ctx, c.runID, splitclosing.LaneID(c.runID), c.itemID, req.Backend, req.Seat, c.pool, c.replaces)
 	if err != nil {
-		return claimCheck{}, err
+		return alreadyOnTrunkVerdict{}, stepErr(ctx, err)
 	}
 	defer release()
 	rec, _, runErr := l.runRestartable(ctx, req)
-	if errors.Is(runErr, errRestartPending) {
-		return claimCheck{}, runErr
+	if runErr != nil {
+		if paused := pausedError(ctx, runErr); paused != nil {
+			return alreadyOnTrunkVerdict{}, paused
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return alreadyOnTrunkVerdict{}, err
 	}
 	if runErr != nil || (rec.ExitCode != nil && *rec.ExitCode != 0) {
-		l.reportf("loop: %s already-on-trunk check %s did not finish; the claim settles nothing\n", d.ItemID, runID)
-		return claimCheck{}, nil
+		l.reportf("loop: %s closing check %s did not finish; it settles nothing\n", c.itemID, c.runID)
+		return alreadyOnTrunkVerdict{}, nil
 	}
 	raw, err := os.ReadFile(claim.Output)
 	if err != nil {
-		l.reportf("loop: %s already-on-trunk check %s wrote no verdict; the claim settles nothing\n", d.ItemID, runID)
-		return claimCheck{}, nil
+		l.reportf("loop: %s closing check %s wrote no verdict; it settles nothing\n", c.itemID, c.runID)
+		return alreadyOnTrunkVerdict{}, nil
 	}
-	outcome, err := trunkclaim.Parse(raw, head, claim.Criteria)
+	outcome, err := trunkclaim.Parse(raw, c.head, claim.Criteria)
 	if err != nil {
-		l.reportf("loop: %s already-on-trunk check %s verdict unusable (%v); the claim settles nothing\n", d.ItemID, runID, err)
-		return claimCheck{}, nil
+		l.reportf("loop: %s closing check %s verdict unusable (%v); it settles nothing\n", c.itemID, c.runID, err)
+		return alreadyOnTrunkVerdict{}, nil
 	}
+	v := alreadyOnTrunkVerdict{Parsed: true, Outcome: outcome, VerifyRunID: c.runID}
 	if !outcome.Pass {
-		return claimCheck{Unmet: trunkclaim.Findings(outcome, runID, []string{shortSHA(commitSHA)})}, nil
+		short := make([]string, 0, len(c.commits))
+		for _, sha := range c.commits {
+			short = append(short, shortSHA(sha))
+		}
+		v.Findings = trunkclaim.Findings(outcome, c.runID, short)
 	}
-	if err := l.resolveVerifiedAlreadyOnTrunk(ctx, d, commitSHA, runID); err != nil {
-		return claimCheck{}, err
-	}
-	return claimCheck{Resolved: true}, nil
+	return v, nil
 }
 
 func (l *Loop) resolveVerifiedAlreadyOnTrunk(ctx context.Context, d Decision, commitSHA, verifyRun string) error {

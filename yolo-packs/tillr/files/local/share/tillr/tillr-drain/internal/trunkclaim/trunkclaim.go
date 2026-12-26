@@ -27,6 +27,8 @@ type Claim struct {
 	Commits  []string
 	Words    string
 	Criteria []Criterion
+	// Trigger names what raised the claim. Empty keeps the post-obstacle wording.
+	Trigger string
 }
 
 // Brief writes the verifier's brief. The verifier is read-only: its one
@@ -34,7 +36,11 @@ type Claim struct {
 func Brief(c Claim) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Already-on-trunk Closing Check\n\n## Header\nItem: %s; run: %s; seat: verify; target: %s (read-only)\n\n", c.ItemID, c.RunID, c.Target)
-	fmt.Fprintf(&b, "## Task\nA worker or a design seat claims the trunk already satisfies this item. Act as an independent read-only verifier: judge every criterion below against the trunk tip, and do not take the claim on trust.\n")
+	trigger := "A worker or a design seat claims the trunk already satisfies this item."
+	if strings.TrimSpace(c.Trigger) != "" {
+		trigger = strings.TrimSpace(c.Trigger)
+	}
+	fmt.Fprintf(&b, "## Task\n%s Act as an independent read-only verifier: judge every criterion below against the trunk tip, and do not take the claim on trust.\n", trigger)
 	fmt.Fprintf(&b, "Write your JSON verdict to %s.\n", c.Output)
 	fmt.Fprintf(&b, "The object has evaluated_head=%q and verdicts: one entry per criterion with criterion_id, verdict (\"done\" or \"not-done\"), reason, and evidence (the command you ran and its result, or a file locator, non-empty for a done entry).\n", c.Head)
 	fmt.Fprintf(&b, "Pass requires every criterion done.\n\n")
