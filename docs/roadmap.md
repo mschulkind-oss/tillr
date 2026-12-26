@@ -281,11 +281,13 @@ below 1,000 ms at 10× terminal history, with accounted plan spans and tested id
 
 ### Additional reliability and consumer work
 
-1. **Eliminate `tillr-drain` D-state stalls.** Reduce filesystem lock waits during steady-state drain passes. The digest caching half is in [Milestone 3](#read-path-and-digest-costs). *(high priority)*
+1. **Always-on outward-signals flight recorder. Landed.** [`tools/tillr-drain/internal/pprofsock`](../tools/tillr-drain/internal/pprofsock/) now samples CPU, allocation rate, RSS, disk and network I/O, file descriptors, and SQLite WAL growth, and auto-captures bounded pprof/profile metadata artifacts when an anomaly threshold fires.
 
-2. **Prevent SQLite WAL checkpoint starvation, worktree budget deadlocks, and keeper false stops.** Run periodic `PRAGMA wal_checkpoint(PASSIVE)` / `TRUNCATE` under drain contention, enforce hard `.tillr/` worktree budget limits without deadlocking or hiding eviction targets, and stop `tillr-keep` from exiting on transient stale lock files with bounded backoff.
+2. **Eliminate `tillr-drain` D-state stalls.** Reduce filesystem lock waits during steady-state drain passes. The digest caching half is in [Milestone 3](#read-path-and-digest-costs). *(high priority)*
 
-3. **Reduce `tillr-drain` VFS `dentry`/`fstatat` churn and context-switch overhead (`csw/s`) under multi-lane load.**
+3. **Prevent SQLite WAL checkpoint starvation, worktree budget deadlocks, and keeper false stops.** Run periodic `PRAGMA wal_checkpoint(PASSIVE)` / `TRUNCATE` under drain contention, enforce hard `.tillr/` worktree budget limits without deadlocking or hiding eviction targets, and stop `tillr-keep` from exiting on transient stale lock files with bounded backoff.
+
+4. **Reduce `tillr-drain` VFS `dentry`/`fstatat` churn and context-switch overhead (`csw/s`) under multi-lane load.**
 
 ### Read path and digest costs
 

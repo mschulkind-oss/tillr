@@ -2260,7 +2260,9 @@ func loopFace(args []string) int {
 			}
 		}()
 		// Deferred after the server close, so the recorder is joined before the socket closes.
-		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
+		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{
+			WALPath: filepath.Join(*root, ".tillr", "state.db-wal"),
+		}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) })
 		defer recorder.Close()
 	}
 	result, err := loop.Run(ctx)
