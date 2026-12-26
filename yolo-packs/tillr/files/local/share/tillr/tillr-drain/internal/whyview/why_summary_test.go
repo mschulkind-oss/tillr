@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -12,6 +14,85 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func TestReadWhyCachedSummaryMatchesReadinessProjection(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for i, row := range []struct{ id, rank string }{
+			{"ready", "a"}, {"wait", "b"}, {"defer", "c"}, {"owner", "d"}, {"fault", "e"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,rank,express) VALUES(?,?, 'in-queue', ?, ?, 0)`, row.id, row.id, int64(i+1), row.rank); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES ('ordinary_lanes','4','operator','','owner'), ('express_lanes','1','operator','','owner')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,seat) VALUES
+			('r1','active1','w1','pi','running',?,0,'build'),('r2','active2','w2','pi','running',?,0,'build'),
+			('r3','stage','w3','pi','staged',?,0,'build')`, now.Add(-time.Minute).UnixMilli(), now.Add(-time.Minute).UnixMilli(), now.Add(-time.Minute).UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES
+			('g1','idle','free','',NULL),('g2','idle','free','',NULL),('g3','idle','free','',NULL),('g4','idle','free','',NULL)`); err != nil {
+			return err
+		}
+		seq, err := tx.Reader().EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		plan := readiness.QueueDisposition{Complete: true, InputSeq: seq, ReadAtMS: now.Add(-time.Minute).UnixMilli(), Items: map[string]readiness.QueueDispositionItem{}}
+		for id, reason := range map[string]string{"ready": "", "wait": "dependency", "defer": "parked", "owner": "question-open", "fault": "node-failed"} {
+			action := "hold"
+			if reason == "" {
+				action = "dispatch"
+			}
+			plan.Items[id], _ = readiness.PlannerQueueDisposition(action, reason)
+		}
+		raw, err := json.Marshal(plan)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO queue_disposition(singleton,payload) VALUES(1,?)`, string(raw))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantBuckets := readiness.QueueBuckets()
+	for _, reason := range []string{"", "dependency", "parked", "question-open", "node-failed"} {
+		bucket := holdrules.BucketReady
+		if reason != "" {
+			bucket = holdrules.For(reason).Bucket
+		}
+		readiness.AddQueueBucket(wantBuckets, bucket, 1)
+	}
+	var got WhyCachedSummary
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadWhyCachedSummary(r, path, now, now, nil, false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantCapacity := WhyCapacity{
+		Ordinary: readiness.ProjectCapacity(2, 0, 1, 4),
+		Express:  readiness.ProjectCapacity(0, 0, 0, 1),
+	}
+	if !reflect.DeepEqual(got.Capacity, wantCapacity) {
+		t.Fatalf("why capacity=%+v, readiness=%+v", got.Capacity, wantCapacity)
+	}
+	if !reflect.DeepEqual(got.Buckets, wantBuckets) {
+		t.Fatalf("why buckets=%v, readiness=%v", got.Buckets, wantBuckets)
+	}
+}
 
 func TestWhySummaryMilestoneAdmissionAndBlockedItems(t *testing.T) {
 	ctx := context.Background()

@@ -1,16 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	runddl "github.com/mschulkind-oss/tillr-run/schema/ddl"
 	"github.com/mschulkind-oss/tillr/store"
@@ -125,38 +123,29 @@ func TestStatuslineParityWithWhySummarySameStore(t *testing.T) {
 			}
 
 			status := statuslineBoth(t, path)
-			var why struct {
-				Capacity struct {
-					Ordinary readiness.CapacityPool `json:"ordinary"`
-					Express  readiness.CapacityPool `json:"express"`
-				} `json:"capacity"`
-				Cutoff *struct {
-					PastCutoff int `json:"past_cutoff"`
-				} `json:"cutoff"`
-				Disposition *struct {
-					CacheStatus string `json:"cache_status"`
-				} `json:"disposition"`
-				Buckets map[string]int `json:"buckets"`
+			// Use the shared projection primitives in-process: this package is confined
+			// to tools/tillr-view by landlock, so invoking the drain CLI would cross its fence.
+			wantOrdinary := readiness.ProjectCapacity(2, 4, 1, 4)
+			wantExpress := readiness.ProjectCapacity(0, 0, 0, 1)
+			wantBuckets := readiness.QueueBuckets()
+			for _, reason := range []string{"", "dependency", "parked", "question-open", "node-failed"} {
+				bucket := holdrules.BucketReady
+				if reason != "" {
+					bucket = holdrules.For(reason).Bucket
+				}
+				readiness.AddQueueBucket(wantBuckets, bucket, 1)
 			}
-			cmd := exec.Command("go", "-C", "../tillr-drain", "run", ".", "why", "--summary", "--json", "--store", path, "--now", now.Format(time.RFC3339), "--root", t.TempDir())
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("why --summary: %v: %s", err, stderr.String())
+			readiness.AddQueueBucket(wantBuckets, holdrules.BucketWaiting, 1) // the blocked item
+			if status.OrdinaryCapacity != wantOrdinary || status.ExpressCapacity != wantExpress {
+				t.Fatalf("capacity differs from shared readiness projection: statusline ordinary/express=%+v/%+v want=%+v/%+v", status.OrdinaryCapacity, status.ExpressCapacity, wantOrdinary, wantExpress)
 			}
-			if err := json.Unmarshal(stdout.Bytes(), &why); err != nil {
-				t.Fatalf("decode why summary: %v: %s", err, stdout.String())
+			if status.PastCutoff != readiness.PastCutoffCount(6, 5) {
+				t.Fatalf("past_cutoff=%d, shared projection wants %d", status.PastCutoff, readiness.PastCutoffCount(6, 5))
 			}
-			if !reflect.DeepEqual(status.OrdinaryCapacity, why.Capacity.Ordinary) || !reflect.DeepEqual(status.ExpressCapacity, why.Capacity.Express) {
-				t.Fatalf("capacity differs: statusline ordinary/express=%+v/%+v why=%+v/%+v", status.OrdinaryCapacity, status.ExpressCapacity, why.Capacity.Ordinary, why.Capacity.Express)
-			}
-			if status.PastCutoff != why.Cutoff.PastCutoff {
-				t.Fatalf("past_cutoff differs: statusline=%d why=%d", status.PastCutoff, why.Cutoff.PastCutoff)
-			}
-			for _, key := range []string{"ready", "waiting", "deferred", "needs-owner", "faulted"} {
-				if status.QueueBuckets[key] != why.Buckets[key] {
-					t.Errorf("bucket %s differs: statusline=%d why=%d all-status=%v all-why=%v text=%q", key, status.QueueBuckets[key], why.Buckets[key], status.QueueBuckets, why.Buckets, status.Text)
+			for _, key := range []holdrules.Bucket{holdrules.BucketReady, holdrules.BucketWaiting, holdrules.BucketDeferred, holdrules.BucketNeedsOwner, holdrules.BucketFaulted} {
+				want := wantBuckets[key]
+				if status.QueueBuckets[string(key)] != want {
+					t.Errorf("bucket %s differs: statusline=%d readiness=%d all-status=%v text=%q", key, status.QueueBuckets[string(key)], want, status.QueueBuckets, status.Text)
 				}
 			}
 			if status.OrdinaryCapacity.Workers != 2 || status.OrdinaryCapacity.Examining != 4 || status.OrdinaryCapacity.Reserved != 1 || status.OrdinaryCapacity.Occupied != 7 {
@@ -168,8 +157,18 @@ func TestStatuslineParityWithWhySummarySameStore(t *testing.T) {
 			if strings.Contains(status.Text, " held") || strings.Contains(status.Text, "covered:") {
 				t.Fatalf("legacy statusline aggregate: %q", status.Text)
 			}
-			if tc.stale && (!strings.Contains(status.Text, "STALE") || why.Disposition == nil || why.Disposition.CacheStatus != "stale") {
-				t.Fatalf("stale cache not marked: statusline=%q why=%+v", status.Text, why.Disposition)
+			if tc.stale {
+				var cacheStatus string
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					var err error
+					cacheStatus, _, err = readiness.DispositionCacheStatus(r, now)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(status.Text, "STALE") || cacheStatus != "stale" {
+					t.Fatalf("stale cache not marked: statusline=%q readiness=%q", status.Text, cacheStatus)
+				}
 			}
 		})
 	}
