@@ -69,7 +69,7 @@ func TestStatuslineShowsMilestoneCutoffSeparatelyFromBlocked(t *testing.T) {
 		wantQueue string
 	}{
 		{"without planner projection", false, "3 queued (readiness unavailable)"},
-		{"with planner projection", true, "2 ready, 1 deferred"},
+		{"with planner projection", true, "2 ready, 2 waiting"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.projected {

@@ -313,6 +313,56 @@ func resolveStatuslineStore(storeFlag, cwdFlag string) (storePath, policyRoot st
 	return "", "", fmt.Errorf("statusline needs --store <path> (no .tillr/state.db found from %s)", absDir)
 }
 
+// readStatuslineCapacity classifies the disjoint capacity slots using the same
+// live-run and lease rules as tillr-drain why --summary.
+func readStatuslineCapacity(r *store.Reader, now time.Time, ordinaryLimit, expressLimit int) (readiness.CapacityPool, readiness.CapacityPool, error) {
+	rows, err := r.Query(`WITH active AS MATERIALIZED (
+		SELECT run_id, item_id, lane_id, seat, state FROM runs WHERE state IN ('staged','running','stopping')
+	)
+	SELECT COALESCE(a.item_id, ''), COALESCE(a.lane_id, ''), COALESCE(NULLIF(a.seat, ''), i.seat, ''), a.state, COALESCE(i.express, 0)
+	FROM active a LEFT JOIN items i ON i.item_id = a.item_id
+	UNION ALL
+	SELECT COALESCE(prior.item_id, ''), l.lane_id, COALESCE(NULLIF(prior.seat, ''), i.seat, ''),
+		CASE WHEN l.retention_state = 'examining' THEN 'examining' ELSE l.state END, COALESCE(i.express, 0)
+	FROM lanes l LEFT JOIN runs prior ON prior.run_id = l.run_id
+	LEFT JOIN items i ON i.item_id = COALESCE(prior.item_id, l.lane_id)
+	WHERE l.state = 'leased' AND (l.leased_until IS NULL OR l.leased_until > ?)
+		AND NOT EXISTS (SELECT 1 FROM active a WHERE a.run_id = l.run_id OR a.lane_id = l.lane_id)
+	ORDER BY 1, 2`, now.UnixMilli())
+	if err != nil {
+		return readiness.CapacityPool{}, readiness.CapacityPool{}, err
+	}
+	defer rows.Close()
+	var ordinaryWorkers, ordinaryExamining, ordinaryReserved, expressWorkers, expressExamining, expressReserved int
+	for rows.Next() {
+		var id, lane, seat, state string
+		var isExpress bool
+		if err := rows.Scan(&id, &lane, &seat, &state, &isExpress); err != nil {
+			return readiness.CapacityPool{}, readiness.CapacityPool{}, err
+		}
+		if seat == "mechanic" || strings.HasPrefix(lane, "desk-") || lane == "code-audit" {
+			continue
+		}
+		isExpress = isExpress || strings.HasPrefix(lane, "express-")
+		workers, examining, reserved := &ordinaryWorkers, &ordinaryExamining, &ordinaryReserved
+		if isExpress {
+			workers, examining, reserved = &expressWorkers, &expressExamining, &expressReserved
+		}
+		switch state {
+		case "running", "stopping":
+			*workers++
+		case "examining":
+			*examining++
+		default:
+			*reserved++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return readiness.CapacityPool{}, readiness.CapacityPool{}, err
+	}
+	return readiness.ProjectCapacity(ordinaryWorkers, ordinaryExamining, ordinaryReserved, ordinaryLimit), readiness.ProjectCapacity(expressWorkers, expressExamining, expressReserved, expressLimit), nil
+}
+
 // readStatusline gathers state in one read-only store transaction and reads
 // optional observations from the sibling telemetry database separately.
 func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoot string, now time.Time, maxLanes int) (statuslinePayload, error) {
@@ -428,10 +478,15 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 		} else {
 			out.ExpressTargetLanes = running.Lanes.Express.Total
 		}
-		out.OrdinaryCapacity = readiness.ProjectCapacity(out.RunningLanes, running.Lanes.Examining,
-			max(0, running.Lanes.Ordinary.Leased-out.RunningLanes), out.TargetLanes)
-		out.ExpressCapacity = readiness.ProjectCapacity(out.ExpressRunningLanes, 0,
-			max(0, running.Lanes.Express.Leased-out.ExpressRunningLanes), out.ExpressTargetLanes)
+		ordinary, express, err := readStatuslineCapacity(r, now, out.TargetLanes, out.ExpressTargetLanes)
+		if err != nil {
+			if !isMissingTable(err) && !strings.Contains(err.Error(), "no such column") {
+				return err
+			}
+			ordinary = readiness.ProjectCapacity(out.RunningLanes, running.Lanes.Examining, max(0, running.Lanes.Ordinary.Leased-out.RunningLanes), out.TargetLanes)
+			express = readiness.ProjectCapacity(out.ExpressRunningLanes, 0, max(0, running.Lanes.Express.Leased-out.ExpressRunningLanes), out.ExpressTargetLanes)
+		}
+		out.OrdinaryCapacity, out.ExpressCapacity = ordinary, express
 
 		activeItems := make(map[string]bool, len(running.Active))
 		for _, run := range running.Active {

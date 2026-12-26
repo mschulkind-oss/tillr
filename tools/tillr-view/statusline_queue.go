@@ -39,29 +39,58 @@ func readStatuslineQueueHolds(r *store.Reader, queue []readiness.QueueItem, now 
 		return err
 	}
 	out.DispositionStatus = status
-	if len(queue) == 0 {
-		return nil
-	}
 	ids := make([]string, len(queue))
+	bucketIDs := make([]string, 0, len(queue))
 	for i, it := range queue {
 		ids[i] = it.ItemID
+		if out.Cutoff == "" || !it.BehindCutoff {
+			bucketIDs = append(bucketIDs, it.ItemID)
+		}
+	}
+	if len(ids) == 0 && out.Blocked == 0 {
+		return nil
 	}
 	summary, seq, age, err := readiness.ReadQueueDispositionAt(r, ids, now)
-	if err != nil || seq == nil {
+	if err != nil {
 		return err
 	}
-	if age != 0 {
+	plan, err := readiness.ReadQueueDispositionSnapshot(r)
+	if err != nil {
+		return err
+	}
+	if seq == nil && status != "stale" {
+		return nil
+	}
+	if seq != nil && age != 0 {
 		out.QueueLastPlanned = &statuslineLastPlannedQueue{InputSeq: *seq, AgeMS: age.Milliseconds(), Covered: summary.Total, Runnable: summary.Runnable, Held: summary.Held}
 		return nil
 	}
-	out.QueueInputSeq = seq
-	out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held
+	if seq != nil {
+		out.QueueInputSeq = seq
+		out.RunnableQueued, out.HeldQueued = summary.Runnable, summary.Held
+	}
+	if plan == nil || !plan.Complete {
+		return nil
+	}
 	buckets := readiness.QueueBuckets()
-	readiness.AddQueueBucket(buckets, holdrules.BucketReady, summary.Runnable)
-	for _, h := range summary.Holds {
-		out.QueueHolds = append(out.QueueHolds, statuslineQueueHold(h))
-		bucket := holdrules.For(h.Reason).Bucket
-		readiness.AddQueueBucket(buckets, bucket, h.Count)
+	for _, id := range bucketIDs {
+		entry, ok := plan.Items[id]
+		if !ok || (!entry.Runnable && entry.Hold.Reason == "") {
+			continue
+		}
+		bucket := holdrules.BucketReady
+		if !entry.Runnable {
+			bucket = holdrules.For(entry.Hold.Reason).Bucket
+		}
+		readiness.AddQueueBucket(buckets, bucket, 1)
+	}
+	if out.Cutoff != "" {
+		readiness.AddQueueBucket(buckets, holdrules.BucketWaiting, out.Blocked)
+	}
+	if seq != nil {
+		for _, h := range summary.Holds {
+			out.QueueHolds = append(out.QueueHolds, statuslineQueueHold(h))
+		}
 	}
 	out.QueueBuckets = make(map[string]int, len(buckets))
 	for bucket, count := range buckets {

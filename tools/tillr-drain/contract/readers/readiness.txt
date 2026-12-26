@@ -29,6 +29,7 @@ ReadLatestDecisions
 ReadLatestDecisionsForItems
 ReadQueueDisposition
 ReadQueueDispositionAt
+ReadQueueDispositionSnapshot
 ReadStoppedRun
 ResolveHold
 ResolvePassHold
