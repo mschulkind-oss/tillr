@@ -714,10 +714,10 @@ func (l *Loop) setIdleState(state *idlePlanState) {
 	l.idleWait.active.Store(state != nil)
 }
 
-// idleFallbackUnchanged reports whether a background actor's periodic fallback
-// tick can safely skip its full scan because the loop is idle and no store,
-// ref, or timer-expiry change has occurred since idleState was captured.
-// Explicit wake-channel notifications bypass this check and always scan.
+// idleFallbackUnchanged reports whether a background actor wake or periodic
+// fallback can safely skip its full scan because the loop is idle and no store,
+// ref, or timer-expiry change has occurred since idleState was captured. Real
+// notifications bypass the skip because their durable store/ref change is visible.
 func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 	if !l.idleWait.active.Load() {
 		return false

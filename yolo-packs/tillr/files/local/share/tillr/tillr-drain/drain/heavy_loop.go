@@ -1691,7 +1691,7 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if fromFallback && l.idleFallbackUnchanged(actorCtx, true) {
+			if l.idleFallbackUnchanged(actorCtx, true) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

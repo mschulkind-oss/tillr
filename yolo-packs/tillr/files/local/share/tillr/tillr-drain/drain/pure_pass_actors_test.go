@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -161,6 +162,55 @@ func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 	case <-timer.C:
 		t.Fatal("trunk-proof actor did not signal passWake after trunk moved")
 	}
+}
+
+func TestGCActorSkipsRepeatedIdleWakesButRunsOnRealStoreChange(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f, l := passFixture(t, "held-gc-idle")
+	l.cfg.Report = io.Discard
+	l.cfg.StorePollInterval = time.Hour
+	l.cfg.ExitWhenDrained = false
+	if err := l.seedActorCaches(ctx, &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopGC := l.startGCActor(ctx, &LoopResult{})
+	defer stopGC()
+	waitUntil(t, func() bool { return l.actors.GC.Runs.Load() > 0 })
+	time.Sleep(100 * time.Millisecond)
+	l.actors.GCMu.Lock()
+	l.actors.GCMu.Unlock()
+	select {
+	case <-l.actors.GCWakeChan():
+	default:
+	}
+	l.setIdleState(l.captureIdleState(ctx, nil, l.cfg.Now().UTC()))
+	if l.idleState == nil {
+		t.Fatal("could not capture idle state")
+	}
+	settled := l.actors.GC.Runs.Load()
+	if !l.idleFallbackUnchanged(ctx, true) {
+		t.Fatal("captured idle state is not unchanged before GC wake")
+	}
+	for range 8 {
+		l.signalGCWake()
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := l.actors.GC.Runs.Load(); got != settled {
+		t.Fatalf("repeated unchanged GC wakes ran %d extra scans (got=%d settled=%d)", got-settled, got, settled)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		id := "held-gc-idle"
+		_, err := tx.Append(event.Event{
+			Kind: "item.update", ObjectType: "item", ObjectID: &id,
+			Payload: []byte(`{"reason":"wake"}`), At: l.cfg.Now().UTC(),
+		})
+		return err
+	})
+	l.signalGCWake()
+	waitUntil(t, func() bool { return l.actors.GC.Runs.Load() > settled })
 }
 
 // TestPurePassUsesCachedUnprovedBlockersWithoutGit verifies that unprovedBlockersPure

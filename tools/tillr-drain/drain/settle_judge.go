@@ -539,7 +539,7 @@ func (l *Loop) startGateCoordinator(ctx context.Context, result *LoopResult) fun
 				return ch
 			},
 			func(fromFallback bool) {
-				if fromFallback && l.idleFallbackUnchanged(coordCtx, false) {
+				if l.idleFallbackUnchanged(coordCtx, false) {
 					return
 				}
 				l.scanAndGate(coordCtx, result)

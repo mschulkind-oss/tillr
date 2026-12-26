@@ -1653,7 +1653,7 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if fromFallback && l.gcIdleFallbackUnchanged(actorCtx) {
+			if l.gcIdleFallbackUnchanged(actorCtx) {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {

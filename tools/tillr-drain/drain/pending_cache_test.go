@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +72,55 @@ func seedPendingHistoryFixture(tb testing.TB, path string, items int) {
 	})
 	if err != nil {
 		tb.Fatal(err)
+	}
+}
+
+func TestPendingHistoryCacheSkipsFoldForUnchangedProjectionEvents(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "board.sqlite3")
+	seedPendingHistoryFixture(t, path, 8)
+
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		_, err := readPendingHistoryState(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var foldChecks atomic.Int64
+	internalplanner.PendingDeltaFoldHook = func() { foldChecks.Add(1) }
+	t.Cleanup(func() { internalplanner.PendingDeltaFoldHook = nil })
+
+	rw, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rw.Close()
+	for i := range 8 {
+		if err := rw.WriteTx(ctx, func(tx *store.Tx) error {
+			id := fmt.Sprintf("session-%d", i)
+			_, err := tx.Append(event.Event{
+				Kind: LoopPassKind, ObjectType: "session", ObjectID: &id,
+				Payload: []byte(`{}`), At: time.Now().UTC(),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+			_, err := readPendingHistoryState(r)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := foldChecks.Load(); got != 0 {
+		t.Fatalf("unrelated idle events triggered %d pending-history fold checks, want 0", got)
 	}
 }
 

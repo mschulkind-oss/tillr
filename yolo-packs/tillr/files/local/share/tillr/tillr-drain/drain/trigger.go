@@ -524,7 +524,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleBackendWaitActive() && l.idleTriggerUnchanged(ctx) {
+			if l.idleTriggerUnchanged(ctx) {
 				continue
 			}
 			return "", nil
@@ -550,7 +550,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleBackendWaitActive() && l.idleTriggerUnchanged(ctx) {
+			if l.idleTriggerUnchanged(ctx) {
 				stopTimer()
 				wait = l.triggerWaitDuration(ctx, leases, l.cfg.Now().UTC())
 				if l.triggerTimer != nil {

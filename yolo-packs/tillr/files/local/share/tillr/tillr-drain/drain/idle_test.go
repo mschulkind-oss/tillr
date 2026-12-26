@@ -21,7 +21,7 @@ import (
 )
 
 func TestIdleTriggerBacksOffAfterNoStateChange(t *testing.T) {
-	_, l := passFixture(t, "held-a")
+	f, l := passFixture(t, "held-a")
 	l.cfg.ExitWhenDrained = false
 	l.cfg.NoNotify = true
 	l.cfg.StorePollInterval = time.Minute
@@ -53,14 +53,31 @@ func TestIdleTriggerBacksOffAfterNoStateChange(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	fallback <- now.Add(time.Minute)
+	for range 4 {
+		fallback <- now.Add(time.Minute)
+		select {
+		case err := <-done:
+			t.Fatalf("unchanged fallback bypassed idle backoff: %v", err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		id := "held-a"
+		_, err := tx.Append(event.Event{
+			Kind: "item.update", ObjectType: "item", ObjectID: &id,
+			Payload: []byte(`{"reason":"wake"}`), At: now,
+		})
+		return err
+	})
+	fallback <- now.Add(2 * time.Minute)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("fallback did not release the idle wait")
+		t.Fatal("real store change did not release the idle wait")
 	}
 }
 

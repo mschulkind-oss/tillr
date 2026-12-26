@@ -78,7 +78,7 @@ func (l *Loop) runLaunchCoordinator(ctx context.Context, result *LoopResult) {
 		l.mu.Unlock()
 		return ch
 	}, func(fromFallback bool) {
-		if fromFallback && l.idleFallbackUnchanged(ctx, false) {
+		if l.idleFallbackUnchanged(ctx, false) {
 			return
 		}
 		l.scanAndLaunch(ctx, result)

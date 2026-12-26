@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"path/filepath"
@@ -287,21 +288,36 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 	replaced := false
 	var active map[string]bool
 	if cachedState != nil && lastPending > 0 && eventHead >= lastEventHead {
+		if eventHead == lastEventHead {
+			return cachedState, nil
+		}
+		pendingChanged, err := hasPendingHistoryEventsAfter(r, lastEventHead)
+		if err != nil {
+			return nil, err
+		}
+		if active, err = pendingprojection.ActiveItems(r); err != nil {
+			return nil, err
+		}
+		reopened, err := reopenedWithHistory(r, cachedActive, active, lastEventHead)
+		if err != nil {
+			return nil, err
+		}
+		if !pendingChanged && !reopened {
+			if readOnly {
+				entry.mu.Lock()
+				if entry.state == cachedState && eventHead > entry.lastEventHead {
+					entry.lastEventHead = eventHead
+					entry.active = active
+				}
+				entry.mu.Unlock()
+			}
+			return cachedState, nil
+		}
 		same, err := runhistory.SamePendingAnchor(r, anchor)
 		if err != nil {
 			return nil, err
 		}
 		if same {
-			if eventHead == lastEventHead {
-				return cachedState, nil
-			}
-			if active, err = pendingprojection.ActiveItems(r); err != nil {
-				return nil, err
-			}
-			reopened, err := reopenedWithHistory(r, cachedActive, active, lastEventHead)
-			if err != nil {
-				return nil, err
-			}
 			same = !reopened
 		}
 		if same {
@@ -366,6 +382,24 @@ func LoadFoldedPendingHistoryStateCached(r *store.Reader, readOnly bool) (*Pendi
 		entry.mu.Unlock()
 	}
 	return state, nil
+}
+
+// hasPendingHistoryEventsAfter is the cheap cache-key check used before any
+// pending-history JSON is read or folded. Telemetry and other unrelated events
+// may advance EventHeadSeq often, but cannot change the pending projection.
+func hasPendingHistoryEventsAfter(r *store.Reader, seq int64) (bool, error) {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(PendingHistoryKinds)), ",")
+	args := make([]any, 0, len(PendingHistoryKinds)+1)
+	args = append(args, seq)
+	for _, kind := range PendingHistoryKinds {
+		args = append(args, kind)
+	}
+	var found int
+	err := r.QueryRow(`SELECT 1 FROM events WHERE seq > ? AND kind IN (`+placeholders+`) LIMIT 1`, args...).Scan(&found)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ClonePendingHistoryForDelta returns a shallow copy of prev with only the maps

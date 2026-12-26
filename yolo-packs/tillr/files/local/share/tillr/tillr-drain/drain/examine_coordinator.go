@@ -129,6 +129,9 @@ func (l *Loop) runExamineCoordinator(ctx context.Context, result *LoopResult) {
 			return
 		case <-wake:
 			stopTimer()
+			if l.idleFallbackUnchanged(ctx, false) {
+				continue
+			}
 			l.scanAndExamine(ctx, result)
 		case <-timerC:
 			stopTimer()

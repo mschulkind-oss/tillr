@@ -257,7 +257,7 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 				return ch
 			},
 			func(fromFallback bool) {
-				if fromFallback && l.idleFallbackUnchanged(coordCtx, true) {
+				if l.idleFallbackUnchanged(coordCtx, true) {
 					return
 				}
 				l.scanAndLand(coordCtx, result)
