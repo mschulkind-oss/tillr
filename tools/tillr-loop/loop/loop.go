@@ -848,21 +848,23 @@ func invoke(ctx context.Context, step Step, stdin io.Reader, stdout, stderr io.W
 	return ExitPass, nil
 }
 
-// loopModule names the tlog module for one judged hook kind.
-func loopModule(kind string) tlog.Module {
+// startLoopSpan opens a tlog span with a static registered module constant for one judged hook kind.
+func startLoopSpan(ctx context.Context, kind string, steps int) (context.Context, *tlog.Span) {
+	attr := tlog.Int("steps", steps)
 	switch kind {
 	case "gate":
-		return tlog.LoopGate
+		return tlog.Start(ctx, tlog.LoopGate, tlog.Info, kind, attr)
 	case "land":
-		return tlog.LoopLand
+		return tlog.Start(ctx, tlog.LoopLand, tlog.Info, kind, attr)
 	case "verdict":
-		return tlog.LoopVerdict
+		return tlog.Start(ctx, tlog.LoopVerdict, tlog.Info, kind, attr)
+	default:
+		return tlog.Start(ctx, tlog.LoopDispatch, tlog.Info, kind, attr)
 	}
-	return tlog.LoopDispatch
 }
 
 func execute(ctx context.Context, kind string, steps []Step, gateBin string, stdin io.Reader, stdout, stderr io.Writer) (status int) {
-	ctx, span := tlog.Start(ctx, loopModule(kind), tlog.Info, kind, tlog.Int("steps", len(steps)))
+	ctx, span := startLoopSpan(ctx, kind, len(steps))
 	defer func() { span.End(fmt.Sprintf("exit-%d", status)) }()
 	judgedFrom := len(steps) - 1
 	if kind == "verdict" {
