@@ -639,6 +639,10 @@ func readProfileStateForStatusline(loopDir, policyRoot string) (*profileSummary,
 func countStatuslineQueue(r *store.Reader, items []storeItem, activeItems map[string]bool, cutoff *heavy.MilestoneCutoff) (queue []readiness.QueueItem, admittedQueued *int, blocked int, err error) {
 	itemsForReadiness := make([]readiness.Item, 0, len(items))
 	for _, it := range items {
+		// An item with a live run is running work even while its persisted state is still blocked.
+		if activeItems[it.ItemID] {
+			continue
+		}
 		itemsForReadiness = append(itemsForReadiness, readiness.Item{ItemID: it.ItemID, State: it.State})
 	}
 	candidateIDs, blocked, err := readiness.QueueCandidates(r, itemsForReadiness, activeItems)
