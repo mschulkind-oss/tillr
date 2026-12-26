@@ -96,7 +96,7 @@ func (l *Loop) hasNonTelemetryEventAfter(ctx context.Context, afterSeq int64) (b
 	defer s.Close()
 	var found bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, qErr := r.Query(`SELECT kind, object_type FROM events WHERE seq > ?`, afterSeq)
+		rows, qErr := r.Query(`SELECT kind, COALESCE(object_type, '') FROM events WHERE seq > ?`, afterSeq)
 		if qErr != nil {
 			return qErr
 		}
@@ -311,7 +311,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			latestSeq = head
 		} else {
 			latestSeq = afterSeq
-			rows, qErr := r.Query(`SELECT seq, kind, object_type FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
+			rows, qErr := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
 			if qErr != nil {
 				return qErr
 			}

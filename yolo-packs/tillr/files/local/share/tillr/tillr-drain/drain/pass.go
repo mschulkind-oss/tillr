@@ -4206,7 +4206,7 @@ func (l *Loop) semanticPlannerFrontier(ctx context.Context) (int64, int64, error
 		if err != nil {
 			return err
 		}
-		rows, err := r.Query(`SELECT seq, kind, object_type FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
+		rows, err := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
 		if err != nil {
 			return err
 		}

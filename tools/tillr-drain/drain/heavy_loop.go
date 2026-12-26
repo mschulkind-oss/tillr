@@ -2133,7 +2133,7 @@ func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree stri
 			return err
 		}
 		check, err := step.JudgeRequired(ctx, work, selector, "")
-		if err != nil || check.CheckID != selector || check.Result != "pass" ||
+		if err != nil || check.CheckID != selector || classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Pass ||
 			check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent ||
 			check.Detail == checkresult.DetailFocusedTestSkipped {
 			continue
