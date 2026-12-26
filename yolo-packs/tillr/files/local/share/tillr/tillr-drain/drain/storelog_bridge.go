@@ -208,8 +208,7 @@ func (l *Loop) checkpointIfDueUnlessStopped(ctx context.Context, stop <-chan str
 		Owner: owner, FencePath: l.cfg.Store, Due: due, Now: now,
 		WaitClaimGate:  func(ctx context.Context) error { return gate.waitOrStop(ctx, stop) },
 		RefreshSession: l.refreshSession, RefreshBusy: l.checkpointRefreshBusy, BeforeCheckpoint: l.beforeCheckpoint, AfterCheckpoint: l.checkpointed,
-		ReportTruncateError: func(err error) { l.reportf("loop: size-gated WAL TRUNCATE failed; retrying next heartbeat: %v\n", err) },
-		RecordState:         l.recordCheckpointState, RecordMissed: l.recordCheckpointNotRestarted, Report: l.reportCheckpoint,
+		ReportTruncateError: func(err error) { l.reportf("loop: size-gated WAL TRUNCATE failed; retrying next heartbeat: %v\n", err) }, RecordState: l.recordCheckpointState, RecordMissed: l.recordCheckpointNotRestarted, Report: l.reportCheckpoint,
 	})
 }
 

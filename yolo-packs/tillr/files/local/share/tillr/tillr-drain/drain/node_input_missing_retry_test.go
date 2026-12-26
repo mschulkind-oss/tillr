@@ -207,9 +207,9 @@ func TestOperatorRetryOfWriteNodeCarriesPlanArtifactsOrRestartsPlan(t *testing.T
 		at := l.cfg.Now()
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
-				ItemID:      "item-a",
-				RunID:       workRunID,
-				By:          "operator",
+				ItemID: "item-a",
+				RunID:  workRunID,
+				By:     "operator",
 				Why:    "retry failed work candidate",
 				At:     at.Add(2 * time.Minute),
 			})
