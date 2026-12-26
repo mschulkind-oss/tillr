@@ -127,10 +127,7 @@ func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			if bound > 0 {
-				return nil, registryLockWaitError(path, ctx.Err())
-			}
-			return nil, drainmodel.Externalf("waiting for worktree registry coordination at %s: %v", path, ctx.Err())
+			return nil, registryLockWaitError(path, ctx.Err())
 		case <-timer.C:
 		}
 	}

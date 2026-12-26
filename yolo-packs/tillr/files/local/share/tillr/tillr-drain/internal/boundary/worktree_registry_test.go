@@ -117,8 +117,12 @@ func TestAcquireRegistryLockKeepsLandLockWaitUnbounded(t *testing.T) {
 
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer waitCancel()
-	if _, err := AcquireRegistryLock(waitCtx, filepath.Join(common, "land.lock")); err == nil {
+	_, err = AcquireRegistryLock(waitCtx, filepath.Join(common, "land.lock"))
+	if err == nil {
 		t.Fatal("acquiring a held land lock succeeded")
+	}
+	if !IsRegistryLockWaitError(err) {
+		t.Fatalf("land.lock timeout error = %T %v, want IsRegistryLockWaitError", err, err)
 	}
 	if waitCtx.Err() == nil {
 		t.Fatal("land.lock wait ended before its context; the worktree bound leaked onto it")
