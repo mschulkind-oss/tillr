@@ -1268,7 +1268,7 @@ func SynthesizeJoinStages(w *Workflow) {
 			if compSet[e.From] && !compSet[e.To] && e.To != joinID && e.WhenOutcome != "fail" {
 				if e.FromOutput != "" {
 					addUniqueEdge(e)
-					addUniqueEdge(WorkflowEdge{From: joinID, To: e.To, ToInput: e.ToInput})
+					addUniqueEdge(WorkflowEdge{From: joinID, To: e.To})
 				} else {
 					rewired := e
 					rewired.From = joinID

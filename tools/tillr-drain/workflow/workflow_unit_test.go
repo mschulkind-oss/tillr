@@ -335,6 +335,51 @@ func TestWorkflowPieceAfterAndJoinSynthesis(t *testing.T) {
 	})
 }
 
+func TestJoinSynthesisPreservesFileWiring(t *testing.T) {
+	root := t.TempDir()
+	wfDir := filepath.Join(root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(wfDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(wfDir, "file-wired@v1.json")
+	raw := `{"name":"file-wired","version":1,"stages":[
+		{"id":"a","kind":"agent","seat":"build","access":"write","write_scope":["a/"],"outputs":{"report":"markdown"}},
+		{"id":"b","kind":"agent","seat":"build","access":"write","write_scope":["b/"]},
+		{"id":"consumer","kind":"agent","seat":"scout","access":"read_only","inputs":{"report":"markdown"}}
+	],"edges":[{"from_node":"a","to_node":"consumer","from_output":"report","to_input":"report"}]}`
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := ExpandWorkflow(root, path, nil, map[string]bool{}, nil, nil)
+	if err != nil {
+		t.Fatalf("ExpandWorkflow failed: %v", err)
+	}
+	var joinID string
+	for _, stage := range w.Stages {
+		if stage.Kind == "join" {
+			joinID = stage.ID
+			break
+		}
+	}
+	if joinID == "" {
+		t.Fatalf("expected synthesized join, got %+v", w.Stages)
+	}
+
+	var original, ordering bool
+	for _, edge := range w.Edges {
+		if edge.From == "a" && edge.To == "consumer" && edge.FromOutput == "report" && edge.ToInput == "report" {
+			original = true
+		}
+		if edge.From == joinID && edge.To == "consumer" && edge.FromOutput == "" && edge.ToInput == "" {
+			ordering = true
+		}
+	}
+	if !original || !ordering {
+		t.Fatalf("expected original file edge and ordering-only join edge, got %+v", w.Edges)
+	}
+}
+
 func TestConcurrentWriterAndJoinRespectFailAndExclusiveBranches(t *testing.T) {
 	t.Run("fail edge orders repair after edit", func(t *testing.T) {
 		w := &Workflow{
