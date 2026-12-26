@@ -333,9 +333,11 @@ func (a *receiptAdapter) Step(ctx context.Context, act dst.Action) (dst.Observat
 	var err error
 	switch act.Op {
 	case "dispatch":
-		command := "export GIT_AUTHOR_DATE=2026-11-15T00:00:00Z GIT_COMMITTER_DATE=2026-11-15T00:00:00Z; echo candidate > candidate.txt; git add candidate.txt; git commit -qm candidate"
+		command := "export GIT_AUTHOR_DATE=2026-11-15T00:00:00Z GIT_COMMITTER_DATE=2026-11-15T00:00:00Z; echo candidate > candidate.txt; git add candidate.txt; git commit -qm candidate; echo 'RESULT: done'"
+		// A resumable segment needs a nonempty transcript before interruption;
+		// otherwise the runner correctly starts a new session on resume.
 		if act.Arg == "resume" {
-			command = `[ "$TILLR_SESSION_MODE" = resume ] || kill -TERM $$; ` + command
+			command = `if [ "$TILLR_SESSION_MODE" != resume ]; then echo interrupted-session; kill -TERM $$; fi; ` + command
 		}
 		p, ok := continuationPlan(a.plans(t, a.l))
 		if !ok {
