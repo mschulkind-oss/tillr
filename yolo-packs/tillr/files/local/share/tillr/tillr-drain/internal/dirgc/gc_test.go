@@ -1382,3 +1382,44 @@ func TestRunRetainsReusedProducerSessionUntilConsumersSettle(t *testing.T) {
 		t.Fatalf("expected GC to prune settled producer dir %s (kept=%d, skipped=%+v)", producerDir, rep.KeptLoopRuns, rep.Skipped)
 	}
 }
+
+// TestRunWorktreePruneReapsStaleAdminEntriesWithoutRemovals proves that a
+// non-dry-run pass runs `git worktree prune` even when it removes no lane
+// directory and no worktree: a linked worktree whose checkout was deleted
+// out-of-band leaves a stale .git/worktrees/<name> entry that must be reaped.
+func TestRunWorktreePruneReapsStaleAdminEntriesWithoutRemovals(t *testing.T) {
+	root, storePath, env := initTestRepo(t)
+	wt := filepath.Join(t.TempDir(), "stale-wt")
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("worktree", "add", "-b", "stale-branch", wt)
+	adminDir := filepath.Join(root, ".git", "worktrees", filepath.Base(wt))
+	if !dirExists(adminDir) {
+		t.Fatalf("expected admin entry %s after worktree add", adminDir)
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Run(context.Background(), noPendingCheckouts, Options{
+		Root:   root,
+		Store:  storePath,
+		Now:    time.Now().UTC(),
+		GitEnv: env,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rep.PrunedWorktrees) != 0 || len(rep.PrunedLoopRuns) != 0 {
+		t.Fatalf("expected no removals in pass, got %+v", rep)
+	}
+	if dirExists(adminDir) {
+		t.Fatalf("expected unconditional git worktree prune to reap stale admin entry %s", adminDir)
+	}
+}
