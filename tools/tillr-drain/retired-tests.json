@@ -29,6 +29,10 @@
       "reason": "retired fresh-start shadow planner (start_view_state_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestConflictAnswerCheckToolingObstacleRetryKeepsCommittedAnswer",
+      "reason": "renamed to TestConflictAnswerCheckToolingObstacleHoldsCommittedAnswer in ae86a2e6 (conflict-answer check keeps the committed candidate)"
+    },
+    {
       "test": "TestConflictAnswersTheParkedCallOnTheWorkersBranch",
       "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
     },
@@ -185,12 +189,24 @@
       "reason": "retired fresh-start shadow planner (item_worktrees_plan_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestLandedRepairWatermarksTriggerHeavyAfterLastRedCheck",
+      "reason": "removed in dc1fe503 with the red-trunk independence tests; landed-repair watermark behavior is tested in repair_landing_watermarks_test.go"
+    },
+    {
       "test": "TestLaneChangeOwesRebuildUntilSafetyInterval",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
       "test": "TestLaneSnapshotOverlapsStaging",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestLoopPassRefreshesQueueDispositionAfterDispatchAndSettlement",
+      "reason": "renamed to TestLoopPassPlansOncePerDispatchAndSettlement in f606333f (queue disposition published from the pass's own plan)"
+    },
+    {
+      "test": "TestLoopPassRefreshesQueueDispositionWhenItemChangesDuringPlanning",
+      "reason": "renamed to TestLoopPassPublishesPlanFrontierWhenItemChangesDuringPlanning in f606333f (queue disposition published from the pass's own plan)"
     },
     {
       "test": "TestLoopStartupAndPassPiBuildStaleAlarm",
@@ -217,8 +233,16 @@
       "reason": "retired fresh-start shadow planner (start_view_notes_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestObserveRunCommittedTracksCleanCommitAndSkipsBase",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
+    },
+    {
       "test": "TestOperatorRetryAfterParallelWorkflowAndConflictFixUsesNextAttempt",
       "reason": "conflict-fix routing and conflict-exhausted holds deleted; conflicts return to the producer through policy row 11 (gp5)"
+    },
+    {
+      "test": "TestPatchBranchRetirementDoesNotChangeTheExportedForkHead",
+      "reason": "exercised the fork-delivery patch-branch path removed in bd2ffa38 (fork-gate face and .forks lanes)"
     },
     {
       "test": "TestPendingOnlyPlansCompletionButNotFreshStart",
@@ -237,6 +261,26 @@
       "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
     },
     {
+      "test": "TestPlanCommitted",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
+    },
+    {
+      "test": "TestPlanCommittedOfferCheckRetryBoundary",
+      "reason": "retired 15-minute drain-run-committed-not-ended timer and observe_run_committed phase (09608b12)"
+    },
+    {
+      "test": "TestPlanCommittedRearmsOnRecordedActivity",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
+    },
+    {
+      "test": "TestPlanCommittedSinceNotBeforeRunStart",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
+    },
+    {
+      "test": "TestPlanCommittedSkipsSeatsThatDoNotCommit",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
+    },
+    {
       "test": "TestPostLandingPiRollCoalesces",
       "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
     },
@@ -251,6 +295,10 @@
     {
       "test": "TestPostLandingPiSeriesRoll",
       "reason": "removed personal Pi extension/fork build and roll handling from tillr-drain"
+    },
+    {
+      "test": "TestReadCommittedSnapshotAndPlanOutsideTx",
+      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
     },
     {
       "test": "TestReadGatePolicyRedCapDefaultsAndValidation",
@@ -303,6 +351,10 @@
     {
       "test": "TestReleaseWithNoLaneNameFreesRestoredAndUnleasedLanes",
       "reason": "retired fresh-start shadow planner (start_view_notes_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestResolvesItemFaultScopesClosedAndDoneToToolingDefects",
+      "reason": "renamed to TestResolvesItemFaultReleasesOnAnyTerminalState in 329765a7 (item faults admitted to shared investigations)"
     },
     {
       "test": "TestRestagingADirtyLaneClearsJunkAndRefusesACommit",
@@ -481,60 +533,12 @@
       "reason": "moved with heavy package from tools/tillr-drain/heavy into tools/tillr/heavy"
     },
     {
-      "test": "TestWriteHoldsIsOneTransaction",
-      "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
-    },
-    {
-      "test": "TestPatchBranchRetirementDoesNotChangeTheExportedForkHead",
-      "reason": "exercised the fork-delivery patch-branch path removed in bd2ffa38 (fork-gate face and .forks lanes)"
-    },
-    {
       "test": "TestWorkflowExpansionForkScopeFollowsSelectedLane",
       "reason": "exercised the fork-delivery path (.forks lane fork, deliveryDecision fork) removed in bd2ffa38"
     },
     {
-      "test": "TestConflictAnswerCheckToolingObstacleRetryKeepsCommittedAnswer",
-      "reason": "renamed to TestConflictAnswerCheckToolingObstacleHoldsCommittedAnswer in ae86a2e6 (conflict-answer check keeps the committed candidate)"
-    },
-    {
-      "test": "TestLandedRepairWatermarksTriggerHeavyAfterLastRedCheck",
-      "reason": "removed in dc1fe503 with the red-trunk independence tests; landed-repair watermark behavior is tested in repair_landing_watermarks_test.go"
-    },
-    {
-      "test": "TestLoopPassRefreshesQueueDispositionAfterDispatchAndSettlement",
-      "reason": "renamed to TestLoopPassPlansOncePerDispatchAndSettlement in f606333f (queue disposition published from the pass's own plan)"
-    },
-    {
-      "test": "TestLoopPassRefreshesQueueDispositionWhenItemChangesDuringPlanning",
-      "reason": "renamed to TestLoopPassPublishesPlanFrontierWhenItemChangesDuringPlanning in f606333f (queue disposition published from the pass's own plan)"
-    },
-    {
-      "test": "TestObserveRunCommittedTracksCleanCommitAndSkipsBase",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestPlanCommitted",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestPlanCommittedRearmsOnRecordedActivity",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestPlanCommittedSinceNotBeforeRunStart",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestPlanCommittedSkipsSeatsThatDoNotCommit",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestReadCommittedSnapshotAndPlanOutsideTx",
-      "reason": "removed in 01960522 with the retired 15-minute drain-run-committed-not-ended timer (committed.go deleted)"
-    },
-    {
-      "test": "TestResolvesItemFaultScopesClosedAndDoneToToolingDefects",
-      "reason": "renamed to TestResolvesItemFaultReleasesOnAnyTerminalState in 329765a7 (item faults admitted to shared investigations)"
+      "test": "TestWriteHoldsIsOneTransaction",
+      "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     }
   ]
 }
