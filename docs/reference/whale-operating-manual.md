@@ -35,8 +35,9 @@ and the [recovery plan](../tasks/recovery-plan.md) for known gaps.
 ## Mandatory live-truth inspection
 
 Before answering “why N/10 lanes?”, “why is this item stopped?”, or “is the drain healthy?”, run
-all four read-only probes below **in the live repository**, not a lane or an analysis clone. Set
-`item` to the exact ID for an item question; leave it empty for a board summary. Record UTC time,
+all four read-only probes below **in the live repository**, not a lane or an analysis clone. Follow
+[Ground-Truth Verification](#ground-truth-verification) for process counts and deployment claims.
+Set `item` to the exact ID for an item question; leave it empty for a board summary. Record UTC time,
 repository root, loop PID, sample IDs and times, and the planner input sequence. These reads are
 not one atomic snapshot. If the loop changes during the inspection, repeat the reads.
 
@@ -111,6 +112,23 @@ trunk redness paused ordinary lanes. If live evidence shows a red-dependent ordi
 the specific stop as a defect, not policy. If any probe fails or the sources disagree, report the
 gap and timestamp instead of guessing or presenting a stale count as current.
 
+### Ground-Truth Verification
+
+**A workspace roll is not a Pi footer deployment.** For workspace CLI claims, invoke the explicit
+binary `/workspace/.yolo/durable/bin/tillr-view statusline --root "$root" --store "$state" --json`.
+To claim a change is live in the Pi footer, first run `git push` and
+`yolo pack upgrade mschulkind-oss/tillr`, then invoke
+`/home/agent/.yolo/bin/launch/tillr-view statusline --root "$root" --store "$state" --json`
+separately. Check the emitted `revision` against the revision being claimed. If it is missing or
+mismatched, report **footer not verified**; do not claim the change is live there.
+
+**Check OS processes before reporting live workers or gates.** Run
+`ps -eo pid,ppid,stat,etime,args`, matched to this repository root/store using process arguments or
+working directories and parentage. Count worker roots (`tillr-run exec`) separately from gate roots
+(`tillr-loop gate` and `tillr-gate`); do not count another checkout. Never report `why --summary`
+or `statusline` occupancy headlines as OS process counts without checking `ps`. If either projection
+disagrees with `ps`, report both values and the disagreement explicitly.
+
 ## Five buckets for work that is not running
 
 | Bucket | Meaning |
@@ -151,6 +169,7 @@ The live gate and standalone check use the same [allowed commit identities](../.
 
 ## Restart and roll safely
 
+Follow [Ground-Truth Verification](#ground-truth-verification) before reporting a roll or deployment.
 Never stop a live loop or keeper before verifying replacement binaries. This repository runs
 rolled binaries, not the checkout. When `main` advances outside the drain's post-land roll and the
 running build is stale, roll and restart without waiting for approval. Run
