@@ -34,15 +34,13 @@ func faceSiblingBins(t *testing.T) (runBin, itemBin string) {
 	t.Helper()
 	faceSiblingsOnce.Do(func() {
 		faceRunBin = filepath.Join(binDir, "tillr-run")
-		cmd := exec.Command("go", "build", "-C", faceSiblingSource("tillr-run"), "-o", faceRunBin, ".")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			faceSiblingsErr = fmt.Errorf("building tillr-run: %v\n%s", err, out)
+		if err := buildFaceSibling(faceSiblingSource("tillr-run"), faceRunBin); err != nil {
+			faceSiblingsErr = fmt.Errorf("building tillr-run: %v", err)
 			return
 		}
 		faceItemBin = filepath.Join(binDir, "tillr-item")
-		cmd = exec.Command("go", "build", "-C", faceSiblingSource("tillr-item"), "-o", faceItemBin, ".")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			faceSiblingsErr = fmt.Errorf("building tillr-item: %v\n%s", err, out)
+		if err := buildFaceSibling(faceSiblingSource("tillr-item"), faceItemBin); err != nil {
+			faceSiblingsErr = fmt.Errorf("building tillr-item: %v", err)
 			return
 		}
 		// A bundle directory with tillr-run and tillr-item beside tillr-drain must hold
@@ -57,6 +55,17 @@ func faceSiblingBins(t *testing.T) (runBin, itemBin string) {
 		t.Fatalf("%v", faceSiblingsErr)
 	}
 	return faceRunBin, faceItemBin
+}
+
+// buildFaceSibling builds the sibling package at src into out. It passes -buildvcs=false so
+// the build never reads the git repository named by the caller's environment (for example a
+// stray GIT_DIR): a test binary needs no VCS stamp, and that read is the only git access.
+func buildFaceSibling(src, out string) error {
+	cmd := exec.Command("go", "-C", src, "build", "-buildvcs=false", "-o", out, ".")
+	if combined, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v\n%s", err, combined)
+	}
+	return nil
 }
 
 func runFixtureGit(t *testing.T, dir string, args ...string) string {
