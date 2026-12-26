@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/admission"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
@@ -25,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -166,12 +168,161 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != "" && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) && l.hasDrainSource() {
-		if defectID := l.fileRoutineHoldDefectTx(tx, f); defectID != "" {
-			f.ClearKind = "item"
-			f.ClearItem = defectID
+	if l.admitsInvestigation(f) {
+		seq, err := l.admitItemFaultTx(tx, f, faults)
+		if err == nil {
+			return seq, nil
+		}
+		// The admission rolled back: the fault stays open and unlinked, with the error the
+		// next pass retries from (retryItemFaultAdmissions).
+		f.AdmissionError = err.Error()
+		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
+	}
+	return l.writeItemFaultRowsTx(tx, f, faults)
+}
+
+// admitsInvestigation reports whether an item fault is admitted to an investigation item. A
+// repository without the drain's source is admitted too, routed to the mechanic seat. A fault
+// the item or its owner has said should stay unlinked is not admitted.
+func (l *Loop) admitsInvestigation(f ItemFault) bool {
+	return isRoutineDefectEscalatable(f.Reason) && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != ""
+}
+
+// admitItemFaultTx admits a fault to its investigation in one savepoint: the investigation item
+// (created or joined), the fault event with its clearing item, the hold with mover "drain" and
+// the verified blocked_by edge. Any error rolls the whole admission back, and the caller records
+// the fault open and unlinked.
+func (l *Loop) admitItemFaultTx(tx *store.Tx, f ItemFault, faults map[string]ItemFault) (int64, error) {
+	if _, err := tx.Exec(`SAVEPOINT item_fault_admit`); err != nil {
+		return 0, err
+	}
+	seq, err := l.admitOnceTx(tx, f, faults)
+	if err == nil {
+		_, err = tx.Exec(`RELEASE SAVEPOINT item_fault_admit`)
+		return seq, err
+	}
+	if _, rerr := tx.Exec(`ROLLBACK TO SAVEPOINT item_fault_admit`); rerr != nil {
+		return 0, rerr
+	}
+	if _, rerr := tx.Exec(`RELEASE SAVEPOINT item_fault_admit`); rerr != nil {
+		return 0, rerr
+	}
+	return 0, err
+}
+
+// admitOnceTx decides the investigation with the pure admission rules, files it only when the
+// decision is to create one, and writes the fault linked to it.
+func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFault) (int64, error) {
+	selfFault := IsDefectItem(f.ItemID) || IsTrunkFixer(f.ItemID)
+	key := "drain-hold:" + f.Reason + routineHoldCauseSuffix(f.Detail)
+	if selfFault {
+		key = admission.SharedSelfKey
+	}
+	open, err := openInvestigationsTx(tx.Reader())
+	if err != nil {
+		return 0, err
+	}
+	linked := ""
+	if prior, ok := faults[f.ItemID]; ok && prior.ClearKind == "item" {
+		linked = prior.ClearItem
+	}
+	dec := admission.Decide(admission.Input{
+		FaultedItem: f.ItemID,
+		Key:         key,
+		Linked:      linked,
+		Open:        open,
+		WouldCycle:  waitsOnItem(tx.Reader(), f.ItemID),
+	})
+	investigation := dec.ItemID
+	if dec.Outcome == admission.Create {
+		prior, err := priorInvestigationsTx(tx.Reader(), f.ItemID, key)
+		if err != nil {
+			return 0, err
+		}
+		route := admission.Routing(admission.RouteInput{HasDrainSource: l.hasDrainSource(), SelfFault: selfFault, Prior: prior})
+		investigation, err = l.fileInvestigationTx(tx, f, dec.Key, route)
+		if err != nil {
+			return 0, err
 		}
 	}
+	if investigation == "" {
+		return 0, errors.New("investigation admission produced no item")
+	}
+	f.ClearKind, f.ClearItem = "item", investigation
+	return l.writeItemFaultRowsTx(tx, f, faults)
+}
+
+// openInvestigationsTx lists the unfinished investigation items with their cause keys.
+func openInvestigationsTx(r *store.Reader) ([]admission.Open, error) {
+	rows, err := r.Query(`SELECT rw.item_id, i.state, rw.dedup_key FROM request_words rw JOIN items i USING(item_id)
+		WHERE rw.dedup_key LIKE 'drain-hold:%' OR rw.dedup_key LIKE 'drain-self-fault:%' ORDER BY i.updated_at ASC, rw.item_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []admission.Open
+	for rows.Next() {
+		var id, state, key string
+		if err := rows.Scan(&id, &state, &key); err != nil {
+			return nil, err
+		}
+		if !itemmeta.IsFinished(state) {
+			out = append(out, admission.Open{ItemID: id, Key: key})
+		}
+	}
+	return out, rows.Err()
+}
+
+// waitsOnItem reports whether investigation is the faulted item or already waits on it, so a
+// blocked_by edge from the faulted item to it would close a cycle. A read error counts as a
+// cycle, so admission never writes an edge it cannot verify.
+func waitsOnItem(r *store.Reader, faulted string) func(string) bool {
+	return func(investigation string) bool {
+		if investigation == faulted {
+			return true
+		}
+		var cycle bool
+		if err := r.QueryRow(`WITH RECURSIVE reach(id) AS (SELECT ? UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id = reach.id WHERE COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from') SELECT EXISTS(SELECT 1 FROM reach WHERE id = ?)`, investigation, faulted).Scan(&cycle); err != nil {
+			return true
+		}
+		return cycle
+	}
+}
+
+// priorInvestigationsTx lists, oldest first, the distinct investigations earlier filed for this
+// cause key on this item, from the item's recorded faults.
+func priorInvestigationsTx(r *store.Reader, itemID, key string) ([]string, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq ASC`, itemFaultKind, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	seen := map[string]bool{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var past ItemFault
+		if err := json.Unmarshal(raw, &past); err != nil {
+			return nil, err
+		}
+		if past.ClearKind != "item" || past.ClearItem == "" || seen[past.ClearItem] {
+			continue
+		}
+		if "drain-hold:"+past.Reason+routineHoldCauseSuffix(past.Detail) != key && key != admission.SharedSelfKey {
+			continue
+		}
+		seen[past.ClearItem] = true
+		out = append(out, past.ClearItem)
+	}
+	return out, rows.Err()
+}
+
+// writeItemFaultRowsTx writes a fault event, its hold and its clearing edge. An admitted fault
+// (clearing item set) takes the hold authorized for the drain; any other keeps the operator's.
+func (l *Loop) writeItemFaultRowsTx(tx *store.Tx, f ItemFault, faults map[string]ItemFault) (int64, error) {
 	if prior, ok := faults[f.ItemID]; ok {
 		seq := prior.Seq
 		prior.Seq, prior.AtMS = 0, 0
@@ -207,10 +358,14 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	mover := "operator"
+	if f.ClearKind == "item" {
+		mover = "drain"
+	}
 	if _, err := item.RecordHold(tx, item.HoldRecord{
 		ItemID:           f.ItemID,
 		Cause:            item.HoldCauseItemFault,
-		AuthorizedMover:  "operator",
+		AuthorizedMover:  mover,
 		ReleasePredicate: f.Reason,
 	}, l.cfg.Now().UTC()); err != nil {
 		return 0, err
@@ -262,18 +417,31 @@ func (l *Loop) hasDrainSource() bool {
 	return err == nil && info.IsDir()
 }
 
-func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
-	if !l.hasDrainSource() {
-		return ""
-	}
-	dedupKey := "drain-hold:" + f.Reason + routineHoldCauseSuffix(f.Detail)
+// fileInvestigationTx files the investigation item for a fault under dedupKey, with the seat the
+// route picked. It returns the item id the filing created or joined.
+func (l *Loop) fileInvestigationTx(tx *store.Tx, f ItemFault, dedupKey string, route admission.Route) (string, error) {
 	title := fmt.Sprintf("Fix drain %s hold", f.Reason)
 	words := fmt.Sprintf("Item %s hit %s (run %s, lane %s): %s\n\nDiagnose and fix the underlying drain/machinery fault so %s clears automatically.\n",
 		f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail, f.Reason)
+	if dedupKey == admission.SharedSelfKey {
+		title = "Fix drain repair self-fault"
+		words = fmt.Sprintf("Repair or investigation item %s hit %s (run %s, lane %s): %s\n\nDiagnose the shared drain self-fault so the held items clear automatically.\n",
+			f.ItemID, f.Reason, f.RunID, f.LaneID, f.Detail)
+	}
+	if route.Citing != "" {
+		words += fmt.Sprintf("\nThis is the third investigation of this cause on %s. The previous investigation was %s; read it before diagnosing.\n", f.ItemID, route.Citing)
+	}
+	seat := item.SeatBuild
+	switch route.Seat {
+	case admission.SeatMechanic:
+		seat = item.SeatMechanic
+	case admission.SeatDesign:
+		seat = item.SeatDesign
+	}
 	env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
 		Words:        []byte(words),
 		Title:        title,
-		Seat:         item.SeatBuild,
+		Seat:         seat,
 		Workflow:     item.SingleWorkerWorkflow,
 		FiledBy:      "tillr-drain",
 		DedupKey:     dedupKey,
@@ -285,15 +453,18 @@ func (l *Loop) fileRoutineHoldDefectTx(tx *store.Tx, f ItemFault) string {
 		Via:          "tillr-drain",
 	})
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var payload struct {
 		ItemID string `json:"item_id"`
 	}
 	if jsonErr := json.Unmarshal(env.Payload, &payload); jsonErr != nil {
-		return ""
+		return "", jsonErr
 	}
-	return payload.ItemID
+	if payload.ItemID == "" {
+		return "", errors.New("investigation filing returned no item id")
+	}
+	return payload.ItemID, nil
 }
 
 var (
@@ -470,7 +641,7 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	if err := clearItemFaultBy(tx, f, at, by); err != nil {
 		return ItemFault{}, err
 	}
-	if err := item.ClearActiveHoldsByCause(tx, itemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+	if err := clearItemFaultHolds(tx, itemID, at); err != nil {
 		return ItemFault{}, err
 	}
 	if f.Reason == ReasonInstalledGateFault {
@@ -1116,4 +1287,46 @@ func runWithGitFacts(g *gitFacts, gather func() (bool, error), write func() erro
 		}
 	}
 	return nil
+}
+
+// retryItemFaultAdmissions admits again each active item fault whose last admission failed and
+// left it open and unlinked. Admission of an unlinked fault needs no migration: the fault
+// re-raises under the same reason and its clearing item, hold and edge are written in one
+// transaction, or the failure is recorded again for the next pass.
+func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	var pending []ItemFault
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.AdmissionError != "" && l.admitsInvestigation(f) {
+				pending = append(pending, f)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return l.writeTx(ctx, s, func(tx *store.Tx) error {
+		for _, f := range pending {
+			f.Seq, f.AtMS, f.AdmissionError = 0, 0, ""
+			if _, err := l.appendItemFaultTx(tx, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

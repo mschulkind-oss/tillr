@@ -4,11 +4,14 @@ package itemfaultclear
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -29,27 +32,44 @@ type Containment func(descendant, ancestor string) bool
 // its named tool is fixed on trunk or the defect is manually closed as no longer needed.
 var resolutions = map[string]bool{"landed": true, "resolved-elsewhere": true}
 
+// resolvesItemFault reports whether a blocker's state ends the wait an item-fact fault
+// names. Any terminal item state ends it; a tooling defect may also end without a landing
+// when it is done.
 func resolvesItemFault(itemID, state string) bool {
-	if resolutions[state] {
+	if resolutions[state] || itemmeta.IsFinished(state) {
 		return true
 	}
-	return strings.HasPrefix(itemID, "defect-") && (state == "closed" || state == "done")
+	return strings.HasPrefix(itemID, "defect-") && state == "done"
 }
 
+// ErrEdgeCycle reports a blocked_by edge that would close a cycle; admission falls back to a
+// per-item cause key when it sees it.
+var ErrEdgeCycle = errors.New("blocked_by edge would close a cycle")
+
 // RecordEdge writes the blocked_by edge from the faulted item to the blocker a fault
-// names. It is idempotent and records nothing for a fault with no item fact, a missing
-// item, a self-reference, or a blocker that already waits on the faulted item (a cycle).
+// names. It is idempotent and records nothing for a fault with no item fact. For an item
+// fact it returns an error whenever the edge is not written: a missing item, a
+// self-reference, or a blocker that already waits on the faulted item (a cycle).
 func RecordEdge(tx *store.Tx, f faults.Hold) error {
-	if f.ClearKind != "item" || f.ClearItem == "" || f.ClearItem == f.ItemID {
+	if f.ClearKind != "item" || f.ClearItem == "" {
 		return nil
 	}
+	if f.ClearItem == f.ItemID {
+		return fmt.Errorf("blocked_by edge %s -> itself is not writable", f.ItemID)
+	}
 	var n int
-	if err := tx.QueryRow(`SELECT count(*) FROM items WHERE item_id IN (?, ?)`, f.ItemID, f.ClearItem).Scan(&n); err != nil || n != 2 {
+	if err := tx.QueryRow(`SELECT count(*) FROM items WHERE item_id IN (?, ?)`, f.ItemID, f.ClearItem).Scan(&n); err != nil {
 		return err
 	}
+	if n != 2 {
+		return fmt.Errorf("blocked_by edge %s -> %s: item missing", f.ItemID, f.ClearItem)
+	}
 	var cycle bool
-	if err := tx.QueryRow(`WITH RECURSIVE reach(id) AS (SELECT ? UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id = reach.id WHERE COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from') SELECT EXISTS(SELECT 1 FROM reach WHERE id = ?)`, f.ClearItem, f.ItemID).Scan(&cycle); err != nil || cycle {
+	if err := tx.QueryRow(`WITH RECURSIVE reach(id) AS (SELECT ? UNION SELECT e.blocked_by FROM item_edges e JOIN reach ON e.item_id = reach.id WHERE COALESCE(NULLIF(e.kind, ''), 'blocked_by') != 'derived_from') SELECT EXISTS(SELECT 1 FROM reach WHERE id = ?)`, f.ClearItem, f.ItemID).Scan(&cycle); err != nil {
 		return err
+	}
+	if cycle {
+		return fmt.Errorf("%w: %s -> %s", ErrEdgeCycle, f.ItemID, f.ClearItem)
 	}
 	_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM item_edges WHERE item_id = ? AND blocked_by = ? AND COALESCE(NULLIF(kind, ''), 'blocked_by') != 'derived_from')`,
 		f.ItemID, f.ClearItem, edgeBlockedBy, f.ItemID, f.ClearItem)

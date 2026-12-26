@@ -1743,6 +1743,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						waits[row.ItemID] = append(waits[row.ItemID], e.Target)
 					}
 				}
+				if retry := p.retryFor(row.ItemID); retry != nil && retry.Refusal == "" {
+					// A superseding drain retry withdraws the fault's own clearing edge only; other blockers stay.
+					if f, ok := faults[row.ItemID]; ok && f.ClearKind == "item" {
+						waits[row.ItemID] = slices.DeleteFunc(waits[row.ItemID], func(t string) bool { return t == f.ClearItem })
+					}
+				}
 			}
 			res := dispatchorder.Promote(in, waits)
 			byID := make(map[string]ItemRow, len(items))
@@ -1835,6 +1841,12 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		}
 		faultSuperseded := faulted && planEval.FaultSuperseded
 		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && docintake.HoldEnabled(def, fault.Reason)
+		if faultSuperseded && fault.ClearKind == "item" && fault.ClearItem != "" {
+			// A superseding retry withdraws only the fault's own clearing edge; other blockers stay.
+			edges[item.ItemID] = slices.DeleteFunc(slices.Clone(edges[item.ItemID]), func(e itemEdge) bool {
+				return e.Target == fault.ClearItem && (e.Kind == "" || e.Kind == "blocked_by")
+			})
+		}
 		workSuperseded := faultSuperseded && planEval.WorkSuperseded
 		if !workSuperseded && !faultHeld && work != nil && !work.Done && work.Ready && work.Candidate == nil && !p.finished(item.State) {
 			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {

@@ -939,6 +939,7 @@ func checkItemStateEligibilityOwnership(t *testing.T) {
 // open-items superset. They do not decide whether to dispatch an item.
 var itemStateReaderAllowances = map[string]string{
 	"alarms/alarms.go:readHolds":                                         "open-items superset for alarms",
+	"internal/whyview/why_summary.go:readWhySummaryItems":                "display queued and blocked items in why --summary",
 	"lanestate/read.go:AbandonedPendingWork":                             "reclaim an abandoned pending lane",
 	"internal/procguard/orphan.go:GatherReapEvidence":                    "identify orphaned runs to reap",
 	"internal/procguard/orphan.go:ReapDeadLoopRuns":                      "revalidate an orphan before reaping it",

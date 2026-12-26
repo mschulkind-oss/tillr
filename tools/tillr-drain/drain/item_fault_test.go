@@ -145,7 +145,9 @@ func TestItemFaultHoldsOnlyItsItem(t *testing.T) {
 			if err != nil || result.Stop != StopQueueDrained || result.Landed != 1 {
 				t.Fatalf("fault %s stopped siblings: %+v / %v", fault, result, err)
 			}
-			next := mustPlan(t, l)[0].decision
+			// The admitted investigation may be planned ahead of the faulted item, so pick the
+			// faulted item's own decision rather than the first planned one.
+			next := planDecisionFor(t, l, "item-a")
 			if next.Action != ActionHold || !strings.Contains(next.Reason, map[string]string{"gate": "gate-harness-error", "boundary": "host-boundary-violation", "candidate": "candidate-record-mismatch", "sync": "definition-sync-failed", "mirror": ReasonPackSyncFailed, "internal": ReasonSettleFailed}[fault]) {
 				t.Fatalf("fault not held: %+v", next)
 			}
@@ -174,7 +176,7 @@ func TestItemFaultHoldsOnlyItsItem(t *testing.T) {
 			if _, err := l.refreshDocuments(context.Background(), &result); err != nil {
 				t.Fatal(err)
 			}
-			if next := mustPlan(t, l)[0].decision; next.Action != ActionJudge {
+			if next := planDecisionFor(t, l, "item-a"); next.Action != ActionJudge {
 				t.Fatalf("diagnosed fault did not release retained candidate: %+v", next)
 			}
 		})
@@ -646,4 +648,16 @@ func TestInfrastructureRepeatIsNotRoutineDefectEscalatable(t *testing.T) {
 	if !isRoutineDefectEscalatable(ReasonSettleFailed) {
 		t.Fatalf("%s should stay escalatable", ReasonSettleFailed)
 	}
+}
+
+// planDecisionFor returns the planned decision for itemID.
+func planDecisionFor(t *testing.T, l *Loop, itemID string) Decision {
+	t.Helper()
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == itemID {
+			return p.decision
+		}
+	}
+	t.Fatalf("no planned decision for %s", itemID)
+	return Decision{}
 }

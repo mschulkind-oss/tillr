@@ -41,8 +41,11 @@ type Hold struct {
 	ClearChecks string `json:"clear_checks,omitempty"`
 	ClearCommit string `json:"clear_commit,omitempty"`
 	ClearItem   string `json:"clear_item,omitempty"`
-	AtMS        int64  `json:"-"`
-	Seq         int64  `json:"-"`
+	// AdmissionError is the last failed investigation admission for an item fault the drain
+	// could not link; the next pass retries admission and tillr drain why shows it.
+	AdmissionError string `json:"admission_error,omitempty"`
+	AtMS           int64  `json:"-"`
+	Seq            int64  `json:"-"`
 }
 
 // Read also reads historical boundary convictions. An old store needs no new

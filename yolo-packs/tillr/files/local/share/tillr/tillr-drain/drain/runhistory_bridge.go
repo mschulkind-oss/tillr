@@ -312,3 +312,8 @@ func clearItemFaultBy(tx *store.Tx, f ItemFault, at time.Time, by string) error 
 func clearItemFaultWith(tx *store.Tx, f ItemFault, at time.Time, by string, extra map[string]any) error {
 	return runhistory.ClearItemFaultWithTx(tx, f, at, by, extra)
 }
+
+// clearItemFaultHolds clears the active item-fault holds on an item with the mover each recorded.
+func clearItemFaultHolds(tx *store.Tx, itemID string, at time.Time) error {
+	return runhistory.ClearItemFaultHoldsTx(tx, itemID, at)
+}

@@ -37,7 +37,7 @@ func TestFaultClearedByItemClearsOnLandedOrResolvedElsewhereOnly(t *testing.T) {
 	for _, tc := range []struct {
 		state string
 		clear bool
-	}{{"landed", true}, {"resolved-elsewhere", true}, {"closed", false}, {"not-started", false}} {
+	}{{"landed", true}, {"resolved-elsewhere", true}, {"closed", true}, {"not-started", false}} {
 		t.Run(tc.state, func(t *testing.T) {
 			f, l := passFixture(t, "item-a", "item-b")
 			fixtureWrite(t, f, func(tx *store.Tx) error {

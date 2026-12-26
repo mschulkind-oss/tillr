@@ -347,7 +347,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 			if err := appendEffectOn(tx, itemFaultClearedKind, "item", itemID, body, at); err != nil {
 				return err
 			}
-			if err := item.ClearActiveHoldsByCause(tx, itemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+			if err := clearItemFaultHolds(tx, itemID, at); err != nil {
 				return err
 			}
 		}

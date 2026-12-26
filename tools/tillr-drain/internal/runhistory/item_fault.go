@@ -113,7 +113,15 @@ func ClearItemFaultWithTx(tx *store.Tx, f ItemFault, at time.Time, by string, ex
 	if _, err = tx.Append(event.Event{Kind: ItemFaultClearedKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: at}); err != nil {
 		return err
 	}
-	return item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at)
+	if err := ClearItemFaultHoldsTx(tx, f.ItemID, at); err != nil {
+		return err
+	}
+	// The fault-owned blocked_by edge to its clearing item is removed in the same transaction
+	// (design amendment): the item stops waiting on the investigation once it is cleared.
+	if f.ClearKind == "item" && f.ClearItem != "" {
+		_, err = tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND COALESCE(NULLIF(kind, ''), 'blocked_by')='blocked_by'`, f.ItemID, f.ClearItem)
+	}
+	return err
 }
 
 // SyncClearVersion returns the append sequence of the latest definition-sync fault clearance.
@@ -147,4 +155,36 @@ func RunTerminalSettled(r *store.Reader, runID string) (bool, error) {
 	var found int
 	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_id = ? AND kind = ?)`, runID, ItemTerminalSettledKind).Scan(&found)
 	return found != 0, err
+}
+
+// ClearItemFaultHoldsTx clears every active item-fault hold on itemID with the mover that
+// hold recorded: a drain-admitted hold with "drain", a legacy hold with "operator".
+// item.ClearHold enforces exact mover equality, so one fixed mover cannot clear both.
+func ClearItemFaultHoldsTx(tx *store.Tx, itemID string, at time.Time) error {
+	rows, err := tx.Query(`SELECT hold_id, authorized_mover FROM holds WHERE item_id = ? AND cause = ? AND state = ?`,
+		itemID, item.HoldCauseItemFault, item.HoldStateActive)
+	if err != nil {
+		return err
+	}
+	type held struct{ id, mover string }
+	var holds []held
+	for rows.Next() {
+		var h held
+		if err := rows.Scan(&h.id, &h.mover); err != nil {
+			rows.Close()
+			return err
+		}
+		holds = append(holds, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, h := range holds {
+		if err := item.ClearHold(tx, h.id, h.mover, "", at); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -136,7 +136,7 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 			if err := clearItemFault(tx, f, at); err != nil {
 				return err
 			}
-			if err := item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+			if err := clearItemFaultHolds(tx, f.ItemID, at); err != nil {
 				return err
 			}
 			if f.Reason == ReasonInstalledGateFault {
@@ -839,7 +839,7 @@ func (l *Loop) clearInstalledGateFault(ctx context.Context, itemID string) {
 			if err := clearItemFault(tx, f, at); err != nil {
 				return err
 			}
-			if err := item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+			if err := clearItemFaultHolds(tx, f.ItemID, at); err != nil {
 				return err
 			}
 		}

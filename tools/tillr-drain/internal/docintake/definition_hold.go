@@ -4,11 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
-	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -32,7 +31,7 @@ func ClearCurrentFault(tx *store.Tx, fault runhistory.ItemFault, at time.Time) e
 	if _, err = tx.Append(event.Event{Kind: runhistory.ItemFaultClearedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at}); err != nil {
 		return err
 	}
-	return item.ClearActiveHoldsByCause(tx, fault.ItemID, item.HoldCauseItemFault, "operator", "", at)
+	return runhistory.ClearItemFaultHoldsTx(tx, fault.ItemID, at)
 }
 
 // ExaminedLanding answers the head a run landed and whether the loop has examined it: a

@@ -2774,7 +2774,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					return decline("item has an active fault hold ("+f.Reason+")", "clear the item fault hold")
 				}
 			}
-			if err := item.ClearActiveHoldsByCause(tx, d.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+			if err := clearItemFaultHolds(tx, d.ItemID, at); err != nil {
 				return err
 			}
 			var heldLanes map[string]lanestate.HeldLane
@@ -4237,6 +4237,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		return "", err
 	}
 	if err := l.timePassPhase("release_recovered_infrastructure_repeat", func() error { return l.releaseRecoveredInfrastructureRepeatFaults(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("retry_item_fault_admissions", func() error { return l.retryItemFaultAdmissions(ctx) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("unrelated_failure_stop", func() error { return l.fileUnrelatedFailureStop(ctx) }); err != nil {

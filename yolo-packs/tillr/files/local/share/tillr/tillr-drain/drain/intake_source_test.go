@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/admission"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -112,22 +113,25 @@ func TestDrainCreationStampsIntakeSourceAlertTriage(t *testing.T) {
 		t.Fatal("fileTriageDefect returned empty item_id")
 	}
 
-	// 2. item_fault.go: fileRoutineHoldDefectTx stamps intake_source = "alert-triage".
+	// 2. item_fault.go: fileInvestigationTx stamps intake_source = "alert-triage".
 	var holdDefectID string
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		holdDefectID = l.fileRoutineHoldDefectTx(tx, ItemFault{
+		fault := ItemFault{
 			ItemID: "item-fault-1",
 			RunID:  "run-fault-1",
 			LaneID: "lane-1",
 			Reason: ReasonStageFailed,
 			Detail: "stage failed",
-		})
-		return nil
+		}
+		key := "drain-hold:" + fault.Reason + routineHoldCauseSuffix(fault.Detail)
+		id, err := l.fileInvestigationTx(tx, fault, key, admission.Route{Seat: admission.SeatBuild})
+		holdDefectID = id
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if holdDefectID == "" {
-		t.Fatal("fileRoutineHoldDefectTx returned empty item_id")
+		t.Fatal("fileInvestigationTx returned empty item_id")
 	}
 
 	// 3. alert_triage.go: routeResolvedAlerts stamps intake_source = "alert-triage".

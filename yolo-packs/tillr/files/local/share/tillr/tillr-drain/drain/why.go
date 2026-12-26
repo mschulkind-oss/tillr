@@ -1226,6 +1226,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			if fault.Reason == ReasonStageFailed && fault.RunID != "" {
 				row.Why += "; run " + fault.RunID
 			}
+			if fault.ClearKind == "item" && fault.ClearItem != "" {
+				row.Why += "; investigation " + fault.ClearItem
+			}
+			if fault.AdmissionError != "" {
+				row.Why += "; last admission error: " + fault.AdmissionError
+			}
 		}
 		if obsHold, held := obstacleHolds[it.ItemID]; held && d.Action == ActionHold && d.Reason == obsHold.ReasonCode() {
 			row.Why = obsHold.WhyText()

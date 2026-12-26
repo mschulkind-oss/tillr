@@ -38,6 +38,7 @@ ClaimOwnerOnly
 ClaimRedGateTriage
 ClaimVerification
 ClearActiveHoldsByCause
+ClearHold
 ClearTrunkRedHolds
 Close
 CommentBatch
