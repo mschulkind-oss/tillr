@@ -1,0 +1,45 @@
+# Cgroup-scoped game-theory AIMD and decomposed load-invariant throughput, CPU, and conflict telemetry
+
+## Owner Intent & Priority (2026-12-22)
+High priority: these are the exact control and observability primitives needed to tune throughput, cost, lane counts, and test-suite optimizations — measured first on `tillr` itself, and designed to work generically across any repository/workload (not hard-coded to Go or `tillr`). Support **both**:
+1. **Automatic self-tuning** inside `tillr-drain` (adapting lane concurrency as test suites speed up or host contention shifts), and
+2. **Rich machine-readable & human-readable surfaces** (`tillr-view efficiency --json`, Observatory, status) so the whale and coding agents can diagnose where the next 2× speedup comes from and tune workloads deliberately.
+
+## Core Physics: Two-Stage Pipeline & Game-Theory Multi-Jail CPU Accounting
+An agentic drain alternates between network-bound LLM turns (~0% local CPU) and local CPU bursts (`build`/`test`/`gate`).
+- **Too few lanes:** CPU goes idle between bursts while agents wait on LLM APIs → lost throughput.
+- **Too many lanes:** CPU queue builds up → slower wall-clock gates, test flakes/timeouts, colder LLM prompt caches, and higher Git merge-conflict rates with zero additional CPU throughput.
+- **Multi-jail game-theory trap:** Backing off on host-wide `CPU%` or host-wide PSI causes `tillr` to politely cede its fair share of a shared host whenever another jail runs a heavy build. Under Linux CFS (`cpu.weight`), the kernel grants this jail its full fair share **only** if this jail keeps runnable work in its queue.
+
+### Cgroup-Scoped Self-Tuning Controller (AIMD v2)
+- Read this jail's own cgroup v2 signals (`/sys/fs/cgroup/cpu.stat` `usage_usec`, `/sys/fs/cgroup/cpu.pressure` `some`/`full`, `/sys/fs/cgroup/memory.current` & `memory.pressure`, plus `nproc`).
+- **Target a small positive `cpu.pressure some` band (e.g., ~10–25%)** inside this jail's cgroup (configurable/auto-tuned per workload):
+  - `some` near `0%` with eligible queued work → under-feeding CPU → scale lanes up (including automatically harvesting freed CPU if the test suite is optimized by 50%, without being pinned to an artificially low static lane cap when RAM and conflict rate are healthy).
+  - `some` in target band → sweet spot: always ~1–2 CPU bursts ready so CFS automatically delivers 100% of host cores when alone and full fair share when sharing with other jails, instantly expanding when sibling jails go quiet.
+  - `some`/`full` very high (self-inflicted oversubscription), RAM pressure, or rising conflict rate → hold or gently ease back, **never** backing off so far that `some` collapses to `0%` and cedes CFS share.
+- Expose controller inputs, target band, and decisions in events/JSON so the whale can inspect and tune them across different repos.
+
+## Decomposed Backward-Looking Telemetry (Separating Test Speedups from Lane Scaling & Contention)
+Factor `landings/hr` using the exact CPU-budget identity so backward-looking stats stay meaningful across test-suite optimizations, lane changes, and multi-jail host contention:
+
+$$\text{landings/hr} = \frac{\text{this jail's CPU-sec/hr}}{\text{CPU-sec per landing}} \times \text{CPU goodput}$$
+
+Compute dynamically over arbitrary `--window` / `--since` / `--until` / `--bucket` ranges (coordinating with `item-request-dbf0fd90cc`):
+1. **CPU efficiency & harvesting:**
+   - `cpu_ms / landing` broken down by `gate`, `worker`, and `proof` (so cutting the test suite by 50% immediately shows a 50% drop in `gate_cpu_ms / landing`, independent of lane count or LLM latency).
+   - `effective_cores_used = Δcgroup_usage_usec / Δwall_usec` and `realized_global_cpu_share = effective_cores_used / nproc` (showing whether AIMD actually harvested freed CPU after an optimization).
+   - `CPU goodput` and `spend goodput` (% of CPU-sec and USD spent on items that landed vs. retries, conflicts, stalls, and unanswered design loops).
+   - `gate_wall_to_cpu_ratio` (`wall_ms / cpu_ms`) and `cpu_starvation_pct` (% time `cpu.pressure some` near 0 while eligible work exists).
+2. **Load-invariant risk-zone & merge-conflict telemetry:**
+   - `trunk_commits_elapsed` (`base_sha..main_at_land`) — 100% CPU-load-invariant measure of how much `main` moved underneath an open branch.
+   - `risk_zone_jail_cpu_sec` (`Δcgroup_usage_usec` between `started_at` and `landed_at`) — load-invariant "tillr-time" immune to sibling jails borrowing host CPU, alongside `risk_zone_wall_sec` as human context.
+   - `clean_apply_rate` (% of ready candidates that squash/rebase cleanly onto `main` on the first try vs. `land.conflict`), plus conflict tax (extra CPU-sec and USD spent in conflict-fix / conflict-answer).
+
+## Portability & Non-Linux / Non-Cgroup Graceful Handling
+- Works across any repository/charter (`git-lean` / `software-dev` and non-Git charters where conflict metrics are N/A rather than zero — `truthful-observable-state`).
+- On environments without cgroup v2 (`cpu.pressure` / `cpu.stat` unavailable, e.g., macOS), report missing cgroup fields honestly as unavailable rather than silently faking zero, and define the explicit non-cgroup fallback/adapter contract in design.
+
+## Open Questions for Design Convergence
+- What is the exact default `cpu.pressure some` target band and RAM headroom guard, and how should auto-tuning adjust the lane ceiling across repos with very different `LLM_wait : CPU_burst` ratios?
+- Should `cgroup cpu.stat` snapshots be sampled periodically as lightweight drain events (e.g., on each AIMD tick) so arbitrary historical time-range queries in `tillr-view efficiency` can compute exact `effective_cores_used` and `risk_zone_jail_cpu_sec` post-hoc?
+- How should this integrate cleanly with `item-request-dbf0fd90cc` (`tillr-view efficiency` + Observatory card) and existing AIMD (`tools/tillr-drain/internal/aimd/`, `drain/live_scale.go`)?
