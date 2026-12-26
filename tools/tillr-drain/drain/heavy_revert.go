@@ -927,7 +927,7 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 		return fail("the lander could not land the list change: %v", err)
 	}
 	if landed.Result != LandLanded {
-		return fail("the lander answered %s", strings.TrimSpace(landed.Result+" "+landed.Reason+" "+strings.Join(landed.ConflictPaths, ", ")))
+		return fail("%s", landRefusalDetail(landed))
 	}
 	if err := l.resolveFixersDisabledByQuarantine(ctx, landed.TrunkAfter, next, added); err != nil {
 		return err

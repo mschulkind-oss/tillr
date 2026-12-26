@@ -235,6 +235,28 @@ func scopeGlobFlag(fs *flag.FlagSet, name, usage string, globs *[]string) {
 // completed negative answer (a squash conflict or a refusal), which is what the drain reads
 // as "not landed" rather than as a failure of the step.
 func reportLanding(landed land.Landing, at time.Time) int {
+	if landed.Result == land.ResultRefused && landed.Reason == land.ReasonRegeneratorFailed && landed.Regeneration != nil && landed.Regeneration.Failure != nil {
+		f := landed.Regeneration.Failure
+		msg := f.RegeneratorID
+		if f.Kind != "" {
+			if msg != "" {
+				msg += " (" + f.Kind + ")"
+			} else {
+				msg = f.Kind
+			}
+		}
+		if f.Detail != "" {
+			if msg != "" {
+				msg += ": " + f.Detail
+			} else {
+				msg = f.Detail
+			}
+		}
+		if len(f.Paths) > 0 {
+			msg += "; reported paths: " + strings.Join(f.Paths, ", ")
+		}
+		fmt.Fprintf(os.Stderr, "tillr-land: regenerator-failed: %s\n", msg)
+	}
 	if code := printRecord(land.LandingRecord(landed, record.Envelope{CreatedAt: at})); code != record.ExitOK {
 		return code
 	}

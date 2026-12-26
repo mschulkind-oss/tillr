@@ -256,3 +256,32 @@ func TestConflictPathsNamesThePathInEachReport(t *testing.T) {
 		t.Fatalf("conflictPaths answered %v, want %v", got, want)
 	}
 }
+
+func TestLandRefusalDetailIncludesRegeneratorFailure(t *testing.T) {
+	t.Parallel()
+	detail := landRefusalDetail(LandOutcome{
+		Result:        LandRefused,
+		Reason:        land.ReasonRegeneratorFailed,
+		ConflictPaths: []string{"docs/demo/shared/browser_audio.wasm", "docs/demo/shared/provenance.json"},
+		Regeneration: &land.Regeneration{
+			Regenerators: []string{"browser-audio-wasm"},
+			Failure: &land.RegeneratorFailure{
+				RegeneratorID: "browser-audio-wasm",
+				Kind:          "not-idempotent",
+				Detail:        "a second run changed its own output",
+				Paths:         []string{"docs/demo/shared/browser_audio.wasm", "docs/demo/shared/provenance.json"},
+			},
+		},
+	})
+	for _, want := range []string{
+		"refused regenerator-failed",
+		"browser-audio-wasm",
+		"not-idempotent",
+		"a second run changed its own output",
+		"docs/demo/shared/browser_audio.wasm",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("landRefusalDetail = %q, want %q", detail, want)
+		}
+	}
+}

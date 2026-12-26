@@ -1761,6 +1761,11 @@ func (s *ProcessSteps) gateRegenerated(ctx context.Context, candidate Candidate,
 // so reducing it to the outcome would discard the reason operators need to repair it.
 func landRefusalDetail(outcome LandOutcome) string {
 	detail := strings.TrimSpace("the lander answered " + outcome.Result + " " + outcome.Reason)
+	if outcome.Regeneration != nil && outcome.Regeneration.Failure != nil {
+		if summary := regeneratorFailureSummary(outcome.Regeneration.Failure); summary != "" {
+			detail += ": " + summary
+		}
+	}
 	if len(outcome.ConflictPaths) != 0 {
 		label := "reported paths"
 		if outcome.Reason == land.ReasonScopeViolation {
@@ -1769,6 +1774,28 @@ func landRefusalDetail(outcome LandOutcome) string {
 		detail += "; " + label + ": " + strings.Join(outcome.ConflictPaths, ", ")
 	}
 	return detail
+}
+
+func regeneratorFailureSummary(f *land.RegeneratorFailure) string {
+	if f == nil {
+		return ""
+	}
+	summary := f.RegeneratorID
+	if f.Kind != "" {
+		if summary != "" {
+			summary += " (" + f.Kind + ")"
+		} else {
+			summary = f.Kind
+		}
+	}
+	if f.Detail != "" {
+		if summary != "" {
+			summary += ": " + f.Detail
+		} else {
+			summary = f.Detail
+		}
+	}
+	return summary
 }
 
 // storeTurns orders the loop's own store-writing children: the document sync

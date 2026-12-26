@@ -3,6 +3,7 @@ package main_test
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-land/land"
@@ -53,5 +54,39 @@ timeout = "30s"
 	got := decodeLanding(t, out).Payload
 	if got.GatedTree != regen.Tree || got.LandedTree != regen.Tree || got.VerdictID != "verdict_002" {
 		t.Fatalf("landing = %+v, want gated == landed == %s", got, regen.Tree)
+	}
+}
+
+func TestPassReportsRegeneratorFailureDetailOnStderr(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	// Non-idempotent regenerator: appends to derived.txt on each run so the second run differs.
+	write(t, filepath.Join(f.dir, "gen.sh"), "echo x >> derived.txt\n")
+	write(t, filepath.Join(f.dir, ".tillr.toml"), `[[land.regenerators]]
+id = "toggle"
+command = ["sh", "gen.sh"]
+derived_paths = ["derived.txt"]
+timeout = "30s"
+`)
+	write(t, filepath.Join(f.dir, "source.txt"), "one\n")
+	write(t, filepath.Join(f.dir, "derived.txt"), "one\n")
+	git(t, f.dir, "add", ".")
+	git(t, f.dir, "commit", "-m", "declare non-idempotent regenerator")
+	f.baseSHA = git(t, f.dir, "rev-parse", "HEAD")
+	f = f.candidateFrom(t, "regenerates", "source.txt", "two\n")
+	db := filepath.Join(scratch(t, "store"), "state.db")
+
+	code, out, stderr := passBoth(t, f.passArgs(t, db, "item_043", "run-1"))
+	if code != 1 {
+		t.Fatalf("pass exited %d, want 1 (out=%s stderr=%s)", code, out, stderr)
+	}
+	got := decodeLanding(t, out).Payload
+	if got.Result != land.ResultRefused || got.Reason != land.ReasonRegeneratorFailed {
+		t.Fatalf("pass exited %d with %+v, want refused/%s", code, got, land.ReasonRegeneratorFailed)
+	}
+	for _, want := range []string{"toggle", "not-idempotent", "second run", "derived.txt"} {
+		if !strings.Contains(string(stderr), want) {
+			t.Fatalf("stderr = %q, want %q", string(stderr), want)
+		}
 	}
 }
