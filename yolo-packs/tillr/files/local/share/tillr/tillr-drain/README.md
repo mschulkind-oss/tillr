@@ -1015,9 +1015,15 @@ do not close a backend.
 An infrastructure failure holds the item as `backend-closed`, naming the backend in
 `deferred_by`. Recovery admits the work only on its original backend. A repeat of the same
 failure (backend, end cause and normalized error words) holds the item as
-`infrastructure-repeat`. The loop clears that hold itself once the recorded backend reopens
-on a passing probe or a later non-infrastructure run, with no failover to another backend
-and no timer or retry count. A returning repeat waits for a changed-inputs probe or a manual
+`infrastructure-repeat`. The drain does not file an investigation item for that repeat when
+it is raised. While the recorded backend reads closed, the repeat waits for its probe. On the
+first pass where the backend reads open and no recovery has cleared the repeat, the drain
+admits it to an investigation item, as it does for the other faults. A repeat with no
+recorded backend is admitted on the next pass, since no probe can clear it. The loop clears
+that hold itself once the recorded backend reopens on a passing probe or a later
+non-infrastructure run, with no failover to another backend and no timer or retry count. A
+recovery clears an admitted repeat as well, and removes the repeat's `blocked_by` edge to its
+investigation item with the hold. A returning repeat waits for a changed-inputs probe or a manual
 probe. `tillr drain clear-fault` stays the explicit override. The loop probes a closed backend
 on its own, after the closing outcome and on bounded transient backoff; the input-change
 re-probe and the `falsified-by-repeat` guard apply to those probes.
@@ -1227,17 +1233,17 @@ survives a restart; none records a failing criterion verdict:
 | Hold | Cause | Mover |
 | :--- | :--- | :--- |
 | `gate-stall-rerun` | The gate's first `stalled` answer (exit 6). | The loop: it gates the same head again with fewer gates in flight. |
-| `gate-stalled` | A second stall on the same head tree. | `clear-fault`, or a retry when the fix is on the trunk. |
+| `gate-stalled` | A second stall on the same head tree. | The drain admits an investigation item; the hold clears when that item finishes. `clear-fault`, or a retry when the fix is on the trunk. |
 | `gate-no-verdict` | The gate ran and judged nothing. | The loop: one retry for the same candidate/base, then hold until the binding changes or is explicitly re-gated. |
-| `gate-harness-error` | The gate could not start, or refused its own arguments. | The operator fixes the gate, then `clear-fault` or a retry. |
-| `host-boundary-violation` | A recorded boundary conviction. | `tillr drain acquit`. |
-| `candidate-record-mismatch` | The lane's HEAD differs from the recorded candidate. | `clear-fault` or a retry. |
+| `gate-harness-error` | The gate could not start, or refused its own arguments. | The drain admits an investigation item; the hold clears when that item finishes. The operator fixes the gate, then `clear-fault` or a retry. |
+| `host-boundary-violation` | A recorded boundary conviction. | The drain admits an investigation item; the hold clears when that item finishes. `tillr drain acquit`. |
+| `candidate-record-mismatch` | The lane's HEAD differs from the recorded candidate. | The drain admits an investigation item; the hold clears when that item finishes. `clear-fault` or a retry. |
 | `definition-sync-failed` | The item's document cannot be synced. | Correcting the block on the trunk; the hold then ends by itself. |
 | `stage-failed` | The run could not be staged. | The drain admits an investigation item to fix the staging fault; the hold clears when that item finishes. `clear-fault` clears it sooner. |
-| `decision-collision` | The decision id is recorded with other columns. | `clear-fault`. |
+| `decision-collision` | The decision id is recorded with other columns. | The drain admits an investigation item; the hold clears when that item finishes. `clear-fault`. |
 | `settle-failed` | An item-local error while settling or judging. | The drain admits an investigation item to fix the settle error; the hold clears when that item finishes. `clear-fault` clears it sooner. |
 | `pack-sync-failed` | The mirror could not be regenerated. | `clear-fault`. |
-| `preserve-failed` | Uncommitted work could not be saved. | `clear-fault` ([preservation](#earlier-uncommitted-work)). |
+| `preserve-failed` | Uncommitted work could not be saved. | The drain admits an investigation item; the hold clears when that item finishes. `clear-fault` ([preservation](#earlier-uncommitted-work)). |
 
 The candidate is always judged by the installed `tillr-gate`, never by the candidate's own
 build. `tillr view waiting` shows each fault with one complete command, such as

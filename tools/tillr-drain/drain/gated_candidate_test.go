@@ -49,7 +49,8 @@ func TestGatedCandidateRetryStillChecksRecordedHead(t *testing.T) {
 	if steps.lands != 0 || steps.gates != 0 {
 		t.Fatalf("changed gated candidate was used: %+v", steps)
 	}
-	if d := mustPlan(t, l)[0].decision; d.Reason != ReasonCandidateMismatch {
+	// The faulted item is looked up by id: admission also plans the investigation item it filed.
+	if d := planDecisionFor(t, l, c.ItemID); d.Reason != ReasonCandidateMismatch {
 		t.Fatalf("changed candidate has no fault: %+v", d)
 	}
 }

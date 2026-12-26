@@ -494,8 +494,19 @@ func (l *Loop) recoveredInfrastructureClears(r *store.Reader) ([]infraRecoveredC
 	loaded := false
 	var out []infraRecoveredClear
 	for _, f := range faults {
-		if f.Reason != ReasonInfrastructureRepeat || (f.ClearKind != "" && f.ClearKind != "none") || f.RunID == "" {
+		if f.Reason != ReasonInfrastructureRepeat || f.RunID == "" {
 			continue
+		}
+		if f.ClearKind != "" && f.ClearKind != "none" {
+			// An admitted repeat clears on its investigation item, and a later qualifying recovery
+			// still clears it. A hand-linked fault stays with the item it names.
+			filed, err := admissionFiledItem(r, f)
+			if err != nil {
+				return nil, err
+			}
+			if !filed {
+				continue
+			}
 		}
 		failure, err := readRecordedInfrastructureFailure(r, f.ItemID, "$.run_id", f.RunID)
 		if err != nil {
@@ -543,6 +554,17 @@ func (l *Loop) recoveredInfrastructureClears(r *store.Reader) ([]infraRecoveredC
 		out = append(out, infraRecoveredClear{Fault: f, Failure: failure, Recovery: recovery, Work: w})
 	}
 	return out, nil
+}
+
+// admissionFiledItem reports whether f clears on an investigation item that admission filed or
+// joined: the item carries a drain-hold: or drain-self-fault: deduplication key.
+func admissionFiledItem(r *store.Reader, f ItemFault) (bool, error) {
+	if f.ClearKind != "item" || f.ClearItem == "" {
+		return false, nil
+	}
+	var n int
+	err := r.QueryRow(`SELECT COUNT(*) FROM request_words WHERE item_id=? AND (dedup_key LIKE 'drain-hold:%' OR dedup_key LIKE 'drain-self-fault:%')`, f.ClearItem).Scan(&n)
+	return n > 0, err
 }
 
 // runFinishSeq is the sequence of the failing run's run.finish event, or the fault's own sequence

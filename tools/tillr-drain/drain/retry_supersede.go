@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"strings"
 	"time"
 
@@ -348,6 +349,9 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 				return err
 			}
 			if err := clearItemFaultHolds(tx, itemID, at); err != nil {
+				return err
+			}
+			if err := runhistory.RemoveFaultEdgeTx(tx, s.fault); err != nil {
 				return err
 			}
 		}

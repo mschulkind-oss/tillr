@@ -986,8 +986,9 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 			movers = append(movers, m)
 		}
 		rows.Close()
-		if len(movers) != 1 || movers[0] != "operator" {
-			t.Fatalf("active holds movers = %+v, want [operator]", movers)
+		// The admitted fault is held by the drain, and its investigation item is what it waits on.
+		if len(movers) != 1 || movers[0] != "drain" || flt.ClearKind != "item" || flt.ClearItem == "" {
+			t.Fatalf("active holds movers = %+v, fault = %+v, want an admitted drain hold", movers, flt)
 		}
 		answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), StorePath: f.storePath}, l.cfg.Policy, nil)
 		if err != nil {

@@ -175,7 +175,7 @@ func TestGateStalledFaultClearRetainsTheCandidateAndAttempt(t *testing.T) {
 	})
 	replacement := f.loop(t, steps, &itemContentStager{})
 	replacement.cfg.Lanes = l.cfg.Lanes
-	d := mustPlan(t, replacement)[0].decision
+	d := planEntryFor(t, replacement, c.ItemID).decision
 	if d.Action != ActionJudge || d.Attempt != 1 || d.RunRequest.RunID != c.RunID {
 		t.Fatalf("clear replaced attempt: %+v", d)
 	}
@@ -298,7 +298,7 @@ func TestGateStalledRetrySupersedesAndRebuildsOnCurrentTrunk(t *testing.T) {
 	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != newTrunk {
 		t.Fatalf("lane HEAD = %s, want current trunk %s", got, newTrunk)
 	}
-	p := mustPlan(t, replacement)[0]
+	p := planEntryFor(t, replacement, c.ItemID)
 	if p.decision.Action != ActionRetry || p.decision.Attempt != 2 || p.decision.RetryID != retry.RetryID || p.decision.SupersedesRunID != c.RunID {
 		t.Fatalf("plan after supersession = %+v, want ActionRetry attempt 2", p.decision)
 	}

@@ -21,11 +21,11 @@ func TestAcquitKeepsConvictionAndReadmitsCandidate(t *testing.T) {
 	if err := l.holdItemFault(context.Background(), c, StopHostBoundaryViolation, "another process wrote it"); err != nil {
 		t.Fatal(err)
 	}
-	if d := mustPlan(t, l)[0].decision; d.Action != ActionHold {
+	if d := planEntryFor(t, l, "item-a").decision; d.Action != ActionHold {
 		t.Fatalf("conviction did not hold: %+v", d)
 	}
 	fixtureWrite(t, p.f, func(tx *store.Tx) error { return AcquitRun(tx, p.runID, "operator checked attribution", l.cfg.Now()) })
-	if d := mustPlan(t, l)[0].decision; d.Action != ActionJudge {
+	if d := planEntryFor(t, l, "item-a").decision; d.Action != ActionJudge {
 		t.Fatalf("acquittal did not readmit: %+v", d)
 	}
 	fixtureWrite(t, p.f, func(tx *store.Tx) error {

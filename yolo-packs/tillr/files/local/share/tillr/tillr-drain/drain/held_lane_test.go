@@ -77,7 +77,18 @@ func heldCandidateFixtureInLaneSeed(t *testing.T, lane string, seedCandidate boo
 
 func examineHeldCandidate(t *testing.T, l *Loop) {
 	t.Helper()
-	p := mustPlan(t, l)[0]
+	examineHeldPlan(t, l, mustPlan(t, l)[0])
+}
+
+// examineHeldItem is examineHeldCandidate for the named item. Admission also plans the
+// investigation item it files, so the plan is read by item id.
+func examineHeldItem(t *testing.T, l *Loop, itemID string) {
+	t.Helper()
+	examineHeldPlan(t, l, planEntryFor(t, l, itemID))
+}
+
+func examineHeldPlan(t *testing.T, l *Loop, p plannedApplication) {
+	t.Helper()
 	ok, work, err := l.applyPlan(context.Background(), p, runGit(t, l.cfg.Root, "rev-parse", TrunkRef), l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("claim examination: %v/%v", ok, err)

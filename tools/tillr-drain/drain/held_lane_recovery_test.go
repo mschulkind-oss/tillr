@@ -39,7 +39,7 @@ func TestInterruptedHeldReleaseFinishesFromIntentAfterHoldCleared(t *testing.T) 
 	steps := &heldHeadSteps{}
 	replacement := f.loop(t, steps, &itemContentStager{})
 	replacement.cfg.Lanes = []string{"lane-1", "lane-2"}
-	examineHeldCandidate(t, replacement)
+	examineHeldItem(t, replacement, c.ItemID)
 	if steps.candidate.RunID != c.RunID || steps.candidate.HeadSHA != c.HeadSHA {
 		t.Fatalf("interrupted release stranded candidate: %+v", steps.candidate)
 	}

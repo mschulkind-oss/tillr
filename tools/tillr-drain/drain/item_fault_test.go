@@ -451,12 +451,12 @@ func TestAttemptZeroFaultHoldClearedBeforeAttemptOneLaunch(t *testing.T) {
 			}
 			return nil
 		})
-		plans := mustPlan(t, l)
-		if len(plans) == 0 || !isDispatch(plans[0].decision) {
-			t.Fatalf("expected dispatch plan after fault cleared, got %+v", plans)
+		p := planEntryFor(t, l, "item-a")
+		if !isDispatch(p.decision) {
+			t.Fatalf("expected dispatch plan after fault cleared, got %+v", p)
 		}
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
-		ok, _, err := l.applyPlan(context.Background(), plans[0], base, l.cfg.Now())
+		ok, _, err := l.applyPlan(context.Background(), p, base, l.cfg.Now())
 		if err != nil || !ok {
 			t.Fatalf("applyPlan = (%v, %v), want (true, nil)", ok, err)
 		}
@@ -637,16 +637,6 @@ func TestRecoverClearedSettleFaultCandidatesSkipsInertHistory(t *testing.T) {
 	}
 	if got := pendingHistoryCacheFor(f.storePath).Folds.Load() - before; got != 0 {
 		t.Fatalf("recovery entered pending history %d times without an eligible clear", got)
-	}
-}
-
-// An infrastructure-repeat hold waits for backend recovery, not a filed .tillr/log defect (D-OD21).
-func TestInfrastructureRepeatIsNotRoutineDefectEscalatable(t *testing.T) {
-	if isRoutineDefectEscalatable(ReasonInfrastructureRepeat) {
-		t.Fatalf("%s must not file a routine hold defect", ReasonInfrastructureRepeat)
-	}
-	if !isRoutineDefectEscalatable(ReasonSettleFailed) {
-		t.Fatalf("%s should stay escalatable", ReasonSettleFailed)
 	}
 }
 

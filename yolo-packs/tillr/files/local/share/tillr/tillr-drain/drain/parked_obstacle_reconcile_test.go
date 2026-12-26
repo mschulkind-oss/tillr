@@ -505,9 +505,14 @@ func TestParkedObstacleHoldsADuplicateCallIDNamingBothCandidates(t *testing.T) {
 		t.Fatalf("offer file removed: %v", err)
 	}
 	reconcileParked(t, l)
+	// The first pass records the hold and the investigation it admits; repeated passes add nothing.
+	first := parkedEventCount(t, f)
+	if first <= before {
+		t.Fatal("the first pass recorded no hold")
+	}
 	restarted := f.loop(t, &obstacleSteps{recordingSteps: &recordingSteps{}}, &itemContentStager{})
 	reconcileParked(t, restarted)
-	if after := parkedEventCount(t, f); after != before+1 {
-		t.Fatalf("repeated passes appended %d events, want only the one hold", after-before)
+	if after := parkedEventCount(t, f); after != first {
+		t.Fatalf("repeated passes appended %d events, want none after the first pass", after-first)
 	}
 }

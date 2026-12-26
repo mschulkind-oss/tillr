@@ -160,7 +160,7 @@ func TestALandHarnessErrorHoldsTheItemNotTheLoop(t *testing.T) {
 	if steps.lands != 1 {
 		t.Fatalf("the land ran %d times, want once", steps.lands)
 	}
-	if d := mustPlan(t, l)[0].decision; d.Reason != ReasonLandHarnessError {
+	if d := planEntryFor(t, l, "item-a").decision; d.Reason != ReasonLandHarnessError {
 		t.Fatalf("the undeliverable candidate was not held as a land fault: %+v", d)
 	}
 }

@@ -70,5 +70,8 @@ func Clear(tx *store.Tx, hold faults.Hold, proof fixer.CheckProof, checks []stri
 	if _, err = tx.Append(event.Event{Kind: faults.ClearedKind, ObjectType: "item", ObjectID: &hold.ItemID, Payload: body, At: at}); err != nil {
 		return err
 	}
-	return runhistory.ClearItemFaultHoldsTx(tx, hold.ItemID, at)
+	if err := runhistory.ClearItemFaultHoldsTx(tx, hold.ItemID, at); err != nil {
+		return err
+	}
+	return runhistory.RemoveFaultEdgeTx(tx, hold)
 }

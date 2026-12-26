@@ -145,6 +145,12 @@ func (l *Loop) recordItemFaultTx(tx *store.Tx, f ItemFault) error {
 
 // appendItemFaultTx returns the active fault's sequence, including on a duplicate.
 func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
+	return l.appendItemFaultAt(tx, f, false)
+}
+
+// appendItemFaultAt raises or re-admits one item fault. pass is true on the per-pass admission
+// step, which admits an infrastructure repeat once its wait has ended; a raise never does.
+func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, error) {
 	res, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateUnheld, holdlifecycle.EventRaiseFault, holdlifecycle.RaiseFaultInput{
 		ItemID:      f.ItemID,
 		FaultReason: f.Reason,
@@ -168,7 +174,26 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if l.admitsInvestigation(f) {
+	// A repeat is decided before anything is filed (statemap-liveness section 8.6). The held
+	// fault is not written again, except that an unlinked repeat which admission now admits is
+	// written again linked to its investigation.
+	if prior, held := faults[f.ItemID]; held && (sameFault(prior, f) || repeatsVerifyTriage(prior, f)) {
+		if prior.ClearKind == "item" || !l.admitsAt(f, pass) {
+			return prior.Seq, nil
+		}
+		f = prior
+		f.Seq, f.AtMS, f.AdmissionError = 0, 0, ""
+	}
+	if f.Reason == ReasonCandidateMismatch && f.RunID != "" {
+		suppressed, err := clearedMismatchSuppresses(tx.Reader(), f)
+		if err != nil {
+			return 0, err
+		}
+		if suppressed {
+			return 0, nil
+		}
+	}
+	if l.admitsAt(f, pass) {
 		seq, err := l.admitItemFaultTx(tx, f, faults)
 		if err == nil {
 			if err := stepAdmission(res.To, f, true); err != nil {
@@ -184,7 +209,67 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 		f.AdmissionError = err.Error()
 		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
 	}
-	return l.writeItemFaultRowsTx(tx, f, faults)
+	return l.writeItemFaultRowsTx(tx, f)
+}
+
+// sameFault reports whether two item faults are the same fault. The admission link, the
+// admission error and the event position are not part of what the fault is, so they are ignored.
+func sameFault(a, b ItemFault) bool {
+	a.Seq, a.AtMS, b.Seq, b.AtMS = 0, 0, 0, 0
+	a.ClearKind, a.ClearItem, a.AdmissionError = "", "", ""
+	b.ClearKind, b.ClearItem, b.AdmissionError = "", "", ""
+	return a == b
+}
+
+// repeatsVerifyTriage reports whether f raises verify-triage again on an item already held for it.
+// The held fault keeps its content, as it always has.
+func repeatsVerifyTriage(prior, f ItemFault) bool {
+	return prior.Reason == reasonVerifyTriage && f.Reason == reasonVerifyTriage
+}
+
+// clearedMismatchSuppresses reports whether f is a candidate-record-mismatch already cleared for
+// the same run, so it is not derived again (TestClearedCandidateMismatchDoesNotReDeriveForSameRun).
+// A mismatch whose investigation has settled is not suppressed: it may be raised again and then
+// cites the settled investigation.
+func clearedMismatchSuppresses(r *store.Reader, f ItemFault) (bool, error) {
+	var raw []byte
+	err := r.QueryRow(`SELECT payload FROM events
+		WHERE kind=? AND object_type='item' AND object_id=?
+		  AND json_extract(payload, '$.reason')=? AND json_extract(payload, '$.run_id')=?
+		ORDER BY seq DESC LIMIT 1`, itemFaultClearedKind, f.ItemID, f.Reason, f.RunID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var cleared ItemFault
+	if err := json.Unmarshal(raw, &cleared); err != nil {
+		return false, err
+	}
+	if !sameFault(cleared, f) {
+		return false, nil
+	}
+	if cleared.ClearKind == "item" && cleared.ClearItem != "" {
+		var state string
+		switch err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, cleared.ClearItem).Scan(&state); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return false, err
+		case itemmeta.IsFinished(state):
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// admitsAt reports whether f is admitted now: the admission rule admits it, and a raise defers an
+// infrastructure repeat to the per-pass step.
+func (l *Loop) admitsAt(f ItemFault, pass bool) bool {
+	if !pass && admission.DeferredAtRaise(f.Reason) {
+		return false
+	}
+	return admission.Admits(admission.FaultFacts{Reason: f.Reason, ItemID: f.ItemID, ClearKind: f.ClearKind, NonLanding: l.nonLanding})
 }
 
 // stepAdmission steps the hold lifecycle on the outcome of one admission transaction (design
@@ -201,15 +286,6 @@ func stepAdmission(from holdlifecycle.State, f ItemFault, committed bool) error 
 		return fmt.Errorf("admit investigation for fault %q through hold lifecycle: %w", f.Reason, err)
 	}
 	return nil
-}
-
-// admitsInvestigation reports whether an item fault is admitted to an investigation item. A
-// repository without the drain's source is admitted too, routed to the mechanic seat. A
-// stale-base hold is admitted as well, so the mechanic investigates the lane (section 8.7). A
-// fault the item or its owner has said should stay unlinked is not admitted.
-func (l *Loop) admitsInvestigation(f ItemFault) bool {
-	admitted := isRoutineDefectEscalatable(f.Reason) || f.Reason == ReasonStaleBase
-	return admitted && (f.ClearKind == "" || f.ClearKind == "none") && !l.nonLanding && f.ItemID != ""
 }
 
 // admitItemFaultTx admits a fault to its investigation in one savepoint: the investigation item
@@ -273,7 +349,7 @@ func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFaul
 		return 0, errors.New("investigation admission produced no item")
 	}
 	f.ClearKind, f.ClearItem = "item", investigation
-	return l.writeItemFaultRowsTx(tx, f, faults)
+	return l.writeItemFaultRowsTx(tx, f)
 }
 
 // openInvestigationsTx lists the unfinished investigation items with their cause keys.
@@ -346,34 +422,8 @@ func priorInvestigationsTx(r *store.Reader, itemID, key string) ([]string, error
 
 // writeItemFaultRowsTx writes a fault event, its hold and its clearing edge. An admitted fault
 // (clearing item set) takes the hold authorized for the drain; any other keeps the operator's.
-func (l *Loop) writeItemFaultRowsTx(tx *store.Tx, f ItemFault, faults map[string]ItemFault) (int64, error) {
-	if prior, ok := faults[f.ItemID]; ok {
-		seq := prior.Seq
-		prior.Seq, prior.AtMS = 0, 0
-		if prior == f || prior.Reason == reasonVerifyTriage && f.Reason == reasonVerifyTriage {
-			return seq, nil
-		}
-	}
-	if f.Reason == ReasonCandidateMismatch && f.RunID != "" {
-		var clearedRaw []byte
-		err := tx.Reader().QueryRow(`SELECT payload FROM events
-			WHERE kind=? AND object_type='item' AND object_id=?
-			  AND json_extract(payload, '$.reason')=? AND json_extract(payload, '$.run_id')=?
-			ORDER BY seq DESC LIMIT 1`, itemFaultClearedKind, f.ItemID, f.Reason, f.RunID).Scan(&clearedRaw)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
-		}
-		if err == nil {
-			var cleared ItemFault
-			if err := json.Unmarshal(clearedRaw, &cleared); err != nil {
-				return 0, err
-			}
-			cleared.Seq, cleared.AtMS = 0, 0
-			if cleared == f {
-				return 0, nil
-			}
-		}
-	}
+// The caller has already decided that the fault is not a repeat.
+func (l *Loop) writeItemFaultRowsTx(tx *store.Tx, f ItemFault) (int64, error) {
 	body, err := l.marshalItemFaultPayload(f)
 	if err != nil {
 		return 0, err
@@ -420,17 +470,6 @@ func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {
 	return selfheal.ReleasePreUpgradeSettleFaults(ctx, l.cfg.Store, currentHash, named, l.cfg.Now().UTC(), l.reportf)
 }
 
-func isRoutineDefectEscalatable(reason string) bool {
-	switch reason {
-	case ReasonStageFailed, ReasonSettleFailed,
-		ReasonCandidateRecordIncomplete, ReasonResumeFailed, ReasonJudgeUnreadable,
-		ReasonRunLinkMissing:
-		return true
-	default:
-		return false
-	}
-}
-
 // hasDrainSource reports whether the operated repository holds tillr-drain's source
 // at tools/tillr-drain/.
 func (l *Loop) hasDrainSource() bool {
@@ -454,6 +493,9 @@ func (l *Loop) fileInvestigationTx(tx *store.Tx, f ItemFault, dedupKey string, r
 	}
 	if route.Citing != "" {
 		words += fmt.Sprintf("\nThis cause has returned on %s. The previous investigation was %s; read it before diagnosing.\n", f.ItemID, route.Citing)
+	}
+	if holdrules.For(f.Reason).HandlerID == "rung:owner:decision" {
+		words += "\nOnly the owner can decide this hold. When a decision is needed, ask the owner a question with its options; do not decide it yourself.\n"
 	}
 	seat := item.SeatBuild
 	switch route.Seat {
@@ -1313,10 +1355,10 @@ func runWithGitFacts(g *gitFacts, gather func() (bool, error), write func() erro
 	return nil
 }
 
-// retryItemFaultAdmissions admits again each active item fault whose last admission failed and
-// left it open and unlinked. Admission of an unlinked fault needs no migration: the fault
-// re-raises under the same reason and its clearing item, hold and edge are written in one
-// transaction, or the failure is recorded again for the next pass.
+// retryItemFaultAdmissions is the per-pass admission step (statemap-liveness section 8.6). It
+// admits every active, unlinked item fault the admission rule admits, so a fault raised before
+// admission shipped needs no migration. An infrastructure repeat waits while its recorded backend
+// reads closed. A fault that cannot be admitted is reported and the others still run.
 func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
@@ -1327,10 +1369,29 @@ func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		var closed map[string]backendOutcome
+		loaded := false
 		for _, f := range faults {
-			if f.AdmissionError != "" && l.admitsInvestigation(f) {
-				pending = append(pending, f)
+			if !l.admitsAt(f, true) {
+				continue
 			}
+			if f.Reason == ReasonInfrastructureRepeat {
+				failure, err := readRecordedInfrastructureFailure(r, f.ItemID, "$.run_id", f.RunID)
+				if err != nil {
+					l.reportf("item %s: unreadable infrastructure-failure record for run %s; skipping admission this pass: %v\n", f.ItemID, f.RunID, err)
+					continue
+				}
+				if !loaded {
+					loaded = true
+					if closed, err = readInfrastructureClosedFrom(r, nil); err != nil {
+						return err
+					}
+				}
+				if _, isClosed := closed[failure.Backend]; admission.PassWaits(f.Reason, failure.Backend, isClosed) {
+					continue
+				}
+			}
+			pending = append(pending, f)
 		}
 		return nil
 	}); err != nil {
@@ -1346,11 +1407,37 @@ func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 	defer s.Close()
 	return l.writeTx(ctx, s, func(tx *store.Tx) error {
 		for _, f := range pending {
-			f.Seq, f.AtMS, f.AdmissionError = 0, 0, ""
-			if _, err := l.appendItemFaultTx(tx, f); err != nil {
+			if err := l.admitPendingFaultTx(tx, f); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// admitPendingFaultTx admits one held fault on the per-pass step inside its own savepoint. A
+// finished item keeps its fault as it is and is skipped. Any other failure is rolled back and
+// reported, and returns nil so the other faults still run; only a broken transaction returns an
+// error.
+func (l *Loop) admitPendingFaultTx(tx *store.Tx, f ItemFault) error {
+	if err := refuseTerminalItem(tx.Reader(), f.ItemID, f.Reason); err != nil {
+		if asItemTerminal(err) != nil {
+			return nil
+		}
+		l.reportf("item %s: fault %s not admitted this pass: %v\n", f.ItemID, f.Reason, err)
+		return nil
+	}
+	if _, err := tx.Exec(`SAVEPOINT pending_item_fault`); err != nil {
+		return err
+	}
+	f.Seq, f.AtMS, f.AdmissionError = 0, 0, ""
+	_, err := l.appendItemFaultAt(tx, f, true)
+	if err != nil {
+		if _, rerr := tx.Exec(`ROLLBACK TO SAVEPOINT pending_item_fault`); rerr != nil {
+			return rerr
+		}
+		l.reportf("item %s: fault %s not admitted this pass: %v\n", f.ItemID, f.Reason, err)
+	}
+	_, err = tx.Exec(`RELEASE SAVEPOINT pending_item_fault`)
+	return err
 }

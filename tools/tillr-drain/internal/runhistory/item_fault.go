@@ -116,11 +116,18 @@ func ClearItemFaultWithTx(tx *store.Tx, f ItemFault, at time.Time, by string, ex
 	if err := ClearItemFaultHoldsTx(tx, f.ItemID, at); err != nil {
 		return err
 	}
-	// The fault-owned blocked_by edge to its clearing item is removed in the same transaction
-	// (design amendment): the item stops waiting on the investigation once it is cleared.
-	if f.ClearKind == "item" && f.ClearItem != "" {
-		_, err = tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND COALESCE(NULLIF(kind, ''), 'blocked_by')='blocked_by'`, f.ItemID, f.ClearItem)
+	return RemoveFaultEdgeTx(tx, f)
+}
+
+// RemoveFaultEdgeTx removes the fault-owned blocked_by edge from the faulted item to its
+// clearing item, in the caller's transaction. Every path that clears an active item fault calls
+// it, so the item stops waiting on an investigation once the fault is cleared (statemap-liveness
+// section 8.6). A fault with no clearing item has no edge to remove.
+func RemoveFaultEdgeTx(tx *store.Tx, f ItemFault) error {
+	if f.ClearKind != "item" || f.ClearItem == "" {
+		return nil
 	}
+	_, err := tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND COALESCE(NULLIF(kind, ''), 'blocked_by')='blocked_by'`, f.ItemID, f.ClearItem)
 	return err
 }
 

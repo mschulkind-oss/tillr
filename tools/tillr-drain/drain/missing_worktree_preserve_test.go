@@ -19,7 +19,7 @@ import (
 
 func assertMissingWorktreeRetry(t *testing.T, f refusalLoopFixture, l *Loop, rec run.Record) {
 	t.Helper()
-	next := mustPlan(t, l)[0].decision
+	next := planEntryFor(t, l, rec.ItemID).decision
 	if next.Action != ActionRetry || next.ItemID != rec.ItemID || next.SupersedesRunID != rec.RunID || next.RunRequest == nil || next.RunRequest.RunID == rec.RunID {
 		t.Fatalf("next plan = %+v, want a new retry of %s for %s", next, rec.RunID, rec.ItemID)
 	}
@@ -96,7 +96,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 		})
 
 		// Settle the ended run: must succeed with no preserve-failed fault.
-		p := mustPlan(t, l)[0]
+		p := planEntryFor(t, l, d.ItemID)
 		if p.decision.Action != ActionSettle {
 			t.Fatalf("plan after auto-clear = %+v, want ActionSettle", p.decision)
 		}
@@ -152,7 +152,7 @@ func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAga
 		}
 		runGit(t, f.root, "worktree", "remove", "--force", wt)
 
-		p := mustPlan(t, l)[0]
+		p := planEntryFor(t, l, d.ItemID)
 		if p.decision.Action != ActionSettle {
 			t.Fatalf("plan = %+v, want ActionSettle", p.decision)
 		}
@@ -843,7 +843,7 @@ func TestDeskRoadmapMissingWorktreeSettlesWithoutSettleFailedLoop(t *testing.T) 
 			t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
 		}
 
-		p := mustPlan(t, l)[0]
+		p := planEntryFor(t, l, d.ItemID)
 		if p.decision.Action != ActionSettle {
 			t.Fatalf("plan after auto-clear = %+v, want ActionSettle", p.decision)
 		}

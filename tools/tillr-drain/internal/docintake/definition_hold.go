@@ -31,7 +31,10 @@ func ClearCurrentFault(tx *store.Tx, fault runhistory.ItemFault, at time.Time) e
 	if _, err = tx.Append(event.Event{Kind: runhistory.ItemFaultClearedKind, ObjectType: "item", ObjectID: &id, Payload: body, At: at}); err != nil {
 		return err
 	}
-	return runhistory.ClearItemFaultHoldsTx(tx, fault.ItemID, at)
+	if err := runhistory.ClearItemFaultHoldsTx(tx, fault.ItemID, at); err != nil {
+		return err
+	}
+	return runhistory.RemoveFaultEdgeTx(tx, fault)
 }
 
 // ExaminedLanding answers the head a run landed and whether the loop has examined it: a

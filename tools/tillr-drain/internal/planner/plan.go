@@ -1855,14 +1855,22 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 			}
 		}
 		obsHold, held := p.ObstacleHolds[item.ItemID]
-		if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
+		faultDecision := func() Decision {
+			d := Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held", SupersedesRunID: fault.RunID}
+			if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.DesignRunID == fault.RunID {
+				d.ConflictID, d.BlockConflict = conflict.ConflictID, &conflict
+			}
+			identifyDecision(&d)
+			return d
+		}
+		if faultHeld && fault.ClearKind == "item" && fault.ClearItem != "" {
+			// An admitted fault holds the item under its own reason, ahead of the blocked_by edge to
+			// its investigation; the fault reason is never replaced by a generic blocked (statemap-liveness section 8.6).
+			decision = faultDecision()
+		} else if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)
 		} else if faultHeld {
-			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held", SupersedesRunID: fault.RunID}
-			if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.DesignRunID == fault.RunID {
-				decision.ConflictID, decision.BlockConflict = conflict.ConflictID, &conflict
-			}
-			identifyDecision(&decision)
+			decision = faultDecision()
 		} else if reason := tick.LoopHolds[item.ItemID]; reason != "" && (works[item.ItemID] == nil || works[item.ItemID].Done || workSuperseded) && docintake.HoldEnabled(def, reason) {
 			// The loop will not stage this item (Loop.heldFor), so it is held before any
 			// lane is offered: a lane given to it would sit unused for the pass while the

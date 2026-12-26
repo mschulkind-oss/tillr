@@ -67,7 +67,7 @@ func TestAPreservationFailureHoldsTheItemInsteadOfStoppingTheLoop(t *testing.T) 
 		}
 		return nil
 	})
-	if p := mustPlan(t, l)[0].decision; p.Action != ActionHold || p.Reason != ReasonPreserveFailed {
+	if p := planEntryFor(t, l, d.ItemID).decision; p.Action != ActionHold || p.Reason != ReasonPreserveFailed {
 		t.Fatalf("the item is not held for its unpreserved work, so it would be re-examined every pass: %+v", p)
 	}
 }
