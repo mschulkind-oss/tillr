@@ -187,10 +187,12 @@ func TestDSTIncident_NoGhostBerthsAcrossCutoffAndRestart(t *testing.T) {
 	ctx := context.Background()
 	f, first, _ := milestoneCutoffFixture(t)
 	at := first.cfg.Now()
- neighborStore, err := store.Open(ctx, f.storePath, true)
- if err != nil { t.Fatal(err) }
- seedRefusalItem(t, neighborStore, "item-live")
- neighborStore.Close()
+	neighborStore, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedRefusalItem(t, neighborStore, "item-live")
+	neighborStore.Close()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		for _, id := range []string{"item-post", "item-m2"} {
 			req := &run.Request{RunID: "old-" + id, ItemID: id, LaneID: "lane-2", Backend: "fixture", Seat: "build"}
