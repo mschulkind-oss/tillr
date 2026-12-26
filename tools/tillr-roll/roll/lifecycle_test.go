@@ -58,6 +58,128 @@ func transitionPath(transitions []TransitionResult) []string {
 	return path
 }
 
+func TestApplyStandardInstallRollsBackMidInstallRenameFailure(t *testing.T) {
+	work := t.TempDir()
+	stage := filepath.Join(work, "stage")
+	live := filepath.Join(work, "bin")
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	programs := []string{filepath.Join(stage, "tillr-a"), filepath.Join(stage, "tillr-b")}
+	for i, program := range programs {
+		if err := os.WriteFile(program, []byte("new-"+filepath.Base(program)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(live, filepath.Base(program)), []byte("old-"+filepath.Base(program)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			continue
+		}
+	}
+
+	deps := &Deps{Rename: func(oldPath, newPath string) error {
+		if oldPath == programs[1] {
+			return errors.New("injected second rename failure")
+		}
+		return os.Rename(oldPath, newPath)
+	}}
+	retirement := NewWatchRetirement(live, deps)
+	defer retirement.Close()
+	session := &rollSession{
+		programs:   programs,
+		deps:       deps,
+		retirement: retirement,
+		marker:     filepath.Join(work, WatchRetire),
+	}
+	if _, err := session.ApplyStandardInstall(context.Background(), ApplyInstallInput{LiveDir: live, Tip: "tip", HasWatch: true}); err == nil {
+		t.Fatal("ApplyStandardInstall succeeded, want rename failure")
+	}
+	for _, program := range programs {
+		got, err := os.ReadFile(filepath.Join(live, filepath.Base(program)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "old-" + filepath.Base(program); string(got) != want {
+			t.Fatalf("live %s = %q, want %q", filepath.Base(program), got, want)
+		}
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(live, ".tillr-*.backup-*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("install backups after rollback = %v, %v", leftovers, err)
+	}
+}
+
+func TestApplyStandardInstallPublishesRolledStampAtomically(t *testing.T) {
+	work := t.TempDir()
+	stage := filepath.Join(work, "stage")
+	live := filepath.Join(work, "bin")
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(stage, "tillr-drain")
+	if err := os.WriteFile(program, []byte("new-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "tillr-drain"), []byte("old-drain"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stamp := filepath.Join(work, Rolled)
+	if err := os.WriteFile(stamp, []byte("old-tip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawAtomicAttempt bool
+	deps := &Deps{Rename: func(oldPath, newPath string) error {
+		if newPath == stamp {
+			tmp, err := os.ReadFile(oldPath)
+			if err != nil {
+				return err
+			}
+			old, err := os.ReadFile(stamp)
+			if err != nil {
+				return err
+			}
+			sawAtomicAttempt = filepath.Dir(oldPath) == filepath.Dir(stamp) &&
+				string(tmp) == "new-tip\n" && string(old) == "old-tip\n"
+			return errors.New("injected stamp rename failure")
+		}
+		return os.Rename(oldPath, newPath)
+	}}
+	retirement := NewWatchRetirement(live, deps)
+	defer retirement.Close()
+	session := &rollSession{
+		programs:   []string{program},
+		deps:       deps,
+		retirement: retirement,
+		marker:     filepath.Join(work, WatchRetire),
+	}
+	if _, err := session.ApplyStandardInstall(context.Background(), ApplyInstallInput{LiveDir: live, Tip: "new-tip", HasWatch: true}); err == nil {
+		t.Fatal("ApplyStandardInstall succeeded, want stamp rename failure")
+	}
+	if !sawAtomicAttempt {
+		t.Fatal("Rolled stamp was not replaced from a complete same-directory temporary file")
+	}
+	got, err := os.ReadFile(stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "old-tip\n" {
+		t.Fatalf("Rolled after failed publication = %q, want old stamp", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(live, "tillr-drain")); err != nil || string(got) != "old-drain" {
+		t.Fatalf("live drain after failed stamp publication = %q, %v; want old-drain", got, err)
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(work, ".tillr-roll.commit-*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("Rolled temp files = %v, %v", leftovers, err)
+	}
+}
+
 func TestLifecycleStandardRestartPath(t *testing.T) {
 	t.Setenv("TILLR_ROLL_VERIFICATION", "")
 	_, root, live, store, tip := setupLifecycleFixture(t, false)

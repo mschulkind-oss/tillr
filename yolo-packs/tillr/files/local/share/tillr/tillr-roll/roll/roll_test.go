@@ -2,6 +2,7 @@ package roll
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -147,6 +148,40 @@ func TestDefaultRestartReadsTheAnswerRecordNotPrintedLines(t *testing.T) {
 	}
 	if got := defaultRestart(live, "/root", "view"); got != "error" {
 		t.Fatalf("garbage answer = %q, want error", got)
+	}
+}
+
+func TestDefaultRestartTimesOutHungCommand(t *testing.T) {
+	live := t.TempDir()
+	program := filepath.Join(live, "tillr-drain")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	oldStderr := os.Stderr
+	readPipe, writePipe, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = writePipe
+	started := time.Now()
+	got := defaultRestart(live, "/root", "drain", ctx)
+	os.Stderr = oldStderr
+	_ = writePipe.Close()
+	stderr, readErr := io.ReadAll(readPipe)
+	_ = readPipe.Close()
+	if got != "error" {
+		t.Fatalf("defaultRestart answer = %q, want error", got)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !strings.Contains(string(stderr), "restart drain timed out") {
+		t.Fatalf("timeout stderr = %q, want clear timeout report", stderr)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("defaultRestart took %s, want bounded by parent deadline", elapsed)
 	}
 }
 

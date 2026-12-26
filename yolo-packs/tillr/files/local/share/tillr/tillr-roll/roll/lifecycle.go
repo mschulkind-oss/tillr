@@ -412,30 +412,139 @@ func (s *rollSession) StageSchemaRollInstall(_ context.Context, in ApplyInstallI
 	return ApplyInstallOutput{RetireAfter: s.retireAfter}, nil
 }
 
+type installedBinary struct {
+	source      string
+	destination string
+	backup      string
+	installed   bool
+}
+
 func (s *rollSession) ApplyStandardInstall(_ context.Context, in ApplyInstallInput) (ApplyInstallOutput, error) {
 	if err := os.MkdirAll(in.LiveDir, 0o755); err != nil {
 		return ApplyInstallOutput{}, err
 	}
-	for _, program := range s.programs {
-		prog := program
-		if err := s.deps.stepped("install", func() error {
-			return os.Rename(prog, filepath.Join(in.LiveDir, filepath.Base(prog)))
-		}); err != nil {
-			return ApplyInstallOutput{}, err
+
+	moved := make([]installedBinary, 0, len(s.programs))
+	rollback := func(cause error) error {
+		if err := s.rollbackStandardInstall(moved); err != nil {
+			return fmt.Errorf("%w (rollback failed: %v)", cause, err)
 		}
+		return cause
+	}
+	for _, program := range s.programs {
+		entry := installedBinary{source: program, destination: filepath.Join(in.LiveDir, filepath.Base(program))}
+		if err := s.deps.stepped("install", func() error {
+			if _, err := os.Lstat(entry.destination); err == nil {
+				backup, err := reserveInstallBackup(entry.destination)
+				if err != nil {
+					return err
+				}
+				if err := s.deps.rename(entry.destination, backup); err != nil {
+					return err
+				}
+				entry.backup = backup
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+			if err := s.deps.rename(entry.source, entry.destination); err != nil {
+				return err
+			}
+			entry.installed = true
+			return nil
+		}); err != nil {
+			moved = append(moved, entry)
+			return ApplyInstallOutput{}, rollback(err)
+		}
+		moved = append(moved, entry)
 	}
 	if !in.HasWatch {
 		if err := s.deps.stepped("install", s.retirement.MoveAside); err != nil {
-			return ApplyInstallOutput{}, err
+			return ApplyInstallOutput{}, rollback(err)
 		}
 	}
-	if err := removeIgnoringNotExist(s.deps, s.marker); err != nil {
-		return ApplyInstallOutput{}, err
+
+	stamp := filepath.Join(filepath.Dir(in.LiveDir), Rolled)
+	stampTemp, err := prepareAtomicFile(stamp, []byte(in.Tip+"\n"))
+	if err != nil {
+		return ApplyInstallOutput{}, rollback(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(in.LiveDir), Rolled), []byte(in.Tip+"\n"), 0o644); err != nil {
-		return ApplyInstallOutput{}, err
+	defer func() { _ = os.Remove(stampTemp) }()
+	if err := removeIgnoringNotExist(s.deps, s.marker); err != nil {
+		return ApplyInstallOutput{}, rollback(err)
+	}
+	if err := s.deps.rename(stampTemp, stamp); err != nil {
+		return ApplyInstallOutput{}, rollback(err)
+	}
+	for _, entry := range moved {
+		if entry.backup != "" {
+			_ = os.Remove(entry.backup)
+		}
 	}
 	return ApplyInstallOutput{}, nil
+}
+
+func reserveInstallBackup(path string) (string, error) {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".backup-")
+	if err != nil {
+		return "", err
+	}
+	name := file.Name()
+	if err := file.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := os.Remove(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func (s *rollSession) rollbackStandardInstall(moved []installedBinary) error {
+	var rollbackErr error
+	for i := len(moved) - 1; i >= 0; i-- {
+		entry := moved[i]
+		if entry.installed {
+			if err := s.deps.remove(entry.destination); err != nil && !os.IsNotExist(err) {
+				rollbackErr = errors.Join(rollbackErr, err)
+				continue
+			}
+		}
+		if entry.backup != "" {
+			if err := s.deps.rename(entry.backup, entry.destination); err != nil {
+				rollbackErr = errors.Join(rollbackErr, err)
+			}
+		}
+	}
+	return rollbackErr
+}
+
+func prepareAtomicFile(path string, payload []byte) (string, error) {
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
+		return "", err
+	}
+	name := file.Name()
+	failed := true
+	defer func() {
+		if failed {
+			_ = file.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	if err := file.Chmod(0o644); err != nil {
+		return "", err
+	}
+	if _, err := file.Write(payload); err != nil {
+		return "", err
+	}
+	if err := file.Sync(); err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	failed = false
+	return name, nil
 }
 
 func (s *rollSession) FinalizeNoRestart(_ context.Context, in FinalizeRollInput) (FinalizeRollOutput, error) {
@@ -457,11 +566,11 @@ func (s *rollSession) FinalizeNoRestart(_ context.Context, in FinalizeRollInput)
 	return FinalizeRollOutput{Status: status}, nil
 }
 
-func (s *rollSession) RequestSchemaRollRestarts(_ context.Context, in RequestRestartInput) (RequestRestartOutput, error) {
-	drainAnswer := s.deps.restart(in.LiveDir, in.Root, "drain")
+func (s *rollSession) RequestSchemaRollRestarts(ctx context.Context, in RequestRestartInput) (RequestRestartOutput, error) {
+	drainAnswer := s.deps.restart(ctx, in.LiveDir, in.Root, "drain")
 	viewAnswer := "not-requested"
 	if drainAnswer == "restarted" {
-		viewAnswer = s.deps.restart(in.LiveDir, in.Root, "view")
+		viewAnswer = s.deps.restart(ctx, in.LiveDir, in.Root, "view")
 	}
 	s.answers = map[string]string{
 		"drain": drainAnswer,
@@ -470,7 +579,7 @@ func (s *rollSession) RequestSchemaRollRestarts(_ context.Context, in RequestRes
 	return RequestRestartOutput{DrainAnswer: drainAnswer, ViewAnswer: viewAnswer}, nil
 }
 
-func (s *rollSession) RequestStandardRestarts(_ context.Context, in RequestRestartInput) (RequestRestartOutput, error) {
+func (s *rollSession) RequestStandardRestarts(ctx context.Context, in RequestRestartInput) (RequestRestartOutput, error) {
 	roles := []string{"drain", "view"}
 	answers := make(map[string]string, 2)
 	var wg sync.WaitGroup
@@ -480,7 +589,7 @@ func (s *rollSession) RequestStandardRestarts(_ context.Context, in RequestResta
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ans := s.deps.restart(in.LiveDir, in.Root, r)
+			ans := s.deps.restart(ctx, in.LiveDir, in.Root, r)
 			mu.Lock()
 			answers[r] = ans
 			mu.Unlock()

@@ -28,6 +28,7 @@ const (
 	// progressing suites under load; shard progress monitoring detects stalls.
 	DefaultVerificationTimeout = "20m"
 	DefaultVerificationJobs    = 3
+	DefaultRestartTimeout      = 30 * time.Second
 )
 
 // scenarioGoTimeout disables Go's suite-wide clock. Scenario cases retain their
@@ -1003,10 +1004,21 @@ func Roll(root, live string, noRequest bool, commit string, deps *Deps) (int, er
 // defaultRestart asks one role's installed program to restart and wait, and reads the
 // answer from the JSON record the face prints with --json. A refusal exits nonzero with its
 // record; any other nonzero exit, or output that is not a record, is "error".
-func defaultRestart(live, root, role string) string {
-	cmd := exec.Command(filepath.Join(live, "tillr-"+role), "restart", "--root", root, "--wait", "--json")
+func defaultRestart(live, root, role string, parent ...context.Context) string {
+	ctx := context.Background()
+	if len(parent) > 0 && parent[0] != nil {
+		ctx = parent[0]
+	}
+	ctx, cancel := context.WithTimeout(ctx, DefaultRestartTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, filepath.Join(live, "tillr-"+role), "restart", "--root", root, "--wait", "--json")
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "tillr-roll: restart %s timed out: %v\n", role, ctx.Err())
+		return "error"
+	}
 	var answer struct {
 		Answer string `json:"answer"`
 	}

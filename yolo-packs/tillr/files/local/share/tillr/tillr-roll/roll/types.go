@@ -2,6 +2,7 @@ package roll
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -144,6 +145,7 @@ type Deps struct {
 	Stepped                 func(step string, fn func() error) error
 	Restart                 func(live, root, role string) string
 	Remove                  func(path string) error
+	Rename                  func(oldPath, newPath string) error
 	Stdout                  io.Writer
 	Stderr                  io.Writer
 	OnWait                  func()
@@ -266,11 +268,11 @@ func (d *Deps) stepped(step string, fn func() error) error {
 	return Stepped(step, fn)
 }
 
-func (d *Deps) restart(live, root, role string) string {
+func (d *Deps) restart(ctx context.Context, live, root, role string) string {
 	if d != nil && d.Restart != nil {
 		return d.Restart(live, root, role)
 	}
-	return defaultRestart(live, root, role)
+	return defaultRestart(live, root, role, ctx)
 }
 
 func (d *Deps) remove(path string) error {
@@ -278,6 +280,13 @@ func (d *Deps) remove(path string) error {
 		return d.Remove(path)
 	}
 	return os.Remove(path)
+}
+
+func (d *Deps) rename(oldPath, newPath string) error {
+	if d != nil && d.Rename != nil {
+		return d.Rename(oldPath, newPath)
+	}
+	return os.Rename(oldPath, newPath)
 }
 
 func (d *Deps) onWait() {
