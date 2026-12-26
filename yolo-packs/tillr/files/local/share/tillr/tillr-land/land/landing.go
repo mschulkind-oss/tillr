@@ -1242,6 +1242,9 @@ func recordLanding(ctx context.Context, tx *store.Tx, landing Landing, at time.T
 		return Landing{}, err
 	}
 	landing.Kind = kind
+	if err := validateLandingProof(landing); err != nil {
+		return Landing{}, err
+	}
 	conflicts, err := json.Marshal(landing.ConflictPaths)
 	if err != nil {
 		return Landing{}, Internalf("encoding the conflict paths of %q: %v", landing.HeadSHA, err)
@@ -1282,6 +1285,29 @@ func recordLanding(ctx context.Context, tx *store.Tx, landing Landing, at time.T
 		return Landing{}, err
 	}
 	return landing, nil
+}
+
+func validateLandingProof(landing Landing) error {
+	if landing.Result != ResultLanded {
+		return nil
+	}
+	fields := []struct{ name, value string }{
+		{"base_sha", landing.BaseSHA},
+		{"head_sha", landing.HeadSHA},
+		{"trunk_before", landing.TrunkBefore},
+		{"trunk_after", landing.TrunkAfter},
+		{"gated_tree", landing.GatedTree},
+		{"landed_tree", landing.LandedTree},
+	}
+	if landing.Kind == KindFinal {
+		fields = append(fields, struct{ name, value string }{"verdict_id", landing.VerdictID})
+	}
+	for _, field := range fields {
+		if field.value == "" {
+			return Usagef("a %s landing needs a %s", landing.Kind, field.name)
+		}
+	}
+	return nil
 }
 
 // RecordReplayLanding records a linear replay after the caller publishes it

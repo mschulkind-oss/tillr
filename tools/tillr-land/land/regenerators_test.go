@@ -348,6 +348,12 @@ func TestStartupRecoveryRecordsTheRegeneratedTree(t *testing.T) {
 	first := mustLand(t, f, req)
 	commit := first.Regeneration.Commit
 	if err := f.store.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := land.CaptureCandidateTx(tx, land.CandidateRecord{
+			ItemID: req.ItemID, RunID: req.RunID, BaseSHA: first.BaseSHA, HeadSHA: head,
+			TreeSHA: tree, Kind: land.KindFinal, GateVerdictID: first.VerdictID,
+		}, time.Now().UTC()); err != nil {
+			return err
+		}
 		return land.SeedLandingClaims(tx, land.SeedLandingClaim{RunID: req.RunID, ItemID: req.ItemID, BaseRef: "main",
 			HeadSHA: head, CommitSHA: commit, TrunkBefore: f.baseSHA, State: land.LandingStatePublishing})
 	}); err != nil {

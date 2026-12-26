@@ -244,6 +244,76 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
+func TestStartupRecoveryKeepsMovedClaimWithoutCandidate(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	runGitTest(t, repo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "f.txt")
+	runGitTest(t, repo, "commit", "-m", "init")
+	trunk, err := OpenTrunk(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSHA, err := trunk.Head("refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "f.txt")
+	runGitTest(t, repo, "commit", "-m", "landed-commit")
+	landedSHA, err := trunk.Head("refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := openTestStore(t)
+	now := time.Unix(1700000150, 0).UTC()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return claimPrepareAndPublishTx(tx, LandingRequest{
+			ItemID:  "item-missing-candidate",
+			RunID:   "run-missing-candidate",
+			BaseRef: "refs/heads/main",
+			HeadSHA: landedSHA,
+			Kind:    KindEarly,
+			At:      now,
+		}, landedSHA, baseSHA, KindEarly)
+	}); err != nil {
+		t.Fatalf("seeding publishing claim: %v", err)
+	}
+
+	report, err := RecoverPublishingClaims(ctx, s, trunk, now.Add(time.Minute))
+	if err == nil {
+		t.Fatal("RecoverPublishingClaims succeeded without matching candidate proof")
+	}
+	if report.Recorded != 0 || report.Abandoned != 0 {
+		t.Errorf("RecoveryReport = %+v, want zero settlements", report)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var landings, claims int
+		var state string
+		if err := r.QueryRow(`SELECT count(*) FROM landings WHERE run_id = 'run-missing-candidate'`).Scan(&landings); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*), COALESCE(MAX(state), '') FROM landing_claims WHERE run_id = 'run-missing-candidate'`).Scan(&claims, &state); err != nil {
+			return err
+		}
+		if landings != 0 {
+			t.Errorf("successful receipts = %d, want 0", landings)
+		}
+		if claims != 1 || state != LandingStatePublishing {
+			t.Errorf("recovery claim = (%d, %q), want (1, %q)", claims, state, LandingStatePublishing)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCrashAfterGitUpdateRecovery(t *testing.T) {
 	ctx := context.Background()
 	repo := t.TempDir()
@@ -272,6 +342,10 @@ func TestCrashAfterGitUpdateRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	landedTree, err := trunk.TreeOf(landedSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	s := openTestStore(t)
 	now := time.Unix(1700000200, 0).UTC()
@@ -280,6 +354,12 @@ func TestCrashAfterGitUpdateRecovery(t *testing.T) {
 	// 1) run-moved: prepared -> publishing, Git ref already moved to landedSHA, crash before SQLite receipt.
 	// 2) run-unmoved: prepared -> publishing, Git ref never moved (orphan commit sha).
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := CaptureCandidateTx(tx, CandidateRecord{
+			ItemID: "item-moved", RunID: "run-moved", BaseSHA: baseSHA, HeadSHA: landedSHA,
+			TreeSHA: landedTree, Kind: KindEarly, GateVerdictID: "verdict-moved",
+		}, now); err != nil {
+			return err
+		}
 		if err := claimPrepareAndPublishTx(tx, LandingRequest{
 			ItemID:  "item-moved",
 			RunID:   "run-moved",

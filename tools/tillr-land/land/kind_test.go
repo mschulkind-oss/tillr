@@ -35,7 +35,15 @@ func TestRecordLandingStoresKind(t *testing.T) {
 		for _, c := range []struct{ run, kind, want string }{
 			{"r1", "", KindFinal}, {"r2", KindEarly, KindEarly}, {"r3", KindFinal, KindFinal},
 		} {
-			l, err := recordLanding(ctx, tx, Landing{ItemID: "it", RunID: c.run, Kind: c.kind, Result: ResultLanded}, time.Now())
+			landing := Landing{
+				ItemID: "it", RunID: c.run, Kind: c.kind, Result: ResultLanded,
+				BaseSHA: "base", HeadSHA: "head", TrunkBefore: "before", TrunkAfter: "after",
+				GatedTree: "gated", LandedTree: "landed",
+			}
+			if c.want == KindFinal {
+				landing.VerdictID = "verdict"
+			}
+			l, err := recordLanding(ctx, tx, landing, time.Now())
 			if err != nil {
 				return err
 			}

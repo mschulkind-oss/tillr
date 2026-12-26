@@ -247,15 +247,16 @@ func RecoverPublishingClaims(ctx context.Context, s *store.Store, t *Trunk, at t
 					return err
 				}
 				if !recorded {
-					baseSHA := c.trunkBefore
-					var verdictID, treeSHA string
-					_ = tx.QueryRow(
+					var baseSHA, verdictID, treeSHA string
+					if err := tx.QueryRow(
 						`SELECT base_sha, gate_verdict_id, tree_sha
 						   FROM candidate_records
 						  WHERE item_id = ? AND head_sha = ? AND kind = ?
 						  ORDER BY updated_at DESC LIMIT 1`,
 						c.itemID, c.headSHA, c.kind,
-					).Scan(&baseSHA, &verdictID, &treeSHA)
+					).Scan(&baseSHA, &verdictID, &treeSHA); err != nil {
+						return Internalf("reading recovery proof for landing claim of run %s: %v", c.runID, err)
+					}
 					if _, err := recordLanding(ctx, tx, Landing{
 						ItemID:      c.itemID,
 						RunID:       c.runID,
