@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -199,17 +201,19 @@ func populateWorkersAndCapacity(r *store.Reader, storePath string, now time.Time
 		}
 	}
 
-	if rows, err := r.Query(`SELECT lane_id FROM lanes WHERE state = 'draining' ORDER BY lane_id ASC`); err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil {
-				brief.Capacity.DrainingLanes = append(brief.Capacity.DrainingLanes, id)
-			}
-		}
-		rows.Close()
+	rows, err := r.Query(`SELECT lane_id FROM lanes WHERE state = 'draining' ORDER BY lane_id ASC`)
+	if err != nil {
+		return err
 	}
-
-	return nil
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		brief.Capacity.DrainingLanes = append(brief.Capacity.DrainingLanes, id)
+	}
+	return rows.Err()
 }
 
 func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief) error {
@@ -278,7 +282,9 @@ func populateFixersAndQueue(r *store.Reader, now time.Time, brief *operatorBrief
 			}
 			var runID, laneID string
 			if hasRuns {
-				_ = r.QueryRow(`SELECT run_id, COALESCE(lane_id, '') FROM runs WHERE item_id = ? ORDER BY rowid DESC LIMIT 1`, itemID).Scan(&runID, &laneID)
+				if err := r.QueryRow(`SELECT run_id, COALESCE(lane_id, '') FROM runs WHERE item_id = ? ORDER BY rowid DESC LIMIT 1`, itemID).Scan(&runID, &laneID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
 			}
 			stalled := state == "blocked" || (!liveWorkerItems[itemID] && updatedAt > 0 && now.Sub(time.UnixMilli(updatedAt)) > briefFixerStallAge)
 			brief.Trunk.ActiveFixers = append(brief.Trunk.ActiveFixers, briefActiveFixer{
@@ -360,15 +366,25 @@ func populateAuthorityQueue(r *store.Reader, now time.Time, aq *briefAuthorityQu
 	// D-OD13 / OBSTACLE: owner holds, scoped to currently blocked/held items via events_by_object.
 	if hasItems, err := briefTableExists(r, "items"); err == nil && hasItems {
 		var blockedIDs []string
-		if rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('blocked', 'held')`); err == nil {
-			for rows.Next() {
-				var id string
-				if rows.Scan(&id) == nil && id != "" {
-					blockedIDs = append(blockedIDs, id)
-				}
-			}
-			rows.Close()
+		rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('blocked', 'held')`)
+		if err != nil {
+			return err
 		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if id != "" {
+				blockedIDs = append(blockedIDs, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
 		if len(blockedIDs) > 0 {
 			if holds, _, err := obstacles.ReadForItems(r, blockedIDs, nil); err == nil {
 				itemIDs := make([]string, 0, len(holds))

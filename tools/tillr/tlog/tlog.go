@@ -156,6 +156,7 @@ type logger struct {
 	dropped atomic.Int64
 	closed  sync.Once
 	sendMu  sync.RWMutex
+	shut    bool // guarded by sendMu; set before q is closed
 	sink    Sink
 }
 
@@ -264,6 +265,9 @@ func Event(ctx context.Context, m Module, v Level, msg string, attrs ...Attr) {
 	}
 	l.sendMu.RLock()
 	defer l.sendMu.RUnlock()
+	if l.shut {
+		return
+	}
 	select {
 	case l.q <- record{b}:
 	default:
@@ -357,6 +361,7 @@ func (l *logger) close() {
 	l.closed.Do(func() {
 		current.CompareAndSwap(l, nil)
 		l.sendMu.Lock()
+		l.shut = true
 		close(l.q)
 		l.sendMu.Unlock()
 		select {

@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseLevelsResolutionAndValidation(t *testing.T) {
@@ -115,4 +117,32 @@ func TestQueueDropsWithoutBlocking(t *testing.T) {
 	close(release)
 	current.Load().close()
 	current.Store(nil)
+}
+func TestEventDuringCloseDoesNotSendOnClosedQueue(t *testing.T) {
+	inClock := make(chan struct{})
+	releaseClock := make(chan struct{})
+	var first atomic.Bool
+	_, err := Init(Config{Levels: "store=info", Sink: func([]byte) error { return nil }, Clock: func() time.Time {
+		if first.CompareAndSwap(false, true) {
+			close(inClock)
+			<-releaseClock
+		}
+		return time.Unix(0, 0)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := current.Load()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Event(context.Background(), Store, Info, "racing")
+	}()
+	<-inClock
+	l.close()
+	close(releaseClock)
+	<-done
+	if current.Load() != nil {
+		t.Fatal("close left the logger installed")
+	}
 }

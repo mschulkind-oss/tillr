@@ -1183,17 +1183,26 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 			}
 		}
 
+		superseded := heavyrun.IsHeavySuperseded(err) || heavyrun.IsHeavySupersededReason(done.CancelReason)
+		proofSucceeded := err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted
+		// Resolve the trunk tip before taking heavyState.Mu: rev-parse runs a subprocess and
+		// must not block the claim and retry paths that share the mutex.
+		mayRecheckTip := heavyCtx.Err() == nil && !l.isRestartReplaced() && (proofSucceeded || superseded)
+		var newest string
+		var tipErr error
+		if mayRecheckTip {
+			newest, tipErr = heavy.GitOutput(heavyCtx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+		}
+
 		l.heavyState.Mu.Lock()
 		attempted := l.heavyState.Wanted
 		if len(done.Attempt.Runs) > 0 {
 			attempted = done.Attempt.Runs[len(done.Attempt.Runs)-1].TipSHA
 		}
-		if err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted {
+		if proofSucceeded {
 			l.heavyState.Attempted = attempted
 		}
-		superseded := heavyrun.IsHeavySuperseded(err) || heavyrun.IsHeavySupersededReason(done.CancelReason)
-		if heavyCtx.Err() == nil && !l.isRestartReplaced() && ((err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted) || superseded) {
-			newest, tipErr := heavy.GitOutput(heavyCtx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+		if mayRecheckTip {
 			needMore := superseded || (l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
 			if needMore {
 				checkTip := newest
