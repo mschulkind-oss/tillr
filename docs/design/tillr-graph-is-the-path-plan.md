@@ -329,20 +329,22 @@ Execute slice 1 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order)
   - **c2:** `KindProof` accepts only `green` and `red` endings with their structured check outputs, refuses `"no-verdict"` as an ending (check 8), and preserves `NoteProgress` and `NoteException` records on `fixed` proof nodes; typed `trunk-green`, `trunk-red`, `trunk-check-disabled`, and `owner-release` facts round-trip cleanly through `gs_facts`.
   - **c3:** Unit and `storetest` conformance tests cover queue-node fog checks, endings, `no-verdict` refusal, and all four trunk-fact kinds; `just pack-sync` is clean.
 
-### Task gp12b: Schedule queue-level `proof` and bisection nodes in `tools/tillr-drain`
+### Task gp12b: Schedule proof-only queue-level `proof` nodes in `tools/tillr-drain`
 
-Execute slice 2 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21); designer engineering decision, 2026-12-06; the owner may overturn it) in [`tools/tillr-drain/`](../../tools/tillr-drain/) (placing new domain logic under `tools/tillr-drain/internal/` with valid `// tillr-arch:` headers rather than adding domain files to `drain/` or fields/mutexes to `struct Loop`):
+Execute slice 2 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 12 ([Section 8.2](./tillr-graph-is-the-path.md#82-proof-and-a-red-trunk), [`D-GP21`](./tillr-graph-is-the-path.md#D-GP21), [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26); owner ruling, 2026-12-26) in [`tools/tillr-drain/`](../../tools/tillr-drain/) (placing new domain logic under `tools/tillr-drain/internal/` with valid `// tillr-arch:` headers rather than adding domain files to `drain/` or fields/mutexes to `struct Loop`):
 - Schedule a `"full"` `KindProof` queue node on any unproven trunk tip ahead of every unstarted item's first node, resuming interrupted, killed, or stalled proof nodes from their remembered `NoteProgress` check results while recording `NoteException` (never marking the trunk red on `no-verdict`, and filing a tooling defect item on a repeated identical stall per [Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition)).
-- On a `green` ending, advance the `trunk-green` fact; on a `red` ending, record `trunk-red` (`attribution: "pending"`) and schedule `"bisect"` `KindProof` queue nodes between the green pointer and red commit to record `attributed` (naming landing `L`, item, and commit), `wrong-judge` (red at the green pointer with unchanged inputs), or `trunk-check-disabled` (contradicted red-then-green flaky check per `D-GR21`, filing one defect item and suppressing waits on `K`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+- On a `green` ending, advance the `trunk-green` fact; on a `red` ending, record `trunk-red` with current-generation check evidence. Bisection and historical attribution are retired by [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26); this full-proof task remains the proof-only prerequisite for its dependents. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp12a
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/heavyproof/... ./internal/trunkproof/... && go -C tools/tillr-drain test ./drain -run 'TestProofNode|TestBisectProof'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/heavyproof/... ./internal/trunkproof/... && go -C tools/tillr-drain test ./drain -run 'TestProofNode'`
 - **Criteria:**
   - **c1:** `"full"` `KindProof` queue nodes schedule on unproven trunk tips ahead of unstarted items' first nodes, resume on interruption/stall from remembered `NoteProgress` results with `NoteException` logged (never ending `no-verdict` or marking red), and advance `trunk-green` on `green`.
-  - **c2:** `"bisect"` `KindProof` queue nodes attribute red checks to landing `L` (`attribution: "attributed"`), record `wrong-judge` when red at the green pointer with unchanged inputs, or record `trunk-check-disabled` and file one defect item when contradicted flaky.
-  - **c3:** `TestProofNode`, `TestBisectProof`, internal package tests, `TestArchitecture`, and `just pack-sync` pass.
+  - **c2:** A `red` ending records current-generation failing-check evidence in `trunk-red`; no bisection or historical attribution is scheduled.
+  - **c3:** `TestProofNode`, internal package tests, `TestArchitecture`, and `just pack-sync` pass.
+
+- **Cancelled by ruling:** The former `gp12b` criteria for `"bisect"` nodes, landing attribution, `wrong-judge` attribution, and bisection-based `trunk-check-disabled` filing are retired under [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26). Dependent tasks use `gp12b` only as the full-proof prerequisite.
 
 ### Task gp12c: Execute model-free revert `land attempt`, rule row 22 producer resume, and mechanic filing
 
@@ -351,7 +353,7 @@ Execute slice 3 of [Section 13](./tillr-graph-is-the-path.md#13-migration-order)
 - When the revert `KindLandAttempt` ends `landed`, record the reverted-landing fact so policy rule row 22 adds a `KindResume` node for `L`'s producing session carrying check `K`'s output (delivered as the `reverted` answer to its open landing call where supported) and includes `K` in its next gate run.
 - When the revert `KindLandAttempt` ends `conflict` or `refused`, or when `trunk-red` has `attribution = "wrong-judge"`, file an ordinary remedy-ranked mechanic item starting from the trunk tip (its gate run including `K`), deduplicated at most one open mechanic per `(check_id, attribution)` key, and link `remedy_kind = "mechanic"` and `remedy_item_id` on `trunk-red`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp12b
+- **After:** gp12b (full-proof prerequisite only; no bisection)
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/heavyproof/... && go -C tools/tillr-drain test ./drain -run 'TestRevertAndMechanic|TestRuleRow22'`
@@ -405,18 +407,18 @@ Execute the operator-release and worker-brief slice of [Section 5.2](./tillr-gra
   - **c2:** Any non-remedy worker staged while one or more `graphstore.FactTrunkRed` checks are active (and not disabled) receives a brief notice naming each failing check and its active remedy (revert node or mechanic item), while remedy runs (`IsTrunkFixer` / `TrunkRepair`) omit the non-remedy notice.
   - **c3:** `TestOwnerReleaseCLI`, `TestTrunkRedWorkerBriefNotice`, `internal/trunkland` and `internal/graphwire` tests, `TestArchitecture`, and `just pack-sync` pass.
 
-### Task gp13: Hoist subagents as observed (L1/L2) and dispatched (L3) nodes
+### Task gp13: Verify the L2 reader before hoisting children
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 13 ([Section 9](./tillr-graph-is-the-path.md#9-subagent-hoisting), [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP5`](./tillr-graph-is-the-path.md#OQ-GP5), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1)) across [`tools/tillr-run/`](../../tools/tillr-run/), [`tools/tillr-drain/`](../../tools/tillr-drain/), and [`tools/tillr-view/`](../../tools/tillr-view/): first implement L1/L2 observed child nodes (`within` edge, foreground tool-call records and async pi-subagents status/event files) shown on the item page without routing or `input` edges, then implement L3 dispatched child nodes (policy rule row 21) for `pi` `scout` and writer roles - staging parallel dispatched child writers in `NodePinRef` per-node checkouts reconverging at `join` ([Section 3.8](./tillr-graph-is-the-path.md#38-concurrent-writers-checkouts-and-the-join)) and forbidding write access on children of read-only parents ([Section 4.3](./tillr-graph-is-the-path.md#43-what-the-store-refuses) row 9). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 13 ([Section 9](./tillr-graph-is-the-path.md#9-subagent-hoisting), [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger), [`OQ-GP5`](./tillr-graph-is-the-path.md#OQ-GP5), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), [`D-GP26`](./tillr-graph-is-the-path.md#D-GP26)) across [`tools/tillr-run/`](../../tools/tillr-run/), [`tools/tillr-drain/`](../../tools/tillr-drain/), and [`tools/tillr-view/`](../../tools/tillr-view/): verify an L2 reader interface for asynchronous child status/event records before implementing L2 observed child nodes (`within` edge, foreground tool-call records and async pi-subagents status/event files) on the item page without routing or `input` edges. Defer L3 dispatched child nodes and unverified job-provider routing. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp3, gp11
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestObservedChild|TestDispatchedChild|TestParallelChildWritersJoin' && go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
+- **Verify:** `go -C tools/tillr-run test ./... && go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestObservedChild' && go -C tools/tillr-view test ./... && (cd tools/tillr-view/web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run typecheck && npm run test)`
 - **Criteria:**
-  - **c1:** Foreground and async `pi` subagents record as L1/L2 observed `hoisted child` nodes with `within` edges (and harnesses without child reporting render "children: cannot be known" in `tools/tillr-view`), never acting as `input` producers or rule triggers.
-  - **c2:** Dispatched `hoisted child` nodes (L3, rule row 21) are scheduled by tillr on `pi` for scouts and writers, enforcing read-only parent write refusal (Section 4.3 row 9) and staging parallel dispatched child writers in per-node checkouts reconverging at `join` before the parent resumes.
-  - **c3:** Tests cover L1/L2 observation, L3 dispatch, read-only enforcement, and parallel child writer `join`; `TestArchitecture` and `just pack-sync` pass.
+  - **c1:** The L2 reader interface is verified before L2 child hoisting; observed nodes use `within` edges and never act as `input` producers or rule triggers.
+  - **c2:** L3 job-provider routing remains deferred until the provider is verified.
+  - **c3:** Tests cover the reader and observed-child records; `TestArchitecture` and `just pack-sync` pass.
 
 ### Task gp14: Wire `cut`, early question landing, and `owner question` as graph nodes
 
@@ -479,7 +481,7 @@ Execute [Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table) p
 - **Rule row 15 (objection naming `"tooling"`):** in `objection()` (`internal/graphpolicy/policy.go`), emit a defect-item intake request and a queue-edge request `graphstore.QueueEdge{From: <defect-item>, To: <this-item>, Reason: ..., Node: n.ID}` alongside `WaitTooling` naming `<defect-item>` while `<defect-item>` is absent from `Facts.ItemsLanded`, and once `<defect-item>` appears in `Facts.ItemsLanded`, splice `KindTakeIn` (when `Facts.TrunkMoved` holds) followed by `KindResume` of the objector.
 - Add queue-edge helper(s) on `graphwire.Writer` over `graphstore.Store.ChangeQueue` and wire deduplicated tooling defect-item filing via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) through intake in `internal/graphwire/`, `internal/queueplan/`, and `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp12b, gp15
+- **After:** gp12b (full-proof prerequisite only; no bisection), gp15
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... ./internal/queueplan/... && go -C tools/tillr-drain test ./drain -run 'TestPolicyRow14|TestPolicyRow15'`
@@ -525,7 +527,7 @@ Execute the item-node repeated-exception rule of [Section 7](./tillr-graph-is-th
 - When a `fixed` (running/resumed) item node logs a `NoteException` whose normalized observation matches an earlier `NoteException` recorded on that same node, record no ending and add no new node; instead, file one deduplicated defect item through intake via `Writer.CreateDefectItem` ([`tools/tillr-drain/internal/graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go)) carrying both exception records, record the filed defect item id on that running node via a `NoteRecord` in [`tools/tillr/graphstore/`](../../tools/tillr/graphstore/) (respecting `ReasonEdgeConstrains`, which forbids adding an inter-item `QueueEdge` onto an item holding a `StateFixed` node), and derive a `WaitTooling` wait on that node naming the filed defect item as mover while every other item proceeds (`R6`).
 - While the filed defect item is absent from `Facts.ItemsLanded` (fact kind `"item-landed"` in `graphpolicy.FactKinds`), the dispatcher keeps that `fixed` node waiting instead of relaunching it; once the filed defect item appears in `Facts.ItemsLanded`, the derived wait clears and the same item node resumes under the same node identity. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp9a, gp12b
+- **After:** gp9a, gp12b (full-proof prerequisite only; no bisection)
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestRepeatedItemNodeException'`

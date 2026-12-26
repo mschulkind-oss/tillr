@@ -345,7 +345,7 @@ triage queue.
 *Enforced by:* `tools/tillr-scenario` and the native backend design/implementation.
 
 ### 3.6 Conflict and obstacle routing without owner holds
-*Settled 2026-12-04, updated 2026-12-19 to supersede the prior owner rung.*
+*Settled 2026-12-04, updated 2026-12-19 to supersede the prior owner rung; generated-hold revalidation added 2026-12-26.*
 
 - **Every conflict and obstacle has a fixable next path:** A conflict citing only designer decisions
   (`D-*`, `authority: "designer"`) goes directly to the design seat. Genuine owner-decision
@@ -355,6 +355,10 @@ triage queue.
 - **Mechanical failures never become owner decisions:** Infrastructure, access, missing-document,
   repeat-contradiction, and other machinery failures route to `conflict-whale` or `drain`.
   `conflict-owner` and `obstacle-owner` are retired hold reasons and must have no live emitter.
+- **Generated `conflict-whale` holds need current-generation evidence (owner ruling, 2026-12-26):**
+  Generated rows such as `defect-*`, `slow-check-*`, and `heavy-repair-*` must be revalidated
+  against the current generation. If the row's exact check or reproduction passes on current
+  `HEAD`, retire that row instead of leaving it in `conflict-whale`.
 - **Owner ruling, verbatim:** "Yes, let's get rid of conflict owner. Let's get rid of obstacle owner. Whatever tries to blame it on me with no path for me to fix it, figure out how to get every single one of those paths into an open question on the roadmap. Like, there is no other choice &#8212; like if you think that it needs to go to the owner, it must go to the roadmap. There isn't a way to say otherwise."
 - **Complete state-and-transition diagram with a named executable handler for every non-terminal
   state:** We must know every item, conflict, and hold path well enough to draw one clear diagram
@@ -430,3 +434,11 @@ can. Waiting for the next success is not a responder.
 *Enforced by:* not yet built. [Alarm responders](../design/alarm-responders.md) specifies the
 responder record for the alarms in `tools/tillr-drain/alarms` and the test that refuses an alarm
 kind without one.
+
+### 3.11 Narrow automatic stale-base restaging
+*Owner ruling, 2026-12-26; narrow amendment to [`D-OD22`](../design/operator-decisions-inside-tillr.md#D-OD22).*
+
+Permit one typed, proof-backed, clean two-phase automatic `restage-lane` mechanic for stale-base
+recovery only when all existing refs and worktrees are preserved and verified clean. Any dirty,
+ambiguous, or conflicting case escalates to the operator. There is zero unattended destructive
+fallback. The resumed work still passes through the ordinary gate and landing.
