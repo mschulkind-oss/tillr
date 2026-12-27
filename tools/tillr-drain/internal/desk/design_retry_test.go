@@ -186,6 +186,65 @@ func TestAuthorizeDesignRetryNodeFailedHold(t *testing.T) {
 	})
 }
 
+// A blocked design answer ends unclassified as run-link-missing. The raised conflict must
+// still accept the retry that supersedes that run and returns the conflict to the design seat.
+func TestAuthorizeDesignRetryRaisedConflictRunLinkMissing(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	answerRun := "run-item-a-a1-n1"
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(storelog.RollingDDL); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id, kind, title, state, body_ref, updated_at) VALUES('item-a', '', 'item-a', 'in-queue', 'briefs/item-a.md', ?)`, now.Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='blocked' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at, end_cause) VALUES(?, 'item-a', 'lane-1', 'pi', 'exited', ?, ?, 'normal-exit')`, answerRun, now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'answer', ?, 'blocked')`, answerRun); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a0",
+			BodyRef: "briefs/item-a.md", Text: "needs design clarification",
+			Status: "awaiting", WaitingOn: "design", DesignRunID: answerRun, BlockedCriteria: []string{"c1"},
+		}, now); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-item-a", ItemID: "item-a", RunID: "run-item-a-a0",
+			BodyRef: "briefs/item-a.md", Text: "needs design clarification",
+			Status: "raised", WaitingOn: "design", BlockedCriteria: []string{"c1"},
+		}, now.Add(time.Second))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var retry *runhistory.Retry
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		retry, err = AuthorizeDesignRetry(ctx, tx, runhistory.RetryRequest{
+			ItemID: "item-a", RunID: answerRun, By: "operator", Why: "blocked design run needs a fresh dispatch",
+		}, now.Add(time.Second), nil, func(_ *store.Reader, _ string) (string, error) { return "", nil }, "drain.workflow-released")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("run-link-missing design retry refused: %v", err)
+	}
+	if retry == nil || retry.SupersedesRunID != answerRun || retry.ReraisesConflict != "conflict-item-a" {
+		t.Fatalf("retry = %+v, want supersede %s and reraises conflict", retry, answerRun)
+	}
+}
+
 // A tooling settlement leaves the conflict awaiting on design, naming its design run, under an
 // operator obstacle hold that names the same run as its mover. The retry clears that hold and raises
 // the conflict for a fresh design dispatch; the raised state takes the same path.

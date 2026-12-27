@@ -98,13 +98,20 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		return nil, storelog.ReadFailure(err)
 	}
 	fault, hasFault := faults[req.ItemID]
-	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed || fault.Reason == drainmodel.ReasonJudgeUnreadable || fault.Reason == reasonNodeAnswerUnread)
+	clearableFault := hasFault && (fault.Reason == drainmodel.ReasonResumeFailed || fault.Reason == runhistory.ReasonSettleFailed || fault.Reason == drainmodel.ReasonJudgeUnreadable || fault.Reason == reasonNodeAnswerUnread || fault.Reason == drainmodel.ReasonRunLinkMissing)
 	c := conflicts[req.ItemID]
 	nodeFailed := false
+	runLinkMissing := false
 	if (c.Status == "raised" || c.Status == "awaiting") && !clearableFault {
 		nodeFailed, err = isDesignNodeFailedHold(r, req.ItemID, req.RunID, req.Acknowledge, nodeHold, workflowReleasedKind)
 		if err != nil {
 			return nil, err
+		}
+		if !nodeFailed {
+			runLinkMissing, err = isRunLinkMissingDesignHold(r, req.ItemID, req.RunID)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	operatorCleared := false
@@ -126,10 +133,10 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 		// Legacy waiter rows are read for compatibility; new escalations route to design or a typed drain fault.
 	case (c.Status == "owner" || c.Status == "whale" || ((c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner"))) && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
-	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):
-		// An active resume-failed, settle-failed, judge-unreadable or node-answer-unread fault, or a
-		// node-failed hold (or, acknowledged as unjudged, a run-unjudged hold) on the named design
-		// run, prevents the loop from dispatching the design seat:
+	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed || runLinkMissing):
+		// An active resume-failed, settle-failed, judge-unreadable, node-answer-unread or
+		// run-link-missing fault, or a node-failed hold (or, acknowledged as unjudged, a
+		// run-unjudged hold) on the named design run, prevents the loop from dispatching the design seat:
 		// clear the hold and raise the conflict again.
 	case c.Status == "raised" && circuitHeld:
 		// The retry circuit breaker holds this raised conflict (planner: the breaker hold
@@ -283,6 +290,43 @@ func operatorHoldOnDesignRun(r *store.Reader, req runhistory.RetryRequest, c ite
 	}
 	hold, ok := holds[req.ItemID]
 	return ok && hold.Mover == "operator" && hold.RunID == req.RunID, nil
+}
+
+// isRunLinkMissingDesignHold answers whether runID is the terminal design run that left
+// the raised or awaiting conflict unclassified as run-link-missing. A blocked answer node
+// is the exact reported shape: it ended the run but neither refused nor landed, so the
+// retry supersedes that run and returns the conflict to the design seat.
+func isRunLinkMissingDesignHold(r *store.Reader, itemID, runID string) (bool, error) {
+	var latest string
+	err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if latest != runID {
+		return false, nil
+	}
+	var outcome sql.NullString
+	err = r.QueryRow(
+		`SELECT outcome FROM node_runs WHERE item_id=? AND run_id=? ORDER BY rowid DESC LIMIT 1`,
+		itemID, runID,
+	).Scan(&outcome)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storelog.ReadFailure(err)
+	}
+	if outcome.Valid && outcome.String == "blocked" {
+		return true, nil
+	}
+	return false, nil
 }
 
 // isDesignNodeFailedHold answers whether the item's hold is a node hold on runID: a node-failed
