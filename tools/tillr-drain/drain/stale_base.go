@@ -303,6 +303,8 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 // staleBaseRestageBy names the loop's own restage on the retry and the cleared fault.
 const staleBaseRestageBy = "drain:restage-stale-base"
 
+var restageHeldStaleBasesScan func()
+
 // restageHeldStaleBases clears the stale-base holds the loop can clear without losing work
 // (operating ruling 3.11). For a clean, inactive lane whose unlanded head the hold saved, it runs
 // RestageLane in its two forms: read the evidence, then act on exactly that evidence. The retry
@@ -312,6 +314,9 @@ const staleBaseRestageBy = "drain:restage-stale-base"
 func (l *Loop) restageHeldStaleBases(ctx context.Context) error {
 	if l.nonLanding || l.cfg.Store == "" {
 		return nil
+	}
+	if restageHeldStaleBasesScan != nil {
+		restageHeldStaleBasesScan()
 	}
 	var held []ItemFault
 	if err := l.readStore(ctx, func(r *store.Reader) error {

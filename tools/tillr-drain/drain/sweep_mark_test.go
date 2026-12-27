@@ -11,35 +11,126 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// An unchanged trunk tick must not rerun the housekeeping sweep, and a store
-// change must run it again on the same tick.
+// Unchanged fallback ticks must poll timer-sensitive work without reopening
+// broad history and fault scans, while store or ref changes must resweep at once.
 func TestTrunkProofStepSkipsUnchangedTicksAndRunsOnChange(t *testing.T) {
 	f, l := passFixture(t, "sweep-a")
 	ctx := context.Background()
+	now := l.cfg.Now().UTC()
+	l.cfg.Now = func() time.Time { return now }
 	if err := l.runTrunkProofStep(ctx, &LoopResult{}, true); err != nil {
 		t.Fatal(err)
 	}
 
-	capture := store.StartQueryPressureCapture()
-	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
-		t.Fatal(err)
+	acquittalScans, staleBaseScans, splitScans := 0, 0, 0
+	releaseTrunkHydratedRows = func(int) { acquittalScans++ }
+	restageHeldStaleBasesScan = func() { staleBaseScans++ }
+	releaseSplitStatementSettleFaultsScan = func() { splitScans++ }
+	defer func() {
+		releaseTrunkHydratedRows = nil
+		restageHeldStaleBasesScan = nil
+		releaseSplitStatementSettleFaultsScan = nil
+	}()
+
+	assertNoBroadReads := func(t *testing.T, pressure store.QueryPressureSnapshot) {
+		t.Helper()
+		for _, stmt := range pressure.Statements {
+			sql := strings.ToLower(stmt.SQL)
+			if strings.Contains(sql, "from item_faults") ||
+				strings.Contains(sql, "select item_id, state from items where state") ||
+				strings.Contains(sql, "select payload from events where kind = ? order by seq") {
+				t.Fatalf("unchanged fallback tick reopened broad history/fault read: %s", stmt.SQL)
+			}
+		}
 	}
-	unchanged := capture.Stop()
-	if unchanged.Queries > 4 {
-		t.Fatalf("unchanged trunk tick issued %d queries, want at most 4 (sweep skipped)", unchanged.Queries)
+	assertBroadReads := func(t *testing.T, beforeAcquittals, beforeStale, beforeSplit int) {
+		t.Helper()
+		if acquittalScans <= beforeAcquittals || staleBaseScans <= beforeStale || splitScans <= beforeSplit {
+			t.Fatalf("changed trunk tick did not rerun broad scans: acquittals=%d stale=%d split=%d (before %d/%d/%d)",
+				acquittalScans, staleBaseScans, splitScans, beforeAcquittals, beforeStale, beforeSplit)
+		}
 	}
 
+	for i := 0; i < 3; i++ {
+		now = now.Add(DefaultFallbackPollInterval + time.Second)
+		capture := store.StartQueryPressureCapture()
+		if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+			t.Fatal(err)
+		}
+		pressure := capture.Stop()
+		assertNoBroadReads(t, pressure)
+		if acquittalScans != 0 || staleBaseScans != 0 || splitScans != 0 {
+			t.Fatalf("unchanged tick ran broad scans: acquittals=%d stale=%d split=%d", acquittalScans, staleBaseScans, splitScans)
+		}
+	}
+
+	beforeAcquittals, beforeStale, beforeSplit := acquittalScans, staleBaseScans, splitScans
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999, 'fixture.changed', 'item', 'sweep-a', '{}')`)
 		return err
 	})
+	capture := store.StartQueryPressureCapture()
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	capture.Stop()
+	assertBroadReads(t, beforeAcquittals, beforeStale, beforeSplit)
+
+	beforeAcquittals, beforeStale, beforeSplit = acquittalScans, staleBaseScans, splitScans
+	now = now.Add(2 * DefaultFallbackPollInterval)
 	capture = store.StartQueryPressureCapture()
 	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
 		t.Fatal(err)
 	}
-	changed := capture.Stop()
-	if changed.Queries <= unchanged.Queries*4 {
-		t.Fatalf("changed trunk tick issued %d queries, want a full sweep well above unchanged %d", changed.Queries, unchanged.Queries)
+	assertNoBroadReads(t, capture.Stop())
+	if acquittalScans != beforeAcquittals || staleBaseScans != beforeStale || splitScans != beforeSplit {
+		t.Fatal("unchanged post-event tick ran another broad scan")
+	}
+
+	beforeAcquittals, beforeStale, beforeSplit = acquittalScans, staleBaseScans, splitScans
+	heavyCommit(t, f.root, "sweep-ref-change")
+	capture = store.StartQueryPressureCapture()
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	capture.Stop()
+	assertBroadReads(t, beforeAcquittals, beforeStale, beforeSplit)
+}
+
+func TestSweepMarkDoesNotAdvanceOnFailedSweepRead(t *testing.T) {
+	f, l := passFixture(t, "sweep-read-failed")
+	ctx := context.Background()
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, true); err != nil {
+		t.Fatal(err)
+	}
+	before := l.actors.TrunkSweep
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999, 'fixture.changed', 'item', 'sweep-read-failed', '{}')`)
+		return err
+	})
+
+	root := l.cfg.Root
+	l.cfg.Root = t.TempDir()
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err == nil {
+		t.Fatal("runTrunkProofStep unexpectedly succeeded with unreadable git refs")
+	}
+	l.cfg.Root = root
+	if got := l.actors.TrunkSweep; got != before {
+		t.Fatalf("failed sweep advanced mark: got %+v want %+v", got, before)
+	}
+}
+
+func TestSplitStatementSettleFaultsSkipsPendingHistoryWithoutMatchingFaults(t *testing.T) {
+	_, l := passFixture(t, "split-sweep-a")
+	capture := store.StartQueryPressureCapture()
+	if err := l.releaseSplitStatementSettleFaults(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pressure := capture.Stop()
+	for _, stmt := range pressure.Statements {
+		if strings.HasPrefix(strings.ToLower(stmt.SQL), "select payload from events where kind = ? order by seq") {
+			t.Fatalf("split settle check loaded pending history with no matching faults: %s", stmt.SQL)
+		}
 	}
 }
 

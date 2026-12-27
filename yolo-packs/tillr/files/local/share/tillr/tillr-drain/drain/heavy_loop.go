@@ -1728,7 +1728,9 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 				}
 			}
 		}, func(fromFallback bool) bool {
-			return l.trunkProofShouldScan(actorCtx)
+			// Fallback ticks still poll checkout holds and heavy-proof cadence, but
+			// wakeups only enter the step when a real sweep input changed.
+			return fromFallback || l.trunkProofShouldScan(actorCtx)
 		})
 	}()
 
@@ -1764,12 +1766,10 @@ func (l *Loop) trunkSweepMarkBefore(ctx context.Context, prev bgactors.SweepMark
 }
 
 // trunkSweepUnchanged reports whether the trunk actor inputs recorded in prev
-// still match. The maxAge bound keeps time-based housekeeping on cadence.
-func (l *Loop) trunkSweepUnchanged(prev, now bgactors.SweepMark, maxAge time.Duration) bool {
+// still match. Timer polling is handled separately and must not reopen the
+// broad housekeeping sweep merely because the last sweep is old.
+func (l *Loop) trunkSweepUnchanged(prev, now bgactors.SweepMark, _ time.Duration) bool {
 	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green {
-		return false
-	}
-	if now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
 	if !now.HasDataVersion || !prev.HasDataVersion || prev.DataVersion != now.DataVersion {
@@ -1789,7 +1789,6 @@ func (l *Loop) trunkProofShouldScan(ctx context.Context) bool {
 func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startup bool) error {
 	l.actors.TrunkMu.Lock()
 	defer l.actors.TrunkMu.Unlock()
-	l.actors.TrunkProof.Runs.Add(1)
 
 	mark, markOK := l.trunkSweepMarkBefore(ctx, l.actors.TrunkSweep)
 	if startup {
@@ -1800,12 +1799,24 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		return err
 	}
 	if !startup && markOK && l.trunkSweepUnchanged(l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
-		// A cleared checkout hold moves no trunk ref, so the unchanged sweep must not hide it.
+		// Timer polling still retries checkout-hold recovery and due heavy work, but
+		// unchanged refs and store inputs must not reopen the broad housekeeping sweep.
 		if !l.nonLanding {
+			replay, err := l.recoverPendingRemoteSyncReplay(ctx)
+			if err == nil && replay != nil {
+				l.afterRemoteSyncReplay(ctx, replay, result)
+			}
+			if err != nil {
+				return err
+			}
 			l.maybeRecoverClearedPushHold(ctx)
+			if err := l.maybeRolling(ctx, mark.Trunk, false, result); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
+	l.actors.TrunkProof.Runs.Add(1)
 	if !l.nonLanding {
 		l.migrateDisabledMarkers(ctx)
 		l.disableContradictedTests(ctx)

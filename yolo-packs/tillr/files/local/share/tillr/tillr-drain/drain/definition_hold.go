@@ -245,9 +245,14 @@ func (l *Loop) releaseAnswerDefinitionSettleFaults(ctx context.Context) error {
 // statement that the store refuses now, with the same reason the hold records. The conflict is
 // then raised back to design with that reason, and the examination closes after the clear so
 // the landed candidate is not published again. Every other settle-failed hold is left as it is.
+var releaseSplitStatementSettleFaultsScan func()
+
 func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
+	}
+	if releaseSplitStatementSettleFaultsScan != nil {
+		releaseSplitStatementSettleFaultsScan()
 	}
 	type heldSplit struct {
 		fault    ItemFault
@@ -261,21 +266,20 @@ func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		conflicts, err := l.readConflictsCached(r)
-		if err != nil {
-			return err
-		}
-		_, byRun, err := readPendingHistory(r)
-		if err != nil {
-			return err
-		}
 		ids := make([]string, 0, len(faults))
 		for id, f := range faults {
 			if f.Reason == ReasonSettleFailed && (strings.HasPrefix(f.Detail, ActionJudge+": ") || strings.HasPrefix(f.Detail, ActionSettle+": ")) {
 				ids = append(ids, id)
 			}
 		}
-		sort.Strings(ids)
+		if len(ids) == 0 {
+			return nil
+		}
+		conflicts, err := l.readConflictsCached(r)
+		if err != nil {
+			return err
+		}
+		pending := make([]heldSplit, 0, len(ids))
 		for _, id := range ids {
 			f := faults[id]
 			c, ok := conflicts[f.ItemID]
@@ -289,12 +293,24 @@ func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
 			if runID == "" {
 				continue
 			}
-			stmtRun, err := orphanedAnswerRunID(r, f.ItemID, runID, byRun[runID])
+			pending = append(pending, heldSplit{fault: f, conflict: c, runID: runID})
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		_, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		for _, h := range pending {
+			stmtRun, err := orphanedAnswerRunID(r, h.fault.ItemID, h.runID, byRun[h.runID])
 			if err != nil {
 				return err
 			}
-			held = append(held, heldSplit{fault: f, conflict: c, runID: runID, stmtRun: stmtRun})
+			h.stmtRun = stmtRun
+			held = append(held, h)
 		}
+		sort.Slice(held, func(i, j int) bool { return held[i].fault.ItemID < held[j].fault.ItemID })
 		return nil
 	}); err != nil {
 		return err
