@@ -201,6 +201,82 @@ func TestBugClassAuditSeedClusters(t *testing.T) {
 	}
 }
 
+func TestBugClassAuditSanitizesScratchPathsAndDeduplicates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openTestStore(t)
+	now := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
+
+	cfgPath := filepath.Join("..", "..", "..", "config", "tillr", "loops", "bug-class-audit.json")
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(%s): %v", cfgPath, err)
+	}
+
+	input := ScanInput{
+		WindowStart:   now.Add(-7 * 24 * time.Hour).UnixMilli(),
+		WindowEnd:     now.UnixMilli(),
+		TotalSpendUSD: 30,
+		TotalAttempts: 30,
+		Incidents: []Incident{
+			{ID: "item-scratch-1", Source: "item", Title: "routing self-loop with $YOLO_DURABLE_DIR/manual-waves/fix", Summary: "Triage replay cited $YOLO_DURABLE_DIR/manual-waves/fix-bugclass", OccurredAt: now.Add(-3 * time.Hour).UnixMilli(), SpendUSD: 10, Attempts: 10, Pointer: "item:scratch-1"},
+			{ID: "item-scratch-2", Source: "item", Title: "reopened routing loop", Summary: "Diagnostic artifact at .yolo/durable/manual-waves/fix-bugclass-audit-evidence/keeper.log", OccurredAt: now.Add(-2 * time.Hour).UnixMilli(), SpendUSD: 10, Attempts: 10, Pointer: "item:scratch-2"},
+			{ID: "commit-scratch-3", Source: "commit", Title: "terminal hijack fix", Summary: "Both scratch forms appeared: $YOLO_DURABLE_DIR/output and .yolo/durable/manual-waves/result", OccurredAt: now.Add(-time.Hour).UnixMilli(), SpendUSD: 10, Attempts: 10, Pointer: "abc1234"},
+		},
+	}
+
+	first, err := RunBugClassAudit(ctx, s, cfg, &input, "whale", now)
+	if err != nil {
+		t.Fatalf("RunBugClassAudit: %v", err)
+	}
+	if first.Cycle.State != CycleStateClosed || !first.Verify.OK {
+		t.Fatalf("expected clean verified close, got state=%q verify=%+v", first.Cycle.State, first.Verify)
+	}
+
+	var evidence []Evidence
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		evidence, err = loadEvidenceTx(r, first.Cycle.CycleID)
+		return err
+	}); err != nil {
+		t.Fatalf("loadEvidenceTx: %v", err)
+	}
+	var allPayload strings.Builder
+	for _, ev := range evidence {
+		allPayload.WriteString(string(ev.Payload))
+		allPayload.WriteByte('\n')
+	}
+	recorded := allPayload.String()
+	for _, prohibited := range []string{"$YOLO_DURABLE_DIR", ".yolo/durable/"} {
+		if strings.Contains(recorded, prohibited) {
+			t.Fatalf("recorded evidence contains prohibited scratch path %q: %s", prohibited, recorded)
+		}
+	}
+	for _, stableID := range []string{"item-scratch-1", "item-scratch-2", "commit-scratch-3", "abc1234", "item:scratch-1", "item:scratch-2"} {
+		if !strings.Contains(recorded, stableID) {
+			t.Errorf("recorded evidence lost stable source ID %q: %s", stableID, recorded)
+		}
+	}
+
+	second, err := RunBugClassAudit(ctx, s, cfg, &input, "whale", now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("retry RunBugClassAudit: %v", err)
+	}
+	if second.Cycle.State != CycleStateClosed {
+		t.Fatalf("retry cycle state = %q, want closed", second.Cycle.State)
+	}
+	if len(second.EmitResult.Emitted) != 0 || len(second.EmitResult.Deduplicated) != 1 {
+		t.Fatalf("retry should deduplicate one brief, got emitted=%d deduplicated=%v", len(second.EmitResult.Emitted), second.EmitResult.Deduplicated)
+	}
+	openBriefs, err := ListBrainstormBriefs(ctx, s, BriefStateOpen, 50)
+	if err != nil {
+		t.Fatalf("ListBrainstormBriefs: %v", err)
+	}
+	if len(openBriefs) != 1 {
+		t.Fatalf("open briefs = %d, want 1 after retry", len(openBriefs))
+	}
+}
+
 func TestBugClassAuditSpendThreshold(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)

@@ -125,6 +125,16 @@ func BuildBrainstormBrief(cycleID string, c Cluster, cfg BugClassAuditConfig, no
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	c.Description = sanitizeEvidenceText(c.Description)
+	c.FailureShape = sanitizeEvidenceText(c.FailureShape)
+	c.ShapeName = sanitizeEvidenceText(c.ShapeName)
+	for i := range c.TriggerReasons {
+		c.TriggerReasons[i] = sanitizeEvidenceText(c.TriggerReasons[i])
+	}
+	c.Incidents = append([]Incident(nil), c.Incidents...)
+	for i := range c.Incidents {
+		c.Incidents[i] = sanitizeIncident(c.Incidents[i])
+	}
 	eff := effectiveBugClassConfig(cfg)
 	var rule *FailureShapeRule
 	for i := range eff.FailureShapes {
@@ -206,10 +216,43 @@ func BuildBrainstormBrief(cycleID string, c Cluster, cfg BugClassAuditConfig, no
 		CreatedAt:        createdAt,
 	}
 	brief.Markdown = RenderBriefMarkdown(brief)
+	brief = sanitizeBrainstormBrief(brief)
 	if err := ValidateBrief(brief); err != nil {
 		return BrainstormBrief{}, fmt.Errorf("loops: built invalid brief for %s: %w", c.FailureShape, err)
 	}
 	return brief, nil
+}
+
+func sanitizeBrainstormBrief(brief BrainstormBrief) BrainstormBrief {
+	brief.Fingerprint = sanitizeEvidenceText(brief.Fingerprint)
+	brief.CycleID = sanitizeEvidenceText(brief.CycleID)
+	brief.FailureShape = sanitizeEvidenceText(brief.FailureShape)
+	brief.Title = sanitizeEvidenceText(brief.Title)
+	brief.SharedShape = sanitizeEvidenceText(brief.SharedShape)
+	brief.Recommendation = sanitizeEvidenceText(brief.Recommendation)
+	brief.WhatWouldChange = sanitizeEvidenceText(brief.WhatWouldChange)
+	brief.DecisionQuestion = sanitizeEvidenceText(brief.DecisionQuestion)
+	brief.Markdown = sanitizeEvidenceText(brief.Markdown)
+	for i := range brief.TriggerReasons {
+		brief.TriggerReasons[i] = sanitizeEvidenceText(brief.TriggerReasons[i])
+	}
+	for i := range brief.EvidencePointers {
+		brief.EvidencePointers[i] = sanitizeEvidenceText(brief.EvidencePointers[i])
+	}
+	brief.Incidents = append([]Incident(nil), brief.Incidents...)
+	for i := range brief.Incidents {
+		brief.Incidents[i] = sanitizeIncident(brief.Incidents[i])
+	}
+	for i := range brief.Options {
+		brief.Options[i].Label = sanitizeEvidenceText(brief.Options[i].Label)
+		brief.Options[i].Title = sanitizeEvidenceText(brief.Options[i].Title)
+		brief.Options[i].Summary = sanitizeEvidenceText(brief.Options[i].Summary)
+		brief.Options[i].BlastRadius = sanitizeEvidenceText(brief.Options[i].BlastRadius)
+		brief.Options[i].Cost = sanitizeEvidenceText(brief.Options[i].Cost)
+		brief.Options[i].Reversibility = sanitizeEvidenceText(brief.Options[i].Reversibility)
+	}
+	brief.Markdown = RenderBriefMarkdown(brief)
+	return brief
 }
 
 // RenderBriefMarkdown formats a BrainstormBrief as a concise 1-page Markdown brief.
@@ -304,6 +347,7 @@ func EmitBrainstormBriefs(
 			if err != nil {
 				return err
 			}
+			brief = sanitizeBrainstormBrief(brief)
 			briefBytes, err := json.Marshal(brief)
 			if err != nil {
 				return fmt.Errorf("loops: encoding brief %s: %w", brief.BriefID, err)
@@ -460,12 +504,20 @@ func RunBugClassAudit(
 	if err != nil {
 		return AuditRunResult{}, err
 	}
+	scanPayload, err = sanitizeEvidencePayload(scanPayload)
+	if err != nil {
+		return AuditRunResult{}, err
+	}
 	if _, err := RecordEvidence(ctx, s, cycle.CycleID, "cluster_scan", scanPayload, now); err != nil {
 		return AuditRunResult{}, err
 	}
 
 	for _, b := range emitRes.Emitted {
 		bp, err := json.Marshal(b)
+		if err != nil {
+			return AuditRunResult{}, err
+		}
+		bp, err = sanitizeEvidencePayload(bp)
 		if err != nil {
 			return AuditRunResult{}, err
 		}

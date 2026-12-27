@@ -3,6 +3,7 @@ package loops
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -31,6 +32,71 @@ type Incident struct {
 	SpendUSD     float64  `json:"spend_usd,omitempty"`
 	Attempts     int      `json:"attempts,omitempty"`
 	Pointer      string   `json:"pointer"`
+}
+
+// sanitizeEvidenceText removes durable-workspace citations before incident-derived
+// data enters briefs or audit evidence. Stable IDs and pointers are retained as IDs.
+func sanitizeEvidenceText(s string) string {
+	s = strings.ReplaceAll(s, "$YOLO_DURABLE_DIR", "[durable-path-redacted]")
+	const scratchPrefix = ".yolo/durable/"
+	for {
+		i := strings.Index(s, scratchPrefix)
+		if i < 0 {
+			break
+		}
+		end := len(s)
+		for j := i + len(scratchPrefix); j < len(s); j++ {
+			b := s[j]
+			if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == ',' || b == ';' || b == ')' || b == ']' || b == '}' || b == '"' || b == '\'' {
+				end = j
+				break
+			}
+		}
+		s = s[:i] + "[durable-path-redacted]" + s[end:]
+	}
+	return s
+}
+
+func sanitizeIncident(in Incident) Incident {
+	out := in
+	out.Source = sanitizeEvidenceText(in.Source)
+	out.Title = sanitizeEvidenceText(in.Title)
+	out.Summary = sanitizeEvidenceText(in.Summary)
+	out.FailureShape = sanitizeEvidenceText(in.FailureShape)
+	out.Pointer = sanitizeEvidenceText(in.Pointer)
+	out.Tags = append([]string(nil), in.Tags...)
+	for i := range out.Tags {
+		out.Tags[i] = sanitizeEvidenceText(out.Tags[i])
+	}
+	return out
+}
+
+// sanitizeEvidencePayload defensively sanitizes every string in a JSON evidence object.
+func sanitizeEvidencePayload(payload json.RawMessage) (json.RawMessage, error) {
+	var value any
+	if err := json.Unmarshal(payload, &value); err != nil {
+		return nil, err
+	}
+	var sanitize func(any) any
+	sanitize = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			return sanitizeEvidenceText(x)
+		case []any:
+			for i := range x {
+				x[i] = sanitize(x[i])
+			}
+			return x
+		case map[string]any:
+			for k, v2 := range x {
+				x[k] = sanitize(v2)
+			}
+			return x
+		default:
+			return v
+		}
+	}
+	return json.Marshal(sanitize(value))
 }
 
 // ScanInput is the bounded window of incidents and aggregate spend/attempts fed to ClusterIncidents.
@@ -302,6 +368,7 @@ func ClusterIncidents(input ScanInput, cfg BugClassAuditConfig) ClusterReport {
 			continue
 		}
 		seenIDs[inc.ID] = true
+		inc = sanitizeIncident(inc)
 		inWindow = append(inWindow, inc)
 		sumSpend += inc.SpendUSD
 		sumAttempts += inc.Attempts
