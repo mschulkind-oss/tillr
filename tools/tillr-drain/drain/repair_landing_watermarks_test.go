@@ -201,7 +201,7 @@ func TestRedSelectorReconciliationPublishesEachPassAndRecordsDispositions(t *tes
 		wantThird  string
 	}{
 		{name: "second fails", wantSecond: "failed"},
-		{name: "trunk advances", advance: true, wantSecond: "superseded", wantThird: "superseded"},
+		{name: "trunk advances", advance: true, wantSecond: "settled", wantThird: "superseded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t)
@@ -244,10 +244,10 @@ func TestRedSelectorReconciliationPublishesEachPassAndRecordsDispositions(t *tes
 			if got := wm.Checks[first]; got.Status != "green" || got.GreenTreeSHA != tree {
 				t.Fatalf("first passing selector watermark = %+v, want green tree %s", got, tree)
 			}
-			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, redSelectorReconciliationFile))
+			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, heavyrun.SelectorReconciliationFile))
 			assertDisposition := func(selector, want string) {
 				t.Helper()
-				got, ok := ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)]
+				got, ok := ledger.Dispositions[heavyrun.SelectorDispositionKey(tip, selector, tree)]
 				if !ok || got.Status != want || got.UpdatedAt.IsZero() {
 					t.Fatalf("disposition for %s = %+v (present %v), want %s with timestamp", selector, got, ok, want)
 				}
@@ -261,13 +261,13 @@ func TestRedSelectorReconciliationPublishesEachPassAndRecordsDispositions(t *tes
 	}
 }
 
-func readRedSelectorReconciliations(t *testing.T, path string) redSelectorReconciliations {
+func readRedSelectorReconciliations(t *testing.T, path string) heavyrun.SelectorReconciliations {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ledger redSelectorReconciliations
+	var ledger heavyrun.SelectorReconciliations
 	if err := json.Unmarshal(raw, &ledger); err != nil {
 		t.Fatal(err)
 	}
@@ -276,21 +276,30 @@ func readRedSelectorReconciliations(t *testing.T, path string) redSelectorReconc
 
 func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 	ctx := context.Background()
+	const parent = "go-test-tillr-drain"
 	const selector = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestRedSelector"
 	for _, tc := range []struct {
 		name      string
 		result    string
 		detail    string
 		wrongTree bool
+		timedOut  bool
 		wantCalls int
 	}{
 		{name: "failure", result: "fail", wantCalls: 1},
 		{name: "no tests to run", result: "pass", detail: checkresult.DetailFocusedTestAbsent, wantCalls: 1},
 		{name: "wrong tree", result: "pass", wrongTree: true},
+		{name: "timeout marked as pass", result: "pass", timedOut: true, wantCalls: 1},
+		{name: "incomplete receipt", result: "", wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t)
-			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			writeActiveHeavyCheckDecl(t, f.root, parent, []string{"."})
+			runGit(t, f.root, "add", "tools/gate/checks")
+			runGit(t, f.root, "commit", "-qm", "declare required suite")
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			l.recordWatermarkProofAndDerive(ctx, base, []string{parent})
+			tip := commitHeavyReproofPath(t, f.root, "src.txt", "broken\n")
 			dir, err := heavyDirectory(ctx, f.root)
 			if err != nil {
 				t.Fatal(err)
@@ -299,14 +308,14 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", HeavyRun{
-				BaseSHA: tip, TipSHA: tip, Result: "red", Checks: []HeavyCheck{{CheckID: selector, Result: "fail"}},
+				BaseSHA: base, TipSHA: tip, Result: "red", Checks: []HeavyCheck{{CheckID: selector, ParentCheckID: parent, Result: "fail"}},
 			}); err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
 			l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
 				calls++
-				return HeavyCheck{CheckID: id, Result: tc.result, Detail: tc.detail}, nil
+				return HeavyCheck{CheckID: id, Result: tc.result, Detail: tc.detail, GoTimedOut: tc.timedOut}, nil
 			}}
 			_, err = heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
 			if err != nil {
@@ -319,6 +328,11 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			l.recordWatermarkProofAndDerive(ctx, tip, []string{selector})
+			before, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
+			if err != nil || before.Checks[selector].Status == "green" {
+				t.Fatalf("an ID without a typed receipt settled the obligation: %+v, err=%v", before.Checks[selector], err)
+			}
 			if err := l.reconcileRedSelectors(ctx, tip, tree, []string{selector}); err != nil {
 				t.Fatal(err)
 			}
@@ -329,8 +343,11 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 			if got := wm.Checks[selector]; got.Status == "green" {
 				t.Fatalf("unproved receipt settled selector: %+v", got)
 			}
-			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, redSelectorReconciliationFile))
-			disposition, ok := ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)]
+			if green, err := heavy.Green(ctx, f.root); err != nil || green != base {
+				t.Fatalf("unproved receipt moved green: %s, err=%v, want %s", green, err, base)
+			}
+			ledger := readRedSelectorReconciliations(t, filepath.Join(dir, heavyrun.SelectorReconciliationFile))
+			disposition, ok := ledger.Dispositions[heavyrun.SelectorDispositionKey(tip, selector, tree)]
 			if !ok || disposition.Status != "failed" {
 				t.Fatalf("unproved receipt disposition = %+v (present %v), want failed", disposition, ok)
 			}
@@ -436,6 +453,7 @@ func readCheckWatermarksFile(t *testing.T, path string) heavy.CheckWatermarks {
 func TestNamedSelectorWatermarkReconciliationClosesParentAndProjectsRedEvidence(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t)
+	l.gatePolicy.LandingStrategy = "after-merge"
 	const parent = "go-test-tillr-drain"
 	const first = "go-test:tools/tillr-drain:./drain:TestFirst"
 	const second = "go-test:tools/tillr-drain:./drain:TestSecond"
@@ -459,7 +477,7 @@ func TestNamedSelectorWatermarkReconciliationClosesParentAndProjectsRedEvidence(
 		t.Fatalf("acquiring proof authority: busy=%v err=%v", busy, err)
 	}
 	checks := []HeavyCheck{
-		{CheckID: first, ParentCheckID: parent, Result: "fail"},
+		{CheckID: first, ParentCheckID: parent, Result: "fail", Reads: []string{"first.txt"}},
 		{CheckID: second, ParentCheckID: parent, Result: "fail"},
 	}
 	err = (HeavyRunner{Root: f.root, Lock: hold}).RecordCheckWatermarks(ctx, tip, append([]HeavyCheck{{CheckID: parent, Result: "fail"}}, checks...))
@@ -475,10 +493,10 @@ func TestNamedSelectorWatermarkReconciliationClosesParentAndProjectsRedEvidence(
 	heavycadence.RecordRun(ctx, f.root, tip, "red", now)
 
 	var judged []string
-	l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+	l.cfg.Steps = &redSelectorReconcileSteps{predispatchTestSteps: &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
 		judged = append(judged, id)
 		return HeavyCheck{CheckID: id, Result: "pass"}, nil
-	}}
+	}}}
 	if err := l.reconcileRedSelectors(ctx, tip, tree, []string{first}); err != nil {
 		t.Fatal(err)
 	}
@@ -500,10 +518,14 @@ func TestNamedSelectorWatermarkReconciliationClosesParentAndProjectsRedEvidence(
 	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", HeavyRun{TipSHA: tip, Result: "red", Checks: checks}); err != nil {
 		t.Fatal(err)
 	}
-	l.startRedSelectorReconciliation(ctx, tip)
+	// Advance outside the first selector's declared reads before recovering the second.
+	newTip := commitHeavyReproofPath(t, f.root, "second.txt", "fix\n")
+	if err := l.bumpLandings(ctx); err != nil {
+		t.Fatal(err)
+	}
 	l.heavyState.WG.Wait()
-	if got := runGit(t, f.root, "rev-parse", heavy.GreenRef); got != tip {
-		t.Fatalf("green ref = %s, want %s", got, tip)
+	if got := runGit(t, f.root, "rev-parse", heavy.GreenRef); got != newTip {
+		t.Fatalf("green ref = %s, want %s", got, newTip)
 	}
 	if strings.Join(judged, ",") != first+","+second {
 		t.Fatalf("judge calls = %v, want only the two selectors, once each", judged)

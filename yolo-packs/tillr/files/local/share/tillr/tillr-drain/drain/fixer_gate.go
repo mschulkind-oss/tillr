@@ -15,6 +15,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/fixerloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -142,10 +143,13 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 			return "error", err.Error()
 		}
 		switch check.Detail {
-		case goTestAbsent:
+		case goTestAbsent, checkresult.DetailPackageAbsent:
 			return "absent", check.Detail
 		case goTestSkipped:
 			return "error", check.Detail
+		}
+		if fixer.IsNamedGoTestSelector(id) && check.Result == "pass" && !heavyrun.ValidNamedSelectorPass(check) {
+			return "error", "focused check did not complete: " + check.Detail
 		}
 		for _, path := range []string{check.LogRef, check.LogPath} {
 			if raw, err := os.ReadFile(path); err == nil {

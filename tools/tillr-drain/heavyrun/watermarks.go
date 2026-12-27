@@ -73,7 +73,7 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 	needPublish := migrated && readFault == nil && len(wm.Checks) > 0
 	diffCache := map[string][]string{}
 	for id, c := range wm.Checks {
-		if c.Status != "green" || c.LastJudgedCommit == "" || c.LastJudgedCommit == tip || tip == "" {
+		if fixer.IsNamedGoTestSelector(id) || c.Status != "green" || c.LastJudgedCommit == "" || c.LastJudgedCommit == tip || tip == "" {
 			continue
 		}
 		ancestor, ancErr := fixer.TrunkAncestor(ctx, root, c.LastJudgedCommit, tip)
@@ -125,6 +125,10 @@ func (ws *WatermarkState) reportReadFault(ctx context.Context) {
 	}
 }
 
+func invalidNamedPass(check HeavyCheck) bool {
+	return fixer.IsNamedGoTestSelector(check.CheckID) && check.Result == "pass" && !ValidNamedSelectorPass(check)
+}
+
 // SaveWatermarkCheck updates check-watermarks.json atomically for one completed check
 // when ctx carries a loop-lock-authorized WatermarkState.
 func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
@@ -132,7 +136,7 @@ func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
 		supersede.observeCheck(check)
 	}
 	ws, _ := ctx.Value(WatermarkStateKey{}).(*WatermarkState)
-	if ws == nil || check.CheckID == "" {
+	if ws == nil || check.CheckID == "" || invalidNamedPass(check) {
 		return nil
 	}
 	classified := classifyCheckCtx(ctx, checkresult.Observation{
@@ -207,23 +211,57 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 		nowFn = time.Now
 	}
 	var ws *WatermarkState
+	proofTree, err := heavy.GitOutput(ctx, r.Root, "rev-parse", commit+"^{tree}")
+	if err != nil {
+		return "", err
+	}
 	if derive {
-		ws, err = LoadWatermarkState(ctx, r.Root, dir, r.Store, commit, nowFn)
+		tip := commit
+		if len(checks) == 0 || slices.ContainsFunc(checks, func(check HeavyCheck) bool { return fixer.IsNamedGoTestSelector(check.CheckID) }) {
+			trunk := r.Trunk
+			if trunk == "" {
+				trunk, err = ConfiguredTrunkRef(r.Root)
+				if err != nil {
+					return "", err
+				}
+			}
+			if !strings.HasPrefix(trunk, "refs/") {
+				trunk = "refs/heads/" + trunk
+			}
+			tip, err = heavy.GitOutput(ctx, r.Root, "rev-parse", trunk+"^{commit}")
+			if err != nil {
+				return "", err
+			}
+		}
+		ws, err = LoadWatermarkState(ctx, r.Root, dir, r.Store, tip, nowFn)
 	} else {
 		ws = &WatermarkState{}
 		ws.Watermarks, err = heavy.ReadCheckWatermarks(ctx, r.Root, dir, r.Store, nil)
-		if err == nil {
-			ws.TipTreeSHA, err = heavy.GitOutput(ctx, r.Root, "rev-parse", commit+"^{tree}")
-		}
 	}
 	if err != nil {
 		return "", err
 	}
 	ws.reportReadFault(ctx)
+	var redRun HeavyRun
+	if raw, err := os.ReadFile(filepath.Join(dir, "heavy.json")); err == nil {
+		if err := json.Unmarshal(raw, &redRun); err != nil {
+			return "", err
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	namedParents := map[string]bool{}
+	if redRun.Result == "red" || redRun.Result == "unknown" {
+		for _, check := range redRun.Checks {
+			if check.ParentCheckID != "" && fixer.IsNamedGoTestSelector(check.CheckID) && UnresolvedRedCheck(ctx, check) {
+				namedParents[check.ParentCheckID] = true
+			}
+		}
+	}
 	now := nowFn()
 	updated := false
 	for _, check := range checks {
-		if check.CheckID == "" {
+		if check.CheckID == "" || invalidNamedPass(check) {
 			continue
 		}
 		classified := classifyCheckCtx(ctx, checkresult.Observation{
@@ -231,6 +269,10 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 			Source: checkresult.HeavyCheckWord,
 			Word:   check.Result,
 		})
+		// A landing's aggregate pass is not evidence that each named test ran.
+		if classified.Outcome == checkresult.Pass && namedParents[check.CheckID] {
+			continue
+		}
 		prior := ws.Watermarks.Checks[check.CheckID]
 		if derive && fixer.IsNamedGoTestSelector(check.CheckID) && prior.LastJudgedCommit != "" {
 			if _, err := heavy.GitOutput(ctx, r.Root, "merge-base", "--is-ancestor", prior.LastJudgedCommit, commit); err != nil {
@@ -243,7 +285,7 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 				continue
 			}
 		}
-		ws.Watermarks.Checks[check.CheckID] = heavy.AdvanceWatermark(prior, commit, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
+		ws.Watermarks.Checks[check.CheckID] = heavy.AdvanceWatermark(prior, commit, proofTree, nil, heavy.WatermarkVerdict{
 			CheckID:       check.CheckID,
 			Outcome:       classified.Outcome,
 			Reads:         check.Reads,
@@ -257,7 +299,7 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 		return fixer.IsNamedGoTestSelector(check.CheckID)
 	})) {
 		ws.Trunk = r.Trunk
-		closed, err := ws.closeNamedSelectorParents(ctx, now)
+		closed, err := ws.closeNamedSelectorParents(ctx, redRun, now)
 		if err != nil {
 			return "", err
 		}
@@ -277,18 +319,7 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 
 // closeNamedSelectorParents uses the complete red receipt, not just the selectors
 // in this call. Keep that receipt unchanged: a presumed pass is not a suite run.
-func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, now time.Time) (bool, error) {
-	raw, err := os.ReadFile(filepath.Join(ws.Dir, "heavy.json"))
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var run HeavyRun
-	if err := json.Unmarshal(raw, &run); err != nil {
-		return false, err
-	}
+func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, run HeavyRun, now time.Time) (bool, error) {
 	if run.TipSHA == "" || run.Result != "red" && run.Result != "unknown" || ws.TipTreeSHA == "" {
 		return false, nil
 	}
@@ -301,6 +332,9 @@ func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, now tim
 		if outcome != checkresult.Pass {
 			blocked[check.CheckID] = true
 		}
+		if check.ParentCheckID != "" && strings.Contains(check.Detail, "Go test inventory incomplete:") {
+			blocked[check.ParentCheckID] = true
+		}
 		if check.ParentCheckID != "" && UnresolvedRedCheck(ctx, check) {
 			groups[check.ParentCheckID] = append(groups[check.ParentCheckID], check)
 		}
@@ -310,6 +344,7 @@ func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, now tim
 	}
 	trunk := ws.Trunk
 	if trunk == "" {
+		var err error
 		trunk, err = ConfiguredTrunkRef(ws.Root)
 		if err != nil {
 			return false, err
@@ -348,12 +383,14 @@ func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, now tim
 		}) {
 			continue
 		}
-		if prior.Status == "green" && prior.GreenCommit == ws.TipSHA {
+		if prior.Presumptive {
 			continue
 		}
-		ws.Watermarks.Checks[parent] = heavy.AdvanceWatermark(prior, ws.TipSHA, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
+		closed := heavy.AdvanceWatermark(prior, ws.TipSHA, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
 			CheckID: parent, Outcome: checkresult.Pass, Reads: decl.Reads, Remember: decl.Remember,
 		}, now)
+		closed.Presumptive = true
+		ws.Watermarks.Checks[parent] = closed
 		updated = true
 	}
 	return updated, nil

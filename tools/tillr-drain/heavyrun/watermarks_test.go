@@ -418,16 +418,18 @@ func TestRecordCheckProofClosesNamedSelectorParentWatermark(t *testing.T) {
 	const second = "go-test:tools/suite:./pkg:TestSecond"
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name      string
-		proofs    int
-		stale     bool
-		aggregate bool
-		wantGreen bool
+		name       string
+		proofs     int
+		stale      bool
+		aggregate  bool
+		incomplete bool
+		wantGreen  bool
 	}{
 		{name: "all on current tree", proofs: 2, wantGreen: true},
 		{name: "partial", proofs: 1},
 		{name: "one pass on earlier tree", proofs: 2, stale: true},
 		{name: "separate aggregate failure", proofs: 2, aggregate: true},
+		{name: "incomplete named inventory", proofs: 2, incomplete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _ := heavyRepo(t)
@@ -444,6 +446,9 @@ func TestRecordCheckProofClosesNamedSelectorParentWatermark(t *testing.T) {
 			checks := []HeavyCheck{{CheckID: first, ParentCheckID: parent, Result: "fail"}, {CheckID: second, ParentCheckID: parent, Result: "fail"}}
 			if err := runner.RecordCheckWatermarks(ctx, red, append([]HeavyCheck{{CheckID: parent, Result: "fail"}}, checks...)); err != nil {
 				t.Fatal(err)
+			}
+			if tc.incomplete {
+				checks[0].Detail = "Go test inventory incomplete: unexecuted shard"
 			}
 			if tc.aggregate {
 				checks = append(checks, HeavyCheck{CheckID: parent, Result: "fail"})
@@ -474,7 +479,7 @@ func TestRecordCheckProofClosesNamedSelectorParentWatermark(t *testing.T) {
 			if tc.wantGreen {
 				wantStatus, wantRef = "green", tip
 			}
-			if got := wm.Checks[parent]; got.Status != wantStatus || got.GreenCommit != wantRef {
+			if got := wm.Checks[parent]; got.Status != wantStatus || got.GreenCommit != wantRef || got.Presumptive != tc.wantGreen {
 				t.Fatalf("parent = %+v, want %s with green commit %s", got, wantStatus, wantRef)
 			}
 			if got := heavyGit(t, root, "rev-parse", heavy.GreenRef); got != wantRef {

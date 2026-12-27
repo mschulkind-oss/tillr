@@ -157,6 +157,7 @@ type CheckWatermarkSummary struct {
 	CheckID             string    `json:"check_id"`
 	Tier                string    `json:"tier,omitempty"`
 	Status              string    `json:"status"`
+	Presumptive         bool      `json:"presumptive,omitempty"`
 	GreenCommit         string    `json:"green_commit,omitempty"`
 	LandingsSince       int       `json:"landings_since"`
 	RedSinceAt          time.Time `json:"red_since_at,omitempty"`
@@ -609,6 +610,7 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 					CheckID:             c.CheckID,
 					Tier:                tier,
 					Status:              c.Status,
+					Presumptive:         c.Presumptive,
 					GreenCommit:         c.GreenCommit,
 					LandingsSince:       landingsSince,
 					RedSinceAt:          c.RedSinceAt,
@@ -662,6 +664,45 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 	return status, nil
 }
 
+// NamedSelectorAffected compares the same selector's inputs on ancestor trees.
+// Without selector-specific reads, every tree change is potentially relevant.
+func NamedSelectorAffected(ctx context.Context, root, from, tip string, reads []string) (bool, error) {
+	if _, err := GitOutput(ctx, root, "merge-base", "--is-ancestor", from, tip); err != nil {
+		return true, err
+	}
+	paths, err := GitCommandContext(ctx, root, "diff", "--name-only", "--no-renames", "-z", from, tip, "--").Output()
+	if err != nil {
+		return true, err
+	}
+	overlap, _ := ScopesOverlap(strings.Split(string(paths), "\x00"), reads)
+	return overlap, nil
+}
+
+// NamedSelectorProofCovers validates the recorded tree and both ancestry edges
+// before carrying an exact pass beyond the tree that actually ran the test.
+func NamedSelectorProofCovers(ctx context.Context, root, tip, tree, redTip string, proof CheckWatermark) bool {
+	if proof.Status != "green" || tree == "" || proof.GreenTreeSHA == "" || proof.GreenCommit == "" || redTip == "" {
+		return false
+	}
+	if _, err := GitOutput(ctx, root, "merge-base", "--is-ancestor", redTip, proof.GreenCommit); err != nil {
+		return false
+	}
+	if actual, err := GitOutput(ctx, root, "rev-parse", proof.GreenCommit+"^{tree}"); err != nil || actual != proof.GreenTreeSHA {
+		return false
+	}
+	if _, err := GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip); err != nil {
+		return false
+	}
+	if proof.GreenTreeSHA == tree {
+		return true
+	}
+	if proof.Remember != nil && !*proof.Remember {
+		return false
+	}
+	affected, err := NamedSelectorAffected(ctx, root, proof.GreenCommit, tip, proof.Reads)
+	return err == nil && !affected
+}
+
 func (s *HeavyStatus) projectRedEvidence(ctx context.Context, root, runTip string, tiers map[string]string, checks map[string]CheckWatermark) {
 	if len(s.FailingChecks) == 0 {
 		return
@@ -697,11 +738,11 @@ func (s *HeavyStatus) projectRedEvidence(ctx context.Context, root, runTip strin
 					judged = wm.RedSinceCommit
 				}
 			}
-			if wm.Status == "green" && currentTree != "" && wm.GreenTreeSHA == currentTree && judged != "" {
-				if _, err := GitOutput(ctx, root, "merge-base", "--is-ancestor", judged, wm.GreenCommit); err == nil {
-					closed = true
-					state = "historical-red"
-				}
+			parent := checks[check.ParentCheckID]
+			if NamedSelectorProofCovers(ctx, root, s.TipCommit, currentTree, judged, wm) ||
+				(parent.Presumptive && NamedSelectorProofCovers(ctx, root, s.TipCommit, parent.GreenTreeSHA, judged, parent)) {
+				closed = true
+				state = "historical-red"
 			}
 			if currentTree == "" || treeAt(judged) != currentTree {
 				state = "historical-red"

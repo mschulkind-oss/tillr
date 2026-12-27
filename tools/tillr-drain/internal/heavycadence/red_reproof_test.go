@@ -59,3 +59,29 @@ func TestPlanRedReproofUsesEffectiveReadsAtAdvancedTip(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanRedReproofNeverSubstitutesNamedParent(t *testing.T) {
+	ctx := context.Background()
+	root, shas := initTestRepo(t, 2)
+	dir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const parent = "go-test-tillr-drain"
+	const affected = "go-test:tools/tillr-drain:./drain:TestAffected"
+	const unrelated = "go-test:tools/tillr-drain:./drain:TestUnrelated"
+	if err := heavyrun.PublishHeavy(dir, heavy.HeavyRun{TipSHA: shas[0], Result: "red", Checks: []heavy.HeavyCheck{
+		{CheckID: parent, Result: "fail", Reads: []string{"f.txt"}},
+		{CheckID: affected, ParentCheckID: parent, Result: "fail", Reads: []string{"f.txt"}},
+		{CheckID: unrelated, ParentCheckID: parent, Result: "fail", Reads: []string{"unrelated.txt"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanRedReproof(ctx, root, "", shas[1])
+	if err != nil || !plan.NamedRecovery || len(plan.Only) != 0 || !slices.Equal(plan.Selectors, []string{affected}) {
+		t.Fatalf("named recovery plan = %+v, err=%v", plan, err)
+	}
+}

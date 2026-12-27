@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -303,6 +302,10 @@ func (l *Loop) logHeavySuppression(tip, reason string, unresolved []HeavyCheck) 
 	}
 }
 
+func namedRecoveryOwnsHeavyAdmission(reason string) bool {
+	return reason == heavycadence.NamedRecoveryRequired || reason == heavycadence.NamedRecoverySettled
+}
+
 // startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
 // The shared flock excludes replacement loops; this mutex coalesces local triggers.
 // A pending loop restart holds back new trunk proofs until the restart is answered
@@ -334,6 +337,23 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	deferredRetry := false
 	var onlyRedChecks []string
 	if !alreadyRunningDetached && tip != "" {
+		due, reason := l.heavyCadenceDue(ctx, tip)
+		if reason == heavycadence.NamedRecoverySettled {
+			return nil
+		}
+		var plan heavyrun.RedReproof
+		if reason == heavycadence.RedChecksUnproved || reason == heavycadence.NamedRecoveryRequired {
+			var err error
+			plan, err = heavycadence.PlanRedReproof(ctx, l.cfg.Root, l.cfg.Store, tip)
+			if err != nil {
+				l.logHeavySuppression(tip, reason+": "+strings.Join(strings.Fields(err.Error()), " "), nil)
+				return nil
+			}
+			if plan.NamedRecovery {
+				l.startNamedSelectorRecovery(ctx, tip, plan)
+				return nil
+			}
+		}
 		if l.heavyFaultCeilingReached(ctx, tip) {
 			l.logHeavySuppression(tip, "circuit breaker: exhausted its one automatic retry; whale escalation remains active", nil)
 			l.heavyState.Mu.Lock()
@@ -345,20 +365,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		}
 		faultRetry = l.faultRetryOwed(ctx, tip)
 		deferredRetry = l.deferredRepairOwed(ctx, tip)
-		if due, reason := l.heavyCadenceDue(ctx, tip); !due && !deferredRetry && (!faultRetry || reason == heavycadence.RedChecksUnproved) {
-			var plan heavyrun.RedReproof
-			if reason == heavycadence.RedChecksUnproved {
-				var err error
-				plan, err = heavycadence.PlanRedReproof(ctx, l.cfg.Root, l.cfg.Store, tip)
-				if err == nil {
-					onlyRedChecks = plan.Only
-				} else {
-					reason += ": " + strings.Join(strings.Fields(err.Error()), " ")
-				}
-				if len(onlyRedChecks) == 0 {
-					l.startRedSelectorReconciliation(ctx, tip)
-				}
-			}
+		if reason == heavycadence.NamedRecoveryRequired || !due && !deferredRetry && (!faultRetry || reason == heavycadence.RedChecksUnproved) {
+			onlyRedChecks = plan.Only
 			if len(onlyRedChecks) == 0 {
 				l.logHeavySuppression(tip, reason, plan.Unresolved)
 				return nil
@@ -517,7 +525,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			if len(onlyRedChecks) == 0 && heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
 				newest := l.heavyState.Wanted
 				l.heavyState.Mu.Unlock()
-				if due, _ := l.heavyCadenceDue(heavyCtx, newest); !due && !l.claimDeferredBypass(heavyCtx, newest) {
+				if due, reason := l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
 					l.heavyState.Mu.Lock()
 					if l.heavyState.Wanted == newest {
 						l.heavyState.Running = false
@@ -526,7 +534,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					}
 					newest = l.heavyState.Wanted
 					l.heavyState.Mu.Unlock()
-					if due, _ = l.heavyCadenceDue(heavyCtx, newest); !due && !l.claimDeferredBypass(heavyCtx, newest) {
+					if due, reason = l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
 						l.heavyState.Mu.Lock()
 						l.heavyState.Running = false
 						l.heavyState.Mu.Unlock()
@@ -924,10 +932,12 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 	var checks []HeavyCheck
 	for _, check := range proof.checks {
 		id := check["check_id"]
-		if check["result"] == string(checkresult.Pass) && id != "" {
-			ids = append(ids, id)
-			checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+		receipt := HeavyCheck{CheckID: id, Result: check["result"], Detail: check["detail"]}
+		if id == "" || receipt.Result != "pass" || (fixer.IsNamedGoTestSelector(id) && !heavyrun.ValidNamedSelectorPass(receipt)) {
+			continue
 		}
+		ids = append(ids, id)
+		checks = append(checks, receipt)
 	}
 	if len(checks) == 0 {
 		return nil
@@ -944,7 +954,7 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 		return err
 	}
 	if l.gatePolicy.LandingStrategy != "after-merge" {
-		l.recordWatermarkProofAndDerive(ctx, commit, ids)
+		l.recordTypedWatermarkProofAndDerive(ctx, commit, checks)
 		return nil
 	}
 	hold, err := l.acquireHeavySettlementLock(ctx)
@@ -952,11 +962,26 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 		return err
 	}
 	defer hold.Close()
-	runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}
-	// Do not move refs/tillr/green here: the last tick must make the full
-	// proof due, not make the cadence see this tip as already green.
-	if err := runner.RecordCheckWatermarks(ctx, commit, checks); err != nil {
-		return err
+	runner := HeavyRunner{Root: l.cfg.Root, Trunk: l.trunkRef(), Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}
+	var named, aggregate []HeavyCheck
+	for _, check := range checks {
+		if fixer.IsNamedGoTestSelector(check.CheckID) {
+			named = append(named, check)
+		} else {
+			aggregate = append(aggregate, check)
+		}
+	}
+	if len(aggregate) > 0 {
+		if err := runner.RecordCheckWatermarks(ctx, commit, aggregate); err != nil {
+			return err
+		}
+	}
+	if len(named) > 0 {
+		derived, err := runner.RecordCheckProofAndDerive(ctx, commit, named)
+		if err != nil {
+			return err
+		}
+		l.reportWatermarkDerivedGreen(ctx, commit, derived)
 	}
 	l.reportClearedRepairWatermarks(ctx, commit, ids)
 	return nil
@@ -967,18 +992,24 @@ func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, id
 }
 
 func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string, ids []string) {
-	if l.cfg.Root == "" || commit == "" {
-		return
-	}
 	checks := make([]HeavyCheck, 0, len(ids))
-	provedIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
+		// A resolved fixer can name tests that disappeared or were skipped.
+		// Only a typed exact judgment can prove a named selector.
+		if id != "" && !fixer.IsNamedGoTestSelector(id) {
+			checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
 		}
-		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
-		provedIDs = append(provedIDs, id)
+	}
+	if len(ids) != 0 && len(checks) == 0 {
+		return
+	}
+	l.recordTypedWatermarkProofAndDerive(ctx, commit, checks)
+}
+
+func (l *Loop) recordTypedWatermarkProofAndDerive(ctx context.Context, commit string, checks []HeavyCheck) {
+	if l.cfg.Root == "" || commit == "" {
+		return
 	}
 	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
 	if err != nil || busy || hold == nil {
@@ -996,9 +1027,11 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		l.reportf("loop: recording proved check watermarks at %s: %v\n", shortSHA(commit), err)
 		return
 	}
-	if len(provedIDs) > 0 {
-		l.reportClearedRepairWatermarks(ctx, commit, provedIDs)
-	}
+	l.reportPassedRepairWatermarks(ctx, commit, checks)
+	l.reportWatermarkDerivedGreen(ctx, commit, derived)
+}
+
+func (l *Loop) reportWatermarkDerivedGreen(ctx context.Context, commit, derived string) {
 	if derived != "" {
 		if l.cfg.Store != "" {
 			trunkSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
@@ -1294,7 +1327,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 				}
 				l.heavyState.Mu.Unlock()
 				due, reason := l.heavyCadenceDue(heavyCtx, checkTip)
-				if !due && (!superseded || reason == heavycadence.RedChecksUnproved) && !l.claimDeferredBypass(heavyCtx, checkTip) {
+				if namedRecoveryOwnsHeavyAdmission(reason) || !due && (!superseded || reason == heavycadence.RedChecksUnproved) && !l.claimDeferredBypass(heavyCtx, checkTip) {
 					l.heavyState.Mu.Lock()
 					l.heavyState.Running = false
 					l.heavyState.Mu.Unlock()
@@ -2228,53 +2261,17 @@ type requiredHeavyStep interface {
 	JudgeRequired(context.Context, string, string, string) (HeavyCheck, error)
 }
 
-// startRedSelectorReconciliation schedules a bounded, advisory proof outside the
-// ordinary lane path. The identity includes the trunk tip, unresolved set, and tree;
-// it is claimed before launch so clock-driven admission checks cannot retry it.
-func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
-	if l.cfg.Root == "" || tip == "" {
-		return
-	}
-	plan, err := heavycadence.PlanRedReproof(ctx, l.cfg.Root, l.cfg.Store, tip)
-	if err != nil {
+// startNamedSelectorRecovery claims an exact-selector plan without holding the
+// proof or landing locks while its tests run.
+func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan heavyrun.RedReproof) {
+	unresolved := plan.Selectors
+	if len(unresolved) == 0 && !plan.CloseNamedParents {
 		return
 	}
 	tree, err := l.revParse(ctx, l.cfg.Root, tip+"^{tree}")
 	if err != nil || tree == "" {
 		return
 	}
-	dir, err := heavy.Directory(ctx, l.cfg.Root)
-	if err != nil {
-		return
-	}
-	wm, err := heavy.ReadCheckWatermarks(ctx, l.cfg.Root, dir, l.cfg.Store, nil)
-	if err != nil {
-		return
-	}
-	var unresolved []string
-	var pendingParent bool
-	seen := map[string]bool{}
-	for _, check := range plan.Unresolved {
-		if !fixer.IsNamedGoTestSelector(check.CheckID) {
-			continue
-		}
-		pendingParent = pendingParent || check.ParentCheckID != ""
-		if !seen[check.CheckID] && !heavyrun.RedCheckProved(ctx, l.cfg.Root, tip, check.CarriedRedFrom, check, wm.Checks[check.CheckID]) {
-			seen[check.CheckID] = true
-			unresolved = append(unresolved, check.CheckID)
-		}
-	}
-	// A cancelled rolling run can persist a named failure before publishing a
-	// receipt. Keep that replayable, but do not infer a parent from it.
-	for id, check := range wm.Checks {
-		if check.Status == "red" && !seen[id] && fixer.IsNamedGoTestSelector(id) {
-			unresolved = append(unresolved, id)
-		}
-	}
-	if len(unresolved) == 0 && !pendingParent {
-		return
-	}
-	sort.Strings(unresolved)
 	identity := tip + "\x00" + strings.Join(unresolved, "\x00") + "\x00" + tree
 	sum := sha256.Sum256([]byte(identity))
 	key := hex.EncodeToString(sum[:])
@@ -2283,45 +2280,36 @@ func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
 	if l.heavyState.RedSelectorReconciliations == nil {
 		l.heavyState.RedSelectorReconciliations = map[string]bool{}
 	}
-	if l.heavyState.RedSelectorReconciliations[key] {
+	if l.heavyState.Running || l.heavyState.RedSelectorReconciliations[key] {
 		l.heavyState.Mu.Unlock()
 		return
 	}
 	l.heavyState.RedSelectorReconciliations[key] = true
+	l.heavyState.Running = true
 	l.heavyState.WG.Add(1)
 	l.heavyState.Mu.Unlock()
 
+	if loopCtx := l.getLoopCtx(); loopCtx != nil {
+		ctx = loopCtx
+	} else if parent, ok := ctx.Value(heavyParentCtxKey{}).(context.Context); ok && parent != nil {
+		ctx = parent
+	}
+	ctx = context.WithValue(ctx, restartMechanicalKey{}, nil)
 	go func() {
 		defer l.heavyState.WG.Done()
+		defer func() {
+			l.heavyState.Mu.Lock()
+			l.heavyState.Running = false
+			l.heavyState.Mu.Unlock()
+		}()
 		if len(unresolved) == 0 {
 			l.recordWatermarkProofAndDerive(ctx, tip, nil)
 			return
 		}
 		if err := l.reconcileRedSelectors(ctx, tip, tree, unresolved); err != nil && ctx.Err() == nil {
-			l.reportf("loop: advisory red-selector reconciliation at %s: %v\n", shortSHA(tip), err)
+			l.reportf("loop: exact red-selector recovery at %s: %v\n", shortSHA(tip), err)
 		}
 	}()
-}
-
-const redSelectorReconciliationFile = "selector-reconciliation.json"
-
-type redSelectorDisposition struct {
-	FailingTip string    `json:"failing_tip"`
-	Selector   string    `json:"selector"`
-	Tree       string    `json:"tree"`
-	Status     string    `json:"status"`
-	Reason     string    `json:"reason"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-type redSelectorReconciliations struct {
-	Version      int                               `json:"version"`
-	UpdatedAt    time.Time                         `json:"updated_at"`
-	Dispositions map[string]redSelectorDisposition `json:"dispositions"`
-}
-
-func redSelectorDispositionKey(tip, selector, tree string) string {
-	return tip + "\x00" + selector + "\x00" + tree
 }
 
 func (l *Loop) recordRedSelectorDisposition(ctx context.Context, tip, selector, tree, status, reason string) error {
@@ -2332,27 +2320,16 @@ func (l *Loop) recordRedSelectorDisposition(ctx context.Context, tip, selector, 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, redSelectorReconciliationFile)
-	ledger := redSelectorReconciliations{Version: 1, Dispositions: map[string]redSelectorDisposition{}}
-	if raw, readErr := os.ReadFile(path); readErr == nil {
-		if err := json.Unmarshal(raw, &ledger); err != nil {
-			return fmt.Errorf("decode %s: %w", redSelectorReconciliationFile, err)
-		}
-		if ledger.Version != 1 || ledger.Dispositions == nil {
-			return fmt.Errorf("invalid %s version or dispositions", redSelectorReconciliationFile)
-		}
-	} else if !os.IsNotExist(readErr) {
-		return readErr
+	ledger, err := heavyrun.ReadSelectorReconciliations(dir)
+	if err != nil {
+		return err
 	}
-	now := time.Now().UTC()
-	if l.cfg.Now != nil {
-		now = l.cfg.Now().UTC()
-	}
-	ledger.Dispositions[redSelectorDispositionKey(tip, selector, tree)] = redSelectorDisposition{
+	now := l.nowTimeUTC()
+	ledger.Dispositions[heavyrun.SelectorDispositionKey(tip, selector, tree)] = heavyrun.SelectorDisposition{
 		FailingTip: tip, Selector: selector, Tree: tree, Status: status, Reason: reason, UpdatedAt: now,
 	}
 	ledger.UpdatedAt = now
-	return heavyrun.PublishHeavyJSON(dir, redSelectorReconciliationFile, ledger)
+	return heavyrun.PublishHeavyJSON(dir, heavyrun.SelectorReconciliationFile, ledger)
 }
 
 func (l *Loop) setRedSelectorDispositions(ctx context.Context, tip, tree string, selectors []string, status, reason string) error {
@@ -2398,66 +2375,52 @@ func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree stri
 			return err
 		}
 		check, judgeErr := step.JudgeRequired(ctx, work, selector, "")
-		currentTip, treeErr := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-		var currentTree string
-		if treeErr == nil {
-			currentTree, treeErr = l.revParse(ctx, l.cfg.Root, currentTip+"^{tree}")
-		}
-		if treeErr != nil || currentTree != expectedTree {
-			reason := "trunk tree advanced during reconciliation"
-			if treeErr != nil {
-				reason = "unable to verify current trunk tree: " + treeErr.Error()
-			}
-			return l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors[i:], "superseded", reason)
-		}
-		if judgeErr != nil {
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "judge exit/error: "+judgeErr.Error()); err != nil {
+		observedTree, treeErr := l.revParse(ctx, work, "HEAD^{tree}")
+		status, reason := "failed", "judge result: "+check.Result+" "+check.Detail
+		switch {
+		case treeErr != nil || observedTree != expectedTree:
+			reason = "unusable: judge checkout tree mismatch"
+		case judgeErr != nil:
+			reason = "judge exit/error: " + judgeErr.Error()
+		case check.CheckID != selector:
+			reason = "unusable: judge returned a different selector"
+		case check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent:
+			reason = "no-tests: " + check.Detail
+		case heavyrun.ValidNamedSelectorPass(check):
+			// Publish on the tree actually judged, even if trunk moved. The
+			// watermark settlement decides whether this pass covers current trunk.
+			if err := l.recordExactSelectorVerdict(ctx, tip, check); err != nil {
 				return err
 			}
-			continue
-		}
-		if check.CheckID != selector {
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: judge returned a different selector"); err != nil {
+			status, reason = "settled", "exact selector passed on expected tree"
+		case check.Result == "fail" && !check.GoTimedOut && check.OutputReadError == "" && !check.GateFault:
+			if err := l.recordExactSelectorVerdict(ctx, tip, check); err != nil {
 				return err
 			}
-			continue
 		}
-		outcome := classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome
-		if check.Detail == checkresult.DetailPackageAbsent || check.Detail == checkresult.DetailFocusedTestAbsent {
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "no-tests: "+check.Detail); err != nil {
-				return err
-			}
-			continue
-		}
-		if outcome != checkresult.Pass || check.Detail == checkresult.DetailFocusedTestSkipped {
-			reason := "judge result: " + check.Result
-			if check.Detail != "" {
-				reason += " (" + check.Detail + ")"
-			}
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", reason); err != nil {
-				return err
-			}
-			continue
-		}
-		l.recordWatermarkProofAndDerive(ctx, currentTip, []string{selector})
-		dir, err := heavy.Directory(ctx, l.cfg.Root)
-		if err != nil {
+		if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, status, reason); err != nil {
 			return err
 		}
-		watermarks, err := heavy.ReadCheckWatermarks(ctx, l.cfg.Root, dir, l.cfg.Store, nil)
-		if err != nil {
-			return err
-		}
-		watermark := watermarks.Checks[selector]
-		if watermark.Status != "green" || watermark.GreenTreeSHA != expectedTree {
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: same-tree watermark publication did not complete"); err != nil {
-				return err
+		if i+1 < len(selectors) {
+			if currentTree, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{tree}"); err != nil || currentTree != expectedTree {
+				return l.setRedSelectorDispositions(ctx, tip, expectedTree, selectors[i+1:], "superseded", "trunk tree advanced before targeted proof")
 			}
-			continue
-		}
-		if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "settled", "exact selector passed on expected tree"); err != nil {
-			return err
 		}
 	}
+	return nil
+}
+
+func (l *Loop) recordExactSelectorVerdict(ctx context.Context, commit string, check HeavyCheck) error {
+	hold, err := l.acquireHeavySettlementLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer hold.Close()
+	runner := HeavyRunner{Root: l.cfg.Root, Trunk: l.trunkRef(), Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}
+	derived, err := runner.RecordCheckProofAndDerive(ctx, commit, []HeavyCheck{check})
+	if err != nil {
+		return err
+	}
+	l.reportWatermarkDerivedGreen(ctx, commit, derived)
 	return nil
 }

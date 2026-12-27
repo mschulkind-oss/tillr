@@ -28,6 +28,7 @@ const (
 type CheckWatermark struct {
 	CheckID          string    `json:"check_id"`
 	Status           string    `json:"status"`
+	Presumptive      bool      `json:"presumptive,omitempty"`
 	GreenCommit      string    `json:"green_commit,omitempty"`
 	GreenTreeSHA     string    `json:"green_tree_sha,omitempty"`
 	ProvedAt         time.Time `json:"proved_at,omitempty"`

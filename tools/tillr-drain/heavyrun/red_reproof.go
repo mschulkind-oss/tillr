@@ -3,15 +3,18 @@ package heavyrun
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	sharedheavy "github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
@@ -19,8 +22,11 @@ const redReproofAttemptsFile = "heavy-red-reproof-attempts.json"
 
 // RedReproof contains the unresolved receipt evidence and the checks eligible at the proposed tip.
 type RedReproof struct {
-	Only       []string
-	Unresolved []heavy.HeavyCheck
+	Only              []string
+	NamedRecovery     bool
+	Selectors         []string
+	CloseNamedParents bool
+	Unresolved        []heavy.HeavyCheck
 }
 
 // PlanRedReproof does not spend an attempt. The loop-lock holder rechecks the plan
@@ -51,8 +57,66 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 		}
 		plan.Unresolved = append(plan.Unresolved, check)
 	}
-	if err != nil || tip == run.TipSHA || tip == "" || len(plan.Unresolved) == 0 {
+	if err != nil || tip == "" {
 		return plan, err
+	}
+	ledger, err := ReadSelectorReconciliations(dir)
+	if err != nil {
+		return plan, err
+	}
+	seen := map[string]bool{}
+	for _, check := range plan.Unresolved {
+		if !fixer.IsNamedGoTestSelector(check.CheckID) {
+			continue
+		}
+		plan.NamedRecovery = true
+		if seen[check.CheckID] {
+			continue
+		}
+		seen[check.CheckID] = true
+		prior := wm.Checks[check.CheckID]
+		if RedCheckProved(ctx, root, tip, check.CarriedRedFrom, check, prior) {
+			plan.CloseNamedParents = plan.CloseNamedParents || check.ParentCheckID != ""
+			continue
+		}
+		base := check.CarriedRedFrom
+		if prior.LastJudgedCommit != "" && prior.LastJudgedCommit != base {
+			if advanced, _ := fixer.TrunkAncestor(ctx, root, base, prior.LastJudgedCommit); advanced {
+				base = prior.LastJudgedCommit
+			}
+		}
+		reads := prior.EffectiveReads
+		if len(reads) == 0 {
+			reads = heavy.EffectiveCheckReads("red", check.Reads, check.ObservedReads)
+		}
+		affected, err := sharedheavy.NamedSelectorAffected(ctx, root, base, tip, reads)
+		if err == nil && (affected || base == tip && tip == check.CarriedRedFrom && check.ParentCheckID == "") &&
+			!ledger.attemptedWithoutNewImpact(ctx, root, check.CheckID, base, tip, reads) {
+			plan.Selectors = append(plan.Selectors, check.CheckID)
+		}
+	}
+	// A cancelled rolling run can persist a named failure before publishing
+	// a receipt. Replay it, but don't infer a parent from a watermark alone.
+	for id, prior := range wm.Checks {
+		if seen[id] || prior.Status != "red" || !fixer.IsNamedGoTestSelector(id) {
+			continue
+		}
+		plan.NamedRecovery = true
+		base := prior.LastJudgedCommit
+		if base == "" {
+			base = prior.RedSinceCommit
+		}
+		if affected, err := sharedheavy.NamedSelectorAffected(ctx, root, base, tip, prior.EffectiveReads); err == nil && (affected || base == tip) &&
+			!ledger.attemptedWithoutNewImpact(ctx, root, id, base, tip, prior.EffectiveReads) {
+			plan.Selectors = append(plan.Selectors, id)
+		}
+	}
+	if plan.NamedRecovery {
+		slices.Sort(plan.Selectors)
+		return plan, nil
+	}
+	if tip == run.TipSHA || len(plan.Unresolved) == 0 {
+		return plan, nil
 	}
 	if advanced, err := fixer.TrunkAncestor(ctx, root, run.TipSHA, tip); err != nil || !advanced {
 		return plan, err
@@ -70,8 +134,7 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 	diffs := map[string][]string{}
 	for _, check := range plan.Unresolved {
 		id := check.CheckID
-		// Named selectors have their own reconciliation path.
-		if id == "" || fixer.IsNamedGoTestSelector(id) || slices.Contains(attempts[tip], id) {
+		if id == "" || slices.Contains(attempts[tip], id) {
 			continue
 		}
 		base := check.CarriedRedFrom
@@ -99,6 +162,62 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 	return plan, nil
 }
 
+const SelectorReconciliationFile = "selector-reconciliation.json"
+
+type SelectorDisposition struct {
+	FailingTip string    `json:"failing_tip"`
+	Selector   string    `json:"selector"`
+	Tree       string    `json:"tree"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type SelectorReconciliations struct {
+	Version      int                            `json:"version"`
+	UpdatedAt    time.Time                      `json:"updated_at"`
+	Dispositions map[string]SelectorDisposition `json:"dispositions"`
+}
+
+func SelectorDispositionKey(tip, selector, tree string) string {
+	return tip + "\x00" + selector + "\x00" + tree
+}
+
+// ReadSelectorReconciliations reads bounded-attempt evidence separately from proof watermarks.
+func ReadSelectorReconciliations(dir string) (SelectorReconciliations, error) {
+	ledger := SelectorReconciliations{Version: 1, Dispositions: map[string]SelectorDisposition{}}
+	raw, err := os.ReadFile(filepath.Join(dir, SelectorReconciliationFile))
+	if os.IsNotExist(err) {
+		return ledger, nil
+	}
+	if err != nil {
+		return ledger, err
+	}
+	if err := json.Unmarshal(raw, &ledger); err != nil {
+		return ledger, fmt.Errorf("decode %s: %w", SelectorReconciliationFile, err)
+	}
+	if ledger.Version != 1 || ledger.Dispositions == nil {
+		return ledger, fmt.Errorf("invalid %s version or dispositions", SelectorReconciliationFile)
+	}
+	return ledger, nil
+}
+
+func (l SelectorReconciliations) attemptedWithoutNewImpact(ctx context.Context, root, selector, redTip, tip string, reads []string) bool {
+	for _, d := range l.Dispositions {
+		// Pending and superseded checks may never have started. They can't suppress a retry.
+		if d.Selector != selector || d.Status != "failed" {
+			continue
+		}
+		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", redTip, d.FailingTip); err != nil {
+			continue
+		}
+		if affected, err := sharedheavy.NamedSelectorAffected(ctx, root, d.FailingTip, tip, reads); err == nil && !affected {
+			return true
+		}
+	}
+	return false
+}
+
 func readRedReproofAttempts(dir string) (map[string][]string, error) {
 	attempts := map[string][]string{}
 	raw, err := os.ReadFile(filepath.Join(dir, redReproofAttemptsFile))
@@ -117,9 +236,18 @@ func readRedReproofAttempts(dir string) (map[string][]string, error) {
 	return attempts, nil
 }
 
+// ValidNamedSelectorPass rejects receipts that did not actually finish the test.
+func ValidNamedSelectorPass(check HeavyCheck) bool {
+	return check.Result == "pass" && !check.GoTimedOut && !check.GateFault && check.OutputReadError == "" &&
+		check.UnboundPath == "" && check.CarriedRedFrom == "" && (check.Detail == "" || check.Detail == checkresult.DetailPassed)
+}
+
 // UnresolvedRedCheck reports whether a heavy check word records a failure or an error:
 // the checks a red record must see proved green before the gate clears.
 func UnresolvedRedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
+	if check.ParentCheckID != "" && fixer.IsNamedGoTestSelector(check.CheckID) {
+		return !ValidNamedSelectorPass(check)
+	}
 	result := classifyCheckCtx(ctx, checkresult.Observation{
 		Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
 	})
@@ -132,7 +260,7 @@ func UnresolvedRedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
 func ReceiptRedCheckProved(ctx context.Context, root, tip, redTip string, check HeavyCheck, checks map[string]heavy.CheckWatermark) bool {
 	if check.ParentCheckID != "" {
 		parent := checks[check.ParentCheckID]
-		if parent.Status != "green" || parent.GreenCommit == "" || parent.GreenTreeSHA == "" {
+		if !parent.Presumptive {
 			return false
 		}
 		// The parent is already closed. A later tree is cadence work, not a
@@ -143,17 +271,10 @@ func ReceiptRedCheckProved(ctx context.Context, root, tip, redTip string, check 
 }
 
 func namedSelectorProved(ctx context.Context, root, tip, tree, redTip string, check HeavyCheck, proof heavy.CheckWatermark) bool {
-	if proof.Status != "green" || tree == "" || proof.GreenTreeSHA != tree || proof.GreenCommit == "" {
-		return false
-	}
 	if check.CarriedRedFrom != "" {
 		redTip = check.CarriedRedFrom
 	}
-	if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", redTip, proof.GreenCommit); err != nil {
-		return false
-	}
-	_, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip)
-	return err == nil
+	return sharedheavy.NamedSelectorProofCovers(ctx, root, tip, tree, redTip, proof)
 }
 
 // RedCheckProved reports whether the check has covering green watermark evidence.

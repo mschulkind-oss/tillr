@@ -215,6 +215,17 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 	})
 }
 
+const (
+	NamedRecoveryRequired = "named-selector-recovery-required"
+	NamedRecoverySettled  = "named-selectors-settled"
+)
+
+func hasNamedDebt(ctx context.Context, run heavy.HeavyRun) bool {
+	return slices.ContainsFunc(run.Checks, func(check heavy.HeavyCheck) bool {
+		return fixer.IsNamedGoTestSelector(check.CheckID) && heavyrun.UnresolvedRedCheck(ctx, check)
+	})
+}
+
 // CheckDue evaluates whether heavy proof should run for tip under policy and store state.
 func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.HeavyCadencePolicy, tip string, now time.Time) (bool, string) {
 	if root == "" {
@@ -235,7 +246,7 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 			// A red run always becomes the red record. An unknown run does too when cadence is
 			// already red: RecordRun skips unknown runs, so without this the red record stays at an
 			// older tip and the gate can never see the failed or errored checks it recorded.
-			if run.Result == "red" || (run.Result == "unknown" && st.LastResult == "red" && hasUnresolvedCheck(ctx, run)) {
+			if run.Result == "red" || (run.Result == "unknown" && ((st.LastResult == "red" && hasUnresolvedCheck(ctx, run)) || hasNamedDebt(ctx, run))) {
 				st.LastResult, st.LastTipSHA = "red", run.TipSHA
 				redRun = true
 			}
@@ -250,9 +261,21 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	}
 	cleared := st.LastResult == "red" && redRun && run.TipSHA == st.LastTipSHA &&
 		redChecksProved(ctx, root, dir, storePath, tip, run)
+	if redRun && !cleared && hasNamedDebt(ctx, run) {
+		return false, NamedRecoveryRequired
+	}
 	if cleared && slices.ContainsFunc(run.Checks, func(check heavy.HeavyCheck) bool { return check.ParentCheckID != "" }) {
 		// Closed parents return to ordinary cadence. Preserve the actual last
 		// suite run's time rather than claiming that a suite ran at closure.
+		// Other required checks may still hold the global ref behind this tip.
+		// Do not respond by repeating the suite whose named debt just closed.
+		wm, _ := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
+		if slices.ContainsFunc(run.Checks, func(check heavy.HeavyCheck) bool {
+			parent := wm.Checks[check.ParentCheckID]
+			return parent.Presumptive && parent.GreenCommit == tip
+		}) {
+			return false, NamedRecoverySettled
+		}
 		st.LastResult = "green"
 		cleared = false
 	}
@@ -263,7 +286,7 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	return due, reason
 }
 
-// PlanRedReproof is the targeted alternative when CheckDue reports RedChecksUnproved.
+// PlanRedReproof chooses exact-selector recovery or aggregate reproof for unresolved red evidence.
 func PlanRedReproof(ctx context.Context, root, storePath, tip string) (heavyrun.RedReproof, error) {
 	dir, err := heavy.Directory(ctx, root)
 	if err != nil {
