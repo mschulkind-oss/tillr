@@ -56,6 +56,12 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 		// The report restates disk usage, which drifts by bytes on every measurement.
 		// The transition that unblocks planning is detected from the cached snapshot.
 		return objectType == "loop"
+	case worktreeCollectedKind:
+		// Collection is a sweep output. GC refreshes the worktree snapshot itself and
+		// invalidates the planner through that snapshot instead of store-head churn.
+		return true
+	case worktreeBudgetOvershootClearedKind:
+		return objectType == "loop"
 	case HeavyFaultKind:
 		// A heavy fault records one failed attempt and changes no plan input, so it must not
 		// wake an idle loop; the next real change still does.

@@ -181,6 +181,16 @@ func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
 	var found []supersession
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
 		var err error
+		var hasRetries bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM retries)`).Scan(&hasRetries); err != nil {
+			if strings.Contains(err.Error(), "no such table: retries") {
+				return nil
+			}
+			return err
+		}
+		if !hasRetries {
+			return nil
+		}
 		found, err = supersedableCandidates(tx)
 		return err
 	})

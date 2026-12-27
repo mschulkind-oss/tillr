@@ -74,14 +74,24 @@ func TestGCStepModeSkipsUnchangedStoreAndRunsOnSeqOrFallback(t *testing.T) {
 		t.Fatalf("advanced store GC tick issued %d queries, want a full sweep above unchanged %d", advanced.Queries, unchanged.Queries)
 	}
 
-	now = now.Add(DefaultFallbackPollInterval)
+	now = now.Add(gcSweepFallbackInterval - time.Second)
+	capture = store.StartQueryPressureCapture()
+	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	beforeFallback := capture.Stop()
+	if beforeFallback.Queries > 3 {
+		t.Fatalf("GC tick issued %d queries before the 120s fallback, want the unchanged-store skip", beforeFallback.Queries)
+	}
+
+	now = now.Add(time.Second)
 	capture = store.StartQueryPressureCapture()
 	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	fallback := capture.Stop()
 	if fallback.Queries <= unchanged.Queries*4 {
-		t.Fatalf("fallback GC tick issued %d queries, want a full sweep above unchanged %d", fallback.Queries, unchanged.Queries)
+		t.Fatalf("120s fallback GC tick issued %d queries, want a full sweep above unchanged %d", fallback.Queries, unchanged.Queries)
 	}
 }
 

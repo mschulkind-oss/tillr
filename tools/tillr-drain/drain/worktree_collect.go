@@ -42,6 +42,7 @@ import (
 )
 
 const (
+	gcSweepFallbackInterval            = 120 * time.Second
 	worktreeCollectedKind              = "drain.worktree-collected"
 	worktreeBudgetOvershootKind        = "drain.worktree-budget-overshoot"
 	worktreeBudgetOvershootClearedKind = "drain.worktree-budget-overshoot-cleared"
@@ -1755,7 +1756,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	l.actors.GC.Runs.Add(1)
 
 	mark, markOK := l.gcSweepMarkBefore(ctx, collectWorktrees)
-	if markOK && gcSweepUnchanged(l.actors.GCSweep, mark, collectWorktrees, DefaultFallbackPollInterval) {
+	if markOK && gcSweepUnchanged(l.actors.GCSweep, mark, collectWorktrees, gcSweepFallbackInterval) {
 		return nil
 	}
 
