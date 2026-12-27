@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
@@ -181,4 +182,38 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		Reportf: l.reportf,
 	})
 	return laneOutcome{stop: out.Stop, err: out.Err, refused: out.Refused}, out.Handled
+}
+
+// singleWorkerToolingObjection answers whether a run's stated objection names the tooling as its
+// next actor on a single-worker@v1 build run. Such an objection holds its item on the first
+// occurrence, so it never routes back to the worker or re-dispatches on the same base.
+func singleWorkerToolingObjection(d Decision, rec run.Record) (statedending.ObjectionInfo, bool) {
+	info, objected := statedending.ObjectionFromRecord(rec)
+	if !objected || strings.ToLower(info.NextActor) != ObstacleTooling {
+		return statedending.ObjectionInfo{}, false
+	}
+	if d.Workflow == nil || d.Workflow.Name != "single-worker" || d.Workflow.Version != 1 || d.RunRequest == nil || !workerContract(d, *d.RunRequest) {
+		return statedending.ObjectionInfo{}, false
+	}
+	return info, true
+}
+
+// holdSingleWorkerToolingObjection records the obstacle-tooling hold for a tooling objection.
+// The objection's evidence is the hold's evidence; an objection that names no evidence holds
+// on a fixed fallback, so the hold never retries the run or files a defect item.
+func (l *Loop) holdSingleWorkerToolingObjection(ctx context.Context, d Decision, log string, info statedending.ObjectionInfo) error {
+	_, fields := info.MinimalObstacle()
+	obs := parseObstacle(log)
+	if obs.Kind != ObstacleTooling {
+		obs = Obstacle{Kind: ObstacleTooling, Fields: map[string]string{}}
+	}
+	for name, value := range fields {
+		if obs.Field(name) == "" {
+			obs.Fields[name] = value
+		}
+	}
+	if obs.Field("EVIDENCE") == "" {
+		obs.Fields["EVIDENCE"] = "objection named the tooling without evidence"
+	}
+	return l.recordObstacleHold(ctx, d, obs)
 }

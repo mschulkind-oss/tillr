@@ -1381,6 +1381,18 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if class == AttemptInfrastructure {
 			return true, l.holdFailedWorkflowNode(ctx, d, base, rec, result)
 		}
+		if info, tooling := singleWorkerToolingObjection(d, rec); tooling {
+			if err := l.holdSingleWorkerToolingObjection(ctx, d, log, info); err != nil {
+				return true, err
+			}
+			if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+				return true, err
+			}
+			if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, base, "tooling objection held as obstacle-tooling"); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
 		if !offered && d.BlockConflict == nil && d.RunRequest != nil && workerContract(d, *d.RunRequest) && effectiveAccess == "write" {
 			if info, objected := statedending.ObjectionFromRecord(rec); objected {
 				if stale, err := l.staleBlockedReport(ctx, d); err != nil {
