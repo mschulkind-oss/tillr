@@ -30,6 +30,16 @@ func (s *Slot) Ensure() {
 	}
 }
 
+// SweepMark is the state a completed trunk housekeeping sweep ran against. The
+// store head is read before the sweep starts, so events appended during the sweep
+// still count as changes for the next tick. Guarded by TrunkMu.
+type SweepMark struct {
+	Trunk, Green string
+	Seq          int64
+	StartedAt    time.Time
+	Valid        bool
+}
+
 // TrunkCache holds the trunk-proof actor's latest cached refs and unproved
 // blocker state read by the pure scheduling pass without spawning git.
 type TrunkCache struct {
@@ -108,8 +118,10 @@ type State struct {
 	TrunkGen atomic.Int64
 	GCGen    atomic.Int64
 
-	EarlyCuts EarlyCutCoordinator
-	Mechanic  mechanic.Pool
+	// TrunkSweep is the mark of the last completed trunk housekeeping sweep.
+	TrunkSweep SweepMark
+	EarlyCuts  EarlyCutCoordinator
+	Mechanic   mechanic.Pool
 }
 
 // Ensure initializes the pass wake channel and every actor slot's wake channel.

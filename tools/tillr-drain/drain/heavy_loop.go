@@ -1739,11 +1739,45 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 	}
 }
 
+// trunkSweepMarkBefore captures the trunk tip, green ref, and store head that a
+// trunk housekeeping sweep is about to read. Valid is false when a read fails, so
+// the caller runs the sweep without recording it.
+func (l *Loop) trunkSweepMarkBefore(ctx context.Context) (bgactors.SweepMark, bool) {
+	trunk, green, ok := l.readLiveIdleRefs(ctx)
+	if !ok {
+		return bgactors.SweepMark{}, false
+	}
+	seq, err := l.readEventHeadSeq(ctx)
+	if err != nil {
+		return bgactors.SweepMark{}, false
+	}
+	return bgactors.SweepMark{Trunk: trunk, Green: green, Seq: seq, StartedAt: l.cfg.Now(), Valid: true}, true
+}
+
+// trunkSweepUnchanged reports whether the sweep recorded in prev can be skipped
+// now: the trunk tip and green ref match, no non-telemetry event was appended
+// after prev started, and prev is younger than maxAge. The maxAge bound keeps
+// time-based housekeeping on its poll-interval cadence.
+func (l *Loop) trunkSweepUnchanged(ctx context.Context, prev, now bgactors.SweepMark, maxAge time.Duration) bool {
+	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green {
+		return false
+	}
+	if now.StartedAt.Sub(prev.StartedAt) >= maxAge {
+		return false
+	}
+	changed, err := l.hasNonTelemetryEventAfter(ctx, prev.Seq)
+	return err == nil && !changed
+}
+
 func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startup bool) error {
 	l.actors.TrunkMu.Lock()
 	defer l.actors.TrunkMu.Unlock()
 	l.actors.TrunkProof.Runs.Add(1)
 
+	mark, markOK := l.trunkSweepMarkBefore(ctx)
+	if !startup && markOK && l.trunkSweepUnchanged(ctx, l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
+		return nil
+	}
 	if !l.nonLanding {
 		l.migrateDisabledMarkers(ctx)
 		l.disableContradictedTests(ctx)
@@ -1893,6 +1927,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		return err
 	} else if changed {
 		l.signalPassWake()
+	}
+	if markOK {
+		l.actors.TrunkSweep = mark
 	}
 	return nil
 }
