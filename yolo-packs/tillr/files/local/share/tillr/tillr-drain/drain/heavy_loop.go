@@ -1596,6 +1596,11 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						if len(run.TargetedChecks) > 0 || run.TipSHA == base {
 							return nil
 						}
+						// A full-run verdict cannot bypass the required watermark floor.
+						required, err := heavy.ReadActiveHeavyDeclarationsAtCommit(txCtx, l.cfg.Root, current)
+						if err != nil || len(required) > 0 {
+							return err
+						}
 						if base != "" {
 							if anc, ancErr := fixer.TrunkAncestor(txCtx, l.cfg.Root, base, run.TipSHA); ancErr == nil && !anc {
 								return nil

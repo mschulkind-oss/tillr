@@ -83,38 +83,39 @@ type (
 )
 
 var (
-	AdvanceWatermark            = heavy.AdvanceWatermark
-	Directory                   = heavy.Directory
-	EffectiveCheckReads         = heavy.EffectiveCheckReads
-	GitCommandContext           = heavy.GitCommandContext
-	GitEnv                      = heavy.GitEnv
-	GitLayoutFast               = heavy.GitLayoutFast
-	GitOutput                   = heavy.GitOutput
-	Green                       = heavy.Green
-	GreenRefStateForCommit      = heavy.GreenRefStateForCommit
-	InList                      = heavy.InList
-	Landings                    = heavy.Landings
-	LatestRewrite               = heavy.LatestRewrite
-	ProofAge                    = heavy.ProofAge
-	ReadActiveHeavyDeclarations = heavy.ReadActiveHeavyDeclarations
-	ReadCheckTiers              = heavy.ReadCheckTiers
-	ReadCheckWatermarks         = heavy.ReadCheckWatermarks
-	ReadCutoff                  = heavy.ReadCutoff
-	ReadCutoffFromReader        = heavy.ReadCutoffFromReader
-	ReadStatus                  = heavy.ReadStatus
-	ReadStatusForBranch         = heavy.ReadStatusForBranch
-	ReadsCoverPath              = heavy.ReadsCoverPath
-	ResolveCheckTier            = heavy.ResolveCheckTier
-	RevParseFast                = heavy.RevParseFast
-	RewriteAliases              = heavy.RewriteAliases
-	RewriteResolve              = heavy.RewriteResolve
-	RewriteUnmatched            = heavy.RewriteUnmatched
-	ScopesOverlap               = heavy.ScopesOverlap
-	Step                        = heavy.Step
-	UnprovedLine                = heavy.UnprovedLine
-	WatermarkScopesOverlap      = heavy.WatermarkScopesOverlap
-	WatermarkStateForStatus     = heavy.WatermarkStateForStatus
-	WithGitEnv                  = heavy.WithGitEnv
+	AdvanceWatermark                    = heavy.AdvanceWatermark
+	Directory                           = heavy.Directory
+	EffectiveCheckReads                 = heavy.EffectiveCheckReads
+	GitCommandContext                   = heavy.GitCommandContext
+	GitEnv                              = heavy.GitEnv
+	GitLayoutFast                       = heavy.GitLayoutFast
+	GitOutput                           = heavy.GitOutput
+	Green                               = heavy.Green
+	GreenRefStateForCommit              = heavy.GreenRefStateForCommit
+	InList                              = heavy.InList
+	Landings                            = heavy.Landings
+	LatestRewrite                       = heavy.LatestRewrite
+	ProofAge                            = heavy.ProofAge
+	ReadActiveHeavyDeclarations         = heavy.ReadActiveHeavyDeclarations
+	ReadActiveHeavyDeclarationsAtCommit = heavy.ReadActiveHeavyDeclarationsAtCommit
+	ReadCheckTiers                      = heavy.ReadCheckTiers
+	ReadCheckWatermarks                 = heavy.ReadCheckWatermarks
+	ReadCutoff                          = heavy.ReadCutoff
+	ReadCutoffFromReader                = heavy.ReadCutoffFromReader
+	ReadStatus                          = heavy.ReadStatus
+	ReadStatusForBranch                 = heavy.ReadStatusForBranch
+	ReadsCoverPath                      = heavy.ReadsCoverPath
+	ResolveCheckTier                    = heavy.ResolveCheckTier
+	RevParseFast                        = heavy.RevParseFast
+	RewriteAliases                      = heavy.RewriteAliases
+	RewriteResolve                      = heavy.RewriteResolve
+	RewriteUnmatched                    = heavy.RewriteUnmatched
+	ScopesOverlap                       = heavy.ScopesOverlap
+	Step                                = heavy.Step
+	UnprovedLine                        = heavy.UnprovedLine
+	WatermarkScopesOverlap              = heavy.WatermarkScopesOverlap
+	WatermarkStateForStatus             = heavy.WatermarkStateForStatus
+	WithGitEnv                          = heavy.WithGitEnv
 )
 
 // DisableTrailer marks the commit that lists the tests a trunk proof disabled.

@@ -431,3 +431,45 @@ FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, HeavyProgressKind).Scan(&pr
 		t.Fatalf("green-%s.json missing: %v", head, err)
 	}
 }
+
+func TestSettleDetachedHeavyProofDoesNotBypassRequiredWatermarkFloor(t *testing.T) {
+	ctx := context.Background()
+	h := newRevertHarness(t, nil)
+	base := runGit(t, h.root, "rev-parse", TrunkRef)
+	runGit(t, h.root, "update-ref", heavy.GreenRef, base)
+	writeActiveHeavyCheckDecl(t, h.root, "chk-a", []string{"a/"})
+	runGit(t, h.root, "add", ".")
+	runGit(t, h.root, "commit", "-qm", "declare chk-a")
+	proved := runGit(t, h.root, "rev-parse", TrunkRef)
+
+	// A full green receipt for the earlier commit cannot prove the new check on trunk.
+	writeActiveHeavyCheckDecl(t, h.root, "chk-b", []string{"b/"})
+	runGit(t, h.root, "add", ".")
+	runGit(t, h.root, "commit", "-qm", "declare chk-b")
+	runGit(t, h.root, "checkout", "--detach", proved)
+	dir, err := heavyDirectory(ctx, h.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := heavyrun.HeavyProofDone{
+		Attempt: HeavyAttempt{HeavyOutcome: HeavyOutcome{Runs: []HeavyRun{{
+			BaseSHA: base,
+			TipSHA:  proved,
+			Result:  "green",
+			Checks:  []HeavyCheck{{CheckID: "chk-a", Result: "pass"}},
+		}}}},
+	}
+	if err := h.loop.settleDetachedHeavyProof(ctx, dir, done); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := heavy.Green(ctx, h.root); err != nil || got != base {
+		t.Fatalf("green ref with chk-b unproved = %q, %v; want %s", got, err, base)
+	}
+	wm, err := heavy.ReadCheckWatermarks(ctx, h.root, dir, h.path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wm.Checks["chk-a"].GreenCommit; got != proved {
+		t.Fatalf("chk-a watermark = %q; want %s", got, proved)
+	}
+}

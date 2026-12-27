@@ -1,10 +1,12 @@
 package heavyrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,5 +293,121 @@ func TestDeriveGlobalGreenFromCheckWatermarks(t *testing.T) {
 	}
 	if got, err := heavy.Green(ctx, root); err != nil || got != tip3 {
 		t.Fatalf("Green at tip3 = %q, %v; want %s", got, err, tip3)
+	}
+}
+
+func writeHeavyWatermarkTestDeclaration(t *testing.T, root, dir, id string) {
+	t.Helper()
+	dir = filepath.Join(root, dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(`{"scope":"tree","tier":"heavy","id":"`+id+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeriveGlobalGreenUsesTrunkDeclarations(t *testing.T) {
+	ctx := context.Background()
+	const checksDir = "tools/gate/checks"
+	t.Run("required check only on trunk blocks advancement", func(t *testing.T) {
+		root, _ := heavyRepo(t)
+		writeHeavyWatermarkTestDeclaration(t, root, checksDir, "old")
+		base := heavyCommit(t, root, "old check")
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		writeHeavyWatermarkTestDeclaration(t, root, checksDir, "new")
+		tip := heavyCommit(t, root, "new check on trunk")
+		heavyGit(t, root, "checkout", "--detach", base)
+		runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "old", Result: "pass"}}, nil
+		})
+		if _, err := runner.RunAttempt(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := heavyGit(t, root, "rev-parse", GreenRef); got != base {
+			t.Fatalf("green ref with unproved new check = %s, want %s", got, base)
+		}
+		if err := runner.RecordCheckProof(ctx, tip, []HeavyCheck{{CheckID: "new", Result: "pass"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := heavyGit(t, root, "rev-parse", GreenRef); got != tip {
+			t.Fatalf("green ref after both checks pass = %s, want %s", got, tip)
+		}
+	})
+	t.Run("extra check only in caller checkout does not block", func(t *testing.T) {
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		// Trunk's configured checks directory differs from the caller's.
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[gate]\nchecks_dir = \"trunk-checks\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		writeHeavyWatermarkTestDeclaration(t, root, "trunk-checks", "old")
+		tip := heavyCommit(t, root, "configure trunk checks")
+		heavyGit(t, root, "checkout", "--detach", base)
+		writeHeavyWatermarkTestDeclaration(t, root, checksDir, "old")
+		writeHeavyWatermarkTestDeclaration(t, root, checksDir, "off-trunk")
+		heavyCommit(t, root, "off-trunk check")
+		dir, err := HeavyDirectory(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wm := heavy.CheckWatermarks{Checks: map[string]heavy.CheckWatermark{
+			"old": {CheckID: "old", Status: "green", GreenCommit: tip},
+		}}
+		if got, err := DeriveGlobalGreen(ctx, root, dir, "main", wm, time.Now()); err != nil || got != tip {
+			t.Fatalf("derived green = %q, %v; want %s", got, err, tip)
+		}
+		if got := heavyGit(t, root, "rev-parse", GreenRef); got != tip {
+			t.Fatalf("green ref = %s, want %s", got, tip)
+		}
+	})
+}
+
+func TestHeavyRunnerReportsAndRepairsCorruptWatermarks(t *testing.T) {
+	var log bytes.Buffer
+	ctx := withHeavyDiagWriter(context.Background(), &log)
+	root, base := heavyRepo(t)
+	writeHeavyWatermarkTestDeclaration(t, root, "tools/gate/checks", "passes")
+	writeHeavyWatermarkTestDeclaration(t, root, "tools/gate/checks", "fails")
+	tip := heavyCommit(t, root, "declare checks")
+	dir, err := HeavyDirectory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, heavy.CheckWatermarksFile)
+	corrupt := `{"version":1,"checks":{"fails":{"status":"green","green_commit":"` + base + `"}},`
+	if err := os.WriteFile(path, []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		if !strings.Contains(log.String(), "check-watermarks.json read fault: corrupt check-watermarks.json") {
+			t.Fatalf("read fault not reported before proof: %q", log.String())
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != corrupt {
+			t.Fatalf("corrupt file was replaced before judging: %s, %v", raw, err)
+		}
+		return []HeavyCheck{{CheckID: "passes", Result: "pass"}, {CheckID: "fails", Result: "fail"}}, nil
+	})
+	if _, err := runner.RunAttempt(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, "", nil)
+	if err != nil {
+		t.Fatalf("rebuilt watermark ledger is invalid: %v", err)
+	}
+	if got := wm.Checks["passes"]; got.Status != "green" || got.GreenCommit != tip || got.CarriedFrom != "" {
+		t.Fatalf("passing check watermark = %+v, want fresh green at %s", got, tip)
+	}
+	if got := wm.Checks["fails"]; got.Status != "red" || got.GreenCommit != "" || got.LastJudgedCommit != tip {
+		t.Fatalf("failing check watermark = %+v, want red measured at %s without prior green", got, tip)
+	}
+	if got, err := heavy.Green(ctx, root); err != nil || got != "" {
+		t.Fatalf("green ref from corrupt evidence = %q, %v; want empty", got, err)
 	}
 }

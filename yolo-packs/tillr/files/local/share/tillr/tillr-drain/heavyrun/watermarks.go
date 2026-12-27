@@ -2,6 +2,7 @@ package heavyrun
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,7 @@ type WatermarkState struct {
 	LastDerivedGreen string
 	Now              func() time.Time
 	Watermarks       heavy.CheckWatermarks
+	ReadFault        error
 }
 
 // WatermarkStateKey is the context key carrying *WatermarkState during HeavyRunner.RunAttempt.
@@ -45,14 +47,14 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 	if now == nil {
 		now = time.Now
 	}
-	activeChecks, err := heavy.ReadActiveHeavyDeclarations(root)
+	activeChecks, err := heavy.ReadActiveHeavyDeclarationsAtCommit(ctx, root, tip)
 	if err != nil {
 		return nil, err
 	}
 	_, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile))
 	migrated := os.IsNotExist(statErr)
 
-	wm, _ := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
+	wm, readFault := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
 	if wm.Checks == nil {
 		wm.Checks = map[string]heavy.CheckWatermark{}
 	}
@@ -67,7 +69,7 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 		}
 	}
 
-	needPublish := migrated && len(wm.Checks) > 0
+	needPublish := migrated && readFault == nil && len(wm.Checks) > 0
 	diffCache := map[string][]string{}
 	for id, c := range wm.Checks {
 		if c.Status != "green" || c.LastJudgedCommit == "" || c.LastJudgedCommit == tip || tip == "" {
@@ -112,7 +114,14 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 		Store:      storePath,
 		Now:        now,
 		Watermarks: wm,
+		ReadFault:  readFault,
 	}, nil
+}
+
+func (ws *WatermarkState) reportReadFault(ctx context.Context) {
+	if ws.ReadFault != nil {
+		fmt.Fprintf(heavyDiagWriter(ctx), "heavy: %s read fault: %v\n", heavy.CheckWatermarksFile, ws.ReadFault)
+	}
 }
 
 // SaveWatermarkCheck updates check-watermarks.json atomically for one completed check
@@ -209,6 +218,7 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 	if err != nil {
 		return "", err
 	}
+	ws.reportReadFault(ctx)
 	now := nowFn()
 	updated := false
 	for _, check := range checks {
@@ -256,7 +266,22 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 	if root == "" {
 		return "", nil
 	}
-	activeChecks, err := heavy.ReadActiveHeavyDeclarations(root)
+	trunkRef := trunk
+	if trunkRef == "" {
+		var cfgErr error
+		if trunkRef, cfgErr = ConfiguredTrunkRef(root); cfgErr != nil {
+			return "", cfgErr
+		}
+	}
+	if !strings.HasPrefix(trunkRef, "refs/") {
+		trunkRef = "refs/heads/" + trunkRef
+	}
+
+	tipSHA, err := heavy.GitOutput(ctx, root, "rev-parse", trunkRef+"^{commit}")
+	if err != nil {
+		return "", err
+	}
+	activeChecks, err := heavy.ReadActiveHeavyDeclarationsAtCommit(ctx, root, tipSHA)
 	if err != nil {
 		return "", err
 	}
@@ -278,18 +303,7 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 		needed[c.GreenCommit] = struct{}{}
 	}
 
-	trunkRef := trunk
-	if trunkRef == "" {
-		var cfgErr error
-		if trunkRef, cfgErr = ConfiguredTrunkRef(root); cfgErr != nil {
-			return "", cfgErr
-		}
-	}
-	if !strings.HasPrefix(trunkRef, "refs/") {
-		trunkRef = "refs/heads/" + trunkRef
-	}
-
-	raw, err := heavy.GitOutput(ctx, root, "rev-list", "--first-parent", trunkRef)
+	raw, err := heavy.GitOutput(ctx, root, "rev-list", "--first-parent", tipSHA)
 	if err != nil {
 		return "", err
 	}
@@ -324,10 +338,6 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 		if ancErr != nil || !anc {
 			isAnc = false
 		}
-	}
-	tipSHA := ""
-	if len(commits) > 0 {
-		tipSHA = commits[0]
 	}
 	tr, stepErr := heavy.Step(
 		ctx,

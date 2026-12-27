@@ -348,6 +348,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
+		wmState.reportReadFault(ctx)
 		wmState.Trunk = r.Trunk
 		wmState.DeferSettlement = r.DeferSettlement || targeted
 		if !wmState.DeferSettlement {
@@ -484,10 +485,13 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 					storeProgress.FinishWithReason("unknown", "")
 					return out, e
 				}
-			} else if !r.DeferSettlement {
-				if wmState != nil && wmState.LastDerivedGreen == tip {
-					// Already advanced refs/tillr/green and green.json via check-watermarks.json.
-				} else {
+			} else if !r.DeferSettlement && wmState.LastDerivedGreen != tip {
+				// Only a trunk with no required declarations may use the legacy full-run proof.
+				required, readErr := heavy.ReadActiveHeavyDeclarationsAtCommit(ctx, r.Root, current)
+				if readErr != nil {
+					e = readErr
+					run.Result = "unknown"
+				} else if len(required) == 0 {
 					old := base
 					if wmState != nil && wmState.LastDerivedGreen != "" {
 						old = wmState.LastDerivedGreen

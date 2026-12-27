@@ -1,12 +1,14 @@
 package heavy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,25 +205,105 @@ func ReadActiveHeavyDeclarations(root string) (map[string]CheckDeclaration, erro
 		if err != nil {
 			return nil, err
 		}
-		var check struct {
-			ID       string   `json:"id"`
-			Scope    string   `json:"scope"`
-			Tier     string   `json:"tier"`
-			Reads    []string `json:"reads"`
-			Remember *bool    `json:"remember"`
-		}
-		if err := json.Unmarshal(raw, &check); err != nil {
+		if err := addActiveHeavyDeclaration(decls, raw); err != nil {
 			return nil, err
-		}
-		if check.Scope == "tree" && check.Tier == "heavy" && check.ID != "" {
-			decls[check.ID] = CheckDeclaration{
-				CheckID:  check.ID,
-				Reads:    check.Reads,
-				Remember: check.Remember,
-			}
 		}
 	}
 	return decls, nil
+}
+
+// ReadActiveHeavyDeclarationsAtCommit reads settings and declarations from the same Git tree.
+func ReadActiveHeavyDeclarationsAtCommit(ctx context.Context, root, commit string) (map[string]CheckDeclaration, error) {
+	const config = ".tillr.toml"
+	entry, err := GitOutput(ctx, root, "ls-tree", "--full-tree", "-z", commit, "--", config)
+	if err != nil {
+		return nil, err
+	}
+	checksDir := settings.DefaultChecksDir
+	if entry != "" {
+		raw, err := GitOutput(ctx, root, "show", commit+":"+config)
+		if err != nil {
+			return nil, err
+		}
+		checksDir, err = settings.ParseChecksDir(commit+":"+config, []byte(raw))
+		if err != nil {
+			return nil, err
+		}
+	}
+	entry, err = GitOutput(ctx, root, "--literal-pathspecs", "ls-tree", "--full-tree", "-z", commit, "--", checksDir)
+	if err != nil || entry == "" {
+		return nil, err
+	}
+	if !strings.HasPrefix(entry, "040000 tree ") {
+		return nil, fmt.Errorf("%s:%s: expected a checks directory", commit, checksDir)
+	}
+	entries, err := GitOutput(ctx, root, "ls-tree", "-z", commit+":"+checksDir)
+	if err != nil {
+		return nil, err
+	}
+	var objects strings.Builder
+	var paths []string
+	for _, entry := range strings.Split(entries, "\x00") {
+		meta, name, _ := strings.Cut(entry, "\t")
+		if strings.HasPrefix(meta, "040000 tree ") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		path := commit + ":" + checksDir + "/" + name
+		fields := strings.Fields(meta)
+		if len(fields) != 3 || (fields[0] != "100644" && fields[0] != "100755") {
+			return nil, fmt.Errorf("%s: expected a check declaration file", path)
+		}
+		objects.WriteString(fields[2] + "\n")
+		paths = append(paths, path)
+	}
+	decls := make(map[string]CheckDeclaration)
+	if len(paths) == 0 {
+		return decls, nil
+	}
+	// One batch reads all declaration blobs; the floor is evaluated after each check.
+	cmd := gitCommandContext(ctx, root, "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(objects.String())
+	batch, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("reading check declarations at %s: %w", commit, err)
+	}
+	for _, path := range paths {
+		header, payload, ok := bytes.Cut(batch, []byte{'\n'})
+		fields := strings.Fields(string(header))
+		if !ok || len(fields) != 3 || fields[1] != "blob" {
+			return nil, fmt.Errorf("%s: unexpected git cat-file header %q", path, header)
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || size >= len(payload) || payload[size] != '\n' {
+			return nil, fmt.Errorf("%s: invalid git cat-file payload", path)
+		}
+		if err := addActiveHeavyDeclaration(decls, payload[:size]); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		batch = payload[size+1:]
+	}
+	return decls, nil
+}
+
+func addActiveHeavyDeclaration(decls map[string]CheckDeclaration, raw []byte) error {
+	var check struct {
+		ID       string   `json:"id"`
+		Scope    string   `json:"scope"`
+		Tier     string   `json:"tier"`
+		Reads    []string `json:"reads"`
+		Remember *bool    `json:"remember"`
+	}
+	if err := json.Unmarshal(raw, &check); err != nil {
+		return err
+	}
+	if check.Scope == "tree" && check.Tier == "heavy" && check.ID != "" {
+		decls[check.ID] = CheckDeclaration{
+			CheckID:  check.ID,
+			Reads:    check.Reads,
+			Remember: check.Remember,
+		}
+	}
+	return nil
 }
 
 // ReadCheckWatermarks loads check-watermarks.json, migrating from legacy files on first read,
