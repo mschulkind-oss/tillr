@@ -4308,6 +4308,11 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			end()
 		}
 	}()
+	if !l.nonLanding {
+		if err := l.timePassPhase("resolve_proved_fixers", func() error { return l.resolveProvedFixers(ctx) }); err != nil {
+			return "", err
+		}
+	}
 	endGateRestart := l.startPassPhase("gate_restart")
 	handled, stop, err := l.gateRestart(ctx, result)
 	endGateRestart()

@@ -37,6 +37,7 @@ type idlePlanState struct {
 	maxFinishedAt int64
 	trunkSHA      string
 	greenSHA      string
+	greenProof    string
 	docsGen       int64
 	lanes         []string
 	policies      []*Policy
@@ -637,6 +638,22 @@ func readLooseRefsFast(root, trunkFull, greenFull string) (trunkSHA, greenSHA st
 	return trunkSHA, greenSHA, true
 }
 
+func (l *Loop) readIdleGreenProof(ctx context.Context) (string, bool) {
+	if l.cfg.Root == "" {
+		return "", true
+	}
+	proof, err := readGreenProof(ctx, l.cfg.Root)
+	if err != nil {
+		return "", false
+	}
+	if proof.Commit == "" {
+		return "", true
+	}
+	passed := slices.Clone(proof.Passed)
+	slices.Sort(passed)
+	return proof.Commit + "|" + proof.ProvedAt.UTC().Format(time.RFC3339Nano) + "|" + strings.Join(passed, "\x00"), true
+}
+
 func (l *Loop) trunkMovedSinceSync(ctx context.Context) bool {
 	synced := l.syncedTrunkSHA()
 	if l.nonLanding || l.cfg.Root == "" || synced == "" {
@@ -679,6 +696,10 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	}
 
 	trunkSHA, greenSHA, ok := l.readIdleRefs(ctx)
+	if !ok {
+		return nil
+	}
+	greenProof, ok := l.readIdleGreenProof(ctx)
 	if !ok {
 		return nil
 	}
@@ -740,6 +761,7 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 		maxFinishedAt: maxFinishedAt,
 		trunkSHA:      trunkSHA,
 		greenSHA:      greenSHA,
+		greenProof:    greenProof,
 		docsGen:       docsGen,
 		lanes:         slices.Clone(l.lanes()),
 		policies:      policies,
@@ -838,6 +860,9 @@ func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
 		return false
 	}
 	if trunkSHA, greenSHA, ok := l.readIdleRefs(ctx); !ok || trunkSHA != idle.trunkSHA || greenSHA != idle.greenSHA {
+		return false
+	}
+	if greenProof, ok := l.readIdleGreenProof(ctx); !ok || greenProof != idle.greenProof {
 		return false
 	}
 	l.idleWait.snapMu.RLock()
