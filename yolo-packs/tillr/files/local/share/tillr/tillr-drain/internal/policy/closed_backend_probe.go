@@ -98,6 +98,13 @@ func decideClosedProbe(f closedProbeFacts, digest, session, loopDigest string, n
 	if !seenInputs {
 		return ProbeTriggerInputChange, 0
 	}
+	if attempts, ok := failuresAfterFalsified(f.Probes, digest); ok {
+		due := last.At.Add(falsifiedRetryDelay(attempts))
+		if now.Before(due) {
+			return "", due.Sub(now)
+		}
+		return ProbeTriggerBackoff, 0
+	}
 	attempts := closedProbeFailures(f.Probes, digest)
 	if attempts == 0 {
 		return "", 0
@@ -119,6 +126,29 @@ func closedProbeFailures(probes []probeFact, digest string) int {
 		attempts++
 	}
 	return attempts
+}
+
+// failuresAfterFalsified starts a slow, bounded retry ladder after a repeat
+// closure. Ordinary probe failures then lengthen the interval without turning
+// a transient provider outage into a rapid retry loop.
+func failuresAfterFalsified(probes []probeFact, digest string) (int, bool) {
+	failures := 0
+	for i := len(probes) - 1; i >= 0; i-- {
+		p := probes[i].Payload
+		if p.Actor != ProbeActorDrain || p.InputsDigest != digest {
+			return 0, false
+		}
+		if p.Trigger == ProbeTriggerFalsified {
+			return failures, true
+		}
+		failures++
+	}
+	return 0, false
+}
+
+func falsifiedRetryDelay(failures int) time.Duration {
+	delays := [...]time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 6 * time.Hour}
+	return delays[min(failures, len(delays)-1)]
 }
 
 // RunClosedBackendProbes probes every closed backend that is owed a probe and
@@ -191,7 +221,10 @@ func runClosedProbe(ctx context.Context, cfg ClosedProbeConfig, p *Policy, f clo
 	prov.Actor, prov.Trigger, prov.ExpectClosingSeq = ProbeActorDrain, trigger, f.Outcome.Seq
 	prov.LoopSession, prov.LoopDigest, prov.now = cfg.LoopSession, cfg.LoopDigest, cfg.Now
 	if trigger == ProbeTriggerFalsified {
-		return 0, recordFalsifiedProbe(ctx, cfg, f, prov, now)
+		if err := recordFalsifiedProbe(ctx, cfg, f, prov, now); err != nil {
+			return 0, err
+		}
+		return falsifiedRetryDelay(0), nil
 	}
 	probe := cfg.Probe
 	if probe == nil {

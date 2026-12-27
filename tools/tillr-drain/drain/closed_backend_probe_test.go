@@ -345,7 +345,7 @@ func TestClosedBackendProbeNewerClosureCannotBeReopenedByOlderProbe(t *testing.T
 	}
 }
 
-func TestClosedBackendProbeFalsifiedByRepeatRunsNoSubprocess(t *testing.T) {
+func TestClosedBackendProbeFalsifiedByRepeatUsesSlowSameInputReprobe(t *testing.T) {
 	t.Parallel()
 	e := newClosedProbeEnv(t, brokenRun("broken-1"))
 	cfg := e.cfg()
@@ -355,15 +355,15 @@ func TestClosedBackendProbeFalsifiedByRepeatRunsNoSubprocess(t *testing.T) {
 	}
 	e.seed(brokenRun("broken-2"))
 	var ran atomic.Int32
-	cfg.Probe = func(context.Context, []string, pol.ProbeProvenance, string) error {
+	cfg.Probe = func(ctx context.Context, argv []string, prov pol.ProbeProvenance, backend string) error {
 		ran.Add(1)
-		return nil
+		return pol.ProbeBackendProvenance(ctx, e.path, e.root, backend, argv, prov, drain.RecordBackendOutcomes)
 	}
-	e.step(cfg)
-	e.clock.Store((2 * time.Hour).Milliseconds())
-	e.step(cfg)
+	if next := e.step(cfg); next != time.Hour {
+		t.Fatalf("falsified closure scheduled retry in %v, want 1h", next)
+	}
 	if ran.Load() != 0 {
-		t.Fatal("a falsified closure ran a subprocess")
+		t.Fatal("recording a falsified closure ran a subprocess")
 	}
 	e.wantTriggers("closing-outcome", "falsified-by-repeat")
 	f := e.probes()[1]
@@ -374,9 +374,27 @@ func TestClosedBackendProbeFalsifiedByRepeatRunsNoSubprocess(t *testing.T) {
 	if len(e.closed()) != 1 {
 		t.Fatal("a falsified closure must stay closed")
 	}
-	e.setAdapter("# v2") // only an inputs change re-probes it
-	e.step(e.cfg())
-	e.wantTriggers("closing-outcome", "falsified-by-repeat", "input-change")
+	// The repeat record starts a slow retry window; nearing its end must still
+	// wait, while reaching the deadline probes the same digest and recovers.
+	e.setMode("ok")
+	e.clock.Store((time.Hour - time.Minute).Milliseconds())
+	if next := e.step(cfg); next != time.Minute {
+		t.Fatalf("probe before falsified retry deadline in %v, want 1m", next)
+	}
+	if ran.Load() != 0 {
+		t.Fatal("falsified closure retried inside the slow backoff window")
+	}
+	e.clock.Store(time.Hour.Milliseconds())
+	if next := e.step(cfg); next != 0 {
+		t.Fatalf("successful slow retry scheduled another probe in %v", next)
+	}
+	if ran.Load() != 1 {
+		t.Fatalf("slow retry ran %d probes, want 1", ran.Load())
+	}
+	if len(e.closed()) != 0 {
+		t.Fatal("healthy same-input re-probe did not reopen the backend")
+	}
+	e.wantTriggers("closing-outcome", "falsified-by-repeat", "backoff")
 }
 
 func TestClosedBackendProbeGoodRunBetweenClosuresIsNotFalsified(t *testing.T) {

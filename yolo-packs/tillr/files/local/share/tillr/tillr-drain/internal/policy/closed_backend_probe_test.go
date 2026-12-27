@@ -24,7 +24,11 @@ func TestDecideClosedProbeTriggers(t *testing.T) {
 		{"prior reopen under other inputs is not a repeat", closedProbeFacts{Prior: &priorReopen{RunID: "r0", Digest: "d0"}}, "d1", ProbeTriggerClosingOutcome, 0},
 		{"auth failure still waits for backoff", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerClosingOutcome, "d1", "403 forbidden", now)}}, "d1", "", time.Minute},
 		{"input change", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerClosingOutcome, "d1", "403 forbidden", now)}}, "d2", ProbeTriggerInputChange, 0},
-		{"falsified closure waits for inputs", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerFalsified, "d1", "", now)}}, "d1", "", 0},
+		{"falsified closure waits one hour", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerFalsified, "d1", "", now)}}, "d1", "", time.Hour},
+		{"falsified retry due", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerFalsified, "d1", "", now.Add(-time.Hour))}}, "d1", ProbeTriggerBackoff, 0},
+		{"falsified retries double", closedProbeFacts{Probes: []probeFact{
+			failedProbe(ProbeTriggerFalsified, "d1", "", now.Add(-time.Hour)),
+			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-time.Minute))}}, "d1", "", 2*time.Hour - time.Minute},
 		{"transient waits out first backoff", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerClosingOutcome, "d1", "connection reset", now)}}, "d1", "", time.Minute},
 		{"transient backoff due", closedProbeFacts{Probes: []probeFact{failedProbe(ProbeTriggerClosingOutcome, "d1", "503 service unavailable", now.Add(-time.Minute))}}, "d1", ProbeTriggerBackoff, 0},
 		{"second backoff is 5m", closedProbeFacts{Probes: []probeFact{
@@ -35,6 +39,11 @@ func TestDecideClosedProbeTriggers(t *testing.T) {
 			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-time.Hour)),
 			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-time.Hour)),
 			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-time.Hour))}}, "d1", ProbeTriggerBackoff, 0},
+		{"falsified retry caps at six hours", closedProbeFacts{Probes: []probeFact{
+			failedProbe(ProbeTriggerFalsified, "d1", "", now.Add(-10*time.Hour)),
+			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-10*time.Hour)),
+			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now.Add(-10*time.Hour)),
+			failedProbe(ProbeTriggerBackoff, "d1", "timeout", now)}}, "d1", "", 6 * time.Hour},
 	}
 	for _, c := range cases {
 		trigger, wait := decideClosedProbe(c.facts, c.digest, "", "", now)
