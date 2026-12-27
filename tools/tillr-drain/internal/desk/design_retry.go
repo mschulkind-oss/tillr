@@ -121,9 +121,9 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 	case c.TriageVersion != "":
 		return nil, drainmodel.Usagef("run %q is a triage run of item %q's request: a triage conflict is raised again when the request changes. %s", req.RunID, req.ItemID, TriageConflictRemedy(r, req.ItemID))
 	case (c.Status == "owner" || c.Status == "whale") && c.DesignRunID == req.RunID:
+		// Legacy store rows remain explicitly retryable by their named design run.
 	case (c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner") && c.DesignRunID == req.RunID:
-		// The planner holds this conflict for the whale or the owner, never for the design
-		// seat (conflictDecision), so no one else moves it: the retry raises it again.
+		// Legacy waiter rows are read for compatibility; new escalations route to design or a typed drain fault.
 	case (c.Status == "owner" || c.Status == "whale" || ((c.Status == "raised" || c.Status == "awaiting") && (c.WaitingOn == "whale" || c.WaitingOn == "owner"))) && c.DesignRunID != "":
 		return nil, drainmodel.Usagef("design run %q is not the one item %q's conflict %s now names: that is design run %s. The accepted command: %s", req.RunID, req.ItemID, c.ConflictID, c.DesignRunID, RetryCommand(req.ItemID, c.DesignRunID, ""))
 	case (c.Status == "raised" || c.Status == "awaiting") && (clearableFault || nodeFailed):

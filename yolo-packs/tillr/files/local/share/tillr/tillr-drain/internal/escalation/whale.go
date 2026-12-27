@@ -40,13 +40,13 @@ type Route struct {
 	Mover     string
 }
 
-// RouteEscalation walks conflict failures to the whale. The question exception is
-// not an owner conflict: it points at a committed OQ-* and is held as question-open.
+// RouteEscalation sends unresolved conflicts to the design seat. A committed OQ-*
+// remains a question hold; other failures must be diagnosed into a typed drain route.
 func RouteEscalation(in Input) Route {
 	if in.Question {
 		return Route{Status: "question", WaitingOn: Owner, Mover: ""}
 	}
-	return Route{Status: Whale, WaitingOn: Whale, Mover: Whale}
+	return Route{Status: "raised", WaitingOn: "design", Mover: ""}
 }
 
 // WhaleActive reports whether a whale session is attached: some delivery_cursors

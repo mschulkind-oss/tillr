@@ -29,9 +29,8 @@ func (l *Loop) designBlockRevision(ctx context.Context, c item.Conflict) string 
 	return evidenceDigest(item.DefinitionBodyContent(c.BodyRef, c.ItemID, []byte(raw)), "")
 }
 
-// routeDesignRepeat moves a conflict to whale (if active) else owner on an identical
-// repeat: the conflict names the latest design run, so `tillr drain retry --run` accepts
-// it, and the mark records the repeat in place of a re-raise.
+// routeDesignRepeat keeps an identical repeat with design for diagnosis; an owner
+// decision must become a committed OQ-* rather than a person-waiting conflict.
 func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *designUnanswered, earlier string) {
 	var reports reportBuffer
 	l.routeDesignRepeatTo(ctx, c, mark, earlier, &reports)
@@ -42,10 +41,8 @@ func (l *Loop) routeDesignRepeat(ctx context.Context, c *item.Conflict, mark *de
 // reports so a caller inside a WriteTx callback emits it only after the commit.
 func (l *Loop) routeDesignRepeatTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, earlier string, reports *reportBuffer) {
 	c.Text += "\n\n" + designRepeatQuestion(*c, *mark, earlier)
-	if err := l.routeEscalation(ctx, c, false); err != nil {
-		route := escalation.RouteEscalation(escalation.Input{})
-		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-	}
+	route := escalation.RouteEscalation(escalation.Input{})
+	c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	c.DesignRunID = mark.RunID
 	mark.Reraised, mark.Repeat, mark.RepeatOf = false, true, earlier
 	reports.addf("loop: %s conflict %s goes to %s: design run %s ended exactly as design run %s did\n", c.ItemID, c.ConflictID, c.WaitingOn, mark.RunID, earlier)
@@ -90,8 +87,8 @@ func itemSpendTextOf(tx *store.Reader, itemID string) string {
 	return out
 }
 
-// routeDesignCycleCeiling moves a conflict to the whale (if active) else owner when its
-// reraise allowance is spent, in place of another design run. spend is the item's spend text.
+// routeDesignCycleCeiling keeps an exhausted design conflict on the design route instead
+// of creating a person-waiting conflict. spend is the item's spend text.
 func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string) {
 	var reports reportBuffer
 	l.routeDesignCycleCeilingTo(ctx, c, mark, spent, spend, &reports)
@@ -102,10 +99,8 @@ func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, ma
 // line in reports so a caller inside a WriteTx callback emits it only after the commit.
 func (l *Loop) routeDesignCycleCeilingTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string, reports *reportBuffer) {
 	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, spent, spend)
-	if err := l.routeEscalation(ctx, c, false); err != nil {
-		route := escalation.RouteEscalation(escalation.Input{})
-		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-	}
+	route := escalation.RouteEscalation(escalation.Input{})
+	c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	c.DesignRunID = mark.RunID
 	mark.Reraised = false
 	mark.CycleCeiling = true

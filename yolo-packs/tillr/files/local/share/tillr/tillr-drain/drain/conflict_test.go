@@ -310,10 +310,10 @@ func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, resu
 			return err
 		}
 		c := conflicts[id]
-		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" || c.RunID != lastRun {
-			return fmt.Errorf("final conflict = %+v, want whale mover on %s", c, lastRun)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || c.RunID != lastRun {
+			return fmt.Errorf("final conflict = %+v, want raised/design on %s", c, lastRun)
 		}
-		want := drain.ReasonConflictWhale
+		want := drain.ReasonConflictDesign
 		if trippedBy != "" {
 			want = cb.Reason()
 		}

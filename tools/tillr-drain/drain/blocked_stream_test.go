@@ -15,7 +15,7 @@ func piBlockedStream(text string) string {
 	return counting + fmt.Sprintf("printf '%%s\\n' '%s'\n", raw)
 }
 
-func TestPiStructuredBlockedReportsReachDesignAndOwner(t *testing.T) {
+func TestPiStructuredBlockedReportsReachDesignWithoutWhaleConflict(t *testing.T) {
 	f := blockedRouteFixture(t, piBlockedStream("Conflict: c1 contradicts the API\nOBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: c1 contradicts the API"), piBlockedStream("Conflict: c1 requires an owner ruling\nNEXT-ACTOR: owner"))
 	extractor, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "pi", "extract-report"))
 	if err != nil {
@@ -34,8 +34,8 @@ func TestPiStructuredBlockedReportsReachDesignAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Dispatched != 2 || !strings.Contains(result.Detail, "conflict-whale") {
-		t.Fatalf("result %+v", result)
+	if result.Dispatched != 2 || strings.Contains(result.Detail, "conflict-whale") {
+		t.Fatalf("result %+v: expected design dispatch and no new conflict-whale hold", result)
 	}
 	if countMatching(lines(t, f.count), "gate") != 0 {
 		t.Fatal("blocked JSON reached gate")

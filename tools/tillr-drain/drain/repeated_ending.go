@@ -314,11 +314,9 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 		if err != nil {
 			return err
 		}
-		// Requests have no block by design; route to designer first (to amend or
-		// split via obstacle_amendment.go), then to whale/owner if design already ran
-		// or no design seat is configured. Non-request items without a block (such as
-		// comment items, which already run on the design seat) have no block to amend
-		// and escalate to whale/owner directly.
+		// Requests have no block by design; route to design to amend or split
+		// via obstacle_amendment.go. Non-request items without a block (such as
+		// comment items) stay on the same typed design route.
 		if !isRequest || sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
 			route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
 			c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
@@ -340,11 +338,11 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	} else if sf.noDesignSeat {
-		// A design conflict with no design seat routes to whale (if active) else owner,
-		// who can diagnose/re-bind policy or name a design seat.
+		// The planner's typed no-policy hold exposes that no design seat can diagnose
+		// this repeat; it must not fall through to a person-waiting conflict.
 		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
 		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-		c.Text += "\n\nThe backend policy names no design seat, so no seat can diagnose this repeat, and it routes to " + route.WaitingOn + "."
+		c.Text += "\n\nThe backend policy names no design seat, so the planner holds this conflict on its typed no-policy route."
 	}
 	hasLanded, err := obstacles.HasLanded(tx.Reader(), sf.itemID)
 	if err != nil {

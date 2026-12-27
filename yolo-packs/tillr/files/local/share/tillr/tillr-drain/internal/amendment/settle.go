@@ -565,9 +565,9 @@ func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, des
 		ItemID:          call.ItemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "whale",
-		WaitingOn:       "whale",
-		Mover:           "whale",
+		Status:          "raised",
+		WaitingOn:       "design",
+		Mover:           "",
 		DesignRunID:     designRunID,
 		BlockedCriteria: []string{},
 	}, at)

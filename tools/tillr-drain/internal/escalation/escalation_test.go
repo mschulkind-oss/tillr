@@ -84,11 +84,11 @@ func TestHandlerRefBoundRejectsNilAndNonFunctions(t *testing.T) {
 
 func TestBoundaryNoSplitPresentationFollowsTheLadder(t *testing.T) {
 	class, _, mover := BoundaryNoSplitPresentation(RouteEscalation(Input{Whale: true}), "item-x", "")
-	if class != "waits on work" || !strings.HasPrefix(mover, "whale; ") {
+	if class != "waits on work" || !strings.HasPrefix(mover, "design; ") || !strings.Contains(mover, "OQ-*") {
 		t.Errorf("whale active: %q, %q", class, mover)
 	}
 	class, _, mover = BoundaryNoSplitPresentation(RouteEscalation(Input{}), "item-x", "")
-	if class != "waits on work" || !strings.HasPrefix(mover, "whale; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
+	if class != "waits on work" || !strings.HasPrefix(mover, "design; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
 		t.Errorf("no whale: %q, %q", class, mover)
 	}
 }

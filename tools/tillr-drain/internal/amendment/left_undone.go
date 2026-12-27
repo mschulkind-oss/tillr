@@ -222,7 +222,7 @@ func LeftUndoneBriefTask(ctx LeftUndoneBriefContext) string {
 			"End with one of:\n"+
 			"1. If every entry stands: write `amendment-statement.json` (`item.AmendmentStatement`) to `%s` (and optionally `%s` marking each entry `\"stands\"`). If F1 assigns a design-seat share under `docs/` (such as updating a `docs/design/` doc or slice table), you must either commit that `docs/` edit on this lane before ending, defer it via `deferred_cases` in `amendment-statement.json`, or split ownership via `split-statement.json` in `%s` (instead of `amendment-statement.json`).\n"+
 			"2. If any entry is rejected: write `%s` (exact shape `%s`) marking rejected entries `\"rejected\"` with actionable findings for the worker (and `amendment-statement.json` too if any other entry stood).\n"+
-			"3. If a genuine owner choice remains, amend the owning `status: draft` (`stage: DESIGN`) design under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to conflict-whale or drain.",
+			"3. If a genuine owner choice remains, amend the owning `status: draft` (`stage: DESIGN`) design under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to a typed drain-handled reason or deduplicated repair item.",
 		len(ctx.Entries), pluralEntry(len(ctx.Entries)), amendPath, ansPath, filepath.Join(ctx.DurableDir, SplitStatementFile), ansPath, LeftUndoneAnswerSchema(),
 	)
 }
@@ -456,9 +456,9 @@ func MarkLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, designRunID 
 		ItemID:          itemID,
 		RunID:           designRunID,
 		Text:            text,
-		Status:          "whale",
-		WaitingOn:       "whale",
-		Mover:           "whale",
+		Status:          "raised",
+		WaitingOn:       "design",
+		Mover:           "",
 		DesignRunID:     designRunID,
 		BlockedCriteria: []string{},
 	}, at)

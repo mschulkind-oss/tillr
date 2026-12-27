@@ -174,8 +174,8 @@ func TestMarkLeftUndoneOwner(t *testing.T) {
 			return err
 		}
 		c := cs[itemID]
-		if c.Status != "whale" || c.WaitingOn != "whale" || !strings.Contains(c.Text, "Vantage OQ-*") {
-			t.Fatalf("got Status=%q WaitingOn=%q Text=%q, want whale with OQ instruction", c.Status, c.WaitingOn, c.Text)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || !strings.Contains(c.Text, "Vantage OQ-*") {
+			t.Fatalf("got Status=%q WaitingOn=%q Mover=%q Text=%q, want raised/design with OQ instruction", c.Status, c.WaitingOn, c.Mover, c.Text)
 		}
 		return nil
 	}); err != nil {
@@ -218,8 +218,8 @@ func TestMarkCallOwner(t *testing.T) {
 			return err
 		}
 		c := cs[itemID]
-		if c.Status != "whale" || c.WaitingOn != "whale" || !strings.Contains(c.Text, "Vantage OQ-*") {
-			t.Fatalf("got Status=%q WaitingOn=%q Text=%q, want whale with OQ instruction", c.Status, c.WaitingOn, c.Text)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || !strings.Contains(c.Text, "Vantage OQ-*") {
+			t.Fatalf("got Status=%q WaitingOn=%q Mover=%q Text=%q, want raised/design with OQ instruction", c.Status, c.WaitingOn, c.Mover, c.Text)
 		}
 		return nil
 	}); err != nil {

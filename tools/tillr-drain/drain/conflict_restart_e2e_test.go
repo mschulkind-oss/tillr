@@ -42,7 +42,7 @@ func (s *briefCapturingStager) Stage(ctx context.Context, spec drain.StageSpec) 
 	return nil
 }
 
-// TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOwner tests
+// TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdRoutesToDesign tests
 // D-JL12 end-to-end through Loop.Run with a two-stage workflow (plan -> build) and real
 // LaneStager brief rendering:
 //   - stage 2 (build) hits squash-conflict on moved trunk, then two returned build
@@ -51,9 +51,9 @@ func (s *briefCapturingStager) Stage(ctx context.Context, spec drain.StageSpec) 
 //     a fresh attempt starting at stage 1 (plan), whose rendered brief carries body_ref,
 //     states the earlier attempt conflicted twice, names base.txt, and omits conflict-fix
 //     instructions and markers;
-//   - the fresh attempt's conflict parks for the whale even with a body_ref and design
-//     seat present, while the fourth charge makes the breaker the binding hold.
-func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOwner(t *testing.T) {
+//   - the fresh attempt's conflict returns to design even with a body_ref, while the
+//     fourth charge makes the breaker the binding hold.
+func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdRoutesToDesign(t *testing.T) {
 	adapter := stub(t, "adapter", counting+`case "$TILLR_RUN_ID" in
  *-n1)
   printf 'RESULT: done\n'

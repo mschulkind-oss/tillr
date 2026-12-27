@@ -605,12 +605,11 @@ func TestContractEveryNonTerminalStateHasExecutableHandler(t *testing.T) {
 		t.Errorf("terminal conflict status \"closed\" should not appear in ConflictStateHandlers")
 	}
 	whaleRoute := escalation.RouteEscalation(escalation.Input{Whale: true})
-	ownerRoute := escalation.RouteEscalation(escalation.Input{Whale: false})
-	if whaleRoute.WaitingOn != escalation.Whale || whaleRoute.Status != "whale" {
-		t.Errorf("active whale route = %+v, want waiting_on=%q status=\"whale\"", whaleRoute, escalation.Whale)
-	}
-	if ownerRoute.WaitingOn != escalation.Whale || ownerRoute.Status != "whale" {
-		t.Errorf("no-whale route = %+v, want waiting_on=%q status=\"whale\"", ownerRoute, escalation.Whale)
+	noWhaleRoute := escalation.RouteEscalation(escalation.Input{Whale: false})
+	for name, route := range map[string]escalation.Route{"whale attached": whaleRoute, "no whale": noWhaleRoute} {
+		if route.WaitingOn != "design" || route.Status != "raised" || route.Mover != "" {
+			t.Errorf("%s route = %+v, want raised/design without a person waiter", name, route)
+		}
 	}
 	if drain.ReasonConflictWhale == drain.ReasonConflictOwner {
 		t.Errorf("ReasonConflictWhale (%q) must be distinct from ReasonConflictOwner (%q)", drain.ReasonConflictWhale, drain.ReasonConflictOwner)

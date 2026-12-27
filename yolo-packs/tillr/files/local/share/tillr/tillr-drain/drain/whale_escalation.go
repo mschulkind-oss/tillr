@@ -53,7 +53,8 @@ func whaleEscalationTrigger(d Decision) string {
 	if rule == holdrules.Unknown || rule.HandlerID != "rung:whale" {
 		return ""
 	}
-	// An explicit conflict already has a durable whale lifecycle and watch rule.
+	// Historical conflicts already have a durable whale lifecycle and watch rule;
+	// new escalation code does not emit this legacy reason.
 	if holdrules.BaseReason(d.Reason) == "conflict-whale" {
 		return ""
 	}

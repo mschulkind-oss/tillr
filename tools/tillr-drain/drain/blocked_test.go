@@ -365,7 +365,7 @@ func TestReportedBlockFirstConflictRoutingMatrix(t *testing.T) {
 			wantStatus:    "raised",
 			wantWaitingOn: "design",
 			wantMover:     "",
-			wantSeat:      "whale",
+			wantSeat:      "drain",
 		},
 		{
 			name:          "zero-settled-decisions",
@@ -515,7 +515,7 @@ func TestConflictDecisionWhaleHoldIsDistinctFromOwner(t *testing.T) {
 	}
 }
 
-func TestConflictDecisionGeneratedItemWithoutRequestWordsHoldsForWhale(t *testing.T) {
+func TestConflictDecisionGeneratedItemWithoutRequestWordsGetsTypedDrainHold(t *testing.T) {
 	t.Parallel()
 	lanes := []string{"lane-1"}
 	p := &planner{
@@ -536,9 +536,40 @@ func TestConflictDecisionGeneratedItemWithoutRequestWordsHoldsForWhale(t *testin
 		WaitingOn:  "design",
 	}
 	d := p.ConflictDecision(itemRow{ItemID: "slow-check-abc123", IntakeSource: item.IntakeSourceGenerated}, c)
-	if d.Action != ActionHold || d.Seat != "whale" || d.Reason != ReasonConflictWhale {
-		t.Fatalf("generated item conflict decision = %+v, want hold/whale/%s", d, ReasonConflictWhale)
+	if d.Action != ActionHold || d.Seat != "drain" || d.Reason != ReasonSettleFailed {
+		t.Fatalf("generated item conflict decision = %+v, want hold/drain/%s", d, ReasonSettleFailed)
 	}
+}
+
+func TestRouteEscalationUsesTypedDrainFaultOrDesignQuestion(t *testing.T) {
+	t.Run("machinery gets drain fault", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		c := item.Conflict{ConflictID: "conflict-a", ItemID: "item-a", RunID: "run-a", Text: "repeat failure"}
+		if err := l.routeEscalation(context.Background(), &c, false); err != nil {
+			t.Fatal(err)
+		}
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("conflict = %+v, want raised/design", c)
+		}
+		fault, ok := faultOf(t, f, "item-a")
+		if !ok || fault.Reason != ReasonSettleFailed || fault.RunID != "run-a" {
+			t.Fatalf("fault = (%v, %+v), want typed drain settlement fault", ok, fault)
+		}
+	})
+
+	t.Run("policy question stays with design", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		c := item.Conflict{ConflictID: "conflict-a", ItemID: "item-a", RunID: "run-a", Text: "unresolved product choice"}
+		if err := l.routeEscalation(context.Background(), &c, true); err != nil {
+			t.Fatal(err)
+		}
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("conflict = %+v, want raised/design", c)
+		}
+		if fault, ok := faultOf(t, f, "item-a"); ok {
+			t.Fatalf("policy question created machine fault: %+v", fault)
+		}
+	})
 }
 
 // An item with a raised design conflict and an unlanded blocked_by dependency holds on the
@@ -565,10 +596,10 @@ func TestConflictHoldsBehindUnlandedBlockedByDependency(t *testing.T) {
 	}
 }
 
-func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
+func TestReportedBlockEscalationsRouteToDesign(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("design-run triage fallthrough routes to whale when active else owner", func(t *testing.T) {
+	t.Run("design-run triage fallthrough routes to design", func(t *testing.T) {
 		for _, whale := range []bool{true, false} {
 			f, l, id := provenanceFixture(t, false, "")
 			attachForegroundWatch(t, f, whale)
@@ -592,14 +623,13 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing conflict")
 			}
-			want := "whale"
-			if c.Status != want || c.WaitingOn != want || c.Mover != want {
-				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want raised/design", whale, c.Status, c.WaitingOn, c.Mover)
 			}
 		}
 	})
 
-	t.Run("repeatedAnsweredObstacle routes non-owner to whale when active else owner", func(t *testing.T) {
+	t.Run("repeatedAnsweredObstacle routes to design", func(t *testing.T) {
 		for _, whale := range []bool{true, false} {
 			f, l, id := provenanceFixture(t, false, "")
 			attachForegroundWatch(t, f, whale)
@@ -626,28 +656,26 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing conflict")
 			}
-			want := "whale"
-			if c.Status != want || c.WaitingOn != want || c.Mover != want {
-				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want raised/design", whale, c.Status, c.WaitingOn, c.Mover)
 			}
 		}
 	})
 
-	t.Run("routeDesignRepeat routes to whale when active else owner", func(t *testing.T) {
+	t.Run("routeDesignRepeat routes to design", func(t *testing.T) {
 		for _, whale := range []bool{true, false} {
 			f, l, id := provenanceFixture(t, false, "")
 			attachForegroundWatch(t, f, whale)
 			c := item.Conflict{ConflictID: "c-rep", ItemID: id, Status: "raised", WaitingOn: "design"}
 			mark := designUnanswered{RunID: "run-d2", Cause: designCauseMissingActor}
 			l.routeDesignRepeat(ctx, &c, &mark, "run-d1")
-			want := "whale"
-			if c.Status != want || c.WaitingOn != want || c.Mover != want {
-				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want %q", whale, c.Status, c.WaitingOn, c.Mover, want)
+			if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+				t.Fatalf("whale=%v: got Status=%q WaitingOn=%q Mover=%q, want raised/design", whale, c.Status, c.WaitingOn, c.Mover)
 			}
 		}
 	})
 
-	t.Run("recordSecondFailure routes remote sync and forceOwner to whale when active", func(t *testing.T) {
+	t.Run("recordSecondFailure routes to design", func(t *testing.T) {
 		f, l, id := provenanceFixture(t, false, "")
 		attachForegroundWatch(t, f, true)
 		fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -666,8 +694,8 @@ func TestReportedBlockWhaleAndDesignerFirstMigration(t *testing.T) {
 		if !ok {
 			t.Fatal("missing conflict")
 		}
-		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
-			t.Fatalf("got Status=%q WaitingOn=%q Mover=%q, want whale", c.Status, c.WaitingOn, c.Mover)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("got Status=%q WaitingOn=%q Mover=%q, want raised/design", c.Status, c.WaitingOn, c.Mover)
 		}
 	})
 }

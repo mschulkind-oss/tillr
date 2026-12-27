@@ -77,8 +77,8 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 	case (row.IntakeSource == item.IntakeSourceGenerated || IsGeneratedItem(row.ItemID)) && !p.FiledRequests[row.ItemID]:
 		d.Action = ActionHold
 		d.From = "held"
-		d.Seat = "whale"
-		d.Reason = ReasonConflictWhale
+		d.Seat = "drain"
+		d.Reason = ReasonSettleFailed
 		d.DeferredBy = c.DesignRunID
 		if d.DeferredBy == "" {
 			d.DeferredBy = c.RunID
@@ -133,7 +133,7 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		// An interrupted run wrote no mark and resumes its session, so it is never held.
 		if move == nil && !interrupted {
 			if prior, repeat := designDigestRepeatHold(p, row.ItemID, c); repeat {
-				d.Seat, d.Reason, d.DeferredBy = "whale", ReasonConflictWhale, prior
+				d.Seat, d.Reason, d.DeferredBy = "drain", ReasonSettleFailed, prior
 				break
 			}
 		}
@@ -424,8 +424,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 					return err
 				}
 				c.DesignRunID = d.RunRequest.RunID
-				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-				c.Text += "\n\nThe design seat still returned an owner request without a committed Vantage OQ. Route the failure to the whale; do not emit an owner hold."
+				if err := l.routeEscalation(ctx, &c, false); err != nil {
+					return err
+				}
+				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
 				// with no owner act and no design commit.
@@ -586,8 +588,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		} else if designNextActor(text) == DesignNextOwner || (d.Seat == "design" && obstacle.Kind == ObstacleOwner) {
 			if d.Seat == "design" {
 				c.DesignRunID = d.RunRequest.RunID
-				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ; route it to the whale."
+				if err := l.routeEscalation(ctx, &c, false); err != nil {
+					return err
+				}
+				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			} else if hasDesignSeat {
 				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
@@ -612,8 +616,10 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			return err
 		}
 		c.DesignRunID = d.RunRequest.RunID
-		c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ; route it to the whale."
+		if err := l.routeEscalation(ctx, &c, false); err != nil {
+			return err
+		}
+		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
 		if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
 			if hasDesignSeat {
@@ -704,11 +710,19 @@ func (l *Loop) foregroundWatchAttached(ctx context.Context) (bool, error) {
 }
 
 func (l *Loop) routeEscalation(ctx context.Context, c *item.Conflict, ownerOnly bool) error {
-	attached, err := l.foregroundWatchAttached(ctx)
-	if err != nil {
-		return err
+	if !ownerOnly {
+		// Mechanical and repeat conflicts need a typed drain-owned clearing path;
+		// the conflict remains available for diagnosis after that fault is cleared.
+		runID := c.DesignRunID
+		if runID == "" {
+			runID = c.RunID
+		}
+		if err := l.holdItemFault(ctx, Candidate{ItemID: c.ItemID, RunID: runID}, ReasonSettleFailed,
+			"conflict "+c.ConflictID+" needs drain diagnosis: "+c.Text); err != nil {
+			return err
+		}
 	}
-	route := escalation.RouteEscalation(escalation.Input{OwnerOnly: ownerOnly, Whale: attached})
+	route := escalation.RouteEscalation(escalation.Input{OwnerOnly: ownerOnly})
 	c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
 	return nil
 }

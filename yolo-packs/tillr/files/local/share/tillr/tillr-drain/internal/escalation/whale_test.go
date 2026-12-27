@@ -17,9 +17,9 @@ func TestRouteEscalation(t *testing.T) {
 		in   Input
 		want Route
 	}{
-		{"whale active", Input{Whale: true}, Route{"whale", "whale", "whale"}},
-		{"no whale stays on the whale", Input{}, Route{"whale", "whale", "whale"}},
-		{"owner-only legacy input stays on the whale", Input{OwnerOnly: true, Whale: true}, Route{"whale", "whale", "whale"}},
+		{"whale active does not change the route", Input{Whale: true}, Route{"raised", "design", ""}},
+		{"no whale routes to design", Input{}, Route{"raised", "design", ""}},
+		{"owner policy routes to design", Input{OwnerOnly: true, Whale: true}, Route{"raised", "design", ""}},
 		{"committed question uses question route", Input{Question: true}, Route{"question", "owner", ""}},
 	} {
 		if got := RouteEscalation(tc.in); got != tc.want {

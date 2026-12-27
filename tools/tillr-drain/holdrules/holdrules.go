@@ -283,8 +283,9 @@ var Rules = map[string]Rule{
 	"design-under-comment": {"waits on work", "queue", "the comment item", HandlerDrain, "drain:awaitDependency", "Waiting on a related design comment item", BucketWaiting, MoverDrain},
 	"conflict-owner":       {"needs you", "queue", "owner", HandlerOwner, "rung:owner:decision", "Waiting on your decision to resolve a conflict", BucketFaulted, MoverMechanic},
 	"workflow-size-budget": {"needs you", "queue", "owner; raise graph_policy.max_expanded_nodes in the charter or shrink the item's workflow", HandlerOwner, "rung:owner:decision", "Expanded workflow exceeds the charter's node size budget", BucketFaulted, MoverDrain},
-	"conflict-whale":       {"waits on work", "queue", "whale", HandlerWhale, "rung:whale", "Waiting on coordinator to resolve a conflict", BucketFaulted, MoverMechanic},
-	"conflict-answered":    {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolved; ready to resume", BucketReady, MoverDrain},
+	// History only: new conflicts route to design questions or typed drain-owned faults.
+	"conflict-whale":    {"waits on work", "queue", "whale", HandlerWhale, "rung:whale", "Waiting on coordinator to resolve a conflict", BucketFaulted, MoverMechanic},
+	"conflict-answered": {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Conflict resolved; ready to resume", BucketReady, MoverDrain},
 	"restaged: the earlier run's base lacked what made the item ready":              {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Restaged onto a newer base; ready to run", BucketReady, MoverDrain},
 	"restarted in a fresh session: the earlier session repeated one identical call": {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Restarting in a fresh session after a stuck loop", BucketReady, MoverDrain},
 	"failover: the earlier sessions repeated one identical call":                    {"ready", "queue", "the next pass", HandlerDrain, "drain:dispatchReady", "Switching to backup model after a stuck loop", BucketReady, MoverDrain},

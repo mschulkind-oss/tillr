@@ -1980,7 +1980,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					// Without a workflow there is nothing to release below. Keep the
 					// candidate for design review rather than judging it before the owner answers.
 					if escalationBlocked && len(entries) > 0 && decision.Action == runhistory.ActionJudge && work.Decision.Workflow == nil {
-						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, drainmodel.ReasonConflictWhale
+						decision.To, decision.Action, decision.Reason = "", drainmodel.ActionHold, runhistory.ReasonSettleFailed
 						identifyDecision(&decision)
 					}
 					if len(entries) > 0 && canReview && (decision.Action == runhistory.ActionJudge || (policyPkg.IsDispatchAction((decision).Action) && (evaluatorNode(decision) || judgeStageNext(decision)))) {
@@ -2954,9 +2954,8 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 						decision.Action = drainmodel.ActionHold
 						decision.RunRequest = nil
 						if cause == conflictOwnerHoldCause {
-							// Preserve the repeat condition as a legacy conflict input, but never
-							// emit another owner hold.
-							decision.Reason = drainmodel.ReasonConflictWhale
+							// Preserve the repeat condition as a typed drain-handled settlement hold.
+							decision.Reason = runhistory.ReasonSettleFailed
 						} else {
 							decision.Reason = runhistory.ReasonSettleFailed + ": " + refErr.Error()
 						}

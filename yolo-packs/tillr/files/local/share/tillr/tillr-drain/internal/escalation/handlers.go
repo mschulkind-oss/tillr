@@ -68,14 +68,10 @@ func NoSplitFenceRemedy(itemID, intakeSource string) string {
 }
 
 // BoundaryNoSplitPresentation is how a boundary-scope-escape hold reads once the
-// design seat has answered SPLIT-ANSWER: no-split: the candidate is cohesive and the
-// item's fence cannot hold it, so the hold climbs the ladder past the designer to
-// the whale when one is active and to the owner otherwise. intakeSource is the item's
-// intake_source (empty when unknown); see NoSplitFenceRemedy.
-func BoundaryNoSplitPresentation(route Route, itemID, intakeSource string) (class, where, mover string) {
+// design seat has answered SPLIT-ANSWER: no-split. It remains with design to resolve
+// from settled policy or record a contextualized OQ-*; it never becomes a direct owner hold.
+// intakeSource is the item's intake_source (empty when unknown); see NoSplitFenceRemedy.
+func BoundaryNoSplitPresentation(_ Route, itemID, intakeSource string) (class, where, mover string) {
 	fix := NoSplitFenceRemedy(itemID, intakeSource)
-	if route.WaitingOn == Whale {
-		return "waits on work", "fence", "whale; " + fix + "; promoted to the owner if the whale does not act within the escalation bound"
-	}
-	return "needs you", "fence", "owner; " + fix
+	return "waits on work", "fence", "design; " + fix + "; record a contextualized OQ-* for any genuine owner decision"
 }

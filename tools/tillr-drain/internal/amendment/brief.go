@@ -30,7 +30,7 @@ func BriefTask(ctx BriefContext) string {
 			"2. Write a split statement JSON (`item.SplitStatement`) to `%s` when F5 holds or the candidate must be carved.\n"+
 			"3. Answer no-change when the request is right as written by ending your report with:\n"+
 			"   NO-AMENDMENT: <non-empty reason>\n"+
-			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap then holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to conflict-whale or drain.",
+			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author and commit a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. The roadmap then holds on question-open; never emit conflict-owner or obstacle-owner. Route access and machinery failures to a typed drain-handled reason or deduplicated repair item.",
 		ctx.Call.CallID, ctx.Call.Caller, strings.Join(ctx.Call.Flaws, ", "), amendPath, splitPath,
 	)
 }

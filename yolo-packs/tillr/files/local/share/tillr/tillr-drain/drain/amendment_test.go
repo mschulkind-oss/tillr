@@ -279,8 +279,8 @@ func TestRewriteCallSettleAllFourAnswersAndMalformedReturn(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if conflicts[itemID].WaitingOn != "whale" {
-				t.Fatalf("expected whale conflict, got %+v", conflicts[itemID])
+			if conflicts[itemID].Status != "raised" || conflicts[itemID].WaitingOn != "design" || conflicts[itemID].Mover != "" {
+				t.Fatalf("expected raised/design conflict, got %+v", conflicts[itemID])
 			}
 			return nil
 		}); err != nil {
@@ -702,8 +702,8 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		before := countStoreEvents(t, f.storePath, dispatchStartedKind, "")
 		for range 2 {
 			p := decisionFor(t, l, itemID)
-			if p.decision.Action != ActionHold || p.decision.Reason != ReasonConflictWhale {
-				t.Fatalf("expected whale hold, got %s %s", p.decision.Action, p.decision.Reason)
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonSettleFailed {
+				t.Fatalf("expected typed settlement hold, got %s %s", p.decision.Action, p.decision.Reason)
 			}
 			if p.work == nil || p.work.Candidate == nil || p.work.Candidate.HeadSHA != head || p.work.Candidate.RunID != runID {
 				t.Fatalf("lost pending candidate: %+v", p.work)
@@ -910,8 +910,8 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 				return err
 			}
 			c, ok := conflicts[itemID]
-			if !ok || c.WaitingOn != "whale" {
-				t.Fatalf("expected whale conflict hold, got %+v", conflicts)
+			if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+				t.Fatalf("expected raised/design conflict, got %+v", conflicts)
 			}
 			return nil
 		}); err != nil {

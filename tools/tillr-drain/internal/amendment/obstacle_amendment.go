@@ -24,7 +24,7 @@ func ObstacleBriefTask(c item.Conflict, conflictJSONPath, durableDir string) str
 			"1. Write an amendment statement JSON (`item.AmendmentStatement`) to `%s` (naming any changed `design_sections` when a docs/ design document also changed).\n"+
 			"2. Write a split statement JSON (`item.SplitStatement`) to `%s` when F5 holds.\n"+
 			"3. End with `NO-AMENDMENT: <reason>` (or `NEXT-ACTOR: build`) when the request stands as written.\n"+
-			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. Commit the design and let the roadmap hold on question-open; never emit conflict-owner or obstacle-owner. Route access, infrastructure, and repeat-contradiction failures to conflict-whale or drain.",
+			"4. When the request collides with standing rulings or needs an owner product decision, amend the owning design or author a `status: draft` (`stage: DESIGN`) design doc under `docs/design/` with contextualized Vantage `OQ-*` open questions. Commit the design and let the roadmap hold on question-open; never emit conflict-owner or obstacle-owner. Route access, infrastructure, and repeat-contradiction failures to a typed drain-handled reason or deduplicated repair item.",
 		c.ConflictID, c.RunID, conflictJSONPath, amendPath, splitPath,
 	)
 }

@@ -21,7 +21,7 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 	}{
 		{"definition/tillr-watch-distinct-evidence", "definition", "CRITERIA: c1\nEVIDENCE: the design doesn't say how status distinguishes a killed watcher from an idle one", "CRITERIA: c1\nEVIDENCE: launch examples omit required --store and --rules", "design", false},
 		{"definition/different-criteria", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c2\nEVIDENCE: first count", "design", false},
-		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "whale", true},
+		{"definition/repeated-evidence", "definition", "CRITERIA: c1\nEVIDENCE: first count", "CRITERIA: c1\nEVIDENCE: first\n  count", "drain", true},
 		{"owner/repeated-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the branch?", "design", true},
 		{"owner/different-question", "owner", "QUESTION: publish the branch?", "QUESTION: publish the other branch?", "design", false},
 	} {
@@ -54,7 +54,7 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 			settleReport(t, f, l, nextWork, report(tc.next))
 			l.cfg.Policy.Seats["design"] = "fixture"
 			next, _ := conflictOf(t, f, "item-a")
-			if tc.waiter == "design" {
+			if tc.waiter == "design" || tc.waiter == "drain" {
 				if next.Status != "raised" || next.WaitingOn != "design" || (strings.Contains(next.Text, repeatedObstacleMarker) != tc.repeated) {
 					t.Fatalf("new obstacle not raised for design: %+v", next)
 				}
@@ -66,6 +66,10 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 				if d.Action != ActionDispatch || d.Seat != "design" {
 					t.Fatalf("different obstacle should dispatch design: %+v", d)
 				}
+			} else if tc.waiter == "drain" {
+				if d.Action != ActionHold || d.Reason != ReasonSettleFailed {
+					t.Fatalf("repeat should hold on typed drain diagnosis: %+v", d)
+				}
 			} else if d.Action != ActionHold || d.Seat != tc.waiter {
 				t.Fatalf("repeat must hold for %s: %+v", tc.waiter, d)
 			}
@@ -76,7 +80,11 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if fault, ok := faultsMap["item-a"]; ok {
+				fault, faulted := faultsMap["item-a"]
+				if tc.waiter == "drain" && (!faulted || fault.Reason != ReasonSettleFailed) {
+					t.Fatalf("repeated mechanical obstacle fault = (%v, %+v), want typed settlement fault", faulted, fault)
+				}
+				if tc.waiter != "drain" && faulted {
 					t.Fatalf("unexpected item fault recorded: %+v", fault)
 				}
 				answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
@@ -84,10 +92,10 @@ func TestAnsweredObstacleRepeat(t *testing.T) {
 					return err
 				}
 				mover := answer.Rows[0].Mover
-				if !strings.HasSuffix(mover, "; answered obstacles: 1") {
+				if tc.waiter != "drain" && !strings.HasSuffix(mover, "; answered obstacles: 1") {
 					t.Fatalf("answer count missing from why: %s", mover)
 				}
-				if tc.repeated && tc.waiter != "design" && (!strings.HasPrefix(mover, tc.waiter+";") || !strings.Contains(mover, collapseSingleLine(report(tc.first))) || !strings.Contains(mover, collapseSingleLine(report(tc.next)))) {
+				if tc.repeated && tc.waiter != "design" && tc.waiter != "drain" && (!strings.HasPrefix(mover, tc.waiter+";") || !strings.Contains(mover, collapseSingleLine(report(tc.first))) || !strings.Contains(mover, collapseSingleLine(report(tc.next)))) {
 					t.Fatalf("why does not show both reports and the next actor: %s", mover)
 				}
 				return nil
@@ -201,15 +209,15 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		}
 
 		// If the next builder still raises the same obstacle after the design answer,
-		// it is held for the operator and no settle-failed fault is recorded.
+		// the drain records a typed diagnosis fault instead of parking it on a person.
 		settleReport(t, f, l, work2, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
 		next, ok := conflictOf(t, f, itemID)
-		if !ok || next.Status != "whale" || next.WaitingOn != "whale" || !strings.Contains(next.Text, "Held for the whale") {
-			t.Fatalf("repeated obstacle not held for the whale: %+v", next)
+		if !ok || next.Status != "raised" || next.WaitingOn != "design" || !strings.Contains(next.Text, repeatedObstacleMarker) {
+			t.Fatalf("repeated obstacle not routed to diagnosis: %+v", next)
 		}
 		d := decisionFor(t, l, itemID).decision
-		if d.Action != ActionHold || d.Seat != "whale" || d.Reason != ReasonConflictWhale {
-			t.Fatalf("expected hold for whale, got %+v", d)
+		if d.Action != ActionHold || d.Reason != ReasonSettleFailed {
+			t.Fatalf("expected typed drain hold, got %+v", d)
 		}
 		s := openFixture(t, f.storePath)
 		defer s.Close()
@@ -218,8 +226,8 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if fault, ok := faultsMap[itemID]; ok {
-				t.Fatalf("unexpected fault recorded for repeated obstacle: %+v", fault)
+			if fault, ok := faultsMap[itemID]; !ok || fault.Reason != ReasonSettleFailed {
+				t.Fatalf("repeated obstacle fault = (%v, %+v), want typed settlement diagnosis", ok, fault)
 			}
 			return nil
 		}); err != nil {
