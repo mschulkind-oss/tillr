@@ -11,7 +11,7 @@ import (
 )
 
 type rebasedFaultSteps struct {
-	recordingSteps
+	gateStartLandingSteps
 	errored bool
 	gates   int
 }
@@ -73,7 +73,7 @@ func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	writeForkFile(t, filepath.Join(f.root, "advanced.txt"), "trunk advanced\n")
 	runGit(t, f.root, "add", "advanced.txt")
 	runGit(t, f.root, "commit", "-qm", "advance trunk")
-	steps := &rebasedFaultSteps{errored: true}
+	steps := &rebasedFaultSteps{gateStartLandingSteps: gateStartLandingSteps{storePath: f.storePath}, errored: true}
 	l.cfg.Steps = steps
 	first, err := l.Run(ctx)
 	if err != nil || (first.Stop != StopQueueDrained && first.Stop != StopLanesLeased) || steps.gates != 1 {
