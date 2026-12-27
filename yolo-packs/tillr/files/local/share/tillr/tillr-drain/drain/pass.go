@@ -2210,7 +2210,13 @@ func (l *Loop) holdWriter(p plannedApplication, at time.Time) *holdWrite {
 				}
 				if _, held := faults[d.ItemID]; !held {
 					reason, _, _ := strings.Cut(d.Reason, ":")
-					_, err = l.appendItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, Reason: reason, Detail: d.Reason})
+					laneID := d.LaneID
+					if laneID == "" && d.SupersedesRunID != "" {
+						if err := tx.Reader().QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, d.SupersedesRunID).Scan(&laneID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+							return storeReadErr(err)
+						}
+					}
+					_, err = l.appendItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, LaneID: laneID, Reason: reason, Detail: d.Reason})
 					if err != nil {
 						return err
 					}

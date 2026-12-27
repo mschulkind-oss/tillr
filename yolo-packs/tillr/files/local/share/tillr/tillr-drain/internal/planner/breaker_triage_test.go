@@ -92,6 +92,9 @@ func TestBreakerTriageDecisionOmitsRetryRefusedForPriorGeneration(t *testing.T) 
 	if dSame.Action != drainmodel.ActionHold || !dSame.RunRecoveryEscalated {
 		t.Fatalf("same-gen decision = %+v, want escalated hold", dSame)
 	}
+	if !strings.Contains(dSame.Reason, "; mechanic diagnosis: stale a4 diagnosis") || strings.Contains(dSame.Reason, "prior breaker generation") {
+		t.Fatalf("same-gen reason = %q, want current-generation mechanic diagnosis", dSame.Reason)
+	}
 	if !strings.Contains(dSame.Reason, "; retry refused: mechanic retry has no bound authorization") {
 		t.Fatalf("same-gen reason = %q, want D-MC13 refusal detail", dSame.Reason)
 	}
@@ -113,14 +116,34 @@ func TestBreakerTriageDecisionOmitsRetryRefusedForPriorGeneration(t *testing.T) 
 			if dLater.Action != drainmodel.ActionHold || !dLater.RunRecoveryEscalated {
 				t.Fatalf("later-gen decision = %+v, want escalated hold", dLater)
 			}
-			if !strings.Contains(dLater.Reason, "; mechanic diagnosis: stale a4 diagnosis") {
-				t.Fatalf("later-gen reason = %q, want prior diagnosis preserved", dLater.Reason)
+			if !strings.Contains(dLater.Reason, "; mechanic allowance already spent in a prior breaker generation (run-item-a-a4-n1; stale diagnosis omitted)") {
+				t.Fatalf("later-gen reason = %q, want prior-generation note with run provenance", dLater.Reason)
+			}
+			if strings.Contains(dLater.Reason, "stale a4 diagnosis") || strings.Contains(dLater.Reason, "; mechanic diagnosis:") {
+				t.Fatalf("later-gen reason = %q, must omit stale prior-generation diagnosis text", dLater.Reason)
 			}
 			if strings.Contains(dLater.Reason, "retry refused:") {
 				t.Fatalf("later-gen reason = %q, must not report prior-generation retry as refused", dLater.Reason)
 			}
 		})
 	}
+
+	t.Run("prior-generation without run id", func(t *testing.T) {
+		noRun := map[string]BreakerTriage{
+			"item-a": {Disposition: runrecovery.StateEscalateWhale, Diagnosis: "old verdict", EventSeq: 1},
+		}
+		laterGen := &Planner{
+			breakerTriages:  noRun,
+			circuitBreakers: map[string]runhistory.CircuitBreakerState{"item-a": {Tripped: true, Reset: runhistory.CircuitBreakerReset{EventSeq: 2}}},
+		}
+		dLater := laterGen.BreakerTriageDecision(row, trigger, false)
+		if !strings.Contains(dLater.Reason, "; mechanic allowance already spent in a prior breaker generation (stale diagnosis omitted)") {
+			t.Fatalf("later-gen without run id reason = %q, want prior-generation note without empty run provenance", dLater.Reason)
+		}
+		if strings.Contains(dLater.Reason, "old verdict") {
+			t.Fatalf("later-gen without run id reason = %q, must omit stale prior-generation diagnosis text", dLater.Reason)
+		}
+	})
 }
 
 func TestBreakerRetryClassifiesLegacySpentAndPriorGenerationTriages(t *testing.T) {

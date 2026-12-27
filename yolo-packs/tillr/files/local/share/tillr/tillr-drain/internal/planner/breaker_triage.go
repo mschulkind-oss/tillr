@@ -310,8 +310,14 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	if routed.To == runrecovery.StateEscalateWhale {
 		d.RunRecoveryEscalated = true
 		if used {
-			d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
-			if !triageFromPriorGeneration(triage, p.circuitBreakers[row.ItemID].Reset) {
+			if triageFromPriorGeneration(triage, p.circuitBreakers[row.ItemID].Reset) {
+				if triage.RunID != "" {
+					d.Reason += "; mechanic allowance already spent in a prior breaker generation (" + triage.RunID + "; stale diagnosis omitted)"
+				} else {
+					d.Reason += "; mechanic allowance already spent in a prior breaker generation (stale diagnosis omitted)"
+				}
+			} else {
+				d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
 				if _, reason := p.breakerRetry(row.ItemID); reason != "" {
 					d.Reason += "; retry refused: " + reason
 				}
