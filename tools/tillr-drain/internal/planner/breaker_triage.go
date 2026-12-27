@@ -177,12 +177,33 @@ func MechanicRearmAllowed(cur MechanicEnvironment, invalid []BreakerInvalid) boo
 	return true
 }
 
+func (p *Planner) isBreakerTriageRun(id, runID string) bool {
+	if runID == "" {
+		return false
+	}
+	if t, ok := p.breakerTriages[id]; ok && t.RunID == runID {
+		return true
+	}
+	for _, inv := range p.breakerInvalid[id] {
+		if inv.RunID == runID {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Planner) breakerRetry(id string) (BreakerTriage, string) {
 	t := p.breakerTriages[id]
 	if t.Disposition != runrecovery.StateRetryWithBrief {
 		return BreakerTriage{}, ""
 	}
+	if triageFromPriorGeneration(t, p.circuitBreakers[id].Reset) {
+		return BreakerTriage{}, "breaker generation changed"
+	}
 	if t.Retry == nil {
+		if t.Attempt > 0 && p.nextAttempt(id) > t.Attempt+1 {
+			return BreakerTriage{}, "mechanic retry already spent"
+		}
 		return BreakerTriage{}, "mechanic retry has no bound authorization"
 	}
 	var reason string
@@ -247,7 +268,7 @@ func (p *Planner) mechanicEnvironment(backend string, resolved bool) MechanicEnv
 // superseded generation and must not be reported as a current retry refusal.
 func triageFromPriorGeneration(t BreakerTriage, reset runhistory.CircuitBreakerReset) bool {
 	if reset.EventSeq > 0 && t.EventSeq > 0 {
-		return t.EventSeq < reset.EventSeq
+		return t.EventSeq <= reset.EventSeq
 	}
 	return reset.AtMS > 0 && t.EventAtMS > 0 && t.EventAtMS < reset.AtMS
 }

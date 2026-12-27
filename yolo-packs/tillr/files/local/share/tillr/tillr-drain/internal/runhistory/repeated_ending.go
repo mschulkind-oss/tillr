@@ -242,12 +242,15 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			st.DesignChurnBounces = 0
 			continue
 		}
-		if a.Seat != item.SeatMechanic {
-			st.Refusals = append(st.Refusals, a.Refusals...)
-		}
 		if a.Tokens > 0 {
 			st.CumulativeTokens += a.Tokens
 		}
+		if strings.EqualFold(strings.TrimSpace(a.Seat), item.SeatMechanic) {
+			// Read-only mechanic diagnosis counts toward item token spend, but is not a
+			// worker attempt, refusal source, or churn/ping-pong step.
+			continue
+		}
+		st.Refusals = append(st.Refusals, a.Refusals...)
 		if a.Failed {
 			st.FailedAttempts++
 		}

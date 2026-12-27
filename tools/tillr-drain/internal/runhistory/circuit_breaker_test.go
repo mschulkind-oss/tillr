@@ -64,6 +64,37 @@ func TestCircuitBreakerAttemptAndTokenCeilings(t *testing.T) {
 	}
 }
 
+func TestCircuitBreakerDoesNotChargeMechanicRunsAsWorkerAttempts(t *testing.T) {
+	t.Parallel()
+
+	attempts := []CircuitBreakerAttempt{
+		{RunID: "r1", Attempt: 1, Seat: item.SeatDesign, StartedAt: 100, Tokens: 1_000_000, Failed: true, Refusals: []BreakerRefusal{{Seq: 1, RunID: "r1", Step: "eval-failed"}}},
+		{RunID: "r2", Attempt: 2, Seat: item.SeatDesign, StartedAt: 200, Tokens: 1_000_000, Failed: true, Refusals: []BreakerRefusal{{Seq: 2, RunID: "r2", Step: "eval-failed"}}},
+		{RunID: "r3", Attempt: 3, Seat: item.SeatDesign, StartedAt: 300, Tokens: 1_000_000, Failed: true, Refusals: []BreakerRefusal{{Seq: 3, RunID: "r3", Step: "eval-failed"}}},
+		// Infra-invalid mechanic run fails and consumes tokens, but must not count as a failed
+		// worker attempt, total worker attempt, or refusal source.
+		{RunID: "m1", Attempt: 4, Seat: item.SeatMechanic, StartedAt: 400, Tokens: 250_000, Failed: true, Refusals: []BreakerRefusal{{Seq: 4, RunID: "m1", Step: "no-op"}}},
+		// Successful mechanic run must not occupy a worker attempt slot either.
+		{RunID: "m2", Attempt: 5, Seat: item.SeatMechanic, StartedAt: 500, Tokens: 150_000, Failed: false},
+	}
+	st := EvaluateCircuitBreaker("item-a", attempts, CircuitBreakerReset{}, 0, 0)
+	if st.Tripped {
+		t.Fatalf("mechanic runs tripped worker attempt breaker: %+v", st)
+	}
+	if st.FailedAttempts != 3 {
+		t.Fatalf("FailedAttempts = %d, want 3", st.FailedAttempts)
+	}
+	if st.TotalAttempts != 3 {
+		t.Fatalf("TotalAttempts = %d, want 3", st.TotalAttempts)
+	}
+	if st.CumulativeTokens != 3_400_000 {
+		t.Fatalf("CumulativeTokens = %d, want 3400000", st.CumulativeTokens)
+	}
+	if len(st.Refusals) != 3 {
+		t.Fatalf("len(Refusals) = %d, want 3", len(st.Refusals))
+	}
+}
+
 func TestReadCircuitBreakerStatesForItems(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

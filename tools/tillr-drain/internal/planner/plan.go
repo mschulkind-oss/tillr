@@ -3999,6 +3999,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// design answer for it, or the recovery of a killed run.
 	recoveryGranted := p.hasRecoveryGrant(item.ItemID) && retry == nil
 	waitReleased := p.waitReleased(item.ItemID)
+	triageLatest := p.isBreakerTriageRun(item.ItemID, p.Latest[item.ItemID])
 	if waitReleased || recoveryGranted {
 		// The named blocker landed. Start fresh, not from the run that was held.
 		attempt.infrastructureFailure = false
@@ -4006,6 +4007,14 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			attempt.backend = p.firstBackend(item)
 		}
 		retry = nil
+	} else if triageLatest {
+		// A settled read-only breaker-triage run is not a worker attempt. Once the
+		// breaker generation resets, dispatch starts on the item's own backend rather
+		// than inheriting the mechanic's failure state or backend.
+		attempt.infrastructureFailure = false
+		if p.Policy != nil {
+			attempt.backend = p.firstBackend(item)
+		}
 	} else if triage.AcquittedRefusal(p.History.Refusals[p.Latest[item.ItemID]], trunkland.RefusalTrunkAlreadyRed) {
 		// A released acquittal starts fresh, including one whose dispatch had
 		// consumed an owner retry.
@@ -4034,7 +4043,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		returned = answeredObstacle
 	}
 	interrupted, restaged := false, false
-	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && len(priors) > 0 {
+	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && !triageLatest && len(priors) > 0 {
 		interrupted = priors[len(priors)-1].Class == policyPkg.AttemptInterrupted
 		restaged = priors[len(priors)-1].Restaged
 	}
@@ -4048,7 +4057,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// session or a hold for the operator (repeating_call.go). An operator's
 	// retry outranks it.
 	var repeated *runhistory.RepeatedCall
-	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && retry == nil && !interrupted && len(priors) > 0 && priors[len(priors)-1].Class == policyPkg.AttemptRepeating {
+	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && !triageLatest && retry == nil && !interrupted && len(priors) > 0 && priors[len(priors)-1].Class == policyPkg.AttemptRepeating {
 		repeated = priors[len(priors)-1].Repeated
 	}
 	var repeatedDisposition runRecoveryDisposition
@@ -5483,6 +5492,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 		return false
 	}
 	if fr, ok := p.FilingReads[itemID]; ok && fr.RunID == p.Latest[itemID] {
+		return false
+	}
+	if p.isBreakerTriageRun(itemID, p.Latest[itemID]) {
 		return false
 	}
 	if p.History.ReopenedAfterRun[itemID] {

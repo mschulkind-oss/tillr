@@ -122,3 +122,68 @@ func TestBreakerTriageDecisionOmitsRetryRefusedForPriorGeneration(t *testing.T) 
 		})
 	}
 }
+
+func TestBreakerRetryClassifiesLegacySpentAndPriorGenerationTriages(t *testing.T) {
+	t.Parallel()
+	const id = "item-a"
+	for _, tc := range []struct {
+		name       string
+		triage     BreakerTriage
+		cb         runhistory.CircuitBreakerState
+		next       int
+		wantReason string
+	}{
+		{
+			name:       "unspent legacy retry has no bound authorization",
+			triage:     BreakerTriage{RunID: "run-a4", Attempt: 4, Disposition: runrecovery.StateRetryWithBrief, EventSeq: 10, EventAtMS: 1000},
+			next:       5,
+			wantReason: "mechanic retry has no bound authorization",
+		},
+		{
+			name:       "spent legacy retry reports already spent",
+			triage:     BreakerTriage{RunID: "run-a4", Attempt: 4, Disposition: runrecovery.StateRetryWithBrief, EventSeq: 10, EventAtMS: 1000},
+			next:       6,
+			wantReason: "mechanic retry already spent",
+		},
+		{
+			name:       "prior generation legacy retry by seq reports breaker generation changed",
+			triage:     BreakerTriage{RunID: "run-a4", Attempt: 4, Disposition: runrecovery.StateRetryWithBrief, EventSeq: 10, EventAtMS: 1000},
+			cb:         runhistory.CircuitBreakerState{Reset: runhistory.CircuitBreakerReset{EventSeq: 20, AtMS: 2000}},
+			next:       6,
+			wantReason: "breaker generation changed",
+		},
+		{
+			name:       "prior generation legacy retry by timestamp reports breaker generation changed",
+			triage:     BreakerTriage{RunID: "run-a4", Attempt: 4, Disposition: runrecovery.StateRetryWithBrief, EventSeq: 10, EventAtMS: 1000},
+			cb:         runhistory.CircuitBreakerState{Reset: runhistory.CircuitBreakerReset{AtMS: 2000}},
+			next:       6,
+			wantReason: "breaker generation changed",
+		},
+		{
+			name: "prior generation bound retry reports breaker generation changed",
+			triage: BreakerTriage{
+				RunID:       "run-a4",
+				Attempt:     4,
+				Disposition: runrecovery.StateRetryWithBrief,
+				Retry:       &BreakerRetry{},
+				EventSeq:    10,
+				EventAtMS:   1000,
+			},
+			cb:         runhistory.CircuitBreakerState{Reset: runhistory.CircuitBreakerReset{EventSeq: 20, AtMS: 2000}},
+			next:       6,
+			wantReason: "breaker generation changed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Planner{
+				Attempts:        map[string]int{id: tc.next},
+				breakerTriages:  map[string]BreakerTriage{id: tc.triage},
+				circuitBreakers: map[string]runhistory.CircuitBreakerState{id: tc.cb},
+			}
+			_, reason := p.breakerRetry(id)
+			if reason != tc.wantReason {
+				t.Fatalf("breakerRetry reason = %q, want %q", reason, tc.wantReason)
+			}
+		})
+	}
+}

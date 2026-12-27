@@ -7,6 +7,8 @@ import (
 
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -222,4 +224,148 @@ func TestRetryCircuitBreakerClearsAutomaticallyAfterReaderRunAndLegacyTriage(t *
 	if next.Action != ActionDispatch || next.RunRequest == nil || !next.RunRequest.FreshSession || !strings.Contains(next.Reason, investigation) {
 		t.Fatalf("expected fresh dispatch after reader-run breaker investigation settled, got %+v", next)
 	}
+}
+
+func TestBreakerTriageClearedByEditAndSpentLegacyRetry(t *testing.T) {
+	t.Run("edit_after_valid_mechanic_triage_dispatches_cleanly", func(t *testing.T) {
+		const id = "item-a"
+		f, l := passFixture(t, id)
+		ctx := t.Context()
+		at := l.cfg.Now()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES ('run-item-a-a1-n1',?,'lane-1','fixture',?,1,?,?,'[]',1,16000000)`, id, run.StateExited, at.Add(-4*time.Second).UnixMilli(), at.Add(-3*time.Second).UnixMilli()); err != nil {
+				return err
+			}
+			triageRun := "run-item-a-a2-n1"
+			if err := applyTerminal(tx, run.Record{RunID: triageRun, ItemID: id, LaneID: "lane-2", Backend: "mechanic-backend", State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: countPtr(0), StartedAt: at.Add(-2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339)}); err != nil {
+				return err
+			}
+			if err := appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", id, internalplanner.BreakerTriage{
+				RunID:       triageRun,
+				Attempt:     2,
+				Disposition: runrecovery.StateEscalateWhale,
+				Diagnosis:   "needs edit",
+			}, at); err != nil {
+				return err
+			}
+			return appendEffectOn(tx, item.EditedKind, "item", id, map[string]string{"title": "clarified"}, at.Add(time.Second))
+		})
+		plans, _, err := l.passPlansModeWithHousekeeping(ctx, at.Add(2*time.Second), nil, false, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range plans {
+			if plan.decision.ItemID == id {
+				if d := plan.decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Backend != "fixture" {
+					t.Fatalf("after edit following mechanic triage: decision = %+v, want dispatch on fixture", d)
+				}
+				return
+			}
+		}
+		t.Fatal("item missing from plan")
+	})
+
+	t.Run("edit_after_infra_invalid_mechanic_triage_dispatches_cleanly", func(t *testing.T) {
+		const id = "item-a"
+		f, l := passFixture(t, id)
+		ctx := t.Context()
+		at := l.cfg.Now()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES ('run-item-a-a1-n1',?,'lane-1','fixture',?,1,?,?,'[]',1,16000000)`, id, run.StateExited, at.Add(-4*time.Second).UnixMilli(), at.Add(-3*time.Second).UnixMilli()); err != nil {
+				return err
+			}
+			triageRun := "run-item-a-a2-n1"
+			if err := applyTerminal(tx, run.Record{RunID: triageRun, ItemID: id, LaneID: "lane-2", Backend: "mechanic-backend", State: run.StateTimedOut, EndCause: run.EndTimeLimit, StartedAt: at.Add(-2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339)}); err != nil {
+				return err
+			}
+			if err := appendEffectOn(tx, internalplanner.BreakerTriageInvalidKind, "item", id, internalplanner.BreakerTriageInvalid{
+				RunID:   triageRun,
+				Attempt: 2,
+				Reason:  "interrupted",
+			}, at); err != nil {
+				return err
+			}
+			return appendEffectOn(tx, item.EditedKind, "item", id, map[string]string{"title": "clarified"}, at.Add(time.Second))
+		})
+		plans, _, err := l.passPlansModeWithHousekeeping(ctx, at.Add(2*time.Second), nil, false, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range plans {
+			if plan.decision.ItemID == id {
+				if d := plan.decision; d.Action != ActionDispatch || d.RunRequest == nil || d.RunRequest.Backend != "fixture" {
+					t.Fatalf("after edit following infra-invalid mechanic triage: decision = %+v, want dispatch on fixture", d)
+				}
+				return
+			}
+		}
+		t.Fatal("item missing from plan")
+	})
+
+	t.Run("spent_legacy_retry_reports_already_spent_and_clears_via_investigation", func(t *testing.T) {
+		const id = "item-a"
+		f, l := passFixture(t, id)
+		ctx := t.Context()
+		at := l.cfg.Now()
+		planFor := func(now time.Time) plannedApplication {
+			t.Helper()
+			plans, _, err := l.passPlansModeWithHousekeeping(ctx, now, nil, false, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, plan := range plans {
+				if plan.decision.ItemID == id {
+					return plan
+				}
+			}
+			t.Fatal("item missing from plan")
+			return plannedApplication{}
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			for i := 1; i <= 4; i++ {
+				runID := "run-item-a-a" + string(rune('0'+i)) + "-n1"
+				if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES (?,?,'lane-1','fixture',?,1,?,?,'[]',?,500000)`,
+					runID, id, run.StateExited, at.Add(-time.Duration(10-i)*time.Second).UnixMilli(), at.Add(-time.Duration(9-i)*time.Second).UnixMilli(), i); err != nil {
+					return err
+				}
+			}
+			// Legacy pre-D-MC13 mechanic triage on a5 that already ran worker retry a6 (5th failed attempt).
+			if err := appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", id, internalplanner.BreakerTriage{
+				RunID:       "run-item-a-a5-n1",
+				Attempt:     5,
+				Disposition: runrecovery.StateRetryWithBrief,
+				Diagnosis:   "legacy retry brief",
+			}, at.Add(-4*time.Second)); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES ('run-item-a-a6-n1',?,'lane-1','fixture',?,1,?,?,'[]',50,500000)`,
+				id, run.StateExited, at.Add(-3*time.Second).UnixMilli(), at.Add(-2*time.Second).UnixMilli())
+			return err
+		})
+		held := planFor(at)
+		if d := held.decision; d.Action != ActionHold || !d.RunRecoveryEscalated ||
+			!strings.Contains(d.Reason, "mechanic retry already spent") ||
+			strings.Contains(d.Reason, "no bound authorization") {
+			t.Fatalf("spent legacy hold = %+v, want already spent without no bound authorization", d)
+		}
+		write := l.holdWriter(held, at)
+		if write == nil {
+			t.Fatal("expected holdWriter for spent legacy retry hold")
+		}
+		if err := l.writeHolds(ctx, []*holdWrite{write}); err != nil {
+			t.Fatal(err)
+		}
+		investigation := investigationOf(t, f, id)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, investigation)
+			return err
+		})
+		if err := l.clearLandedItemFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		recovered := planFor(at.Add(2 * time.Second)).decision
+		if recovered.Action != ActionDispatch || recovered.RunRequest == nil || !recovered.RunRequest.FreshSession || !strings.Contains(recovered.Reason, investigation) {
+			t.Fatalf("post-investigation dispatch = %+v", recovered)
+		}
+	})
 }
