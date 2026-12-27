@@ -64,7 +64,7 @@ func (s *commentSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	}
 	// Recovery investigations have no comment batch and must not produce the
 	// fixture's review patch (or make it look as though the failed review landed).
-	if item.IsCommentItem(req.ItemID) && s.mode != "answered" && s.mode != "missing" && s.mode != "foreign" && s.mode != "no-round" && s.mode != "duplicate" {
+	if !item.IsCommentItem(req.ItemID) || (s.mode != "answered" && s.mode != "missing" && s.mode != "foreign" && s.mode != "no-round" && s.mode != "duplicate") {
 		writeForkFile(s.t, filepath.Join(target, "docs/design/example.md"), fmt.Sprintf("# Example design\n\n## Shape\n\nRevised %d.\n", len(s.requests)))
 		runGit(s.t, target, "add", "docs/design/example.md")
 		runGit(s.t, target, "commit", "-qm", "docs: revise shape")
