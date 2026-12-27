@@ -5,17 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mschulkind-oss/tillr/subprocenv"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/goflags"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -66,19 +71,237 @@ func GoSuiteProofIDs(id string) []string {
 	return []string{decl, legacy}
 }
 
-func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, decl HeavyDeclaration, suite HeavyCheck) []HeavyCheck {
-	if !strings.HasPrefix(id, "go-test") || suite.Stalls >= 2 {
-		return []HeavyCheck{suite}
+const goInventoryRef = "Go test inventory artifact: "
+const goInventoryReadLimit = 32 << 20
+
+type goInventoryCase struct{ pkg, name, outcome string }
+
+type goInventory struct {
+	cases      []goInventoryCase
+	incomplete bool
+}
+
+// A valid prefix is useful even if a process died before publishing all results.
+func readGoInventory(path string) goInventory {
+	inventory := goInventory{incomplete: true}
+	f, err := openRegularGoEvidence(path)
+	if err != nil {
+		return inventory
 	}
+	defer f.Close()
+	type shardKey struct {
+		pkg   string
+		index int
+	}
+	assignments := map[shardKey]map[string]bool{}
+	results := map[shardKey]bool{}
+	ended, partial := false, false
+	limit := &io.LimitedReader{R: f, N: goInventoryReadLimit}
+	scanner := bufio.NewScanner(limit)
+	scanner.Buffer(make([]byte, 64<<10), runhistory.TriageScanMax)
+	for lines := 0; scanner.Scan(); lines++ {
+		if ended || lines >= 100000 {
+			return inventory
+		}
+		var r shards.InventoryRecord
+		if json.Unmarshal(scanner.Bytes(), &r) != nil {
+			return inventory
+		}
+		if r.Kind == "end" {
+			ended = true
+			continue
+		}
+		if !goImport.MatchString(r.Package) || r.Shard < 0 {
+			return inventory
+		}
+		key := shardKey{r.Package, r.Shard}
+		switch r.Kind {
+		case "assignment":
+			if assignments[key] != nil {
+				return inventory
+			}
+			names := make(map[string]bool, len(r.Assigned))
+			for _, name := range r.Assigned {
+				names[name] = true
+			}
+			assignments[key] = names
+		case "result":
+			if results[key] {
+				return inventory
+			}
+			results[key] = true
+			if assignments[key] == nil || r.Diagnosis != "" {
+				partial = true
+			}
+			seen := make(map[string]bool, len(r.Tests))
+			for _, test := range r.Tests {
+				if !goTestName.MatchString(test.Name) || seen[test.Name] {
+					partial = true
+					continue
+				}
+				seen[test.Name] = true
+				switch test.Outcome {
+				case "pass", "fail", "skip", "timeout", "unexecuted":
+				case "unknown", "interrupted":
+					partial = true
+				default:
+					partial = true
+					continue
+				}
+				inventory.cases = append(inventory.cases, goInventoryCase{r.Package, test.Name, test.Outcome})
+			}
+			for name := range assignments[key] {
+				if !seen[name] {
+					partial = true
+				}
+			}
+		default:
+			return inventory
+		}
+	}
+	inventory.incomplete = !ended || partial || limit.N == 0 || scanner.Err() != nil || len(assignments) != len(results)
+	return inventory
+}
+
+// Plain go test -json output can name observed outcomes, but cannot prove
+// which tests were assigned and never started.
+func saveGoJSONLogInventory(suite HeavyCheck, dest string) {
 	f, err := openCheckLogFile(suite.LogRef)
 	if err != nil && suite.LogPath != "" && suite.LogPath != suite.LogRef {
 		f, err = openCheckLogFile(suite.LogPath)
 	}
 	if err != nil {
-		return []HeavyCheck{suite}
+		return
 	}
 	defer f.Close()
+	byPackage := map[string]map[string]string{}
+	scanner := bufio.NewScanner(io.LimitReader(f, goInventoryReadLimit))
+	scanner.Buffer(make([]byte, 64<<10), runhistory.TriageScanMax)
+	for lines := 0; lines < 100000 && scanner.Scan(); lines++ {
+		if !strings.HasPrefix(strings.TrimSpace(scanner.Text()), "{") {
+			continue
+		}
+		var event shards.TestEvent
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || !goImport.MatchString(event.Package) || !goTestName.MatchString(event.Test) {
+			continue
+		}
+		tests := byPackage[event.Package]
+		if tests == nil {
+			tests = map[string]string{}
+			byPackage[event.Package] = tests
+		}
+		switch event.Action {
+		case "pass", "fail", "skip", "timeout":
+			tests[event.Test] = event.Action
+		case "run":
+			tests[event.Test] = "interrupted"
+		}
+	}
+	if len(byPackage) == 0 {
+		return
+	}
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return
+	}
+	defer out.Close()
+	encoder := json.NewEncoder(out)
+	for pkg, outcomes := range byPackage {
+		r := shards.InventoryRecord{Kind: "result", Package: pkg, Diagnosis: "shard assignments unavailable"}
+		for name, outcome := range outcomes {
+			r.Tests = append(r.Tests, shards.InventoryTest{Name: name, Outcome: outcome})
+		}
+		sort.Slice(r.Tests, func(i, j int) bool { return r.Tests[i].Name < r.Tests[j].Name })
+		if encoder.Encode(r) != nil {
+			return
+		}
+	}
+	_ = encoder.Encode(shards.InventoryRecord{Kind: "end"})
+}
 
+func openRegularGoEvidence(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("not a regular Go test artifact")
+	}
+	return f, nil
+}
+
+func appendGoInventoryDetail(suite *HeavyCheck, detail string) {
+	if suite.Detail != "" {
+		suite.Detail += "\n"
+	}
+	suite.Detail += detail
+}
+
+func describeGoInventory(suite *HeavyCheck, path string, inventory goInventory) {
+	if path != "" {
+		appendGoInventoryDetail(suite, goInventoryRef+strconv.Quote(path))
+	}
+	counts := map[string]int{}
+	for _, c := range inventory.cases {
+		counts[c.outcome]++
+	}
+	appendGoInventoryDetail(suite, fmt.Sprintf("Go test outcomes: %d pass, %d fail, %d skip, %d timeout, %d unexecuted, %d interrupted, %d unknown",
+		counts["pass"], counts["fail"], counts["skip"], counts["timeout"], counts["unexecuted"], counts["interrupted"], counts["unknown"]))
+	if inventory.incomplete {
+		appendGoInventoryDetail(suite, "Go test inventory incomplete: missing, interrupted, or unattributed test evidence; no pass inferred")
+	}
+}
+
+func goInventoryPath(detail string) string {
+	for line := range strings.SplitSeq(detail, "\n") {
+		if value, ok := strings.CutPrefix(line, goInventoryRef); ok {
+			path, _ := strconv.Unquote(value)
+			return path
+		}
+	}
+	return ""
+}
+
+func (inventory goInventory) redCases() []goInventoryCase {
+	type key struct{ pkg, name string }
+	red := map[key]goInventoryCase{}
+	ancestors := map[key]string{}
+	for _, c := range inventory.cases {
+		if c.outcome != "fail" && c.outcome != "timeout" {
+			continue
+		}
+		k := key{c.pkg, c.name}
+		if red[k].outcome != "timeout" {
+			red[k] = c
+		}
+		for name := c.name; ; {
+			i := strings.LastIndexByte(name, '/')
+			if i < 0 {
+				break
+			}
+			name = name[:i]
+			ancestor := key{c.pkg, name}
+			if ancestors[ancestor] != "timeout" {
+				ancestors[ancestor] = c.outcome
+			}
+		}
+	}
+	var cases []goInventoryCase
+	for k, c := range red {
+		if descendant := ancestors[k]; descendant == "" || (c.outcome == "timeout" && descendant != "timeout") {
+			cases = append(cases, c)
+		}
+	}
+	sort.Slice(cases, func(i, j int) bool { return cases[i].pkg+":"+cases[i].name < cases[j].pkg+":"+cases[j].name })
+	return cases
+}
+
+func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, decl HeavyDeclaration, suite HeavyCheck) []HeavyCheck {
+	if !strings.HasPrefix(id, "go-test") || suite.Stalls >= 2 {
+		return []HeavyCheck{suite}
+	}
 	candidates := candidateGoModules(dir, decl)
 	if modDir, ok := strings.CutPrefix(id, "go-test-"); ok {
 		modRel := "tools/" + modDir
@@ -98,6 +321,38 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		}
 	}
 
+	if path := goInventoryPath(suite.Detail); path != "" {
+		var checks []HeavyCheck
+		for _, c := range readGoInventory(path).redCases() {
+			if mod := resolveGoModuleForPackage(dir, candidates, c.pkg); mod != "" {
+				check := suite
+				check.CheckID = GoTestPrefix + mod + ":" + c.pkg + ":" + c.name
+				check.ParentCheckID = id
+				check.Reads, check.Needs, check.Tools, check.Disabled = nil, nil, nil, nil
+				check.FailingUnits = []string{c.pkg + ":" + c.name}
+				check.GoTimedOut = c.outcome == "timeout"
+				if check.GoTimedOut {
+					appendGoInventoryDetail(&check, "Go test timed out: "+c.pkg+":"+c.name)
+				}
+				checks = append(checks, check)
+			}
+		}
+		if len(checks) != 0 {
+			return checks
+		}
+	}
+	if !strings.Contains(suite.Detail, "Go test inventory incomplete:") && goInventoryPath(suite.Detail) == "" {
+		appendGoInventoryDetail(&suite, "Go test inventory incomplete: shard assignments and terminal verdicts unavailable")
+	}
+	f, err := openCheckLogFile(suite.LogRef)
+	if err != nil && suite.LogPath != "" && suite.LogPath != suite.LogRef {
+		f, err = openCheckLogFile(suite.LogPath)
+	}
+	if err != nil {
+		return []HeavyCheck{suite}
+	}
+	defer f.Close()
+
 	type caseKey struct {
 		pkg  string
 		test string
@@ -106,7 +361,6 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		failingCases       []caseKey
 		seenCases          = map[caseKey]bool{}
 		pkgHasNamedFailure = map[string]bool{}
-		testHasPkg         = map[string]bool{}
 		pendingTests       []string
 		definedTests       = map[string]bool{}
 		pendingSeen        = map[string]bool{}
@@ -117,8 +371,6 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		caseOutput         = map[caseKey][]string{}
 		caseTimedOut       = map[caseKey]string{}
 		activeTest         string
-		suiteTimeoutLine   string
-		unpinnable         bool
 	)
 	addPending := func(name string) {
 		if !pendingSeen[name] {
@@ -133,31 +385,25 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 			failingCases = append(failingCases, key)
 		}
 		pkgHasNamedFailure[pkg] = true
-		testHasPkg[name] = true
 	}
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, goInventoryReadLimit))
 	scanner.Buffer(make([]byte, 64<<10), runhistory.TriageScanMax)
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 
 		if goBuildFailLineRe.MatchString(trimmed) {
-			unpinnable = true
-			break
+			continue
 		}
 		if strings.Contains(trimmed, "panic: test timed out after ") || strings.Contains(trimmed, "fatal error: all goroutines are asleep - deadlock!") {
-			if suiteTimeoutLine == "" {
-				suiteTimeoutLine = trimmed
-			}
 			if activeTest != "" && pendingTimedOut[activeTest] == "" {
 				pendingTimedOut[activeTest] = trimmed
 			}
 		}
 		if shardLine, shardNames := runhistory.ParseShardFailureLine(trimmed); shardLine != "" {
 			if len(shardNames) == 0 {
-				unpinnable = true
-				break
+				continue
 			}
 			rest := strings.TrimPrefix(shardLine, "go-test-shards: ")
 			pkg := ""
@@ -165,14 +411,12 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 				pkg = fields[0]
 			}
 			if pkg == "" {
-				unpinnable = true
-				break
+				continue
 			}
 			for _, name := range shardNames {
 				top, _, _ := strings.Cut(name, "/")
 				if !goTestName.MatchString(top) {
-					unpinnable = true
-					break
+					continue
 				}
 				recordCase(pkg, top)
 				if shardPackages[top] == nil {
@@ -190,9 +434,6 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 					caseTimedOut[key] = pendingTimedOut[top]
 				}
 			}
-			if unpinnable {
-				break
-			}
 			continue
 		}
 		if strings.HasPrefix(trimmed, "=== RUN") {
@@ -207,13 +448,11 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		if strings.HasPrefix(trimmed, "--- FAIL:") {
 			fields := strings.Fields(strings.TrimPrefix(trimmed, "--- FAIL:"))
 			if len(fields) == 0 {
-				unpinnable = true
-				break
+				continue
 			}
 			top, _, _ := strings.Cut(fields[0], "/")
 			if !goTestName.MatchString(top) {
-				unpinnable = true
-				break
+				continue
 			}
 			activeTest = top
 			pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
@@ -234,8 +473,7 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 			}
 			fields := strings.Fields(rest)
 			if len(fields) == 0 {
-				unpinnable = true
-				break
+				continue
 			}
 			pkg := fields[0]
 			packageFooters[pkg] = true
@@ -283,8 +521,7 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 					}
 				}
 			} else if !pkgHasNamedFailure[pkg] {
-				unpinnable = true
-				break
+				continue
 			}
 			activeTest = ""
 			continue
@@ -302,27 +539,18 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 			pendingOutput[activeTest] = append(pendingOutput[activeTest], line)
 		}
 	}
-	if scanner.Err() != nil {
-		unpinnable = true
-	}
-	for _, t := range pendingTests {
-		if !testHasPkg[t] {
-			unpinnable = true
-			break
-		}
-	}
-	if unpinnable || len(failingCases) == 0 {
+	if len(failingCases) == 0 {
 		return []HeavyCheck{suite}
 	}
 
 	checks := make([]HeavyCheck, 0, len(failingCases))
 	for _, fc := range failingCases {
 		if !goImport.MatchString(fc.pkg) || !goTestName.MatchString(fc.test) {
-			return []HeavyCheck{suite}
+			continue
 		}
 		mod := resolveGoModuleForPackage(dir, candidates, fc.pkg)
 		if mod == "" {
-			return []HeavyCheck{suite}
+			continue
 		}
 		checkID := GoTestPrefix + mod + ":" + fc.pkg + ":" + fc.test
 		check := suite
@@ -333,9 +561,6 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		check.Tools = nil
 		check.Disabled = nil
 		timeoutLine := caseTimedOut[fc]
-		if timeoutLine == "" && len(failingCases) == 1 {
-			timeoutLine = suiteTimeoutLine
-		}
 		if timeoutLine != "" {
 			check.GoTimedOut = true
 			check.Detail = timeoutLine + "; not replayed; fixer filed against the tip"
@@ -353,6 +578,9 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 			}
 		}
 		checks = append(checks, check)
+	}
+	if len(checks) == 0 {
+		return []HeavyCheck{suite}
 	}
 	return checks
 }
@@ -600,9 +828,9 @@ func openCheckLogFile(logRef string) (*os.File, error) {
 	if whole != logRef {
 		whole += ".log"
 	}
-	f, err := os.Open(whole)
+	f, err := openRegularGoEvidence(whole)
 	if err != nil && whole != logRef {
-		f, err = os.Open(logRef)
+		f, err = openRegularGoEvidence(logRef)
 	}
 	return f, err
 }

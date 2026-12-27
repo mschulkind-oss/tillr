@@ -403,6 +403,7 @@ type RunOptions struct {
 	slot             *ShardSlot
 	cancelCh         <-chan struct{}
 	onMaybePublish   func(*ProgressTracker)
+	inventoryOut     string
 	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
 	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
 }
@@ -665,7 +666,8 @@ func monitorGuardedProcess(
 			timer.Stop()
 			KillGroup(pid)
 			<-waitCh
-			return "", "", false, 0, errShardCancelled
+			err = errShardCancelled
+			processDone = true
 		case <-timer.C:
 		}
 	}
@@ -686,7 +688,7 @@ func monitorGuardedProcess(
 	if errSize > 0 {
 		_, _ = errReader.Read(errBuf)
 	}
-	return string(outBuf), string(errBuf), timedOut, exitCodeFromErr(waitErr), nil
+	return string(outBuf), string(errBuf), timedOut, exitCodeFromErr(waitErr), err
 }
 
 // RunShard executes one sharded test binary subset under a lifeline-guarded process group.
@@ -785,10 +787,8 @@ func runShardAttempt(
 		opts.ShardTimeout, progress, opts.Now, opts.PollInterval,
 	)
 	cleanup()
-	if errors.Is(monErr, errShardCancelled) {
-		return nil, errShardCancelled
-	}
-	if monErr != nil {
+	cancelled := errors.Is(monErr, errShardCancelled)
+	if monErr != nil && !cancelled {
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot start: %v", label, monErr)}
 	}
 
@@ -799,7 +799,7 @@ func runShardAttempt(
 		}
 		var ev TestEvent
 		if uerr := json.Unmarshal([]byte(line), &ev); uerr != nil {
-			if !timedOut {
+			if !timedOut && !cancelled {
 				return nil, &ShardError{Message: fmt.Sprintf("%s invalid test report: %v", label, uerr), Events: events}
 			}
 			break
@@ -807,6 +807,9 @@ func runShardAttempt(
 		events = append(events, ev)
 	}
 
+	if cancelled {
+		return events, errShardCancelled
+	}
 	if timeoutErr := shardTimeoutError(label, names, opts.ShardTimeout, timedOut, procStatus, events, stderrStr); timeoutErr != nil {
 		return nil, timeoutErr
 	}
@@ -1119,6 +1122,12 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		})
 	}
 
+	inventory := openInventory(opts.inventoryOut)
+	defer endInventory(inventory)
+	for _, job := range jobs {
+		writeInventory(inventory, InventoryRecord{Kind: "assignment", Package: job.pkg, Shard: job.index, Assigned: job.names})
+	}
+
 	var cancelCh chan struct{}
 	var cancelOnce sync.Once
 	cancel := func() {}
@@ -1182,7 +1191,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	var shardErrors []indexedErr
 	var fold failureFold
 	for res := range resCh {
-		bin := jobs[res.jobIndex].binary
+		job := jobs[res.jobIndex]
+		writeShardInventory(inventory, job.pkg, job.index, job.names, res.events, res.err)
+		bin := job.binary
 		remainingByBinary[bin]--
 		if remainingByBinary[bin] == 0 {
 			_ = os.Remove(bin)

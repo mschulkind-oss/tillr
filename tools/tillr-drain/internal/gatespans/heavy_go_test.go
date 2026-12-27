@@ -3,6 +3,8 @@ package gatespans
 import (
 	"context"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/shards"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -291,5 +293,118 @@ func TestDeclarationGoSuiteFailuresDoesNotClaimUndefinedTestByFooter(t *testing.
 	got = run("drain-footer", "=== RUN   TestDSTOnlyInDrain\n--- FAIL: TestDSTOnlyInDrain (0.01s)\nFAIL\nFAIL\t"+module+"/drain\t0.01s\nok  \t"+module+"/holdrules\t0.01s\n")
 	if len(got) != 1 || got[0].CheckID != "go-test:tools/tillr-drain:"+module+"/drain:TestDSTOnlyInDrain" {
 		t.Fatalf("drain-footer selectors = %+v, want single drain:TestDSTOnlyInDrain", got)
+	}
+}
+
+// The fixture re-enters the real shards CLI, including its subprocess guard.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "shards" {
+		os.Exit(shards.RunCLI(os.Args[2:]))
+	}
+	os.Exit(m.Run())
+}
+
+func TestJudgeHeavyPersistsNamedGoInventoryAcrossTimeout(t *testing.T) {
+	dir, _ := initGatespansGitRepo(t)
+	tests := `package sub
+import ("testing"; "time")
+func TestAComplete(t *testing.T) {}
+func TestBFail(t *testing.T) { t.Error("fixture failure") }
+func TestCSkip(t *testing.T) { t.Skip("fixture skip") }
+func TestDTimeout(t *testing.T) { t.Run("culprit", func(*testing.T) { time.Sleep(time.Hour) }) }
+func TestENeverStarted(t *testing.T) {}
+`
+	if err := os.WriteFile(filepath.Join(dir, "tools/tillr-drain/sub/sub_test.go"), []byte(tests), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", "off")
+	script := writeFakeGateScript(t, t.TempDir(), fmt.Sprintf(`
+while [ "$1" != --logs ]; do shift; done
+logs="$2"
+mkdir -p "$logs"
+status=0
+printf '{}\n' > tools/go-test-durations.json
+TILLR_GATE_FAIL_FAST=1 %q shards tools/tillr-drain -k 1 --cache --timeout 1s --scratch %q > "$logs/fixture.log" 2>&1 || status=$?
+test "$status" -eq 1
+printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"go-test-tillr-drain","result":"fail","log_ref":"%%s/fixture.log"}]}}\n' "$logs"
+`, exe, t.TempDir()))
+	ctx := context.WithValue(context.Background(), HeavyUnownedKey{}, true)
+	checks, err := JudgeHeavy(ctx, HeavyJudgeConfig{LaneRoot: t.TempDir(), GateProgram: script}, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checks) != 2 || !strings.HasSuffix(checks[0].CheckID, ":TestBFail") || checks[0].GoTimedOut || !strings.HasSuffix(checks[1].CheckID, ":TestDTimeout/culprit") || !checks[1].GoTimedOut {
+		if len(checks) > 0 {
+			raw, _ := os.ReadFile(checks[0].LogRef)
+			t.Logf("gate log: %s", string(raw))
+		}
+		t.Fatalf("expected named failure and exact timeout culprit, got %+v", checks)
+	}
+	path := goInventoryPath(checks[0].Detail)
+	inventory := readGoInventory(path)
+	if inventory.incomplete {
+		t.Fatalf("inventory %s unexpectedly incomplete: %+v", path, inventory)
+	}
+	got := map[string]string{}
+	for _, c := range inventory.cases {
+		got[c.name] = c.outcome
+	}
+	want := map[string]string{"TestAComplete": "pass", "TestBFail": "fail", "TestCSkip": "skip", "TestDTimeout": "timeout", "TestDTimeout/culprit": "timeout", "TestENeverStarted": "unexecuted"}
+	if !maps.Equal(want, got) {
+		t.Fatalf("persisted outcomes = %v, want %v", got, want)
+	}
+}
+
+func TestJudgeHeavyReportsMissingAndTruncatedGoInventory(t *testing.T) {
+	for _, tc := range []struct{ name, evidence, want string }{
+		{"missing", "", "0 pass, 0 fail, 0 skip"},
+		{"go-test-json", `while [ "$1" != --logs ]; do shift; done
+logs="$2"
+mkdir -p "$logs"
+cat > "$logs/fixture.log" <<'EOF'
+{"Package":"github.com/mschulkind-oss/tillr-drain/sub","Test":"TestPassed","Action":"pass"}
+{"Package":"github.com/mschulkind-oss/tillr-drain/sub","Test":"TestSkipped","Action":"skip"}
+{"Package":"github.com/mschulkind-oss/tillr-drain/sub","Test":"TestKept","Action":"fail"}
+{"Package":"github.com/mschulkind-oss/tillr-drain/sub","Test":"TestRunning","Action":"run"}
+EOF`, "1 pass, 1 fail, 1 skip"},
+		{"truncated", `cat > "$TILLR_GO_SHARDS_INVENTORY_OUT" <<'EOF'
+{"kind":"assignment","package":"github.com/mschulkind-oss/tillr-drain/sub","assigned":["TestKept","TestMissing"]}
+{"kind":"result","package":"github.com/mschulkind-oss/tillr-drain/sub","tests":[{"name":"TestKept","outcome":"fail"}]}
+{"kind":
+EOF`, "0 pass, 1 fail, 0 skip"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := initGatespansGitRepo(t)
+			script := writeFakeGateScript(t, t.TempDir(), tc.evidence+`
+log_ref=""
+if [ "${logs:-}" ]; then log_ref="$logs/fixture.log"; fi
+printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"go-test-tillr-drain","result":"fail","log_ref":"%s"}]}}\n' "$log_ref"
+`)
+			ctx := context.WithValue(context.Background(), HeavyUnownedKey{}, true)
+			checks, err := JudgeHeavy(ctx, HeavyJudgeConfig{LaneRoot: t.TempDir(), GateProgram: script}, dir, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(checks) != 1 || checks[0].Result != "fail" || !strings.Contains(checks[0].Detail, "Go test inventory incomplete:") || !strings.Contains(checks[0].Detail, tc.want) {
+				t.Fatalf("want bounded red diagnosis, got %+v", checks)
+			}
+			if tc.name != "missing" && !strings.HasSuffix(checks[0].CheckID, ":TestKept") {
+				t.Fatalf("lost named failure: %+v", checks)
+			}
+		})
+	}
+}
+
+func TestGoInventoryRedCasesKeepsParentTimeoutWithChildFailure(t *testing.T) {
+	inventory := goInventory{cases: []goInventoryCase{
+		{"example/pkg", "TestParent", "timeout"},
+		{"example/pkg", "TestParent/child", "fail"},
+	}}
+	if got := inventory.redCases(); !slices.Equal(got, inventory.cases) {
+		t.Fatalf("want both the unfinished parent and its failed child, got %v", got)
 	}
 }

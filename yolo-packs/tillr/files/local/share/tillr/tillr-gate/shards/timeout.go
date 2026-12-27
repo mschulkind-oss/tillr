@@ -10,7 +10,7 @@ import (
 
 const goTestActionTimeout = "timeout"
 
-var timeoutTestLine = regexp.MustCompile(`^\t(\S+) \([^\n]+\)$`)
+var timeoutTestLine = regexp.MustCompile(`^\t+(\S+) \([^\n]+\)$`)
 
 // shardAttemptState tracks only assigned top-level tests. A subtest's terminal
 // event does not complete its parent.
@@ -77,14 +77,28 @@ func hasGoTimeoutOutput(events []TestEvent) bool {
 // names in the following goroutine dump. It can identify a parent even when its
 // run event did not make it to the JSON stream.
 func goTimeoutTests(message string) map[string]bool {
+	active := goTimeoutCulprits(message)
+	parents := make(map[string]bool, len(active))
+	for name := range active {
+		top, _, _ := strings.Cut(name, "/")
+		parents[top] = true
+	}
+	return parents
+}
+
+func goTimeoutCulprits(message string) map[string]bool {
 	var active map[string]bool
 	panicStart := timeoutPanicRe.FindStringIndex(message)
 	if panicStart == nil {
 		return nil
 	}
-	_, block, ok := strings.Cut(message[panicStart[1]:], "\nrunning tests:\n")
+	tail := message[panicStart[1]:]
+	_, block, ok := strings.Cut(tail, "\nrunning tests:\n")
 	if !ok {
-		return nil
+		_, block, ok = strings.Cut(tail, "\n\trunning tests:\n")
+		if !ok {
+			return nil
+		}
 	}
 	for line := range strings.SplitSeq(block, "\n") {
 		match := timeoutTestLine.FindStringSubmatch(line)
@@ -94,8 +108,7 @@ func goTimeoutTests(message string) map[string]bool {
 		if active == nil {
 			active = make(map[string]bool)
 		}
-		name, _, _ := strings.Cut(match[1], "/")
-		active[name] = true
+		active[match[1]] = true
 	}
 	return active
 }

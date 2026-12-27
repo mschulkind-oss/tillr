@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-gate/gate"
+	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -401,6 +402,22 @@ func judgeDeclaration(ctx context.Context, cfg HeavyJudgeConfig, dir, only, mode
 			childEnv = append(childEnv, HeavyStepArtifactsEnv+"="+artDest)
 		}
 	}
+	var goInventoryOut string
+	keepGoInventory := false
+	if strings.HasPrefix(only, "go-test-") {
+		if absLogs, err := filepath.Abs(logs); err == nil && os.MkdirAll(absLogs, 0755) == nil {
+			if inventoryDir, err := os.MkdirTemp(absLogs, only+"-inventory-"); err == nil {
+				defer func() {
+					if !keepGoInventory {
+						_ = os.RemoveAll(inventoryDir)
+					}
+				}()
+				goInventoryOut = filepath.Join(inventoryDir, "tests.jsonl")
+				childEnv = append(childEnv, shards.InventoryOutEnv+"="+goInventoryOut)
+			}
+		}
+	}
+
 	disabledPath := ""
 	if HeavyDisabling(ctx) {
 		// The trunk proof disables a failed test at once: the gate writes each failed
@@ -426,6 +443,11 @@ func judgeDeclaration(ctx context.Context, cfg HeavyJudgeConfig, dir, only, mode
 	stopProgressWatch := StartHeavyReplayProgressWatcher(runCtx, checkProgressPath, only)
 	stopLogWatch := StartHeavyCheckLogProgressWatcher(runCtx, logs, only, cfg.LogSampleInterval)
 	runErr := RunOwnedHeavy(runCtx, cmd, "declaration", stepLock)
+	// Keep a partial inventory even if cancellation prevented a gate verdict.
+	if goInventoryOut != "" {
+		_, err := os.Lstat(goInventoryOut)
+		keepGoInventory = err == nil
+	}
 	stopProgressWatch()
 	stopLogWatch()
 	if checkProgressPath != "" {
@@ -454,6 +476,26 @@ func judgeDeclaration(ctx context.Context, cfg HeavyJudgeConfig, dir, only, mode
 		c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
 		if c.Outcome != checkresult.Pass {
 			stepFailed = true
+		}
+		if env[i].CheckID == only && strings.HasPrefix(only, "go-test-") {
+			if c.Outcome == checkresult.Pass || env[i].UnboundPath != "" {
+				keepGoInventory = false
+			} else {
+				if !keepGoInventory && goInventoryOut != "" {
+					saveGoJSONLogInventory(env[i], goInventoryOut)
+					_, err := os.Lstat(goInventoryOut)
+					keepGoInventory = err == nil
+				}
+				path := ""
+				if keepGoInventory {
+					path = goInventoryOut
+				}
+				inventory := readGoInventory(path)
+				describeGoInventory(&env[i], path, inventory)
+				for _, test := range inventory.redCases() {
+					env[i].FailingUnits = append(env[i].FailingUnits, test.pkg+":"+test.name)
+				}
+			}
 		}
 		meta := declared[env[i].CheckID]
 		if only != "" && len(env) == 1 {

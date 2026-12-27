@@ -399,6 +399,8 @@ func RunCLI(args []string) int {
 
 	var opts RunOptions
 	opts.slot = slot
+	opts.inventoryOut = os.Getenv(InventoryOutEnv)
+	_ = os.Unsetenv(InventoryOutEnv)
 	if cfg.hasShardTimeout {
 		opts.ShardTimeout = cfg.shardTimeout
 	}

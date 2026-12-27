@@ -137,7 +137,7 @@ func runCachedGroupWithLandlock(
 		return evs, err
 	})
 	if err != nil {
-		return nil, "", err
+		return events, "", err
 	}
 	return events, status, nil
 }
@@ -329,10 +329,8 @@ func runCachedGroupAttempt(
 		opts.ShardTimeout, progress, opts.Now, opts.PollInterval,
 	)
 	cleanup()
-	if errors.Is(monErr, errShardCancelled) {
-		return nil, "", errShardCancelled
-	}
-	if monErr != nil {
+	cancelled := errors.Is(monErr, errShardCancelled)
+	if monErr != nil && !cancelled {
 		return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot start: %v", label, monErr)}
 	}
 
@@ -343,7 +341,7 @@ func runCachedGroupAttempt(
 		}
 		var ev TestEvent
 		if uerr := json.Unmarshal([]byte(line), &ev); uerr != nil {
-			if !timedOut {
+			if !timedOut && !cancelled {
 				return nil, "", &ShardError{Message: fmt.Sprintf("%s invalid test report: %v", label, uerr), Events: events}
 			}
 			break
@@ -351,6 +349,9 @@ func runCachedGroupAttempt(
 		events = append(events, ev)
 	}
 
+	if cancelled {
+		return events, "", errShardCancelled
+	}
 	if timeoutErr := shardTimeoutError(label, names, opts.ShardTimeout, timedOut, procStatus, events, stderrStr); timeoutErr != nil {
 		return nil, "", timeoutErr
 	}
@@ -769,6 +770,12 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		plannedGroups[ip] = pkgJobCount
 	}
 
+	inventory := openInventory(opts.inventoryOut)
+	defer endInventory(inventory)
+	for _, job := range jobs {
+		writeInventory(inventory, InventoryRecord{Kind: "assignment", Package: job.ip, Shard: job.shardIdx, Assigned: job.names})
+	}
+
 	// Keep the k-or-4 fan-out, but never exceed the process CPU budget.
 	maxWorkers := shardWorkerLimit(count)
 
@@ -1008,6 +1015,8 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	sawShardErr := false
 
 	for res := range resCh {
+		job := jobs[res.jobIndex]
+		writeShardInventory(inventory, job.ip, job.shardIdx, job.names, res.events, res.err)
 		remainingByPkg[res.ip]--
 		if remainingByPkg[res.ip] == 0 {
 			if dir := pkgLinkCacheDirs[res.ip]; dir != "" {
