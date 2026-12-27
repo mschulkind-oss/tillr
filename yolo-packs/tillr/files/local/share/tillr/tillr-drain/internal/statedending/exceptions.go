@@ -43,7 +43,9 @@ func IsProviderTimeoutError(msg string) bool {
 		strings.Contains(lower, "modeltimeoutexception") ||
 		strings.Contains(lower, "gateway timeout") ||
 		strings.Contains(lower, "request timed out") ||
-		strings.Contains(lower, "response headers timed out")
+		strings.Contains(lower, "response headers timed out") ||
+		strings.Contains(lower, "stream timed out") ||
+		strings.Contains(lower, "streamidletimeoutms")
 }
 
 // IsProviderTimeoutRun reports whether rec ended with a terminal provider

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -36,6 +37,7 @@ func TestProviderTimeoutWorkflowNodePropagatesStalledHold(t *testing.T) {
 	}{
 		{"header-timeout", "request timeout: response headers timed out"},
 		{"body-timeout", "request body timeout"},
+		{"pi-stream-idle-timeout", "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, _ := workflowLoopFixture(t, "")
@@ -268,4 +270,44 @@ func TestExitOnStalledSignalsWhenAllWorkHeld(t *testing.T) {
 			t.Fatalf("held queue stop = %q (exit %d), want %q (exit 1)", resHeld.Stop, StopExitCode(resHeld.Stop), StopQueueStalled)
 		}
 	})
+}
+
+// A Pi stream-idle timeout holds the item on its first terminal timeout, and the
+// hold clears automatically once the backend reopens on a passing probe after the failure.
+func TestProviderTimeoutStalledHoldClearsWhenBackendRecovers(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	f := newRefusalLoopFixture(t, "item-a")
+	steps := &funcSteps{
+		Steps: &recordingSteps{},
+		run: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			rec := providerTimeoutRecord(req.RunID, req.ItemID, req.LaneID, req.Backend, timeoutMsg)
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+			return rec, "", nil
+		},
+	}
+	l := f.loop(t, steps, stubStager{})
+	l.cfg.ExitOnStalled = true
+	l.cfg.ExitWhenDrained = false
+	res, err := l.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Loop.Run: %v", err)
+	}
+	if res.Stop != StopQueueStalled {
+		t.Fatalf("Loop.Run stop = %q (detail=%q), want %q", res.Stop, res.Detail, StopQueueStalled)
+	}
+	assertInfrastructureRepeatHeld(t, f, "item-a", true)
+
+	// Before any backend evidence the hold stays.
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, "item-a", true)
+
+	// The backend reopens on a passing probe after the failure: the hold clears automatically.
+	appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{Success: true, Actor: policy.ProbeActorDrain,
+		Trigger: policy.ProbeTriggerInputChange, InputsDigest: "digest-recovered"})
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertInfrastructureRepeatHeld(t, f, "item-a", false)
 }

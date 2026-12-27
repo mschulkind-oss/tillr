@@ -190,6 +190,7 @@ func TestProviderTimeoutExceptionClassification(t *testing.T) {
 		"UND_ERR_BODY_TIMEOUT",
 		"Bedrock stream idle timeout",
 		"upstream gateway timeout (504)",
+		"Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)",
 	}
 	for _, msg := range timeoutMsgs {
 		if !IsProviderTimeoutError(msg) {
