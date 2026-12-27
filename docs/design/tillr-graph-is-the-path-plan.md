@@ -17,7 +17,7 @@ summary: "Surveyed at commit 05286fd8 (and updated against HEAD 694bbe91 on 2026
 **Design stamped at:** `d8e1566830588deb8814b688668221ccbd3714ff`
 **Tree surveyed at:** `05286fd8` (2026-12-03)
 
-In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`OQ-GP8`](./tillr-graph-is-the-path.md#OQ-GP8) was closed on 2026-12-20 as a designer's decision; its build (`D-HRA1`–`D-HRA3`) is owned by [`heavy-red-attribution-and-fixer-dedup.md`](./heavy-red-attribution-and-fixer-dedup.md), so no task here carries it. [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP25`](./tillr-graph-is-the-path.md#D-GP25) and [`D-GP27`](./tillr-graph-is-the-path.md#D-GP27), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
+In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`OQ-GP8`](./tillr-graph-is-the-path.md#OQ-GP8) was closed on 2026-12-20 as a designer's decision; its build (`D-HRA1`–`D-HRA3`) is owned by [`heavy-red-attribution-and-fixer-dedup.md`](./heavy-red-attribution-and-fixer-dedup.md), so no task here carries it. [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP25`](./tillr-graph-is-the-path.md#D-GP25) and [`D-GP27`](./tillr-graph-is-the-path.md#D-GP27) through [`D-GP29`](./tillr-graph-is-the-path.md#D-GP29), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
 
 ## Ground truth on HEAD (`05286fd8`)
 
@@ -132,16 +132,23 @@ Implemented [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 4
 
 ### Task gp5: Route landing and take-in conflicts back to the producer via policy rule row 11
 
-Execute [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 5: route `take-in` and `land attempt` `conflict` endings in `tools/tillr-drain/internal/graphpolicy/` via rule row 11 ([Section 5.3](./tillr-graph-is-the-path.md#53-the-starting-rule-table)) - resuming the session that last wrote the conflicting paths on the latest trunk (delivered as the answer to an open `land` call where supported) - and delete legacy conflict-fix routing and `conflict-exhausted` holds in [`tools/tillr-drain/`](../../tools/tillr-drain/). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+Execute the policy slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 5, as scoped by [`D-GP29`](./tillr-graph-is-the-path.md#D-GP29) (designer's decision answering `conflict-run-item-tillr-graph-is-the-path-gp5-a5-n1`, 2026-12-26; the owner may overturn it). Rule row 11 already adds a resume for both conflict endings, but `producer` in [`policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go) picks the session by walking graph edges and never looks at the conflicting paths. Make it [resume the session that last wrote them](./tillr-graph-is-the-path.md#row-11-writer):
+
+- Add `ConflictWriters map[graphstore.NodeID][]graphstore.NodeID` to `Facts` and `conflict-writers` to `FactKinds`. The key is the take-in or land attempt that ended `conflict`; the value is the done nodes that changed a conflicting path. Tests supply the fact here; `gp9a` computes it from Git.
+- In row 11, outside a cut's chain (`cutOf`), resume the listed node with the highest `Claim.Revision`, ties broken by node id. Ignore a listed node that is missing, not done, unclaimed or not `Write`. Name the fact on the transformation when it decided the choice.
+- With no usable listed node, keep the `producer` walk and add a line to the resume's brief saying that the writer of these paths was not recorded. Update the existing brief assertion in `TestConflictReturnToProducer` for that case.
+- When a resume that is, or continues, a row 11 resume ends `answered` with nothing wired after it, add the judge or gate run that row 4 adds for `submitted`. Today that ending matches no rule.
+
+**Do not delete or change** `conflictFix`, `routeConflict`, `restartConflicted` or their callers in `tools/tillr-drain/drain/`. Nothing dispatches resume nodes from the graph yet, so they are the only live way a conflict reaches its producer; `gp9d` retires them. Leave the `conflict-exhausted` name readable for old records. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp4
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/graphpolicy/... && go -C tools/tillr-drain test ./drain -run 'TestConflictReturnToProducer'`
 - **Criteria:**
-  - **c1:** Policy rule row 11 transforms a `conflict` ending on `take-in` or `land attempt` into a `resume` node for the producer session that last wrote the conflicting paths on the latest trunk.
-  - **c2:** Legacy conflict-fix routing and count-based conflict exhaustion paths are deleted from `tools/tillr-drain/drain/`.
-  - **c3:** Tests verify both `take-in` and `land attempt` conflicts return to the producer uncounted, `TestArchitecture` passes, and `just pack-sync` is clean.
+  - **c1:** For a `conflict` ending on a `take-in` or `land attempt`, rule row 11 adds a `resume` of the node in `Facts.ConflictWriters` with the highest claim revision, even when the nearest graph edge leads to a different writer. With no usable writer listed, it resumes the nearest earlier writer and the brief says the writer was not recorded.
+  - **c2:** The live conflict return in `tools/tillr-drain/drain/` (`conflictFix`, `routeConflict`, `restartConflicted`) is unchanged; `gp9d` owns its deletion.
+  - **c3:** `internal/graphpolicy` tests cover two writers where the later one did not touch the paths, a design answer as the writer (its resume ending `answered` leads to a gate run), and an empty list. `TestConflictReturnToProducer` shows both conflict kinds return to the producer without a count. `TestArchitecture` passes and `just pack-sync` is clean.
 
 ### Task gp6: Make prose `rewrite` a graph node and keep definition edits on the item branch
 
@@ -203,7 +210,8 @@ Execute the pure policy-table slice of [Section 13](./tillr-graph-is-the-path.md
 
 Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (designer engineering decision, 2026-12-06; the owner may overturn it):
 - Add fog-node selection and claim/dispatch orchestration in a new `tools/tillr-drain/internal/fogdispatch/` package (with `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`) and any supporting claim/list helpers in `tools/tillr-drain/internal/graphwire/`, invoked statelessly from existing `tools/tillr-drain/drain/` files via `graphwire.Writer{Path: l.cfg.Store}`. Do **not** add fields or mutexes to `struct Loop` (currently at `maxLoopFields = 148`, `maxLoopMutexes = 22`) and do **not** add new non-test `.go` files to `drain/` (`drainAllowlist`).
-- Claim and execute ready fog nodes of kinds `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output as the answer to an open `land` call where supported, with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
+- Claim and execute ready fog nodes of kinds `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output by [the landing call's delivery forms](../reference/tillr-landing-call.md#43-delivery-forms), with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
+- When a take-in or land attempt ends `conflict`, compute `Facts.ConflictWriters` ([`D-GP29`](./tillr-graph-is-the-path.md#D-GP29)) and pass it to the policy: for each done node that may write, list the paths changed between the item-branch head it was claimed on and the head it recorded, and keep the nodes that touch a conflicting path. Record both heads in the node's execution data when the dispatcher runs it; leave out a node with no recorded heads. Try the model-free repairs in `routeConflict` (pack-mirror repair and mechanical rebase) before recording a `conflict` ending.
 - Wire the dispatcher **beside** the existing legacy paths without deleting any legacy path yet, so all existing `drain/` tests stay green until `gp9b`–`gp9f` retire each legacy subsystem one by one. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9
@@ -214,6 +222,7 @@ Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-t
   - **c1:** `tools/tillr-drain/internal/fogdispatch/` (layer 3) and `tools/tillr-drain/drain/` claim and execute ready fog `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` nodes from `graphstore` via `graphwire.Writer` without adding `Loop` fields/mutexes or new `drain/` domain files.
   - **c2:** `TestFogNodeDispatcher` proves that a live rewrite is claimed and dispatched, commits its definition edits on the item branch, and records the revision as the definition in force for the template that follows it. Existing legacy dispatch paths remain intact and existing `drain/` tests stay green.
   - **c3:** `TestFogNodeDispatcher`, `TestBackendMove`, `TestIdenticalRepeatDiagnosis`, `TestArchitecture`, and `just pack-sync` pass.
+  - **c4:** `TestFogNodeDispatcher` proves, on a real Git repository, that a live conflict resumes the session that last committed the conflicting path rather than a later writer that did not touch it.
 
 ### Task gp9b: Retire the deferred legacy gate-refusal dispatch path
 
@@ -245,18 +254,20 @@ Execute the design-conflict legacy-retirement slice of [Section 13](./tillr-grap
 
 ### Task gp9d: Retire legacy count-based continuation, stall, restart, and triage caps
 
-Execute the legacy-counts retirement slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings) `F-02`, `F-06`, `F-09`, `F-12`, `F-13`, `F-14`, `F-22`; designer engineering decision, 2026-12-06; the owner may overturn it):
+Execute the legacy-counts and conflict-return retirement slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 ([Section 7](./tillr-graph-is-the-path.md#7-what-stops-repetition), [Section 12.4](./tillr-graph-is-the-path.md#124-audit-findings) `F-02`, `F-06`, `F-09`, `F-12`, `F-13`, `F-14`, `F-22`; designer engineering decision, 2026-12-06; the owner may overturn it):
 - Delete the single-continuation `Record.Resumed` cap (`resumeAfterWall` in `drain/loop.go`, `continuationStarted` in `drain/commit_continuation.go`, and `Record.Resumed` gating across `drain/` and `internal/`, while retaining `uncommittedPaths` in `drain/commit_continuation.go` for dirty-worktree checks).
+- Delete the legacy conflict return deferred from Step 5 ([`D-GP29`](./tillr-graph-is-the-path.md#D-GP29)): `conflictFix` and the part of `routeConflict` that returns a conflict to its producer (`drain/conflict.go`). Their callers record the `conflict` ending and leave the return to rule rows 11 and 19 through the `gp9a` dispatcher. Keep the model-free repairs, `staleGraduationConflict` and `holdRepeatedRebaseConflict` ([`D-RCPB3`](./rebase-conflict-pair-backoff.md#D-RCPB3)), and repoint the `drain:dispatchConflictFix` handler in `drain/why.go`.
 - Delete remaining count caps: `unreadReportRepeats` / `ReportMissingDetail` (`drain/workflow_failover.go`, `internal/flowgraph/workflow_failover.go`), `conflictCycle` / `restartConflicted` (`drain/conflict_restart.go`, `drain/repeated_ending.go`), `gateStallHold` / `secondGateStallFault` / `CanRetryGateStall` (`drain/gate_stall.go`, `internal/gatespans/gate_stall.go`, preserving the stall liveness detector itself per `F-14`), `ReasonProseCriteriaCount` and the single-triage `triage_version` cap (`internal/docintake/`, `drain/document_prerequisite.go`), `FleetRecurrenceThreshold` (`internal/diagnosis/classify.go`), and `nextAttempt` attempt-ordinal gating (`drain/plan.go`). Leave `redcap` (`F-05`) removal to `gp12d`.
 - Migrate affected drain and internal tests. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9b, gp9c
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/diagnosis/... ./internal/docintake/... && go -C tools/tillr-drain test ./drain -run 'TestFogNodeDispatcher|TestCommitContinuation|TestGateStall|TestUnreadReport'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/diagnosis/... ./internal/docintake/... && go -C tools/tillr-drain test ./drain -run 'TestFogNodeDispatcher|TestConflictReturnToProducer|TestCommitContinuation|TestGateStall|TestUnreadReport'`
 - **Criteria:**
   - **c1:** The single-continuation `Record.Resumed` cap (`resumeAfterWall`, `continuationStarted`), `unreadReportRepeats`, `conflictCycle`/`restartConflicted`, gate-stall rerun/second-stall holds, prose criteria-count and single-triage caps, `FleetRecurrenceThreshold`, and `nextAttempt` gating are removed from `tools/tillr-drain/`, while `uncommittedPaths` and stall liveness detection remain intact.
   - **c2:** Migrated unit and drain tests, `TestArchitecture`, and `just pack-sync` pass.
+  - **c3:** `conflictFix` and the producer-return part of `routeConflict` are deleted, and live landing and take-in conflicts reach their producer only through `graphstore` resume nodes, with no count.
 
 ### Task gp9e: Retire legacy whole-input hash re-admission and block-hash stale-base paths
 
