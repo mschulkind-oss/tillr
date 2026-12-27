@@ -2,7 +2,7 @@
 title: "The item graph is the whole path, and one pure function decides what comes next"
 status: accepted
 stage: DECIDED
-updated: 2026-12-26
+updated: 2026-12-27
 tags:
   - tillr
   - graphs
@@ -366,7 +366,7 @@ A fact is a typed statement with a known meaning. A rule may consume a fact only
 | Fact | Meaning | Who writes it |
 | :--- | :--- | :--- |
 | Backend open or closed | A backend refuses work, until a stated time where it gives one | The adapter's stated ending; the quota probe |
-| Session available or not | A session can or cannot be resumed, with the reason | The scheduler, when a resume cannot be claimed |
+| Session available or not | The session a named node ran can or cannot be resumed, with the reason | The scheduler, when a resume of that session cannot be claimed; the next evaluation applies [row 18](#rows-16-18) |
 | Question answered | The owner answered the question with a given id in a given document, with the answer's text and the trunk commit that holds it | The question index, reading the committed trunk. Written once for each question |
 | Item landed | Another item's deliverable is on the trunk | That item's land attempt |
 | Trunk state per check | Proven green at a commit; red on a named check, attributed to a landing or not; the inputs of that check | Proof nodes ([Section 8.2](#82-proof-and-a-red-trunk)) |
@@ -400,9 +400,9 @@ This is the rule table for this repository's landing definition. "Producer" mean
 | 13 | A node ended with an objection naming the owner, with its question | A cut of the question's documents, its gate run and its land attempt, then an owner question node after the landing, or directly when the cut ends `empty`. When the owner question ends `answered`, a resume of the objector with the answer |
 | 14 | A node ended with an objection naming another item | A queue edge request; the objector resumes after that item lands and a take-in |
 | 15 | A node ended with an objection naming the tooling | A defect item filed through intake, a queue edge to it, and a resume after it lands |
-| 16 | A node ended `backend-closed` | A backend move on the seat's next open backend; with none open, a wait naming the backend and its reopening |
-| 17 | A resume in fog whose backend closed | A wait naming the backend, since the session lives there |
-| 18 | A resume in fog whose session is not available | It is replaced by a backend move that reads the transcript where one exists |
+| 16 | A node ended `backend-closed` | A backend move of that node when its seat has an open backend; with none open, a wait naming the backend that closed and its reopening ([how it is found](#rows-16-18)) |
+| 17 | A resume in fog, ready to claim, whose session is on a closed backend | A wait naming that backend and its reopening, since the session lives there |
+| 18 | A resume in fog whose session is not available, whether or not its backend is closed | It is replaced by a backend move that reads the transcript where one exists |
 | 19 | The ending just recorded is an identical repeat | A design answer as diagnosis, in place of the resume the row above would add ([Section 7](#7-what-stops-repetition)) |
 | 20 | An ending carries a request to replace a later node in fog | The replacement, when the requesting node's template allows it; otherwise the refusal is recorded and the graph is unchanged |
 | 21 | A running node asks for a child the harness routes to tillr | A dispatched child within it |
@@ -422,6 +422,18 @@ This is the rule table for this repository's landing definition. "Producer" mean
 - **A design answer's session** ends `answered`, not `submitted`. When a resume that is, or continues, a row 11 resume ends `answered` and nothing is wired after it, row 4 applies to it as it does to `submitted`.
 - **A cut's conflict** keeps the producer row 23 names.
 - **Delivery.** Row 11 always adds a resume node. Whether its text reaches the session as the answer to an open landing call is decided when the node is claimed, by [the landing call's delivery forms](../reference/tillr-landing-call.md#43-delivery-forms).
+
+<a id="rows-16-18"></a>**How rows 16 to 18 find the backend and its reopening** ([`D-GP30`](#D-GP30), designer's decision; the owner may overturn it; not built). They need no new fact and no new field on an ending.
+
+- **Which backend.** A claim fixes the backend the scheduler chose ([Section 3.2](#32-what-is-fixed-and-when)). For row 16 it is the backend in the ended node's own claim. For row 17 it is the backend in the claim of the node the resume's `resumes` edge comes from, because that node ran the session.
+- **When it reopens.** The backend fact is a map from each closed backend to its stated reopening time, which is empty when none was given. A backend that is not in the map is open. The function copies the time into the wait's mover and never compares it with a clock. The caller takes a backend out of the map when it reopens.
+- **What the wait says.** The mover is "the reopening of backend `<name>` at `<time>`", or "the reopening of backend `<name>`; no time was given". When the claim recorded no backend (an imported run, for example), row 16's mover names the seat and says that the backend was not recorded, and row 17 does not apply.
+- **Row 16 moves the node that ended.** A judge or a design answer whose backend closed is moved itself, not the session that last wrote. The move carries that node's seat, write access and brief, so a message the closed backend interrupted is not lost. It names no backend: the scheduler picks an open one at the claim ([`D-GP6`](#decision-ledger)). When the seat's next open backend is the one that closed, it has reopened with the session still on it, so row 16 adds a resume instead.
+- **Rows 17 and 18 read resumes in fog, in the same function.** They run after the rules that answer endings, on the graph as those rules leave it, so a resume added in the same call is covered. The session fact is keyed by the node that ran the session, not by the resume.
+- **Row 18 comes before row 17.** Waiting for a backend does not bring back a session that is gone. The move takes over the resume's seat, write access, brief, premises, rule and edges, so later rows read it as the resume it replaced.
+- **A resume that waits under row 17 gets no take-in** until its backend reopens, because it is not about to be claimed.
+- **A backend move counts as the kind it continues** in every row, as its [ending list](#31-node-kinds) already does. A move of a work node that ends `submitted` meets row 4, and a later refusal resumes the move's session, not the one on the closed backend.
+- **No row counts moves.**
 
 **Degenerate cases.** An item with no template gets the tracked one-node template. A missing or empty path list does not cause a wait. A template that expands to nothing is refused when it is loaded. Two rules never match one ending: the table is checked for overlap when it is loaded, and row 19 is the one stated precedence.
 
@@ -532,6 +544,8 @@ With no counts, three things stop a chain of resumes: an explicit objection, an 
 | Design answer `answered` | The normalized instruction it gives |
 
 An ending is an identical repeat when its cause and key equal those of **any** earlier ending in the chain, not only the last. A producer that alternates between two failures is caught on the third.
+
+`backend-closed` has no evidence key and is never an identical repeat. The same quota message each time a backend closes says nothing about the work, and treating it as a repeat would limit backend moves by count ([`D-GP30`](#D-GP30)).
 
 **What happens.** Row 19 adds a design answer as diagnosis in place of the resume. It reads both endings and the work between them, and it must end in one of three ways: an instruction to the producer that differs from every earlier one in the chain, possibly naming a stronger seat; an objection naming the owner, with its question; or an objection naming the tooling, with a defect. An instruction equal to an earlier one is `missing-output` and returns to the diagnosing session saying which instruction it repeats.
 
@@ -1023,6 +1037,7 @@ The `OQ-GP` and `R-GP` rows are owner rulings, except [OQ-GP2](#OQ-GP2), which w
 | <a id="D-GP26"></a>`D-GP26` | **Owner ruling (2026-12-26).** Retire `gp12b`'s bisection and historical attribution criteria. Keep its full-proof scheduling as the proof-only prerequisite; dependents name that prerequisite, not bisection. Require a verified L2 reader interface before hoisting. Defer L3 job-provider routing until verified. | 2026-12-26, owner | [Section 8.2](#82-proof-and-a-red-trunk), [Section 9](#9-subagent-hoisting), [Section 13](#13-migration-order) | Retired / deferred in companion plan |
 | `D-GP27` | **Designer's decision; the owner may overturn it.** Answers the `gp12c` definition conflict. A full proof that ends red files one mechanic per failing check at the tip and links it on `trunk-red`, without waiting for an attribution. This replaces part (4) of [`D-GP21`](#D-GP21) (the automatic revert `land-attempt` and the `wrong-judge` trigger), which depended on the automatic revert that [`OQ-GP1`](#decision-ledger) records as removed on 2026-12-22 and on the attribution retired by [`D-GP26`](#D-GP26). `gp12c` keeps its place and is cut to this filing; `gp12d`, `gp12e` and `gp12f` name the mechanic as the only remedy. **Rejected:** keeping a revert node in the queue graph for explicit use, because the explicit revert is already a separate command with its own task; retiring `gp12c`, because a red full proof still records its fact and files nothing; and removing the unused schema values, because stored records must still decode. | 2026-12-26, designer | [Section 8.2](#82-proof-and-a-red-trunk), [Section 13](#13-migration-order) (Step 12) | - |
 | <a id="D-GP29"></a>`D-GP29` | **Designer's decision; the owner may overturn it.** Answers `conflict-run-item-tillr-graph-is-the-path-gp5-a5-n1`. (1) `gp5` changes the policy function only. The live conflict return stays until `gp9a` dispatches resume nodes, and `gp9d` then deletes it. (2) Row 11 finds its session through a new fact, the conflict writers, taken from the item's own node commits. (3) Row 11 always adds a resume node, and the landing call's delivery forms are applied at its claim. **Rejected:** deleting `conflictFix` in `gp5`, which leaves live conflicts with no route to the producer; moving a resume dispatcher forward into `gp5`, which splits `gp9a`; reading the trunk's commits for the writer, which names another item's session; letting the policy function read Git, which breaks its purity; and retiring `gp5` as already landed, because row 11 today takes the first eligible graph edge without looking at the paths. | 2026-12-26, designer | [Section 5.3](#row-11-writer), [Section 13](#13-migration-order) (Step 5) | - |
+| <a id="D-GP30"></a>`D-GP30` | **Designer's decision; the owner may overturn it.** Answers `conflict-run-item-tillr-graph-is-the-path-gp9-a1-n2`. (1) The backend a node or session is bound to is the one its claim fixed, so an ending gains no backend field. (2) The reopening time comes from the backend fact and is written into the wait's mover. (3) The policy function applies rows 17 and 18 to resumes in fog in `gp9`; `gp9a` supplies the facts at the claim. (4) `backend-closed` is never an identical repeat. **Rejected:** a backend field on the ending, which repeats what the claim fixed and says nothing about a resume that has not run; a new fact linking nodes to backends, which the graph already holds; and leaving rows 17 and 18 to the dispatcher, which puts routing outside the one function ([`D-GP5`](#decision-ledger)). | 2026-12-27, designer | [Section 5.3](#rows-16-18), [Section 7](#7-what-stops-repetition), [Section 13](#13-migration-order) (Step 9) | - |
 | `OQ-GP1` | **Owner ruling (overturned 2026-12-22).** Originally enabled automatic revert of culprit landings (`D-GR6`). **Overturned 2026-12-22** ([operating rulings 3.1](../reference/operating-rulings.md#31-pre-gate-budget-dividing-line-and-flake-only-auto-disable)): automatic post-gate revert dispatch and inline historical bisection are removed; post-merge failures route exclusively to targeted fix-forward repairs at `HEAD` or flake quarantine, keeping read-only decoding of historical `drain.revert` events and keeping explicit operator/mechanic-gated `revert-landing` distinct from automatic dispatch. | 2026-11-17, overturned 2026-12-22 | [Section 8.2](#82-proof-and-a-red-trunk) | Removal queued |
 | `OQ-GP2` | **Closed as superseded; not a ruling on the structure.** The question asked whether one process should own every write to the store. [The storage design](./tillr-storage.md) settled at S2 in [`D-TS12`](./tillr-storage.md#D-TS12): multi-process SQLite remains behind `graphstore`, so one process does not own every write. This design depends on the settled interface. | 2026-11-18 | [Section 10](#10-storage) | - |
 | `OQ-GP3` | **Owner ruling.** There is no spend target. Spend is recorded for each node and orders the "draining" list; nothing acts on it. | 2026-11-17 | [Section 7](#7-what-stops-repetition) | Partly: spend is measured without stopping dispatch. The ordering of the list was not checked |
