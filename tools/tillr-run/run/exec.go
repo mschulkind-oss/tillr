@@ -897,6 +897,36 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		}
 		return stored, resolveErr
 	}
+	// A command run records what it is about to start before the process exists, so a
+	// start that fails still has its launch on record. If the record cannot be written the
+	// command does not start, and the run ends as a failed start.
+	if req.Backend == "command" {
+		launch, lerr := BuildLaunch(LaunchInput{
+			Argv:        cmdArgs,
+			WorkingDir:  workDir,
+			TimeLimitMS: int64(req.TimeoutMS),
+			Env:         env,
+			Placeholders: Placeholders{
+				RunID: req.RunID, LaneDir: laneDir, ScratchDir: durableDir, ArtifactDir: artifactDir,
+				RunTmpDir: runTmpDir, SpillDir: spillDir, ExecID: execID,
+			},
+		})
+		if lerr == nil {
+			lerr = WriteLaunchRecord(filepath.Join(durableDir, LaunchRecordFile), launch)
+		}
+		if lerr != nil {
+			logFile.Close()
+			payload.StartedAt = now.UTC().Format(time.RFC3339)
+			payload.FinishedAt = payload.StartedAt
+			payload.State = StateFailedToStart
+			payload.EndCause = EndFailedToStart
+			stored, writeErr := writeTerminal(writeCtx, s, payload, now, "")
+			if writeErr != nil {
+				return record.Envelope{}, writeErr
+			}
+			return stored, lerr
+		}
+	}
 	// A wall is a bound on total run duration, and it exists only when the request names
 	// one: 0 is an unbounded run, whose lane lease carries no expiry either
 	// (`leased_until = NULL`, design D-RW1). The context is still cancellable, because a
