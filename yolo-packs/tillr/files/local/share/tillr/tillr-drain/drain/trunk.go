@@ -1815,6 +1815,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	attachedExisting := false
 	alreadyExistsState := ""
 	var closedDuplicates []string
+	nowFn := l.cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
@@ -1968,7 +1972,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 					}
 				}
 				if dup.state != StateInProgress {
-					if _, err := item.Close(ctx, tx, dup.id, "superseded by "+fixerID, Utility, l.cfg.Now().UTC()); err != nil {
+					if _, err := item.Close(ctx, tx, dup.id, "superseded by "+fixerID, Utility, nowFn().UTC()); err != nil {
 						return err
 					}
 					closedDuplicates = append(closedDuplicates, dup.id)
@@ -1999,12 +2003,12 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 				return err
 			}
 			if len(checkLogs) > 0 || len(failingCases) > 0 {
-				if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, l.cfg.Now()); err != nil {
+				if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, nowFn()); err != nil {
 					return err
 				}
 			}
 			attachedExisting = true
-			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "kept_candidate": false}, l.cfg.Now())
+			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "kept_candidate": false}, nowFn())
 		}
 		// Deduplicate an exact repeat without appending evidence to the held item.
 		if heldExactRepeat.id != "" {
@@ -2040,7 +2044,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			return err
 		}
 		if len(checkLogs) > 0 || len(failingCases) > 0 {
-			if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, l.cfg.Now()); err != nil {
+			if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, nowFn()); err != nil {
 				return err
 			}
 		}
