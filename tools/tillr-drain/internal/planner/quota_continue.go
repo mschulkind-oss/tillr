@@ -36,6 +36,7 @@ func RefreshRestartRequestForBackend(pol *policy.Policy, d Decision, prev *run.R
 	}
 	fresh.ScratchEnv = prev.ScratchEnv
 	if fresh.Backend == prev.Backend && fresh.Route() == prev.Route() {
+		fresh.Command = prev.Command
 		fresh.Resume = prev.Resume
 		fresh.SessionTurn = prev.SessionTurn
 		fresh.ResumePrompt = prev.ResumePrompt

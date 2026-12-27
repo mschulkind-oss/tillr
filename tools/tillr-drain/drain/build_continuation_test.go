@@ -12,7 +12,11 @@ import (
 )
 
 func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *testing.T) {
-	command := `if [ -z "$TILLR_RESUME_PROMPT_FILE" ]; then echo retained > candidate.txt; exit 0; fi
+	command := `if [ -z "$TILLR_RESUME_PROMPT_FILE" ]; then
+ echo retained > candidate.txt
+ if [ "$TILLR_SESSION_MODE" = new ]; then git add candidate.txt; git commit -qm candidate; echo 'RESULT: done'; fi
+ exit 0
+ fi
  test "$TILLR_SESSION_MODE" = new || exit 11
  test "$(cat candidate.txt)" = retained || exit 12
  cat "$TILLR_RESUME_PROMPT_FILE"
@@ -24,6 +28,9 @@ func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *
 		return err
 	})
 	adapter := d.RunRequest.Command[0]
+	fixtureBackend := l.cfg.Policy.Backends["fixture"]
+	fixtureBackend.Adapter = adapter
+	l.cfg.Policy.Backends["fixture"] = fixtureBackend
 	writeForkFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseCannotResume+"\n")
 	steps := &quotaContinuationSteps{continuationSteps: continuationSteps{t: t, store: first.store, laneRoot: first.laneRoot, at: first.at}, backends: filepath.Dir(adapter)}
 	l.cfg.Steps = steps
