@@ -16,9 +16,11 @@ import (
 // on every run. The caller must hold the original slot lock through cleanup.
 func AcquireShortScratch(slot string) (string, func(), error) {
 	root := fmt.Sprintf("/var/tmp/tg-%d", os.Geteuid())
+	nestedPolicyRoot := false
 	// A test running a nested gate must use the outer sandbox's private scratch.
 	if policy := os.Getenv(PolicyEnv); filepath.IsAbs(policy) && filepath.Base(policy) == PolicyFileName {
 		root = filepath.Dir(policy)
+		nestedPolicyRoot = true
 	} else if err := os.Mkdir(root, 0o700); err != nil && !os.IsExist(err) {
 		return "", nil, fmt.Errorf("create Landlock scratch root: %w", err)
 	}
@@ -26,7 +28,7 @@ func AcquireShortScratch(slot string) (string, func(), error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("inspect Landlock scratch root: %w", err)
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	if !info.IsDir() || (!nestedPolicyRoot && info.Mode().Perm()&0o077 != 0) || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return "", nil, fmt.Errorf("Landlock scratch root %s is not a private directory owned by the current user", root)
 	}
 	// Resolve aliases to the locked slot so all holders use the same short path.

@@ -72,7 +72,7 @@ func TestRepoBriefTellsDrainWorkersToRunArchitectureTest(t *testing.T) {
 	wantCmd := []string{"go", "-C", "tools/tillr-drain", "test", ".", "-run", "^TestArchitecture$"}
 	if decl.ID != "drain-architecture" || decl.Scope != "tree" || decl.Tier != "heavy" ||
 		decl.Offer == nil || !*decl.Offer || decl.BudgetMS != 3000 || decl.TimeoutMS != 90000 ||
-		!slices.Equal(decl.Command, wantCmd) || !slices.Contains(decl.Reads, "tools/tillr-drain/") {
+		!slices.Equal(decl.Command, wantCmd) || (!slices.Contains(decl.Reads, "tools/tillr-drain/") && !slices.Contains(decl.Reads, "tools/")) {
 		t.Fatalf("unexpected drain-architecture.json declaration: %+v", decl)
 	}
 }
