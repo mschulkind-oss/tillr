@@ -781,7 +781,24 @@ func lintRuleWhen(whenMap map[string]any, scope string, reads Reads, refs, proof
 		}
 	}
 
-	allowed := []string{"group_by", "pattern", "clear_when", "window", "fingerprint", "keep_on_terminal_item", "for_each", "broadcast_events"}
+	if rawFold, present := whenMap["fold_by"]; present {
+		list, ok := tomlStringList(rawFold)
+		switch {
+		case !ok || len(list) == 0:
+			emit(CodeWatchLintRuleSchema, "when.fold_by: expected a non-empty list of strings")
+		case w.GroupBy == "global":
+			emit(CodeWatchLintRuleSchema, "when.fold_by: requires a non-global group_by")
+		default:
+			for _, name := range list {
+				if name == "" || !validEventPath(name) || strings.HasPrefix(name, "event.") {
+					emit(CodeWatchLintRuleSchema, fmt.Sprintf("when.fold_by: invalid event name %q", name))
+				}
+			}
+		}
+		w.FoldBy = list
+	}
+
+	allowed := []string{"group_by", "pattern", "clear_when", "window", "fingerprint", "keep_on_terminal_item", "fold_by", "for_each", "broadcast_events"}
 	w.ForEach = lintForEach(whenMap, reads, emit)
 	switch pattern {
 	case DurationWithoutEvent:

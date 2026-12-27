@@ -577,6 +577,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				return nil, err
 			}
 			lookup := newSourceItemTerminal(ctx, e.Source)
+			foldDerivedCauses(rules, derived, lookup)
 			ruleByID := make(map[string]*Rule, len(e.Rules)+len(rules))
 			for i := range e.Rules {
 				r := e.Rules[i]
@@ -716,6 +717,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 					return nil, err
 				}
 			}
+			foldDerivedCauses(rules, derived, lookup)
 			silences.evaluateAutoLift(rules, derived, activeSnap.forRule, startHead, now, lookup)
 			snapHead, err := rawRd.EventHeadSeq()
 			if err != nil {

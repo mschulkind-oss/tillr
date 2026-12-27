@@ -462,7 +462,31 @@ func (l *Loop) currentBuildHash() (string, bool) {
 
 func (l *Loop) marshalItemFaultPayload(f ItemFault) ([]byte, error) {
 	hash, _ := l.currentBuildHash()
-	return selfheal.MarshalItemFaultPayload(f, hash)
+	raw, err := selfheal.MarshalItemFaultPayload(f, hash)
+	if err != nil {
+		return nil, err
+	}
+	return withFaultCause(raw, f)
+}
+
+// withFaultCause adds the cause field to a drain.item-fault payload. The field is the
+// hold reason plus the masked detail digest, so two items stopped the same way share one
+// cause for the watch's fold (D-TW-FBC1). Empty detail gives an empty cause, which never folds.
+func withFaultCause(raw []byte, f ItemFault) ([]byte, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	cause := ""
+	if strings.TrimSpace(f.Detail) != "" {
+		cause = f.Reason + routineHoldCauseSuffix(f.Detail)
+	}
+	encoded, err := json.Marshal(cause)
+	if err != nil {
+		return nil, err
+	}
+	fields["cause"] = encoded
+	return json.Marshal(fields)
 }
 
 func (l *Loop) releasePreUpgradeSettleFaults(ctx context.Context) error {

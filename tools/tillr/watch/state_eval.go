@@ -228,6 +228,7 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 			return nil, err
 		}
 		lookup := newSourceItemTerminal(ctx, e.Source)
+		foldDerivedCauses(rules, derived, lookup)
 		var passCursor SourceCursor
 		if cs, ok := e.Source.(CursorSource); ok {
 			passCursor = cs.PassCursor()

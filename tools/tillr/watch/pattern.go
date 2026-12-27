@@ -531,6 +531,9 @@ func addRuleEventTopKeys(r Rule, out map[string]struct{}) {
 	for _, p := range r.When.GroupByAny {
 		add(p)
 	}
+	for _, p := range r.When.FoldBy {
+		add(p)
+	}
 	add(r.When.Field)
 	add(r.When.DistinctBy)
 	for _, p := range r.When.DistinctByList {

@@ -76,6 +76,9 @@ type When struct {
 	readsChecks                                bool // reads.projections lists check_watermarks:<ref>
 	Match, Reset, ClearWhen, After, ReopenWhen *Expression
 	KeepOnTerminalItem                         bool
+	// FoldBy names event fields whose values form a cause: subjects that
+	// still hold and share those values fold into one episode (D-TW-FBC1).
+	FoldBy []string
 }
 
 type Guidance struct {
@@ -1157,6 +1160,24 @@ func validProjectionGroupBy(w When, projections []string) bool {
 	return false
 }
 
+// loadFoldBy reads when.fold_by, the event fields that name a cause. Folding needs
+// subjects, so a global group_by is refused.
+func loadFoldBy(k keys, groupBy string) []string {
+	if _, present := k.values["fold_by"]; !present {
+		return nil
+	}
+	fields := k.strings("fold_by", true)
+	if groupBy == "global" {
+		k.reject("fold_by", "requires a non-global group_by")
+	}
+	for _, name := range fields {
+		if !validEventPath(name) || strings.HasPrefix(name, "event.") {
+			k.reject("fold_by", "expected an event name without the event. prefix, got %q", name)
+		}
+	}
+	return fields
+}
+
 func loadWhen(k keys, pattern string, refs map[string]bool, projectionOnly bool) When {
 	w := When{Pattern: pattern}
 	w.GroupBy, w.GroupByList, w.GroupByAny = loadGroupBy(k)
@@ -1175,7 +1196,8 @@ func loadWhen(k keys, pattern string, refs map[string]bool, projectionOnly bool)
 	if _, present := k.values["keep_on_terminal_item"]; present {
 		w.KeepOnTerminalItem = requiredValue[bool](k, "keep_on_terminal_item", "a boolean")
 	}
-	allowed := []string{"group_by", "pattern", "clear_when", "window", "fingerprint", "keep_on_terminal_item", "for_each", "broadcast_events"}
+	w.FoldBy = loadFoldBy(k, w.GroupBy)
+	allowed := []string{"group_by", "pattern", "clear_when", "window", "fingerprint", "keep_on_terminal_item", "fold_by", "for_each", "broadcast_events"}
 	w.ForEach = loadForEach(k)
 	w.BroadcastEvents = loadBroadcastEvents(k)
 	switch w.Pattern {

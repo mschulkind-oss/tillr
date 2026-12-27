@@ -15,6 +15,7 @@ events = ["drain.item-fault", "drain.item-fault-cleared"]
 
 [rule.when]
 group_by = ["item_id", "reason"]
+fold_by = ["cause"]
 pattern = "predicate_match"
 match = 'event.kind == "drain.item-fault"'
 clear_when = 'event.kind == "drain.item-fault-cleared"'
