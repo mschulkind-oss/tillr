@@ -39,7 +39,7 @@ func newTrunkProofFixture(t *testing.T) *trunkProofFixture {
 		t.Fatal(err)
 	}
 	var selected []watch.Rule
-	for _, want := range []string{"trunk-proof-lag", "trunk-proof-stalled", "trunk-check-red-cap-advisory"} {
+	for _, want := range []string{"trunk-proof-lag", "trunk-proof-stalled"} {
 		idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == want })
 		if idx < 0 {
 			t.Fatalf("missing %s rule in config/tillr/watch", want)
@@ -991,40 +991,6 @@ func TestTrunkProofLagNamesLaggingChecksAndStaysCleanWithoutWatermarks(t *testin
 	}
 }
 
-func TestTrunkCheckRedCapAdvisoryFiresPerRedCheckAndNeverEnablesRedCap(t *testing.T) {
-	rules, err := watch.LoadRules("rules")
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == "trunk-check-red-cap-advisory" })
-	if i < 0 {
-		t.Fatal("missing trunk-check-red-cap-advisory")
-	}
-	if d := rules[i].Delivery; d.Remediation != watch.RemediationEscalate || d.Receiver != "operator-session" {
-		t.Fatalf("delivery = %+v, want escalate/operator-session", d)
-	}
-	if raw, _ := json.Marshal(rules[i]); bytes.Contains(raw, []byte("red_cap")) && bytes.Contains(raw, []byte(`"enabled":true`)) {
-		t.Fatalf("advisory must not enable red_cap: %s", raw)
-	}
-
-	f := newTrunkProofFixture(t)
-	t0 := f.now
-	base := f.head
-	f.landAt(t0.Add(time.Minute))
-	f.writeWatermarks(f.watermarks(29*time.Minute, base))
-	if n := f.pendingAt(t0); len(n) != 0 {
-		t.Fatalf("29m red with 1 landing must stay quiet, got %+v", n)
-	}
-	// 31 minutes red fires for the red check only; the green check stays quiet.
-	n := f.pendingAt(t0.Add(2 * time.Minute))
-	if len(n) != 1 || n[0].Bundle.RuleID != "trunk-check-red-cap-advisory" || n[0].Bundle.Subject != "go-test-tillr-drain" {
-		t.Fatalf("want one advisory for go-test-tillr-drain, got %+v", n)
-	}
-	if s := n[0].Bundle.Guidance.Summary; !strings.Contains(s, "red for 31m") || !strings.Contains(s, "fixer-main-abc") || !strings.Contains(s, "red_cap stays off") {
-		t.Fatalf("summary = %q", s)
-	}
-}
-
 func TestShippedTrunkRulesUseConfiguredTrunkBranch(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -1092,7 +1058,7 @@ func TestShippedTrunkRulesUseConfiguredTrunkBranch(t *testing.T) {
 		t.Fatalf("loadRuntimeCLIRules: %v", err)
 	}
 	var selected []watch.Rule
-	for _, want := range []string{"trunk-proof-lag", "trunk-check-red-cap-advisory"} {
+	for _, want := range []string{"trunk-proof-lag"} {
 		idx := slices.IndexFunc(rules, func(r watch.Rule) bool { return r.ID == want })
 		if idx < 0 {
 			t.Fatalf("missing shipped rule %s", want)
@@ -1101,9 +1067,6 @@ func TestShippedTrunkRulesUseConfiguredTrunkBranch(t *testing.T) {
 	}
 	if selected[0].When.Leader != "refs/heads/MS/dev" {
 		t.Fatalf("trunk-proof-lag leader = %q, want refs/heads/MS/dev", selected[0].When.Leader)
-	}
-	if !slices.Contains(selected[1].Reads.Projections, "check_watermarks:refs/heads/MS/dev") {
-		t.Fatalf("trunk-check-red-cap-advisory projections = %v, want check_watermarks:refs/heads/MS/dev", selected[1].Reads.Projections)
 	}
 
 	// 2. Evaluate both rules at +96m: both must evaluate cleanly (no Unreadable) and fire against refs/heads/MS/dev.
@@ -1131,8 +1094,8 @@ func TestShippedTrunkRulesUseConfiguredTrunkBranch(t *testing.T) {
 	for _, n := range notices {
 		seenRules[n.Bundle.RuleID] = true
 	}
-	if !seenRules["trunk-proof-lag"] || !seenRules["trunk-check-red-cap-advisory"] {
-		t.Fatalf("expected both trunk-proof-lag and trunk-check-red-cap-advisory notices, got %+v", notices)
+	if !seenRules["trunk-proof-lag"] {
+		t.Fatalf("expected a trunk-proof-lag notice, got %+v", notices)
 	}
 
 	// 3. CLI eval --once must not log "refs/heads/main: ref not found" on stderr.

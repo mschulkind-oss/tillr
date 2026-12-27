@@ -28,15 +28,6 @@ distinguish the two, and they count `final` rows alone.
 The design that splits this surface into `--help`, this README and the composition skill is
 [`docs/reference/tillr-distribution.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md).
 
-## The red cap
-
-There is none. A landing is never held because of how many landings, or how many minutes,
-separate the trunk from `refs/tillr/green`:
-[a red proof](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/gate.md#a-red-proof) is answered by a revert or a fixer
-item instead. `Check` in [`redcap/cap.go`](https://github.com/mschulkind-oss/tillr/blob/main/tillr/redcap/cap.go) always answers no
-hold, and the `red_cap` field of a landing refusal is never set. The package, the field and
-the `red-cap` reason remain in the code and can be removed.
-
 ## State invariants
 
 - **The trunk moves only through a landing, and only for a verdict that passed.** A landing

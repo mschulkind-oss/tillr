@@ -12,7 +12,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
-	"github.com/mschulkind-oss/tillr/redcap"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -65,9 +64,6 @@ const (
 	// empty commit on top of base). Naming it keeps the refusal about the candidate
 	// rather than reporting already-on-trunk when a trunk squash would be empty.
 	ReasonUnchangedTree = "unchanged-tree"
-	// ReasonRedCap means the candidate overlaps a red-capped trunk check past its
-	// configured landing or time bound and did not already prove that check green.
-	ReasonRedCap = redcap.Reason
 	// ReasonScopeViolation means the candidate changes a path outside the drain's
 	// [scope] owns and the item's shared_paths. The check repeats the pre-gate fence at
 	// landing, so a direct `pass` cannot land what the drain would have refused.
@@ -93,7 +89,6 @@ func Reasons() []string {
 		ReasonVerdictFailed,
 		ReasonVerdictError,
 		ReasonTrunkUncommitted,
-		ReasonRedCap,
 		ReasonScopeViolation,
 		ReasonReconciliationFault,
 		ReasonItemNotLandable,
@@ -162,8 +157,7 @@ type Landing struct {
 	GateSkippedReason string   `json:"gate_skipped_reason"`
 	// ReplayTip is the new trunk tip after replaying the suffix. TrunkAfter
 	// attributes the landing to the gated repair, not to a replayed commit.
-	ReplayTip string       `json:"replay_tip,omitempty"`
-	RedCap    *redcap.Hold `json:"red_cap,omitempty"`
+	ReplayTip string `json:"replay_tip,omitempty"`
 	// Faults name what the landing could not finish cleanly: a recovery ref an earlier
 	// landing left, or bytes the owner saved after the trunk moved, with the ref that
 	// holds them. A landing with no fault leaves no recovery ref.
@@ -875,7 +869,7 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		}
 	} else if p.landing.Landed() {
 		// The candidate's paths are read once: the scope fence decides before any squash or
-		// build work, and the red-cap check reads the same set.
+		// build work, and the scope fence reads the same set.
 		candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
 		if cerr != nil {
 			return p, cerr
@@ -902,36 +896,6 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 			} else if len(failures) > 0 {
 				p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
 			} else {
-				verdict := req.Verdict
-				if v := req.RegeneratedVerdict; v != nil && v.VerdictID == p.landing.VerdictID && v.TreeSHA == p.landing.GatedTree {
-					verdict = *v
-				}
-				passedOnCandidate := make(map[string]bool, len(verdict.Checks))
-				for _, chk := range verdict.Checks {
-					if chk.Result == VerdictPass {
-						passedOnCandidate[chk.CheckID] = true
-					}
-				}
-				capNow := time.Now()
-				if req.CapNow != nil {
-					capNow = req.CapNow()
-				}
-				hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
-				if rerr != nil {
-					return p, Externalf("red-cap: %v", rerr)
-				}
-				if hold != nil {
-					p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
-					p.landing.RedCap = hold
-					p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
-					if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
-						return p, err
-					}
-					if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
-						return p, err
-					}
-					return p, ctx.Err()
-				}
 				p.landing.LandedTree = p.squash.Tree
 				if p.plan, err = t.PlanOwner(req.BaseRef, req.RunID, trunkBefore, p.squash.Commit); err != nil {
 					return p, err

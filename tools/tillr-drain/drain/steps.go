@@ -1698,7 +1698,6 @@ func (s *ProcessSteps) landAttempt(ctx context.Context, candidate Candidate, arg
 		outcome.Result = landing.Result
 	}
 	outcome.TrunkAfter = landing.TrunkAfter
-	outcome.RedCap = landing.RedCap
 	outcome.Reason = landing.Reason
 	outcome.ConflictPaths = landing.ConflictPaths
 	outcome.Regeneration = landing.Regeneration

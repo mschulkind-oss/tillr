@@ -56,6 +56,8 @@ func TestLandEmitsApplySpanWhenEnabled(t *testing.T) {
 
 // With land.apply off, the refused landing reaches no sink and returns the same error.
 func TestLandEmitsNothingWhenTlogDisabled(t *testing.T) {
+	// An inherited TILLR_LOG would enable records the Levels below turn off.
+	t.Setenv("TILLR_LOG", "")
 	sink := &landFakeSink{}
 	closeLog, err := tlog.Init(tlog.Config{Levels: "", Sink: sink.sink})
 	if err != nil {

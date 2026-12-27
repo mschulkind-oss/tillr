@@ -62,7 +62,6 @@ ReadProof
 ReasonAlreadyOnTrunk
 ReasonItemNotLandable
 ReasonReconciliationFault
-ReasonRedCap
 ReasonRegeneratedTreeUngated
 ReasonRegeneratorFailed
 ReasonScopeViolation

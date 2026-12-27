@@ -10,7 +10,6 @@ covers:
   - tools/tillr-loop/
   - tools/tillr-drain/internal/gatespans/heavy_steps.go
   - tools/tillr-drain/drain/fixer_gate.go
-  - tools/tillr-drain/remotesync/fork_drift.go
   - tools/tillr-drain/drain/gate_recovery.go
   - tools/tillr-drain/drain/gate_stall.go
   - tools/tillr-drain/internal/lanepool/lane_base.go
@@ -58,7 +57,7 @@ the merge, and the drain proving the trunk after it.
 | The landing gate's judge | [`tools/gate/change_gate.go`](../../tools/gate/change_gate.go) (`tools/gate/repo-gate change-gate`), composed by [`tools/tillr-loop/`](../../tools/tillr-loop/) |
 | Affected Go test packages, and whole Go suites | [`tools/tillr-gate/goaffected`](../../tools/tillr-gate/goaffected/) (`tillr-gate go-affected`), [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards) (`tillr-gate shards`) |
 | The after-merge proof | [`tools/tillr-drain`](../../tools/tillr-drain/) ([After-merge heavy runs](../../tools/tillr-drain/README.md#after-merge-heavy-runs)) |
-| Gate settings | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), read by `ReadGatePolicy` in [`tools/tillr-drain/redcap`](../../tools/tillr-drain/redcap/) |
+| Gate settings | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), read by `ReadGatePolicy` in [`tools/tillr/gatepolicy`](../../tools/tillr/gatepolicy/) |
 
 **Reads with:** [gate check rules](./gate-check-rules.md) (what a check may assert, and what
 a red means), [landing principles](../design/landing-principles.md) (the rulings a change
@@ -724,7 +723,7 @@ tests in `drain`) or by amending [`D-GR38`](#D-GR38) and [`D-GR39`](#D-GR39) to 
 ## After-merge proof and the green pointer
 
 `landing_strategy` in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json)
-(`ReadGatePolicy` in [`tools/tillr/redcap/policy.go`](../../tools/tillr/redcap/policy.go))
+(`ReadGatePolicy` in [`tools/tillr/gatepolicy/policy.go`](../../tools/tillr/gatepolicy/policy.go))
 is a per-repository setting with two values ([`D-GR3`](#D-GR3)): `before-merge` (heavy checks
 run before the merge, keeping the trunk always green) and `after-merge` (heavy checks run
 after the merge, so the trunk may be briefly red). When the file or key is absent, the
@@ -1033,8 +1032,7 @@ stays the rule; no second fixer is filed for the same commit.
 on the candidate's base with the same answer, on a candidate that does not touch that fork. It is
 a question about what an upstream repository published, not a verdict about a commit, so it
 refuses nobody whose change does not touch the fork. The rule applies to every candidate, not
-only a fixer (`ForkDriftCheck` in
-[`tools/tillr-drain/remotesync/fork_drift.go`](../../tools/tillr-drain/remotesync/fork_drift.go)).
+only a fixer.
 
 | The check on the base | The candidate's diff and the fork's own paths | Outcome |
 | :--- | :--- | :--- |
@@ -1164,7 +1162,7 @@ The prose above explains what each is for.
 | Result words in a verdict | `pass`, `fail`, `error`, `stalled`, `unavailable`, `disabled`, `skipped: no changed path is read`, `inherited`, `pass-inherited`, `over-budget` | [`tools/tillr-gate`](../../tools/tillr-gate/) (`ResultPass` and its siblings) |
 | Result store | `<git-common-dir>/tillr-gate/results/` | `openResultStore` |
 | `just done` logs | `<git-common-dir>/tillr-gate/done-logs/<head>/` | [`tools/gate/done.go`](../../tools/gate/done.go) |
-| Gate policy (and absent-file defaults) | `landing_strategy: after-merge` (default `before-merge`), `auto_revert: true` (default `false`), `lane_base: tip` (default `green`), `budget_ms: 10000` (default `10000`) | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), `ReadGatePolicy` in [`tools/tillr/redcap/policy.go`](../../tools/tillr/redcap/policy.go) |
+| Gate policy (and absent-file defaults) | `landing_strategy: after-merge` (default `before-merge`), `auto_revert: true` (default `false`), `lane_base: tip` (default `green`), `budget_ms: 10000` (default `10000`) | [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json), `ReadGatePolicy` in [`tools/tillr/gatepolicy/policy.go`](../../tools/tillr/gatepolicy/policy.go) |
 | Go shard parameters | `SHARD_THRESHOLD = 100`; `MAX_SHARDS = 2 * runtime.NumCPU()` (`tillr-gate shards` and `tillr-gate go-affected`) | [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards), [`tools/tillr-gate/goaffected`](../../tools/tillr-gate/goaffected/) |
 | Slow-gate alert thresholds | one run over 60 s; median of 20 over 90 s | [`config/tillr/watch/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) |
 

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr/redcap"
+	"github.com/mschulkind-oss/tillr/gatepolicy"
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
@@ -54,7 +54,7 @@ func readGatePolicySummary(root, loopDir string) *gatePolicySummary {
 	if root == "" {
 		return nil
 	}
-	gp, absent, err := redcap.ReadGatePolicy(root)
+	gp, absent, err := gatepolicy.ReadGatePolicy(root)
 	if err != nil {
 		return &gatePolicySummary{
 			Source:  "config/tillr/gate-policy.json",
