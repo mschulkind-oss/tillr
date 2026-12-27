@@ -50,6 +50,17 @@ func (DefaultHandlers) RestageStaleBase(_ context.Context, _ SettleStaleBaseInpu
 	return SettleStaleBaseOutput{Restage: true}, nil
 }
 
+// HeldStaleBaseRestageProven is the guard of restaging a stale base that is already held (operating
+// ruling 3.11): the lane must be clean and its unlanded work must be saved in the run snapshot.
+func (DefaultHandlers) HeldStaleBaseRestageProven(_ context.Context, in RestageHeldStaleBaseInput) (bool, error) {
+	return in.LaneClean && in.SnapshotHeld, nil
+}
+
+// RestageHeldStaleBase is the effect of restaging a held stale base: the hold clears for one retry.
+func (DefaultHandlers) RestageHeldStaleBase(_ context.Context, _ RestageHeldStaleBaseInput) (RestageHeldStaleBaseOutput, error) {
+	return RestageHeldStaleBaseOutput{Restage: true}, nil
+}
+
 func (DefaultHandlers) HoldStaleBase(_ context.Context, _ SettleStaleBaseInput) (SettleStaleBaseOutput, error) {
 	return SettleStaleBaseOutput{Hold: true}, nil
 }

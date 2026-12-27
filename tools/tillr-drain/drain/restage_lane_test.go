@@ -199,14 +199,15 @@ func TestRestageLaneRestagesAndAuthorizesOneRetry(t *testing.T) {
 				t.Fatalf("stale-base hold still active at seq %d after restage", seq)
 			}
 
-			// One retry only: a repeat finds no active hold and changes nothing.
+			// One retry only: a repeat prints the recorded result, writes nothing, and authorizes no
+			// second retry (D-OD22 rule 6).
 			before := s.snapshot(t)
-			if _, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead)); err == nil || !strings.Contains(err.Error(), "no active") {
-				t.Fatalf("repeat restage error = %v, want no-active-hold refusal", err)
+			rep, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead))
+			if err != nil || !rep.Recorded || rep.Acted || rep.Head != s.laneHead || rep.Trunk != s.newBase {
+				t.Fatalf("repeat restage = %+v, %v; want the recorded result", rep, err)
 			}
-			if got := runGit(t, s.worktree, "rev-parse", "HEAD"); got != before.head {
-				t.Fatalf("repeat restage moved HEAD")
-			}
+			s.assertUnchanged(t, before)
+			assertRetriesForRun(t, s.f, s.runID, 1)
 		})
 	}
 }
@@ -479,4 +480,166 @@ func TestHeldStaleBaseRestageFinishesAfterInterruption(t *testing.T) {
 		t.Fatal("interrupted restage left the hold active")
 	}
 	assertLaneClean(t, l.laneTarget("lane-1"), trunk)
+}
+
+// assertRetriesForRun checks how many retries supersede the run.
+func assertRetriesForRun(t *testing.T, f refusalLoopFixture, runID string, want int) {
+	t.Helper()
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var n int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM retries WHERE item_id='item-a' AND supersedes_run_id=?`, runID).Scan(&n); err != nil {
+			return err
+		}
+		if n != want {
+			t.Fatalf("retries superseding %s = %d, want %d", runID, n, want)
+		}
+		return nil
+	})
+}
+
+// addSnapshot saves the run's snapshot as a commit whose first parent is the lane HEAD, the shape
+// the drain saves when a run ends with work, so the restage reads it as present.
+func addSnapshot(t *testing.T, s restageScenario) {
+	t.Helper()
+	snap := runGit(t, s.f.root, "commit-tree", s.laneHead+"^{tree}", "-p", s.laneHead, "-m", "snapshot of the unlanded work")
+	runGit(t, s.f.root, "update-ref", preservedPrefix+s.runID, snap)
+}
+
+// TestRestageLaneStopsBeforeResetWhenSavedRefsChange is the second check before the reset (D-OD22
+// rule 4.2): a missing or repointed lane-tip ref or snapshot stops the restage, and HEAD, the
+// worktree, both base files, the fault and the retry records stay as they were.
+func TestRestageLaneStopsBeforeResetWhenSavedRefsChange(t *testing.T) {
+	cases := map[string]func(t *testing.T, s restageScenario){
+		"lane-tip-missing": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", "-d", preservedPrefix+"lane-tip-"+s.laneHead)
+		},
+		"lane-tip-repointed": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", preservedPrefix+"lane-tip-"+s.laneHead, s.oldBase)
+		},
+		"snapshot-missing": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", "-d", preservedPrefix+s.runID)
+		},
+		"snapshot-repointed": func(t *testing.T, s restageScenario) {
+			other := runGit(t, s.f.root, "commit-tree", s.laneHead+"^{tree}", "-p", s.oldBase, "-m", "another snapshot")
+			runGit(t, s.f.root, "update-ref", preservedPrefix+s.runID, other)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newRestageScenario(t)
+			addSnapshot(t, s)
+			before := s.snapshot(t)
+			setRestageHook(s.l, func(point string) error {
+				if point == "after-intent" {
+					change(t, s)
+				}
+				return nil
+			})
+			_, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead))
+			if err == nil || !strings.Contains(err.Error(), "before the reset") {
+				t.Fatalf("restage error = %v, want a refusal before the reset", err)
+			}
+			// The lane-tip ref saved before the intent stays (D-OD22 rule 3: refs already saved stay), so
+			// only the saved-ref field is excluded from the comparison.
+			before.preservedRef = ""
+			after := s.snapshot(t)
+			after.preservedRef = ""
+			if after != before {
+				t.Fatalf("refused restage changed state:\nbefore %+v\nafter  %+v", before, after)
+			}
+			assertRetriesForRun(t, s.f, s.runID, 0)
+		})
+	}
+}
+
+// TestRestageLaneRechecksSavedRefsAfterReset is the check before the retry is authorized (D-OD22
+// rule 4.3): when the lane-tip ref or the snapshot no longer names its recorded commit after the
+// reset, no retry is authorized and the stale-base hold stays.
+func TestRestageLaneRechecksSavedRefsAfterReset(t *testing.T) {
+	cases := map[string]func(t *testing.T, s restageScenario){
+		"lane-tip-missing": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", "-d", preservedPrefix+"lane-tip-"+s.laneHead)
+		},
+		"lane-tip-repointed": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", preservedPrefix+"lane-tip-"+s.laneHead, s.oldBase)
+		},
+		"snapshot-missing": func(t *testing.T, s restageScenario) {
+			runGit(t, s.f.root, "update-ref", "-d", preservedPrefix+s.runID)
+		},
+		"snapshot-repointed": func(t *testing.T, s restageScenario) {
+			other := runGit(t, s.f.root, "commit-tree", s.laneHead+"^{tree}", "-p", s.oldBase, "-m", "another snapshot")
+			runGit(t, s.f.root, "update-ref", preservedPrefix+s.runID, other)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newRestageScenario(t)
+			addSnapshot(t, s)
+			seq, _ := s.faultState(t)
+			setRestageHook(s.l, func(point string) error {
+				if point == "after-reset" {
+					change(t, s)
+				}
+				return nil
+			})
+			_, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead))
+			if err == nil || !strings.Contains(err.Error(), "before the retry was authorized") {
+				t.Fatalf("restage error = %v, want a refusal before the retry", err)
+			}
+			if got := runGit(t, s.worktree, "rev-parse", "HEAD"); got != s.newBase {
+				t.Fatalf("lane HEAD = %s, want the reset to trunk %s", got, s.newBase)
+			}
+			if got, _ := s.faultState(t); got != seq {
+				t.Fatalf("stale-base hold changed to seq %d, want it to stay at %d", got, seq)
+			}
+			assertRetriesForRun(t, s.f, s.runID, 0)
+		})
+	}
+}
+
+// TestRestageLaneFinishesInterruptedRestage stops a restage after its intent and after its reset,
+// then runs it again: the second run finishes the restage with one retry, and a repeat after
+// completion prints the recorded result and authorizes no second retry (D-OD22 rules 5 and 6).
+func TestRestageLaneFinishesInterruptedRestage(t *testing.T) {
+	for _, point := range []string{"after-intent", "after-reset"} {
+		t.Run(point, func(t *testing.T) {
+			ctx := context.Background()
+			s := newRestageScenario(t)
+			setRestageHook(s.l, func(p string) error {
+				if p == point {
+					return errors.New("loop stopped")
+				}
+				return nil
+			})
+			if _, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead)); err == nil || !strings.Contains(err.Error(), "loop stopped") {
+				t.Fatalf("interrupted restage error = %v, want the stop", err)
+			}
+			if seq, _ := s.faultState(t); seq == 0 {
+				t.Fatal("interrupted restage cleared the hold before its final transaction")
+			}
+			setRestageHook(s.l, nil)
+			check, err := s.l.RestageLane(ctx, RestageRequest{ItemID: "item-a", RunID: s.runID})
+			if err != nil || !check.Resumed || check.Head != s.laneHead || check.ItemBase != s.oldBase {
+				t.Fatalf("check after interruption = %+v, %v; want a resumed intent for head %s", check, err, s.laneHead)
+			}
+			res, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead))
+			if err != nil || !res.Acted {
+				t.Fatalf("resumed restage = %+v, %v; want it acted", res, err)
+			}
+			if got := runGit(t, s.worktree, "rev-parse", "HEAD"); got != s.newBase {
+				t.Fatalf("lane HEAD = %s, want trunk %s", got, s.newBase)
+			}
+			if seq, _ := s.faultState(t); seq != 0 {
+				t.Fatalf("stale-base hold still active at seq %d", seq)
+			}
+			assertRetriesForRun(t, s.f, s.runID, 1)
+			again, err := s.l.RestageLane(ctx, actingRequest(s, s.laneHead))
+			if err != nil || !again.Recorded || again.Head != s.laneHead || again.PreservedRef != preservedPrefix+"lane-tip-"+s.laneHead {
+				t.Fatalf("repeat after completion = %+v, %v; want the recorded result", again, err)
+			}
+			assertRetriesForRun(t, s.f, s.runID, 1)
+		})
+	}
 }

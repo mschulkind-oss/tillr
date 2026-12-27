@@ -93,6 +93,7 @@ stateDiagram-v2
     non_retryable_fault_held --> non_retryable_fault_held: explain_status / witness: read_only_why_projection (observation)
     retry_authorized --> retry_authorized: explain_status / witness: read_only_why_projection (observation)
     retry_refused --> retry_refused: explain_status / witness: read_only_why_projection (observation)
+    stale_base_fault_held --> retry_authorized: restage_held_stale_base [HeldStaleBaseRestageProven] (automatic)
     stale_base_restage --> [*]
     cleared --> [*]
 ```
@@ -270,3 +271,14 @@ Read-only explanation projection of hold and retry status in tillr drain why.
 | `non_retryable_fault_held` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `non_retryable_fault_held` | `view`, observation | `why in tools/tillr-drain/drain/why.go` |
 | `retry_authorized` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `retry_authorized` | `view`, observation | `why in tools/tillr-drain/drain/why.go` |
 | `retry_refused` | `explain_status(ItemID, Action, Reason, RetryID, SupersedesRunID, LaneID, HasWork, WorkDone, WorkHasCandidate, WorkRunID, RetryLaneWait, FaultReason, FaultDetail)` | — | `read_only_why_projection` | `ExplainHoldOrRetry` -> `{Why, TableReason, Mover, WaitingOnRunID}` | `retry_refused` | `view`, observation | `why in tools/tillr-drain/drain/why.go` |
+
+### held_stale_base_restage
+
+Restages a stale base that is already held (operating ruling 3.11, D-OD22).
+The lane is clean and its unlanded work is saved, so the restage clears the
+stale-base hold and authorizes one retry. A lane that is not proved clean
+keeps its hold.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `stale_base_fault_held` | `restage_held_stale_base(ItemID, RunID, LaneClean, SnapshotHeld)` | `HeldStaleBaseRestageProven` | — | `RestageHeldStaleBase` -> `{Restage}` | `retry_authorized` | `drain`, automatic | `RestageLane in tools/tillr-drain/drain/recovery.go` |

@@ -60,9 +60,34 @@ func restageLaneFace(args []string) int {
 			res.Lane, shortCommit(res.Trunk), shortCommit(res.Head), res.PreservedRef, *runID)
 		return record.ExitOK
 	}
-	fmt.Printf("lane %s is ready to restage; run this to act:\n  tillr-drain restage-lane --root %s --item %s --run %s --head %s --item-base %s --trunk %s --why %q\n",
-		res.Lane, *root, *itemID, *runID, res.Head, res.ItemBase, res.Trunk, "<why this restage is right>")
+	fmt.Print(restageLaneReport(restageReport{
+		Lane: res.Lane, Head: res.Head, ItemBase: res.ItemBase, Trunk: res.Trunk,
+		PreservedRef: res.PreservedRef, Recorded: res.Recorded, Resumed: res.Resumed,
+	}, *root, *itemID, *runID))
 	return record.ExitOK
+}
+
+// restageReport is the non-acting outcome restage-lane prints. It is a local copy of the fields
+// the face reads, so this file does not name a drain type that the drain contract would have to list.
+type restageReport struct {
+	Lane, Head, ItemBase, Trunk, PreservedRef string
+	Recorded, Resumed                         bool
+}
+
+// restageLaneReport is what restage-lane prints when it did not act: the recorded result of a
+// finished restage (D-OD22 rule 6, nothing is written), the command that finishes an interrupted
+// one (rule 5), or the acting command for a fresh check (rule 1).
+func restageLaneReport(res restageReport, root, itemID, runID string) string {
+	if res.Recorded {
+		return fmt.Sprintf("run %s was already restaged: lane %s is on trunk %s; its unlanded HEAD %s is saved at %s; the one retry was already authorized. Nothing was written.\n",
+			runID, res.Lane, shortCommit(res.Trunk), shortCommit(res.Head), res.PreservedRef)
+	}
+	command := fmt.Sprintf("tillr-drain restage-lane --root %s --item %s --run %s --head %s --item-base %s --trunk %s --why %q",
+		root, itemID, runID, res.Head, res.ItemBase, res.Trunk, "<why this restage is right>")
+	if res.Resumed {
+		return fmt.Sprintf("an interrupted restage of run %s is open for lane %s; run this to finish it:\n  %s\n", runID, res.Lane, command)
+	}
+	return fmt.Sprintf("lane %s is ready to restage; run this to act:\n  %s\n", res.Lane, command)
 }
 
 func shortCommit(sha string) string {

@@ -102,6 +102,10 @@ event withdraw_refused_retry
   input  { ItemID string, RetryID string, Refusal string }
   output { Withdrawn bool }
 
+event restage_held_stale_base
+  input  { ItemID string, RunID string, LaneClean bool, SnapshotHeld bool }
+  output { Restage bool }
+
 subsystem fault_classification
   rationale:
     Classifies an item fault reason into its lifecycle hold state when raised.
@@ -529,3 +533,16 @@ subsystem why_explanation
     actor   view
     witness "read_only_why_projection"
     code    "why in tools/tillr-drain/drain/why.go"
+
+subsystem held_stale_base_restage
+  rationale:
+    Restages a stale base that is already held (operating ruling 3.11, D-OD22).
+    The lane is clean and its unlanded work is saved, so the restage clears the
+    stale-base hold and authorizes one retry. A lane that is not proved clean
+    keeps its hold.
+
+  from stale_base_fault_held on restage_held_stale_base -> retry_authorized
+    guard  HeldStaleBaseRestageProven
+    effect RestageHeldStaleBase
+    actor  drain
+    code   "RestageLane in tools/tillr-drain/drain/recovery.go"

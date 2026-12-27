@@ -212,6 +212,8 @@
         "drain.repeated-unfixed-criterion",
         "drain.repeated-unfixed-criterion-cleared",
         "drain.repeating-call",
+        "drain.restage-done",
+        "drain.restage-intent",
         "drain.restart-answer",
         "drain.restart-request",
         "drain.retirement",

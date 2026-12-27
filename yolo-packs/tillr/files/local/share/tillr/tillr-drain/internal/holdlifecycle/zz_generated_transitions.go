@@ -186,10 +186,11 @@ const (
 	EventAdmitInvestigation   Event = "admit_investigation"
 	EventSettleInvestigation  Event = "settle_investigation"
 	EventWithdrawRefusedRetry Event = "withdraw_refused_retry"
+	EventRestageHeldStaleBase Event = "restage_held_stale_base"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase func() R, onAuthorizeRetry func() R, onAuthorizeRegate func() R, onEvaluatePlan func() R, onDispatchRetry func() R, onClearFault func() R, onExplainStatus func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onWithdrawRefusedRetry func() R) (R, error) {
+func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase func() R, onAuthorizeRetry func() R, onAuthorizeRegate func() R, onEvaluatePlan func() R, onDispatchRetry func() R, onClearFault func() R, onExplainStatus func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onWithdrawRefusedRetry func() R, onRestageHeldStaleBase func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventRaiseFault:
@@ -247,6 +248,11 @@ func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase fun
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onWithdrawRefusedRetry(), nil
+	case EventRestageHeldStaleBase:
+		if onRestageHeldStaleBase == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRestageHeldStaleBase(), nil
 	default:
 		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
 	}
@@ -255,7 +261,7 @@ func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase fun
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventRaiseFault, EventSettleStaleBase, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus, EventAdmitInvestigation, EventSettleInvestigation, EventWithdrawRefusedRetry:
+	case EventRaiseFault, EventSettleStaleBase, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus, EventAdmitInvestigation, EventSettleInvestigation, EventWithdrawRefusedRetry, EventRestageHeldStaleBase:
 		return true
 	default:
 		return false
@@ -421,6 +427,17 @@ type WithdrawRefusedRetryOutput struct {
 	Withdrawn bool
 }
 
+type RestageHeldStaleBaseInput struct {
+	ItemID       string
+	RunID        string
+	LaneClean    bool
+	SnapshotHeld bool
+}
+
+type RestageHeldStaleBaseOutput struct {
+	Restage bool
+}
+
 // ErrUndeclaredTransition is returned when no declared transition or guard matches (state, event).
 var ErrUndeclaredTransition = errors.New("undeclared transition")
 
@@ -477,6 +494,7 @@ type Handlers interface {
 	PlanRetryAuthorized(ctx context.Context, in EvaluatePlanInput) (bool, error)
 	DispatchRetrySupersedesTransientFault(ctx context.Context, in DispatchRetryInput) (bool, error)
 	DispatchRetryUnheld(ctx context.Context, in DispatchRetryInput) (bool, error)
+	HeldStaleBaseRestageProven(ctx context.Context, in RestageHeldStaleBaseInput) (bool, error)
 	RestageStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
 	HoldStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
 	ReleaseInvestigatedFault(ctx context.Context, in SettleInvestigationInput) (SettleInvestigationOutput, error)
@@ -495,6 +513,7 @@ type Handlers interface {
 	ProceedWithRetryDispatch(ctx context.Context, in DispatchRetryInput) (DispatchRetryOutput, error)
 	ClearActiveFault(ctx context.Context, in ClearFaultInput) (ClearFaultOutput, error)
 	ExplainHoldOrRetry(ctx context.Context, in ExplainStatusInput) (ExplainStatusOutput, error)
+	RestageHeldStaleBase(ctx context.Context, in RestageHeldStaleBaseInput) (RestageHeldStaleBaseOutput, error)
 }
 
 func asRaiseFaultInput(input any) (RaiseFaultInput, error) {
@@ -681,6 +700,23 @@ func asWithdrawRefusedRetryInput(input any) (WithdrawRefusedRetryInput, error) {
 		return *v, nil
 	default:
 		return WithdrawRefusedRetryInput{}, fmt.Errorf("event %q expects WithdrawRefusedRetryInput, got %T", EventWithdrawRefusedRetry, input)
+	}
+}
+
+func asRestageHeldStaleBaseInput(input any) (RestageHeldStaleBaseInput, error) {
+	if input == nil {
+		return RestageHeldStaleBaseInput{}, nil
+	}
+	switch v := input.(type) {
+	case RestageHeldStaleBaseInput:
+		return v, nil
+	case *RestageHeldStaleBaseInput:
+		if v == nil {
+			return RestageHeldStaleBaseInput{}, nil
+		}
+		return *v, nil
+	default:
+		return RestageHeldStaleBaseInput{}, fmt.Errorf("event %q expects RestageHeldStaleBaseInput, got %T", EventRestageHeldStaleBase, input)
 	}
 }
 
@@ -1120,6 +1156,20 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateStaleBaseFaultHeld, Guard: "", Effect: "ExplainHoldOrRetry", Actor: "view", Output: out}, nil
+		case EventRestageHeldStaleBase:
+			in, err := asRestageHeldStaleBaseInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.HeldStaleBaseRestageProven(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.RestageHeldStaleBase(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateRetryAuthorized, Guard: "HeldStaleBaseRestageProven", Effect: "RestageHeldStaleBase", Actor: "drain", Output: out}, nil
+			}
 		}
 	case StateNonRetryableFaultHeld:
 		switch event {
