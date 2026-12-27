@@ -1919,3 +1919,170 @@ func TestStaleItemBaseSingleWorkerSettleCleanAndNonCleanOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// TestStaleItemBaseWorkflowDirtyNodeHoldsWithoutSettling: a workflow build node on a dirty stale
+// item_base_sha lane (an untracked file and no rebased-base receipt) is held by settleNodeFormat
+// instead of being settled. The lane keeps its HEAD and file, the item candidate and the run pin
+// keep their refs, the run's work is snapshotted, the node is neither judged nor examined, and one
+// ReasonStaleBase hold names the no-candidate class.
+func TestStaleItemBaseWorkflowDirtyNodeHoldsWithoutSettling(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, _ := staleItemBaseLane(t, func(worktree string) {
+		writeForkFile(t, filepath.Join(worktree, "scratch.txt"), "work\n")
+	})
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	runID := "run-item-a-a1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'build', ?, 'running')`, runID)
+		return err
+	})
+	rec := staleItemBaseSettleRecord(t, f, l, runID)
+	req := run.Request{ItemID: "item-a", RunID: runID, LaneID: "lane-1", Backend: "fixture", NodeID: "build"}
+	d := Decision{
+		ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+		Workflow:  &Workflow{Name: "build-stale", Version: 1, Stages: []WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}},
+		NodeIndex: 0, NodeBaseSHA: oldBase, Attempt: 1, RunRequest: &req,
+	}
+	var res LoopResult
+	var prompt string
+	handled, err := l.settleNodeFormat(ctx, d, rec, "RESULT: done\n", oldBase, &res, false, &prompt)
+	if !handled || !errors.Is(err, errItemFaultHeld) {
+		t.Fatalf("settleNodeFormat = (%v, %v), want (true, errItemFaultHeld)", handled, err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("dirty lane HEAD moved to %s, want %s", got, head)
+	}
+	if _, statErr := os.Stat(filepath.Join(worktree, "scratch.txt")); statErr != nil {
+		t.Fatalf("untracked work was removed: %v", statErr)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("item candidate ref = %s, want retained %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef(runID)); got != head {
+		t.Fatalf("run pin = %s, want lane HEAD %s", got, head)
+	}
+	if out := runGit(t, f.root, "for-each-ref", "--format=%(refname)", preservedPrefix+runID); out == "" {
+		t.Fatalf("dirty hold wrote no preserved snapshot for %s", runID)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id = 'item-a' AND run_id = ?`, runID).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "running" {
+			t.Fatalf("node outcome = %q, want unchanged running", outcome)
+		}
+		var examined int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, examinationDoneKind, runID).Scan(&examined); err != nil {
+			return err
+		}
+		if examined != 0 {
+			t.Fatalf("dirty hold marked the run examined (%d events)", examined)
+		}
+		fault, held := readFaultsForTest(t, r)["item-a"]
+		if !held || fault.Reason != ReasonStaleBase {
+			t.Fatalf("item-a fault = (%v, %+v), want one %s hold", held, fault, ReasonStaleBase)
+		}
+		if !strings.Contains(fault.Detail, staleBaseNoCandidateClassKey) {
+			t.Fatalf("dirty node hold detail lacks class %s: %s", staleBaseNoCandidateClassKey, fault.Detail)
+		}
+		return nil
+	})
+}
+
+// TestStaleItemBaseAutomaticClearReleasesInactiveExamination: the one automatic clear of a
+// pre-fix stale item_base_sha hold releases the examination of its run when the run is inactive
+// (D-OD15 rule 5): the dead owner and the claim are released, and one examinationReleasedKind
+// event records it. When the run is still active, the fault clears once but the owner and the
+// claim stay, and no release event is written.
+func TestStaleItemBaseAutomaticClearReleasesInactiveExamination(t *testing.T) {
+	cases := []struct {
+		name   string
+		active bool
+	}{{"inactive run", false}, {"active run", true}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+			runID := "run-item-a-a1"
+			req := run.Request{ItemID: "item-a", RunID: runID, LaneID: "lane-1", Backend: "fixture", NodeID: "build"}
+			owner, err := l.currentLoopOwner()
+			if err != nil {
+				t.Fatalf("currentLoopOwner: %v", err)
+			}
+			owner.PID = 2147483647
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				at := l.cfg.Now()
+				work := pendingWork{Decision: Decision{ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: &req}, BaseSHA: oldBase}
+				if err := appendEffect(tx, dispatchStartedKind, runID, work, at); err != nil {
+					return err
+				}
+				if err := appendEffect(tx, examinationClaimedKind, runID, owner, at); err != nil {
+					return err
+				}
+				return appendEffect(tx, examinationOwnerKind, runID, owner, at)
+			})
+			if tc.active {
+				l.mu.Lock()
+				l.active[runID] = true
+				l.mu.Unlock()
+			}
+			if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, staleItemBaseSettleDetail(trunkTip)); err != nil {
+				t.Fatalf("holdItemFault: %v", err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				works, err := readPending(r)
+				if err != nil {
+					return err
+				}
+				w := works["item-a"]
+				if w == nil || !w.Examining || w.Examiner == nil {
+					t.Fatalf("seeded examination = %+v, want Examining with an Examiner", w)
+				}
+				return nil
+			})
+
+			if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+				t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+			}
+			if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+				t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+					t.Fatalf("pre-fix stale item_base_sha hold still active: %+v", fault)
+				}
+				var released int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, examinationReleasedKind, runID).Scan(&released); err != nil {
+					return err
+				}
+				works, err := readPending(r)
+				if err != nil {
+					return err
+				}
+				w := works["item-a"]
+				if w == nil {
+					t.Fatalf("pending work for item-a is gone after the clear")
+				}
+				if tc.active {
+					if released != 0 {
+						t.Fatalf("active run got %d examinationReleasedKind events, want 0", released)
+					}
+					if !w.Examining || w.Examiner == nil {
+						t.Fatalf("active run lost its examination: Examining=%v Examiner=%v", w.Examining, w.Examiner)
+					}
+					return nil
+				}
+				if released != 1 {
+					t.Fatalf("inactive run got %d examinationReleasedKind events, want 1", released)
+				}
+				if w.Examining || w.Examiner != nil {
+					t.Fatalf("inactive run kept its examination: Examining=%v Examiner=%v", w.Examining, w.Examiner)
+				}
+				return nil
+			})
+		})
+	}
+}
