@@ -175,6 +175,7 @@ func RunLoopWithSource(
 	timerFn func(time.Duration) (<-chan time.Time, func()),
 	wakeFn func() <-chan struct{},
 	scan func(fromFallback bool),
+	shouldScan ...func(fromFallback bool) bool,
 ) {
 	scan(false)
 	for ctx.Err() == nil {
@@ -198,10 +199,14 @@ func RunLoopWithSource(
 			return
 		case <-wake:
 			stopTimer()
-			scan(false)
+			if len(shouldScan) == 0 || shouldScan[0](false) {
+				scan(false)
+			}
 		case <-timerC:
 			stopTimer()
-			scan(true)
+			if len(shouldScan) == 0 || shouldScan[0](true) {
+				scan(true)
+			}
 		}
 	}
 }

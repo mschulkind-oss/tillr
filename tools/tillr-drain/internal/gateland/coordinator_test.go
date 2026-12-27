@@ -165,6 +165,66 @@ func TestRunLoopWakeAndTimer(t *testing.T) {
 	<-done
 }
 
+func TestRunLoopWithSourceGatesUnchangedWakes(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	wakeCh := make(chan struct{}, 1)
+	timerCh := make(chan time.Time, 1)
+	actionable := atomic.Bool{}
+	actionable.Store(false)
+	var scans atomic.Int32
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RunLoopWithSource(
+			ctx,
+			time.Hour,
+			func(time.Duration) (<-chan time.Time, func()) {
+				return timerCh, func() {}
+			},
+			func() <-chan struct{} { return wakeCh },
+			func(bool) { scans.Add(1) },
+			func(bool) bool { return actionable.Load() },
+		)
+	}()
+
+	deadline := time.After(time.Second)
+	for scans.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("initial scan did not run")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	for i := 0; i < 5; i++ {
+		SignalWake(wakeCh)
+		timerCh <- time.Now()
+		time.Sleep(time.Millisecond)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("unchanged wake/timer full scans = %d, want 1", got)
+	}
+
+	actionable.Store(true)
+	SignalWake(wakeCh)
+	deadline = time.After(time.Second)
+	for scans.Load() < 2 {
+		select {
+		case <-deadline:
+			t.Fatal("actionable wake did not dispatch work")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	<-done
+}
+
 func TestReadGatedSeqs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

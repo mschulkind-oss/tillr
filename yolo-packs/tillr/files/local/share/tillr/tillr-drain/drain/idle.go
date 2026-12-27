@@ -198,16 +198,22 @@ func (l *Loop) actionableEventHead(ctx context.Context) (int64, error) {
 // actionableEventHeadWith scans the newest events first and stops at the first
 // actionable one, so a run of advisory telemetry costs only its own length.
 func actionableEventHeadWith(r *store.Reader) (int64, error) {
-	rows, err := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events ORDER BY seq DESC`)
+	rows, err := r.Query(`SELECT seq, kind, COALESCE(object_type, ''), COALESCE(json_extract(payload,'$.phase'),'') FROM events ORDER BY seq DESC`)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var seq int64
-		var kind, objType string
-		if err := rows.Scan(&seq, &kind, &objType); err != nil {
+		var kind, objType, phase string
+		if err := rows.Scan(&seq, &kind, &objType, &phase); err != nil {
 			return 0, err
+		}
+		if kind == "drain.heavy-progress" {
+			if phase == "ended" {
+				return seq, nil
+			}
+			continue
 		}
 		if !isActionableFrontierAdvisory(kind, objType) {
 			return seq, nil
@@ -409,7 +415,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 		}
 		l.idleWait.fpQueries.Add(1)
 		if afterSeq < 0 {
-			head, qErr := r.EventHeadSeq()
+			head, qErr := actionableEventHeadWith(r)
 			if qErr != nil {
 				return qErr
 			}
@@ -857,6 +863,16 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 		if curTrunk, curGreen, ok := l.readLiveIdleRefs(ctx); !ok || curTrunk != trunkSHA || curGreen != greenSHA {
 			return false
 		}
+	}
+	// The actionable event-head is a cheap frontier check. If it matches the
+	// captured idle frontier, no store-row snapshot is needed: advisory telemetry,
+	// run heartbeats, and repeated fallback ticks are all unchanged.
+	latestActionable, err := l.actionableEventHead(ctx)
+	if err != nil {
+		return false
+	}
+	if latestActionable == eventSeq {
+		return true
 	}
 	latestSeq, nonTelemetry, states, curLeased, curRuns, curMaxFin, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
 	if err != nil || nonTelemetry {

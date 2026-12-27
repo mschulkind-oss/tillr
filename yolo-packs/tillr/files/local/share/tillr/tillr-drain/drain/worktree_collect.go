@@ -1684,6 +1684,8 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 				l.actors.GCGen.Add(1)
 				l.signalPassWake()
 			}
+		}, func(fromFallback bool) bool {
+			return !l.gcIdleFallbackUnchanged(actorCtx)
 		})
 	}()
 

@@ -82,6 +82,8 @@ func (l *Loop) runLaunchCoordinator(ctx context.Context, result *LoopResult) {
 			return
 		}
 		l.scanAndLaunch(ctx, result)
+	}, func(fromFallback bool) bool {
+		return !l.idleFallbackUnchanged(ctx, false)
 	})
 }
 

@@ -164,6 +164,8 @@ func (l *Loop) runStageCoordinator(ctx context.Context, result *LoopResult) {
 			return
 		}
 		l.scanAndStage(ctx, result)
+	}, func(fromFallback bool) bool {
+		return !l.idleFallbackUnchanged(ctx, false)
 	})
 }
 

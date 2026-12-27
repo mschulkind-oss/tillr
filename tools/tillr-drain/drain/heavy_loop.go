@@ -1730,6 +1730,8 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 					l.signalPassWake()
 				}
 			}
+		}, func(fromFallback bool) bool {
+			return !l.idleFallbackUnchanged(actorCtx, true)
 		})
 	}()
 
