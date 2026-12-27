@@ -1,9 +1,17 @@
 package policy
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // Fake readings and a fixed clock only: nothing here probes a provider or sleeps.
@@ -391,5 +399,106 @@ func TestProfileHoldNamesInfraBlockerWhenEveryProfileIsQuotaClosed(t *testing.T)
 	}
 	if got := ProfileHoldWhy(in, live); got != why {
 		t.Fatalf("live hold why %q, want %q", got, why)
+	}
+}
+
+func TestProfileSwitcherAppliesSelectedSnapshotAfterDiskEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	storePath := filepath.Join(root, "state.db")
+	db, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	adapter := filepath.Join(root, "adapter")
+	write := func(path, content string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(adapter, "#!/bin/sh\nexit 0\n", 0o700)
+	load := func(name, content string) *Policy {
+		t.Helper()
+		ref := filepath.Join(root, name+".json")
+		write(ref, content, 0o600)
+		p, _, _, err := ReadPolicyContentAt(root, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.CheckAdapters(root); err != nil {
+			t.Fatal(err)
+		}
+		p.Profile = name
+		return p
+	}
+	preferred := `{"default_backend":"closed","backends":{"closed":{"adapter":"./adapter","model":"m","quota_group":"shared","quota":["quota-original"]}}}`
+	// Noncanonical whitespace ensures the recorded bytes cannot come from MarshalJSON.
+	accepted := "  " + `{"default_backend":"open","backends":{"open":{"adapter":"./adapter","model":"m"}}}` + "\n"
+	profiles := []*Policy{load("preferred", preferred), load("fallback", accepted)}
+	if err := CheckQuotaGroups(profiles...); err != nil {
+		t.Fatal(err)
+	}
+	reset := selAt.Add(time.Hour)
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		return closeBackendWindowTx(tx, "closed", "five_hour", 1, reset, "run-1", selAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	in, err := ReadProfileInputs(ctx, storePath, selAt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Policies, in.Names = profiles, []string{"preferred", "fallback"}
+	sel := SelectProfile(in)
+	if !sel.Changed || sel.Index != 1 {
+		t.Fatalf("selection = %+v, want fallback", sel)
+	}
+
+	// Replace the selected file after deciding, before the switch is applied.
+	// The edit decodes in isolation, but routes to the closed backend and
+	// conflicts with the accepted preferred profile's shared quota command.
+	edited := strings.Replace(preferred, "quota-original", "quota-edited", 1)
+	write(profiles[1].Ref, edited, 0o600)
+	active := profiles[0]
+	var mu sync.RWMutex
+	var recorded bool
+	state := PolicyState{Ref: active.Ref, Profile: active.Profile, Profiles: in.Names, Hash: ContentHash([]byte(preferred))}
+	switcher := ProfileSwitcher{Root: root, Store: storePath, PolicyRef: active.Ref, Mu: &mu, Active: &active, State: &state, Recorded: &recorded, Reportf: func(string, ...any) {}}
+	if err := switcher.apply(ctx, in.Policies[sel.Index], in.Names, in.Active, sel, selAt, ""); err != nil {
+		t.Fatal(err)
+	}
+	if active != profiles[1] || active.FirstBackend("item", "") != "open" {
+		t.Fatalf("installed route = %q, want selected open route", active.DefaultBackend)
+	}
+	persisted, err := ReadPolicyState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := ContentHash([]byte(accepted))
+	if persisted.Ref != profiles[1].Ref || persisted.Profile != "fallback" || persisted.ProfileIndex != 1 || persisted.Content != accepted || persisted.Hash != hash || persisted.DiskHash != hash || persisted.Refusal != "" {
+		t.Fatalf("persisted switch did not match accepted snapshot: %+v", persisted)
+	}
+	var raw []byte
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=?`, ProfileSwitchedKind).Scan(&raw)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got ProfileSwitched
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := SwitchEvent(in.Names, in.Active, sel); !reflect.DeepEqual(got, want) {
+		t.Fatalf("switch event = %+v, want %+v", got, want)
+	}
+
+	if err := RefreshPolicyWithStore(ctx, root, storePath, ReloadTarget{Loaded: &profiles}, func() time.Time { return selAt }, &mu, &active, &state, &recorded, switcher.Reportf); err != nil {
+		t.Fatal(err)
+	}
+	if active != profiles[1] || active.DefaultBackend != "open" || state.Hash != hash || state.DiskHash != ContentHash([]byte(edited)) || !strings.Contains(state.Refusal, "conflicting quota commands") {
+		t.Fatalf("reconciliation did not refuse the edit and retain the accepted snapshot: %+v (route %q)", state, active.DefaultBackend)
 	}
 }

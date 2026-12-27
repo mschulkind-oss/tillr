@@ -278,6 +278,74 @@ func TestBackendClosureWindowGenRefusesStaleExpiryAndProbe(t *testing.T) {
 	}
 }
 
+func TestCloseBackendWindowTxRefreshesClosedGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	closeWindow := func(reset time.Time) {
+		t.Helper()
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			return closeBackendWindowTx(tx, "pi", "five_hour", 1, reset, "run-1", at)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closeWindow(at.Add(time.Hour))
+	reset := at.Add(2 * time.Hour)
+	closeWindow(reset)
+	closeWindow(at.Add(90 * time.Minute)) // An older refusal must not replace this window.
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var gen, resetAt int64
+		var state string
+		if err := r.QueryRow(`SELECT window_gen, reset_at, closure_state FROM backend_windows WHERE backend='pi'`).Scan(&gen, &resetAt, &state); err != nil {
+			return err
+		}
+		if gen != 2 || resetAt != reset.UnixMilli() || state != BackendClosureClosed {
+			return fmt.Errorf("after refresh: generation %d, reset %d, state %q", gen, resetAt, state)
+		}
+		var transitions int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='backend_windows' AND object_id='pi' AND revision=2 AND json_extract(payload, '$.from')='closed' AND json_extract(payload, '$.to')='closed'`, statemachine.TransitionKind).Scan(&transitions); err != nil {
+			return err
+		}
+		if transitions != 1 {
+			return fmt.Errorf("refresh transitions recorded = %d, want 1", transitions)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func(gen int64) error {
+		return db.WriteTx(ctx, func(tx *store.Tx) error {
+			return ReopenBackendWindowWithGen(tx, "pi", gen, 99, at)
+		})
+	}
+	var refusal *statemachine.RefusalError
+	if err := reopen(1); !errors.As(err, &refusal) {
+		t.Fatalf("stale reopen: %v, want *statemachine.RefusalError", err)
+	}
+	if err := reopen(2); err != nil {
+		t.Fatalf("matching reopen: %v", err)
+	}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var gen int64
+		var state string
+		if err := r.QueryRow(`SELECT window_gen, closure_state FROM backend_windows WHERE backend='pi'`).Scan(&gen, &state); err != nil {
+			return err
+		}
+		if gen != 3 || state != BackendClosureOpen {
+			return fmt.Errorf("after reopen: generation %d, state %q", gen, state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A Claude 5-hour refusal can arrive as a rejected rate_limit_event without a
 // utilization figure. The extracted report must still read as a refused window
 // (fraction 1), or the post-gate reader falls through to judge-unreadable.

@@ -17,7 +17,7 @@ import (
 // refuses the move.
 type Guard func(tx *store.Tx, id, from, to string) error
 
-// Edge is one declared move between two states, optionally guarded.
+// Edge is one declared generation-advancing move, optionally guarded.
 type Edge struct {
 	From  string
 	To    string
@@ -80,9 +80,6 @@ func (d Declaration) Validate() error {
 	for _, e := range d.Edges {
 		if !seen[e.From] || !seen[e.To] {
 			return fmt.Errorf("statemachine: %s edge %q -> %q leaves the vocabulary", d.Table, e.From, e.To)
-		}
-		if e.From == e.To {
-			return fmt.Errorf("statemachine: %s edge %q -> %q is not a move", d.Table, e.From, e.To)
 		}
 		key := [2]string{e.From, e.To}
 		if edges[key] {

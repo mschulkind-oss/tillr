@@ -382,7 +382,7 @@ func (l *Loop) selectProfile(ctx context.Context) error {
 }
 
 func (l *Loop) profileSwitcher() policy.ProfileSwitcher {
-	return policy.ProfileSwitcher{Root: l.cfg.Root, Store: l.cfg.Store, PolicyRef: l.cfg.PolicyRef, Refs: l.cfg.PolicyProfileRefs, Now: l.cfg.Now, Mu: &l.policyMu, Active: &l.cfg.Policy, Profiles: l.profilePolicies, State: &l.policyState, Recorded: &l.policyRecorded, Reportf: l.reportf, ReadClosed: readInfrastructureClosed}
+	return policy.ProfileSwitcher{Root: l.cfg.Root, Store: l.cfg.Store, PolicyRef: l.cfg.PolicyRef, Now: l.cfg.Now, Mu: &l.policyMu, Active: &l.cfg.Policy, Profiles: l.profilePolicies, State: &l.policyState, Recorded: &l.policyRecorded, Reportf: l.reportf, ReadClosed: readInfrastructureClosed}
 }
 
 // selectStartupProfile puts the profile the stored quota facts choose in force as

@@ -26,6 +26,15 @@ type switchFixture struct {
 	quota  []string
 }
 
+func profileFixtureAdapter(t *testing.T) string {
+	t.Helper()
+	adapter := fixtureAdapterPath(t)
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return adapter
+}
+
 func newSwitchFixture(t *testing.T) *switchFixture {
 	t.Helper()
 	f, l := passFixture(t, "item-a")
@@ -33,7 +42,7 @@ func newSwitchFixture(t *testing.T) *switchFixture {
 	l.cfg.Report = sf.report
 	l.cfg.Root = f.root
 	dir := t.TempDir()
-	adapter := fixtureAdapterPath(t)
+	adapter := profileFixtureAdapter(t)
 	pref := &Policy{Root: f.root, DefaultBackend: "pref", Seats: map[string]string{"build": "pref"}, Backends: map[string]Backend{
 		"pref": {Adapter: adapter, Model: "m-pref", Quota: sf.quota, Reserve: 0.2}}}
 	fall := &Policy{Root: f.root, About: "fallback about", DefaultBackend: "fall", Seats: map[string]string{"build": "fall"}, Backends: map[string]Backend{

@@ -21,6 +21,7 @@ func DeclaredBackendClosureMachine() statemachine.Declaration {
 		},
 		Edges: []statemachine.Edge{
 			{From: "open", To: "closed"},
+			{From: "closed", To: "closed"},
 			{From: "closed", To: "open"},
 		},
 	}

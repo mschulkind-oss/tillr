@@ -164,7 +164,7 @@ type LowerPolicySelection struct {
 // RefreshPolicy reloads policyRef on the pass goroutine. A request already handed
 // to a worker is immutable; replacing the policy pointer cannot rewrite that request.
 func RefreshPolicy(root, policyRef string, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
-	return refreshPolicyFile(root, policyRef, now, mu, active, state, recorded, reportf)
+	return refreshPolicyFile(root, policyRef, nil, now, mu, active, state, recorded, reportf)
 }
 
 // RefreshPolicyWithStore checks seat_profile in drain_runtime_config first; when a
@@ -212,7 +212,7 @@ func refreshActivePolicyFile(root string, target ReloadTarget, now func() time.T
 	if ref == "" {
 		return nil
 	}
-	return refreshPolicyFile(root, ref, now, mu, active, state, recorded, reportf)
+	return refreshPolicyFile(root, ref, target.Loaded, now, mu, active, state, recorded, reportf)
 }
 
 func selMatchesState(sel SeatProfileSelection, state PolicyState) bool {
@@ -277,6 +277,11 @@ func refreshFromSeatProfile(root string, sel SeatProfileSelection, source, detai
 			}
 			if refErr := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); refErr != nil {
 				return recordPolicyRefusal(root, state.Ref, h, refErr.Error(), now, mu, active, state, recorded, reportf)
+			}
+			if len(refs) > 1 {
+				if err := p.CheckAdapters(root); err != nil {
+					return recordPolicyRefusal(root, state.Ref, h, fmt.Sprintf("profile %q: %v", names[i], err), now, mu, active, state, recorded, reportf)
+				}
 			}
 			p.Root = root
 			p.Profile = names[i]
@@ -397,7 +402,7 @@ func recordPolicyRefusal(root, ref, diskHash, refusal string, now func() time.Ti
 	return nil
 }
 
-func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+func refreshPolicyFile(root, policyRef string, loaded *[]*Policy, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
 	if policyRef == "" {
 		return nil
 	}
@@ -411,6 +416,17 @@ func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RW
 			targetName = fmt.Sprintf("profile %q", prof)
 		}
 		err = p.RefuseDispatch(targetName)
+	}
+	if err == nil && loaded != nil {
+		mu.RLock()
+		policies, _ := AllPolicies(p, *loaded, state.ProfileIndex)
+		mu.RUnlock()
+		if len(policies) > 1 {
+			err = CheckQuotaGroups(policies...)
+			if err == nil {
+				err = p.CheckAdapters(root)
+			}
+		}
 	}
 	refusal := ""
 	if err != nil {
@@ -431,6 +447,9 @@ func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RW
 		next.Summary = p.EffectiveSummary()
 		next.Hash, next.Content = hash, string(raw)
 		*active = p
+		if loaded != nil && old.ProfileIndex >= 0 && old.ProfileIndex < len(*loaded) {
+			(*loaded)[old.ProfileIndex] = p
+		}
 	}
 	*state, *recorded = next, true
 	cur := *active

@@ -1066,6 +1066,14 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 			if i < len(cfg.PolicyProfiles) {
 				lp.Profile = cfg.PolicyProfiles[i]
 			}
+			if len(loaded) > 1 {
+				if err := lp.RefuseDispatch("policy " + lp.Ref); err != nil {
+					return nil, err
+				}
+				if err := lp.CheckAdapters(cfg.Root); err != nil {
+					return nil, Usagef("profile policy %d: %v", i+1, err)
+				}
+			}
 		}
 		l.cfg.Policy = p
 		l.profilePolicies = loaded

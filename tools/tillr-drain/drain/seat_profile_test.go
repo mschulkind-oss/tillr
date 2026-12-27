@@ -25,9 +25,9 @@ func writeSeatProfileFile(t *testing.T, dir, name, content string) string {
 	return path
 }
 
-func seatProfileDoc(backend, model, extra string) string {
+func seatProfileDoc(adapter, backend, model, extra string) string {
 	return `{` + extra + `"default_backend":"` + backend + `","seats":{"build":"` + backend + `","design":"` + backend + `"},` +
-		`"backends":{"` + backend + `":{"adapter":"/adapter/` + backend + `","model":"` + model + `","effort":"low"}}}`
+		`"backends":{"` + backend + `":{"adapter":"` + adapter + `","model":"` + model + `","effort":"low"}}}`
 }
 
 func TestSeatProfileStartupSyncWithOptionAndInPlaceRestart(t *testing.T) {
@@ -70,10 +70,11 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 	t.Parallel()
 	f, l := passFixture(t)
 	cfgDir := t.TempDir()
+	adapter := profileFixtureAdapter(t)
 
-	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc("b1", "m1", ""))
-	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", `"summary":"beta summary",`))
-	heldRef := writeSeatProfileFile(t, cfgDir, "held", seatProfileDoc("b3", "m3", `"hold":{"reason":"held in test"},`))
+	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc(adapter, "b1", "m1", ""))
+	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc(adapter, "b2", "m2", `"summary":"beta summary",`))
+	heldRef := writeSeatProfileFile(t, cfgDir, "held", seatProfileDoc(adapter, "b3", "m3", `"hold":{"reason":"held in test"},`))
 	_ = heldRef
 
 	alphaPol, err := LoadPolicy(alphaRef)
@@ -150,7 +151,7 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 
 	// 3. Switch to --file path.
 	customPath := filepath.Join(f.root, "custom-policy.json")
-	if err := os.WriteFile(customPath, []byte(seatProfileDoc("b4", "m4", "")), 0o644); err != nil {
+	if err := os.WriteFile(customPath, []byte(seatProfileDoc(adapter, "b4", "m4", "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := SaveSeatProfile(ctx, f.storePath, SeatProfileSelection{Path: customPath}); err != nil {
@@ -214,8 +215,9 @@ func TestSeatProfileReloadAtPassBoundaryAndRefusal(t *testing.T) {
 func TestClearedSeatProfileReResolvesLowerPolicySources(t *testing.T) {
 	f, l := passFixture(t)
 	cfgDir := t.TempDir()
-	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc("b1", "m1", ""))
-	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc("b2", "m2", `"summary":"lower summary",`))
+	adapter := profileFixtureAdapter(t)
+	alphaRef := writeSeatProfileFile(t, cfgDir, "alpha", seatProfileDoc(adapter, "b1", "m1", ""))
+	betaRef := writeSeatProfileFile(t, cfgDir, "beta", seatProfileDoc(adapter, "b2", "m2", `"summary":"lower summary",`))
 	alphaPol, err := LoadPolicyAt(f.root, alphaRef)
 	if err != nil {
 		t.Fatal(err)

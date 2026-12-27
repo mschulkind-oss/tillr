@@ -15,12 +15,15 @@ state closed initial
 event close_window
   input { Backend string, WindowGen int64, ResetAt int64 }
 
+event refresh_window
+  input { Backend string, WindowGen int64, ResetAt int64 }
+
 event reopen_window
   input { Backend string, WindowGen int64 }
 
 subsystem backend_closure_store_lifecycle
   rationale:
-    Closing or reopening a backend window checks window_gen via
+    Closing, refreshing, or reopening a backend window checks window_gen via
     compare-and-swap so an expired timer or stale probe cannot reopen a newer
     closure window.
 
@@ -28,6 +31,12 @@ subsystem backend_closure_store_lifecycle
     witness "window_gen + 1"
     actor   drain
     code    "closeBackendWindowTx in tools/tillr-drain/internal/policy/quota_window.go"
+
+  from closed on refresh_window -> closed
+    witness "window_gen + 1"
+    actor   drain
+    code    "closeBackendWindowTx in tools/tillr-drain/internal/policy/quota_window.go"
+    rationale: A refusal with an equal or later reset time replaces the closed window.
 
   from closed on reopen_window -> open
     witness "window_gen + 1"

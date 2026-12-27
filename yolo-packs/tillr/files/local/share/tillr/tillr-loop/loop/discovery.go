@@ -59,7 +59,7 @@ func tillrLoopSchema() discovery.Schema {
 				Name:    "describe",
 				Group:   "Diagnostics",
 				Short:   "Print hook capabilities without running anything",
-				Usage:   "tillr-loop describe",
+				Usage:   "tillr-loop describe [--check-argv]",
 				Example: "tillr-loop describe",
 			},
 			{

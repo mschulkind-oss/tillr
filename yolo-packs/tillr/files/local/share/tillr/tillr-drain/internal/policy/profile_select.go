@@ -574,7 +574,6 @@ func RecordProfileSwitch(ctx context.Context, storePath string, ev ProfileSwitch
 // retained between calls.
 type ProfileSwitcher struct {
 	Root, Store, PolicyRef string
-	Refs                   []string
 	Now                    func() time.Time
 	Mu                     *sync.RWMutex
 	Active                 **Policy
@@ -627,7 +626,7 @@ func (s ProfileSwitcher) Select(ctx context.Context) error {
 		s.Mu.Unlock()
 		return nil
 	}
-	return s.apply(ctx, names, active, sel, at, in.remainingInfraClosures(sel.Index))
+	return s.apply(ctx, policies[sel.Index], names, active, sel, at, in.remainingInfraClosures(sel.Index))
 }
 
 // Startup evaluates the ordered profile list on the stored quota readings,
@@ -648,45 +647,32 @@ func (s ProfileSwitcher) Startup(ctx context.Context) error {
 	in.Policies, in.Names = s.Profiles, s.State.Profiles
 	sel, why := StartupProfile(in)
 	s.State.Why, s.State.SkippedProfiles = why, sel.Skipped
-	if sel.Index == 0 || sel.Index >= len(s.Refs) {
+	if sel.Index == 0 {
 		return nil
 	}
-	_, raw, hash, err := ReadPolicyContentAt(s.Root, s.Refs[sel.Index])
-	if err != nil {
-		return err
-	}
-	*s.Active = s.Profiles[sel.Index]
-	s.State.Ref, s.State.ProfileIndex = s.Refs[sel.Index], sel.Index
+	target := in.Policies[sel.Index]
+	*s.Active = target
+	s.State.Ref, s.State.ProfileIndex = target.Ref, sel.Index
 	if sel.Index < len(s.State.Profiles) {
 		s.State.Profile = s.State.Profiles[sel.Index]
 	}
-	s.State.Hash, s.State.DiskHash, s.State.Content = hash, hash, string(raw)
+	s.State.Summary = target.EffectiveSummary()
+	s.State.Content, s.State.Hash = target.snapshotContent()
+	s.State.DiskHash = s.State.Hash
 	return nil
 }
 
-func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, sel ProfileSelection, at time.Time, remainingClosures string) error {
-	target := s.Profiles[sel.Index]
-	ref, refusal := "", ""
-	if sel.Index < len(s.Refs) {
-		ref = s.Refs[sel.Index]
-	} else if target != nil {
-		ref = target.Ref
+func (p *Policy) snapshotContent() (content, hash string) {
+	content = p.sourceContent
+	if content == "" { // In-memory policies have no source document.
+		raw, _ := p.MarshalJSON()
+		content = string(raw)
 	}
-	var raw []byte
-	var hash string
-	if ref != "" {
-		if p, content, h, err := ReadPolicyContentAt(s.Root, ref); err == nil {
-			p.Root, p.Profile = s.Root, target.Profile
-			target, raw, hash = p, content, h
-			s.Profiles[sel.Index] = p
-		} else {
-			refusal = err.Error()
-		}
-	}
-	if raw == nil {
-		raw, _ = target.MarshalJSON()
-		hash = ContentHash(raw)
-	}
+	return content, ContentHash([]byte(content))
+}
+
+func (s ProfileSwitcher) apply(ctx context.Context, target *Policy, names []string, from int, sel ProfileSelection, at time.Time, remainingClosures string) error {
+	content, hash := target.snapshotContent()
 	name, fromName := "", ""
 	if sel.Index < len(names) {
 		name = names[sel.Index]
@@ -698,13 +684,13 @@ func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, se
 	old := *s.State
 	*s.Active = target
 	next := old
-	next.Ref, next.Profile, next.ProfileIndex, next.Summary, next.Why = ref, name, sel.Index, target.EffectiveSummary(), ProfileWhy(names, from, sel, at)+remainingClosures
+	next.Ref, next.Profile, next.ProfileIndex, next.Summary, next.Why = target.Ref, name, sel.Index, target.EffectiveSummary(), ProfileWhy(names, from, sel, at)+remainingClosures
 	next.SwitchedFrom, next.SwitchedAt, next.SkippedProfiles = fromName, &at, sel.Skipped
-	next.Hash, next.DiskHash, next.Content, next.Refusal, next.At = hash, hash, string(raw), refusal, at
+	next.Hash, next.DiskHash, next.Content, next.Refusal, next.At = hash, hash, content, "", at
 	*s.State = next
 	s.Mu.Unlock()
 	if s.PolicyRef != "" {
-		change := PolicyChange{At: at, OldHash: old.DiskHash, NewHash: hash, InForceHash: hash, Refusal: refusal}
+		change := PolicyChange{At: at, OldHash: old.DiskHash, NewHash: hash, InForceHash: hash}
 		if err := WritePolicyState(s.Root, next, change); err != nil {
 			return err
 		}

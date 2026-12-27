@@ -168,14 +168,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return ExitPass
 	}
 	kind, rest := args[0], args[1:]
-	if kind == "describe" {
-		_, helpShown, exitVal := parseArgs("describe", rest, stdout, stderr)
-		if helpShown || exitVal != ExitPass {
-			return exitVal
-		}
-		return describe(stdout)
-	}
-	if !slices.Contains(hookNames, kind) && kind != "self-check" {
+	if !slices.Contains(hookNames, kind) && kind != "self-check" && kind != "describe" {
 		fmt.Fprintf(stderr, "tillr-loop: %q is not a step: want %s, describe or self-check\n",
 			kind, strings.Join(hookNames, ", "))
 		return ExitUsage
@@ -186,6 +179,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if parsed.checkArgv {
 		return ExitPass
+	}
+	if kind == "describe" {
+		return describe(stdout)
 	}
 	var err error
 	var status int

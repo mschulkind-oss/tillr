@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,28 @@ func runGitMain(t *testing.T, dir string, env []string, args ...string) string {
 		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, string(out))
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestMainDescribeCheckArgv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("TILLR_INSTALL_ROOT", filepath.Join(t.TempDir(), "not-installed"))
+	var stdout, stderr bytes.Buffer
+	if code := loop.Main([]string{"describe", "--check-argv"}, nil, &stdout, &stderr); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Fatalf("describe --check-argv: exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+	}
+	if code := loop.Main([]string{"describe", "--check-argv", "--unknown"}, nil, &stdout, &stderr); code != loop.ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--unknown") {
+		t.Fatalf("describe --check-argv --unknown: exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+	}
+	stderr.Reset()
+	var doc struct {
+		Hooks map[string][]string `json:"hooks"`
+	}
+	if code := loop.Main([]string{"describe"}, nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("describe: exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil || len(doc.Hooks["gate"]) == 0 {
+		t.Fatalf("describe: invalid hook JSON %q (error: %v)", &stdout, err)
+	}
 }
 
 func TestMainBinaryDescribeAndCheckArgv(t *testing.T) {

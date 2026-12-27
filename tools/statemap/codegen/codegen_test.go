@@ -221,6 +221,10 @@ machine candidate
 state captured initial
 state rejected terminal reclaimable
 
+event refresh
+from captured on refresh -> captured
+  witness "generation + 1"
+
 event reject
 from captured on reject -> rejected
 `
@@ -239,6 +243,7 @@ from captured on reject -> rejected
 		`Table:            "candidate_records"`,
 		`Reclaimable: []string{`,
 		`{From: "captured", To: "rejected"}`,
+		`{From: "captured", To: "captured"}`,
 	} {
 		if !strings.Contains(goSrc, want) {
 			t.Fatalf("generated Go missing %q:\n%s", want, goSrc)
@@ -257,6 +262,9 @@ from captured on reject -> rejected
 		t.Fatalf("unused columns changed SQL: %v\n%s", err, withoutBounds)
 	}
 	sqlSrc := string(sqlBytes)
+	if strings.Contains(sqlSrc, "('captured', 'captured')") {
+		t.Fatalf("same-state refresh should not change the state-change trigger:\n%s", sqlSrc)
+	}
 	for _, want := range []string{
 		"-- state TEXT NOT NULL CHECK (state IN ('captured', 'rejected'))",
 		"-- generation INTEGER NOT NULL DEFAULT 0",

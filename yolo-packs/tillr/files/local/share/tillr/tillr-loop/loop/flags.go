@@ -49,11 +49,11 @@ type parsedArgs struct {
 }
 
 func flagsFor(kind string) []flagDef {
-	if kind == "describe" {
-		return nil
-	}
 	defs := []flagDef{
 		{name: "--check-argv", isBool: true, help: "parse arguments only; tillr-step-argv-check-v1 (see drain README)"},
+	}
+	if kind == "describe" {
+		return defs
 	}
 	if kind == "replay" {
 		defs = append(defs, flagDef{name: "--only", required: true, help: "the failing check identifier to replay"})

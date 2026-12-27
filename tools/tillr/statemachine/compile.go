@@ -102,6 +102,9 @@ func Compile(d Declaration) (DDL, error) {
 
 	pairs := make([]string, 0, len(d.Edges))
 	for _, e := range d.Edges {
+		if e.From == e.To {
+			continue // This trigger checks state changes only.
+		}
 		pairs = append(pairs, "("+quote(e.From)+", "+quote(e.To)+")")
 	}
 	sort.Strings(pairs)

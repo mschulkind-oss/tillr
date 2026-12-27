@@ -62,6 +62,8 @@ type Policy struct {
 	// catalogBacked is set when read_only_seats and seat_purposes came from the
 	// repository's seat catalog rather than the document (seat_catalog.go).
 	catalogBacked bool
+	// sourceContent preserves the exact bytes used to decode a policy snapshot.
+	sourceContent string
 
 	DefaultBackend string `json:"default_backend"`
 	// Seats maps each seat the item model defines (seat.go) to the backend that fills it. It is where a role reaches a model: an item names the seat and never a model
@@ -609,5 +611,6 @@ func DecodePolicyAt(root, ref string, raw []byte) (*Policy, error) {
 		backend.Adapter = adapter
 		p.Backends[name] = backend
 	}
+	p.sourceContent = string(raw)
 	return &p, nil
 }

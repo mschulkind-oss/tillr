@@ -39,9 +39,6 @@ func generateStorageGo(m *spec.Machine, pkg string) ([]byte, error) {
 	seenEdge := make(map[edgeKey]bool, len(m.Transitions))
 	var edges []edgeKey
 	for _, tr := range m.Transitions {
-		if tr.From == tr.To {
-			continue
-		}
 		k := edgeKey{from: tr.From, to: tr.To}
 		if seenEdge[k] {
 			continue

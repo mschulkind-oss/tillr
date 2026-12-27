@@ -174,24 +174,21 @@ func closeBackendWindowTx(tx *store.Tx, backend, kind string, fraction float64, 
 	}
 	switch state {
 	case BackendClosureOpen:
-		if err := statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
-			ID: backend, From: BackendClosureOpen, To: BackendClosureClosed, ExpectedGen: gen, At: at,
-		}); err != nil {
-			return err
-		}
-		_, err = tx.Exec(`UPDATE backend_windows SET kind=?, fraction=?, status='rejected', reset_at=?, run_id=? WHERE backend=?`,
-			kind, fraction, reset.UnixMilli(), runID, backend)
-		return err
 	case BackendClosureClosed:
-		if reset.UnixMilli() >= existingReset {
-			_, err = tx.Exec(`UPDATE backend_windows SET kind=?, fraction=?, status='rejected', reset_at=?, run_id=?, window_gen=window_gen+1 WHERE backend=?`,
-				kind, fraction, reset.UnixMilli(), runID, backend)
-			return err
+		if reset.UnixMilli() < existingReset {
+			return nil
 		}
-		return nil
 	default:
 		return fmt.Errorf("backend_windows %s has unknown closure_state %q", backend, state)
 	}
+	if err := statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
+		ID: backend, From: state, To: BackendClosureClosed, ExpectedGen: gen, At: at,
+	}); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE backend_windows SET kind=?, fraction=?, status='rejected', reset_at=?, run_id=? WHERE backend=?`,
+		kind, fraction, reset.UnixMilli(), runID, backend)
+	return err
 }
 
 const (

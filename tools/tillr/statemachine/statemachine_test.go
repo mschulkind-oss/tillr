@@ -125,6 +125,27 @@ func TestTransitionMovesAndCountsGeneration(t *testing.T) {
 	}
 }
 
+func TestTransitionAdvancesGenerationOnDeclaredSelfEdge(t *testing.T) {
+	ctx := context.Background()
+	d := decl()
+	s := fixture(t, d)
+	req := statemachine.Request{ID: "x", From: "a", To: "a", ExpectedGen: 0, At: time.Unix(1, 0)}
+	var refusal *statemachine.RefusalError
+	if err := statemachine.Transition(ctx, s, d, req); !errors.As(err, &refusal) {
+		t.Fatalf("undeclared self-edge: %v, want refusal", err)
+	}
+	d.Edges = append(d.Edges, statemachine.Edge{From: "a", To: "a"})
+	if err := statemachine.Transition(ctx, s, d, req); err != nil {
+		t.Fatal(err)
+	}
+	if st, gen := row(t, s); st != "a" || gen != 1 {
+		t.Fatalf("row = %s/%d, want a/1", st, gen)
+	}
+	if n := count(t, s, statemachine.TransitionKind); n != 1 {
+		t.Fatalf("transition events = %d, want 1", n)
+	}
+}
+
 func TestTransitionRefusals(t *testing.T) {
 	guardErr := errors.New("no")
 	g := decl()

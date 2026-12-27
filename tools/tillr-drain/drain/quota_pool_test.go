@@ -168,7 +168,7 @@ func TestInactiveProfileQuotaRowsKeptAndStillProbed(t *testing.T) {
 		return path
 	}
 
-	adapter := fixtureAdapterPath(t)
+	adapter := profileFixtureAdapter(t)
 	p0Ref := writePolicyFile("primary", Policy{
 		DefaultBackend: "primary-a",
 		Backends: map[string]Backend{
@@ -274,7 +274,7 @@ func TestNewLoopRejectsConflictingQuotaGroupsAcrossProfiles(t *testing.T) {
 		}
 		return path
 	}
-	adapter := fixtureAdapterPath(t)
+	adapter := profileFixtureAdapter(t)
 	p0Ref := writePolicyFile("p0", Policy{
 		DefaultBackend: "a",
 		Backends: map[string]Backend{
