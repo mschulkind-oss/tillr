@@ -57,7 +57,7 @@ The tree at `b147968a` has 18 specs (`fd -e sm . tools`): 10 routers and 8 stora
 - `tarjanSCC` in `tools/statemap/check/check.go` finds the cycles `SM013` reports.
 - `appendItemFaultTx` and `fileRoutineHoldDefectTx` in `item_fault.go` are the admission path. Extend them; do not write a second one.
 - `item.FileRequest` with a `DedupKey` already joins an open item.
-- `tillr-drain restage-lane` is the guarded way to move a stale lane. The investigation runs that command; add no call to it from the loop.
+- `tillr-drain restage-lane` is the guarded way to move a stale lane. The investigation runs that command. The loop's only call to it is the proof-backed one that [operating ruling 3.11](../reference/operating-rulings.md#311-narrow-automatic-stale-base-restaging) permits (`restageHeldStaleBases`); add no other.
 - `TestLivenessRules` and `TestLivenessGraphCases` in `tools/statemap/check` are the table shape for the new cases.
 
 ## Traps
@@ -102,7 +102,7 @@ Every task writes its failing test first and changes a spec together with the co
 - **Fence:** leave the transaction and claim rules of landing alone.
 - **Criteria:**
   - **c1:** `TestHoldAdmissionCommitsOrRetries` in `tools/tillr-drain` shows that a fault, its open investigation, its hold and its `blocked_by` edge are written together, that a filing error leaves the fault open and unlinked and the next pass admits it, and that any terminal investigation releases the hold.
-  - **c2:** Tests in `tools/tillr-drain` show that a refused retry is withdrawn without an operator, that a stale-base fault admits a `mechanic` investigation, that the loop never moves the stale lane, and that a base still stale after settlement admits a new investigation.
+  - **c2:** Tests in `tools/tillr-drain` show that a refused retry is withdrawn without an operator, that a stale-base fault admits a `mechanic` investigation, that the loop moves a stale lane only through the proof-backed restage of [operating ruling 3.11](../reference/operating-rulings.md#311-narrow-automatic-stale-base-restaging), and that a base still stale after settlement admits a new investigation.
   - **c3:** `hold-lifecycle.sm` declares its actors and roles and passes `statemap-repo-check --liveness --live-consumers` with all six fault states (`triage_fault_held`, `stale_base_fault_held`, `non_retryable_fault_held`, `retry_refused`, `transient_fault_held`, `candidate_fault_held`) marked `role=fault`.
 
 ### Task sml-11: Give every held run an automatic way to a new attempt
