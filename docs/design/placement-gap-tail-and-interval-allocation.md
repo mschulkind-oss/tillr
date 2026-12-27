@@ -3,7 +3,7 @@ title: "Full-space tail and balanced interval rank allocation for placement-gap-
 status: accepted
 stage: DECIDED
 stage-since: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-27
 tags:
   - tillr
   - tillr-item
@@ -22,9 +22,9 @@ vantage:
 
 # Full-space tail and balanced interval rank allocation for `placement-gap-exhausted` settlement faults
 
-**Status:** 2026-12-23. Decided; not built. [`D-PGT1`](#D-PGT1) through [`D-PGT4`](#D-PGT4) in the [Decision Ledger](#5-decision-ledger) are the designer's decisions, made in answer to a drain-filed `settle-failed` defect request, and the owner may overturn any of them. No new owner ruling is quoted here; they follow the standing 2026-12-03 owner policy in [Roadmap-governed priority](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional) and the routine-hold policy in [The whale is optional: abolish `operator_next`](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next).
+**Status:** 2026-12-27. Partly built. The placement code for [`D-PGT1`](#D-PGT1), [`D-PGT2`](#D-PGT2) and [`D-PGT3`](#D-PGT3) is on trunk (`cd9ea22b`, `3b67f60d` and `625ce669`); the regression tests listed under [What remains to build](#41-what-remains-to-build) are not. [`D-PGT1`](#D-PGT1) through [`D-PGT4`](#D-PGT4) in the [Decision Ledger](#5-decision-ledger) are the designer's decisions, made in answer to a drain-filed `settle-failed` defect request, and the owner may overturn any of them. No new owner ruling is quoted here; they follow the standing 2026-12-03 owner policy in [Roadmap-governed priority](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional) and the routine-hold policy in [The whale is optional: abolish `operator_next`](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next).
 
-> **In short.** Run settlement that files a request (`item.FileRequest` -> `insertRequest` -> `Place` -> `PlaceWhy` -> `insertOrdered`) fails with `settle: cannot place item "<id>" without changing a roadmap rank` (`placement-gap-exhausted`) when lexical rank allocation falsely runs out of room under the 64-byte cap. In `tools/tillr-item/item/place.go`, `betweenKeys(lo, "")` only appends `"m"` and fails after 57 sequential tail appends past an `r-XXXXX` roadmap key; `intervalInsertionKeys` respaces `width` items by calling `betweenKeys(cursor, hi)` sequentially (repeating the same 57-key ceiling on open tails and packing bounded intervals into 64-byte `"m"` chains); and `unrankedTailKeys` returns a hard refusal `[]string{}` without attempting prefix respacing. Extending `betweenKeys` across the full lexical space of `(lo, ∞)` and `(lo, hi)`, replacing sequential interval respacing with balanced binary bisection, and letting `unrankedTailKeys` respace the non-roadmap ranked prefix eliminate false `placement-gap-exhausted` failures while keeping every roadmap-governed rank strictly immutable. In `tools/tillr-drain/`, automatic clearing and candidate re-settlement of the resulting `settle-failed` hold are already wired (`clearLandedItemFaults`, `releasePreUpgradeSettleFaults`, and `recoverClearedSettleFaultCandidates`) and are verified by a regression test.
+> **In short.** Run settlement that files a request (`item.FileRequest` -> `insertRequest` -> `Place` -> `PlaceWhy` -> `insertOrdered`) fails with `settle: cannot place item "<id>" without changing a roadmap rank` (`placement-gap-exhausted`) when lexical rank allocation falsely runs out of room under the 64-byte cap. In `tools/tillr-item/item/place.go`, `betweenKeys(lo, "")` only appends `"m"` and fails after 57 sequential tail appends past an `r-XXXXX` roadmap key; `intervalInsertionKeys` respaces `width` items by calling `betweenKeys(cursor, hi)` sequentially (repeating the same 57-key ceiling on open tails and packing bounded intervals into 64-byte `"m"` chains); and `unrankedTailKeys` returns a hard refusal `[]string{}` without attempting prefix respacing. Extending `betweenKeys` across the full lexical space of `(lo, ∞)` and `(lo, hi)`, replacing sequential interval respacing with balanced binary bisection, and letting `unrankedTailKeys` respace the non-roadmap ranked prefix eliminate false `placement-gap-exhausted` failures while keeping every roadmap-governed rank strictly immutable. In `tools/tillr-drain/`, automatic clearing and candidate re-settlement of the resulting `settle-failed` hold are already wired (`clearLandedItemFaults`, `releasePreUpgradeSettleFaults`, and `recoverClearedSettleFaultCandidates`); the regression test that ties them to this placement refusal is still to be written.
 
 **Needs your ruling:** None. Roadmap rank immutability is settled by the 2026-12-03 owner ruling ([Section 2.5](../reference/operating-rulings.md#25-roadmap-governed-priority-roadmaps-optional)), routine machinery holds are settled to resolve inside `tillr` ([Section 1.1](../reference/operating-rulings.md#11-the-whale-is-optional-abolish-operator_next)), and the lexical allocation and balanced respacing algorithms follow directly from those invariants and standard engineering practice.
 
@@ -33,6 +33,8 @@ vantage:
 ---
 
 ## 1. Diagnosis on `4d6734c6`
+
+This section records the tree before the fix. Points 2 to 5 no longer describe trunk; [Section 4](#4-build-scope-and-verification) states what landed.
 
 Inspected directly on `4d6734c6` on 2026-12-23 after a drain-filed defect request reported a split-part settlement hitting `settle-failed` with detail `settle: cannot place item "item-request-1b4dc56810" without changing a roadmap rank`:
 
@@ -49,6 +51,8 @@ Inspected directly on `4d6734c6` on 2026-12-23 after a drain-filed defect reques
 ---
 
 ## 2. Settled contract
+
+**The allocator that landed differs from the one first specified here.** `3b67f60d` built the exact allocator `intervalKeys(lo, hi, n, allowOver64)` decided in [`D-SP22`](./tillr-item-split.md#D-SP22), and `betweenKeys` and `allocateIntervalKeys` now call it. It replaces the byte-scan steps in Section 2.1 and the recursive bisection in Section 2.2. The outcomes those sections require still hold: open space is not refused, keys stay ordered, and roadmap ranks do not change. Do not rebuild the older steps. This is the designer's reconciliation with trunk, which the owner may overturn.
 
 ### 2.1 Full-space `betweenKeys` for open tails and bounded gaps (`D-PGT1`)
 
@@ -99,28 +103,61 @@ In [`tools/tillr-item/item/place.go`](../../tools/tillr-item/item/place.go):
 
 - **No redundant clearing machinery in `tools/tillr-drain/`.** `clearLandedItemFaults` (`itemfaultclear.Sweep`), `releasePreUpgradeSettleFaults` (`selfheal.ReleasePreUpgradeSettleFaults`), and `recoverClearedSettleFaultCandidates` already clear `settle-failed` automatically after this fix lands and rolls, and re-settle eligible pinned candidates. Do not add a second competing `settle-failed` clearing path or weaken `isInfraSettleFault`.
 - **Keep companion-plan `sync` changes separate (`P3`).** `D-CPG1`, `D-CPG3`, and `D-CPG4` in [`docs/design/companion-plan-placement-gap-parity.md`](./companion-plan-placement-gap-parity.md) (`sync.go` roadmap-ranked `placeFrom` skip, actionable `Sync` refusal text, and `--dry-run` preview parity) belong to their own item and are out of scope here. The shared `place.go` fixes (`D-PGT1`–`D-PGT3`) are strictly compatible with `D-CPG2`.
-- **Pack mirror parity:** Because `tools/tillr-item/item/place.go` changes, sync the pack mirror (`just pack-sync`) in the build commit.
+- **Pack mirror parity:** `yolo-packs/tillr/` holds a copy of the changed test files, so run `just pack-sync` in the build commit.
 
 ---
 
 ## 3. Invariants and failure modes
 
 1. **Strict roadmap rank immutability:** No `Place`, `PlaceWhy`, `insertOrdered`, `intervalInsertionKeys`, `targetPreservingInsertionKeys`, `unrankedTailKeys`, or `scopedInsertionKeys` path ever modifies `items.rank` on any row with `roadmap_file != ""`.
-2. **Strict monotonic order and 64-byte cap:** Every key returned by `betweenKeys` and `allocateIntervalKeys` belongs to `validRankChars`, has length `1..64`, and satisfies `lo < keys[0] < ... < keys[n-1]` (and `< hi` when `hi != ""`).
+2. **Strict monotonic order and 64-byte cap:** Every key returned by `betweenKeys` and `allocateIntervalKeys` belongs to `validRankChars`, has length `1..64`, and satisfies `lo < keys[0] < ... < keys[n-1]` (and `< hi` when `hi != ""`). `intervalInsertionKeys` may use a longer key only in its second pass, when roadmap rows block every window that would fit in 64 bytes ([`D-SP22`](./tillr-item-split.md#D-SP22)).
 3. **Unranked rows stay unranked:** `unrankedTailKeys` never assigns non-empty ranks to unrelated unranked rows in `rest[start:]`.
-4. **Genuinely unplaceable roadmap boundaries still refuse cleanly:** Two active roadmap-governed rows sharing the same rank where `target.id` does not sort between them, or two roadmap-governed rows at `("a", "a0")`, still return `placement-gap-exhausted` with zero store mutations.
+4. **Genuinely unplaceable roadmap boundaries still refuse cleanly:** This covers an unanchored placement between two adjacent, active roadmap-governed rows that leave no key between them. The store orders equal ranks by item id, so the outcome depends on `target.id`:
+   - **The two rows share a rank:** the target takes that rank when its id sorts between theirs. Otherwise the placement returns `placement-gap-exhausted` with zero store mutations.
+   - **The ranks differ, as in `("a", "a0")`:** the target takes the lower row's rank when its id sorts after that row's id. Otherwise the placement returns `placement-gap-exhausted` with zero store mutations.
+
+   Neither roadmap rank changes in any of these cases. A placement anchored before a roadmap row takes that row's rank instead of refusing. [`D-SP22`](./tillr-item-split.md#D-SP22) item (3) keeps both id-order rules for unanchored placement.
 
 ---
 
 ## 4. Build scope and verification
 
-- **Implementation files:** `tools/tillr-item/item/place.go` (plus synced pack mirror under `yolo-packs/tillr/` via `just pack-sync`).
-- **Failing-first regression tests** (using synthetic disposable stores — never reading a live repository store):
-  1. **Tail append past 64 bytes (`tools/tillr-item/item/place_test.go`):** Starting from a store whose last roadmap-governed item has rank `r-00500`, file/place 70+ non-roadmap requests sequentially with `Destination{To: "last"}` (including multi-request filing inside one transaction and a store whose tail already sits at `r-00500` + 57 `'m'`s and at 64 `'z'`s). Assert every placement succeeds, all ranks are strictly increasing and `<= 64` bytes, and every roadmap-governed rank is unchanged.
-  2. **Balanced interval respacing and bounded `betweenKeys` (`tools/tillr-item/item/place_test.go`):** Place 100 non-roadmap items inside a bounded interval between two roadmap-governed items (`r-00050` and `r-00060`), plus direct unit tests for `betweenKeys` on `(lo, "")` at 64 bytes, `("r-0005" + 58*'z', "r-00060")`, `("", "0"*63 + "1")`, and `("a", "a00") -> ("a0", true)`. Assert every key is valid, strictly ordered, `<= 64` bytes, and neither roadmap rank changes; also assert `("a", "a0")` still returns `("", false)`.
-  3. **`unrankedTailKeys` prefix-respacing fallback (`tools/tillr-item/item/place_test.go`):** With a roadmap row `r-00500`, a non-roadmap row at 64 `'z'`s, and an unranked row (`""`), place a new request at `Destination{To: "last"}`. Assert placement succeeds without changing `r-00500`, the unranked row remains `""`, and the ranked prefix + new item are strictly ordered.
-  4. **Genuine roadmap tie refusal preserved (`tools/tillr-item/item/place_test.go`):** Two active roadmap-governed items tied at the same rank where `target.id` does not sort between them still return `placement-gap-exhausted` with no store mutation.
-  5. **End-to-end settlement & automatic `settle-failed` clearing (`tools/tillr-drain/drain/`):** In a synthetic disposable store where a split part (`item-part-*`) previously hit `settle-failed` with `settle: cannot place item "item-request-..." without changing a roadmap rank` bound to a landed defect item (and/or pre-upgrade build hash), verify that after clearing via `clearLandedItemFaults` / `releasePreUpgradeSettleFaults`, the hold clears automatically and filing/placing the request against a 64-byte tail after a roadmap-governed rank succeeds without re-faulting.
+Checked against trunk at `2079231e` on 2026-12-27 by reading the code and tests; no test was run for this check.
+
+| Behavior | State | Evidence |
+| :--- | :--- | :--- |
+| `betweenKeys` finds a key in open tails and crowded bounded gaps | Built | `TestBetweenKeysFillsGapsNearTheKeyCap` and `TestBetweenKeysRefusesEmptyGapOnly` in `tools/tillr-item/item/place_gap_internal_test.go` |
+| Many keys are allocated evenly in one interval | Built | `TestAllocateIntervalKeysStaysOrderedAndShallow` in the same file (100 keys between `r-00050` and `r-00060`) |
+| One request filed past a 64-byte tail | Built | `TestRequestFiledPastFullLengthTailKeepsRoadmapRank` in `tools/tillr-item/item/place_gap_split_test.go` |
+| An unranked tail respaces the ranked prefix | Built | `TestUnrankedTailRespacesRankedPrefixWithoutRoadmapChange` in the same file |
+| A roadmap tie refuses an unanchored placement whose id does not sort between the tied rows | Built | `TestTiedRoadmapGapStillRefusesWithoutMutation` in the same file |
+| Long runs of placements against a real store | **Test missing** | Test 1 below |
+| A `settle-failed` hold with this refusal clears, and filing then works | **Test missing** | Test 2 below |
+
+### 4.1 What remains to build
+
+The build adds two tests and changes no production code. It writes exactly these files:
+
+- `tools/tillr-item/item/place_gap_split_test.go`
+- `tools/tillr-drain/drain/fault_cleared_by_item_test.go`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-item/item/place_gap_split_test.go`, written by `just pack-sync`
+- `yolo-packs/tillr/files/local/share/tillr/tillr-drain/drain/fault_cleared_by_item_test.go`, written by `just pack-sync`
+
+The fix is already on trunk, so both tests should pass when first written; a failing-first run is not expected. If one fails, the fault is in `tools/tillr-item/item/place.go`. Fix it there and sync its copy, `yolo-packs/tillr/files/local/share/tillr/tillr-item/item/place.go`. Those two files are in scope only in that case.
+
+Both tests use a temporary store and never read a live one.
+
+1. **Long runs of placements (`place_gap_split_test.go`).**
+   - **Tail:** with a roadmap row at `r-00500`, file 70 requests one after another with `Destination{To: "last"}`. Run it from three starting tails: no other row, a non-roadmap row at `r-00500` plus 57 `m`s, and a non-roadmap row at 64 `z`s.
+   - **Bounded:** with roadmap rows at `r-00050` and `r-00060`, file 100 requests, each with `Destination{After: ...}` naming the one before it and the first naming the `r-00050` row.
+   - **Assert:** every filing succeeds, the final ranks follow filing order, every rank is at most 64 bytes, and the roadmap ranks are unchanged.
+2. **The hold clears and filing works (`fault_cleared_by_item_test.go`).**
+   - **Set up:** use `passFixture` and `admissionLoop` (in `item_fault_admission_test.go`), so the drain files a defect for the hold, and give the store a roadmap row at `r-00500` and a non-roadmap row at `r-00500` plus 57 `m`s.
+   - **Hold:** call `holdItemFault` with `ReasonSettleFailed` and the detail `settle: cannot place item "item-request-x" without changing a roadmap rank`. Assert that the hold names a filed defect item, ranked after the 64-byte tail.
+   - **Clear:** mark the defect landed and call `clearLandedItemFaults`. Assert that the hold is gone.
+   - **File again:** file a request with `Destination{To: "last"}`. Assert that it succeeds, ranks after the tail, and leaves the roadmap rank unchanged.
+
+The other automatic path, `releasePreUpgradeSettleFaults`, is already covered by `TestSelfHealClearsPreUpgradeInfraSettleFailedOnBuildHashChange` in `tools/tillr-drain/drain/self_heal_orphan_rebased_test.go`.
 
 ---
 
@@ -128,7 +165,7 @@ In [`tools/tillr-item/item/place.go`](../../tools/tillr-item/item/place.go):
 
 | ID | Decision | Date and source | Why |
 | :--- | :--- | :--- | :--- |
-| <a id="D-PGT1"></a>`D-PGT1` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Extend `betweenKeys` in `tools/tillr-item/item/place.go` so (a) open-ended `hi == ""` keeps `lo + "m"` up to 64 bytes and then scans `lo[0:]` for the first byte below `'z'` to advance to its midpoint with `'z'`, (b) bounded `common < len(lo)` with `b - a == 1` scans `lo[common+1:]` (`D-CPG2`) and falls back to `hi[:common+1]` when `lo[common+1:]` is all `'z'`s and `len(hi) > common + 1`, (c) `b - a > 1` checks `len <= 64`, and (d) strict-prefix `common == len(lo)` falls back to omitting the trailing `"m"` when adding `"m"` would reach 65 bytes, and returns `hi[:common+1]` when every byte of `hi[common:]` is `alphabet[0]` and `len(hi) > common + 1` (e.g. `("a", "a00") -> ("a0", true)`), returning `("", false)` only when `len(hi) == common + 1` and `hi[common] == alphabet[0]` (e.g. `("a", "a0")`). **Rejected:** removing the 64-byte cap or silent queue-end fallback. | 2026-12-23, designer | Eliminates the 57-append ceiling after `r-XXXXX` roadmap ranks on `Destination{To: "last"}` and closes bounded 64-byte lexical exhaustion without violating roadmap rank immutability or the 64-byte bound. |
-| <a id="D-PGT2"></a>`D-PGT2` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Replace sequential `betweenKeys(cursor, hi)` loops in `intervalInsertionKeys` and `targetPreservingInsertionKeys` with recursive binary bisection (`allocateIntervalKeys`) while keeping every `roadmap == true` row strictly immutable. **Rejected:** sequential `"m"`-append respacing. | 2026-12-23, designer | Keeps respaced keys at $O(\log_2 N)$ length across both open tails and bounded intervals between roadmap rows, leaving sparse gaps for future $O(1)$ placements. |
-| <a id="D-PGT3"></a>`D-PGT3` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** When `betweenKeys(lo, "")` fails in `unrankedTailKeys`, attempt `intervalInsertionKeys(target, rest[:start], start, false)` over the ranked prefix while keeping every unranked row in `rest[start:]` empty before returning `[]string{}`; also apply `D-CPG2`'s full-sync (`allowed == nil`) fallback parity in `scopedInsertionKeys`. | 2026-12-23, designer | Prevents an unranked tail item from blocking valid non-roadmap prefix respacing and keeps `PlaceWhy` / full sync consistent with scoped sync without touching roadmap rows. |
-| <a id="D-PGT4"></a>`D-PGT4` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Keep `tools/tillr-drain/`'s existing automatic `settle-failed` clearing (`clearLandedItemFaults`, `releasePreUpgradeSettleFaults`, `recoverClearedSettleFaultCandidates`) without adding a duplicate clearing mechanism; keep `sync.go` / dry-run preview work (`D-CPG1`, `D-CPG3`, `D-CPG4`) in its own item per `P3`; verify placement and automatic clearing with synthetic-store tests and run `just pack-sync`. | 2026-12-23, designer | Fixes the root placement defect without duplicating drain fault-clearing machinery or pulling unrelated `sync` scope into this item. |
+| <a id="D-PGT1"></a>`D-PGT1` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Extend `betweenKeys` in `tools/tillr-item/item/place.go` so (a) open-ended `hi == ""` keeps `lo + "m"` up to 64 bytes and then scans `lo[0:]` for the first byte below `'z'` to advance to its midpoint with `'z'`, (b) bounded `common < len(lo)` with `b - a == 1` scans `lo[common+1:]` (`D-CPG2`) and falls back to `hi[:common+1]` when `lo[common+1:]` is all `'z'`s and `len(hi) > common + 1`, (c) `b - a > 1` checks `len <= 64`, and (d) strict-prefix `common == len(lo)` falls back to omitting the trailing `"m"` when adding `"m"` would reach 65 bytes, and returns `hi[:common+1]` when every byte of `hi[common:]` is `alphabet[0]` and `len(hi) > common + 1` (e.g. `("a", "a00") -> ("a0", true)`), returning `("", false)` only when `len(hi) == common + 1` and `hi[common] == alphabet[0]` (e.g. `("a", "a0")`). **Rejected:** removing the 64-byte cap or silent queue-end fallback. **Built on trunk** with the exact allocator from [`D-SP22`](./tillr-item-split.md#D-SP22) in place of steps (a) to (d). | 2026-12-23, designer; build state 2026-12-27 | Eliminates the 57-append ceiling after `r-XXXXX` roadmap ranks on `Destination{To: "last"}` and closes bounded 64-byte lexical exhaustion without violating roadmap rank immutability or the 64-byte bound. |
+| <a id="D-PGT2"></a>`D-PGT2` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Replace sequential `betweenKeys(cursor, hi)` loops in `intervalInsertionKeys` and `targetPreservingInsertionKeys` with recursive binary bisection (`allocateIntervalKeys`) while keeping every `roadmap == true` row strictly immutable. **Rejected:** sequential `"m"`-append respacing. **Built on trunk**; `3b67f60d` replaced the bisection with the exact allocator from [`D-SP22`](./tillr-item-split.md#D-SP22). | 2026-12-23, designer; build state 2026-12-27 | Keeps respaced keys at $O(\log_2 N)$ length across both open tails and bounded intervals between roadmap rows, leaving sparse gaps for future $O(1)$ placements. |
+| <a id="D-PGT3"></a>`D-PGT3` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** When `betweenKeys(lo, "")` fails in `unrankedTailKeys`, attempt `intervalInsertionKeys(target, rest[:start], start, false)` over the ranked prefix while keeping every unranked row in `rest[start:]` empty before returning `[]string{}`; also apply `D-CPG2`'s full-sync (`allowed == nil`) fallback parity in `scopedInsertionKeys`. **Built on trunk.** | 2026-12-23, designer; build state 2026-12-27 | Prevents an unranked tail item from blocking valid non-roadmap prefix respacing and keeps `PlaceWhy` / full sync consistent with scoped sync without touching roadmap rows. |
+| <a id="D-PGT4"></a>`D-PGT4` | **Designer's decision, made in answer to a drain-filed request; the owner may overturn it.** Keep `tools/tillr-drain/`'s existing automatic `settle-failed` clearing (`clearLandedItemFaults`, `releasePreUpgradeSettleFaults`, `recoverClearedSettleFaultCandidates`) without adding a duplicate clearing mechanism; keep `sync.go` / dry-run preview work (`D-CPG1`, `D-CPG3`, `D-CPG4`) in its own item per `P3`; verify placement and automatic clearing with synthetic-store tests and run `just pack-sync`. **Open:** the two tests and the exact file list in [Section 4.1](#41-what-remains-to-build). | 2026-12-23, designer; remaining scope 2026-12-27 | Fixes the root placement defect without duplicating drain fault-clearing machinery or pulling unrelated `sync` scope into this item. |
