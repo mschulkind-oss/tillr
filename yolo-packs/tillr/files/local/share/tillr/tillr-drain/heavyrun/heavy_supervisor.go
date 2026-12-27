@@ -444,6 +444,12 @@ func stableTillrDrainExecutable() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Go test binaries register the internal supervisor face in init. Re-exec the test
+	// binary itself rather than resolving a production launcher from PATH, whose launch
+	// machinery is outside the Landlock policy and cannot safely supervise the fixture.
+	if strings.HasSuffix(filepath.Base(strings.TrimSuffix(self, " (deleted)")), ".test") {
+		return self, nil
+	}
 	resolved, resolveErr := siblings.ResolveExecutable(self, "tillr-drain", exec.LookPath)
 	if resolveErr == nil {
 		return resolved, nil
