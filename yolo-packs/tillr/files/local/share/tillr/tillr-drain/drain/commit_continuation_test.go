@@ -50,7 +50,9 @@ func (s *commitContinuationSteps) Gate(ctx context.Context, c Candidate) (GateOu
 func TestDirtyExitContinuesBeforeNoCommitRefusal(t *testing.T) {
 	for _, commit := range []bool{true, false} {
 		t.Run(map[bool]string{true: "commits", false: "still-dirty"}[commit], func(t *testing.T) {
-			command := `if [ "$TILLR_SESSION_MODE" = new ]; then echo work > candidate.txt; git add candidate.txt; exit 0; fi
+			// Every segment leaves a transcript, which is what makes its session resumable.
+			command := `echo segment
+if [ "$TILLR_SESSION_MODE" = new ]; then echo work > candidate.txt; git add candidate.txt; exit 0; fi
 IFS= read -r prompt < "$TILLR_RESUME_PROMPT_FILE"
 case "$prompt" in *candidate.txt*"one requested commit"*) ;; *) exit 71 ;; esac
 `
@@ -223,6 +225,7 @@ func TestDirtyExitWithoutSessionNamesWork(t *testing.T) {
 func TestDirtyExitContinuesForAsLongAsEachContinuationChangesTheWork(t *testing.T) {
 	// Use the fixture's global Git identity, as the landing check rejects local overrides.
 	command := `set -e
+echo segment
 # If a commit failed, do not keep changing the file forever on retries.
 if [ -f candidate.txt ] && [ "$(wc -l < candidate.txt)" -ge 4 ]; then exit 1; fi
 echo step >> candidate.txt

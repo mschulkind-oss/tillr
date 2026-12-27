@@ -32,8 +32,11 @@ func TestWaitingDoesNotRepeatUnknownRollingChecksOnIdlePolls(t *testing.T) {
 	l.cfg.ExitWhenDrained = false
 	at := l.cfg.Now()
 	l.cfg.Now = func() time.Time { return at }
+	// Each idle poll advances the fixed clock by one fallback replan interval, so
+	// the unchanged-frontier backstop can come due; a pinned clock never replans.
 	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
 		ch := make(chan time.Time, 1)
+		at = at.Add(l.fallbackReplanInterval())
 		ch <- at
 		return ch, func() {}
 	}
