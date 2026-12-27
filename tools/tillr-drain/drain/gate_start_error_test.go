@@ -176,10 +176,32 @@ func TestGateStartErrorDetailCases(t *testing.T) {
 	}
 }
 
+// gateStartLandingSteps closes the item when the fake lander succeeds, as the
+// real lander does. Returning LandLanded alone leaves the item dispatchable.
+type gateStartLandingSteps struct {
+	recordingSteps
+	storePath string
+}
+
+func (s *gateStartLandingSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	st, err := store.Open(ctx, s.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, c.ItemID)
+		return err
+	}); err != nil {
+		return LandOutcome{}, err
+	}
+	return LandOutcome{Result: LandLanded}, nil
+}
+
 // startErrorSteps fails to start the gate program for one candidate commit (failingHead),
 // and passes for any other commit.
 type startErrorSteps struct {
-	recordingSteps
+	gateStartLandingSteps
 	mu          sync.Mutex
 	failingHead string
 	detail      string
@@ -209,7 +231,11 @@ func TestGateStartFailureHoldsOnceUntilClearedOrCommitChanges(t *testing.T) {
 	c := prepareReadyCandidate(t, f, l, "item-a")
 	missingPath := filepath.Join(c.Worktree, "tools", "gate", "change-gate.py")
 	detail := gateStartErrorDetail("", "python3: can't open file '"+missingPath+"': [Errno 2] No such file or directory\n")
-	steps := &startErrorSteps{failingHead: c.HeadSHA, detail: detail}
+	steps := &startErrorSteps{
+		gateStartLandingSteps: gateStartLandingSteps{storePath: f.storePath},
+		failingHead:           c.HeadSHA,
+		detail:                detail,
+	}
 	l.cfg.Steps = steps
 
 	// Pass 1: gates once and holds the item.
@@ -312,6 +338,9 @@ func TestGateStartFailureHoldsOnceUntilClearedOrCommitChanges(t *testing.T) {
 	if res.Landed != 1 {
 		t.Fatalf("after candidate commit change, landed = %d, want 1 (stop=%s)", res.Landed, res.Stop)
 	}
+	if res.Dispatched != 0 {
+		t.Fatalf("after candidate commit change, dispatched = %d, want no replacement worker", res.Dispatched)
+	}
 }
 
 // A retired or prepared candidate's drain.retirement record carries the worker head while
@@ -337,7 +366,11 @@ func TestGateStartFailureHoldsRetiredCandidateOnce(t *testing.T) {
 
 	missingPath := filepath.Join(c.Worktree, "tools", "gate", "change-gate.py")
 	detail := gateStartErrorDetail("", "python3: can't open file '"+missingPath+"': [Errno 2] No such file or directory\n")
-	steps := &startErrorSteps{failingHead: retiredHead, detail: detail}
+	steps := &startErrorSteps{
+		gateStartLandingSteps: gateStartLandingSteps{storePath: f.storePath},
+		failingHead:           retiredHead,
+		detail:                detail,
+	}
 	l.cfg.Steps = steps
 
 	if _, err := l.Run(context.Background()); err != nil {
@@ -409,7 +442,8 @@ esac
 		GateProgram: gateBin,
 	}
 	l.cfg.Steps = &gateCallbackSteps{
-		gate: procSteps.Gate,
+		gateStartLandingSteps: gateStartLandingSteps{storePath: f.storePath},
+		gate:                  procSteps.Gate,
 	}
 
 	gateCalls := func() int {
@@ -574,6 +608,7 @@ func TestGateStartAlarmClearsWhenAnotherCandidateGateStarts(t *testing.T) {
 	bStartedCalls := 0
 	var alarmsAfterNoVerdict []alarms.Alarm
 	steps := &gateCallbackSteps{
+		gateStartLandingSteps: gateStartLandingSteps{storePath: f.storePath},
 		gate: func(ctx context.Context, c Candidate) (GateOutcome, error) {
 			mu.Lock()
 			okB := allowB
@@ -657,7 +692,7 @@ func TestGateStartAlarmClearsWhenAnotherCandidateGateStarts(t *testing.T) {
 }
 
 type gateCallbackSteps struct {
-	recordingSteps
+	gateStartLandingSteps
 	gate func(context.Context, Candidate) (GateOutcome, error)
 }
 
