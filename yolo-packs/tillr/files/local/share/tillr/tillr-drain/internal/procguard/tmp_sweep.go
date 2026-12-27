@@ -59,6 +59,12 @@ func sweepStaleTmpDirs(tmpRoot, statusPath, procRoot string) error {
 // When tmpRoot is empty, it defaults to "/tmp" outside test binaries and skips
 // inside *.test binaries so unrelated tests do not touch host /tmp.
 func SweepStaleTmpDirsIfDue(mu *sync.Mutex, last **ProcessCPUSnapshot, tmpRoot string, now time.Time) error {
+	return SweepStaleTmpDirsIfDueWith(mu, last, tmpRoot, now, SweepStaleTmpDirs)
+}
+
+// SweepStaleTmpDirsIfDueWith is the injectable-sweeper form of
+// SweepStaleTmpDirsIfDue used by tests that supply an isolated /proc view.
+func SweepStaleTmpDirsIfDueWith(mu *sync.Mutex, last **ProcessCPUSnapshot, tmpRoot string, now time.Time, sweep func(string) error) error {
 	if tmpRoot == "" {
 		if len(os.Args) > 0 && strings.HasSuffix(os.Args[0], ".test") {
 			return nil
@@ -85,7 +91,7 @@ func SweepStaleTmpDirsIfDue(mu *sync.Mutex, last **ProcessCPUSnapshot, tmpRoot s
 	}
 	snap.lastTmpSweepAt = at
 	mu.Unlock()
-	return SweepStaleTmpDirs(tmpRoot)
+	return sweep(tmpRoot)
 }
 
 func inNestedPIDNamespace(statusPath string) bool {

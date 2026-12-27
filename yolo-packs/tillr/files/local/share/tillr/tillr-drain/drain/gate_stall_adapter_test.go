@@ -19,6 +19,13 @@ func TestProcessStepsRealAdapterPreservesStallAndStartError(t *testing.T) {
 	f, l, _, c := stalledFixture(t, false)
 	dir := scratchUnderDurable(t)
 	gateBin := buildGateBinary(t)
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(testExe, filepath.Join(dir, "tillr-drain")); err != nil {
+		t.Fatal(err)
+	}
 	stub := filepath.Join(dir, "tillr-gate")
 	script := `#!/usr/bin/env python3
 import json,os,sys
@@ -60,7 +67,8 @@ if face=='run':
 	}
 	gate, err := steps.Gate(context.Background(), c)
 	if err != nil || gate.Outcome != GateStalled || len(gate.StalledChecks) != 1 || gate.StalledChecks[0].CheckID != "documents" || gate.StalledChecks[0].CPUTimeMS != 12 {
-		t.Fatalf("stall: %+v %v", gate, err)
+		span, _ := os.ReadFile(filepath.Join(RunDir(f.root, c.RunID), StepsFile))
+		t.Fatalf("stall: %+v %v; spans=%s", gate, err, span)
 	}
 	// A crash immediately after Gate returns must leave the first-stall wait,
 	// observations and concurrency count in the same committed judgment.

@@ -395,6 +395,13 @@ func TestUnrelatedFail(t *testing.T) { t.Fatal("unrelated package failure") }
 	// records the arguments it was handed.
 	wholeCheckLog := filepath.Join(t.TempDir(), "whole-check-called.txt")
 	bin := t.TempDir()
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(testExe, filepath.Join(bin, "tillr-drain")); err != nil {
+		t.Fatal(err)
+	}
 	fakeGate := filepath.Join(bin, "tillr-gate")
 	writeReplayTestFile(t, fakeGate, `#!/usr/bin/env python3
 import sys
@@ -406,7 +413,7 @@ sys.exit(0)
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeReplayTestFile(t, filepath.Join(root, "tools", "gate", "checks", "go-test-sample.json"), `{"id": "go-test/tools-sample-s-whole-suite-passes", "scope": "tree", "tier": "heavy"}`+"\n")
+	writeReplayTestFile(t, filepath.Join(root, "tools", "gate", "checks", "go-test-sample.json"), `{"id":"go-test/tools-sample-s-whole-suite-passes","label":"sample's whole suite passes","scope":"tree","tier":"heavy","timeout_ms":10000,"reads":["tools/sample/"],"command":["true"]}`+"\n")
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-qm", "base")
 	baseSHA := runGit(t, root, "rev-parse", "HEAD")

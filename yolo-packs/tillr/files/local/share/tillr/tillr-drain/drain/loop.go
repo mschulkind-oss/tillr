@@ -424,6 +424,7 @@ type LoopConfig struct {
 	ProcScans        *atomic.Int64
 	TmpUsagePath     string
 	TmpUsageStatfs   func(string) (TmpStatfs, error)
+	TmpUsageSweep    func(string) error
 	BridgeBin        string
 	// LiveRunWorkers, CurrentLoopOwner, and ProcessInCheckout replace the process probes
 	// for this loop only (nil uses the package defaults in procguard_bridge.go).

@@ -346,6 +346,13 @@ signal.pause()
 		// The adapter replaces itself with the judge on PATH, so the stand-in judge is the
 		// fixture program, and the named check is a heavy whole-tree declaration at the tip.
 		bin := scratchUnderDurable(t)
+		testExe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(testExe, filepath.Join(bin, "tillr-drain")); err != nil {
+			t.Fatal(err)
+		}
 		raw, err := os.ReadFile(program)
 		if err != nil {
 			t.Fatal(err)
@@ -357,7 +364,7 @@ signal.pause()
 		if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "tools", "gate", "checks", "check.json"), []byte(`{"id": "check", "scope": "tree", "tier": "heavy"}`+"\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "tools", "gate", "checks", "check.json"), []byte(`{"id":"check","label":"check","scope":"tree","tier":"heavy","timeout_ms":10000,"reads":["."],"command":["true"]}`+"\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		runGit(t, root, "add", "tools/gate/checks/check.json")

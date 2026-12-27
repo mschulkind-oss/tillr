@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1057,15 +1058,20 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 }
 
 func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing.T) {
-	// The notify socket path (under t.TempDir plus the test name) exceeds the
-	// 107-byte sun_path limit, so the socket lives under a short /tmp root.
-	socketDir, err := os.MkdirTemp("/tmp", "tidle-")
+	// Keep the notify socket off the test-name path, which exceeds sun_path.
+	socketDir, err := os.MkdirTemp(os.TempDir(), "p")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
-	t.Setenv("XDG_RUNTIME_DIR", socketDir)
-	t.Setenv("TILLR_NOTIFY_DIR", socketDir)
+	dirFD, err := os.Open(socketDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dirFD.Close() })
+	notifyDir := filepath.Join("/proc/self/fd", strconv.Itoa(int(dirFD.Fd())))
+	t.Setenv("XDG_RUNTIME_DIR", notifyDir)
+	t.Setenv("TILLR_NOTIFY_DIR", notifyDir)
 	f := newRefusalLoopFixture(t, "held-idle-1")
 	startInProcessRelay(t, f.storePath)
 

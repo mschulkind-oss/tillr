@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -297,6 +298,11 @@ func TestDrainLoopPeriodicallySweepsStaleTmpDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.cfg.TmpUsagePath = fakeTmp
+	// This periodic-loop test owns an isolated root and probes the real /proc view.
+	// Bypass only the production nested-namespace guard, which correctly protects /tmp.
+	l.cfg.TmpUsageSweep = func(root string) error {
+		return procguard.SweepStaleTmpDirsWith(root, "/proc", os.Getuid(), nil)
+	}
 	l.cfg.TmpUsageStatfs = func(string) (TmpStatfs, error) {
 		return TmpStatfs{FSType: "tmpfs", FSUsedBytes: 1 << 20, FSTotalBytes: 4 << 30}, nil
 	}

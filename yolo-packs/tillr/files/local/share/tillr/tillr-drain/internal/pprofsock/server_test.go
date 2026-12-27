@@ -25,12 +25,14 @@ func TestServerServesPprofAndRemovesSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := s.Path()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %o", info.Mode().Perm())
+	if !isAbstractSocket(path) {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("socket mode %o", info.Mode().Perm())
+		}
 	}
 	client := Client(path)
 	for _, endpoint := range []string{"goroutine", "profile"} {
@@ -54,8 +56,10 @@ func TestServerServesPprofAndRemovesSocket(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("socket remains: %v", err)
+	if !isAbstractSocket(path) {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("socket remains: %v", err)
+		}
 	}
 }
 
@@ -69,8 +73,10 @@ func TestServerSocketOwnershipSurvivesDuplicateAndRepeatedClose(t *testing.T) {
 	if _, err := Start(root); err == nil {
 		t.Fatal("second server started on a live pprof socket")
 	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("refused second server disturbed live socket: %v", err)
+	if !isAbstractSocket(path) {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("refused second server disturbed live socket: %v", err)
+		}
 	}
 	if err := a.Close(); err != nil {
 		t.Fatal(err)

@@ -10,8 +10,8 @@ import (
 )
 
 func TestPprofFaceReadsLiveSocket(t *testing.T) {
-	// The socket path must fit sun_path (107 bytes), which a nested TMPDIR does not.
-	root, err := os.MkdirTemp("/tmp", "tpprof-")
+	// Keep the store root short; pprof.sock adds .tillr/loop to this path.
+	root, err := os.MkdirTemp(os.TempDir(), "p")
 	if err != nil {
 		t.Fatal(err)
 	}

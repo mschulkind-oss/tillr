@@ -73,7 +73,7 @@ func TestStandardStepsKeepTheirBuildAfterAnAdapterLanding(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(root, "tools", "gate", "checks"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "fixture.json"), `{"id": "fixture/check", "scope": "tree", "tier": "fast"}`+"\n")
+			writeForkFile(t, filepath.Join(root, "tools", "gate", "checks", "fixture.json"), `{"id":"fixture/check","label":"fixture check","scope":"tree","tier":"fast","budget_ms":1000,"reads":["."],"command":["true"]}`+"\n")
 		}
 		code, _, span, err := steps.program(context.Background(), "fixture", root, program, c, extra...)
 		if err != nil || code != 0 {

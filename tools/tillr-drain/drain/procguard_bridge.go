@@ -143,6 +143,9 @@ func (l *Loop) processCPUSessionInfo() (string, bool) {
 }
 
 func (l *Loop) sweepStaleTmpDirsIfDue() error {
+	if l.cfg.TmpUsageSweep != nil {
+		return procguard.SweepStaleTmpDirsIfDueWith(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.cfg.TmpUsagePath, l.cfg.Now(), l.cfg.TmpUsageSweep)
+	}
 	return procguard.SweepStaleTmpDirsIfDue(&l.processCPUTelemetry.Mu, &l.processCPUTelemetry.Last, l.cfg.TmpUsagePath, l.cfg.Now())
 }
 

@@ -94,6 +94,13 @@ func adapterStubs(t *testing.T) (log string) {
 	show := filepath.Join(dir, "item-show.json")
 	writeForkFile(t, show, `{"record_version":1,"kind":"item.record","id":"item-a","producer":{"system":"tillr","utility":"tillr-item","version":"0.1.0"},"created_at":"2026-01-01T00:00:00Z","payload":{"item_id":"item-a","criteria":[{"criterion_id":"c1","text":"the criterion","state":"pending","claim_class":"verification-only"}]}}`)
 	gateBin := buildGateBinary(t)
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(testExe, filepath.Join(dir, "tillr-drain")); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"tillr-gate", "tillr-land", "tillr-item"} {
 		body := "#!/bin/sh\n"
 		if name == "tillr-gate" {
@@ -230,7 +237,7 @@ func TestEveryArgvTheDrainSendsIsAcceptedByTheTillrLoopAdapter(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(worktree, "tools", "gate", "checks"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeForkFile(t, filepath.Join(worktree, "tools", "gate", "checks", "fixture.json"), `{"id": "fixture/check", "scope": "tree", "tier": "fast"}`+"\n")
+	writeForkFile(t, filepath.Join(worktree, "tools", "gate", "checks", "fixture.json"), `{"id":"fixture/check","label":"fixture check","scope":"tree","tier":"fast","budget_ms":1000,"reads":["."],"command":["true"]}`+"\n")
 	if answer, output := steps.fixerCheck(ctx, c, "fixture/check"); answer != "pass" {
 		t.Fatalf("named check %s: %s", answer, output)
 	}

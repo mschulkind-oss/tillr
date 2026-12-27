@@ -113,7 +113,9 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 		if err != nil || exe == "" {
 			exe = os.Args[0]
 		}
-		if resolved, resolveErr := siblings.ResolveExecutable(exe, "tillr-drain", exec.LookPath); resolveErr == nil {
+		if resolved, resolveErr := siblings.ResolveExecutable(exe, "tillr-drain", func(name string) (string, error) {
+			return lookPathInEnv(name, mergedEnv)
+		}); resolveErr == nil {
 			exe = resolved
 		}
 		cmd = exec.CommandContext(ctx, exe, argv[index+1:]...)

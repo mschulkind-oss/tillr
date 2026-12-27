@@ -2,6 +2,8 @@ package pprofsock
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +17,53 @@ import (
 )
 
 const SocketName = "pprof.sock"
+
+const maxUnixSocketPath = 107
+
+// SocketPath returns the private endpoint for root. Long filesystem roots use a
+// deterministic Linux abstract socket name so the endpoint cannot exceed sun_path.
+func SocketPath(root string) string {
+	path := filepath.Join(root, ".tillr", "loop", SocketName)
+	if len(path) <= maxUnixSocketPath {
+		return path
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(root)))
+	return "@tillr-pprof-" + hex.EncodeToString(sum[:])[:16]
+}
+
+func isAbstractSocket(path string) bool { return len(path) > 0 && path[0] == '@' }
+
+type uidUnixListener struct {
+	net.Listener
+	uid uint32
+}
+
+func (l *uidUnixListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		unix, ok := conn.(*net.UnixConn)
+		if !ok {
+			conn.Close()
+			continue
+		}
+		raw, err := unix.SyscallConn()
+		if err != nil {
+			conn.Close()
+			continue
+		}
+		var peer *syscall.Ucred
+		if err := raw.Control(func(fd uintptr) {
+			peer, err = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+		}); err != nil || peer == nil || peer.Uid != l.uid {
+			conn.Close()
+			continue
+		}
+		return conn, nil
+	}
+}
 
 type Server struct {
 	path      string
@@ -38,33 +87,40 @@ func Start(root string) (*Server, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, SocketName)
-	lock, err := lockSocket(path + ".lock")
+	path := SocketPath(root)
+	lock, err := lockSocket(filepath.Join(dir, SocketName+".lock"))
 	if err != nil {
 		return nil, err
 	}
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
-			lock.Close()
-			return nil, fmt.Errorf("refusing to remove non-socket pprof path %s", path)
-		}
-		if err := os.Remove(path); err != nil {
+	if !isAbstractSocket(path) {
+		if info, err := os.Lstat(path); err == nil {
+			if info.Mode()&os.ModeSocket == 0 {
+				lock.Close()
+				return nil, fmt.Errorf("refusing to remove non-socket pprof path %s", path)
+			}
+			if err := os.Remove(path); err != nil {
+				lock.Close()
+				return nil, err
+			}
+		} else if !os.IsNotExist(err) {
 			lock.Close()
 			return nil, err
 		}
-	} else if !os.IsNotExist(err) {
-		lock.Close()
-		return nil, err
 	}
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		lock.Close()
 		return nil, err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		ln.Close()
-		lock.Close()
-		return nil, err
+	if isAbstractSocket(path) {
+		ln = &uidUnixListener{Listener: ln, uid: uint32(os.Getuid())}
+	}
+	if !isAbstractSocket(path) {
+		if err := os.Chmod(path, 0o600); err != nil {
+			ln.Close()
+			lock.Close()
+			return nil, err
+		}
 	}
 	profileCtx, cancelProfile := context.WithCancel(context.Background())
 	s := &Server{path: path, listener: ln, lock: lock, profileCtx: profileCtx, cancelProfile: cancelProfile}

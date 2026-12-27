@@ -38,7 +38,7 @@ func pprofFace(args []string) int {
 	if !ok {
 		return fail(drain.Usagef("unknown --kind %q", *kind))
 	}
-	path := filepath.Join(*root, ".tillr", "loop", pprofsock.SocketName)
+	path := pprofsock.SocketPath(*root)
 	u := url.URL{Scheme: "http", Host: "localhost", Path: "/debug/pprof/" + endpoint}
 	q := u.Query()
 	if *kind == "cpu" || *kind == "trace" {
