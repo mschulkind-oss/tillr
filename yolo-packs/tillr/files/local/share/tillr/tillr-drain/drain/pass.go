@@ -6228,6 +6228,7 @@ var effectfulPassSteps = []effectfulPassStep{
 			"reconcile_ready_step_holds",
 			"settle_terminal",
 			"settle_parallel",
+			"resolve_proved_fixers",
 			"record_settlement_spend",
 			"settle",
 			"check_unsettled_examination",

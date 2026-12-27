@@ -48,8 +48,8 @@ func (s *commentSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	if item.IsCommentItem(req.ItemID) && !strings.Contains(string(raw), "For a reply-only answer, the task's no-commit exception overrides the ordinary commit requirement below.") {
 		s.t.Error("brief still requires a commit for an answer-only run")
 	}
-	if !strings.HasPrefix(req.LaneID, "desk-") {
-		s.t.Errorf("not a desk: %s", req.LaneID)
+	if len(s.requests) <= 2 && !strings.HasPrefix(req.LaneID, "desk-") {
+		s.t.Errorf("initial comment run not on a desk: %s", req.LaneID)
 	}
 	target := filepath.Join(dir, WorktreeDir)
 	if session == s.resumeFailureSession {

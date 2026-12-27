@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	fixerpkg "github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -107,6 +110,19 @@ func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
 			}
 			git(t, f.root, "commit", "--allow-empty", "-m", "repaired trunk")
 			steps.ProcessSteps.GateProgram = always(t, "green", 0)
+			if state != "in-queue" {
+				proofTip := git(t, f.root, "rev-parse", "main")
+				proofDir, err := heavy.Directory(context.Background(), f.root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := fixerpkg.PublishHeavyJSON(proofDir, "green-"+proofTip+".json", heavy.GreenProof{
+					Commit: proofTip, ProvedAt: steps.Now().Add(time.Minute), Passed: []string{check},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				git(t, f.root, "update-ref", heavy.GreenRef, proofTip)
+			}
 			second, err := runTrunkLoop(t, f, steps, io.Discard)
 			if err != nil {
 				t.Fatal(err)

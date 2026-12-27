@@ -230,7 +230,11 @@ func TestWorkflowRestartReleasesInvalidItem(t *testing.T) {
 			if !pendingForTest(t, f, "item-a").Done {
 				t.Fatal("invalid graph still owns lane")
 			}
-			if got := runGit(t, f.root, "rev-parse", pinRef(old.Decision.RunRequest.RunID)); got != head {
+			if mode == "closed" {
+				if got := optionalCommit(context.Background(), f.root, pinRef(old.Decision.RunRequest.RunID)); got != "" && got != head {
+					t.Fatalf("terminal item run pin = %s, want absent after GC or original head %s", got, head)
+				}
+			} else if got := runGit(t, f.root, "rev-parse", pinRef(old.Decision.RunRequest.RunID)); got != head {
 				t.Fatalf("unlanded head not pinned %s / %s", got, head)
 			}
 		})

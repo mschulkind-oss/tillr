@@ -14,6 +14,7 @@ func TestGateRefusalOnExpandedPiecesStagesWholeBuildOnCandidate(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := plannedFixture(t)
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	l.cfg.Policy.Seats["design"] = "fixture"
 	l.cfg.Stage = &LaneStager{
 		Root:     f.root,
 		LaneRoot: f.laneRoot,

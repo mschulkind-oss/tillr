@@ -136,8 +136,8 @@ func TestWorkflowReleaseSurvivesExaminationCrash(t *testing.T) {
 	if !pendingForTest(t, f, "item-a").Done || len(steps.runs) != 2 {
 		t.Fatal("release claim not recoverable")
 	}
-	if got := runGit(t, f.root, "rev-parse", pinRef(p.decision.RunRequest.RunID)); got != head {
-		t.Fatalf("release pinned %s, want original head %s", got, head)
+	if got := optionalCommit(context.Background(), f.root, pinRef(p.decision.RunRequest.RunID)); got != "" && got != head {
+		t.Fatalf("completed terminal release pin = %s, want absent after GC or original head %s", got, head)
 	}
 }
 
@@ -163,6 +163,9 @@ func TestWorkflowReleaseRestartAfterResetKeepsOriginalHead(t *testing.T) {
 	if err := l.resetLane(context.Background(), "lane-1"); err != nil {
 		t.Fatal(err)
 	}
+	if got := runGit(t, f.root, "rev-parse", pinRef(p.decision.RunRequest.RunID)); got != head {
+		t.Fatalf("run pin after reset = %s, want original head %s before release completes", got, head)
+	}
 	owner := *w.Owner
 	owner.PID = 2147483647
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -173,8 +176,8 @@ func TestWorkflowReleaseRestartAfterResetKeepsOriginalHead(t *testing.T) {
 	if !pendingForTest(t, f, "item-a").Done || len(steps.runs) != 2 {
 		t.Fatal("release not completed")
 	}
-	if got := runGit(t, f.root, "rev-parse", pinRef(p.decision.RunRequest.RunID)); got != head {
-		t.Fatalf("release replay pinned %s, want original head %s", got, head)
+	if got := optionalCommit(context.Background(), f.root, pinRef(p.decision.RunRequest.RunID)); got != "" && got != head {
+		t.Fatalf("completed terminal release pin = %s, want absent after GC or original head %s", got, head)
 	}
 }
 

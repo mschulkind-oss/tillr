@@ -375,6 +375,11 @@ func TestTwoWorkersSelfBlockingOnSamePrerequisiteShareOneBlockerAndAutoResume(t 
 	if _, err := l.pass(ctx, &LoopResult{}); err != nil {
 		t.Fatalf("pass: %v", err)
 	}
+	waitForCondition(t, "both self-blocking workers to be registered", func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return len(l.active) == 2
+	})
 	drainActiveRuns(t, l, &LoopResult{})
 
 	var prereqID string
