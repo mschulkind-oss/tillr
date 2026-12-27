@@ -349,7 +349,12 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 		gateland.RunLoopWithSource(actorCtx, wait, l.coordinatorFallbackTimer(timer), func() <-chan struct{} {
 			return l.actors.SyncWakeChan()
 		}, func(fromFallback bool) {
-			if actorCtx.Err() != nil || l.isRestartReplaced() {
+			if actorCtx.Err() != nil {
+				return
+			}
+			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
+			actionSeq, actionErr := l.actionableEventHead(actorCtx)
+			if l.isRestartReplaced() {
 				return
 			}
 			// An idle fallback returns early only when nothing changed and no quota
@@ -367,8 +372,6 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
-			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
-			actionSeq, actionErr := l.actionableEventHead(actorCtx)
 			l.actors.DocsDirty.Store(false)
 			if err := l.runSyncStep(actorCtx, result, false); err != nil {
 				l.reportActorError(actorCtx, "sync", err)
@@ -416,6 +419,12 @@ func (l *Loop) syncWakeUnchanged(ctx context.Context) bool {
 
 func (l *Loop) syncIdleFallbackUnchanged(ctx context.Context) bool {
 	if !l.idleFallbackUnchanged(ctx, true) {
+		return false
+	}
+	if len(l.cfg.QuestionsCmd) > 0 && l.lastGoodQuestions() == nil {
+		// The first successful question index can change a questions-unknown
+		// hold without changing a document, store row, or ref. Keep retrying
+		// the sync actor until that external input becomes available.
 		return false
 	}
 	if l.nonLanding {

@@ -63,6 +63,11 @@ type effectfulStepFaultRow struct {
 
 var effectfulStepFaultRows = []effectfulStepFaultRow{
 	{
+		Name:       "retry_item_fault_admissions",
+		HoldReason: ReasonInfrastructureRepeat,
+		Run:        runRetryItemFaultAdmissionsFaultInjectionTest,
+	},
+	{
 		Name:       "stage",
 		HoldReason: ReasonStageFailed,
 		Run:        runStageFaultInjectionTest,
@@ -207,6 +212,48 @@ func passPhaseArg(call *ast.CallExpr) (string, bool) {
 		return "", false
 	}
 	return unquoted, true
+}
+
+func runRetryItemFaultAdmissionsFaultInjectionTest(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	at := l.cfg.Now().UTC()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, id := range []string{"item-a", "item-b"} {
+			runID := "run-" + id
+			failure := infrastructureFailure{RunID: runID, Backend: "fixture", Detail: "temporary backend outage"}
+			if err := appendEffectOn(tx, infrastructureFailureKind, "item", id, failure, at); err != nil {
+				return err
+			}
+			if err := l.recordItemFaultTx(tx, ItemFault{
+				ItemID: id, Reason: ReasonInfrastructureRepeat, RunID: runID, Detail: failure.Detail,
+			}); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`CREATE TRIGGER reject_item_a_admission BEFORE INSERT ON events
+			WHEN NEW.kind = 'drain.item-fault' AND NEW.object_id = 'item-a' AND instr(NEW.payload, 'item-request-') > 0
+			BEGIN SELECT RAISE(ABORT, 'injected admission failure'); END`)
+		return err
+	})
+
+	if err := l.retryItemFaultAdmissions(context.Background()); err != nil {
+		t.Fatalf("retryItemFaultAdmissions: %v", err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		failed, ok := faults["item-a"]
+		if !ok || failed.ClearKind == "item" || failed.AdmissionError == "" {
+			t.Errorf("item-a admission = %+v, want an open fault with an admission error", failed)
+		}
+		admitted, ok := faults["item-b"]
+		if !ok || admitted.ClearKind != "item" || admitted.ClearItem == "" {
+			t.Errorf("item-b admission = %+v, want an admitted investigation", admitted)
+		}
+		return nil
+	})
 }
 
 func TestEffectfulStepFaultInjection(t *testing.T) {

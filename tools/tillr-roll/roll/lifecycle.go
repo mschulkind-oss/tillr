@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -464,6 +465,11 @@ func (s *rollSession) ApplyStandardInstall(_ context.Context, in ApplyInstallInp
 	}
 
 	stamp := filepath.Join(filepath.Dir(in.LiveDir), Rolled)
+	if info, err := os.Stat(stamp); err == nil && info.IsDir() {
+		return ApplyInstallOutput{}, rollback(&os.PathError{Op: "rename", Path: stamp, Err: syscall.EISDIR})
+	} else if err != nil && !os.IsNotExist(err) {
+		return ApplyInstallOutput{}, rollback(err)
+	}
 	stampTemp, err := prepareAtomicFile(stamp, []byte(in.Tip+"\n"))
 	if err != nil {
 		return ApplyInstallOutput{}, rollback(err)

@@ -102,11 +102,9 @@ func TestTwoLoopsInOneSecondKeepBothGenerationReports(t *testing.T) {
 	if err != nil || len(files) != 2 {
 		t.Fatalf("reports %v / %v", files, err)
 	}
+	seenIDs := make(map[string]bool, len(files))
 	for _, file := range files {
 		base := filepath.Base(file)
-		if base != "drain-0-0.json" && !strings.HasPrefix(base, "drain-0-0-") {
-			t.Errorf("file %s, want drain-0-0*.json", file)
-		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -115,9 +113,16 @@ func TestTwoLoopsInOneSecondKeepBothGenerationReports(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if env.ID != "loop-0-0" {
-			t.Errorf("record id %s", env.ID)
+		if seenIDs[env.ID] {
+			t.Errorf("duplicate loop record id %q", env.ID)
 		}
+		seenIDs[env.ID] = true
+		if base != "drain-"+strings.TrimPrefix(env.ID, "loop-")+".json" {
+			t.Errorf("file %s does not match record id %s", base, env.ID)
+		}
+	}
+	if len(seenIDs) != 2 {
+		t.Fatalf("record ids = %v, want both generations preserved", seenIDs)
 	}
 }
 

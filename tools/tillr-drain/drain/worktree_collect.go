@@ -3091,24 +3091,30 @@ func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definitio
 		}
 	}
 
-	rows, err := l.queryEndedLaneRows(r, `SELECT item_id, attempt, run_id FROM node_runs WHERE outcome IN ('', 'running', 'interrupted')`)
+	hasNodeRuns, err := tableExists(r, "node_runs")
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var itemID, runID string
-		var attempt int
-		if err := rows.Scan(&itemID, &attempt, &runID); err != nil {
+	if hasNodeRuns {
+		rows, err := l.queryEndedLaneRows(r, `SELECT item_id, attempt, run_id FROM node_runs WHERE outcome IN ('', 'running', 'interrupted')`)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var itemID, runID string
+			var attempt int
+			if err := rows.Scan(&itemID, &attempt, &runID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			note(itemID, runID, attempt)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		note(itemID, runID, attempt)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
 	}
-	rows.Close()
 
 	holds, _, err := obstacles.Read(r)
 	if err != nil {
@@ -3194,23 +3200,25 @@ func protectUnfinishedAttemptRunsIn(r *store.Reader, l *Loop, declared definitio
 			}
 		}
 		if attempt > 0 {
-			nodeRows, err := l.queryEndedLaneRows(r, `SELECT run_id FROM node_runs WHERE item_id = ? AND attempt = ?`, itemID, attempt)
-			if err != nil {
-				return nil, err
-			}
-			for nodeRows.Next() {
-				var runID string
-				if err := nodeRows.Scan(&runID); err != nil {
+			if hasNodeRuns {
+				nodeRows, err := l.queryEndedLaneRows(r, `SELECT run_id FROM node_runs WHERE item_id = ? AND attempt = ?`, itemID, attempt)
+				if err != nil {
+					return nil, err
+				}
+				for nodeRows.Next() {
+					var runID string
+					if err := nodeRows.Scan(&runID); err != nil {
+						nodeRows.Close()
+						return nil, err
+					}
+					activeRunIDs[runID] = true
+				}
+				if err := nodeRows.Err(); err != nil {
 					nodeRows.Close()
 					return nil, err
 				}
-				activeRunIDs[runID] = true
-			}
-			if err := nodeRows.Err(); err != nil {
 				nodeRows.Close()
-				return nil, err
 			}
-			nodeRows.Close()
 			for _, lane := range append([]string{itemID}, a.lanes...) {
 				for _, ps := range scratch[lane] {
 					if drainmodel.AttemptFromRunID(itemID, ps.runID) == attempt {

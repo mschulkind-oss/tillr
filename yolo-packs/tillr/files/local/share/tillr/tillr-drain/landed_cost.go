@@ -54,9 +54,16 @@ func landedCosts(r *store.Reader, out io.Writer) error {
 	// A read-open must not migrate an old store. Missing tables and columns mean
 	// unrecorded facts, not an error or a zero-dollar measurement.
 	columns := func(table, column string) (bool, error) {
-		var exists int
-		err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, table, column).Scan(&exists)
-		return exists != 0, err
+		var tableExists int
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, table).Scan(&tableExists); err != nil {
+			return false, err
+		}
+		if tableExists == 0 {
+			return false, nil
+		}
+		var columnExists int
+		err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, table, column).Scan(&columnExists)
+		return columnExists != 0, err
 	}
 	hasLandings, err := columns("landings", "item_id")
 	if err != nil {
@@ -123,7 +130,7 @@ func landedCosts(r *store.Reader, out io.Writer) error {
  ORDER BY l.seq DESC,i.item_id,r.run_id`
 	rows, err := r.Query(q)
 	if err != nil {
-		return err
+		return fmt.Errorf("landed cost query: %w", err)
 	}
 	defer rows.Close()
 	var items []*landedCost

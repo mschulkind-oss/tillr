@@ -4451,6 +4451,11 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		if stop != "" || err != nil {
 			return stop, err
 		}
+		if maintenanceDrained > 0 && !l.nonLanding {
+			// A landing can finish while maintenance is running, after the pass's
+			// initial ref sweep. Sweep its marker before this pass can report drained.
+			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
+		}
 		if !l.nonLanding {
 			if err := l.timePassPhase("advance_split_closing_checks", func() error {
 				worked, err := l.advanceSplitClosingChecks(ctx, mainSHA, result)
@@ -6192,6 +6197,12 @@ var effectfulPassSteps = []effectfulPassStep{
 			"workflow_release",
 		},
 		HoldReason: ReasonSettleFailed,
+	},
+	{
+		Name:       "retry_item_fault_admissions",
+		Category:   "record",
+		Phases:     []string{"retry_item_fault_admissions"},
+		HoldReason: ReasonInfrastructureRepeat,
 	},
 	{
 		Name:     "record",

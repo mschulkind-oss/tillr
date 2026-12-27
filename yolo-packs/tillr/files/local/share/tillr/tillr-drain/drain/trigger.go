@@ -484,9 +484,6 @@ func (l *Loop) triggerDeadlineDue(ctx context.Context, leases []LaneLease, at ti
 	if baseWait <= 0 {
 		baseWait = DefaultFallbackPollInterval
 	}
-	if l.idleBackendWaitActive() && armedWait >= BackendWindowIdleHeartbeat {
-		return true
-	}
 	// A timer armed shorter than the ordinary poll was selected by a concrete
 	// lease, quota, retry, or origin deadline.
 	if armedWait < baseWait {

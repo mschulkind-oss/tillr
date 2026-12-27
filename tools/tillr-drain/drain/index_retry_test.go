@@ -66,9 +66,9 @@ func TestSyncActorFirstIndexRetryInvalidatesIdleHold(t *testing.T) {
 	}
 	tick <- now
 	waitScan()
-	if l.cachedVantageQuestions() == nil {
-		t.Fatal("retry did not publish an index")
-	}
+	waitForCondition(t, "the retried question index to publish", func() bool {
+		return l.cachedVantageQuestions() != nil
+	})
 	if changed, err := l.hasNonTelemetryEventAfter(ctx, l.idleState.eventSeq); err != nil || changed {
 		t.Fatalf("unexpected store change: %v / %v", changed, err)
 	}
