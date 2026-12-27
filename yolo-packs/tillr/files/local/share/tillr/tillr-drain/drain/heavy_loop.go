@@ -1785,6 +1785,10 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		return err
 	}
 	if !startup && markOK && l.trunkSweepUnchanged(ctx, l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
+		// A cleared checkout hold moves no trunk ref, so the unchanged sweep must not hide it.
+		if !l.nonLanding {
+			l.maybeRecoverClearedPushHold(ctx)
+		}
 		return nil
 	}
 	if !l.nonLanding {

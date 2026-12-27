@@ -660,6 +660,15 @@ runLoaded:
 				return Retry{}, Internalf("superseding stale conflict %q for %q: %v", c.ConflictID, req.ItemID, err)
 			}
 			releaseBlocked = true
+		} else if c, ok := conflicts[req.ItemID]; ok && retryRouteOut.ClearFault && triage.Reason == ReasonSettleFailed && c.Status == "raised" && c.RunID == req.RunID && c.DesignRunID == "" {
+			// The operator answers the diagnosis hold on the blocked run: the answer goes to the
+			// next run's brief and the item is dispatched, not sent back to the design seat.
+			c.Text += "\n\n" + req.By + " answered the drain diagnosis hold by retry " + req.RunID + " (tillr drain retry): " + req.Why
+			c.Status, c.WaitingOn, c.Mover, c.AnswerDetail = "answered", "build", "", req.Why
+			if err := item.RecordConflict(tx, c, at); err != nil {
+				return Retry{}, Internalf("answering diagnosis conflict %q for %q: %v", c.ConflictID, req.ItemID, err)
+			}
+			releaseBlocked = true
 		} else if c, ok := conflicts[req.ItemID]; ok {
 			if triage.Reason == reasonVerifyTriage && triage.RepeatConflictID == c.ConflictID && legacyVerifyRepeat(c) {
 				// Only retire the old route this hold superseded. An answered

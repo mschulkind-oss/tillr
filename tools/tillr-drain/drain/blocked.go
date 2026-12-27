@@ -30,6 +30,10 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// typedDiagnosisMarker is the conflict text of a whale stop that is a typed drain diagnosis hold,
+// not a wait on the whale. conflictDecision projects such a stop as settle-failed.
+const typedDiagnosisMarker = "The drain records a typed diagnosis hold"
+
 // conflictDecision gives the design seat exactly one dispatch for a raised report.
 // The pending-work record takes over after claim. A quota refusal raises the
 // conflict again; other unanswered terminal attempts keep their disposition.
@@ -71,6 +75,13 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 		c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 		c.Text += "\n\nOwner escalation is obsolete. The design seat must settle this from documents, amend the owning design, or author a contextualized Vantage OQ-* open question in that design for a genuine owner-only decision."
 		return p.ConflictDecision(row, c)
+	case c.WaitingOn == "whale" && strings.Contains(c.Text, typedDiagnosisMarker):
+		d.Seat = "drain"
+		d.Reason = ReasonSettleFailed
+		d.DeferredBy = c.DesignRunID
+		if d.DeferredBy == "" {
+			d.DeferredBy = c.RunID
+		}
 	case c.WaitingOn == "whale":
 		d.Reason = ReasonConflictWhale
 		d.DeferredBy = c.DesignRunID
@@ -425,7 +436,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 				}
 				c.DesignRunID = d.RunRequest.RunID
 				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
+				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. " + typedDiagnosisMarker + "; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
 				// with no owner act and no design commit.
@@ -587,7 +598,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			if d.Seat == "design" {
 				c.DesignRunID = d.RunRequest.RunID
 				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
+				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. " + typedDiagnosisMarker + "; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			} else if hasDesignSeat {
 				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
 			} else if err := l.routeEscalation(ctx, &c, false); err != nil {
@@ -613,7 +624,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		}
 		c.DesignRunID = d.RunRequest.RunID
 		c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
+		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. " + typedDiagnosisMarker + "; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
 		if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
 			if hasDesignSeat {

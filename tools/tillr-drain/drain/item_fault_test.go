@@ -403,15 +403,22 @@ func TestRoutineHoldDoesNotEscalateInConsumerRepo(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected active item fault for item-a")
 		}
-		if fa.ClearKind == "item" || fa.ClearItem != "" {
-			t.Fatalf("consumer repo fault = %+v, want no ClearItem escalation", fa)
+		if fa.ClearKind != "item" || fa.ClearItem == "" {
+			t.Fatalf("consumer repo fault = %+v, want an admitted investigation item", fa)
+		}
+		var seat string
+		if err := r.QueryRow(`SELECT COALESCE(seat, '') FROM items WHERE item_id = ?`, fa.ClearItem).Scan(&seat); err != nil {
+			return err
+		}
+		if seat != item.SeatMechanic {
+			t.Fatalf("consumer repo investigation %q seat = %q, want mechanic", fa.ClearItem, seat)
 		}
 		var count int
 		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE title LIKE 'Fix drain %'`).Scan(&count); err != nil {
 			return err
 		}
-		if count != 0 {
-			t.Fatalf("consumer repo filed %d Fix drain defect item(s), want 0", count)
+		if count != 1 {
+			t.Fatalf("consumer repo filed %d Fix drain item(s), want only the routed investigation", count)
 		}
 		return nil
 	})

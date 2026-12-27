@@ -154,6 +154,24 @@ func whyUnblockCommand(r *store.Reader, row WhyRow, storePath string, answeredOb
 			cmd += fmt.Sprintf(" --raise-token-ceiling %d", runhistory.DefaultCircuitBreakerMaxTokens*2)
 		}
 		return cmd
+	case row.Reason == ReasonSettleFailed:
+		conflicts, err := item.ReadConflictsForItems(r, []string{row.ItemID})
+		if err != nil {
+			return ""
+		}
+		c, ok := conflicts[row.ItemID]
+		if !ok {
+			return ""
+		}
+		cmd, err := acceptedConflictRetryCommand(r, row.ItemID, c)
+		if err != nil || cmd == "" {
+			return ""
+		}
+		cmd = strings.NewReplacer("--by <who>", "--by operator", "--why <what changed>", "--why 'resolve drain diagnosis hold'", "--why <reason>", "--why 'resolve drain diagnosis hold'").Replace(cmd)
+		if storeArg != "" && !strings.Contains(cmd, " --store ") {
+			cmd = strings.Replace(cmd, " --item ", storeArg+" --item ", 1)
+		}
+		return cmd
 	case row.Reason == ReasonConflictWhale || row.Reason == ReasonConflictOwner:
 		conflicts, err := item.ReadConflictsForItems(r, []string{row.ItemID})
 		if err != nil {
@@ -2167,6 +2185,9 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			}
 		}
 		row.UnblockCommand = whyUnblockCommand(r, row, tick.StorePath, answerCounts[it.ItemID])
+		if row.Reason == ReasonSettleFailed && row.UnblockCommand != "" && !strings.Contains(row.Mover, "tillr drain retry") {
+			row.Mover += "; then " + row.UnblockCommand
+		}
 		if belowCutoff[it.ItemID] {
 			markWhyRowBehindCutoff(&row)
 		}
