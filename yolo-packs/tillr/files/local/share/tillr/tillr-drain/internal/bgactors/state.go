@@ -141,8 +141,11 @@ type State struct {
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep SweepMark
 	GCSweep    GCSweepMark
-	EarlyCuts  EarlyCutCoordinator
-	Mechanic   mechanic.Pool
+	// FallbackReplanUnixNano marks the last full plan triggered by a fallback timer.
+	// It bounds suppression when notifications or frontier snapshots are incomplete.
+	FallbackReplanUnixNano atomic.Int64
+	EarlyCuts              EarlyCutCoordinator
+	Mechanic               mechanic.Pool
 }
 
 // Ensure initializes the pass wake channel and every actor slot's wake channel.

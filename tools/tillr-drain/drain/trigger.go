@@ -456,8 +456,58 @@ func (l *Loop) triggerWaitDuration(ctx context.Context, leases []LaneLease, at t
 	return wait
 }
 
+func (l *Loop) fallbackReplanInterval() time.Duration {
+	poll := l.cfg.StorePollInterval
+	if poll <= 0 {
+		poll = DefaultFallbackPollInterval
+	}
+	// Twenty fallback polls preserve the five-minute production backstop while
+	// keeping tests with deliberately short poll intervals proportionate.
+	return 20 * poll
+}
+
+func (l *Loop) fallbackReplanDue(now time.Time) bool {
+	interval := l.fallbackReplanInterval()
+	last := l.actors.FallbackReplanUnixNano.Load()
+	if last == 0 {
+		l.actors.FallbackReplanUnixNano.CompareAndSwap(0, now.UnixNano())
+		return false
+	}
+	return now.Sub(time.Unix(0, last)) >= interval
+}
+
+func (l *Loop) triggerDeadlineDue(ctx context.Context, leases []LaneLease, at time.Time, armedWait time.Duration) bool {
+	baseWait := l.cfg.StorePollInterval
+	if l.idleBackendWaitActive() {
+		baseWait = BackendWindowIdleHeartbeat
+	}
+	if baseWait <= 0 {
+		baseWait = DefaultFallbackPollInterval
+	}
+	if l.idleBackendWaitActive() && armedWait >= BackendWindowIdleHeartbeat {
+		return true
+	}
+	// A timer armed shorter than the ordinary poll was selected by a concrete
+	// lease, quota, retry, or origin deadline.
+	if armedWait < baseWait {
+		return true
+	}
+	for _, lease := range leases {
+		if !l.pollOnly && lease.LeasedUntil != nil && !lease.LeasedUntil.After(at) {
+			return true
+		}
+	}
+	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry(), l.scale.reopenRamp.NextCoolInExpiry(), l.originDeadline(ctx)} {
+		if !expiry.IsZero() && !expiry.After(at) {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (stop string, err error) {
 	started := time.Now()
+	l.actors.FallbackReplanUnixNano.Store(l.cfg.Now().UTC().UnixNano())
 	wakeReason := "unknown"
 	ctx, span := tlog.Start(ctx, tlog.DrainWake, tlog.Info, "wait_for_trigger", tlog.Int("lease_count", len(leases)))
 	defer func() {
@@ -614,7 +664,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				continue
 			}
 			return "", nil
-		case <-timerC:
+		case tickAt := <-timerC:
 			wakeReason = "fallback_timer"
 			if err := l.checkStopRequested(ctx); err != nil {
 				if stoppedByOperator(ctx, err) {
@@ -623,7 +673,12 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleTriggerUnchanged(ctx) {
+			now := tickAt
+			if now.IsZero() {
+				now = l.cfg.Now().UTC()
+			}
+			unchanged := l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx))
+			if unchanged && !l.triggerDeadlineDue(ctx, leases, now, wait) && !l.fallbackReplanDue(now) {
 				stopTimer()
 				wait = l.triggerWaitDuration(ctx, leases, l.cfg.Now().UTC())
 				if l.triggerTimer != nil {
@@ -634,6 +689,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				continue
 			}
+			l.actors.FallbackReplanUnixNano.Store(now.UnixNano())
 			if l.triggerTimer != nil {
 				l.signalAllCoordinatorFallbackWakes()
 			}

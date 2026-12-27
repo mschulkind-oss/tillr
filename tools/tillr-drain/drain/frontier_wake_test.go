@@ -2,7 +2,9 @@ package drain
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr/store"
@@ -85,6 +87,83 @@ func TestSyncWakeSkipsDuplicateButDocsDirtyAlwaysRuns(t *testing.T) {
 	actors.SignalDocsSync()
 	if !actors.DocsDirty.Load() {
 		t.Fatal("SignalDocsSync did not set DocsDirty, so the sync actor would skip a real doc edit")
+	}
+}
+
+// Repeated fallback polls leave a full plan asleep while its actionable frontier is unchanged.
+func TestFallbackTimerKeepsWaitingOnUnchangedFrontier(t *testing.T) {
+	f, l := passFixture(t, "fallback-frontier-a")
+	l.cfg.NoNotify = true
+	l.cfg.ExitWhenDrained = false
+	l.cfg.StorePollInterval = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := l.cfg.Now().UTC()
+	l.setIdleState(l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, now))
+
+	ticks := make(chan time.Time, 1)
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	done := make(chan error, 1)
+	go func() {
+		stop, err := l.waitForTrigger(ctx, nil, now, &LoopResult{})
+		if err == nil && stop != "" {
+			err = fmt.Errorf("unexpected stop %q", stop)
+		}
+		done <- err
+	}()
+
+	for n := 1; n <= 3; n++ {
+		ticks <- now.Add(time.Duration(n) * 10 * time.Millisecond)
+		select {
+		case err := <-done:
+			t.Fatalf("unchanged fallback tick %d returned and would run another full pass: %v", n, err)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99995, 'fixture.changed', 'item', 'fallback-frontier-a', '{}')`)
+		return err
+	})
+	ticks <- now.Add(40 * time.Millisecond)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("actionable frontier change did not release fallback wait")
+	}
+}
+
+func TestFallbackTimerDeadlineWakesDespiteUnchangedFrontier(t *testing.T) {
+	_, l := passFixture(t, "fallback-deadline-a")
+	l.cfg.NoNotify = true
+	l.cfg.ExitWhenDrained = false
+	l.cfg.StorePollInterval = time.Minute
+	ctx := context.Background()
+	now := l.cfg.Now().UTC()
+	l.idleWait.nextExpiry = now.Add(time.Second)
+	l.setIdleState(l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, now))
+
+	ticks := make(chan time.Time, 1)
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	done := make(chan error, 1)
+	go func() {
+		stop, err := l.waitForTrigger(ctx, nil, now, &LoopResult{})
+		if err == nil && stop != "" {
+			err = fmt.Errorf("unexpected stop %q", stop)
+		}
+		done <- err
+	}()
+	ticks <- now.Add(time.Second)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("due deadline did not release fallback wait")
 	}
 }
 
