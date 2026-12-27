@@ -253,3 +253,37 @@ func withEnvOverrides(base []string, overrides map[string]string) []string {
 	}
 	return out
 }
+
+// TestRealBuildIgnoresInheritedGitDir pins that a real build never reads the VCS state of
+// the repository named by the caller's environment. A stray GIT_DIR that points nowhere makes
+// `go build` fail while stamping VCS info, so the build must pass -buildvcs=false.
+func TestRealBuildIgnoresInheritedGitDir(t *testing.T) {
+	modDir := filepath.Join(t.TempDir(), "sample")
+	if err := os.MkdirAll(modDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", modDir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "go.mod"), []byte("module example.com/sample\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(modDir, "main.go"), []byte("package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"hello-real\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "missing.git"))
+
+	b := New("hello-real", modDir, ".")
+	bin, err := b.Resolve()
+	if err != nil {
+		t.Fatalf("real build under a stray GIT_DIR failed: %v", err)
+	}
+	t.Cleanup(b.Cleanup)
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run built binary: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "hello-real") {
+		t.Fatalf("unexpected output: %q", string(out))
+	}
+}

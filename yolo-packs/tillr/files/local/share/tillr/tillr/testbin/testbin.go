@@ -168,7 +168,9 @@ func (b *Binary) runBuild(outPath string) error {
 	if b.buildFn != nil {
 		return b.buildFn(b.moduleDir, absOut, b.pkg)
 	}
-	args := []string{"build", "-C", b.moduleDir}
+	// -buildvcs=false keeps the build from reading the VCS state of whatever repository the
+	// caller's environment names (for example a stray GIT_DIR); a test binary needs no stamp.
+	args := []string{"build", "-C", b.moduleDir, "-buildvcs=false"}
 	if goflags.TrimpathEnabledSlice(os.Environ()) {
 		args = append(args, "-trimpath")
 	}
