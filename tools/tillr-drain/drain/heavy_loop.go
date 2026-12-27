@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/depnotice"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
@@ -444,6 +445,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}
 			runner := HeavyRunner{OnlyRedChecks: onlyRedChecks, Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), DetachedPool: l.detachedPool(), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				return step.JudgeHeavy(jctx, dir, only)
+			}, SplitGoSuite: func(sctx context.Context, dir, id string, suite HeavyCheck) []HeavyCheck {
+				return gatespans.DeclarationGoSuiteFailures(sctx, l.cfg.LaneRoot, dir, id, gatespans.HeavyDeclaration{}, suite)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
 			}, Report: func(run HeavyRun) {
@@ -1269,6 +1272,11 @@ func processStepsHeavyCallbacks() heavyrun.HeavyProofCallbacks {
 				heavyLogSampleInterval: time.Duration(spec.HeavyLogSampleIntervalMS) * time.Millisecond,
 			}
 			return ps.JudgeHeavy, nil
+		},
+		MakeSplitGoSuite: func(spec heavyrun.HeavyProofSpec) func(context.Context, string, string, HeavyCheck) []HeavyCheck {
+			return func(sctx context.Context, dir, id string, suite HeavyCheck) []HeavyCheck {
+				return gatespans.DeclarationGoSuiteFailures(sctx, spec.LaneRoot, dir, id, gatespans.HeavyDeclaration{}, suite)
+			}
 		},
 		WithWorktreeRegistryLock: withWorktreeRegistryLock,
 		UnlockRegisteredWorktree: unlockRegisteredWorktree,

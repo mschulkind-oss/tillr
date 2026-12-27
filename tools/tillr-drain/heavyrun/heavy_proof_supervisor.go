@@ -81,6 +81,7 @@ type HeavyProofDone struct {
 // importing drain from heavyrun (D-GR47).
 type HeavyProofCallbacks struct {
 	MakeJudge                func(HeavyProofSpec) (func(context.Context, string, string) ([]HeavyCheck, error), error)
+	MakeSplitGoSuite         func(HeavyProofSpec) func(context.Context, string, string, HeavyCheck) []HeavyCheck
 	WithWorktreeRegistryLock func(context.Context, string, func() error) error
 	UnlockRegisteredWorktree func(context.Context, string, string, string) (string, time.Time, bool, error)
 }
@@ -309,6 +310,10 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 	})
 	defer pool.Close()
 
+	var splitGoSuite func(context.Context, string, string, HeavyCheck) []HeavyCheck
+	if cb.MakeSplitGoSuite != nil {
+		splitGoSuite = cb.MakeSplitGoSuite(spec)
+	}
 	runner := HeavyRunner{
 		Root:                     spec.Root,
 		Work:                     spec.Work,
@@ -321,6 +326,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		NoSupersedeOrdinary:      spec.NoSupersedeOrdinary,
 		DeferSettlement:          true,
 		Judge:                    judgeFn,
+		SplitGoSuite:             splitGoSuite,
 		WithWorktreeRegistryLock: cb.WithWorktreeRegistryLock,
 		UnlockRegisteredWorktree: cb.UnlockRegisteredWorktree,
 		OnUnrecorded: func(_ context.Context, sha string) {

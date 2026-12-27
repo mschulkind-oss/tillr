@@ -37,9 +37,10 @@ type HeavyRunner struct {
 	Root, Work, Trunk, Store string
 	// Lock is the loop lock of Root's repository. A proof moves the shared green pointer,
 	// so Run refuses without it, and refuses from a linked worktree whatever it holds.
-	Lock   *LoopLock
-	Judge  func(context.Context, string, string) ([]HeavyCheck, error)
-	Report func(HeavyRun)
+	Lock         *LoopLock
+	Judge        func(context.Context, string, string) ([]HeavyCheck, error)
+	SplitGoSuite func(context.Context, string, string, HeavyCheck) []HeavyCheck
+	Report       func(HeavyRun)
 	// Progress receives one line as each step of a run ends. Report fires once, when
 	// the whole run ends.
 	Progress func(string)

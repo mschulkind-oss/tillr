@@ -331,17 +331,31 @@ func (r HeavyRunner) judgeRedReproof(ctx context.Context, proofDir string, run H
 			}
 			check := checks[0]
 			outcome := classifyCheckCtx(ctx, checkresult.Observation{Check: id, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome
-			HeavyStoreWholeStepCheck(ctx, check)
 			if outcome != checkresult.Pass && outcome != checkresult.Fail {
+				HeavyStoreWholeStepCheck(ctx, check)
 				r.progressf("loop: targeted heavy check %s at %s gave no verdict (%s); keeping prior red evidence\n", id, ShortSHA(run.TipSHA), check.Result)
 				continue
 			}
-			if err := SaveHeavyCheck(ctx, check); err != nil {
-				return err
+			emitted := []HeavyCheck{check}
+			if outcome == checkresult.Fail && strings.HasPrefix(id, "go-test") && check.Stalls < 2 && r.SplitGoSuite != nil {
+				if split := r.SplitGoSuite(ctx, dir, id, check); len(split) > 0 {
+					emitted = split
+				}
+			}
+			if emitted[0].ParentCheckID == id {
+				if err := SaveHeavyCheck(ctx, check); err != nil {
+					return err
+				}
+			}
+			for _, emittedCheck := range emitted {
+				if err := SaveHeavyCheck(ctx, emittedCheck); err != nil {
+					return err
+				}
+				HeavyStoreWholeStepCheck(ctx, emittedCheck)
+				run.Checks = append(run.Checks, emittedCheck)
 			}
 			judged[id] = true
 			red = red || outcome == checkresult.Fail
-			run.Checks = append(run.Checks, check)
 		}
 		return nil
 	})
