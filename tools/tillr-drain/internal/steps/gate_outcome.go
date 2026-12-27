@@ -78,6 +78,9 @@ type GateOutcome struct {
 	// CheckWatches maps a check id to the read and write paths its plan declared, the
 	// second half of a fixer's fence.
 	CheckWatches map[string][]string
+	// RedMechanics maps each red trunk check the waiting rule holds on to its linked mechanic
+	// item ("" when none is linked). A hold names that mechanic as the mover.
+	RedMechanics map[string]string
 	// RepairDetail carries an unattributable heavy batch's endpoints into its fixer.
 	RepairDetail string
 	// CandidateChangedPaths records the candidate's changed paths (base..head) for

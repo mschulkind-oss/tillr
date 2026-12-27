@@ -18,6 +18,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1176,9 +1178,27 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	if checkReads == nil {
 		checkReads = gate.CheckWatches
 	}
-	intersecting := intersectingRedPaths(reading.Red, checkReads, changedPaths)
+	// Checks the owner released, disabled checks, and checks a later proof cleared never hold
+	// the candidate. A failing check with missing or whole-tree reads is inherited.
+	holdable := reading.Red
+	if waits, ok := l.graphTrunkWaits(ctx, candidate.ItemID); ok {
+		holdable = graphpolicy.DropChecks(holdable, waits.Excluded())
+		gate.RedMechanics = waits.RemedyItems()
+		merged := make(map[string][]string, len(checkReads)+len(waits.Reds))
+		for k, v := range checkReads {
+			merged[k] = v
+		}
+		for _, r := range waits.Reds {
+			if len(merged[r.CheckID]) == 0 && len(r.Reads) > 0 {
+				merged[r.CheckID] = r.Reads
+			}
+		}
+		checkReads = merged
+	}
+	narrowReds, _ := graphpolicy.SplitNarrowChecks(holdable, checkReads)
+	intersecting := intersectingRedPaths(narrowReds, checkReads, changedPaths)
 	isNonBlockingRepair := IsHeavyRepairItem(candidate.ItemID) || (!IsTrunkFixer(candidate.ItemID) && l.isTrunkRepairCandidate(ctx, candidate.ItemID))
-	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair {
+	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair || len(narrowReds) == 0 {
 		if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, reading.Red); err != nil {
 			return "", false, err
 		}
@@ -1195,7 +1215,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
 	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
-	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, reading.Red, intersecting, result, false)
+	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, narrowReds, intersecting, result, false)
 	if err != nil {
 		return "", false, err
 	}
@@ -1375,10 +1395,7 @@ func (l *Loop) acquitRedWithPathsOutcome(ctx context.Context, candidate *Candida
 	if err := l.recordTrunkRefusal(ctx, *candidate, redSHA, redChecks, fixerID); err != nil {
 		return false, false, err
 	}
-	reason := "trunk-already-red: " + strings.Join(redChecks, ", ")
-	if len(intersectingPaths) > 0 {
-		reason += " (fixer " + fixerID + "; paths: " + strings.Join(intersectingPaths, ", ") + ")"
-	}
+	reason := graphpolicy.TrunkRedWaitReason(redChecks, fixerID, graphpolicy.MechanicOf(gate.RedMechanics, redChecks), intersectingPaths)
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + fixerID, Reason: reason}); err != nil {
 		return false, false, err
 	}
@@ -2695,12 +2712,19 @@ type activeRedHeavyState struct {
 	checkIDs   []string
 	checkReads map[string][]string
 	openFixers map[string][]string
+	// mechanics maps each graphstore-recorded red check to its linked mechanic item.
+	mechanics map[string]string
 }
 
-func (l *Loop) activeRedHeavyChecks(ctx context.Context, gate GateOutcome) (activeRedHeavyState, error) {
+// activeRedHeavyChecks lists the red trunk checks a candidate of itemID may wait on, from
+// heavy.json, the open trunk fixers, and graphstore's trunk-red facts. Checks the owner
+// released for itemID, disabled checks, and checks cleared by a later proof are dropped
+// from the list whichever source named them.
+func (l *Loop) activeRedHeavyChecks(ctx context.Context, itemID string, gate GateOutcome) (activeRedHeavyState, error) {
 	state := activeRedHeavyState{
 		checkReads: map[string][]string{},
 		openFixers: map[string][]string{},
+		mechanics:  map[string]string{},
 	}
 	if l.cfg.Root == "" {
 		return state, nil
@@ -2812,6 +2836,17 @@ func (l *Loop) activeRedHeavyChecks(ctx context.Context, gate GateOutcome) (acti
 		}
 	}
 
+	if waits, ok := l.graphTrunkWaits(ctx, itemID); ok {
+		for _, r := range waits.Reds {
+			addCheck(r.CheckID, r.Reads)
+			state.mechanics[r.CheckID] = r.RemedyItemID
+		}
+		excluded := waits.Excluded()
+		state.checkIDs = graphpolicy.DropChecks(state.checkIDs, excluded)
+		for id := range excluded {
+			delete(state.checkReads, id)
+		}
+	}
 	if len(state.checkIDs) == 0 {
 		return state, nil
 	}
@@ -2858,7 +2893,7 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 		candidate.ReenablesTests() || IsRemoteSyncItem(candidate.ItemID) {
 		return false, false, nil
 	}
-	redState, err := l.activeRedHeavyChecks(ctx, *gate)
+	redState, err := l.activeRedHeavyChecks(ctx, candidate.ItemID, *gate)
 	if err != nil || len(redState.checkIDs) == 0 {
 		return false, false, err
 	}
@@ -2970,7 +3005,11 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 			}
 		}
 	}
-	if intersecting := intersectingRedPaths(failedTouched, redState.checkReads, changedPaths); len(intersecting) > 0 {
+	// A failing check whose reads are missing or whole-tree gives no candidate-specific
+	// evidence, so its failure is inherited and never holds the candidate.
+	narrowFailed, wideFailed := graphpolicy.SplitNarrowChecks(failedTouched, redState.checkReads)
+	untouched = append(untouched, wideFailed...)
+	if intersecting := intersectingRedPaths(narrowFailed, redState.checkReads, changedPaths); len(intersecting) > 0 {
 		gate.CandidateChangedPaths = changedPaths
 		if len(candidate.CandidateChangedPaths) == 0 {
 			candidate.CandidateChangedPaths = append([]string(nil), changedPaths...)
@@ -2978,7 +3017,8 @@ func (l *Loop) settleGatePassedRedHeavy(ctx context.Context, candidate *Candidat
 		if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
 			candidate.ReplayCheckLogs = gate.CheckLogs
 		}
-		held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, *gate, redState.redSHA, failedTouched, intersecting, result, true)
+		gate.RedMechanics = redState.mechanics
+		held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, *gate, redState.redSHA, narrowFailed, intersecting, result, true)
 		if err != nil {
 			return false, false, err
 		}
@@ -3049,4 +3089,19 @@ func (l *Loop) resolveFixersFromPassedCandidate(ctx context.Context, candidate C
 		}
 	}
 	return nil
+}
+
+// graphTrunkWaits reads the waiting rule's trunk facts for itemID from graphstore. When the
+// read fails it reports the failure and returns false, so the heavy.json and open-fixer
+// sources still decide.
+func (l *Loop) graphTrunkWaits(ctx context.Context, itemID string) (graphwire.TrunkWaits, bool) {
+	if l.cfg.Store == "" || l.cfg.Root == "" {
+		return graphwire.TrunkWaits{}, false
+	}
+	waits, err := graphwire.Writer{Path: l.cfg.Store}.ReadTrunkWaits(ctx, itemID, l.trunkRef())
+	if err != nil {
+		l.reportf("loop: %s could not read trunk facts from graphstore: %v; using heavy.json and open fixers only\n", itemID, err)
+		return graphwire.TrunkWaits{}, false
+	}
+	return waits, true
 }

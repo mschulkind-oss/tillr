@@ -610,7 +610,7 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		}
 		return add, edges, nil, "row-7", ""
 	case k == graphstore.KindGateRun && cause == "pass": // row 8
-		if mover, red := redCheck(f); red && f.OwnerRelease == "" {
+		if mover, red := redCheck(f); red {
 			return nil, nil, []Wait{{Reason: WaitCheck, Mover: mover, Node: n.ID, Detail: "trunk check red"}}, "row-8", "trunk-check"
 		}
 		add, edges = command(n, "land-after-", graphstore.KindLandAttempt, "land", "row-8")
@@ -694,6 +694,8 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 	return nil, nil, noRule(n), "", ""
 }
 
+// redCheck returns the mover of the first red check the owner has not released past
+// (f.OwnerRelease names one check; the others stay in force).
 func redCheck(f Facts) (string, bool) {
 	names := make([]string, 0, len(f.RedChecks))
 	for c := range f.RedChecks {
@@ -701,6 +703,9 @@ func redCheck(f Facts) (string, bool) {
 	}
 	sort.Strings(names)
 	for _, c := range names {
+		if c == f.OwnerRelease {
+			continue
+		}
 		return f.RedChecks[c], true
 	}
 	return "", false
