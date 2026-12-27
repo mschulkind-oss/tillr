@@ -9391,7 +9391,7 @@ func conflictAnswerRecordsAmendment(c item.Conflict) bool {
 // recordPlanRevisions emits plan.revision for each item whose verdict differs from the one
 // the previous planning attempt in this tick reached.
 func recordPlanRevisions(ctx context.Context, verdicts map[string]string, decisions []record.Envelope) {
-	if !tlog.Enabled(tlog.ModDrainPlan, tlog.Debug) {
+	if !tlog.Enabled(tlog.DrainPlan, tlog.Debug) {
 		return
 	}
 	for _, env := range decisions {

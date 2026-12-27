@@ -312,11 +312,15 @@ func lintParsedLoggingFile(path string, file *ast.File, registered map[string]bo
 					return true
 				}
 				if selector.Sel.Name == "Event" || selector.Sel.Name == "Start" || selector.Sel.Name == "Enabled" {
-					if len(call.Args) < 2 {
+					modIdx := 1
+					if selector.Sel.Name == "Enabled" {
+						modIdx = 0
+					}
+					if len(call.Args) <= modIdx {
 						findings = append(findings, path+": "+selector.Sel.Name+" call has no module argument")
 						return true
 					}
-					if !registeredModuleArg(call.Args[1], pkg.Name, packageAliases, registered) {
+					if !registeredModuleArg(call.Args[modIdx], pkg.Name, packageAliases, registered) {
 						findings = append(findings, path+": "+selector.Sel.Name+" call module must be a registered tlog Mod* constant")
 					}
 				}
