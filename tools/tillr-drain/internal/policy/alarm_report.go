@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ func AlarmPolicy(p *Policy, since time.Time) *alarms.Policy {
 // Observing alarms never decides whether a pass runs or succeeds. Keep the last
 // observed set only to report transitions. A store that cannot append a roll
 // failure leaves its alarm beside the database instead.
-func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPolicy *Policy, policyAt time.Time, reported *[]string, reportf func(string, ...any)) {
+func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPolicy *Policy, policyAt time.Time, profiles ProfileInputs, readClosed func(*store.Reader) (map[string]bool, error), reported *[]string, reportf func(string, ...any)) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -34,7 +35,17 @@ func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPo
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
 			var err error
 			active, err = alarms.Read(r, at, AlarmPolicy(currentPolicy, policyAt))
-			return err
+			if err != nil || profiles.Active+1 >= len(profiles.Policies) || !slices.ContainsFunc(active, isWindowAlarm) {
+				return err
+			}
+			profiles.At = at
+			if err := profiles.readAvailability(r, readClosed); err != nil {
+				return err
+			}
+			if sel := SelectProfile(profiles); sel.Index > profiles.Active && sel.Cause == CauseQuotaClosed {
+				active = slices.DeleteFunc(active, isWindowAlarm)
+			}
+			return nil
 		})
 	}
 	if err != nil {
@@ -71,6 +82,8 @@ func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPo
 		ReportAlarmChanges(active, reported, reportf)
 	}
 }
+
+func isWindowAlarm(a alarms.Alarm) bool { return a.Kind == alarms.Window }
 
 func ReportAlarmChanges(active []alarms.Alarm, reported *[]string, reportf func(string, ...any)) {
 	prior := map[string]bool{}

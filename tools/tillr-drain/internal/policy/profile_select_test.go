@@ -250,6 +250,22 @@ func TestSelectProfileTreatsAnInfrastructureClosedTargetAsNotOpen(t *testing.T) 
 	}
 }
 
+func TestSelectProfileRequiresActiveExhaustionForPartiallyClosedFallback(t *testing.T) {
+	t.Parallel()
+	in := selInputs(0, map[string]time.Time{"a1": selAt.Add(time.Hour)}, poolStatuses(0.1)...)
+	fallback := in.Policies[1]
+	fallback.Seats["design"] = "b2"
+	fallback.Backends["b2"] = Backend{}
+	in.Closed = map[string]bool{"b2": true}
+	if sel := SelectProfile(in); sel.Changed || sel.Index != 0 {
+		t.Fatalf("switched while the preferred profile still had a usable route: %+v", sel)
+	}
+	in.Windows["a2"] = selAt.Add(time.Hour)
+	if sel := SelectProfile(in); !sel.Changed || sel.Index != 1 {
+		t.Fatalf("did not switch when every preferred route was unavailable: %+v", sel)
+	}
+}
+
 func TestStartupProfileChoosesTheFirstOpenProfileAsStartupState(t *testing.T) {
 	t.Parallel()
 	sel, why := StartupProfile(selInputs(1, nil, poolStatuses(0.9)...))

@@ -52,18 +52,25 @@ func profileFace(args []string) int {
 	var answer interface {
 		WriteText(w io.Writer)
 	}
-	var err error
-	if sub == "show" && name == "" {
-		answer, err = policy.ShowActiveProfile(*root)
+	dir, err := drain.ResolveConfigDir()
+	if err != nil {
+		return fail(err)
+	}
+	if sub == "list" {
+		answer, err = policy.ListProfiles(*root, dir, policy.ConfigDirSource(os.Getenv))
 	} else {
-		var dir string
-		if dir, err = drain.ResolveConfigDir(); err != nil {
-			return fail(err)
+		_, defaults, _, readErr := readUserDefault(dir)
+		if readErr != nil {
+			return fail(readErr)
 		}
-		if sub == "list" {
-			answer, err = policy.ListProfiles(*root, dir, policy.ConfigDirSource(os.Getenv))
+		configured := defaults.Profiles
+		if len(configured) == 0 && defaults.Profile != "" {
+			configured = []string{defaults.Profile}
+		}
+		if name == "" {
+			answer, err = policy.ShowActiveProfile(*root, configured)
 		} else {
-			answer, err = policy.ShowNamedProfile(*root, dir, name)
+			answer, err = policy.ShowNamedProfile(*root, dir, name, configured)
 		}
 	}
 	if err != nil {

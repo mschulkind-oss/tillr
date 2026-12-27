@@ -559,3 +559,39 @@ func TestProfileHoldNamesFallbackQuotaAndInfraBlockersWithoutSwitch(t *testing.T
 		t.Fatalf("unchanged selection recorded %d drain.profile-switched events", n)
 	}
 }
+
+func TestProfileQuotaExhaustionAllowsPartiallyClosedFallback(t *testing.T) {
+	sf := newSwitchFixture(t)
+	fallback := sf.l.profilePolicies[1]
+	fallback.Seats["design"] = "fall-design"
+	fallback.Backends["fall-design"] = fallback.Backends["fall"]
+	raw, err := json.Marshal(fallback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sf.l.cfg.PolicyProfileRefs[1], raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	backendRun(t, sf.f, "fall-design-broken", "fall-design", 2)
+	fixtureWrite(t, sf.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES('pref','seven_day',1,'rejected',?,'closing-run')`, sf.at.Add(time.Hour).UnixMilli())
+		return err
+	})
+	sf.l.reportAlarms(context.Background(), sf.at)
+	if log := sf.report.String(); strings.Contains(log, "ALARM backend-window") || strings.Contains(log, "could not read alarms") {
+		t.Fatalf("quota exhaustion with usable fallback raised an alarm:\n%s", log)
+	}
+	started, err := NewLoop(sf.l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.cfg.Policy.DefaultBackend != "fall" || !strings.Contains(started.ProfileStartLine(), "still closed (probe required to reopen): fall-design") {
+		t.Fatalf("startup did not select the usable fallback: %s", started.ProfileStartLine())
+	}
+	if err := sf.l.selectProfile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sf.profile() != "fall" || len(sf.switches(t)) != 1 || !strings.Contains(sf.l.policyState.Why, "still closed (probe required to reopen): fall-design") {
+		t.Fatalf("live fallback: profile=%q why=%q events=%v", sf.profile(), sf.l.policyState.Why, sf.switches(t))
+	}
+}

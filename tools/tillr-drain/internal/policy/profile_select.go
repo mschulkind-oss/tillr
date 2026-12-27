@@ -76,8 +76,7 @@ type ProfileInputs struct {
 	Statuses []QuotaStatus
 	Windows  map[string]time.Time
 	// Closed is the backends an infrastructure ending holds closed in
-	// backend_outcomes. A closed backend makes its profile not open as a target,
-	// and never closes the profile in force (D-JL24).
+	// backend_outcomes. Infrastructure closure never triggers a switch (D-JL24).
 	Closed map[string]bool
 	At     time.Time
 }
@@ -94,7 +93,7 @@ type ProfileSelection struct {
 	Opened *ProfileClosure
 	// Skipped lists, for every profile ranked above Index, the closure that bypasses it.
 	Skipped []SkippedProfileQuota
-	// Blocked is why an unchanged choice cannot move: every profile closed.
+	// AllClosed is true when every profile is quota-closed.
 	AllClosed bool
 }
 
@@ -164,40 +163,74 @@ func (in ProfileInputs) profileState(p *Policy) (closure *ProfileClosure, strict
 		if !ok {
 			continue
 		}
-		if reset, shut := in.Windows[name]; shut && reset.After(in.At) {
-			reset := reset
-			return &ProfileClosure{Backend: name, Pool: QuotaPoolKey(name, b), Reading: ProfileReading{Source: "refusal", Reserve: b.Reserve, ResetAt: &reset}}, false
+		c, open := in.backendQuotaState(name, b)
+		if c != nil {
+			return c, false
 		}
-		if in.Closed[name] {
-			strictOpen = false
-		}
-		if len(b.Quota) == 0 {
-			continue
-		}
-		q, have := in.status(name)
-		command := QuotaCommandKey(b.Quota)
-		if have && q.Command == command && q.Error != "" {
+		strictOpen = strictOpen && open && !in.Closed[name]
+	}
+	return nil, strictOpen
+}
+
+// backendQuotaState distinguishes verified quota closure from unknown quota.
+func (in ProfileInputs) backendQuotaState(name string, b Backend) (*ProfileClosure, bool) {
+	if reset, shut := in.Windows[name]; shut && reset.After(in.At) {
+		return &ProfileClosure{Backend: name, Pool: QuotaPoolKey(name, b), Reading: ProfileReading{Source: "refusal", Reserve: b.Reserve, ResetAt: &reset}}, false
+	}
+	if len(b.Quota) == 0 {
+		return nil, true
+	}
+	q, have := in.status(name)
+	command := QuotaCommandKey(b.Quota)
+	if have && q.Command == command && q.Error != "" {
+		observed := q.ObservedAt
+		return &ProfileClosure{
+			Backend: name, Pool: QuotaPoolKey(name, b), Reason: "quota probe failed: " + q.Error,
+			Reading: ProfileReading{Source: "probe", ObservedAt: &observed, Reserve: b.Reserve, Windows: q.Windows, Error: q.Error},
+		}, false
+	}
+	if !have || !QuotaFresh(q, command, in.At) {
+		return nil, false
+	}
+	for _, w := range q.Windows {
+		if w.Fraction >= 1-b.Reserve {
 			observed := q.ObservedAt
 			return &ProfileClosure{
-				Backend: name, Pool: QuotaPoolKey(name, b), Reason: "quota probe failed: " + q.Error,
-				Reading: ProfileReading{Source: "probe", ObservedAt: &observed, Reserve: b.Reserve, Windows: q.Windows, Error: q.Error},
+				Backend: name, Pool: QuotaPoolKey(name, b), Window: w,
+				Reading: ProfileReading{Source: "probe", ObservedAt: &observed, Reserve: b.Reserve, Windows: q.Windows, ResetAt: w.ResetAt},
 			}, false
 		}
-		if !have || !QuotaFresh(q, command, in.At) {
-			strictOpen = false
-			continue
-		}
-		for _, w := range q.Windows {
-			if w.Fraction >= 1-b.Reserve {
-				observed := q.ObservedAt
-				return &ProfileClosure{
-					Backend: name, Pool: QuotaPoolKey(name, b), Window: w,
-					Reading: ProfileReading{Source: "probe", ObservedAt: &observed, Reserve: b.Reserve, Windows: q.Windows, ResetAt: w.ResetAt},
-				}, false
+	}
+	return nil, true
+}
+
+// profileUnavailable requires a verified closure on every configured route.
+// A missing reading alone is not evidence that the active profile cannot work.
+func (in ProfileInputs) profileUnavailable(p *Policy) bool {
+	for _, name := range ActiveSeatBackends(p) {
+		if b, ok := p.Backends[name]; ok && !in.Closed[name] {
+			if closure, _ := in.backendQuotaState(name, b); closure == nil {
+				return false
 			}
 		}
 	}
-	return nil, strictOpen
+	return true
+}
+
+// partialFallbackOpen allows unrelated infrastructure closures only when
+// leaving an unavailable profile on quota evidence. All remaining routes must
+// be quota-open and at least one must be usable. Switch-back remains strict.
+func (in ProfileInputs) partialFallbackOpen(p *Policy) bool {
+	usable := false
+	for _, name := range ActiveSeatBackends(p) {
+		if b, ok := p.Backends[name]; ok && !in.Closed[name] {
+			if _, open := in.backendQuotaState(name, b); !open {
+				return false
+			}
+			usable = true
+		}
+	}
+	return usable
 }
 
 // openedReading returns a representative fresh reading of a strictly open profile.
@@ -224,8 +257,9 @@ func (in ProfileInputs) openedReading(p *Policy) *ProfileClosure {
 //     probe shuts it; then the next strictly open profile below it takes over.
 //   - A stale or missing reading never switches anything; a failed probe closes
 //     the active profile but can never make a profile a switch target.
-//   - An infrastructure-closed backend never switches away from the profile in
-//     force, and a profile with one is not open as a switch-away or switch-back target.
+//   - Infrastructure closure never triggers a switch. If quota is the trigger
+//     and no active route remains usable, a fallback may have infrastructure
+//     closures as long as its other routes are quota-open.
 //   - When every profile is closed, profile 0 stays in force.
 func SelectProfile(in ProfileInputs) ProfileSelection {
 	n := len(in.Policies)
@@ -266,8 +300,9 @@ func SelectProfile(in ProfileInputs) ProfileSelection {
 		return finish(active, "")
 	}
 	sel.Closure = closures[active]
+	allowPartial := sel.Closure.Reason == "" && in.profileUnavailable(in.Policies[active])
 	for i := active + 1; i < n; i++ {
-		if open[i] {
+		if open[i] || (closures[i] == nil && allowPartial && in.partialFallbackOpen(in.Policies[i])) {
 			sel.Opened = in.openedReading(in.Policies[i])
 			return finish(i, CauseQuotaClosed)
 		}
@@ -352,6 +387,13 @@ func (in ProfileInputs) infraClosedBackends(p *Policy) []string {
 	return out
 }
 
+func (in ProfileInputs) remainingInfraClosures(index int) string {
+	if infra := in.infraClosedBackends(in.Policies[index]); len(infra) > 0 {
+		return "; still closed (probe required to reopen): " + strings.Join(infra, ", ")
+	}
+	return ""
+}
+
 // blockerReason says why a profile cannot be taken over: its quota closure,
 // its infrastructure-closed backends, or its missing fresh reading.
 func (in ProfileInputs) blockerReason(p *Policy, closure *ProfileClosure) string {
@@ -408,7 +450,7 @@ func ProfileHoldWhy(in ProfileInputs, sel ProfileSelection) string {
 		from, to = 1, n
 		lead = "; no fallback is open: "
 	default:
-		head = fmt.Sprintf("fallback profile (%d/%d) stays in force", sel.Index+1, n)
+		head = fmt.Sprintf("fallback profile (%d/%d) stays in force", sel.Index+1, n) + in.remainingInfraClosures(sel.Index)
 		from, to = 0, sel.Index
 		lead = "; higher-ranked profiles still closed: "
 	}
@@ -475,19 +517,23 @@ func ReadProfileInputs(ctx context.Context, storePath string, at time.Time, read
 	}
 	defer reader.Close()
 	err = reader.ReadTx(ctx, func(r *store.Reader) error {
-		var e error
-		if in.Statuses, e = ReadQuotaStatuses(r); e != nil {
-			return e
-		}
-		if in.Windows, e = ReadBackendWindows(r, at); e != nil {
-			return e
-		}
-		if readClosed != nil {
-			in.Closed, e = readClosed(r)
-		}
-		return e
+		return in.readAvailability(r, readClosed)
 	})
 	return in, err
+}
+
+func (in *ProfileInputs) readAvailability(r *store.Reader, readClosed func(*store.Reader) (map[string]bool, error)) error {
+	var err error
+	if in.Statuses, err = ReadQuotaStatuses(r); err != nil {
+		return err
+	}
+	if in.Windows, err = ReadBackendWindows(r, in.At); err != nil {
+		return err
+	}
+	if readClosed != nil {
+		in.Closed, err = readClosed(r)
+	}
+	return err
 }
 
 // StartupProfile evaluates the ordered profile list on stored readings as the
@@ -503,6 +549,7 @@ func StartupProfile(in ProfileInputs) (sel ProfileSelection, why string) {
 		if detail := ProfileDetail(in.Names, sel); detail != "" {
 			why += ": " + detail
 		}
+		why += in.remainingInfraClosures(sel.Index)
 	default:
 		why = ProfileHoldWhy(in, sel)
 	}
@@ -580,7 +627,7 @@ func (s ProfileSwitcher) Select(ctx context.Context) error {
 		s.Mu.Unlock()
 		return nil
 	}
-	return s.apply(ctx, names, active, sel, at)
+	return s.apply(ctx, names, active, sel, at, in.remainingInfraClosures(sel.Index))
 }
 
 // Startup evaluates the ordered profile list on the stored quota readings,
@@ -617,7 +664,7 @@ func (s ProfileSwitcher) Startup(ctx context.Context) error {
 	return nil
 }
 
-func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, sel ProfileSelection, at time.Time) error {
+func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, sel ProfileSelection, at time.Time, remainingClosures string) error {
 	target := s.Profiles[sel.Index]
 	ref, refusal := "", ""
 	if sel.Index < len(s.Refs) {
@@ -651,7 +698,7 @@ func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, se
 	old := *s.State
 	*s.Active = target
 	next := old
-	next.Ref, next.Profile, next.ProfileIndex, next.Summary, next.Why = ref, name, sel.Index, target.EffectiveSummary(), ProfileWhy(names, from, sel, at)
+	next.Ref, next.Profile, next.ProfileIndex, next.Summary, next.Why = ref, name, sel.Index, target.EffectiveSummary(), ProfileWhy(names, from, sel, at)+remainingClosures
 	next.SwitchedFrom, next.SwitchedAt, next.SkippedProfiles = fromName, &at, sel.Skipped
 	next.Hash, next.DiskHash, next.Content, next.Refusal, next.At = hash, hash, string(raw), refusal, at
 	*s.State = next
@@ -666,6 +713,6 @@ func (s ProfileSwitcher) apply(ctx context.Context, names []string, from int, se
 	if err := RecordProfileSwitch(ctx, s.Store, SwitchEvent(names, from, sel), at); err != nil {
 		return err
 	}
-	s.Reportf("loop: profile switched %s -> %s (%d/%d): %s\n", fromName, name, sel.Index+1, len(names), ProfileDetail(names, sel))
+	s.Reportf("loop: profile switched %s -> %s (%d/%d): %s\n", fromName, name, sel.Index+1, len(names), ProfileDetail(names, sel)+remainingClosures)
 	return nil
 }

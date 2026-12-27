@@ -157,16 +157,21 @@ type BackendRoute struct {
 
 // ProfileShow is the whole `profile show` answer.
 type ProfileShow struct {
-	Name           string              `json:"name"`
-	Path           string              `json:"path"`
-	State          string              `json:"state"`
-	Source         string              `json:"source,omitempty"`
-	Hash           string              `json:"hash,omitempty"`
-	Summary        string              `json:"summary,omitempty"`
-	Hold           *ProfileHold        `json:"hold,omitempty"`
-	DefaultBackend string              `json:"default_backend"`
-	Seats          map[string][]string `json:"seats"`
-	Escalate       map[string][]string `json:"escalate,omitempty"`
+	Active             string                `json:"active,omitempty"`
+	Profiles           []string              `json:"profiles,omitempty"`
+	ConfiguredProfiles []string              `json:"configured_profiles,omitempty"`
+	Why                string                `json:"why,omitempty"`
+	SkippedProfiles    []SkippedProfileQuota `json:"skipped_profiles,omitempty"`
+	Name               string                `json:"name"`
+	Path               string                `json:"path"`
+	State              string                `json:"state"`
+	Source             string                `json:"source,omitempty"`
+	Hash               string                `json:"hash,omitempty"`
+	Summary            string                `json:"summary,omitempty"`
+	Hold               *ProfileHold          `json:"hold,omitempty"`
+	DefaultBackend     string                `json:"default_backend"`
+	Seats              map[string][]string   `json:"seats"`
+	Escalate           map[string][]string   `json:"escalate,omitempty"`
 	// UnusedSeats are mapped seats the repository's seat catalog does not declare.
 	UnusedSeats []string       `json:"unused_seats,omitempty"`
 	Backends    []BackendRoute `json:"backends"`
@@ -186,13 +191,23 @@ func buildShow(p *Policy, name, path, state string) ProfileShow {
 	return s
 }
 
+func (s *ProfileShow) setSelection(state PolicyState) {
+	s.Active, s.Profiles, s.Why, s.SkippedProfiles = state.Profile, state.Profiles, state.Why, state.SkippedProfiles
+}
+
 // ShowActiveProfile reports the profile the loop's accepted snapshot names.
-func ShowActiveProfile(root string) (ProfileShow, error) {
+func ShowActiveProfile(root string, configured []string) (ProfileShow, error) {
 	state, err := ReadPolicyState(root)
 	if err != nil {
+		if _, statErr := os.Stat(PolicyStateFile(root)); os.IsNotExist(statErr) && len(configured) > 0 {
+			return ProfileShow{ConfiguredProfiles: configured, Why: "no profile is active; no accepted policy snapshot"}, nil
+		}
 		return ProfileShow{}, drainmodel.Usagef("no profile is active: %v", err)
 	}
 	if state.Profile == "" {
+		if len(configured) > 0 {
+			return ProfileShow{ConfiguredProfiles: configured, Why: fmt.Sprintf("no profile is active; policy %s is in force", state.Ref)}, nil
+		}
 		return ProfileShow{}, drainmodel.Usagef("no profile is active: the policy in force (%s) was not chosen as a profile", state.Ref)
 	}
 	p, err := DecodePolicyAt(root, state.Ref, []byte(state.Content))
@@ -200,6 +215,8 @@ func ShowActiveProfile(root string) (ProfileShow, error) {
 		return ProfileShow{}, err
 	}
 	s := buildShow(p, state.Profile, state.Ref, classify(p, state.Profile, state.Profile))
+	s.setSelection(state)
+	s.ConfiguredProfiles = configured
 	if p.Hold == nil {
 		s.Source, s.Hash = state.Source, state.Hash
 	}
@@ -207,7 +224,7 @@ func ShowActiveProfile(root string) (ProfileShow, error) {
 }
 
 // ShowNamedProfile loads <configDir>/backend-policy.<name>.json, held or not.
-func ShowNamedProfile(root, configDir, name string) (ProfileShow, error) {
+func ShowNamedProfile(root, configDir, name string, configured []string) (ProfileShow, error) {
 	if !settings.ValidProfileName(name) {
 		return ProfileShow{}, drainmodel.Usagef("profile %q: invalid profile name (must match [a-z0-9][a-z0-9_-]*)", name)
 	}
@@ -219,19 +236,50 @@ func ShowNamedProfile(root, configDir, name string) (ProfileShow, error) {
 	if err != nil {
 		return ProfileShow{}, drainmodel.Usagef("profile %q is invalid: %v", name, err)
 	}
-	active := activeProfileName(root)
-	s := buildShow(p, name, path, classify(p, name, active))
+	state, _ := ReadPolicyState(root)
+	s := buildShow(p, name, path, classify(p, name, state.Profile))
+	s.setSelection(state)
+	s.ConfiguredProfiles = configured
 	if s.State == ProfileActive {
-		if state, err := ReadPolicyState(root); err == nil {
-			s.Source, s.Hash = state.Source, state.Hash
-		}
+		s.Source, s.Hash = state.Source, state.Hash
 	}
 	return s, nil
 }
 
 // WriteText prints the profile in full.
 func (s ProfileShow) WriteText(w io.Writer) {
-	fmt.Fprintf(w, "profile: %s\npath: %s\nstate: %s\n", s.Name, s.Path, s.State)
+	if s.Name != "" {
+		fmt.Fprintf(w, "profile: %s\npath: %s\nstate: %s\n", s.Name, s.Path, s.State)
+	}
+	if len(s.ConfiguredProfiles) > 0 {
+		fmt.Fprintf(w, "configured fallback chain: %s\n", strings.Join(s.ConfiguredProfiles, " -> "))
+	}
+	if len(s.Profiles) > 0 {
+		fmt.Fprintf(w, "accepted fallback chain: %s\n", strings.Join(s.Profiles, " -> "))
+		active := slices.Index(s.Profiles, s.Active)
+		for i, name := range s.Profiles {
+			switch {
+			case i == active:
+				fmt.Fprintf(w, "  %s: active\n", name)
+			case active >= 0 && i > active:
+				fmt.Fprintf(w, "  %s: not selected (later than active)\n", name)
+			default:
+				fmt.Fprintf(w, "  %s: skipped\n", name)
+			}
+		}
+	}
+	if s.Active != "" && (s.Name != s.Active || len(s.Profiles) > 0) {
+		fmt.Fprintf(w, "active profile: %s\n", s.Active)
+	}
+	if s.Why != "" {
+		fmt.Fprintf(w, "selection: %s\n", oneLine(s.Why))
+	}
+	for _, skip := range s.SkippedProfiles {
+		fmt.Fprintf(w, "  skipped %s: quota closed on %s\n", skip.Profile, skip.Backend)
+	}
+	if s.Name == "" {
+		return
+	}
 	if s.Source != "" {
 		fmt.Fprintf(w, "source: %s\n", s.Source)
 	}

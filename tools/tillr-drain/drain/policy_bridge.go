@@ -201,7 +201,9 @@ func readBackendWindows(r *store.Reader, at time.Time) (map[string]time.Time, er
 // Forwarding wrappers for alarm_report.go.
 func alarmPolicy(p *Policy, since time.Time) *alarms.Policy { return policy.AlarmPolicy(p, since) }
 func (l *Loop) reportAlarms(ctx context.Context, at time.Time) {
-	policy.ReportAlarms(ctx, l.cfg.Store, at, l.currentPolicy(), l.policyState.At, &l.passReports.alarms, l.reportf)
+	policies, active := l.allPolicies()
+	profiles := policy.ProfileInputs{Policies: policies, Active: active}
+	policy.ReportAlarms(ctx, l.cfg.Store, at, l.currentPolicy(), l.policyState.At, profiles, readInfrastructureClosed, &l.passReports.alarms, l.reportf)
 }
 func (l *Loop) reportAlarmChanges(active []alarms.Alarm) {
 	policy.ReportAlarmChanges(active, &l.passReports.alarms, l.reportf)

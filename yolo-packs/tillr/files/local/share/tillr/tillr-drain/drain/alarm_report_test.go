@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -49,4 +50,39 @@ func TestBackendAlarmWhyUsesCurrentHoldAndOperatorClass(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestBackendWindowPassAlarmRequiresUnavailableFallbackChain(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		fallback      bool
+		closeFallback bool
+		want          int
+	}{
+		{name: "usable fallback", fallback: true},
+		{name: "final fallback exhausted", fallback: true, closeFallback: true, want: 1},
+		{name: "only profile exhausted", want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sf := newSwitchFixture(t)
+			if !tc.fallback {
+				sf.l.profilePolicies = nil
+			}
+			fixtureWrite(t, sf.f, func(tx *store.Tx) error {
+				for _, name := range []string{"pref", "fall"} {
+					if name == "fall" && !tc.closeFallback {
+						continue
+					}
+					if _, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES(?,'seven_day',1,'rejected',?,'closing-run')`, name, sf.at.Add(time.Hour).UnixMilli()); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			sf.l.reportAlarms(context.Background(), sf.at)
+			if log := sf.report.String(); strings.Count(log, "alarm started: ALARM backend-window") != tc.want || strings.Contains(log, "could not read alarms") {
+				t.Fatalf("wanted %d window alarms, got:\n%s", tc.want, log)
+			}
+		})
+	}
 }

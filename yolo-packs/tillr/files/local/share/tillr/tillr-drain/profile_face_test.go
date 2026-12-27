@@ -151,3 +151,50 @@ func TestProfileHelpExitsZero(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileShowFallbackChain(t *testing.T) {
+	root, cfg := profileFixture(t)
+	writeRefusalCfg(t, cfg, "drain.json", `{"profiles":["alpha","beta","held"]}`)
+	code, out := invoke(t, "profile", "show", "--root", root)
+	if text := string(out); code != 0 || !strings.Contains(text, "no profile is active") || !strings.Contains(text, "alpha -> beta -> held") {
+		t.Fatalf("unstarted: exit %d:\n%s", code, out)
+	}
+	setActiveProfile(t, root, cfg, "beta")
+	state, err := drain.ReadPolicyState(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Profiles, state.ProfileIndex = []string{"alpha", "beta", "held"}, 1
+	state.Why = "alpha quota exhausted; beta selected"
+	state.SkippedProfiles = []drain.SkippedProfileQuota{{Profile: "alpha", Backend: "a"}}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, drain.PolicyStateFile(root), string(raw))
+	code, out = invoke(t, "profile", "show", "--root", root)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{"configured fallback chain: alpha -> beta -> held", "beta: active", "held: not selected (later than active)", state.Why, "skipped alpha: quota closed on a"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("lacks %q:\n%s", want, out)
+		}
+	}
+	code, out = invoke(t, "profile", "show", "--root", root, "--json", "alpha")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	var got struct {
+		Name, Active, Why string
+		Profiles          []string
+		Configured        []string                    `json:"configured_profiles"`
+		Skipped           []drain.SkippedProfileQuota `json:"skipped_profiles"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "alpha" || got.Active != "beta" || got.Why != state.Why || strings.Join(got.Profiles, ",") != "alpha,beta,held" || strings.Join(got.Configured, ",") != "alpha,beta,held" || len(got.Skipped) != 1 || got.Skipped[0].Profile != "alpha" {
+		t.Fatalf("chain: %+v", got)
+	}
+}
