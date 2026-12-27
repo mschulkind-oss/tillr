@@ -29,7 +29,7 @@ func TestPolicyProfileIsStampedAtStartupAndKeptAcrossReload(t *testing.T) {
 		writeForkFile(t, path, string(raw))
 		return path
 	}
-	adapter := fixtureAdapterPath(t)
+	adapter := profileFixtureAdapter(t)
 	pref := Policy{DefaultBackend: "pref", Backends: map[string]Backend{"pref": {Adapter: adapter, Model: "m-pref"}}}
 	fall := Policy{DefaultBackend: "fall", Backends: map[string]Backend{"fall": {Adapter: adapter, Model: "m-fall"}}}
 	prefRef, fallRef := write("pref", pref), write("fall", fall)

@@ -48,20 +48,30 @@ func TestReceiptBudgetsFitShardTimeout(t *testing.T) {
 	}
 }
 
-// settleBudgetSteps answers the item named in refuse with an error at once. Every other run
-// stays in flight until its ctx ends, then records that it finished before returning.
+var errFixtureRunRefused = errors.New("fixture: run refused")
+
+// The refused item fails only after a sibling enters Run. The sibling stays in
+// flight until its context ends and records its finish before returning.
 type settleBudgetSteps struct {
 	Steps
-	refuse   string
-	started  atomic.Int32
-	finished atomic.Int32
+	refuse         string
+	siblingStarted chan struct{}
+	started        atomic.Int32
+	finished       atomic.Int32
 }
 
 func (s *settleBudgetSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
 	if req.ItemID == s.refuse {
-		return run.Record{}, "", errors.New("fixture: run refused")
+		select {
+		case <-s.siblingStarted:
+			return run.Record{}, "", errFixtureRunRefused
+		case <-ctx.Done():
+			return run.Record{}, "", ctx.Err()
+		}
 	}
-	s.started.Add(1)
+	if s.started.Add(1) == 1 && s.siblingStarted != nil {
+		close(s.siblingStarted)
+	}
 	<-ctx.Done()
 	s.finished.Add(1)
 	return run.Record{}, "", ctx.Err()
@@ -101,21 +111,18 @@ func TestSettleContinuationWithinJoinsInFlightWork(t *testing.T) {
 func TestSettleContinuationWithinErrorJoinsSibling(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
-	steps := &settleBudgetSteps{Steps: l.cfg.Steps, refuse: "item-a"}
+	steps := &settleBudgetSteps{Steps: l.cfg.Steps, refuse: "item-a", siblingStarted: make(chan struct{})}
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]', body_ref = ''`)
 		return err
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
 	defer cancel()
 	var result LoopResult
 	err := settleContinuationWithin(ctx, l, &result)
-	if steps.started.Load() == 0 {
-		t.Fatal("no sibling run reached Steps.Run before the failure")
-	}
-	if err == nil {
-		t.Fatal("settleContinuationWithin returned nil after a failed run")
+	if ctx.Err() != nil || !errors.Is(err, errFixtureRunRefused) {
+		t.Fatalf("settlement = %v (context: %v), want the run refusal before the hang guard", err, ctx.Err())
 	}
 	if got := steps.finished.Load(); got != steps.started.Load() {
 		t.Fatalf("returned with %d of %d in-flight sibling runs finished", got, steps.started.Load())

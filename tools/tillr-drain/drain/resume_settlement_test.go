@@ -174,8 +174,11 @@ func settleContinuation(t *testing.T, l *Loop, result *LoopResult) {
 // before returning, so no goroutine outlives the call.
 func settleContinuationWithin(ctx context.Context, l *Loop, result *LoopResult) error {
 	stop, err := l.pass(ctx, result)
-	if err != nil || (stop != "" && stop != StopQueueDrained) {
-		return errors.Join(fmt.Errorf("settlement pass: %s / %v", stop, err), cancelAndJoinOwned(l, result))
+	if err != nil {
+		return errors.Join(fmt.Errorf("settlement pass: %w", err), cancelAndJoinOwned(l, result))
+	}
+	if stop != "" && stop != StopQueueDrained {
+		return errors.Join(fmt.Errorf("settlement stopped: %s", stop), cancelAndJoinOwned(l, result))
 	}
 	return joinOwned(ctx, l, result)
 }
@@ -185,8 +188,12 @@ func settleContinuationWithin(ctx context.Context, l *Loop, result *LoopResult) 
 func joinOwned(ctx context.Context, l *Loop, result *LoopResult) error {
 	for ownedActive(l) > 0 {
 		if c, ok := l.completions.TryPop(); ok {
-			if stop, err := l.takeCompletion(c, result); stop != "" || err != nil {
-				return errors.Join(fmt.Errorf("completion %s / %v", stop, err), cancelAndJoinOwned(l, result))
+			stop, err := l.takeCompletion(c, result)
+			if err != nil {
+				return errors.Join(fmt.Errorf("completion: %w", err), cancelAndJoinOwned(l, result))
+			}
+			if stop != "" {
+				return errors.Join(fmt.Errorf("completion stopped: %s", stop), cancelAndJoinOwned(l, result))
 			}
 			continue
 		}
@@ -198,7 +205,8 @@ func joinOwned(ctx context.Context, l *Loop, result *LoopResult) error {
 	}
 	l.workers.Wait()
 	l.examinations.Wait()
-	return nil
+	// Completions may have emptied active without reaching the ctx.Done select.
+	return ctx.Err()
 }
 
 // cancelAndJoinOwned cancels every remaining owned transition under l.mu, drains the entries left

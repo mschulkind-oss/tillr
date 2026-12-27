@@ -352,13 +352,11 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 func TestNamedSelectorWatermarksSurviveSerialProofsWithoutCreditingParentSuite(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t)
-	checksDir := filepath.Join(f.root, "tools", "gate", "checks")
-	if err := os.MkdirAll(checksDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	for _, id := range []string{"go-test-tillr-drain", "dst-invariants", "logging-architecture"} {
-		writeForkFile(t, filepath.Join(checksDir, id+".json"), `{"id":"`+id+`","scope":"tree","tier":"heavy","reads":["docs/"]}`+"\n")
+		writeActiveHeavyCheckDecl(t, f.root, id, []string{"docs/"})
 	}
+	runGit(t, f.root, "add", "tools/gate/checks")
+	runGit(t, f.root, "commit", "-qm", "chore: declare heavy checks")
 	selectors := []string{
 		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestOne",
 		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTwo",
@@ -407,8 +405,8 @@ func TestNamedSelectorWatermarksSurviveSerialProofsWithoutCreditingParentSuite(t
 	if due, reason := heavycadence.CheckDue(ctx, f.root, "", policy, tip, time.Now()); !due || reason != "red-checks-cleared" {
 		t.Fatalf("four serial selector proofs: due=%v reason=%s, want red-checks-cleared", due, reason)
 	}
-	if got := final.Checks["go-test-tillr-drain"]; got.Status == "green" {
-		t.Fatalf("focused selector pass credited parent suite: %+v", got)
+	if got := final.Checks["go-test-tillr-drain"]; got.Status != "unknown" {
+		t.Fatalf("parent suite after focused selector proofs = %+v, want unknown", got)
 	}
 	if got := final.Checks["dst-invariants"]; got.Status != "unknown" {
 		t.Fatalf("unrelated declared check = %+v, want unknown", got)
