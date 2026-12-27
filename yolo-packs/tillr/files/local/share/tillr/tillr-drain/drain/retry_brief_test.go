@@ -811,8 +811,8 @@ func TestLandedRowItemWithLaterHeldRunNamesWorkingRetry(t *testing.T) {
 						t.Fatalf("owner hold why includes close advice (%q): mover=%q why=%q", bad, row.Mover, row.Why)
 					}
 				}
-				if row.Reason != ReasonConflictWhale {
-					t.Fatalf("owner obstacle did not route to whale: %+v", row)
+				if row.Reason != ReasonSettleFailed {
+					t.Fatalf("owner obstacle did not route to a drain diagnosis hold: %+v", row)
 				}
 			}
 			return nil

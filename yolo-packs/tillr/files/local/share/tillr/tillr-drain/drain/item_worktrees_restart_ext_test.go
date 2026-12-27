@@ -304,6 +304,14 @@ esac
 `+conflictAdapter)
 	f := newLoopFixture(t, adapter)
 	f.setenv("REPAIR_SIGNALS", signals)
+	if f.policy.Seats == nil {
+		f.policy.Seats = map[string]string{}
+	}
+	f.policy.Seats["mechanic"] = "fixture"
+	if f.policy.SeatCaps == nil {
+		f.policy.SeatCaps = map[string]int{}
+	}
+	f.policy.SeatCaps["mechanic"] = 0
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store, itemRecordReadyWithFence("item_041", "in-queue", "base.txt"), itemRecordReadyWithFence("item_042", "in-queue", "sibling-item_042.txt"), itemRecordReadyWithFence("item_043", "in-queue", "sibling-item_043.txt"))
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
@@ -374,8 +382,11 @@ esac
 	stage.corrected = true
 	clearStageFailedFault(t, f.store, "item_041", steps.Now())
 	result, err = newItemWorktreesLoop(t, f, 3, steps, stage, os.Stderr, steps.Now).Run(context.Background())
-	if err != nil || result.Landed != 1 || stage.calls != callsAfterHold+1 || itemStateOf(t, f.store, "item_041") != "landed" {
+	if err != nil || result.Landed != 1 || itemStateOf(t, f.store, "item_041") != "landed" {
 		t.Fatalf("corrected repair did not recover: %+v / %v calls=%d", result, err, stage.calls)
+	}
+	if stage.calls != callsAfterHold {
+		t.Fatalf("corrected retry did not reuse the already-staged conflict attempt: calls=%d (want %d)", stage.calls, callsAfterHold)
 	}
 	for _, r := range runsWithLaneForItem(t, f.store, "item_041") {
 		if r.LaneID != "item_041" {

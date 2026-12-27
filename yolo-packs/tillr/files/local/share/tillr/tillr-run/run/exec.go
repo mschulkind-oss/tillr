@@ -494,13 +494,10 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.RunID != "" {
 		contOutputs = filepath.Join(filepath.Dir(root), "loop", req.RunID, "artifacts")
 	}
-	priorConversation := req.SessionTurn
-	if req.Resume {
-		priorLog := filepath.Join(artifactDir, req.RunID+".log")
-		if info, statErr := os.Stat(priorLog); statErr == nil && info.Size() > 0 {
-			priorConversation = true
-		}
-	}
+	// A valid resume session id is sufficient even when a paused run had not written
+	// a log yet. Treating that legal state as a new session can reproduce the original
+	// quota refusal and leave the attempt in a second continuation.
+	priorConversation := req.Resume || req.SessionTurn
 	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir, contAccess, contOutputs, priorConversation)
 	if err != nil {
 		return record.Envelope{}, err
