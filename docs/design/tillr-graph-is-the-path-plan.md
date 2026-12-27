@@ -8,7 +8,7 @@ depends-on:
   - tillr-graph-is-the-path.md
   - tillr-storage-plan.md
   - tillr-early-design-landing-plan.md
-summary: "Surveyed at commit 05286fd8 (and updated against HEAD 694bbe91 on 2026-12-16 and 84588d11 on 2026-12-22): ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), docs/reference/tillr-landing-call.md (CURRENT), Step 1 single-worker@v1 defaulting (c69d73dc, 0bef1e71), Step 2 stated node endings and exception logging separation (40f12974; gp2 retired from active dispatch under D-GP22), Step 3 pure graphpolicy Evaluate and graphstore wiring (c4ebdc36, 030e5144, f5ac7b37; gp3 retired from active dispatch under D-GP23), Step 4 take-in, gate run, and land attempt graph nodes (9804d710, 030e5144; gp4 retired from active dispatch under D-GP24), Step 7 gate-refusal row-9 graph recording and D-GP18 TrunkMoved take-in splicing (1ad5d6a0; gp7 retired from active dispatch under D-GP25), open policy-declared seats and rung refusal, and legacy fixer red-trunk brief notices are on HEAD. The plan covers all graph-migration work in 40 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8 (with gp2, gp3, gp4, and gp7 retired via Cancelled by ruling under D-GP22, D-GP23, D-GP24, and D-GP25), gp9 + gp9a–gp9f (Section 13 Migration Step 9 split into policy rows 16–19, fog-node dispatcher cutover, and per-subsystem legacy deletions), gp10–gp11, gp12a–gp12f (Section 13 Migration Step 12 split into graphstore queue-graph/trunk facts, drain full-proof scheduling, mechanic filing for a red proof (D-GP27), waiting rule on trunk facts + red-cap deletion (D-GP31), tillr-view trunk panel, and owner-release CLI + graphstore red-trunk worker brief notices), gp13–gp15, gp15b (Observatory queue page inter-item edges), gp17, and gp18–gp26 (policy rows 14–15 cross-item/tooling objections, Section 5.6 foreign definition policy hooks and purity checks, Section 6 nearest-to-done ready-node-kind scheduling and open-seat/rung-free enforcement, Section 7 repeated identical item-node exception defect filing, Section 3.5/D-IG6 when_outcome fog removal, policy row 20 ending replacement requests, policy row 28 KindJoin conflict routing and splice retirement, Section 5.7/D-DS10 tillr-drain plan face cutover, and Section 12.1/D-IG4 workflow depth/size cap removal), and gp27 (move the dst-invariants gate check to the heavy tier, which gp19's landing waits on); Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
+summary: "Surveyed at commit 05286fd8 (and updated against HEAD 694bbe91 on 2026-12-16 and 84588d11 on 2026-12-22): ahead-of-migration Slices 1–5 of Section 13 (running-agent limit, item-owned worktrees, worktree bounds, Observatory Running work view, per-writer checkouts and join), Section 12 drain-rule precursors, tools/tillr/graphstore (tillr-storage-plan.md t3), docs/reference/tillr-landing-call.md (CURRENT), Step 1 single-worker@v1 defaulting (c69d73dc, 0bef1e71), Step 2 stated node endings and exception logging separation (40f12974; gp2 retired from active dispatch under D-GP22), Step 3 pure graphpolicy Evaluate and graphstore wiring (c4ebdc36, 030e5144, f5ac7b37; gp3 retired from active dispatch under D-GP23), Step 4 take-in, gate run, and land attempt graph nodes (9804d710, 030e5144; gp4 retired from active dispatch under D-GP24), Step 7 gate-refusal row-9 graph recording and D-GP18 TrunkMoved take-in splicing (1ad5d6a0; gp7 retired from active dispatch under D-GP25), open policy-declared seats and rung refusal, and legacy fixer red-trunk brief notices are on HEAD. The plan covers all graph-migration work in 44 single-commit tasks: gp0a–gp0b (D-GP18 undeclared-at-tip gate refusal handling), gp1–gp8 (with gp2, gp3, gp4, and gp7 retired via Cancelled by ruling under D-GP22, D-GP23, D-GP24, and D-GP25), gp9 + gp9a–gp9j (Section 13 Migration Step 9 split into policy rows 16–19, the fog-node dispatcher cutover in gp9g, gp9h, gp9i, gp9a, and gp9j under D-GP32, and per-subsystem legacy deletions in gp9b–gp9f), gp10–gp11, gp12a–gp12f (Section 13 Migration Step 12 split into graphstore queue-graph/trunk facts, drain full-proof scheduling, mechanic filing for a red proof (D-GP27), waiting rule on trunk facts + red-cap deletion (D-GP31), tillr-view trunk panel, and owner-release CLI + graphstore red-trunk worker brief notices), gp13–gp15, gp15b (Observatory queue page inter-item edges), gp17, and gp18–gp26 (policy rows 14–15 cross-item/tooling objections, Section 5.6 foreign definition policy hooks and purity checks, Section 6 nearest-to-done ready-node-kind scheduling and open-seat/rung-free enforcement, Section 7 repeated identical item-node exception defect filing, Section 3.5/D-IG6 when_outcome fog removal, policy row 20 ending replacement requests, policy row 28 KindJoin conflict routing and splice retirement, Section 5.7/D-DS10 tillr-drain plan face cutover, and Section 12.1/D-IG4 workflow depth/size cap removal), and gp27 (move the dst-invariants gate check to the heavy tier, which gp19's landing waits on); Step 16 is owned by tillr-storage-plan.md (t5–t7) and pre-graph early design landing by tillr-early-design-landing-plan.md (el1–el6)."
 ---
 
 # The item graph is the whole path, and one pure function decides what comes next - implementation plan
@@ -17,7 +17,7 @@ summary: "Surveyed at commit 05286fd8 (and updated against HEAD 694bbe91 on 2026
 **Design stamped at:** `d8e1566830588deb8814b688668221ccbd3714ff`
 **Tree surveyed at:** `05286fd8` (2026-12-03)
 
-In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`OQ-GP8`](./tillr-graph-is-the-path.md#OQ-GP8) was closed on 2026-12-20 as a designer's decision; its build (`D-HRA1`–`D-HRA3`) is owned by [`heavy-red-attribution-and-fixer-dedup.md`](./heavy-red-attribution-and-fixer-dedup.md), so no task here carries it. [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP25`](./tillr-graph-is-the-path.md#D-GP25) and [`D-GP27`](./tillr-graph-is-the-path.md#D-GP27) through [`D-GP31`](./tillr-graph-is-the-path.md#D-GP31), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
+In [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md), [`OQ-GP1`](./tillr-graph-is-the-path.md#OQ-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) through [`OQ-GP7`](./tillr-graph-is-the-path.md#OQ-GP7), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), and [`R-GP2`](./tillr-graph-is-the-path.md#R-GP2) are **owner rulings** (with [`OQ-GP2`](./tillr-graph-is-the-path.md#OQ-GP2) closed as superseded by [`tillr-storage.md`](./tillr-storage.md)). [`OQ-GP8`](./tillr-graph-is-the-path.md#OQ-GP8) was closed on 2026-12-20 as a designer's decision; its build (`D-HRA1`–`D-HRA3`) is owned by [`heavy-red-attribution-and-fixer-dedup.md`](./heavy-red-attribution-and-fixer-dedup.md), so no task here carries it. [`D-GP1`](./tillr-graph-is-the-path.md#decision-ledger) through [`D-GP25`](./tillr-graph-is-the-path.md#D-GP25) and [`D-GP27`](./tillr-graph-is-the-path.md#D-GP27) through [`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), together with the task cuts, package boundaries, and internal interfaces in this plan, are **designer engineering decisions**, which the owner may overturn.
 
 ## Ground truth on HEAD (`05286fd8`)
 
@@ -213,30 +213,148 @@ Execute the pure policy-table slice of [Section 13](./tillr-graph-is-the-path.md
   - **c2:** Rule row 19 in `tools/tillr-drain/internal/graphpolicy/` detects identical repeats (cause + normalized evidence key matching any earlier ending in the chain, including `join` conflicts) and routes to a `design answer` diagnosis node whose repeated instruction is refused as `missing-output`, wired through `tools/tillr-drain/internal/graphwire/`.
   - **c3:** Unit tests in `internal/graphpolicy` and `internal/graphwire` cover rule rows 16–19 (including a claim with no recorded backend, a stated and an unstated reopening, and rows 17 and 18 on a resume added in the same call), the backend recorded at a claim, uncounted refusal cycles, ending totality including the endings of a `backend move`, and `graphstore` check conformance; `TestArchitecture` and `just pack-sync` pass without breaking existing `drain/` tests.
 
-### Task gp9a: Wire the graph-driven fog-node dispatcher beside legacy paths in `tools/tillr-drain/`
+### Task gp9g: Build the fog-node dispatcher core and its `graphwire` helpers
 
-Execute the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (designer engineering decision, 2026-12-06; the owner may overturn it):
-- Add fog-node selection and claim/dispatch orchestration in a new `tools/tillr-drain/internal/fogdispatch/` package (with `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`) and any supporting claim/list helpers in `tools/tillr-drain/internal/graphwire/`, invoked statelessly from existing `tools/tillr-drain/drain/` files via `graphwire.Writer{Path: l.cfg.Store}`. Do **not** add fields or mutexes to `struct Loop` (currently at `maxLoopFields = 148`, `maxLoopMutexes = 22`) and do **not** add new non-test `.go` files to `drain/` (`drainAllowlist`).
-- Claim and execute ready fog nodes of kinds `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` from `graphstore` (resuming the producer session and delivering refusal/conflict output by [the landing call's delivery forms](../reference/tillr-landing-call.md#43-delivery-forms), with `KindTakeIn` performing trunk take-in; `KindJoin` row-28 dispatch and retirement of the pre-Step-3 `SpliceReconcileStage` / `graph_revisions` splice follow in `gp24`).
-- When a take-in or land attempt ends `conflict`, compute `Facts.ConflictWriters` ([`D-GP29`](./tillr-graph-is-the-path.md#D-GP29)) and pass it to the policy: for each done node that may write, list the paths changed between the item-branch head it was claimed on and the head it recorded, and keep the nodes that touch a conflicting path. Record both heads in the node's execution data when the dispatcher runs it; leave out a node with no recorded heads. Try the model-free repairs in `routeConflict` (pack-mirror repair and mechanical rebase) before recording a `conflict` ending.
-- Supply the facts [rows 16–18](./tillr-graph-is-the-path.md#rows-16-18) read ([`D-GP30`](./tillr-graph-is-the-path.md#D-GP30)) and record the backend each agent node runs on in its claim, including in `recordGraphEnding` ([`drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)).
-  - `Facts.BackendReopens` holds every closed backend, with the time from the run's stated ending (`ReopenAt` in [`ending_record.go`](../../tools/tillr-run/run/ending_record.go), which nothing reads today) or the quota probe. Add the backend before evaluating a `backend-closed` ending. Remove it when its stated time passes, or when a probe finds it open.
-  - `Facts.NextBackend` never names a backend in `BackendReopens`.
-  - When a resume cannot be claimed because its session is gone, set `Facts.SessionUnavailable` for the node that ran the session and evaluate again.
-  - Do not claim a resume that a row 17 wait names.
-- Evaluate a passed `KindGateRun` with the row 8 facts from the `graphwire` helper that `gp12d` adds ([`D-GP31`](./tillr-graph-is-the-path.md#D-GP31)). If this task lands first, `gp12d` makes that call.
-- Wire the dispatcher **beside** the existing legacy paths without deleting any legacy path yet, so all existing `drain/` tests stay green until `gp9b`–`gp9f` retire each legacy subsystem one by one. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+First of the five parts of the dispatcher cutover in [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27; the owner may overturn it). It adds tested code that no `drain/` file calls yet.
+
+**Graph-driven item** *(coined here)*: an item whose nodes of the seven kinds `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` are run by the dispatcher. It is not merely an item that has a graph: the drain already records a graph for items whose work the legacy paths do.
+
+**Already on the tree; reuse, do not rebuild:**
+- `Writer.Execute` in [`graphwire/wire.go`](../../tools/tillr-drain/internal/graphwire/wire.go) claims a fog node, writes one execution note, and ends the node. It skips the claim when the node is already fixed, so it also finishes a node claimed earlier.
+- `ReadyNodes` in [`graphstore/ready.go`](../../tools/tillr/graphstore/ready.go) lists ready fog nodes in rank order and skips items held by an inter-item edge.
+- `recordFact` and `ReadQueue` in [`graphwire/queue.go`](../../tools/tillr-drain/internal/graphwire/queue.go) write and read durable facts. `Policy()` in `wire.go` declares the fact kinds the store accepts.
+
+**Build, in this order:**
+1. In `graphwire`, add `Writer.Claim`, which claims a ready fog node **before** its run starts and records the seat, backend, model, and effort in the claim's `Chosen`. It writes the run id and the item-branch head the run starts from as an execution note (`graphstore.NoteSegment`).
+2. Add the end head to `Execution`, and the start and end heads to `Stage`, and write them in the execution note. `ClaimRecord` and `NoteRecord` in [`graphstore/graph.go`](../../tools/tillr/graphstore/graph.go) have no field for a Git head, so keep the heads in the note's text and put the one function that reads them back beside the one that writes them. A note without heads reads as "not recorded", never as an error.
+3. Add a fact kind for the graph-driven item to `Policy()`, beside the trunk facts. Its subject is the item id. Its value is the **start node** *(coined here)*: the node after which the dispatcher takes over, or empty for the whole graph. Add a function that records it and one that reads it.
+4. Add `tools/tillr-drain/internal/fogdispatch/`, with a `doc.go` declaring `// tillr-arch: layer=3 imports=graphpolicy,graphwire`. It holds no state between calls and has two functions:
+   - **Select** is pure. It takes the queue (for rank order and inter-item edge holds via `graphstore.ReadyNodes`), the graphs, the graph-driven facts, the kinds that have a runner, the waits, and the nodes running now. It returns at most one node per item: a ready fog node, or a claimed node that has not ended and is not running (a run lost to a restart). It returns nothing for an item without the fact, for an item that already has a node running, for a node that a wait names, or for a node that does not follow the start node by edges or premises.
+   - **Run** takes one selected node, a runner for each kind, and a facts function. It claims the node (unless it is already claimed), calls the runner, asks the facts function for `graphpolicy.Facts` given the node and its result, then finishes the node and evaluates the policy with those facts. When the runner returns an error, the node stays claimed with no ending, and a later selection runs the same node again ([`D-GP3`](./tillr-graph-is-the-path.md#decision-ledger)).
+
+**Traps:**
+- Do not select every ready fog node. Graphs recorded beside the legacy paths keep ready `resume-of-…` and `gate-after-…` nodes whose work a legacy path has already done.
+- Do not recognize a graph-driven item by its nodes' `Rule`: the template nodes that `Seed` adds have an empty one.
+- Do not edit `drain/` in this task. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9
 - **Seat:** build
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run 'TestFogNodeDispatcher|TestBackendMove|TestIdenticalRepeatDiagnosis'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/...`
+- **Criteria:**
+  - **c1:** `TestClaimBeforeRun` in `internal/graphwire` proves that a claim made before a run records the seat, backend, model, effort, run, and start head, that finishing the node adds its end head, that both heads read back, and that a note without heads reads as not recorded.
+  - **c2:** `TestSelect` in `internal/fogdispatch` proves each rule of **Select**, including an item without the fact, a node before the start node, a node that a wait names, a kind with no runner, and a claimed node whose run was lost.
+  - **c3:** `TestRun` in `internal/fogdispatch`, with fake runners over a real store, proves that the claim is stored before the runner is called, that the policy receives the facts function's facts, and that a runner error leaves the node claimed with no ending.
+  - **c4:** `go test -list` names the three tests (`go test -run` also passes when no test matches), and `TestArchitecture` and `just pack-sync` pass with no change under `drain/`.
+
+### Task gp9h: Run take-in, gate run, and land attempt nodes from the drain
+
+Second part of the dispatcher cutover ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27; the owner may overturn it). Items reach it only through a switch that is off by default.
+
+**Where to wire it:**
+1. Add a switch to `LoopConfig` ([`drain/loop.go`](../../tools/tillr-drain/drain/loop.go)), off by default. When it is on, an item whose first attempt starts is seeded through `Writer.Seed` and gets the graph-driven fact with an empty start node. The dispatcher serves every item that has the fact, whatever the switch says, so turning it off strands nothing.
+2. Call the dispatcher from `scanAndLaunch` ([`drain/start_coordinator.go`](../../tools/tillr-drain/drain/start_coordinator.go)), after its stop and hold checks and **before** its early return for an empty candidate list. Pass `graphwire.Writer{Path: l.cfg.Store}`. Skip a finished, faulted, or paused item, as `findLaunchableRuns` does.
+3. Run each node on its own goroutine, counted by the existing `l.stageLaunch.LaunchWG` and marked in the existing `l.stageLaunch.Launch`. Derive the run id from the item and node ids, so the mark also shows which nodes are running. Node ids contain `/`, which the run id must replace. When a node ends, call `signalLaunchWake` so its successor does not wait for the poll.
+4. The gate runner calls `Steps.Gate`, and the land runner calls `Steps.Land` and then `completeItem` ([`drain/workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go)). Neither goes through `refuse` or `conflictFix`, which also start the legacy repair. Record a refusal's checks and evidence in the form `RecordGateRefusal` uses.
+5. The take-in runner brings the current trunk into the item branch. Before a take-in or land attempt ends `conflict`, try the model-free repairs of `routeConflict` ([`drain/conflict.go`](../../tools/tillr-drain/drain/conflict.go)): the pack-mirror repair (`repairMirrorOnlyConflict`) and the mechanical rebase (`mechanicalRebaseFromTree`). Split them out of `routeConflict` so that both callers share them. A `conflict` ending records the conflicting paths.
+
+**Keep the legacy paths off a graph-driven item:**
+- Where `finishWorkflow` ([`drain/workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go)) returns `false` to hand a committed candidate to legacy admission, a graph-driven item instead records the ending of its last stage and leaves the lane in place for the dispatcher.
+- The planner ([`internal/planner/plan.go`](../../tools/tillr-drain/internal/planner/plan.go)) stages no attempt, returned worker, or conflict fix for a graph-driven item that has a node of the seven kinds not yet done.
+- The stages of the item's own workflow, its joins, and its judges stay with the legacy walk, which records them through `Writer.Record`.
+
+**Traps:**
+- A claimed land attempt can be run again after a restart. Check first whether the candidate is already on the trunk, and if it is, end the node as landed.
+- `struct Loop` is at its ceiling (`maxLoopFields = 148`, `maxLoopMutexes = 22`) and `drainAllowlist` admits no new non-test domain file in `drain/`. `LoopConfig` has no ceiling.
+- Until `gp9i` and `gp9a` add the other runners, a refusal or conflict stops at a fog node with no runner. That is why the switch stays off.
+- Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9g
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run '^TestFogCommandNodes$|^TestTakeInGateLandNodes$'`
+- **Criteria:**
+  - **c1:** `TestFogCommandNodes` in `./drain` proves that with the switch on, a committed candidate goes through its gate run and land attempt nodes to a landed item, each claimed before it runs, while no legacy gate, landing, or new attempt starts for it.
+  - **c2:** `TestFogCommandNodes` proves that a graph-driven item keeps being dispatched after the switch is turned off, that an item without the fact stays on the legacy paths, and that a claimed land attempt whose candidate is already on the trunk ends as landed without a second landing.
+  - **c3:** `TestFogCommandNodes` proves, on a real Git repository, that a conflict the mechanical rebase can repair records no `conflict` ending, and that one it cannot repair records the conflicting paths.
+  - **c4:** `go test -list '^TestFogCommandNodes$'` names `TestFogCommandNodes`, the full `./drain` suite passes with the switch off, and `TestArchitecture` and `just pack-sync` pass with no new `Loop` field, mutex, or non-test `drain/` file.
+
+### Task gp9i: Run resume and design answer nodes from the drain
+
+Third part of the dispatcher cutover ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27; the owner may overturn it). It adds two agent runners to the wiring from `gp9h`; the switch stays off by default.
+
+1. **Resume.** Find the producer's session from the run recorded on the node being resumed, with `readStartedWorkForRun` and `captureLandedWorkerSession` ([`drain/worker_session.go`](../../tools/tillr-drain/drain/worker_session.go)). Deliver the refusal, conflict, or instruction in the node's brief by [the landing call's delivery forms](../reference/tillr-landing-call.md#43-delivery-forms).
+2. **Design answer.** Run the design seat on the item branch with the node's brief. Its stated ending carries the instruction or the objection that rows 12 and 19 read. This task does not land an answer ahead of its item; the [early design landing plan](./tillr-early-design-landing-plan.md) owns that.
+3. **Both.** Start the run through `Steps.Run`, under the same running-agent limit as a legacy launch. Claim with the backend the run uses, and record the head before and after it. `recordGraphEnding` ([`drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)) passes the same backend and start/end heads for the workflow's own stages; without them, the worker that built the item could never be named as a conflict's writer.
+4. **`Facts.ConflictWriters`** ([`D-GP29`](./tillr-graph-is-the-path.md#D-GP29)). When a take-in or land attempt ends `conflict`, take each done node that may write, list the paths changed between its two recorded heads, and keep the nodes that touch a conflicting path. Leave out a node with no recorded heads.
+
+**Traps:**
+- `workerSessionReason` ([`drain/worker_session.go`](../../tools/tillr-drain/drain/worker_session.go)) can say that the session is gone. Leave that resume unclaimed: `gp9a` turns it into a backend move.
+- A run can state the next actor `seat` or `trunk`. In [`graphpolicy/policy.go`](../../tools/tillr-drain/internal/graphpolicy/policy.go), `objection` treats any `NextActor` other than `"design"`, `"owner"`, or `"tooling"` as an item id under row 14, so `"seat"` or `"trunk"` would wait on an item that does not exist. Map both to `"design"` before evaluating.
+- Respect the `Loop` and `drainAllowlist` limits of `gp9h` and `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9h
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run '^TestFogAgentNodes$|^TestFogCommandNodes$'`
+- **Criteria:**
+  - **c1:** `TestFogAgentNodes` in `./drain`, with a fake `Steps.Run`, proves that a gate refusal resumes the producer's session with the refusal's evidence, and that a design objection runs the design seat, whose instruction then resumes the producer.
+  - **c2:** `TestFogAgentNodes` proves that `ConflictWriters` names the node that changed the conflicting path, including a stage the legacy walk recorded, and omits a node with no recorded heads.
+  - **c3:** `TestFogAgentNodes` proves that a stated next actor of `seat` or `trunk` adds a design answer and no wait on an item, and that a resume whose session is gone is left unclaimed.
+  - **c4:** `go test -list '^TestFogAgentNodes$'` names `TestFogAgentNodes`, the full `./drain` suite passes with the switch off, and `TestArchitecture` and `just pack-sync` pass.
+
+### Task gp9a: Wire the graph-driven fog-node dispatcher beside legacy paths in `tools/tillr-drain/`
+
+Complete the fog-node dispatcher cutover slice of [Section 13](./tillr-graph-is-the-path.md#13-migration-order) Step 9 (designer engineering decision, 2026-12-06, split by [`D-GP32`](./tillr-graph-is-the-path.md#D-GP32) on 2026-12-27; the owner may overturn both). `gp9g` adds the dispatcher core and its claim helpers, `gp9h` wires the take-in, gate, and landing nodes, and `gp9i` wires resumes, design answers, and `Facts.ConflictWriters` (all three precede this task; do not rebuild them). This task adds the last two runners and the backend facts, then proves the whole path:
+- **Rewrite runner.** Run a `KindRewrite` node on the design seat in the item branch, with the commit check a legacy rewrite passes. Record the committed definition with `Writer.ReviseDefinition`, so that `DefinitionInForce` returns it for the template nodes that follow.
+- **Backend move runner.** Run a `KindBackendMove` node as the kind of node it continues, in a new session on the backend the policy chose, with the brief the move carries. `KindJoin` dispatch and the retirement of `SpliceReconcileStage` follow in `gp24`.
+- Supply the facts [rows 16–18](./tillr-graph-is-the-path.md#rows-16-18) read ([`D-GP30`](./tillr-graph-is-the-path.md#D-GP30)) through the facts function from `gp9h`:
+  - `Facts.BackendReopens` holds every closed backend, with the time from the run's stated ending (`ReopenAt` in [`ending_record.go`](../../tools/tillr-run/run/ending_record.go), which nothing in `tools/tillr-drain/` reads today) or the quota probe. `readInfrastructureClosedFrom` ([`drain/planner_bridge.go`](../../tools/tillr-drain/drain/planner_bridge.go)) already returns the closed backends that `startClosedProbeActor` ([`drain/backend_availability.go`](../../tools/tillr-drain/drain/backend_availability.go)) probes. Add the backend before evaluating a `backend-closed` ending. Remove it when its stated time passes, or when a probe finds it open.
+  - `Facts.NextBackend` never names a backend in `BackendReopens`.
+  - When a resume cannot be claimed because its session is gone, set `Facts.SessionUnavailable` for the node that ran the session and evaluate again.
+  - Do not claim a resume that a row 17 wait names.
+- Evaluate a passed `KindGateRun` with the row 8 facts from the `graphwire` helper that `gp12d` adds ([`D-GP31`](./tillr-graph-is-the-path.md#D-GP31)). If this task lands first, `gp12d` makes that call.
+- Keep the dispatcher **beside** the legacy paths: delete none, and leave the switch from `gp9h` off by default. `gp9j` turns it on, and `gp9b`–`gp9f` then retire each legacy subsystem one by one. Do **not** add fields or mutexes to `struct Loop` or new non-test domain `.go` files to `drain/`. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+**New tests in `./drain`; none of the three exact test functions exists yet** (existing `TestBackendMove*` tests in [`drain/backend_move_test.go`](../../tools/tillr-drain/drain/backend_move_test.go) cover legacy parallel-restart failover, not fog-node moves). Each turns the switch on, runs the drain with a fake `Steps.Run`, and starts from the `restartGraphFixture` and `graphPass` helpers in [`drain/workflow_restart_test.go`](../../tools/tillr-drain/drain/workflow_restart_test.go):
+- `TestFogNodeDispatcher` covers the live rewrite (c2) and, on a real Git repository with two writers, the conflict (c4).
+- `TestBackendMove` covers the closed backend and the lost session (c5).
+- `TestIdenticalRepeatDiagnosis` covers the live half of row 19 (c6). The policy half is already tested in [`graphpolicy/repeat_test.go`](../../tools/tillr-drain/internal/graphpolicy/repeat_test.go); do not repeat those cases.
+
+- **After:** gp9i
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run '^TestFogNodeDispatcher$|^TestBackendMove$|^TestIdenticalRepeatDiagnosis$'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/fogdispatch/` (layer 3) and `tools/tillr-drain/drain/` claim and execute ready fog `KindRewrite`, `KindResume`, `KindTakeIn`, `KindGateRun`, `KindLandAttempt`, `KindDesignAnswer`, and `KindBackendMove` nodes from `graphstore` via `graphwire.Writer` without adding `Loop` fields/mutexes or new `drain/` domain files.
   - **c2:** `TestFogNodeDispatcher` proves that a live rewrite is claimed and dispatched, commits its definition edits on the item branch, and records the revision as the definition in force for the template that follows it. Existing legacy dispatch paths remain intact and existing `drain/` tests stay green.
-  - **c3:** `TestFogNodeDispatcher`, `TestBackendMove`, `TestIdenticalRepeatDiagnosis`, `TestArchitecture`, and `just pack-sync` pass.
+  - **c3:** `TestFogNodeDispatcher`, `TestBackendMove`, `TestIdenticalRepeatDiagnosis`, `TestArchitecture`, and `just pack-sync` pass, and `go test -list '^TestFogNodeDispatcher$|^TestBackendMove$|^TestIdenticalRepeatDiagnosis$'` names all three new tests (`go test -run` also passes when no test matches).
   - **c4:** `TestFogNodeDispatcher` proves, on a real Git repository, that a live conflict resumes the session that last committed the conflicting path rather than a later writer that did not touch it.
   - **c5:** `TestBackendMove` proves that a stated `backend-closed` ending with a reopening time reaches the wait's mover through the live facts, and that a resume whose session is gone is dispatched as a backend move.
+  - **c6:** `TestIdenticalRepeatDiagnosis` proves that a second live ending with the same cause and evidence runs a `diagnose-of-…` design answer and no resume, that a new instruction from it resumes the producer, and that an instruction repeating an earlier one in the chain is refused as missing output by row 19 (`repeatedInstructionBrief`) and dispatched as a resume of the diagnosing session itself.
+
+### Task gp9j: Make every item graph-driven
+
+Last part of the dispatcher cutover ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27; the owner may overturn it). `gp9b` and `gp9c` delete legacy paths, so no item may still depend on them when they land.
+
+1. Turn the switch from `gp9h` on by default.
+2. Adopt the items already in progress. On each pass, before it dispatches, the drain takes every unfinished item that has no graph-driven fact, no live run, and no staged legacy work. It imports the item's missing runs with `Writer.ImportLegacyRuns`, then records the fact with the item's latest ended node as the start node. An item with nothing ended gets an empty start node.
+3. After adopting an item, evaluate the policy (`Writer.Apply`), so that a start node with no successor gets one.
+
+**Traps:**
+- Leave old ready fog nodes where they are. The policy adds a successor to any ended node that lacks one, so a removed node would come back. The start node already keeps the dispatcher off them.
+- Leave a held, faulted, or paused item alone: adopting it must not release it.
+- An item whose legacy run is live is adopted on a later pass, once that run and its settlement are finished.
+- Existing `./drain` tests that assert a legacy path set the switch off explicitly, until `gp9b`–`gp9f` migrate or delete them. Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
+
+- **After:** gp9a
+- **Seat:** build
+- **Waits on questions:** none
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run '^TestGraphAdoption$|^TestFogNodeDispatcher$|^TestBackendMove$|^TestIdenticalRepeatDiagnosis$'`
+- **Criteria:**
+  - **c1:** `TestGraphAdoption` in `./drain` proves that an item refused by its gate under the legacy path is adopted, resumes its producer through the dispatcher, and lands, and that an older ready fog node in its graph is never run.
+  - **c2:** `TestGraphAdoption` proves that an item with a live legacy run is adopted only after the run settles, that a held item stays held, and that a second pass or a restart adopts nothing twice.
+  - **c3:** The switch is on by default, `go test -list '^TestGraphAdoption$'` names `TestGraphAdoption`, and the full `./drain` suite, `TestArchitecture`, and `just pack-sync` pass.
 
 ### Task gp9b: Retire the deferred legacy gate-refusal dispatch path
 
@@ -244,7 +362,7 @@ Execute the gate-refusal legacy-retirement slice of [Section 13](./tillr-graph-i
 - Delete the deferred Step 7 legacy gate-refusal dispatch path in [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/): `gateBuildReturn` and `gateBuildSession` (`drain/worker_session.go`, `drain/events.go`, `drain/plan.go`, `drain/loop.go`), the gate-refusal branch of `returnedBrief` (`drain/returned.go`), and the `moveLaneOntoTip` rebase inside `handleUndeclaredAtTipGateRefusal` (`drain/trunk.go`, now handled by `KindTakeIn` fog-node dispatch while keeping `moveLaneOntoTip` only for non-gate callers still in use).
 - Migrate affected `drain/` gate-refusal tests onto the `gp9a` fog-node dispatcher (`KindGateRun` -> `KindTakeIn` / `KindResume`). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp0b, gp9a
+- **After:** gp0b, gp9j
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestGateRefusalPolicyRow9|TestGateRefusalCheckRemovedAtTip|TestGateRefusalMixedTipChecks|TestFogNodeDispatcher'`
@@ -258,7 +376,7 @@ Execute the design-conflict legacy-retirement slice of [Section 13](./tillr-grap
 - Delete the deferred Step 8 legacy design-conflict dispatch path across [`tools/tillr-drain/drain/`](../../tools/tillr-drain/drain/) and [`tools/tillr-drain/internal/desk/`](../../tools/tillr-drain/internal/desk/): `conflictDesignWorkflow` (`drain/workflow_defaults.go`, `drain/plan.go`), `conflictDesignMarks` and `designRepeatOf` (`internal/desk/design_repeat.go`, `drain/desk_bridge.go`, `drain/workflow.go`, `drain/design_repeat.go`, `drain/design_unanswered.go`, and the legacy design-repeat calls in `drain/split.go`).
 - Migrate affected `drain/` design-conflict and repeat tests (`design_repeat_test.go`, `design_unanswered_test.go`, `conflict_answer_settle_test.go`, `split_test.go`) onto `KindDesignAnswer` fog-node dispatch (rule rows 12 and 19). Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
-- **After:** gp9a
+- **After:** gp9j
 - **Seat:** build
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain -run 'TestDesignAnswerNode|TestIdenticalRepeatDiagnosis|TestFogNodeDispatcher'`
