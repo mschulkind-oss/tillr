@@ -586,11 +586,21 @@ func isAncestorFast(dir, ancRev, descRev string) (isAnc bool, certain bool) {
 		return false, false
 	}
 	ancSHA, ok := resolveCommitSHA(gitDir, commonDir, ancRev)
-	if !ok || !isLooseCommit(commonDir, ancSHA) {
+	if !ok {
+		return false, false
+	}
+	if _, ok := cachedCommitParents.get(commonDir, ancSHA, func() ([]string, bool) {
+		return readLooseCommitParents(commonDir, ancSHA)
+	}); !ok {
 		return false, false
 	}
 	descSHA, ok := resolveCommitSHA(gitDir, commonDir, descRev)
-	if !ok || !isLooseCommit(commonDir, descSHA) {
+	if !ok {
+		return false, false
+	}
+	if _, ok := cachedCommitParents.get(commonDir, descSHA, func() ([]string, bool) {
+		return readLooseCommitParents(commonDir, descSHA)
+	}); !ok {
 		return false, false
 	}
 	if ancSHA == descSHA {
@@ -603,7 +613,9 @@ func isAncestorFast(dir, ancRev, descRev string) (isAnc bool, certain bool) {
 	for ; len(queue) > 0 && steps < maxSteps; steps++ {
 		cur := queue[0]
 		queue = queue[1:]
-		parents, ok := readLooseCommitParents(commonDir, cur)
+		parents, ok := cachedCommitParents.get(commonDir, cur, func() ([]string, bool) {
+			return readLooseCommitParents(commonDir, cur)
+		})
 		if !ok {
 			return false, false
 		}
