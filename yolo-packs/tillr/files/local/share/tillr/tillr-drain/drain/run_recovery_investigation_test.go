@@ -45,7 +45,7 @@ func TestRunRecoveryHeldStatesAdmit(t *testing.T) {
 					if reason == ReasonRunUnjudged {
 						state, cause, exitCode = run.StateTimedOut, run.EndTimeLimit, nil
 					}
-					return applyTerminal(tx, run.Record{RunID: runID, ItemID: id, LaneID: "lane-1", Backend: "fixture", State: state, EndCause: cause, ExitCode: exitCode, StartedAt: at.Add(-2*time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339)})
+					return applyTerminal(tx, run.Record{RunID: runID, ItemID: id, LaneID: "lane-1", Backend: "fixture", State: state, EndCause: cause, ExitCode: exitCode, StartedAt: at.Add(-2 * time.Second).Format(time.RFC3339), FinishedAt: at.Add(-time.Second).Format(time.RFC3339)})
 				})
 			}
 			plan := planRecovery()
@@ -134,7 +134,7 @@ func TestRunRecoveryHeldStatesAdmit(t *testing.T) {
 				t.Fatalf("fresh dispatch after investigation: %+v", d)
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				return applyTerminal(tx, run.Record{RunID: next.RunRequest.RunID, ItemID: id, LaneID: "lane-1", Backend: "fixture", State: run.StateTimedOut, EndCause: run.EndTimeLimit, StartedAt: at.Add(time.Second).Format(time.RFC3339), FinishedAt: at.Add(2*time.Second).Format(time.RFC3339)})
+				return applyTerminal(tx, run.Record{RunID: next.RunRequest.RunID, ItemID: id, LaneID: "lane-1", Backend: "fixture", State: run.StateTimedOut, EndCause: run.EndTimeLimit, StartedAt: at.Add(time.Second).Format(time.RFC3339), FinishedAt: at.Add(2 * time.Second).Format(time.RFC3339)})
 			})
 			if d := planRecovery().decision; d.Action != ActionHold || strings.Contains(d.Reason, investigation) || d.SupersedesRunID != next.RunRequest.RunID {
 				t.Fatalf("old grant leaked to the next ending: %+v", d)

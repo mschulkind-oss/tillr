@@ -234,6 +234,7 @@
         "drain.run-committed",
         "drain.run-committed-cleared",
         "drain.run-ended-item-closed",
+        "drain.run-recovery-granted",
         "drain.run-released",
         "drain.run-scratch-process",
         "drain.run-superseded",
