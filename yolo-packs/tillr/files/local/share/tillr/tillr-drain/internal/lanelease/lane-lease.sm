@@ -8,11 +8,13 @@ machine lane_lease
     preserved checkouts, and idle lane reclamation so drain/ and statepartition/
     share one verified vocabulary.
 
-state free initial
+actor drain trigger=automatic
+
+state free initial role=idle
   rationale: Lane checkout is idle, unleased, and available for a new worker lease, examination claim, or idle reclamation.
 
 state leased wait owner=drain timeout=30m escalate=free locks=lane_lock
-  rationale: Lane checkout is held by an active writer run under a live lease.
+  rationale: Lane checkout is held by an active writer run. The drain's lease reaper frees it after its stored expiry.
 
 state retaining-candidate
   rationale: Lane checkout retains a finished run's unlanded candidate awaiting gate, verify, or landing (no-expiry retention lease).
@@ -27,7 +29,7 @@ state preserved
   rationale: Lane checkout is preserved for inspection or failure recovery and excluded from ordinary worker dispatch until released or re-examined.
 
 state reclaiming
-  rationale: Idle ended-item lane row is mid-reclamation prior to deletion from the lanes table.
+  rationale: Idle ended-item lane row is mid-reclamation inside a single write transaction, not a persisted fault awaiting recovery.
 
 state reclaimed terminal
   rationale: Ended-item lane row has been deleted from the lanes table; no outgoing transitions are permitted.
@@ -242,8 +244,9 @@ subsystem examination_and_post_gate_review
 
 subsystem idle_lane_reclamation
   rationale:
-    Reclaims idle ended-item lane rows through free -> reclaiming -> reclaimed
-    (deleting the row) or aborts back to free if reclamation cannot complete.
+    ReclaimIdleLane deletes an idle ended-item lane row in the same transaction
+    that marks it reclaiming. It skips retired rows. The abort transition is
+    available to the router but is not a drain sweep for parked rows.
 
   from free on begin_reclaim -> reclaiming
     guard   LaneEligibleForReclaim
@@ -263,4 +266,4 @@ subsystem idle_lane_reclamation
     effect  RestoreReclaimingLaneToFree
     actor   drain
     witness "LeaseEpoch > prev"
-    code    "ReclaimIdleLane in tools/tillr-run/run/machines.go"
+    code    "RestoreReclaimingLaneToFree in tools/tillr-drain/internal/lanelease/tx_handlers.go"

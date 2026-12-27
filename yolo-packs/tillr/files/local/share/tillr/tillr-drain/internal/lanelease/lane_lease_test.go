@@ -2,12 +2,21 @@ package lanelease
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statemachine"
+	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tools/statemap/check"
 )
 
 type stubHandlers struct {
@@ -323,6 +332,138 @@ func TestLeasedHoldsLaneLock(t *testing.T) {
 		if got := st.HeldLocks(); got != nil {
 			t.Fatalf("%s.HeldLocks() = %v, want nil", st, got)
 		}
+	}
+}
+
+func TestLaneLeaseLivenessRejectsMissingTimeoutExit(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile("lane-lease.sm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const timedLease = "state leased wait owner=drain timeout=30m escalate=free locks=lane_lock"
+	if strings.Count(string(source), timedLease) != 1 {
+		t.Fatalf("expected one timed lease declaration: %q", timedLease)
+	}
+	mutant := strings.Replace(string(source), timedLease, "state leased locks=lane_lock", 1)
+	path := filepath.Join(t.TempDir(), "lane-lease.sm")
+	if err := os.WriteFile(path, []byte(mutant), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "run", "-C", "../../../statemap", "./cmd/statemap", "check", "--liveness", "--json", path)
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("mutant check: %v, want exit 1; output: %s", err, out)
+	}
+	var result check.Result
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatalf("decode check result: %v; stdout: %s; stderr: %s", err, out, exit.Stderr)
+	}
+	for _, d := range result.Diagnostics {
+		if d.Rule == check.RuleLockLiveness && strings.Contains(d.Message, `lock-holding state "leased" requires a timed wait`) {
+			return
+		}
+	}
+	t.Fatalf("mutant diagnostics = %+v, want SM007 for leased's missing timeout", result.Diagnostics)
+}
+
+func TestLaneLeaseTimeoutSettlesBeforeReclaim(t *testing.T) {
+	ctx := t.Context()
+	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "tillr.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	started := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	claim := func(laneID string, timeout time.Duration) (epoch, expiry int64) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			expiry, err = run.ClaimLease(ctx, tx, run.Request{
+				RunID: laneID + "-run", ItemID: "item_042", LaneID: laneID, Backend: "muse",
+				Command: []string{"/bin/true"}, WorkingDir: ".", TimeoutMS: int(timeout.Milliseconds()),
+			}, laneID, started)
+			if err != nil {
+				return err
+			}
+			_, h, err := ReadTxSnapshot(tx, laneID, "")
+			if err != nil {
+				return err
+			}
+			epoch = h.Epoch
+			return nil
+		}); err != nil {
+			t.Fatalf("claim %s: %v", laneID, err)
+		}
+		return epoch, expiry
+	}
+	expiredEpoch, expiry := claim("expired", time.Minute)
+	liveEpoch, liveExpiry := claim("live", time.Hour)
+	now := time.UnixMilli(expiry)
+	write := func(f func(*store.Tx) error) {
+		t.Helper()
+		if err := s.WriteTx(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(func(tx *store.Tx) error {
+		releases, err := run.ReapExpiredLeases(ctx, tx, now)
+		if err != nil {
+			return err
+		}
+		if len(releases) != 1 || releases[0].LaneID != "expired" || releases[0].Reason != run.ReasonLeaseExpired || releases[0].Result != run.ReleaseReleased || !releases[0].TerminalRecord {
+			t.Fatalf("releases = %+v, want the expired lease and its terminal run record only", releases)
+		}
+		return nil
+	})
+
+	// The lane is now free, so only the old generation should reject this move.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := run.TransitionLane(tx, "expired", run.LaneRetentionFree, run.LaneRetentionReclaiming, expiredEpoch, nil, nil, now)
+		return err
+	})
+	var refusal *statemachine.RefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != "row is not at the expected state and generation" {
+		t.Fatalf("reclaim with pre-reap generation: %v, want generation refusal", err)
+	}
+	write(func(tx *store.Tx) error {
+		st, h, err := ReadTxSnapshot(tx, "expired", "")
+		if err != nil {
+			return err
+		}
+		if st != StateFree || h.Epoch != expiredEpoch+1 || h.CurRunID != nil || h.LeasedUntil != nil {
+			t.Fatalf("expired lane after reap: state=%s epoch=%d holder=%v expiry=%v", st, h.Epoch, h.CurRunID, h.LeasedUntil)
+		}
+		for _, laneID := range []string{"live", "expired"} {
+			deleted, err := run.ReclaimIdleLane(tx, laneID, now)
+			if err != nil {
+				return err
+			}
+			if deleted != (laneID == "expired") {
+				t.Fatalf("reclaim %s: deleted=%t, want only expired lane deleted", laneID, deleted)
+			}
+		}
+		return nil
+	})
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, _, _, _, found, err := run.ReadLaneEpoch(r, "expired")
+		if err != nil {
+			return err
+		}
+		if found {
+			t.Fatal("expired lane survived committed reclamation")
+		}
+		state, epoch, holder, until, _, err := run.ReadLaneEpoch(r, "live")
+		if err != nil {
+			return err
+		}
+		if state != run.LaneRetentionLeased || epoch != liveEpoch || holder == nil || *holder != "live-run" || until == nil || *until != liveExpiry {
+			t.Fatalf("live lease changed: state=%s epoch=%d holder=%v expiry=%v", state, epoch, holder, until)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
