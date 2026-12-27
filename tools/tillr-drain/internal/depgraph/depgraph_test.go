@@ -3,6 +3,7 @@ package depgraph_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,108 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
+
+func TestProjectBlockersNestedSplitKeepsWaitsOutOfActionableLeaves(t *testing.T) {
+	ready := depgraph.WaitItem{State: "in-queue", BuildReady: true}
+	owner := depgraph.WaitItem{State: "in-queue", HoldReason: drainmodel.ReasonQuestionOpen, Mover: "owner"}
+	// Even a build-ready hint cannot override an unresolved hold in the snapshot.
+	design := depgraph.WaitItem{State: "in-queue", HoldReason: drainmodel.ReasonAwaitingReplan, Mover: "designer", BuildReady: true}
+	closed := depgraph.WaitItem{State: "closed", BuildReady: true}
+	graph := depgraph.ItemWaitGraph{
+		Items: map[string]depgraph.WaitItem{
+			"waiter": ready, "parent": ready, "nested": ready, "child": ready,
+			"grandchild": ready, "owner": owner, "design": design,
+			"landed":  {State: drainmodel.StateLanded, BuildReady: true},
+			"settled": {State: "closed", SplitPartSettled: true, BuildReady: true},
+			"closed":  closed, "optional": ready, "done-split": ready,
+		},
+		BlockedBy: map[string][]string{"waiter": {"parent", "done-split"}},
+		RequiredParts: map[string][]string{
+			"parent":     {"nested", "child", "owner"},
+			"nested":     {"grandchild", "landed", "settled", "closed", "design"},
+			"done-split": {"landed"},
+		},
+	}
+	want := []depgraph.RootBlocker{
+		{ItemID: "child", Path: []string{"waiter", "parent", "child"}, Item: ready, SplitLeaf: true},
+		{ItemID: "closed", Path: []string{"waiter", "parent", "nested", "closed"}, Item: closed, SplitLeaf: true},
+		{ItemID: "design", Path: []string{"waiter", "parent", "nested", "design"}, Item: design, SplitLeaf: true},
+		{ItemID: "grandchild", Path: []string{"waiter", "parent", "nested", "grandchild"}, Item: ready, SplitLeaf: true},
+		{ItemID: "owner", Path: []string{"waiter", "parent", "owner"}, Item: owner, SplitLeaf: true},
+	}
+	got := depgraph.ProjectBlockers(graph, "waiter")
+	if !reflect.DeepEqual(got.Roots, want) {
+		t.Errorf("Roots = %+v, want %+v", got.Roots, want)
+	}
+	if leaves := []depgraph.RootBlocker{want[0], want[3]}; !reflect.DeepEqual(got.ActionableSplitLeaves, leaves) {
+		t.Errorf("ActionableSplitLeaves = %+v, want %+v", got.ActionableSplitLeaves, leaves)
+	}
+	if len(got.Cycles) != 0 {
+		t.Errorf("Cycles = %+v, want none", got.Cycles)
+	}
+}
+
+func TestProjectBlockersSharedRootsUseShortestThenLexicographicPath(t *testing.T) {
+	ready := depgraph.WaitItem{State: "in-queue", BuildReady: true}
+	graph := depgraph.ItemWaitGraph{
+		Items: map[string]depgraph.WaitItem{
+			"start": ready, "a": ready, "z": ready, "via": ready, "short": ready, "tied": ready,
+		},
+		BlockedBy: map[string][]string{
+			"start": {"z", "a", "z"},
+			"a":     {"via", "tied"},
+			"via":   {"short"},
+		},
+		RequiredParts: map[string][]string{"z": {"tied", "short", "tied"}},
+	}
+	want := []depgraph.RootBlocker{
+		{ItemID: "short", Path: []string{"start", "z", "short"}, Item: ready, SplitLeaf: true},
+		{ItemID: "tied", Path: []string{"start", "a", "tied"}, Item: ready, SplitLeaf: true},
+	}
+	for range 2 {
+		got := depgraph.ProjectBlockers(graph, "start")
+		if !reflect.DeepEqual(got.Roots, want) || !reflect.DeepEqual(got.ActionableSplitLeaves, want) || len(got.Cycles) != 0 {
+			t.Fatalf("ProjectBlockers = %+v, want roots and actionable leaves %+v, no cycles", got, want)
+		}
+		slices.Reverse(graph.BlockedBy["start"])
+		slices.Reverse(graph.BlockedBy["a"])
+		slices.Reverse(graph.RequiredParts["z"])
+	}
+}
+
+func TestProjectBlockersReportsCyclesAlongsideOtherRoots(t *testing.T) {
+	ready := depgraph.WaitItem{State: "in-queue", BuildReady: true}
+	graph := depgraph.ItemWaitGraph{
+		Items: map[string]depgraph.WaitItem{
+			"start": ready, "a": ready, "b": ready, "self": ready, "leaf": ready, "ordinary": ready,
+		},
+		BlockedBy: map[string][]string{
+			"start": {"self", "b", "ordinary"},
+			"b":     {"a"},
+			"self":  {"self"},
+		},
+		RequiredParts: map[string][]string{"a": {"leaf", "b", "missing"}},
+	}
+	wantRoots := []depgraph.RootBlocker{
+		{ItemID: "leaf", Path: []string{"start", "b", "a", "leaf"}, Item: ready, SplitLeaf: true},
+		{ItemID: "missing", Path: []string{"start", "b", "a", "missing"}, Missing: true},
+		{ItemID: "ordinary", Path: []string{"start", "ordinary"}, Item: ready},
+	}
+	wantCycles := []depgraph.BlockerCycle{
+		{Members: []string{"a", "b"}, Path: []string{"start", "b"}},
+		{Members: []string{"self"}, Path: []string{"start", "self"}},
+	}
+	got := depgraph.ProjectBlockers(graph, "start")
+	if !reflect.DeepEqual(got.Roots, wantRoots) || !reflect.DeepEqual(got.ActionableSplitLeaves, wantRoots[:1]) {
+		t.Errorf("Projection = %+v, want roots %+v with only leaf actionable", got, wantRoots)
+	}
+	if !reflect.DeepEqual(got.Cycles, wantCycles) {
+		t.Errorf("Cycles = %+v, want %+v", got.Cycles, wantCycles)
+	}
+	if got := depgraph.ProjectBlockers(graph, "leaf"); !reflect.DeepEqual(got, depgraph.BlockerProjection{}) {
+		t.Errorf("ProjectBlockers(unblocked leaf) = %+v, want empty projection", got)
+	}
+}
 
 func parseTestIndex(t *testing.T, rawJSON string) vantage.VantageIndex {
 	t.Helper()

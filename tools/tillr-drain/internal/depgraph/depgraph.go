@@ -1,7 +1,9 @@
 package depgraph
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -11,6 +13,170 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
+
+// ItemWaitGraph is a read-only snapshot. BlockedBy contains only unsatisfied
+// blocking edges; callers resolve edge satisfaction and omit history edges.
+// RequiredParts contains the current required (not optional or replaced) parts.
+// A key in RequiredParts identifies a split parent, even if it has no such parts.
+type ItemWaitGraph struct {
+	Items         map[string]WaitItem
+	BlockedBy     map[string][]string
+	RequiredParts map[string][]string
+}
+
+type WaitItem struct {
+	State            string
+	HoldReason       string
+	Mover            string
+	BuildReady       bool // Positive classification from the caller, not inferred from State.
+	SplitPartSettled bool // For outcomes other than landed that satisfy a required-part wait.
+}
+
+type RootBlocker struct {
+	ItemID    string
+	Path      []string
+	Item      WaitItem
+	Missing   bool
+	SplitLeaf bool
+}
+
+// BlockerCycle reports a mutually blocking group (or a self-loop). Path reaches
+// the group from the requested item; Members lists the group in item ID order.
+type BlockerCycle struct {
+	Members []string
+	Path    []string
+}
+
+type BlockerProjection struct {
+	Roots                 []RootBlocker
+	ActionableSplitLeaves []RootBlocker
+	Cycles                []BlockerCycle
+}
+
+// ProjectBlockers finds the root blockers of start. Roots are sorted by item ID
+// and use the shortest path, with ties broken lexicographically by item ID.
+// A held split leaf stays in Roots with its reason and mover, outside the build subset.
+func ProjectBlockers(graph ItemWaitGraph, start string) BlockerProjection {
+	parts := make(map[string]bool)
+	for _, ids := range graph.RequiredParts {
+		for _, id := range ids {
+			parts[id] = true
+		}
+	}
+
+	// In a BFS with sorted successors, the first path to each item is already
+	// the lexicographically earliest shortest path. Store predecessors until needed.
+	queue := []string{start}
+	parent := map[string]string{start: start}
+	successors := make(map[string][]string)
+	for i := 0; i < len(queue); i++ {
+		id := queue[i]
+		next := blockerSuccessors(graph, id)
+		successors[id] = next
+		for _, target := range next {
+			if _, seen := parent[target]; !seen {
+				parent[target] = id
+				queue = append(queue, target)
+			}
+		}
+	}
+	pathTo := func(id string) []string {
+		p := []string{id}
+		for id != start {
+			id = parent[id]
+			p = append(p, id)
+		}
+		slices.Reverse(p)
+		return p
+	}
+
+	var result BlockerProjection
+	for _, id := range slices.Sorted(maps.Keys(successors)) {
+		if id == start || len(successors[id]) != 0 {
+			continue
+		}
+		it, exists := graph.Items[id]
+		_, split := graph.RequiredParts[id]
+		if exists && split && !drainmodel.IsStaticTerminalState(it.State) {
+			continue // An open split parent is not a substitute for its parts.
+		}
+		root := RootBlocker{ItemID: id, Path: pathTo(id), Item: it, Missing: !exists, SplitLeaf: exists && parts[id] && !split}
+		result.Roots = append(result.Roots, root)
+		if root.SplitLeaf && it.BuildReady && it.HoldReason == "" && !it.SplitPartSettled && !drainmodel.IsStaticTerminalState(it.State) {
+			result.ActionableSplitLeaves = append(result.ActionableSplitLeaves, root)
+		}
+	}
+	result.Cycles = blockerCycles(queue, successors, pathTo)
+	return result
+}
+
+func blockerSuccessors(graph ItemWaitGraph, id string) []string {
+	if it, exists := graph.Items[id]; !exists || drainmodel.IsStaticTerminalState(it.State) {
+		return nil // Missing and terminal blockers cannot be moved by stale outgoing edges.
+	}
+	next := slices.Clone(graph.BlockedBy[id])
+	for _, part := range graph.RequiredParts[id] {
+		it := graph.Items[part]
+		if !it.SplitPartSettled && it.State != drainmodel.StateLanded {
+			next = append(next, part)
+		}
+	}
+	slices.Sort(next)
+	return slices.Compact(next)
+}
+
+// blockerCycles uses Tarjan's algorithm to report each cyclic component once.
+// bfs is in shortest-path order, with lexicographic ties.
+func blockerCycles(bfs []string, successors map[string][]string, pathTo func(string) []string) []BlockerCycle {
+	rank := make(map[string]int, len(bfs))
+	for i, id := range bfs {
+		rank[id] = i
+	}
+	index := make(map[string]int)
+	low := make(map[string]int)
+	onStack := make(map[string]bool)
+	var stack []string
+	var cycles []BlockerCycle
+	var visit func(string)
+	visit = func(id string) {
+		index[id] = len(index)
+		low[id] = index[id]
+		stack = append(stack, id)
+		onStack[id] = true
+		for _, target := range successors[id] {
+			if _, seen := index[target]; !seen {
+				visit(target)
+				low[id] = min(low[id], low[target])
+			} else if onStack[target] {
+				low[id] = min(low[id], index[target])
+			}
+		}
+		if low[id] != index[id] {
+			return
+		}
+		var members []string
+		entry := id
+		for {
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[top] = false
+			members = append(members, top)
+			if rank[top] < rank[entry] {
+				entry = top
+			}
+			if top == id {
+				break
+			}
+		}
+		if len(members) > 1 || slices.Contains(successors[id], id) {
+			slices.Sort(members)
+			cycles = append(cycles, BlockerCycle{Members: members, Path: pathTo(entry)})
+		}
+	}
+	visit(bfs[0]) // Every item in bfs is reachable from its first item.
+	slices.SortFunc(cycles, func(a, b BlockerCycle) int { return cmp.Compare(a.Members[0], b.Members[0]) })
+	return cycles
+}
 
 // IndexSource is the read-only document/question index surface required by depgraph.
 // vantage.VantageIndex implements IndexSource directly.
