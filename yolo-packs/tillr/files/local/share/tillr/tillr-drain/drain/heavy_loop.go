@@ -1714,9 +1714,6 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if l.idleFallbackUnchanged(actorCtx, true) {
-				return
-			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
@@ -1731,7 +1728,7 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 				}
 			}
 		}, func(fromFallback bool) bool {
-			return !l.idleFallbackUnchanged(actorCtx, true)
+			return l.trunkProofShouldScan(actorCtx)
 		})
 	}()
 
@@ -1744,31 +1741,49 @@ func (l *Loop) startTrunkProofActor(ctx context.Context, result *LoopResult) fun
 // trunkSweepMarkBefore captures the trunk tip, green ref, and store head that a
 // trunk housekeeping sweep is about to read. Valid is false when a read fails, so
 // the caller runs the sweep without recording it.
-func (l *Loop) trunkSweepMarkBefore(ctx context.Context) (bgactors.SweepMark, bool) {
+func (l *Loop) trunkSweepMarkBefore(ctx context.Context, prev bgactors.SweepMark) (bgactors.SweepMark, bool) {
 	trunk, green, ok := l.readLiveIdleRefs(ctx)
 	if !ok {
 		return bgactors.SweepMark{}, false
 	}
-	seq, err := l.actionableEventHead(ctx)
+	mark := bgactors.SweepMark{Trunk: trunk, Green: green, StartedAt: l.cfg.Now(), Valid: true}
+	if dv, ok := l.currentIdleDataVersion(ctx); ok {
+		mark.DataVersion = dv
+		mark.HasDataVersion = true
+		if prev.Valid && prev.HasDataVersion && prev.DataVersion == dv {
+			mark.Seq = prev.Seq
+			return mark, true
+		}
+	}
+	seq, err := l.actorEventHead(ctx, trunkSweepRelevantEvent)
 	if err != nil {
 		return bgactors.SweepMark{}, false
 	}
-	return bgactors.SweepMark{Trunk: trunk, Green: green, Seq: seq, StartedAt: l.cfg.Now(), Valid: true}, true
+	mark.Seq = seq
+	return mark, true
 }
 
-// trunkSweepUnchanged reports whether the sweep recorded in prev can be skipped
-// now: the trunk tip and green ref match, no non-telemetry event was appended
-// after prev started, and prev is younger than maxAge. The maxAge bound keeps
-// time-based housekeeping on its poll-interval cadence.
-func (l *Loop) trunkSweepUnchanged(ctx context.Context, prev, now bgactors.SweepMark, maxAge time.Duration) bool {
+// trunkSweepUnchanged reports whether the trunk actor inputs recorded in prev
+// still match. The maxAge bound keeps time-based housekeeping on cadence.
+func (l *Loop) trunkSweepUnchanged(prev, now bgactors.SweepMark, maxAge time.Duration) bool {
 	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green {
 		return false
 	}
 	if now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
-	changed, err := l.hasActionableEventAfter(ctx, prev.Seq)
-	return err == nil && !changed
+	if !now.HasDataVersion || !prev.HasDataVersion || prev.DataVersion != now.DataVersion {
+		return prev.Seq == now.Seq
+	}
+	return true
+}
+
+func (l *Loop) trunkProofShouldScan(ctx context.Context) bool {
+	l.actors.TrunkMu.Lock()
+	prev := l.actors.TrunkSweep
+	l.actors.TrunkMu.Unlock()
+	mark, ok := l.trunkSweepMarkBefore(ctx, prev)
+	return !ok || !l.trunkSweepUnchanged(prev, mark, DefaultFallbackPollInterval)
 }
 
 func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startup bool) error {
@@ -1776,7 +1791,7 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 	defer l.actors.TrunkMu.Unlock()
 	l.actors.TrunkProof.Runs.Add(1)
 
-	mark, markOK := l.trunkSweepMarkBefore(ctx)
+	mark, markOK := l.trunkSweepMarkBefore(ctx, l.actors.TrunkSweep)
 	if startup {
 		if err := l.reconcileLandingCallsForced(ctx); err != nil {
 			return err
@@ -1784,7 +1799,7 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 	} else if err := l.reconcileLandingCalls(ctx); err != nil {
 		return err
 	}
-	if !startup && markOK && l.trunkSweepUnchanged(ctx, l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
+	if !startup && markOK && l.trunkSweepUnchanged(l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
 		// A cleared checkout hold moves no trunk ref, so the unchanged sweep must not hide it.
 		if !l.nonLanding {
 			l.maybeRecoverClearedPushHold(ctx)

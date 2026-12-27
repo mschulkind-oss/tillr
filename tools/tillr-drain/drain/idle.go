@@ -175,6 +175,70 @@ func (l *Loop) hasEventAfterMatching(ctx context.Context, afterSeq int64, match 
 	return found, err
 }
 
+// trunkSweepRelevantEvent reports whether an event can change trunk
+// housekeeping, proof, or landing-call reconciliation inputs. Quota polling and
+// duty/checkpoint telemetry are actor-local noise; quota updates remain
+// actionable for the planner by the separate isIdleTelemetryEvent predicate.
+func trunkSweepRelevantEvent(kind, objectType, phase string) bool {
+	switch kind {
+	case quotaUpdatedKind, CheckpointNotRestartedKind, dutysched.EventDutyDecided:
+		return false
+	}
+	if kind == "drain.heavy-progress" {
+		return phase == "ended"
+	}
+	return !isActionableFrontierAdvisory(kind, objectType)
+}
+
+// gcSweepRelevantEvent keeps GC and worktree collection keyed to lane, run,
+// item, and worktree inputs. Global backend state and actor-local telemetry do
+// not change collection eligibility.
+func gcSweepRelevantEvent(kind, objectType, phase string) bool {
+	if !trunkSweepRelevantEvent(kind, objectType, phase) {
+		return false
+	}
+	switch objectType {
+	case "item", "lane", "run", "worktree":
+		return true
+	}
+	return strings.Contains(kind, "lane") || strings.Contains(kind, "worktree")
+}
+
+// actorEventHead finds the newest event matching an actor-specific frontier.
+// The descending primary-key scan stops at the first match, so ignored tail
+// telemetry is cheap and never causes a full rebuild.
+func (l *Loop) actorEventHead(ctx context.Context, relevant func(kind, objectType, phase string) bool) (int64, error) {
+	if l.cfg.Store == "" {
+		return 0, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return 0, err
+	}
+	defer s.Close()
+	var head int64
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, qErr := r.Query(`SELECT seq, kind, COALESCE(object_type, ''), COALESCE(json_extract(payload,'$.phase'),'') FROM events ORDER BY seq DESC`)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var seq int64
+			var kind, objectType, phase string
+			if scanErr := rows.Scan(&seq, &kind, &objectType, &phase); scanErr != nil {
+				return scanErr
+			}
+			if relevant(kind, objectType, phase) {
+				head = seq
+				return nil
+			}
+		}
+		return rows.Err()
+	})
+	return head, err
+}
+
 // actionableEventHead returns the newest actionable event's seq, or 0 when the
 // store holds none.
 func (l *Loop) actionableEventHead(ctx context.Context) (int64, error) {

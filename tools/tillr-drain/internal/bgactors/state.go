@@ -34,17 +34,22 @@ func (s *Slot) Ensure() {
 // store head is read before the sweep starts, so events appended during the sweep
 // still count as changes for the next tick. Guarded by TrunkMu.
 type SweepMark struct {
-	Trunk, Green string
-	Seq          int64
-	StartedAt    time.Time
-	Valid        bool
+	Trunk, Green   string
+	Seq            int64
+	DataVersion    int64
+	HasDataVersion bool
+	StartedAt      time.Time
+	Valid          bool
 }
 
-// GCSweepMark is the store head of the last completed GC sweep. It is read before
-// the sweep starts so events appended during a sweep trigger the next one. Guarded
-// by GCMu.
+// GCSweepMark is the relevant store head and green ref of the last completed GC
+// sweep. It is read before the sweep starts so events appended during a sweep
+// trigger the next one. Guarded by GCMu.
 type GCSweepMark struct {
+	Green             string
 	Seq               int64
+	DataVersion       int64
+	HasDataVersion    bool
 	StartedAt         time.Time
 	CollectedWorktree bool
 	Valid             bool

@@ -183,6 +183,111 @@ func TestReconcileLandingCallsIgnoresHeavyProgressButReactToCompletion(t *testin
 	}
 }
 
+func TestSweepMarksIgnoreActorNoiseButKeepPlannerQuotaWake(t *testing.T) {
+	f, l := passFixture(t, "sweep-actor-noise")
+	ctx := context.Background()
+	l.cfg.ExitWhenDrained = false
+	now := l.cfg.Now().UTC()
+	l.setIdleState(l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, now))
+	if l.idleState == nil {
+		t.Fatal("could not capture idle state")
+	}
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	trunkMark := l.actors.TrunkSweep
+	gcMark := l.actors.GCSweep
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, ev := range []struct{ kind, objectType string }{
+			{quotaUpdatedKind, "backend"},
+			{"whale.duty.decided", "whale-duty"},
+			{CheckpointNotRestartedKind, "session"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999, ?, ?, 'actor-noise', '{}')`, ev.kind, ev.objectType); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	if isIdleTelemetryEvent(quotaUpdatedKind, "backend") {
+		t.Fatal("quota updates became global idle telemetry; planner/admission would miss quota changes")
+	}
+	if l.idleUnchanged(ctx, now) {
+		t.Fatal("planner idle predicate ignored effective drain.quota-updated event")
+	}
+	if l.trunkProofShouldScan(ctx) {
+		t.Fatal("trunk-proof shouldScan accepted actor noise")
+	}
+	if !l.gcIdleFallbackUnchanged(ctx) {
+		t.Fatal("GC shouldScan accepted actor noise")
+	}
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.actors.TrunkSweep; got != trunkMark {
+		t.Fatalf("trunk sweep mark advanced across actor noise: got %+v want %+v", got, trunkMark)
+	}
+	if got := l.actors.GCSweep; got != gcMark {
+		t.Fatalf("GC sweep mark advanced across actor noise: got %+v want %+v", got, gcMark)
+	}
+}
+
+func TestSweepMarksAdvanceForTrunkLandingLaneAndRunInputs(t *testing.T) {
+	f, l := passFixture(t, "sweep-real-input")
+	ctx := context.Background()
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+
+	heavyCommit(t, f.root, "sweep-real-trunk")
+	if !l.trunkProofShouldScan(ctx) {
+		t.Fatal("trunk-proof shouldScan ignored a real trunk move")
+	}
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if l.actors.TrunkSweep.Trunk == "" {
+		t.Fatal("trunk sweep did not record the moved trunk")
+	}
+
+	beforeCall := l.actors.LandingCallSweep.ActionSeq
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callOffered, "sweep-real-call", landingCall{landingOffer: landingOffer{CallID: "sweep-real-call", Tool: "land"}, ItemID: "sweep-real-input", RunID: "sweep-real-run"}, l.cfg.Now().UTC())
+	})
+	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if l.actors.LandingCallSweep.ActionSeq <= beforeCall {
+		t.Fatal("landing-call reconciliation did not advance for a real call event")
+	}
+
+	beforeGC := l.actors.GCSweep.Seq
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999, 'run.allocate', 'lane', 'sweep-real-lane', '{}')`)
+		return err
+	})
+	if l.gcIdleFallbackUnchanged(ctx) {
+		t.Fatal("GC shouldScan ignored a real lane/run event")
+	}
+	if err := l.runGCStepMode(ctx, &LoopResult{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if l.actors.GCSweep.Seq <= beforeGC {
+		t.Fatal("GC sweep did not advance for a real lane/run input")
+	}
+}
+
 func TestTrunkProofStepSkipsUnchangedAndReusesConflictCache(t *testing.T) {
 	f, l := passFixture(t, "conflict-cache-trunk")
 	ctx := context.Background()

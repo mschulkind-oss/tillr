@@ -1662,9 +1662,6 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
 				return
 			}
-			if l.gcIdleFallbackUnchanged(actorCtx) {
-				return
-			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
@@ -1698,7 +1695,14 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 // gcIdleFallbackUnchanged checks refs because landed worktrees become collectible
 // when refs/tillr/green advances, even if no store row or planning input changes.
 func (l *Loop) gcIdleFallbackUnchanged(ctx context.Context) bool {
-	return l.idleFallbackUnchanged(ctx, true)
+	l.actors.GCMu.Lock()
+	prev := l.actors.GCSweep
+	l.actors.GCMu.Unlock()
+	if !prev.Valid {
+		return l.idleFallbackUnchanged(ctx, true)
+	}
+	mark, ok := l.gcSweepMarkBefore(ctx, prev, true)
+	return ok && gcSweepUnchanged(prev, mark, true, gcSweepFallbackInterval)
 }
 
 // worktreeSnapshotUnblockedPlanner reports whether a refreshed worktree budget
@@ -1731,25 +1735,39 @@ func (l *Loop) runGCMaintenanceStep(ctx context.Context, result *LoopResult, gen
 	return l.runGCStepMode(ctx, result, generation, false)
 }
 
-// storeMaxSeq is the newest actionable event's seq: advisory telemetry such as
-// run.activity heartbeats must not force a GC sweep that changes no input.
-func (l *Loop) storeMaxSeq(ctx context.Context) (int64, error) {
-	return l.actionableEventHead(ctx)
-}
-
-func (l *Loop) gcSweepMarkBefore(ctx context.Context, collectWorktrees bool) (bgactors.GCSweepMark, bool) {
-	seq, err := l.storeMaxSeq(ctx)
+func (l *Loop) gcSweepMarkBefore(ctx context.Context, prev bgactors.GCSweepMark, collectWorktrees bool) (bgactors.GCSweepMark, bool) {
+	_, green, ok := l.readLiveIdleRefs(ctx)
+	if !ok {
+		return bgactors.GCSweepMark{}, false
+	}
+	mark := bgactors.GCSweepMark{Green: green, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}
+	if dv, ok := l.currentIdleDataVersion(ctx); ok {
+		mark.DataVersion = dv
+		mark.HasDataVersion = true
+		if prev.Valid && prev.HasDataVersion && prev.DataVersion == dv {
+			mark.Seq = prev.Seq
+			return mark, true
+		}
+	}
+	seq, err := l.actorEventHead(ctx, gcSweepRelevantEvent)
 	if err != nil {
 		return bgactors.GCSweepMark{}, false
 	}
-	return bgactors.GCSweepMark{Seq: seq, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}, true
+	mark.Seq = seq
+	return mark, true
 }
 
 func gcSweepUnchanged(prev, now bgactors.GCSweepMark, collectWorktrees bool, maxAge time.Duration) bool {
-	if !prev.Valid || !now.Valid || prev.Seq != now.Seq || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
+	if !prev.Valid || !now.Valid || prev.Green != now.Green || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
-	return !collectWorktrees || prev.CollectedWorktree
+	if collectWorktrees && !prev.CollectedWorktree {
+		return false
+	}
+	if now.HasDataVersion && prev.HasDataVersion && now.DataVersion == prev.DataVersion {
+		return true
+	}
+	return prev.Seq == now.Seq
 }
 
 func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation *string, collectWorktrees bool) error {
@@ -1757,7 +1775,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	defer l.actors.GCMu.Unlock()
 	l.actors.GC.Runs.Add(1)
 
-	mark, markOK := l.gcSweepMarkBefore(ctx, collectWorktrees)
+	mark, markOK := l.gcSweepMarkBefore(ctx, l.actors.GCSweep, collectWorktrees)
 	if markOK && gcSweepUnchanged(l.actors.GCSweep, mark, collectWorktrees, gcSweepFallbackInterval) {
 		return nil
 	}
