@@ -68,6 +68,63 @@ func TestStaleFixerAutoCancelOnGreenAdvance(t *testing.T) {
 	}
 }
 
+func TestSettledFaultHeavyRepairSupersededByNewerEpochRetires(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-declared")
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, red)
+
+	if err := heavycadence.FileBestEffortRepairs(ctx, heavycadence.RepairInput{
+		Root:      f.root,
+		StorePath: f.storePath,
+		TrunkRef:  TrunkRef,
+		TipSHA:    red,
+		Checks: []heavy.HeavyCheck{{
+			CheckID: "go-test-tillr-drain",
+			Detail:  "still failing",
+		}},
+		Now: l.cfg.Now().UTC(),
+		FinishedFunc: func(d definition.Definition, state string) bool {
+			return d.IsFinished(state)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var repairID string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT item_id FROM items WHERE item_id LIKE 'heavy-repair-%' ORDER BY item_id LIMIT 1`).Scan(&repairID)
+	})
+	if err := l.holdItemFault(ctx, Candidate{ItemID: repairID, RunID: "run-old-heavy"}, ReasonSettleFailed, "settle failed for obsolete heavy repair"); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		newerID := repairID + "-2"
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,seat,rank,express,updated_at) VALUES(?,?, 'in-queue','build','',0,?)`, newerID, newerID, l.cfg.Now().UnixMilli()); err != nil {
+			return err
+		}
+		return appendEffect(tx, item.AddKind, newerID, map[string]any{"item_id": newerID, "state": "in-queue"}, l.cfg.Now().UTC())
+	})
+
+	if err := l.cancelStaleQueuedHeavyRepairs(ctx); err != nil {
+		t.Fatalf("cancelStaleQueuedHeavyRepairs for settle-failed superseded repair: %v", err)
+	}
+	if got := fixerState(t, f, repairID); got != StateResolvedElsewhere {
+		t.Fatalf("superseded settle-failed heavy repair state = %s, want %s", got, StateResolvedElsewhere)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, held := faults[repairID]; held {
+			t.Fatalf("superseded heavy repair retained settle-failed fault: %+v", faults[repairID])
+		}
+		return nil
+	})
+}
+
 func TestStaleHeavyRepairAutoResolvesAfterGreenAdvancesPastTarget(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-declared")

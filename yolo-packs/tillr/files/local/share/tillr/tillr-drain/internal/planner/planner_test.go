@@ -81,6 +81,66 @@ func TestPriorConflictDesignEndedOnTrunk(t *testing.T) {
 	}
 }
 
+func TestReadPriorRunsStopsPreClearInfrastructureHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	_ = event.Register("drain.retry", drainmodel.Utility)
+	for _, tc := range []struct {
+		name string
+		kind string
+	}{
+		{name: "item fault cleared", kind: runhistory.ItemFaultClearedKind},
+		{name: "manual retry", kind: "drain.retry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storePath := filepath.Join(t.TempDir(), "tillr.db")
+			st, err := store.Open(ctx, storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			itemID := "item-clear-" + tc.kind
+			oldRun := "run-old-" + tc.kind
+			newRun := "run-new-" + tc.kind
+			now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+			if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,seat,updated_at) VALUES(?,?,'in-queue','build',?)`, itemID, itemID, now.UnixMilli()); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,backend,seat,lane_id,state,exit_code,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?, 'pi','build','lane-1','exited',77,1,2,'[]',1)`, oldRun, itemID); err != nil {
+					return err
+				}
+				payload, _ := json.Marshal(map[string]any{"item_id": itemID, "run_id": oldRun, "reason": "command-fault", "supersedes_run_id": oldRun})
+				id := itemID
+				if _, err := tx.Append(event.Event{Kind: tc.kind, ObjectType: "item", ObjectID: &id, Payload: payload, At: now}); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,backend,seat,lane_id,state,exit_code,started_at,finished_at,artifact_refs,event_seq) VALUES(?,?, 'pi','build','lane-1','exited',77,3,4,'[]',3)`, newRun, itemID); err != nil {
+					return err
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := st.ReadTx(ctx, func(r *store.Reader) error {
+				priors, err := ReadPriorRuns(r)
+				if err != nil {
+					return err
+				}
+				runs := priors[itemID]
+				if len(runs) != 1 || runs[0].RunID != newRun {
+					return drainmodel.Internalf("priors after reset = %+v, want only %s", runs, newRun)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPassValidationAndPlansItem(t *testing.T) {
 	t.Parallel()
 

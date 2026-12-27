@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -836,26 +837,40 @@ func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
 	}
 
 	type queuedRepair struct {
-		id, target string
+		id, target, text, state string
 	}
 	var queued []queuedRepair
+	var allHeavyIDs []string
+	var activeFaults map[string]ItemFault
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT i.item_id, COALESCE(c.text, '')
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		activeFaults, err = ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT i.item_id, i.state, COALESCE(c.text, '')
 			FROM items i
-			JOIN item_criteria c ON c.item_id=i.item_id AND c.criterion_id='heavy-repair'
-			WHERE i.item_id LIKE 'heavy-repair-%' AND i.state=?
-			ORDER BY i.item_id`, StateInQueue)
+			LEFT JOIN item_criteria c ON c.item_id=i.item_id AND c.criterion_id='heavy-repair'
+			WHERE i.item_id LIKE 'heavy-repair-%'
+			ORDER BY i.item_id`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, text string
-			if err := rows.Scan(&id, &text); err != nil {
+			var id, state, text string
+			if err := rows.Scan(&id, &state, &text); err != nil {
 				return err
 			}
+			allHeavyIDs = append(allHeavyIDs, id)
+			if finishedState(declared.Parsed, state) {
+				continue
+			}
 			if short := heavyRepairTargetSHA(text); short != "" {
-				queued = append(queued, queuedRepair{id: id, target: short})
+				queued = append(queued, queuedRepair{id: id, target: short, text: text, state: state})
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -863,6 +878,14 @@ func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
 		}
 		kept := queued[:0]
 		for _, q := range queued {
+			settleHeld := false
+			if f, ok := activeFaults[q.id]; ok && f.Reason == ReasonSettleFailed {
+				settleHeld = true
+			}
+			if settleHeld {
+				kept = append(kept, q)
+				continue
+			}
 			live, err := fixerKeepsLive(r, q.id)
 			if err != nil {
 				return err
@@ -880,24 +903,81 @@ func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
 	type staleRepair struct {
 		id, reason string
 	}
+	proofs, _ := readCheckProofs(ctx, l.cfg.Root)
+
+	heavyRepairEpoch := func(id string) (string, int) {
+		base := id
+		epoch := 1
+		if i := strings.LastIndex(base, "-"); i >= 0 {
+			if n, err := strconv.Atoi(base[i+1:]); err == nil {
+				base, epoch = base[:i], n
+			}
+		}
+		return base, epoch
+	}
 	var stale []staleRepair
 	for _, q := range queued {
+		superseded := false
+		base, epoch := heavyRepairEpoch(q.id)
+		for _, otherID := range allHeavyIDs {
+			if otherID == q.id {
+				continue
+			}
+			otherBase, otherEpoch := heavyRepairEpoch(otherID)
+			if otherBase == base && otherEpoch > epoch {
+				superseded = true
+				break
+			}
+		}
+		greenNow := false
+		names := []string{}
+		if text, ok := strings.CutPrefix(q.text, "heavy check(s) "); ok {
+			if namesText, _, found := strings.Cut(text, " pass on trunk (observed failing at "); found {
+				for _, name := range strings.Split(namesText, ",") {
+					if name = strings.TrimSpace(name); name != "" {
+						names = append(names, name)
+					}
+				}
+			}
+		}
+		for _, proof := range proofs {
+			if proof.Commit == "" {
+				continue
+			}
+			contains, err := containsCommit(ctx, l.cfg.Root, proof.Commit, greenSHA)
+			if err != nil || (proof.Commit != greenSHA && !contains) {
+				continue
+			}
+			allPassed := len(names) > 0
+			for _, name := range names {
+				if _, passed := proof.At[name]; !passed {
+					allPassed = false
+					break
+				}
+			}
+			if allPassed {
+				greenNow = true
+				break
+			}
+		}
+
 		red, err := resolveCommit(ctx, l.cfg.Root, q.target)
 		if err != nil {
 			return err
 		}
-		if red == "" || red == greenSHA {
-			continue
+		pastGreen := false
+		if red != "" && red != greenSHA {
+			pastGreen, err = containsCommit(ctx, l.cfg.Root, red, greenSHA)
+			if err != nil {
+				return err
+			}
 		}
-		past, err := containsCommit(ctx, l.cfg.Root, red, greenSHA)
-		if err != nil {
-			return err
-		}
-		if past {
-			stale = append(stale, staleRepair{
-				id:     q.id,
-				reason: fmt.Sprintf("auto-resolved stale heavy repair: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red)),
-			})
+		if superseded || greenNow || pastGreen {
+			reason := fmt.Sprintf("auto-resolved obsolete heavy repair: %s", shortSHA(greenSHA))
+			if pastGreen && red != "" {
+				reason = fmt.Sprintf("auto-resolved stale heavy repair: %s (%s) advanced past target commit %s", GreenRef, shortSHA(greenSHA), shortSHA(red))
+			}
+			stale = append(stale, staleRepair{id: q.id, reason: reason})
 		}
 	}
 	if len(stale) == 0 {
@@ -920,7 +1000,7 @@ func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
 				}
 				return err
 			}
-			if state != StateInQueue {
+			if state == StateResolvedElsewhere || state == StateLanded {
 				continue
 			}
 			live, err := fixerKeepsLive(tx.Reader(), c.id)
@@ -928,7 +1008,17 @@ func (l *Loop) cancelStaleQueuedHeavyRepairs(ctx context.Context) (err error) {
 				return err
 			}
 			if live {
-				continue
+				if fault, held := activeFaults[c.id]; held && fault.Reason == ReasonSettleFailed {
+					// Obsolete settle-failed repairs are retired even if their old terminal
+					// refusal is conservatively reported as a live candidate.
+				} else {
+					continue
+				}
+			}
+			if fault, held := activeFaults[c.id]; held {
+				if err := clearItemFaultBy(tx, fault, at, "drain"); err != nil {
+					return err
+				}
 			}
 			// The same proof marker that exempts stale fixers from a false
 			// resolved-elsewhere-after-run alert applies to generated heavy repairs.

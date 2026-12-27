@@ -324,6 +324,16 @@ func readPriorRunsCommon(
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
+	resetByItem := map[string]int64{}
+	resetEvents, err := r.EventsOfKind(0, "drain.item-fault-cleared", "drain.retry")
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	for _, e := range resetEvents {
+		if e.ObjectType == "item" && e.ObjectID != nil && e.Seq > resetByItem[*e.ObjectID] {
+			resetByItem[*e.ObjectID] = e.Seq
+		}
+	}
 	for _, e := range judgeRequests {
 		if e.ObjectType != "run" || e.ObjectID == nil {
 			continue
@@ -455,6 +465,9 @@ func readPriorRunsCommon(
 		// Old stores have no workflow tables. Ordinary judges stay excluded there;
 		// with node runs, an evaluator is itself a workflow run and may be returned.
 		if judged[row.rec.RunID] && !node {
+			continue
+		}
+		if reset := resetByItem[row.itemID]; reset > 0 && row.order <= reset {
 			continue
 		}
 		ordered = append(ordered, row)
