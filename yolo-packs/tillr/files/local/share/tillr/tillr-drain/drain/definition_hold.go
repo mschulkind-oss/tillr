@@ -43,7 +43,7 @@ func (l *Loop) settleDefinitionHolds(ctx context.Context, outcome SyncOutcome) e
 		var conflicts map[string]item.Conflict
 		for _, f := range faults {
 			if f.Reason == ReasonDefinitionSyncFailed {
-				if conflicts, err = item.ReadConflicts(r); err != nil {
+				if conflicts, err = l.readConflictsCached(r); err != nil {
 					return err
 				}
 				break
@@ -175,7 +175,7 @@ func (l *Loop) releaseAnswerDefinitionSettleFaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		conflicts, err := item.ReadConflicts(tx.Reader())
+		conflicts, err := l.readConflictsCached(tx.Reader())
 		if err != nil {
 			return err
 		}
@@ -261,7 +261,7 @@ func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		conflicts, err := item.ReadConflicts(r)
+		conflicts, err := l.readConflictsCached(r)
 		if err != nil {
 			return err
 		}
@@ -339,7 +339,7 @@ func (l *Loop) releaseSplitStatementSettleFaults(ctx context.Context) error {
 			if !ok || cur.Reason != ReasonSettleFailed || cur.Detail != f.Detail {
 				return nil
 			}
-			conflicts, err := item.ReadConflicts(tx.Reader())
+			conflicts, err := l.readConflictsCached(tx.Reader())
 			if err != nil {
 				return err
 			}

@@ -22,7 +22,7 @@ func (l *Loop) migrateOwnerQuestions(ctx context.Context, result *LoopResult) er
 		return err
 	}
 	var conflicts map[string]item.Conflict
-	err = s.ReadTx(ctx, func(r *store.Reader) error { var e error; conflicts, e = item.ReadConflicts(r); return e })
+	err = s.ReadTx(ctx, func(r *store.Reader) error { var e error; conflicts, e = l.readConflictsCached(r); return e })
 	s.Close()
 	if err != nil {
 		return err
@@ -132,7 +132,7 @@ func (l *Loop) migrateOwnerQuestions(ctx context.Context, result *LoopResult) er
 			return err
 		}
 		var updated map[string]item.Conflict
-		err = current.ReadTx(ctx, func(r *store.Reader) error { var e error; updated, e = item.ReadConflicts(r); return e })
+		err = current.ReadTx(ctx, func(r *store.Reader) error { var e error; updated, e = l.readConflictsCached(r); return e })
 		current.Close()
 		if err != nil {
 			return err

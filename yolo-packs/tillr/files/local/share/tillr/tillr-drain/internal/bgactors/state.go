@@ -40,6 +40,16 @@ type SweepMark struct {
 	Valid        bool
 }
 
+// GCSweepMark is the store head of the last completed GC sweep. It is read before
+// the sweep starts so events appended during a sweep trigger the next one. Guarded
+// by GCMu.
+type GCSweepMark struct {
+	Seq               int64
+	StartedAt         time.Time
+	CollectedWorktree bool
+	Valid             bool
+}
+
 // TrunkCache holds the trunk-proof actor's latest cached refs and unproved
 // blocker state read by the pure scheduling pass without spawning git.
 type TrunkCache struct {
@@ -118,8 +128,9 @@ type State struct {
 	TrunkGen atomic.Int64
 	GCGen    atomic.Int64
 
-	// TrunkSweep is the mark of the last completed trunk housekeeping sweep.
+	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep SweepMark
+	GCSweep    GCSweepMark
 	EarlyCuts  EarlyCutCoordinator
 	Mechanic   mechanic.Pool
 }

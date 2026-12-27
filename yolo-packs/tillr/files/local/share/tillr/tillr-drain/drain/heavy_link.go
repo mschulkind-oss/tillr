@@ -192,7 +192,7 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNam
 			} else {
 				if conflictsByItem == nil {
 					conflictsByItem = map[string]item.Conflict{}
-					conflicts, conflictErr := item.ReadConflicts(r)
+					conflicts, conflictErr := l.readConflictsCached(r)
 					if conflictErr != nil {
 						return conflictErr
 					}

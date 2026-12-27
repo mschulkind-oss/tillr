@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -1727,10 +1728,34 @@ func (l *Loop) runGCMaintenanceStep(ctx context.Context, result *LoopResult, gen
 	return l.runGCStepMode(ctx, result, generation, false)
 }
 
+func (l *Loop) storeMaxSeq(ctx context.Context) (int64, error) {
+	return l.readEventHeadSeq(ctx)
+}
+
+func (l *Loop) gcSweepMarkBefore(ctx context.Context, collectWorktrees bool) (bgactors.GCSweepMark, bool) {
+	seq, err := l.storeMaxSeq(ctx)
+	if err != nil {
+		return bgactors.GCSweepMark{}, false
+	}
+	return bgactors.GCSweepMark{Seq: seq, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}, true
+}
+
+func gcSweepUnchanged(prev, now bgactors.GCSweepMark, collectWorktrees bool, maxAge time.Duration) bool {
+	if !prev.Valid || !now.Valid || prev.Seq != now.Seq || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
+		return false
+	}
+	return !collectWorktrees || prev.CollectedWorktree
+}
+
 func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation *string, collectWorktrees bool) error {
 	l.actors.GCMu.Lock()
 	defer l.actors.GCMu.Unlock()
 	l.actors.GC.Runs.Add(1)
+
+	mark, markOK := l.gcSweepMarkBefore(ctx, collectWorktrees)
+	if markOK && gcSweepUnchanged(l.actors.GCSweep, mark, collectWorktrees, DefaultFallbackPollInterval) {
+		return nil
+	}
 
 	if err := l.releaseUnlaunchedClaims(ctx); err != nil {
 		return err
@@ -1799,6 +1824,9 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	l.recoverStaleTriageClaims(ctx)
 	l.dispatchAlertTriage(ctx)
 	l.dispatchOutsideWorkTriage(ctx)
+	if markOK {
+		l.actors.GCSweep = mark
+	}
 	return nil
 }
 

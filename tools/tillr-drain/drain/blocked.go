@@ -2069,7 +2069,7 @@ func (l *Loop) reconcileOrphanedConflictChecks(ctx context.Context, at time.Time
 
 // readOrphanedConflictChecks applies the D-CCPL1 predicate to every conflict.
 func (l *Loop) readOrphanedConflictChecks(r *store.Reader) ([]orphanedConflictCheck, error) {
-	conflicts, err := item.ReadConflicts(r)
+	conflicts, err := l.readConflictsCached(r)
 	if err != nil {
 		return nil, err
 	}
@@ -2514,7 +2514,7 @@ func (l *Loop) readParkedObstacles(r *store.Reader) ([]parkedObstacle, error) {
 	if err != nil {
 		return nil, err
 	}
-	conflicts, err := item.ReadConflicts(r)
+	conflicts, err := l.readConflictsCached(r)
 	if err != nil {
 		return nil, err
 	}

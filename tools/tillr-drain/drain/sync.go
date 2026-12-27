@@ -756,3 +756,7 @@ func (l *Loop) landedChangedPaths(ctx context.Context, candidate Candidate, trun
 func readConflictsCached(r *store.Reader) (map[string]item.Conflict, error) {
 	return conflictcache.Read(r)
 }
+
+func (*Loop) readConflictsCached(r *store.Reader) (map[string]item.Conflict, error) {
+	return readConflictsCached(r)
+}

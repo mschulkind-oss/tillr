@@ -243,7 +243,7 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 		if err != nil || wait == nil || wait.Waiter == "" {
 			return err
 		}
-		conflicts, err := item.ReadConflicts(r)
+		conflicts, err := l.readConflictsCached(r)
 		if err == nil {
 			held = conflicts[old.ItemID].HasIndependentWait(wait)
 		}
