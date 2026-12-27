@@ -23,6 +23,11 @@ type Server struct {
 	lock      *os.File
 	closeOnce sync.Once
 	closeErr  error
+
+	profileMu     sync.Mutex
+	profileCtx    context.Context
+	cancelProfile context.CancelFunc
+	profiles      sync.WaitGroup
 }
 
 // Start binds the private pprof endpoint under root. It never uses DefaultServeMux.
@@ -61,18 +66,61 @@ func Start(root string) (*Server, error) {
 		lock.Close()
 		return nil, err
 	}
+	profileCtx, cancelProfile := context.WithCancel(context.Background())
+	s := &Server{path: path, listener: ln, lock: lock, profileCtx: profileCtx, cancelProfile: cancelProfile}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/profile", s.serveCPUProfile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	for _, name := range []string{"goroutine", "heap", "allocs", "block", "mutex", "threadcreate"} {
 		mux.Handle("/debug/pprof/"+name, pprof.Handler(name))
 	}
-	s := &Server{path: path, listener: ln, http: &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}, lock: lock}
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = s.http.Serve(ln) }()
 	return s, nil
+}
+
+func (s *Server) serveCPUProfile(w http.ResponseWriter, r *http.Request) {
+	s.profileMu.Lock()
+	ctx, cancel := context.WithCancel(r.Context())
+	cancelled := make(chan struct{})
+	stop := context.AfterFunc(s.profileCtx, func() {
+		// The handler reads the form and flushes the profile; neither operation
+		// may wait for a stalled client while the drain is replacing itself.
+		conn := http.NewResponseController(w)
+		now := time.Now()
+		_ = conn.SetReadDeadline(now)
+		_ = conn.SetWriteDeadline(now)
+		cancel()
+		close(cancelled)
+	})
+	s.profiles.Add(1)
+	s.profileMu.Unlock()
+	defer func() {
+		if !stop() {
+			<-cancelled
+		}
+		cancel()
+		s.profiles.Done()
+	}()
+	pprof.Profile(w, r.WithContext(ctx))
+}
+
+// Exec cancels and joins CPU profiles before replacing the process. Linux preserves
+// ITIMER_PROF across exec while resetting the Go SIGPROF handler to its default;
+// a profiling tick can kill the new image before the runtime installs its handler.
+func (s *Server) Exec(path string, argv, env []string) error {
+	s.profileMu.Lock()
+	defer s.profileMu.Unlock()
+	s.cancelProfile()
+	s.profiles.Wait()
+	defer func() {
+		// Exec returns only on failure. Keep the old loop's profile endpoint usable.
+		s.profileCtx, s.cancelProfile = context.WithCancel(context.Background())
+	}()
+	return syscall.Exec(path, argv, env)
 }
 
 // lockSocket takes a nonblocking exclusive flock on lockPath. The lock file is left in

@@ -2195,6 +2195,7 @@ func loopFace(args []string) int {
 		}
 		return drain.LowerPolicySelection{Selection: sel, Source: source, Detail: detail}, err
 	}
+	restartCfg := restartConfig()
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner, DomainPolicy: compiledDomainPolicy, ExpressDefault: expressDefaultPtr,
 		Lanes: laneIDs(agentLimit), ItemWorktrees: true, ClassifyUnanchored: *classifyUnanchored, WorktreeCountOverride: *worktreeCount, WorktreeDiskBudgetOverride: *worktreeDiskBudget, LiveScale: true, ExplicitLanes: explicitLanes, LanesSource: lanesSourceLabel, BackoffBase: *backoffBase, MaxConcurrentTriage: *maxConcurrentTriage, MaxConcurrentGates: *maxConcurrentGates, StorePollInterval: *fallbackPoll, NoNotify: *noNotify, ExitWhenDrained: *exitWhenDrained, ExitOnStalled: *exitOnStalled,
@@ -2203,7 +2204,7 @@ func loopFace(args []string) int {
 		Comments: repositorySettings.Comments, WorkflowDefaults: repositorySettings.WorkflowDefaults,
 		DefaultNodeTimeoutMS: int(defaultNodeTimeout.Milliseconds()),
 		CandidateSizeLimits:  &repositorySettings.CandidateSize,
-		Restart:              restartConfig(), PostLanding: repositorySettings,
+		Restart:              restartCfg, PostLanding: repositorySettings,
 		TrunkBranch: repositorySettings.TrunkBranch(), ContextDAG: repositorySettings.ContextDAG,
 	})
 	if err != nil {
@@ -2259,6 +2260,9 @@ func loopFace(args []string) int {
 				fmt.Fprintf(os.Stderr, "warning: closing pprof socket: %v\n", err)
 			}
 		}()
+		if restartCfg != nil {
+			restartCfg.Exec = pprofServer.Exec
+		}
 		// Deferred after the server close, so the recorder is joined before the socket closes.
 		recorder := pprofsock.StartRecorder(ctx, *root, pprofsock.Client(pprofServer.Path()), pprofsock.RecorderConfig{
 			WALPath: filepath.Join(*root, ".tillr", "state.db-wal"),
