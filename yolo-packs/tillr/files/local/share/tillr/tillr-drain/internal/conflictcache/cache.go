@@ -3,6 +3,7 @@ package conflictcache
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -129,6 +130,9 @@ func readCrossTx(r *store.Reader) (map[string]item.Conflict, error) {
 
 func fold(conflicts map[string]item.Conflict, events []event.Event) error {
 	for _, e := range events {
+		if e.Kind != item.ConflictKind {
+			return fmt.Errorf("conflict fold read %s, want %s", e.Kind, item.ConflictKind)
+		}
 		var c item.Conflict
 		if err := json.Unmarshal(e.Payload, &c); err != nil {
 			return err

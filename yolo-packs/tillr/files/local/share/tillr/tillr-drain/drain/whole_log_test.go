@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -639,8 +640,9 @@ func TestPendingHistoryHeadTracksOnlyFoldedKinds(t *testing.T) {
 			id := "run-history-head"
 			var seq int64
 			var err error
-			if kind == LegacyGateVerdictKind {
-				// LegacyGateVerdictKind is intentionally unregistered; historical rows exist in SQLite.
+			if kind == LegacyGateVerdictKind || kind == heavyproof.RedCapHeldKind {
+				// LegacyGateVerdictKind and the retired drain.red-cap are intentionally unregistered;
+				// historical rows exist in SQLite.
 				res, execErr := tx.Exec(
 					`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES (?, 'run', ?, '{}', ?)`,
 					kind, id, l.cfg.Now().Unix(),

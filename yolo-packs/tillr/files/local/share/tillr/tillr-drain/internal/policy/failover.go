@@ -335,12 +335,15 @@ func readPriorRunsCommon(
 		return nil, storelog.ReadFailure(err)
 	}
 	for _, e := range resetEvents {
+		if e.Kind != "drain.item-fault-cleared" && e.Kind != "drain.retry" {
+			continue
+		}
 		if e.ObjectType == "item" && e.ObjectID != nil && e.Seq > resetByItem[*e.ObjectID] {
 			resetByItem[*e.ObjectID] = e.Seq
 		}
 	}
 	for _, e := range judgeRequests {
-		if e.ObjectType != "run" || e.ObjectID == nil {
+		if e.Kind != "drain.judge.request" || e.ObjectType != "run" || e.ObjectID == nil {
 			continue
 		}
 		var payload struct {
