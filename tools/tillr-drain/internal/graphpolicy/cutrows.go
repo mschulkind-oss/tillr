@@ -46,7 +46,7 @@ func cutOf(g graphstore.Graph, n graphstore.Node) (cut graphstore.Node, ok bool)
 // repairsCut reports that resume n repairs a refused or conflicting cut, so its next
 // submission is cut again rather than gated as the item's deliverable (row 24).
 func repairsCut(g graphstore.Graph, n graphstore.Node) bool {
-	if n.Kind != graphstore.KindResume {
+	if kindOf(g, n) != graphstore.KindResume {
 		return false
 	}
 	repairs := false

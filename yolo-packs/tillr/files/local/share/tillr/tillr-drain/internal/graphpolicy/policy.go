@@ -132,7 +132,7 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 		t.Add = append(t.Add, add...)
 		t.AddEdges = append(t.AddEdges, edges...)
 		waits = append(waits, w...)
-		if n.Ending.Cause == "submitted" && isWriterKind(n.Kind) && !repairsCut(g, n) {
+		if n.Ending.Cause == "submitted" && isWriterKind(kindOf(g, n)) && !repairsCut(g, n) {
 			if rem := cancelFogCuts(g); len(rem) > 0 {
 				rules["row-26"] = true
 				t.Remove = append(t.Remove, rem...)
@@ -147,13 +147,17 @@ func Evaluate(g graphstore.Graph, f Facts) (Transformation, []Wait) {
 			t.AddEdges = append(t.AddEdges, edges...)
 		}
 	}
+	// Rows 18 and 17 read the fog resumes as the rules above leave them, so a resume added
+	// in this call is covered. A resume waiting under row 17 gets no take-in.
+	waiting, backendWaits := resumeRows(g, f, &t, rules, facts)
+	waits = append(waits, backendWaits...)
 	serializeFogCuts(g, &t)
 	if f.TrunkMoved {
 		// Take-ins are scheduled on the graph as it will be once this transformation
 		// is applied, so a node the rules just added is covered in the same call and
 		// the next evaluation of the applied graph adds nothing.
 		after := graphstore.ApplyTransform(g, graphstore.TransformRequest{Add: t.Add, AddEdges: t.AddEdges, Remove: t.Remove, RemoveEdges: t.RemoveEdges})
-		add, edges := scheduleTakeIns(after)
+		add, edges := scheduleTakeIns(after, waiting)
 		if len(add) > 0 {
 			rules["R8"], facts["trunk-moved"] = true, true
 			t.Add = append(t.Add, add...)
@@ -254,12 +258,12 @@ func needsTakeIn(k graphstore.Kind) bool {
 // commit and takes nothing in. Once added, the take-in is the node's unfinished
 // predecessor, so the node is not ready and the next evaluation adds nothing; once the
 // take-in is done it is a take-in predecessor and the node is left alone.
-func scheduleTakeIns(g graphstore.Graph) ([]graphstore.Node, []graphstore.Edge) {
+func scheduleTakeIns(g graphstore.Graph, skip map[graphstore.NodeID]bool) ([]graphstore.Node, []graphstore.Edge) {
 	var add []graphstore.Node
 	var edges []graphstore.Edge
 	for _, id := range g.NodeIDs() {
 		n := g.Nodes[id]
-		if n.CurrentState() != graphstore.StateFog || !needsTakeIn(n.Kind) {
+		if n.CurrentState() != graphstore.StateFog || skip[id] || !needsTakeIn(kindOf(g, n)) {
 			continue
 		}
 		var preds []graphstore.NodeID
@@ -375,7 +379,7 @@ func producer(g graphstore.Graph, n graphstore.Node) graphstore.Node {
 	_, isCut := cutOf(g, n)
 	allowDesign := n.Kind == graphstore.KindCut || isCut
 	seen := map[graphstore.NodeID]bool{}
-	for (!isWriterKind(n.Kind) && !(allowDesign && n.Kind == graphstore.KindDesignAnswer)) || n.Seat == "" {
+	for !writesFor(g, n, allowDesign) {
 		var next graphstore.Node
 		found := false
 		for _, e := range g.Edges {
@@ -391,6 +395,13 @@ func producer(g graphstore.Graph, n graphstore.Node) graphstore.Node {
 		n = next
 	}
 	return n
+}
+
+// writesFor is a node whose session can be the producer: a writer (read as the kind it
+// continues) with a seat, or, for a cut chain, a design answer.
+func writesFor(g graphstore.Graph, n graphstore.Node, allowDesign bool) bool {
+	k := kindOf(g, n)
+	return (isWriterKind(k) || (allowDesign && k == graphstore.KindDesignAnswer)) && n.Seat != ""
 }
 
 func premiseOf(id graphstore.NodeID) []graphstore.Premise {
@@ -410,10 +421,10 @@ func revertedCheckBrief(g graphstore.Graph, n graphstore.Node) string {
 		if !ok {
 			continue
 		}
-		if cur.Kind == graphstore.KindResume && cur.Rule == "row-22" && cur.Brief != "" {
+		if kindOf(g, cur) == graphstore.KindResume && ruleOf(g, cur) == "row-22" && cur.Brief != "" {
 			return cur.Brief
 		}
-		if cur.Kind == graphstore.KindWork && cur.Rule == "mechanic-remedy" && cur.Brief != "" {
+		if kindOf(g, cur) == graphstore.KindWork && ruleOf(g, cur) == "mechanic-remedy" && cur.Brief != "" {
 			return cur.Brief
 		}
 		if cur.Kind == graphstore.KindLandAttempt && cur.Ending != nil && cur.Ending.Cause == "landed" && cur.Brief != EarlyLanding {
@@ -471,7 +482,7 @@ func continuesRow11(g graphstore.Graph, n graphstore.Node) bool {
 	seen := map[graphstore.NodeID]bool{n.ID: true}
 	cur := n
 	for {
-		if cur.Kind == graphstore.KindResume && cur.Rule == "row-11" {
+		if kindOf(g, cur) == graphstore.KindResume && ruleOf(g, cur) == "row-11" {
 			return true
 		}
 		prev, ok := priorResume(g, cur, seen)
@@ -488,7 +499,7 @@ func priorResume(g graphstore.Graph, n graphstore.Node, seen map[graphstore.Node
 		if e.To != n.ID || (e.Type != graphstore.EdgeAfter && e.Type != graphstore.EdgeResumes) || seen[e.From] {
 			continue
 		}
-		if p, ok := g.Nodes[e.From]; ok && p.Kind == graphstore.KindResume {
+		if p, ok := g.Nodes[e.From]; ok && kindOf(g, p) == graphstore.KindResume {
 			seen[p.ID] = true
 			return p, true
 		}
@@ -559,32 +570,46 @@ func noRule(n graphstore.Node) []Wait {
 // 16 where they need no node kind this slice lacks). Each case adds nodes or waits.
 func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Node, edges []graphstore.Edge, waits []Wait, rule, fact string) {
 	cause := n.Ending.Cause
+	k := kindOf(g, n)
+	if repeatCause(n, k) && identicalRepeat(g, n) { // row 19: a diagnosis, in place of the resume
+		add, edges = diagnosis(g, n)
+		return add, edges, nil, "row-19", ""
+	}
 	switch {
+	case cause == "answered" && isDiagnosis(g, n): // row 19: the diagnosis answered
+		if identicalRepeat(g, n) {
+			// An instruction equal to an earlier one is missing-output: the diagnosing
+			// session is told which one it repeats.
+			add, edges = resumeFrom(n, n, "row-19", repeatedInstructionBrief)
+			return add, edges, nil, "row-19", ""
+		}
+		add, edges = resumeFrom(n, diagnosedProducer(g, n), "row-19", n.Ending.Evidence)
+		return add, edges, nil, "row-19", ""
 	case cause == "refused-by-check": // row 5
 		add, edges = resume(g, n, "row-5", n.Ending.Evidence)
 		return add, edges, nil, "row-5", ""
-	case cause == "missing-output" && isAgent(n.Kind): // row 6
+	case cause == "missing-output" && isAgent(k): // row 6
 		add, edges = resume(g, n, "row-6", "missing output: "+n.Ending.Evidence)
 		return add, edges, nil, "row-6", ""
-	case (cause == "submitted" && isWriterKind(n.Kind) && repairsCut(g, n)) || (cause == "answered" && n.Kind == graphstore.KindResume && repairsCut(g, n)): // row 24: a repaired cut is cut again
+	case (cause == "submitted" && isWriterKind(k) && repairsCut(g, n)) || (cause == "answered" && k == graphstore.KindResume && repairsCut(g, n)): // row 24: a repaired cut is cut again
 		add, edges = command(n, "cut-after-", graphstore.KindCut, "cut", "row-24")
 		return add, edges, nil, "row-24", ""
-	case cause == "submitted" && isWriterKind(n.Kind): // row 4
+	case cause == "submitted" && isWriterKind(k): // row 4
 		add, edges, fact := judgeOrGate(g, n, f)
 		return add, edges, nil, "row-4", fact
-	case cause == "answered" && n.Kind == graphstore.KindResume && continuesRow11(g, n): // row 4 for a row-11 resume
+	case cause == "answered" && k == graphstore.KindResume && continuesRow11(g, n): // row 4 for a row-11 resume
 		add, edges, fact := judgeOrGate(g, n, f)
 		return add, edges, nil, "row-4", fact
-	case n.Kind == graphstore.KindJudge && cause == "fail": // row 7
+	case k == graphstore.KindJudge && cause == "fail": // row 7
 		add, edges = resume(g, n, "row-7", n.Ending.Evidence)
 		return add, edges, nil, "row-7", ""
-	case n.Kind == graphstore.KindJudge && cause == "pass": // row 7
+	case k == graphstore.KindJudge && cause == "pass": // row 7
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-7")
 		if brief := revertedCheckBrief(g, n); brief != "" {
 			add[0].Brief = brief
 		}
 		return add, edges, nil, "row-7", ""
-	case n.Kind == graphstore.KindGateRun && cause == "pass": // row 8
+	case k == graphstore.KindGateRun && cause == "pass": // row 8
 		if mover, red := redCheck(f); red && f.OwnerRelease == "" {
 			return nil, nil, []Wait{{Reason: WaitCheck, Mover: mover, Node: n.ID, Detail: "trunk check red"}}, "row-8", "trunk-check"
 		}
@@ -593,10 +618,10 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 			add[0].Brief = EarlyLanding
 		}
 		return add, edges, nil, "row-8", "trunk-check"
-	case n.Kind == graphstore.KindGateRun && cause == "refused": // row 9
+	case k == graphstore.KindGateRun && cause == "refused": // row 9
 		add, edges = resume(g, n, "row-9", n.Ending.Evidence)
 		return add, edges, nil, "row-9", ""
-	case n.Kind == graphstore.KindLandAttempt && cause == "landed": // rows 10, 22, and 25
+	case k == graphstore.KindLandAttempt && cause == "landed": // rows 10, 22, and 25
 		if detail, reverted := f.RevertedLandings[n.ID]; reverted {
 			add, edges = resume(g, n, "row-22", detail)
 			return add, edges, nil, "row-22", "trunk-check"
@@ -607,26 +632,26 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 			}
 		}
 		return nil, nil, nil, "", ""
-	case n.Kind == graphstore.KindCut && cause == "cut": // row 23: gate the cut, no take-in, no judge
+	case k == graphstore.KindCut && cause == "cut": // row 23: gate the cut, no take-in, no judge
 		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-23")
 		return add, edges, nil, "row-23", ""
-	case n.Kind == graphstore.KindCut && cause == "empty": // row 25: nothing to land
+	case k == graphstore.KindCut && cause == "empty": // row 25: nothing to land
 		if add, edges, ok := ownerQuestion(g, n, "row-25"); ok {
 			return add, edges, nil, "row-25", ""
 		}
 		return nil, nil, nil, "", ""
-	case n.Kind == graphstore.KindCut && cause == "conflict": // row 24: as row 11, then a new cut
+	case k == graphstore.KindCut && cause == "conflict": // row 24: as row 11, then a new cut
 		add, edges = resume(g, n, "row-24", n.Ending.Evidence)
 		return add, edges, nil, "row-24", ""
-	case n.Kind == graphstore.KindOwnerQuestion && cause == "answered": // row 13, the way back
+	case k == graphstore.KindOwnerQuestion && cause == "answered": // row 13, the way back
 		if add, edges, ok := answeredOwnerQuestion(g, n); ok {
 			return add, edges, nil, "row-13", ""
 		}
 		return nil, nil, nil, "", ""
-	case cause == "conflict" && (n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindLandAttempt): // row 11
+	case cause == "conflict" && (k == graphstore.KindTakeIn || k == graphstore.KindLandAttempt): // row 11
 		var fact string
 		add, edges, fact = conflictResume(g, n, f)
-		if n.Kind == graphstore.KindTakeIn {
+		if k == graphstore.KindTakeIn {
 			// The node the take-in preceded still waits: it follows the producer's
 			// resolution of the conflict, not the take-in that failed.
 			rid := graphstore.NodeID("resume-of-" + string(n.ID))
@@ -638,20 +663,11 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		}
 		return add, edges, nil, "row-11", fact
 	case cause == "backend-closed": // row 16
-		backend := f.NextBackend[n.Seat]
-		if backend == "" {
-			return nil, nil, []Wait{{Reason: WaitBackend, Mover: "reopening of the seat's backends", Node: n.ID, Detail: n.Ending.Evidence}}, "row-16", "backend"
-		}
-		p := producer(g, n)
-		id := graphstore.NodeID("move-of-" + string(n.ID))
-		node := graphstore.Node{ID: id, Kind: graphstore.KindBackendMove, Seat: p.Seat, Write: p.Write, Brief: backend, Rule: "row-16", Premises: premiseOf(n.ID)}
-		return []graphstore.Node{node}, []graphstore.Edge{
-			{Type: graphstore.EdgeAfter, From: n.ID, To: id},
-			{Type: graphstore.EdgeResumes, From: p.ID, To: id},
-		}, nil, "row-16", "backend"
+		add, edges, w := backendClosedRow(g, n, f)
+		return add, edges, w, "row-16", "backend"
 	case cause == "objection": // rows 12 to 15
 		return objection(g, n, f)
-	case n.Kind == graphstore.KindDesignAnswer && cause == "answered": // row 12 (+ row 27 when changed document_paths)
+	case k == graphstore.KindDesignAnswer && cause == "answered": // row 12 (+ row 27 when changed document_paths)
 		add, edges, ok := answeredObjection(g, n)
 		rule, fact := "", ""
 		if ok {
@@ -670,7 +686,7 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		}
 		return add, edges, nil, rule, fact
 	case cause == "answered" || cause == "pass" || cause == "joined" || cause == "clean" || cause == "cut" || cause == "empty":
-		if n.Kind == graphstore.KindCommand || n.Kind == graphstore.KindJoin || n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindCut || n.Kind == graphstore.KindDesignAnswer || n.Kind == graphstore.KindOwnerQuestion {
+		if k == graphstore.KindCommand || k == graphstore.KindJoin || k == graphstore.KindTakeIn || k == graphstore.KindCut || k == graphstore.KindDesignAnswer || k == graphstore.KindOwnerQuestion {
 			// The graph holds no successor for it: the template's last node is final.
 			return nil, nil, nil, "", ""
 		}
@@ -735,10 +751,13 @@ func lastDesigner(g graphstore.Graph) (graphstore.NodeID, bool) {
 // on the item branch, so the resume starts from that commit with no reset and no new
 // worker. It does not wait for row 27's cut.
 func answeredObjection(g graphstore.Graph, d graphstore.Node) ([]graphstore.Node, []graphstore.Edge, bool) {
-	if d.Rule != "row-12" || len(d.Premises) == 0 {
+	// A backend move of the design answer answers for it: its objector is the design
+	// answer's, not the move's.
+	src := origin(g, d)
+	if src.Rule != "row-12" || len(src.Premises) == 0 {
 		return nil, nil, false
 	}
-	o, ok := g.Nodes[d.Premises[0].Node]
+	o, ok := g.Nodes[src.Premises[0].Node]
 	if !ok || !isAgent(o.Kind) {
 		return nil, nil, false
 	}

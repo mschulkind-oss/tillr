@@ -1,4 +1,4 @@
-// tillr-arch: layer=1 imports=
+// tillr-arch: layer=1 imports=evidencenorm
 
 // Package graphpolicy is the pure policy function of the item graph
 // (docs/design/tillr-graph-is-the-path.md, Section 5): Evaluate reads one item's

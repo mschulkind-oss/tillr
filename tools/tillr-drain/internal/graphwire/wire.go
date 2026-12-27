@@ -68,6 +68,9 @@ type Stage struct {
 	Brief string
 	// Rule marks how the node came to exist ("imported" for pre-policy runs).
 	Rule string
+	// Backend is the backend the scheduler chose for the run; the claim records it, and
+	// rows 16 and 17 read it ("" when none was recorded, as for an imported run).
+	Backend string
 }
 
 func (s Stage) node() graphstore.Node {
@@ -168,7 +171,7 @@ func record(ctx context.Context, gs *graphstore.SQLite, s Stage, ending graphsto
 		}
 		if err := refusal(gs.Claim(ctx, graphstore.ClaimRequest{
 			RequestID: req + ":claim", ItemID: s.ItemID, NodeID: n.ID, Base: v.Revision, By: by,
-			Chosen: graphstore.Chosen{Seat: n.Seat},
+			Chosen: graphstore.Chosen{Seat: n.Seat, Backend: s.Backend},
 		})); err != nil {
 			return err
 		}
@@ -182,6 +185,9 @@ type Execution struct {
 	Run     string
 	Command string
 	Result  string
+	// Backend is the backend the run was chosen on, recorded at the claim ("" for a
+	// command node, which runs no model).
+	Backend string
 }
 
 // Execute runs a policy-added command node through the store's writer: it claims the
@@ -218,6 +224,7 @@ func (w Writer) Execute(ctx context.Context, itemID string, id graphstore.NodeID
 	if n.CurrentState() == graphstore.StateFog {
 		if err := refusal(gs.Claim(ctx, graphstore.ClaimRequest{
 			RequestID: req + ":claim", ItemID: itemID, NodeID: id, Base: v.Revision, By: by, Premises: n.Premises,
+			Chosen: graphstore.Chosen{Backend: x.Backend},
 		})); err != nil {
 			return err
 		}

@@ -8,7 +8,8 @@ import (
 )
 
 // TestRefusalReturnsAreUncountedAcrossCycles: rows 5, 6 and 9 add a resume of the producer
-// with the output on every cycle; no cycle count changes the answer.
+// with the output on every cycle; no cycle count changes the answer. Each cycle's output
+// differs, so none is an identical repeat (row 19, tested in repeat_test.go).
 func TestRefusalReturnsAreUncountedAcrossCycles(t *testing.T) {
 	endings := []struct {
 		kind gs.Kind
@@ -24,7 +25,9 @@ func TestRefusalReturnsAreUncountedAcrossCycles(t *testing.T) {
 		last := gs.NodeID("w0")
 		for cycle := 0; cycle < 12; cycle++ {
 			id := fmt.Sprintf("n%d", cycle)
-			n := ended(id, e.kind, e.end)
+			end := e.end
+			end.Evidence = fmt.Sprintf("%s (cycle %d)", e.end.Evidence, cycle)
+			n := ended(id, e.kind, end)
 			n.State = gs.StateDone
 			g.Nodes[n.ID] = n
 			g.Edges = append(g.Edges, gs.Edge{Type: gs.EdgeAfter, From: last, To: n.ID})
