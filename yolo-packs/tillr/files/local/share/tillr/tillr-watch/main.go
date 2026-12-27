@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -90,6 +91,32 @@ watches must name the same source.
 Watch reports conditions from store events. It never executes guidance or dispatches a run.
 `
 
+func watchLogRoot(args []string) string {
+	for i, a := range args {
+		if (a == "--root" || a == "--store" || a == "--state") && i+1 < len(args) {
+			p := args[i+1]
+			if a == "--root" {
+				return p
+			}
+			if abs, err := filepath.Abs(p); err == nil {
+				p = abs
+				for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
+					if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+						return dir
+					}
+					if filepath.Dir(dir) == dir {
+						break
+					}
+				}
+			}
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return "."
+}
+
 func main() {
 	defer store.FlushSQLiteTraceAtExit()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -111,6 +138,9 @@ func runWithTicks(ctx context.Context, args []string, out, stderr io.Writer, tic
 }
 
 func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer, ticks <-chan time.Time, hooks *waitTestHooks) (code int) {
+	logRoot := watchLogRoot(args)
+	closeLog, _ := tlog.Init(tlog.Config{Root: logRoot, Binary: "tillr-watch"})
+	defer closeLog()
 	// A panic is a bug, not an outcome: exit 5.
 	defer func() {
 		if r := recover(); r != nil {

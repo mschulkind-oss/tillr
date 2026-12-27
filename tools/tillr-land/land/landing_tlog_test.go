@@ -31,7 +31,7 @@ func (f *landFakeSink) joined() string {
 // error's kind, so a refused landing reads as a span in the log.
 func TestLandEmitsApplySpanWhenEnabled(t *testing.T) {
 	sink := &landFakeSink{}
-	closeLog, err := tlog.Init(tlog.Config{Levels: "land.apply=trace", Sink: sink.sink})
+	closeLog, err := tlog.Init(tlog.Config{Levels: "land.apply=trace,land.decision=trace,land.phase=trace,land.result=trace", Sink: sink.sink})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -316,6 +316,30 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 			err = errors.Join(err, ctx.Err())
 		}
 	}()
+	startAll := time.Now()
+	defer func() {
+		outcome := "applied"
+		if err != nil {
+			outcome = "persistence-failed"
+			if answer.Result == ResultRefused {
+				outcome = "refused"
+			} else if answer.Result == ResultSquashConflict {
+				outcome = "conflicted"
+			}
+		} else if answer.Result == ResultRefused {
+			outcome = "refused"
+		} else if answer.Result == ResultSquashConflict {
+			outcome = "conflicted"
+		}
+		tlog.Event(ctx, tlog.LandResult, tlog.Info, "land.result", tlog.Str("outcome", outcome), tlog.Str("resulting_tip", answer.TrunkAfter), tlog.DurMS("dur_ms", time.Since(startAll)))
+	}()
+	defer func() {
+		outcome := answer.Result
+		if outcome == "" {
+			outcome = "refused"
+		}
+		tlog.Event(ctx, tlog.LandDecision, tlog.Info, "land.decision", tlog.Str("proof_id", req.Verdict.VerdictID), tlog.Str("candidate_sha", req.HeadSHA), tlog.Str("base_sha", req.BaseSHA), tlog.Str("target_sha", req.ObservedTrunk), tlog.Str("strategy", req.Kind), tlog.Str("outcome", outcome), tlog.Str("reason_code", answer.Reason), tlog.Attr{Key: "conflict_paths", Value: answer.ConflictPaths})
+	}()
 	// Scope cancellation to this request without mutating a trunk shared by callers.
 	requestTrunk := *t
 	requestTrunk.ctx = ctx
@@ -327,9 +351,12 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		return Landing{}, err
 	}
 	req.regenerations = map[string]*Regeneration{}
+	proofStart := time.Now()
 	if err := t.HasCommit(req.BaseSHA); err != nil {
+		tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "proof_lookup"), tlog.DurMS("dur_ms", time.Since(proofStart)), tlog.Str("outcome", "error"))
 		return Landing{}, err
 	}
+	tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "proof_lookup"), tlog.DurMS("dur_ms", time.Since(proofStart)), tlog.Str("outcome", "ok"))
 	if err := t.HasCommit(req.HeadSHA); err != nil {
 		return Landing{}, err
 	}
@@ -373,6 +400,7 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 	} else {
 		landing.Result, landing.Reason = decide(req, tree)
 	}
+	lockStart := time.Now()
 	lock, err := t.LandLock()
 	if err != nil {
 		return Landing{}, err
@@ -383,8 +411,10 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		}
 	}
 	if _, err := lock.Acquire(ctx, req.LockWait); err != nil {
+		tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "lock"), tlog.DurMS("dur_ms", time.Since(lockStart)), tlog.Str("outcome", "error"))
 		return Landing{}, err
 	}
+	tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "lock"), tlog.DurMS("dur_ms", time.Since(lockStart)), tlog.Str("outcome", "ok"))
 	defer func() {
 		lock.Release()
 		if req.observation != nil {
@@ -412,6 +442,7 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 	// install does instead of repeating.
 	changedAt := ""
 	for {
+		integrationStart := time.Now()
 		prepared, err := prepareLanding(ctx, s, t, decided, req)
 		if err != nil {
 			prepared.dropRecovery(t)
@@ -428,6 +459,12 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		// trunk moves with nothing held, and a short write records it (publishLanding).
 		pub := &publication{}
 		landing, err = publishLanding(ctx, s, t, prepared, req, pub)
+		integrationOutcome := "ok"
+		if err != nil {
+			integrationOutcome = "error"
+		}
+		tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "integration"), tlog.DurMS("dur_ms", time.Since(integrationStart)), tlog.Str("outcome", integrationOutcome))
+		tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "ref_update"), tlog.DurMS("dur_ms", time.Since(integrationStart)), tlog.Str("outcome", integrationOutcome))
 		// Only an unwrapped signal is retryable: a failed rollback or claim cleanup
 		// remains a harness failure even when a tip change triggered it.
 		if err == errTrunkChanged {
@@ -478,7 +515,14 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 			}
 			continue
 		}
-		return t.settleOwner(ctx, s, prepared, req, pub, landing, err)
+		persistenceStart := time.Now()
+		answer, settleErr := t.settleOwner(ctx, s, prepared, req, pub, landing, err)
+		persistenceOutcome := "ok"
+		if settleErr != nil {
+			persistenceOutcome = "error"
+		}
+		tlog.Event(ctx, tlog.LandPhase, tlog.Info, "land.phase", tlog.Str("phase", "persistence"), tlog.DurMS("dur_ms", time.Since(persistenceStart)), tlog.Str("outcome", persistenceOutcome))
+		return answer, settleErr
 	}
 }
 

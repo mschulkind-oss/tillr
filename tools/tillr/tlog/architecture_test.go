@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,31 @@ func f() { tlog.Event(nil, tlog.Module("foo"), tlog.Info, "x") }
 		findings := lintLoggingFile(t, "/workspace/tools/tillr-example/sample.go", file, map[string]bool{"DrainPass": true})
 		if !strings.Contains(strings.Join(findings, "\n"), "raw tlog.Module") {
 			t.Fatalf("raw tlog.Module cast not rejected: %v", findings)
+		}
+	})
+
+	t.Run("seam inventory and duplicate keys", func(t *testing.T) {
+		file := `package land
+import "github.com/mschulkind-oss/tillr/tlog"
+func Land() { tlog.Event(nil, tlog.Store, tlog.Info, "x", tlog.Str("same", "1"), tlog.Str("same", "2")) }
+`
+		findings := lintLoggingFile(t, "/workspace/tools/tillr-land/land/landing.go", file, map[string]bool{"LandDecision": true, "LandPhase": true, "LandResult": true, "Store": true})
+		joined := strings.Join(findings, "\n")
+		for _, needle := range []string{"duplicate tlog key", "missing required structured seam"} {
+			if !strings.Contains(joined, needle) {
+				t.Fatalf("negative seam fixture missing %q: %v", needle, findings)
+			}
+		}
+	})
+
+	t.Run("bare store span", func(t *testing.T) {
+		file := `package land
+import "github.com/mschulkind-oss/tillr/tlog"
+func Land() { tlog.Start(nil, tlog.Store, tlog.Info, "hot") }
+`
+		findings := lintLoggingFile(t, "/workspace/tools/tillr-land/land/landing.go", file, map[string]bool{"Store": true, "LandDecision": true, "LandPhase": true, "LandResult": true})
+		if !strings.Contains(strings.Join(findings, "\n"), "bare hot-path store span") {
+			t.Fatalf("bare store span fixture not rejected: %v", findings)
 		}
 	})
 
@@ -225,6 +251,24 @@ func scanLoggingArchitecture(repoRoot string, registered map[string]bool) []stri
 	return findings
 }
 
+func seamRequirements(path, fn string) []string {
+	switch {
+	case strings.Contains(path, "tillr-gate") && fn == "RunWith":
+		return []string{"GateSelect", "GateShardResult", "GateVerdict"}
+	case strings.Contains(path, "tillr-land") && fn == "Land":
+		return []string{"LandDecision", "LandPhase", "LandResult"}
+	case strings.Contains(path, "tillr-run") && fn == "Exec":
+		return []string{"RunRoute", "RunProcessResult", "RunTeardown", "RunOffer"}
+	case strings.Contains(path, "tillr-loop") && fn == "execute":
+		return []string{"LoopStepResult", "LoopDecision"}
+	case strings.Contains(path, "tillr-watch") && fn == "daemon":
+		return []string{"WatchPoll", "WatchRule"}
+	case strings.Contains(path, "tillr-watch") && fn == "printNoticesAndReminders":
+		return []string{"WatchDelivery"}
+	}
+	return nil
+}
+
 func lintParsedLoggingFile(path string, file *ast.File, registered map[string]bool) []string {
 	var findings []string
 	packageAliases := map[string]string{}
@@ -280,6 +324,64 @@ func lintParsedLoggingFile(path string, file *ast.File, registered map[string]bo
 		}
 		return true
 	})
+
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		requirements := seamRequirements(path, fn.Name.Name)
+		if len(requirements) == 0 {
+			continue
+		}
+		found := map[string]bool{}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			pkg, ok := selector.X.(*ast.Ident)
+			if !ok || packageAliases[pkg.Name] != tlogImportPath {
+				return true
+			}
+			if sel, ok := call.Args[1].(*ast.SelectorExpr); ok {
+				found[sel.Sel.Name] = true
+			}
+			if selector.Sel.Name == "Start" && len(call.Args) >= 3 {
+				if mod, ok := call.Args[1].(*ast.SelectorExpr); ok && mod.Sel.Name == "Store" {
+					if lvl, ok := call.Args[2].(*ast.SelectorExpr); ok && (lvl.Sel.Name == "Info" || lvl.Sel.Name == "Debug") {
+						findings = append(findings, path+":"+fn.Name.Name+": bare hot-path store span is forbidden")
+					}
+				}
+			}
+			if selector.Sel.Name == "Event" || selector.Sel.Name == "Start" {
+				keys := map[string]bool{}
+				for _, arg := range call.Args[3:] {
+					attr, ok := arg.(*ast.CallExpr)
+					if !ok || len(attr.Args) < 1 {
+						continue
+					}
+					if lit, ok := attr.Args[0].(*ast.BasicLit); ok {
+						key, err := strconv.Unquote(lit.Value)
+						if err == nil && keys[key] {
+							findings = append(findings, path+":"+fn.Name.Name+": duplicate tlog key "+key)
+						}
+						keys[key] = true
+					}
+				}
+			}
+			return true
+		})
+		for _, requirement := range requirements {
+			if !found[requirement] {
+				findings = append(findings, path+":"+fn.Name.Name+": missing required structured seam "+requirement)
+			}
+		}
+	}
 	return findings
 }
 

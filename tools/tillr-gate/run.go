@@ -153,7 +153,11 @@ func gateExecOutcome(err error) string {
 
 // RunWith is Run with the caller's options.
 func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOptions) (envelope record.Envelope, err error) {
-	_, span := tlog.Start(context.Background(), tlog.GateExec, tlog.Info, "run")
+	ctx := options.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, span := tlog.Start(ctx, tlog.GateExec, tlog.Info, "run")
 	defer func() { span.End(gateExecOutcome(err)) }()
 	started := time.Now()
 	if _, err := resolveStallDetector(options.StallDetector); err != nil {
@@ -163,6 +167,7 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	tlog.Event(ctx, tlog.GateSelect, tlog.Info, "gate.select", tlog.Str("selector", "plan"), tlog.Str("policy_digest", plan.RegistryDigest), tlog.Str("target_sha", plan.TreeSHA))
 	verdict := newVerdict(plan)
 
 	if len(plan.InProcess) > 0 {
@@ -296,6 +301,15 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 		}
 	}
 	runSummary := aggregateChecks(checkresult.RunnerOrder, classified)
+	for _, check := range verdict.Checks {
+		exitCode := 0
+		if strings.Contains(check.Result, "fail") {
+			exitCode = 1
+		} else if strings.Contains(check.Result, "error") {
+			exitCode = 2
+		}
+		tlog.Event(ctx, tlog.GateShardResult, tlog.Info, "gate.shard.result", tlog.Str("shard", check.CheckID), tlog.Str("check_id", check.CheckID), tlog.Int("attempt", 1), tlog.Str("status", check.Result), tlog.Int("exit_code", exitCode), tlog.DurMS("dur_ms", time.Duration(check.DurationMS)*time.Millisecond))
+	}
 	verdict.Result = runSummary.Detail
 	var failure error
 	switch {
@@ -324,6 +338,7 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	tlog.Event(ctx, tlog.GateVerdict, tlog.Info, "gate.verdict", tlog.Str("proof_scope", "plan"), tlog.Str("outcome", verdict.Result), tlog.Str("failure_class", verdict.Result), tlog.DurMS("dur_ms", time.Since(started)))
 	return envelope, failure
 }
 
@@ -636,6 +651,9 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	cmd := sources.Command(check.Command)
 	cmd.Dir = root
 	cmd.Env = env
+	if options.Context != nil {
+		cmd.Env = append(cmd.Env, tlog.EnvForChild(options.Context)...)
+	}
 	tmp, unlockTmp := makeCheckTmp()
 	var tmpMade os.FileInfo
 	if tmp != "" {

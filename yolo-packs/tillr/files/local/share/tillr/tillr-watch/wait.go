@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -381,9 +382,12 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 					return 0, nil
 				}
 			} else if tick && pending > 0 {
+				deliveryStart := time.Now()
 				if _, err := fmt.Fprintf(out, "%s %d pending, through_seq %d\n", opts.noticeHeader(), pending, through); err != nil {
+					tlog.Event(ctx, tlog.WatchDelivery, tlog.Info, "watch.delivery.result", tlog.Str("alert_id", "batch"), tlog.Str("dest", opts.defaultOwner()), tlog.Int("attempt", 1), tlog.Str("outcome", "error"), tlog.DurMS("dur_ms", time.Since(deliveryStart)))
 					return record.ExitExternal, err
 				}
+				tlog.Event(ctx, tlog.WatchDelivery, tlog.Info, "watch.delivery.result", tlog.Str("alert_id", "batch"), tlog.Str("dest", opts.defaultOwner()), tlog.Int("attempt", 1), tlog.Str("outcome", "delivered"), tlog.DurMS("dur_ms", time.Since(deliveryStart)))
 			}
 		}
 		if opts.hooks != nil && opts.hooks.onIdle != nil {
@@ -1148,7 +1152,9 @@ func pendingDutyHandoffs(ctx context.Context, s *store.Store, owner string) ([]d
 func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, duties []dutyHandoff, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
 	var buf bytes.Buffer
 	if pending := len(notices) + len(duties); pending > 0 {
+		deliveryStart := time.Now()
 		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), pending, through)
+		tlog.Event(context.Background(), tlog.WatchDelivery, tlog.Info, "watch.delivery.result", tlog.Str("alert_id", "batch"), tlog.Str("dest", opts.defaultOwner()), tlog.Int("attempt", 1), tlog.Str("outcome", "delivered"), tlog.DurMS("dur_ms", time.Since(deliveryStart)))
 		for _, n := range notices {
 			b := n.Bundle
 			fmt.Fprintf(&buf, "[alert %s %s %s, %s] %s\n", n.AlertID, b.RuleID, b.Subject, b.Severity, b.Guidance.Summary)

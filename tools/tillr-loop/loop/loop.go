@@ -805,7 +805,8 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 var closeStepOutput = func(f *os.File) error { return f.Close() }
 
 func invoke(ctx context.Context, step Step, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	cmd := exec.Command(step.Argv[0], step.Argv[1:]...)
+	started := time.Now()
+	cmd := exec.CommandContext(ctx, step.Argv[0], step.Argv[1:]...)
 	cmd.Dir = step.Cwd
 	cmd.Stdin = stdin
 	cmd.Stderr = stderr
@@ -831,20 +832,27 @@ func invoke(ctx context.Context, step Step, stdin io.Reader, stdout, stderr io.W
 		cmd.Stdout = stdout
 	}
 	runErr := cmd.Run()
+	dur := time.Since(started)
+	waitMS := dur.Milliseconds()
 	if outFile != nil {
 		// A step's stdout is its record: a close that fails after a successful run means the
 		// bytes may not be on disk, so it fails the step. A failed run keeps its own error.
 		if closeErr := closeStepOutput(outFile); closeErr != nil && runErr == nil {
+			tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", ""), tlog.Str("kind", ""), tlog.Str("child_bin", filepath.Base(step.Argv[0])), tlog.Int("attempt", 1), tlog.Int("exit_code", ExitExternal), tlog.Int64("wait_ms", waitMS), tlog.DurMS("dur_ms", dur), tlog.Str("outcome", "error"))
 			return ExitExternal, closeErr
 		}
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
-			return exitErr.ExitCode(), nil
+			code := exitErr.ExitCode()
+			tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", ""), tlog.Str("kind", ""), tlog.Str("child_bin", filepath.Base(step.Argv[0])), tlog.Int("attempt", 1), tlog.Int("exit_code", code), tlog.Int64("wait_ms", waitMS), tlog.DurMS("dur_ms", dur), tlog.Str("outcome", "exit"))
+			return code, nil
 		}
+		tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", ""), tlog.Str("kind", ""), tlog.Str("child_bin", filepath.Base(step.Argv[0])), tlog.Int("attempt", 1), tlog.Int("exit_code", ExitExternal), tlog.Int64("wait_ms", waitMS), tlog.DurMS("dur_ms", dur), tlog.Str("outcome", "error"))
 		return ExitExternal, runErr
 	}
+	tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", ""), tlog.Str("kind", ""), tlog.Str("child_bin", filepath.Base(step.Argv[0])), tlog.Int("attempt", 1), tlog.Int("exit_code", ExitPass), tlog.Int64("wait_ms", waitMS), tlog.DurMS("dur_ms", dur), tlog.Str("outcome", "ok"))
 	return ExitPass, nil
 }
 
@@ -864,8 +872,23 @@ func startLoopSpan(ctx context.Context, kind string, steps int) (context.Context
 }
 
 func execute(ctx context.Context, kind string, steps []Step, gateBin string, stdin io.Reader, stdout, stderr io.Writer) (status int) {
+	startLoopStart := time.Now()
 	ctx, span := startLoopSpan(ctx, kind, len(steps))
-	defer func() { span.End(fmt.Sprintf("exit-%d", status)) }()
+	defer func() {
+		span.End(fmt.Sprintf("exit-%d", status))
+		action, reason := "stop", "completed"
+		if status == ExitExternal || status == ExitStalled {
+			action, reason = "retry", "retryable-step"
+		} else if status == ExitPass {
+			action, reason = "continue", "step-passed"
+		}
+		outcome := "ok"
+		if status != ExitPass {
+			outcome = "error"
+		}
+		tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", kind), tlog.Str("kind", kind), tlog.Str("child_bin", ""), tlog.Int("attempt", 1), tlog.Int("exit_code", status), tlog.Int64("wait_ms", 0), tlog.DurMS("dur_ms", time.Since(startLoopStart)), tlog.Str("outcome", outcome))
+		tlog.Event(ctx, tlog.LoopDecision, tlog.Info, "loop.decision", tlog.Str("action", action), tlog.Str("reason_code", reason))
+	}()
 	judgedFrom := len(steps) - 1
 	if kind == "verdict" {
 		judgedFrom = 0

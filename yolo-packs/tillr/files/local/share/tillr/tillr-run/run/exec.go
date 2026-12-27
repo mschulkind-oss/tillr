@@ -380,7 +380,19 @@ func resolveExecRepoRoot(laneRoot, workDir string, env []string, nonLanding bool
 }
 
 func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (record.Envelope, error) {
+	routeStart := time.Now()
+	var routeOutcome = "ok"
+	var routeReason = "routed"
+	defer func() {
+		model := ""
+		adapter := ""
+		if len(req.Command) > 0 {
+			adapter = req.Command[0]
+		}
+		tlog.Event(ctx, tlog.RunRoute, tlog.Info, "run.route", tlog.Str("item_id", req.ItemID), tlog.Str("run_id", req.RunID), tlog.Str("lane_id", req.LaneID), tlog.Str("adapter", adapter), tlog.Str("backend", req.Backend), tlog.Str("model", model), tlog.Str("outcome", routeOutcome), tlog.Str("reason_code", routeReason), tlog.DurMS("dur_ms", time.Since(routeStart)))
+	}()
 	if err := checkRequest(req); err != nil {
+		routeOutcome, routeReason = "refused", "invalid-request"
 		return record.Envelope{}, err
 	}
 	// With no backend directory this package can execute a raw fixture command.
@@ -1111,7 +1123,18 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Backend != "command" {
 		monitor.stallDetector = newToolCallStallDetector(opts.ToolCallStallThreshold)
 	}
+	waitStarted := time.Now()
 	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor, opts.PausePoll)
+	exitCode := 0
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+	tlog.Event(adapterCtx, tlog.RunProcessResult, tlog.Info, "run.process.result", tlog.Int("exit_code", exitCode), tlog.Str("outcome", adapterOutcome), tlog.DurMS("dur_ms", time.Since(waitStarted)))
 	adapterOutcome = "exited"
 	if paused {
 		adapterOutcome = "paused"
@@ -1124,7 +1147,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if cleanupErr != nil {
 		teardownOutcome = "error"
 	}
-	teardownSpan.End(teardownOutcome)
+	discovered, remaining := 0, 0
+	teardownSpan.End(teardownOutcome, tlog.Int("discovered", discovered), tlog.Int("remaining", remaining), tlog.DurMS("dur_ms", time.Since(waitStarted)))
+	tlog.Event(adapterCtx, tlog.RunTeardown, tlog.Info, "run.teardown.result", tlog.Int("discovered", discovered), tlog.Int("remaining", remaining), tlog.DurMS("dur_ms", time.Since(waitStarted)))
 	if cleanupErr != nil {
 		logFile.Close()
 		return record.Envelope{}, cleanupErr
@@ -1245,7 +1270,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	case monitor.deferredDelivery:
 		// The Claude subprocess was stopped after tillr captured its deferred land
 		// offer. Preserve the adapter's deferred-delivery exit contract (exit 4).
-		tlog.Event(adapterCtx, tlog.RunOffer, tlog.Info, "deferred-delivery", tlog.Str("run_id", req.RunID))
+		tlog.Event(adapterCtx, tlog.RunOffer, tlog.Info, "run.offer.result", tlog.Str("offer_id", req.RunID), tlog.Str("outcome", "delayed"), tlog.Str("reason_code", "deferred-delivery"), tlog.Int64("store_seq", 0), tlog.DurMS("dur_ms", time.Since(waitStarted)))
 		code := 4
 		payload.State = StateExited
 		payload.ExitCode = &code

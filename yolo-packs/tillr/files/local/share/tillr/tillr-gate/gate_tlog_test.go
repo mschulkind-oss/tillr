@@ -31,7 +31,7 @@ func (f *gateFakeSink) joined() string {
 // an error outcome, so the run is visible in the log.
 func TestGateRunEmitsExecSpanWhenEnabled(t *testing.T) {
 	sink := &gateFakeSink{}
-	closeLog, err := tlog.Init(tlog.Config{Levels: "gate.exec=trace", Sink: sink.sink})
+	closeLog, err := tlog.Init(tlog.Config{Levels: "gate.exec=trace,gate.select=trace,gate.shard.result=trace,gate.verdict=trace", Sink: sink.sink})
 	if err != nil {
 		t.Fatal(err)
 	}

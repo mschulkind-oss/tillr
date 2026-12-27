@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/tlog"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -56,6 +57,7 @@ func daemon(ctx context.Context, e watch.Evaluator, statePath string, stderr io.
 			}
 			return err
 		}
+		pollStart := time.Now()
 		results, err := e.EvaluateRules(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -64,6 +66,14 @@ func daemon(ctx context.Context, e watch.Evaluator, statePath string, stderr io.
 			return err
 		}
 		diagnostics.report(stderr, results)
+		for _, r := range results {
+			outcome, reason := "evaluated", "ok"
+			if d := r.Diagnostic(); d != "" {
+				outcome, reason = "skipped", d
+			}
+			tlog.Event(ctx, tlog.WatchRule, tlog.Debug, "watch.rule.decision", tlog.Str("rule", r.ID), tlog.Int64("seq", 0), tlog.Str("alert_key", r.ID), tlog.Str("outcome", outcome), tlog.Str("reason_code", reason))
+		}
+		tlog.Event(ctx, tlog.WatchPoll, tlog.Info, "watch.poll", tlog.Str("source", "daemon"), tlog.Int64("cursor_from", 0), tlog.Int64("cursor_to", 0), tlog.Int("count", len(results)), tlog.DurMS("dur_ms", time.Since(pollStart)))
 		previous = reportSkipped(stderr, results, previous)
 		if _, err := wake.next(ctx, nil); err != nil && ctx.Err() == nil {
 			return err
