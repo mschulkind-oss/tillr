@@ -71,6 +71,9 @@ func TestShippedRulesRejectUnknownTillrKinds(t *testing.T) {
 func TestWatchDepsExcludeUtilityModules(t *testing.T) {
 	raw, err := exec.Command("go", "list", "-deps", "-test", ".").Output()
 	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+			t.Fatalf("go list -deps -test .: %v\n%s", err, ee.Stderr)
+		}
 		t.Fatalf("go list -deps -test .: %v", err)
 	}
 	for _, pkg := range slices.Compact(slices.Sorted(slices.Values(strings.Fields(string(raw))))) {
