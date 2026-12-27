@@ -1195,7 +1195,15 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		}
 		checkReads = merged
 	}
-	intersecting := intersectingRedPaths(holdable, checkReads, changedPaths)
+	// A red check whose reads are whole-tree or missing gives no candidate-specific evidence,
+	// so it never holds the candidate. This matches the failing-check split at the fixer path.
+	var narrowHoldable []string
+	for _, c := range holdable {
+		if graphpolicy.NarrowReads(effectiveReads(c, checkReads)) {
+			narrowHoldable = append(narrowHoldable, c)
+		}
+	}
+	intersecting := intersectingRedPaths(narrowHoldable, checkReads, changedPaths)
 	isNonBlockingRepair := IsHeavyRepairItem(candidate.ItemID) || (!IsTrunkFixer(candidate.ItemID) && l.isTrunkRepairCandidate(ctx, candidate.ItemID))
 	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair {
 		if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, reading.Red); err != nil {

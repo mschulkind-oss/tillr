@@ -670,7 +670,17 @@ runLoaded:
 			}
 			releaseBlocked = true
 		} else if c, ok := conflicts[req.ItemID]; ok {
-			if triage.Reason == reasonVerifyTriage && triage.RepeatConflictID == c.ConflictID && legacyVerifyRepeat(c) {
+			if c.Status == "raised" && c.RunID == req.RunID && c.ConflictID != "" {
+				// An explicit operator retry supersedes the run's raised gate or repeat
+				// conflict; leaving it raised makes the planner route back to a design
+				// seat that the retry itself is authorized to bypass.
+				c.Text += "\n\n" + req.By + " superseded this conflict by retry " + req.RunID + " (tillr drain retry): " + req.Why + ". The raised conflict is closed and the item is dispatched fresh."
+				c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
+				if err := item.RecordConflict(tx, c, at); err != nil {
+					return Retry{}, Internalf("closing raised retry conflict %q for %q: %v", c.ConflictID, req.ItemID, err)
+				}
+				releaseBlocked = true
+			} else if triage.Reason == reasonVerifyTriage && triage.RepeatConflictID == c.ConflictID && legacyVerifyRepeat(c) {
 				// Only retire the old route this hold superseded. An answered
 				// or unrelated conflict is not part of the triage release.
 				c.Status, c.WaitingOn = "closed", "worker"

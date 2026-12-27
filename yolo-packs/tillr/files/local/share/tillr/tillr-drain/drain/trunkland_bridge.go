@@ -62,6 +62,10 @@ func intersectingRedPaths(red []string, reads map[string][]string, changed []str
 	return trunkland.IntersectingRedPaths(red, reads, changed)
 }
 
+func effectiveReads(check string, reads map[string][]string) []string {
+	return trunkland.EffectiveReads(check, reads)
+}
+
 func readsCoverPath(reads []string, path string) bool { return trunkland.ReadsCoverPath(reads, path) }
 
 func containsString(list []string, want string) bool { return trunkland.ContainsString(list, want) }

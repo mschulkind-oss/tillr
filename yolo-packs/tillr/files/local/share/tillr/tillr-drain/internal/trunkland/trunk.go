@@ -256,15 +256,7 @@ func IntersectingRedPaths(redChecks []string, checkReads map[string][]string, ch
 	seen := map[string]bool{}
 	var out []string
 	for _, checkID := range redChecks {
-		reads, declared := checkReads[checkID]
-		if !declared {
-			if selector, ok := strings.CutPrefix(checkID, "go-test:"); ok {
-				module, _, hasScope := strings.Cut(selector, ":")
-				if hasScope && filepath.IsLocal(module) && filepath.Clean(module) != "." {
-					reads = []string{module}
-				}
-			}
-		}
+		reads := EffectiveReads(checkID, checkReads)
 		if len(reads) == 0 {
 			// Undeclared reads default to ["."] (whole-tree), matching checkfiles.go.
 			reads = []string{"."}
@@ -281,6 +273,22 @@ func IntersectingRedPaths(redChecks []string, checkReads map[string][]string, ch
 	}
 	sort.Strings(out)
 	return out
+}
+
+// EffectiveReads returns the paths a red check reads: its declared reads, else the module
+// scope of a go-test selector, else nil (undeclared, which callers judge as whole-tree).
+func EffectiveReads(checkID string, checkReads map[string][]string) []string {
+	reads, declared := checkReads[checkID]
+	if declared {
+		return reads
+	}
+	if selector, ok := strings.CutPrefix(checkID, "go-test:"); ok {
+		module, _, hasScope := strings.Cut(selector, ":")
+		if hasScope && filepath.IsLocal(module) && filepath.Clean(module) != "." {
+			return []string{module}
+		}
+	}
+	return nil
 }
 
 func ReadsCoverPath(reads []string, path string) bool {
