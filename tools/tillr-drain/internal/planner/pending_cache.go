@@ -174,15 +174,14 @@ type PendingHistoryCacheEntry struct {
 var pendingHistoryCaches sync.Map // cleaned absolute store path -> *PendingHistoryCacheEntry
 
 func PendingHistoryCacheFor(path string) *PendingHistoryCacheEntry {
-	if v, ok := pendingHistoryCaches.Load(path); ok {
-		return v.(*PendingHistoryCacheEntry)
-	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
 	clean := filepath.Clean(path)
-	if v, ok := pendingHistoryCaches.Load(clean); ok {
-		return v.(*PendingHistoryCacheEntry)
+	// Store paths may reach the planner through both a real path and a symlink.
+	// Keep one process-local checkpoint for both spellings when the database exists.
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = resolved
 	}
 	entry, _ := pendingHistoryCaches.LoadOrStore(clean, &PendingHistoryCacheEntry{})
 	return entry.(*PendingHistoryCacheEntry)
