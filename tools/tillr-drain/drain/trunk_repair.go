@@ -964,8 +964,14 @@ func (l *Loop) pinnedCommit(ctx context.Context, repo, ref string) string {
 	return strings.TrimSpace(sha)
 }
 
-// latestEarlierUnlandedRun returns the newest run of itemID other than runID whose pinned
-// commit exists in repo and is not an ancestor of trunkTip, or "" when there is none.
+// latestEarlierUnlandedRun returns the earlier run of itemID (not runID) that verifyEarlierCandidatePins
+// should restore, or "" when there is none. It runs two passes over the earlier runs, newest first:
+//  1. The newest run whose own refs/tillr/runs/<runID> pin resolves to an unlanded commit.
+//  2. Only when no run owns an unlanded pin, the newest earlier run, when refs/tillr/items/<itemID>
+//     resolves to an unlanded commit. That run's missing pin is then restored from the item pin.
+//
+// Pass 1 never borrows the item pin, so an intermediate run that has no commit of its own cannot
+// receive a spurious run pin.
 func (l *Loop) latestEarlierUnlandedRun(ctx context.Context, itemID, runID, repo, trunkTip string) (string, error) {
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -993,15 +999,19 @@ func (l *Loop) latestEarlierUnlandedRun(ctx context.Context, itemID, runID, repo
 	}
 	for _, id := range runs {
 		commit := l.pinnedCommit(ctx, repo, pinRef(id))
-		if commit == "" {
-			commit = l.pinnedCommit(ctx, repo, itemPinRef(itemID))
-		}
 		if commit == "" || l.isCommitAncestor(ctx, repo, commit, trunkTip) {
 			continue
 		}
 		return id, nil
 	}
-	return "", nil
+	if len(runs) == 0 {
+		return "", nil
+	}
+	commit := l.pinnedCommit(ctx, repo, itemPinRef(itemID))
+	if commit == "" || l.isCommitAncestor(ctx, repo, commit, trunkTip) {
+		return "", nil
+	}
+	return runs[0], nil
 }
 
 // replayPastLandedSibling replays a clean lane onto its recorded item base when the lane left

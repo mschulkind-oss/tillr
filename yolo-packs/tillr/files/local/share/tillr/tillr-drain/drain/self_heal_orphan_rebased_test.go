@@ -1655,3 +1655,267 @@ func TestStaleItemBaseLineageSettleFaultReleasesOncePerRun(t *testing.T) {
 		t.Fatalf("marked stale-item-base clears after return = %d, want 1", got)
 	}
 }
+
+// staleItemBaseIntermediateRun records a run of item-a between the earlier candidate run and the
+// current run. It has no commit of its own and no refs/tillr/runs pin.
+func staleItemBaseIntermediateRun(t *testing.T, f refusalLoopFixture, runID string) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES(?,'item-a','lane-1','fixture','finished',1,2,'[]',1)`, runID)
+		return err
+	})
+}
+
+// TestStaleItemBaseEarlierPinIsolationSkipsIntermediateNoCommitRun: an intermediate run with no
+// commit of its own, newer than the earlier candidate run, gets no spurious refs/tillr/runs pin.
+// The earlier run keeps the candidate through its own run pin, and the item pin is left alone.
+func TestStaleItemBaseEarlierPinIsolationSkipsIntermediateNoCommitRun(t *testing.T) {
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	runGit(t, f.root, "update-ref", pinRef("run-item-a-a0"), cand)
+	staleItemBaseIntermediateRun(t, f, "run-item-a-a05")
+	heldRef := "refs/tillr/held/item-a/alert-isolation"
+	runGit(t, f.root, "update-ref", heldRef, oldBase)
+
+	if err := l.verifyEarlierCandidatePins(context.Background(), "lane-1", "item-a", "run-item-a-a2", trunkTip); err != nil {
+		t.Fatalf("verifyEarlierCandidatePins: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", f.root, "rev-parse", "--verify", "--quiet", pinRef("run-item-a-a05")).CombinedOutput(); err == nil {
+		t.Fatalf("intermediate run got a spurious run pin: %s", out)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef("run-item-a-a0")); got != cand {
+		t.Fatalf("earlier run pin = %s, want candidate %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("item pin = %s, want candidate %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", heldRef); got != oldBase {
+		t.Fatalf("held ref moved to %s, want %s", got, oldBase)
+	}
+}
+
+// TestStaleItemBaseEarlierRunPinRestoresMissingItemPin: when the earlier candidate's item pin is
+// missing but its own run pin survives, recovery restores the item pin from that run pin. Held
+// refs are untouched, and no pin is written for the intermediate run.
+func TestStaleItemBaseEarlierRunPinRestoresMissingItemPin(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	runGit(t, f.root, "update-ref", pinRef("run-item-a-a0"), cand)
+	runGit(t, f.root, "update-ref", "-d", "refs/tillr/items/item-a")
+	staleItemBaseIntermediateRun(t, f, "run-item-a-a05")
+	heldRef := "refs/tillr/held/item-a/alert-restore"
+	runGit(t, f.root, "update-ref", heldRef, oldBase)
+
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a2", "", trunkTip, l.cfg.Now().UTC())
+	if !errors.Is(err, errStaleItemBaseRecovered) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want errStaleItemBaseRecovered", err)
+	}
+	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
+		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("restored item pin = %s, want candidate %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef("run-item-a-a0")); got != cand {
+		t.Fatalf("earlier run pin = %s, want candidate %s", got, cand)
+	}
+	if out, err := exec.Command("git", "-C", f.root, "rev-parse", "--verify", "--quiet", pinRef("run-item-a-a05")).CombinedOutput(); err == nil {
+		t.Fatalf("intermediate run got a spurious run pin: %s", out)
+	}
+	if got := runGit(t, f.root, "rev-parse", heldRef); got != oldBase {
+		t.Fatalf("held ref moved to %s, want %s", got, oldBase)
+	}
+}
+
+// TestStaleItemBaseEarlierPinWriteFailureRetainsLane: when restoring the earlier candidate's item
+// pin fails, verifyEarlierCandidatePins returns an error that routes through retainUnpreserved. The
+// lane is retained and never reset to trunk, its item_base_sha is unchanged, and the candidate's
+// run pin survives.
+func TestStaleItemBaseEarlierPinWriteFailureRetainsLane(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	runGit(t, f.root, "update-ref", pinRef("run-item-a-a0"), cand)
+	runGit(t, f.root, "update-ref", "-d", "refs/tillr/items/item-a")
+	// A stale lock file makes the item pin write fail for the lane's repository.
+	lockPath := runGit(t, f.root, "rev-parse", "--git-path", "refs/tillr/items/item-a.lock")
+	if !filepath.IsAbs(lockPath) {
+		lockPath = filepath.Join(f.root, lockPath)
+	}
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, lockPath, "")
+
+	worktree := l.laneTarget("lane-1")
+	head := runGit(t, worktree, "rev-parse", "HEAD")
+	_, err := l.settleRebasedBaseForRecovery(ctx, "lane-1", "item-a", "run-item-a-a1", "", trunkTip, l.cfg.Now().UTC())
+	if err == nil || errors.Is(err, errStaleItemBaseRecovered) {
+		t.Fatalf("settleRebasedBaseForRecovery error = %v, want a retained pin-write failure", err)
+	}
+	if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("lane HEAD moved to %s, want unchanged %s after pin failure", got, head)
+	}
+	if got := l.laneFile("lane-1", ItemBaseSHAFile); got != trunkTip {
+		t.Fatalf("item_base_sha = %s, want unchanged %s", got, trunkTip)
+	}
+	if got := runGit(t, f.root, "rev-parse", pinRef("run-item-a-a0")); got != cand {
+		t.Fatalf("earlier run pin = %s, want candidate %s", got, cand)
+	}
+}
+
+// staleItemBaseSettleRecord marks the run terminal, the state a finished worker leaves for settlement.
+func staleItemBaseSettleRecord(t *testing.T, f refusalLoopFixture, l *Loop, runID string) run.Record {
+	t.Helper()
+	stamp := l.cfg.Now().Format(time.RFC3339)
+	rec := run.Record{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec
+}
+
+// TestCleanStaleItemBaseWorkflowSettleRecoversAfterFaultRelease: a workflow build node on a clean
+// stale item base, after its pre-fix settle-failed hold is released once, recovers through
+// settleNodeFormat. The node is unjudged, the lane is back on trunk, the earlier candidate pins
+// are untouched, no preserved snapshot is written, and the class is recorded.
+func TestCleanStaleItemBaseWorkflowSettleRecoversAfterFaultRelease(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldBase, trunkTip := staleItemBaseLane(t, nil)
+	cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+	var report strings.Builder
+	l.cfg.Report = &report
+	runID := "run-item-a-a1"
+	heldRef := "refs/tillr/held/item-a/alert-workflow"
+	runGit(t, f.root, "update-ref", heldRef, oldBase)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'build', ?, 'blocked')`, runID)
+		return err
+	})
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed, staleItemBaseSettleDetail(trunkTip)); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	if err := l.releaseRebasedBaseSettleFaults(ctx); err != nil {
+		t.Fatalf("releaseRebasedBaseSettleFaults: %v", err)
+	}
+	if got := countStaleItemBaseClears(t, f, "item-a"); got != 1 {
+		t.Fatalf("marked stale-item-base clears = %d, want 1", got)
+	}
+
+	rec := staleItemBaseSettleRecord(t, f, l, runID)
+	req := run.Request{ItemID: "item-a", RunID: runID, LaneID: "lane-1", Backend: "fixture", NodeID: "build"}
+	d := Decision{
+		ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+		Workflow:  &Workflow{Name: "build-stale", Version: 1, Stages: []WorkflowStage{{ID: "build", Kind: "agent", Seat: "build", Access: "write"}}},
+		NodeIndex: 0, NodeBaseSHA: oldBase, Attempt: 1, RunRequest: &req,
+	}
+	var res LoopResult
+	var prompt string
+	handled, err := l.settleNodeFormat(ctx, d, rec, "RESULT: done\n", oldBase, &res, false, &prompt)
+	if err != nil || !handled {
+		t.Fatalf("settleNodeFormat = (%v, %v), want (true, nil)", handled, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id = 'item-a' AND run_id = ?`, runID).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "unjudged" {
+			t.Fatalf("node outcome = %q, want unjudged", outcome)
+		}
+		if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+			t.Fatalf("clean recovery left a fault: %+v", fault)
+		}
+		return nil
+	})
+	if head := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); head != trunkTip {
+		t.Fatalf("recovered HEAD = %s, want trunk %s", head, trunkTip)
+	}
+	if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+		t.Fatalf("item pin = %s, want earlier candidate %s", got, cand)
+	}
+	if got := runGit(t, f.root, "rev-parse", heldRef); got != oldBase {
+		t.Fatalf("held ref moved to %s, want %s", got, oldBase)
+	}
+	if out := runGit(t, f.root, "for-each-ref", "--format=%(refname)", preservedPrefix+runID); out != "" {
+		t.Fatalf("clean recovery wrote a spurious preserved snapshot: %s", out)
+	}
+	if !strings.Contains(report.String(), staleBaseNoCandidateClassKey) {
+		t.Fatalf("recovery log lacks class %s: %q", staleBaseNoCandidateClassKey, report.String())
+	}
+}
+
+// TestStaleItemBaseSingleWorkerSettleCleanAndNonCleanOutcomes: with no workflow (decision.Workflow
+// is nil), Loop.settle recovers a clean stale-base lane onto trunk without a fault, and holds a
+// dirty one once as ReasonStaleBase. The item pin and the held ref stay intact in both cases.
+func TestStaleItemBaseSingleWorkerSettleCleanAndNonCleanOutcomes(t *testing.T) {
+	cases := map[string]func(worktree string){
+		"clean": nil,
+		"dirty": func(worktree string) {
+			writeForkFile(t, filepath.Join(worktree, "scratch.txt"), "work\n")
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, oldBase, trunkTip := staleItemBaseLane(t, mutate)
+			cand := staleItemBaseEarlierCandidate(t, f, oldBase)
+			var report strings.Builder
+			l.cfg.Report = &report
+			runID := "run-item-a-a1"
+			heldRef := "refs/tillr/held/item-a/alert-single"
+			runGit(t, f.root, "update-ref", heldRef, oldBase)
+			worktree := l.laneTarget("lane-1")
+			head := runGit(t, worktree, "rev-parse", "HEAD")
+			rec := staleItemBaseSettleRecord(t, f, l, runID)
+			d := Decision{
+				ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Seat: "build",
+				RunRequest:  &run.Request{ItemID: "item-a", RunID: runID, LaneID: "lane-1", Backend: "fixture", NodeID: "build"},
+				NodeBaseSHA: oldBase, Attempt: 1,
+			}
+			outcome := l.settle(ctx, d, rec, "RESULT: done\n", oldBase, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
+			if name == "clean" && outcome.err != nil {
+				t.Fatalf("clean settle error = %v", outcome.err)
+			}
+			if name == "dirty" && !errors.Is(outcome.err, errItemFaultHeld) {
+				t.Fatalf("dirty settle error = %v, want errItemFaultHeld", outcome.err)
+			}
+			if got := runGit(t, f.root, "rev-parse", "refs/tillr/items/item-a"); got != cand {
+				t.Fatalf("item pin = %s, want earlier candidate %s", got, cand)
+			}
+			if got := runGit(t, f.root, "rev-parse", heldRef); got != oldBase {
+				t.Fatalf("held ref moved to %s, want %s", got, oldBase)
+			}
+			if name == "clean" {
+				if got := runGit(t, worktree, "rev-parse", "HEAD"); got != trunkTip {
+					t.Fatalf("clean single-worker HEAD = %s, want trunk %s", got, trunkTip)
+				}
+				fixtureRead(t, f, func(r *store.Reader) error {
+					if fault, held := readFaultsForTest(t, r)["item-a"]; held {
+						t.Fatalf("clean single-worker settle recorded a fault: %+v", fault)
+					}
+					return nil
+				})
+				if !strings.Contains(report.String(), staleBaseNoCandidateClassKey) {
+					t.Fatalf("clean recovery log lacks class %s: %q", staleBaseNoCandidateClassKey, report.String())
+				}
+				return
+			}
+			if got := runGit(t, worktree, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("dirty lane HEAD moved to %s, want %s", got, head)
+			}
+			if _, statErr := os.Stat(filepath.Join(worktree, "scratch.txt")); statErr != nil {
+				t.Fatalf("dirty work was removed: %v", statErr)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				fault, held := readFaultsForTest(t, r)["item-a"]
+				if !held || fault.Reason != ReasonStaleBase {
+					t.Fatalf("item-a fault = (%v, %+v), want one %s hold", held, fault, ReasonStaleBase)
+				}
+				if !strings.Contains(fault.Detail, staleBaseNoCandidateClassKey) {
+					t.Fatalf("ReasonStaleBase detail lacks class %s: %s", staleBaseNoCandidateClassKey, fault.Detail)
+				}
+				return nil
+			})
+		})
+	}
+}
