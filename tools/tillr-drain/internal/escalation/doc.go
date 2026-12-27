@@ -1,4 +1,4 @@
-// tillr-arch: layer=0 imports=
+// tillr-arch: layer=1 imports=conflictcache
 
 // Package escalation routes escalations along worker -> designer -> whale (if
 // active) -> owner. RouteEscalation and WhaleActive pick a whale or owner

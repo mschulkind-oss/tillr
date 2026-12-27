@@ -450,8 +450,6 @@ CREATE TABLE IF NOT EXISTS node_runs (
  quick_way INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(item_id,attempt,node_id)
 );
-CREATE INDEX IF NOT EXISTS node_runs_running ON node_runs(run_id, item_id, node_id)
- WHERE outcome = 'running';
 CREATE TABLE IF NOT EXISTS node_artifacts (
  item_id TEXT NOT NULL,
  attempt INTEGER NOT NULL,

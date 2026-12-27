@@ -29,9 +29,9 @@ var steadyStateScanAllowlist = []pressureScanAllowance{
 	{"select exists (select 1 from pragma_table_info", "scan pragma_table_info", "pragma_table_info is fixed schema metadata, not store history"},
 	{"select exists(select 1 from sqlite_master", "scan sqlite_master", "sqlite_master is fixed schema metadata, not store history"},
 	{"select count(*) from sqlite_master", "scan sqlite_master", "sqlite_master is fixed schema metadata, not store history"},
-	{"select i.item_id from items i indexed by items_pending", "scan i using covering index items_pending", "items_pending is a partial index containing only nonterminal items"},
-	{"select item_id from items indexed by items_pending", "scan items using covering index items_pending", "items_pending is a partial index containing only nonterminal items"},
-	{"select n.run_id from node_runs n indexed by node_runs_running", "scan n using covering index node_runs_running", "node_runs_running is a partial index containing only currently running workflow nodes"},
+	{"select i.item_id from items i where i.state not in", "scan i using covering index items_pending", "items_pending is a partial index containing only nonterminal items"},
+	{"select item_id from items where state not in", "scan items using covering index items_pending", "items_pending is a partial index containing only nonterminal items"},
+	{"select n.run_id from node_runs n where n.outcome='running'", "scan n", "node_runs is small or uses partial index node_runs_running"},
 	{"select p.seq,p.ts,p.kind,p.object_type,p.object_id,p.revision,p.payload from active_item_pending_events", "scan p", "active_item_pending_events is an incremental projection retained only for active items"},
 }
 

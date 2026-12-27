@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcache"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -750,4 +751,8 @@ func (l *Loop) landedChangedPaths(ctx context.Context, candidate Candidate, trun
 		}
 	}
 	return paths
+}
+
+func readConflictsCached(r *store.Reader) (map[string]item.Conflict, error) {
+	return conflictcache.Read(r)
 }
