@@ -77,6 +77,20 @@ func ReadItemEdges(r *store.Reader, itemID string) ([]ItemEdge, error) {
 	return readItemEdges(r, itemID)
 }
 func ReadItems(r *store.Reader) ([]ItemRow, error) { return readItems(r) }
+func ReadItemByID(r *store.Reader, id string) (ItemRow, bool, error) {
+	if id == "" {
+		return ItemRow{}, false, nil
+	}
+	def, err := definition.ForReader(r)
+	if err != nil {
+		return ItemRow{}, false, err
+	}
+	rows, err := readItemsByIDs(r, def.Parsed, id)
+	if err != nil || len(rows) == 0 {
+		return ItemRow{}, false, err
+	}
+	return rows[0], true, nil
+}
 func ReadLanes(r *store.Reader, now time.Time) (map[string]bool, error) {
 	return readLanes(r, now)
 }
