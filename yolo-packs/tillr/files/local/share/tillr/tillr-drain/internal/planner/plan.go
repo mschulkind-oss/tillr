@@ -3435,7 +3435,7 @@ func HeldBehindMilestoneCutoffByID(r *store.Reader, itemID string) (string, erro
 	if state.Cutoff == nil || state.Cutoff.Rank == "" {
 		return "", nil
 	}
-	items, err := readItems(r)
+	items, err := readItemFacts(r, "WHERE item_id = ? ", itemID)
 	if err != nil {
 		return "", err
 	}
@@ -3473,7 +3473,7 @@ func BelowMilestoneCutoffIDs(r *store.Reader) (below map[string]bool, active boo
 	if state.Cutoff == nil || state.Cutoff.Rank == "" {
 		return nil, false, nil
 	}
-	items, err := readItems(r)
+	items, err := readItemFacts(r, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -3694,7 +3694,7 @@ func HeldByDispatchScope(r *store.Reader, itemID string) (string, error) {
 		return "", storelog.ReadFailure(err)
 	}
 	def := declared.Parsed
-	items, err := readItems(r)
+	items, err := readItemFacts(r, "")
 	if err != nil {
 		return "", err
 	}
@@ -7530,7 +7530,91 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (ItemRow, error) {
 		return ItemRow{}, err
 	}
 	row.StoredExpress = row.Express
-	row.Express = !desk.ItemIsComment(row.ItemID) && (row.Express || strings.HasPrefix(row.ItemID, "item-idea-") || drainmodel.IsRemoteSyncItem(row.ItemID))
+	row.Express = scannedExpress(row.ItemID, row.Express)
+	return row, nil
+}
+
+// scannedExpress is an item's express flag before its kind's default: the stored flag, or an
+// ID class that is express by construction. A comment is never express.
+func scannedExpress(itemID string, stored bool) bool {
+	return !desk.ItemIsComment(itemID) && (stored || strings.HasPrefix(itemID, "item-idea-") || drainmodel.IsRemoteSyncItem(itemID))
+}
+
+// itemFactSelect projects the columns the milestone-cutoff and dispatch-scope predicates decide
+// from. It omits body, allowed_paths (so no fence is decoded), criteria, runs and deliveries,
+// which readItems hydrates for every row. Optional columns default as itemSelect defaults them.
+func itemFactSelect(r *store.Reader) (string, error) {
+	kindCol, intakeSourceCol, repairKindCol, trunkRepairCol, roadmapFileCol := "''", "''", "''", "0", "''"
+	hasKind, err := hasItemsKindColumn(r)
+	if err != nil {
+		return "", storelog.ReadFailure(err)
+	}
+	if hasKind {
+		kindCol = "COALESCE(kind, '')"
+	}
+	if hasIntakeSource, err := hasItemsColumn(r, "intake_source"); err != nil {
+		return "", storelog.ReadFailure(err)
+	} else if hasIntakeSource {
+		intakeSourceCol = "COALESCE(intake_source, '')"
+	}
+	if hasRepairKind, err := hasItemsColumn(r, "repair_kind"); err != nil {
+		return "", storelog.ReadFailure(err)
+	} else if hasRepairKind {
+		repairKindCol = "COALESCE(repair_kind, '')"
+	}
+	if hasTR, err := hasItemsColumn(r, "trunk_repair"); err != nil {
+		return "", storelog.ReadFailure(err)
+	} else if hasTR {
+		trunkRepairCol = "COALESCE(trunk_repair, 0)"
+	}
+	if hasRF, err := hasItemsColumn(r, "roadmap_file"); err != nil {
+		return "", storelog.ReadFailure(err)
+	} else if hasRF {
+		roadmapFileCol = "COALESCE(roadmap_file, '')"
+	}
+	return `SELECT item_id, ` + kindCol + `, ` + intakeSourceCol + `, ` + repairKindCol + `, ` + trunkRepairCol + `, ` + roadmapFileCol + `, state, COALESCE(rank, ''), COALESCE(express, 0), COALESCE(design_doc, '') FROM items `, nil
+}
+
+// readItemFacts reads the item facts itemFactSelect projects for the rows where selects, in the
+// queue order readItems uses. where is "" for every item, or a WHERE clause over items with its
+// arguments.
+func readItemFacts(r *store.Reader, where string, args ...any) ([]ItemRow, error) {
+	query, err := itemFactSelect(r)
+	if err != nil {
+		return nil, err
+	}
+	def, err := definition.ForReader(r)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	rows, err := r.Query(query+where+queueOrderSQL, args...)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	defer rows.Close()
+	items := []ItemRow{}
+	for rows.Next() {
+		row, err := scanItemFact(rows, def.Parsed)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	return items, nil
+}
+
+func scanItemFact(scanner interface{ Scan(...any) error }, def definition.Definition) (ItemRow, error) {
+	var row ItemRow
+	var express bool
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.IntakeSource, &row.RepairKind, &row.TrunkRepair, &row.RoadmapFile, &row.State, &row.Rank, &express, &row.DesignDoc); err != nil {
+		return ItemRow{}, storelog.ReadFailure(err)
+	}
+	row.StoredExpress = express
+	row.Express = scannedExpress(row.ItemID, express)
+	applyKindDefaults(&row, def)
 	return row, nil
 }
 
