@@ -406,8 +406,12 @@ func migrateCheckWatermarks(ctx context.Context, root, dir string, activeChecks 
 				if chk.Remember != nil {
 					c.Remember = chk.Remember
 				}
-				if run.TipSHA != "" {
-					c.LastJudgedCommit = run.TipSHA
+				judged := run.TipSHA
+				if chk.CarriedRedFrom != "" {
+					judged = chk.CarriedRedFrom
+				}
+				if judged != "" {
+					c.LastJudgedCommit = judged
 				}
 				switch classifyCheck(checkresult.Observation{Check: chk.CheckID, Source: checkresult.HeavyCheckWord, Word: chk.Result}).Outcome {
 				case checkresult.Pass:
@@ -423,8 +427,8 @@ func migrateCheckWatermarks(ctx context.Context, root, dir string, activeChecks 
 					c.Status = "red"
 					if chk.FirstRedLanding != "" {
 						c.RedSinceCommit = chk.FirstRedLanding
-					} else if c.RedSinceCommit == "" && run.TipSHA != "" {
-						c.RedSinceCommit = run.TipSHA
+					} else if c.RedSinceCommit == "" && judged != "" {
+						c.RedSinceCommit = judged
 					}
 					c.ObservedReads = slices.Clone(chk.ObservedReads)
 					c.FailingUnits = slices.Clone(chk.FailingUnits)

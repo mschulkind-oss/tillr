@@ -608,7 +608,7 @@ func TestHeavyCadenceSkipsBackToBackRerunInDetachedLoop(t *testing.T) {
 	l.heavyState.Running = true
 	l.heavyState.Wanted = c2
 
-	l.runDetachedHeavyLoop(ctx, &ProcessSteps{})
+	l.runDetachedHeavyLoop(ctx, &ProcessSteps{}, "", nil)
 
 	if l.heavyState.Running {
 		t.Fatal("heavyState.Running = true, want false after detached loop exits on cadence")

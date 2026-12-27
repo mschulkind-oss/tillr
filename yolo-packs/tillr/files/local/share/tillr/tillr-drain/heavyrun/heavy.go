@@ -48,6 +48,8 @@ type HeavyRunner struct {
 	// BeforeTip takes ownership at the next tip boundary for a pending build replacement.
 	BeforeTip func(context.Context) error
 	ReuseRed  bool
+	// OnlyRedChecks restricts the attempt to these unresolved checks at the requested tip.
+	OnlyRedChecks []string
 	// WithWorktreeRegistryLock coordinates git worktree registry mutations with concurrent landers.
 	WithWorktreeRegistryLock func(ctx context.Context, repo string, fn func() error) error
 	// UnlockRegisteredWorktree unlocks a stale locked worktree registration before removal.
@@ -126,7 +128,7 @@ func PublishHeavy(dir string, run HeavyRun) error {
 	return PublishHeavyJSON(dir, "heavy.json", run)
 }
 
-func startRunningHeavy(dir, base, tip string, started time.Time) (func(), error) {
+func startRunningHeavy(dir, base, tip string, started time.Time, preserveReceipt bool) (func(), error) {
 	if err := PublishHeavyJSON(dir, heavy.RunningFile, heavy.HeavyRunning{BaseSHA: base, TipSHA: tip, StartedAt: started.UTC()}); err != nil {
 		return nil, err
 	}
@@ -140,7 +142,9 @@ func startRunningHeavy(dir, base, tip string, started time.Time) (func(), error)
 		_ = os.Remove(filepath.Join(dir, heavy.RunningFile))
 		return nil, err
 	}
-	clearPriorUnknownHeavy(dir)
+	if !preserveReceipt {
+		clearPriorUnknownHeavy(dir)
+	}
 	return sync.OnceFunc(func() {
 		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 		_ = lock.Close()
@@ -245,6 +249,10 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
+		targeted := len(r.OnlyRedChecks) > 0
+		if targeted && tip != requested {
+			return out, nil
+		}
 		out.PendingTip = tip
 		base, e := heavy.Green(ctx, r.Root)
 		if e != nil {
@@ -319,6 +327,19 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 				return out, Externalf("%s", run.Detail)
 			}
 		}
+		var redPlan RedReproof
+		if targeted {
+			redPlan, e = PlanRedReproof(ctx, r.Root, dir, r.Store, tip)
+			if e != nil {
+				return out, e
+			}
+			run.TargetedChecks = slices.DeleteFunc(redPlan.Only, func(id string) bool {
+				return !slices.Contains(r.OnlyRedChecks, id)
+			})
+			if len(run.TargetedChecks) == 0 {
+				return out, nil
+			}
+		}
 		progress, e := LoadHeavyProgress(ctx, r.Root, dir, tip)
 		if e != nil {
 			return out, e
@@ -328,8 +349,8 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			return out, e
 		}
 		wmState.Trunk = r.Trunk
-		wmState.DeferSettlement = r.DeferSettlement
-		if !r.DeferSettlement {
+		wmState.DeferSettlement = r.DeferSettlement || targeted
+		if !wmState.DeferSettlement {
 			if derived, derr := DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, wmState.Watermarks, r.Now()); derr != nil {
 				return out, derr
 			} else if derived != "" {
@@ -340,7 +361,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			return out, context.Cause(ctx)
 		}
 		started := r.Now()
-		stopRunning, e := startRunningHeavy(dir, base, tip, started)
+		stopRunning, e := startRunningHeavy(dir, base, tip, started, targeted)
 		if e != nil {
 			return out, e
 		}
@@ -363,7 +384,11 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			stopSupersede = r.startSupersedeWatcher(attemptCtx, cancelAttempt, tip, supersede)
 		}
 		attemptCtx = context.WithValue(attemptCtx, stopSupersedeKey{}, stopSupersede)
-		run, e = r.judgeTip(attemptCtx, run)
+		if targeted {
+			run, e = r.judgeRedReproof(attemptCtx, dir, run, redPlan.Unresolved)
+		} else {
+			run, e = r.judgeTip(attemptCtx, run)
+		}
 		if e == nil {
 			// A red verdict is recorded at the tested tip only: no historical commit is probed
 			// to attribute it, so FirstRedLanding stays empty and the fixer is tip-scoped.
@@ -408,7 +433,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			)
 			if finishTr.To == heavy.StateSuperseded {
 				r.progressf("loop: heavy proof at %s cancelled: %s\n", ShortSHA(tip), reason)
-				if !r.DeferSettlement {
+				if !r.DeferSettlement && !targeted {
 					if nextTip := supersede.supersededBy(); nextTip != "" {
 						out.PendingTip = nextTip
 					}
@@ -416,6 +441,10 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 				}
 			}
 			return out, cancelErr
+		}
+		if targeted && e != nil {
+			storeProgress.FinishWithReason("unknown", "")
+			return out, e // Keep the previous unresolved receipt on runner fault.
 		}
 		finishTr, finishErr := heavy.Step(
 			ctx,
@@ -449,6 +478,12 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			} else if !onTrunk {
 				e = Externalf("proved tip %s left the trunk (trunk is now %s); %s stays", tip, current, GreenRef)
 				run.Result = "unknown"
+			} else if !r.DeferSettlement && targeted {
+				_, e = DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, wmState.Watermarks, r.Now())
+				if e != nil {
+					storeProgress.FinishWithReason("unknown", "")
+					return out, e
+				}
 			} else if !r.DeferSettlement {
 				if wmState != nil && wmState.LastDerivedGreen == tip {
 					// Already advanced refs/tillr/green and green.json via check-watermarks.json.
@@ -525,7 +560,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
-		if r.DeferSettlement || r.NoSupersedeOrdinary || run.Result == "red" {
+		if targeted || r.DeferSettlement || r.NoSupersedeOrdinary || run.Result == "red" {
 			return out, nil
 		}
 		newest, e := heavy.GitOutput(ctx, r.Root, "rev-parse", r.Trunk+"^{commit}")

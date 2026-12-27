@@ -44,6 +44,8 @@ type DisabledTest struct {
 }
 
 type HeavyCheck struct {
+	// CarriedRedFrom is the judged tip of an unresolved check not proved by this receipt.
+	CarriedRedFrom  string   `json:"carried_red_from,omitempty"`
 	CheckID         string   `json:"check_id"`
 	Tier            string   `json:"tier,omitempty"`
 	Result          string   `json:"result"`
@@ -101,14 +103,15 @@ type GreenProof struct {
 }
 
 type HeavyRun struct {
-	ReusedChecks []string     `json:"reused_checks,omitempty"`
-	DurationMS   int64        `json:"duration_ms"`
-	TotalCPUMS   *int64       `json:"total_cpu_ms,omitempty"`
-	BaseSHA      string       `json:"base_sha"`
-	TipSHA       string       `json:"tip_sha"`
-	Result       string       `json:"result"`
-	Checks       []HeavyCheck `json:"checks"`
-	Detail       string       `json:"detail,omitempty"`
+	TargetedChecks []string     `json:"targeted_checks,omitempty"`
+	ReusedChecks   []string     `json:"reused_checks,omitempty"`
+	DurationMS     int64        `json:"duration_ms"`
+	TotalCPUMS     *int64       `json:"total_cpu_ms,omitempty"`
+	BaseSHA        string       `json:"base_sha"`
+	TipSHA         string       `json:"tip_sha"`
+	Result         string       `json:"result"`
+	Checks         []HeavyCheck `json:"checks"`
+	Detail         string       `json:"detail,omitempty"`
 }
 
 // Unknown reports that the proof ended without a verdict classification.
@@ -125,6 +128,9 @@ func (r HeavyRun) ReuseCounts() (reused, executed int) {
 		reusedSet[id] = true
 	}
 	for _, check := range r.Checks {
+		if check.CarriedRedFrom != "" {
+			continue
+		}
 		if !reusedSet[check.CheckID] {
 			executed++
 		}

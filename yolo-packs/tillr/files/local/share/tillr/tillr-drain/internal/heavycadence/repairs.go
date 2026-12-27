@@ -12,9 +12,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
-	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -256,19 +256,19 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	return due, reason
 }
 
-// unresolvedCheck reports whether a heavy check word records a failure or an error:
-// the checks a red record must see proved green before the gate clears.
-func unresolvedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
-	result := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{
-		Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
-	})
-	return result.Outcome == checkresult.Fail || result.Detail == checkresult.DetailError
+// PlanRedReproof is the targeted alternative when CheckDue reports RedChecksUnproved.
+func PlanRedReproof(ctx context.Context, root, storePath, tip string) (heavyrun.RedReproof, error) {
+	dir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		return heavyrun.RedReproof{}, err
+	}
+	return heavyrun.PlanRedReproof(ctx, root, dir, storePath, tip)
 }
 
 // hasUnresolvedCheck reports whether a heavy run recorded any failed or errored check.
 func hasUnresolvedCheck(ctx context.Context, run heavy.HeavyRun) bool {
 	for _, check := range run.Checks {
-		if unresolvedCheck(ctx, check) {
+		if heavyrun.UnresolvedRedCheck(ctx, check) {
 			return true
 		}
 	}
@@ -284,24 +284,11 @@ func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run 
 	}
 	found := false
 	for _, check := range run.Checks {
-		if !unresolvedCheck(ctx, check) {
+		if !heavyrun.UnresolvedRedCheck(ctx, check) {
 			continue
 		}
 		found = true
-		proof := wm.Checks[check.CheckID]
-		if proof.Status != "green" || proof.GreenCommit == "" {
-			return false
-		}
-		if proof.GreenCommit == run.TipSHA {
-			runTree, err := heavy.GitOutput(ctx, root, "rev-parse", run.TipSHA+"^{tree}")
-			currentTree, currentErr := heavy.GitOutput(ctx, root, "rev-parse", tip+"^{tree}")
-			if err != nil || currentErr != nil || proof.GreenTreeSHA == "" || proof.GreenTreeSHA != runTree || runTree != currentTree {
-				return false
-			}
-		} else if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", run.TipSHA, proof.GreenCommit); err != nil {
-			return false
-		}
-		if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip); err != nil {
+		if !heavyrun.RedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks[check.CheckID]) {
 			return false
 		}
 	}

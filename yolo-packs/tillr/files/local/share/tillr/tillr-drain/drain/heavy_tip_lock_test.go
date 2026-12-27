@@ -99,7 +99,7 @@ func TestDetachedHeavyLoopDoesNotHoldHeavyStateMutexDuringTipRevParse(t *testing
 		return original(ctx, root, args...)
 	}
 
-	l.runDetachedHeavyLoop(ctx, &ProcessSteps{})
+	l.runDetachedHeavyLoop(ctx, &ProcessSteps{}, "", nil)
 
 	if !sawRevParse {
 		t.Fatal("detached loop did not resolve the trunk tip; test does not exercise the rev-parse path")

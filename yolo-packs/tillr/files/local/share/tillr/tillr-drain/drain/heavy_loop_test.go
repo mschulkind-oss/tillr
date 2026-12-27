@@ -278,7 +278,7 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	defer s.Close()
 	result := "fail"
 	steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
-		return []HeavyCheck{{CheckID: "unit", Result: result}}, nil
+		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"unit-input.txt"}}}, nil
 	}}
 	log := &strings.Builder{}
 	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log}}
@@ -305,8 +305,8 @@ func TestHeavyGreenAdvancePushesTheProvedCommitOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// A later landing alone cannot restart full proof after red. Record the
-	// focused check proof on the repair landing before retrying the full gate.
+	// The later landing changes value, not the red check's inputs. It owes no
+	// re-proof until a focused watermark clears the red check.
 	if err := l.bumpLandings(context.Background()); err != nil {
 		t.Fatal(err)
 	}

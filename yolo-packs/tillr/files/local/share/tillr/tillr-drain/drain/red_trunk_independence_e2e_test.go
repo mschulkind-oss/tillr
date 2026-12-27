@@ -373,8 +373,8 @@ func TestRedTrunkIndependenceTrunkProof(t *testing.T) {
 	if err := heavyrun.PublishHeavyJSON(dir, heavy.CheckWatermarksFile, heavy.CheckWatermarks{
 		Version: heavy.CheckWatermarksVersion,
 		Checks: map[string]heavy.CheckWatermark{
-			"check-a": {Status: "red", LastJudgedCommit: red},
-			"check-b": {Status: "red", LastJudgedCommit: red},
+			"check-a": {Status: "red", LastJudgedCommit: red, EffectiveReads: []string{"check-a.txt"}},
+			"check-b": {Status: "red", LastJudgedCommit: red, EffectiveReads: []string{"check-b.txt"}},
 		},
 	}); err != nil {
 		t.Fatal(err)

@@ -26,27 +26,28 @@ const (
 
 // HeavyProofSpec is the serialized configuration handed to --tillr-heavy-proof.
 type HeavyProofSpec struct {
-	Root                     string `json:"root"`
-	Work                     string `json:"work"`
-	Trunk                    string `json:"trunk"`
-	Store                    string `json:"store"`
-	LaneRoot                 string `json:"lane_root"`
-	RequestedTip             string `json:"requested_tip,omitempty"`
-	ReuseRed                 bool   `json:"reuse_red,omitempty"`
-	NoSupersedeOrdinary      bool   `json:"no_supersede_ordinary,omitempty"`
-	OwnerPID                 int    `json:"owner_pid"`
-	OwnerStartTicks          string `json:"owner_start_ticks"`
-	OwnerPollMS              int64  `json:"owner_poll_ms,omitempty"` // owner poll period; 0 means 50 ms
-	HeavyGateBin             string `json:"heavy_gate_bin,omitempty"`
-	RollingProgram           string `json:"rolling_program,omitempty"`
-	ReplayProgram            string `json:"replay_program,omitempty"`
-	GateProgram              string `json:"gate_program,omitempty"`
-	SelfExe                  string `json:"self_exe,omitempty"`
-	HeavyLogSampleIntervalMS int64  `json:"heavy_log_sample_interval_ms,omitempty"`
-	NiceTarget               *int   `json:"nice_target,omitempty"`
-	Dir                      string `json:"dir"`
-	FaceFile                 string `json:"face_file"`
-	DoneFile                 string `json:"done_file"`
+	Root                     string   `json:"root"`
+	Work                     string   `json:"work"`
+	Trunk                    string   `json:"trunk"`
+	Store                    string   `json:"store"`
+	LaneRoot                 string   `json:"lane_root"`
+	RequestedTip             string   `json:"requested_tip,omitempty"`
+	OnlyRedChecks            []string `json:"only_red_checks,omitempty"`
+	ReuseRed                 bool     `json:"reuse_red,omitempty"`
+	NoSupersedeOrdinary      bool     `json:"no_supersede_ordinary,omitempty"`
+	OwnerPID                 int      `json:"owner_pid"`
+	OwnerStartTicks          string   `json:"owner_start_ticks"`
+	OwnerPollMS              int64    `json:"owner_poll_ms,omitempty"` // owner poll period; 0 means 50 ms
+	HeavyGateBin             string   `json:"heavy_gate_bin,omitempty"`
+	RollingProgram           string   `json:"rolling_program,omitempty"`
+	ReplayProgram            string   `json:"replay_program,omitempty"`
+	GateProgram              string   `json:"gate_program,omitempty"`
+	SelfExe                  string   `json:"self_exe,omitempty"`
+	HeavyLogSampleIntervalMS int64    `json:"heavy_log_sample_interval_ms,omitempty"`
+	NiceTarget               *int     `json:"nice_target,omitempty"`
+	Dir                      string   `json:"dir"`
+	FaceFile                 string   `json:"face_file"`
+	DoneFile                 string   `json:"done_file"`
 }
 
 // HeavyProofFace is published atomically by --tillr-heavy-proof while it runs.
@@ -316,6 +317,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		Store:                    spec.Store,
 		Lock:                     hold,
 		ReuseRed:                 spec.ReuseRed,
+		OnlyRedChecks:            spec.OnlyRedChecks,
 		NoSupersedeOrdinary:      spec.NoSupersedeOrdinary,
 		DeferSettlement:          true,
 		Judge:                    judgeFn,

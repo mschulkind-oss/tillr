@@ -1,0 +1,205 @@
+package heavyrun
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/subprocenv"
+)
+
+const redReproofAttemptsFile = "heavy-red-reproof-attempts.json"
+
+// RedReproof contains the unresolved receipt evidence and the checks eligible at the proposed tip.
+type RedReproof struct {
+	Only       []string
+	Unresolved []heavy.HeavyCheck
+}
+
+// PlanRedReproof does not spend an attempt. The loop-lock holder rechecks the plan
+// and claims each selected check before starting a detached checkout.
+func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedReproof, error) {
+	var plan RedReproof
+	raw, err := os.ReadFile(filepath.Join(dir, "heavy.json"))
+	if os.IsNotExist(err) {
+		return plan, nil
+	}
+	if err != nil {
+		return plan, err
+	}
+	var run heavy.HeavyRun
+	if err := json.Unmarshal(raw, &run); err != nil {
+		return plan, err
+	}
+	if run.TipSHA == "" || run.Result != "red" && run.Result != "unknown" {
+		return plan, nil
+	}
+	wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
+	for _, check := range run.Checks {
+		if !UnresolvedRedCheck(ctx, check) || RedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks[check.CheckID]) {
+			continue
+		}
+		if check.CarriedRedFrom == "" {
+			check.CarriedRedFrom = run.TipSHA
+		}
+		plan.Unresolved = append(plan.Unresolved, check)
+	}
+	if err != nil || tip == run.TipSHA || tip == "" || len(plan.Unresolved) == 0 {
+		return plan, err
+	}
+	if advanced, err := fixer.TrunkAncestor(ctx, root, run.TipSHA, tip); err != nil || !advanced {
+		return plan, err
+	}
+	attempts, err := readRedReproofAttempts(dir)
+	if err != nil {
+		return plan, err
+	}
+	decls, err := heavy.ReadActiveHeavyDeclarations(root)
+	if err != nil {
+		return plan, err
+	}
+	_, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile))
+	legacy := os.IsNotExist(statErr)
+	diffs := map[string][]string{}
+	for _, check := range plan.Unresolved {
+		id := check.CheckID
+		// Named selectors have their own reconciliation path.
+		if id == "" || fixer.IsNamedGoTestSelector(id) || slices.Contains(attempts[tip], id) {
+			continue
+		}
+		base := check.CarriedRedFrom
+		changed, ok := diffs[base]
+		if !ok {
+			cmd := exec.CommandContext(ctx, "git", "-C", root, "diff", "--name-only", "--no-renames", "-z", base, tip, "--")
+			subprocenv.Git(nil, "").Apply(cmd)
+			raw, err := cmd.Output()
+			if err != nil {
+				return plan, err
+			}
+			changed = strings.Split(string(raw), "\x00")
+			diffs[base] = changed
+		}
+		reads := wm.Checks[id].EffectiveReads
+		if len(reads) == 0 || legacy && len(check.Reads) == 0 && len(check.ObservedReads) == 0 {
+			reads = decls[id].Reads
+		}
+		if overlap, _ := heavy.ScopesOverlap(changed, reads); overlap {
+			plan.Only = append(plan.Only, id)
+		}
+	}
+	slices.Sort(plan.Only)
+	plan.Only = slices.Compact(plan.Only)
+	return plan, nil
+}
+
+func readRedReproofAttempts(dir string) (map[string][]string, error) {
+	attempts := map[string][]string{}
+	raw, err := os.ReadFile(filepath.Join(dir, redReproofAttemptsFile))
+	if os.IsNotExist(err) {
+		return attempts, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &attempts); err != nil {
+		return nil, err
+	}
+	if attempts == nil {
+		attempts = map[string][]string{}
+	}
+	return attempts, nil
+}
+
+// UnresolvedRedCheck reports whether a heavy check word records a failure or an error:
+// the checks a red record must see proved green before the gate clears.
+func UnresolvedRedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
+	result := classifyCheckCtx(ctx, checkresult.Observation{
+		Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+	})
+	return result.Outcome == checkresult.Fail || result.Detail == checkresult.DetailError
+}
+
+// RedCheckProved reports whether the check has covering green watermark evidence.
+func RedCheckProved(ctx context.Context, root, tip, redTip string, check heavy.HeavyCheck, proof heavy.CheckWatermark) bool {
+	if proof.Status != "green" || proof.GreenCommit == "" {
+		return false
+	}
+	if check.CarriedRedFrom != "" {
+		redTip = check.CarriedRedFrom
+	}
+	if proof.GreenCommit == redTip {
+		runTree, err := heavy.GitOutput(ctx, root, "rev-parse", redTip+"^{tree}")
+		currentTree, currentErr := heavy.GitOutput(ctx, root, "rev-parse", tip+"^{tree}")
+		if err != nil || currentErr != nil || proof.GreenTreeSHA == "" || proof.GreenTreeSHA != runTree || runTree != currentTree {
+			return false
+		}
+	} else if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", redTip, proof.GreenCommit); err != nil {
+		return false
+	}
+	_, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip)
+	return err == nil
+}
+
+func (r HeavyRunner) judgeRedReproof(ctx context.Context, proofDir string, run HeavyRun, unresolved []HeavyCheck) (HeavyRun, error) {
+	attempts, err := readRedReproofAttempts(proofDir)
+	if err != nil {
+		return run, err
+	}
+	judged := map[string]bool{}
+	red := false
+	err = r.inTree(ctx, run.TipSHA, func(dir string) error {
+		for _, id := range run.TargetedChecks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// Spend the attempt before starting the check, even if the worker dies
+			// before it can write a verdict. RunAttempt holds the proof lock.
+			attempts[run.TipSHA] = append(attempts[run.TipSHA], id)
+			if err := PublishHeavyJSON(proofDir, redReproofAttemptsFile, attempts); err != nil {
+				return err
+			}
+			checks, err := r.Judge(ctx, dir, id)
+			if err != nil {
+				return err
+			}
+			if len(checks) != 1 || checks[0].CheckID != id {
+				return Externalf("targeted heavy check %s gave no verdict", id)
+			}
+			check := checks[0]
+			outcome := classifyCheckCtx(ctx, checkresult.Observation{Check: id, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome
+			HeavyStoreWholeStepCheck(ctx, check)
+			if outcome != checkresult.Pass && outcome != checkresult.Fail {
+				r.progressf("loop: targeted heavy check %s at %s gave no verdict (%s); keeping prior red evidence\n", id, ShortSHA(run.TipSHA), check.Result)
+				continue
+			}
+			if err := SaveHeavyCheck(ctx, check); err != nil {
+				return err
+			}
+			judged[id] = true
+			red = red || outcome == checkresult.Fail
+			run.Checks = append(run.Checks, check)
+		}
+		return nil
+	})
+	if err != nil {
+		return run, err
+	}
+	for _, check := range unresolved {
+		if !judged[check.CheckID] {
+			run.Checks = append(run.Checks, check)
+			red = true
+		}
+	}
+	run.Result = "green"
+	if red {
+		run.Result = "red"
+	}
+	return run, nil
+}

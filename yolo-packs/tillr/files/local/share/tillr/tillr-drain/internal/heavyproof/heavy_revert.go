@@ -84,6 +84,9 @@ func DisabledByRun(run gatespans.HeavyRun) []heavy.DisabledTest {
 	var out []heavy.DisabledTest
 	seen := map[string]bool{}
 	for _, check := range run.Checks {
+		if check.CarriedRedFrom != "" {
+			continue
+		}
 		for _, d := range check.Disabled {
 			if !seen[d.Selector] {
 				seen[d.Selector] = true

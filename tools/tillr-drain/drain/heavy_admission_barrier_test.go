@@ -51,7 +51,7 @@ func TestPendingRestartWinsBeforeDetachedHeavyProofStart(t *testing.T) {
 	l.markRestartPending()
 	defer l.clearRestartPending()
 	steps := &ProcessSteps{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Store: l.cfg.Store}
-	_, _, err := l.startOrAttachDetachedHeavyProof(ctx, steps, "tip")
+	_, _, err := l.startOrAttachDetachedHeavyProof(ctx, steps, "tip", nil)
 	if err != errRestartPending {
 		t.Fatalf("startOrAttachDetachedHeavyProof with an armed restart = %v, want errRestartPending", err)
 	}

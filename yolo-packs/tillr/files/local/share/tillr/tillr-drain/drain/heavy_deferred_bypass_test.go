@@ -26,7 +26,7 @@ func writeRedRunDetail(t *testing.T, root, runSHA, detail string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := heavy.HeavyRun{BaseSHA: runSHA, TipSHA: runSHA, Result: "red", Checks: []heavy.HeavyCheck{{CheckID: "go-test", Result: "fail", Detail: detail}}}
+	run := heavy.HeavyRun{BaseSHA: runSHA, TipSHA: runSHA, Result: "red", Checks: []heavy.HeavyCheck{{CheckID: "go-test", Result: "fail", Reads: []string{"go-input"}, Detail: detail}}}
 	raw, err := json.Marshal(run)
 	if err != nil {
 		t.Fatal(err)

@@ -36,7 +36,7 @@ func heavyRunTotalCPUMS(run HeavyRun) *int64 {
 	var total int64
 	var hasCPU bool
 	for _, check := range run.Checks {
-		if reused[check.CheckID] {
+		if check.CarriedRedFrom != "" || reused[check.CheckID] {
 			continue
 		}
 		if check.CPUSource != "" || check.CPUTimeMS > 0 {
@@ -60,7 +60,7 @@ func recordHeavyTiming(dir string, run HeavyRun, started, finished time.Time) er
 	}
 	checks := make(map[string]HeavyTimingCheck, len(run.Checks))
 	for _, check := range run.Checks {
-		if check.CheckID == "" {
+		if check.CheckID == "" || check.CarriedRedFrom != "" {
 			continue
 		}
 		entry := HeavyTimingCheck{
