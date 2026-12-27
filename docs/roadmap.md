@@ -1048,7 +1048,7 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 
 9. **Stop 15s `tillr-item sync` tight retry loops on already-landed items.** Skip or self-reconcile items that already hold a current landing receipt instead of emitting `drain.sync-refused` every 15s without backoff.
 
-10. **Stop mirroring test files into `yolo-packs/tillr/files/` and evaluate prebuilt pack binaries.** Exclude `*_test.go` and test-only fixtures from `just pack-sync` and `tools/tillr/packsync` (cutting `yolo-packs/tillr/files/local/share/tillr/` by more than half from 5,922 files) to eliminate `yolo host` render stalls on pack updates, and evaluate replacing the source-plus-launcher pack layout with prebuilt binaries or a pack build hook.
+10. **Stop mirroring test files into `yolo-packs/tillr/files/` and evaluate `install.kind = "source"` pack builds.** Exclude `*_test.go` and test-only fixtures from `just pack-sync` and `tools/tillr/packsync` (cutting `yolo-packs/tillr/files/local/share/tillr/` by more than half from 5,922 files) to eliminate `yolo host` render stalls on pack updates, and evaluate switching `yolo-packs/tillr` from `[[files]]` + wrapper launchers to `yolo-jail`'s `install.kind = "source"` (`build` + `produces`) or `prebuilt` binaries.
 
 ### External ticket waits
 
