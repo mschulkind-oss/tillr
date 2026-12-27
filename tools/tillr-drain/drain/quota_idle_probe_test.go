@@ -200,11 +200,12 @@ func TestIdleFallbackReturnsEarlyForStalePoolInBackoff(t *testing.T) {
 	if err := os.WriteFile(q.command, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// The first poll sees a stale pool, runs the sync step, and the probe fails.
+	// The first poll sees a stale pool and refreshes quota only; it must not run
+	// the full document/comment sync step, even if the probe fails.
 	runs := l.actors.Sync.Runs.Load()
 	fire()
-	if got := l.actors.Sync.Runs.Load(); got == runs {
-		t.Fatal("the stale pool did not run the sync step on the first poll")
+	if got := l.actors.Sync.Runs.Load(); got != runs {
+		t.Fatalf("stale pool ran the full sync step on the first poll (runs %d -> %d)", runs, got)
 	}
 	// The next poll is inside the failure backoff, so the pool is not due.
 	*clock = clock.Add(time.Second)

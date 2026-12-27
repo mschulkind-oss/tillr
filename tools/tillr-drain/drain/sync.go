@@ -372,6 +372,21 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
+			if due := l.quotaPoolDue(actorCtx); due && !l.actors.DocsDirty.Load() && l.actors.SyncInputsSnapshot().Known && l.syncWakeUnchanged(actorCtx) {
+				if fromFallback && !l.syncIdleFallbackUnchanged(actorCtx) {
+					// A missed notification or question-index recovery is not a quota-only wake.
+				} else {
+					beforeQuotaSeq := beforeSeq
+					if err := l.refreshQuotas(actorCtx); err != nil {
+						l.reportActorError(actorCtx, "sync", err)
+						return
+					}
+					if beforeQuotaSeq >= 0 && l.quotaUpdatedAfter(actorCtx, beforeQuotaSeq) {
+						l.signalPassWake()
+					}
+					return
+				}
+			}
 			l.actors.DocsDirty.Store(false)
 			if err := l.runSyncStep(actorCtx, result, false); err != nil {
 				l.reportActorError(actorCtx, "sync", err)
@@ -497,6 +512,9 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 			return err
 		}
 	}
+	if actionSeq, err := l.actionableEventHead(ctx); err == nil {
+		l.actors.SetSyncInputs(bgactors.SyncInputs{Known: true, ActionSeq: actionSeq, Trunk: l.syncedTrunkSHA()})
+	}
 	return nil
 }
 
@@ -618,25 +636,80 @@ func (l *Loop) updateDocsWatcherDirs(ctx context.Context, w bgactors.DocsWatcher
 		return
 	}
 	defer s.Close()
+
+	var dataVersion int64
+	var itemEventSeq int64
 	dirs := map[string]bool{}
-	_ = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := readItems(r)
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var dvErr error
+		dataVersion, dvErr = r.DataVersion()
+		if dvErr != nil {
+			return dvErr
+		}
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE object_type='item'`).Scan(&itemEventSeq); err != nil {
+			return err
+		}
+
+		recorded := l.actors.DocsWatcherInputsSnapshot()
+		if recorded.Known && recorded.DataVersion == dataVersion && recorded.ItemEventSeq == itemEventSeq {
+			return nil
+		}
+
+		rows, err := r.Query(`SELECT DISTINCT COALESCE(body_ref,'') FROM items WHERE body_ref IS NOT NULL AND body_ref != ''`)
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			if row.DesignDoc == "" {
+		defer rows.Close()
+		for rows.Next() {
+			var bodyRef string
+			if err := rows.Scan(&bodyRef); err != nil {
+				return err
+			}
+			if i := strings.IndexByte(bodyRef, '#'); i >= 0 {
+				bodyRef = bodyRef[:i]
+			}
+			if bodyRef == "" {
 				continue
 			}
-			path := row.DesignDoc
+			path := bodyRef
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(l.cfg.Root, path)
 			}
 			dirs[filepath.Dir(path)] = true
 		}
-		return nil
+		return rows.Err()
 	})
+	if err != nil {
+		return
+	}
+
+	// Only advance the mark after both the projection and watcher update succeed.
+	recorded := l.actors.DocsWatcherInputsSnapshot()
+	if recorded.Known && recorded.DataVersion == dataVersion && recorded.ItemEventSeq == itemEventSeq {
+		return
+	}
 	w.UpdateDocs(dirs)
+	l.actors.SetDocsWatcherInputs(bgactors.DocsWatcherInputs{
+		Known: true, DataVersion: dataVersion, ItemEventSeq: itemEventSeq,
+	})
+}
+
+func (l *Loop) quotaUpdatedAfter(ctx context.Context, after int64) bool {
+	if l.cfg.Store == "" {
+		return false
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	var count int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND seq>?`, quotaUpdatedKind, after).Scan(&count)
+	}); err != nil {
+		return false
+	}
+	return count > 0
 }
 
 // recordSyncRefused reports a refused document sync and records it as a drain.sync-refused

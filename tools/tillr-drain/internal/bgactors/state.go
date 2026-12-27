@@ -154,6 +154,10 @@ type State struct {
 	syncInputsMu sync.Mutex
 	syncInputs   SyncInputs
 
+	// docsWatcherMu guards the successful projection mark for updateDocsWatcherDirs.
+	docsWatcherMu     sync.Mutex
+	docsWatcherInputs DocsWatcherInputs
+
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep       SweepMark
 	GCSweep          GCSweepMark
@@ -229,6 +233,14 @@ type SyncInputs struct {
 	Trunk     string
 }
 
+// DocsWatcherInputs records the store inputs of the last successful
+// updateDocsWatcherDirs projection. It is kept out of Loop for TestArchitecture.
+type DocsWatcherInputs struct {
+	Known        bool
+	DataVersion  int64
+	ItemEventSeq int64
+}
+
 // SetSyncInputs records the inputs of a completed sync step.
 func (s *State) SetSyncInputs(in SyncInputs) {
 	s.syncInputsMu.Lock()
@@ -241,6 +253,20 @@ func (s *State) SyncInputsSnapshot() SyncInputs {
 	s.syncInputsMu.Lock()
 	defer s.syncInputsMu.Unlock()
 	return s.syncInputs
+}
+
+// SetDocsWatcherInputs records a successful docs-watcher projection mark.
+func (s *State) SetDocsWatcherInputs(in DocsWatcherInputs) {
+	s.docsWatcherMu.Lock()
+	s.docsWatcherInputs = in
+	s.docsWatcherMu.Unlock()
+}
+
+// DocsWatcherInputsSnapshot returns the last successful watcher projection.
+func (s *State) DocsWatcherInputsSnapshot() DocsWatcherInputs {
+	s.docsWatcherMu.Lock()
+	defer s.docsWatcherMu.Unlock()
+	return s.docsWatcherInputs
 }
 
 // SignalDocsSync marks a document change and wakes the sync actor, which must
