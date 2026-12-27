@@ -110,7 +110,7 @@ func TestWhyNamesAnActiveTrunkRewrite(t *testing.T) {
 			if row.Reason != want || !strings.Contains(row.Why, want) {
 				t.Fatalf("JSON rewrite row %s: reason=%q why=%q", row.ItemID, row.Reason, row.Why)
 			}
-			if row.Mover != "owner; restore the trunk's history" {
+			if row.Mover != "owner; the drain files an investigation item that clears this hold when it finishes; restore the trunk's history" {
 				t.Fatalf("JSON rewrite mover %s: %q", row.ItemID, row.Mover)
 			}
 		case "blocked":

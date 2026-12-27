@@ -87,8 +87,8 @@ func itemSpendTextOf(tx *store.Reader, itemID string) string {
 	return out
 }
 
-// routeDesignCycleCeiling keeps an exhausted design conflict on the design route instead
-// of creating a person-waiting conflict. spend is the item's spend text.
+// routeDesignCycleCeiling holds an exhausted design conflict for the whale. spend is
+// the item's spend text.
 func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string) {
 	var reports reportBuffer
 	l.routeDesignCycleCeilingTo(ctx, c, mark, spent, spend, &reports)
@@ -99,8 +99,7 @@ func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, ma
 // line in reports so a caller inside a WriteTx callback emits it only after the commit.
 func (l *Loop) routeDesignCycleCeilingTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string, reports *reportBuffer) {
 	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, spent, spend)
-	route := escalation.RouteEscalation(escalation.Input{})
-	c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+	c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 	c.DesignRunID = mark.RunID
 	mark.Reraised = false
 	mark.CycleCeiling = true
