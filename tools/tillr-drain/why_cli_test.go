@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/heavy"
@@ -202,5 +204,56 @@ func TestWhyCachedSummaryClassifiesTrunkRedEvidence(t *testing.T) {
 	}
 	if err := json.Unmarshal(out, &got); code != 0 || err != nil || len(got.RedEvidence) != 3 {
 		t.Fatalf("why summary JSON exit %d, decode %v: %s", code, err, out)
+	}
+}
+
+func TestWhySummaryMatchesLaneOccupancy(t *testing.T) {
+	path := fixture(t)
+	ctx := t.Context()
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+			VALUES ('ordinary_lanes','3','operator','','owner')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,seat) VALUES
+			('run-active','item-active','lane-1','fixture','running',1,0,'build'),
+			('run-held','item-held','lane-2','fixture','exited',1,2,'build')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id,state,retention_state,run_id,leased_until) VALUES
+			('lane-1','leased','leased','run-active',NULL),
+			('lane-2','leased','leased','run-held',?),
+			('lane-3','idle','free','',NULL)`, time.Now().Add(time.Hour).UnixMilli())
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"why", "--summary", "--store", path, "--root", t.TempDir()}
+	code, out := invoke(t, append(args, "--json")...)
+	var got struct {
+		Capacity struct{ Ordinary readiness.CapacityPool }
+		Running  []struct {
+			ItemID string `json:"item_id"`
+		}
+	}
+	if err := json.Unmarshal(out, &got); code != 0 || err != nil {
+		t.Fatalf("why summary JSON exit %d, decode %v: %s", code, err, out)
+	}
+	want := readiness.CapacityPool{Limit: 3, Occupied: 2, Workers: 1, Reserved: 1}
+	if got.Capacity.Ordinary != want || len(got.Running) != 1 || got.Running[0].ItemID != "item-active" {
+		t.Fatalf("why summary = %+v, want ordinary capacity %+v and only item-active running", got, want)
+	}
+
+	code, out = invoke(t, args...)
+	// The text counts reclaimable warm capacity as free, but never as active.
+	if code != 0 || !strings.Contains(string(out), "ordinary 1/3 active (1 workers, 0 gating), 2 free, 1 warm reserved") {
+		t.Fatalf("why summary exit %d: %s", code, out)
 	}
 }

@@ -86,3 +86,49 @@ func TestBackendWindowPassAlarmRequiresUnavailableFallbackChain(t *testing.T) {
 		})
 	}
 }
+
+func TestBackendWindowPassAlarmOnFinalFallbackExhaustion(t *testing.T) {
+	sf := newSwitchFixture(t)
+	ctx := t.Context()
+	const final = "last"
+	fallback := sf.l.profilePolicies[1]
+	sf.l.profilePolicies = append(sf.l.profilePolicies, &Policy{
+		Root: sf.f.root, DefaultBackend: final,
+		Seats:    map[string]string{"build": final},
+		Backends: map[string]Backend{final: fallback.Backends["fall"]},
+	})
+	sf.l.policyState.Profiles = append(sf.l.policyState.Profiles, final)
+
+	for _, step := range []struct {
+		closing, next string
+		wantAlarm     bool
+	}{
+		{closing: "pref", next: "fall"},
+		{closing: "fall", next: final},
+		{closing: final, next: "pref", wantAlarm: true},
+	} {
+		if got := sf.profile(); got != step.closing {
+			t.Fatalf("before closing %s: active profile = %s", step.closing, got)
+		}
+		fixtureWrite(t, sf.f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES(?,'seven_day',1,'rejected',?,'closing-run')`, step.closing, sf.at.Add(time.Hour).UnixMilli())
+			return err
+		})
+		sf.report.Reset()
+		// A pass can observe the closure before the profile switch takes effect.
+		sf.l.reportAlarms(ctx, sf.at)
+		log := sf.report.String()
+		if strings.Contains(log, "could not read alarms") || strings.Contains(log, "backend-window") != step.wantAlarm {
+			t.Fatalf("after closing %s: want window alarm = %t, got:\n%s", step.closing, step.wantAlarm, log)
+		}
+		if step.wantAlarm && !strings.Contains(log, "alarm started: ALARM backend-window ("+step.closing+")") {
+			t.Fatalf("after closing %s: missing alarm start for the final fallback:\n%s", step.closing, log)
+		}
+		if err := sf.l.selectProfile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := sf.profile(); got != step.next {
+			t.Fatalf("after closing %s: active profile = %s, want %s", step.closing, got, step.next)
+		}
+	}
+}
