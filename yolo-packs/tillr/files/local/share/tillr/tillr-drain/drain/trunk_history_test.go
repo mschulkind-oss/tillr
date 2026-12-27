@@ -406,17 +406,59 @@ func TestTrunkRewrittenPreStageHoldPreventsStagingAndDeduplicatesEvents(t *testi
 	var planCalls atomic.Int64
 	planDefinitionCalls.Store(&planCalls)
 	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
-	l.cfg.Report = &changeOnIdleReport{done: make(chan struct{}), change: func() { l.actors.DocsGen.Add(1) }}
+	l.cfg.Report = &changeOnIdleReport{done: make(chan struct{}), change: func() {
+		l.actors.DocsGen.Add(1)
+		l.signalPassWake()
+	}}
 	var result LoopResult
-	// The first pass records a new hold from its single plan. The document
-	// change needs one replan; idle needs none.
-	for i, wantPlans := range []int64{1, 2, 2} {
-		if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
-			t.Fatalf("pass %d: stop=%q err=%v", i+1, stop, err)
+	// The first pass records the hold, then detects the document refresh that
+	// happened between planning and idle capture and replans once. The second
+	// pass reaches stable idle and therefore waits for a trigger; cancel that
+	// wait after verifying its idle snapshot instead of calling pass a third time.
+	if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
+		t.Fatalf("pass 1: stop=%q err=%v", stop, err)
+	}
+	if got := planCalls.Load(); got != 1 {
+		t.Fatalf("pass 1: cumulative planner calls = %d, want 1", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	passDone := make(chan struct {
+		stop string
+		err  error
+	}, 1)
+	go func() {
+		stop, err := l.pass(ctx, &result)
+		passDone <- struct {
+			stop string
+			err  error
+		}{stop: stop, err: err}
+	}()
+	deadline := time.NewTimer(hangGuard)
+	defer deadline.Stop()
+	for !l.idleWait.active.Load() {
+		select {
+		case outcome := <-passDone:
+			cancel()
+			t.Fatalf("pass 2 returned before entering idle: stop=%q err=%v", outcome.stop, outcome.err)
+		case <-deadline.C:
+			cancel()
+			t.Fatal("pass 2 did not enter stable idle")
+		case <-time.After(10 * time.Millisecond):
 		}
-		if got := planCalls.Load(); got != wantPlans {
-			t.Fatalf("pass %d: cumulative planner calls = %d, want %d", i+1, got, wantPlans)
+	}
+	if got := planCalls.Load(); got != 2 {
+		cancel()
+		t.Fatalf("pass 2: cumulative planner calls = %d, want 2", got)
+	}
+	cancel()
+	select {
+	case outcome := <-passDone:
+		if outcome.err != nil && outcome.err != context.Canceled {
+			t.Fatalf("pass 2 cancellation: stop=%q err=%v", outcome.stop, outcome.err)
 		}
+	case <-deadline.C:
+		t.Fatal("pass 2 did not stop after cancellation")
 	}
 	// Pre-stage check: zero worktrees staged and zero workers dispatched.
 	if stager.calls != 0 || result.Dispatched != 0 {
