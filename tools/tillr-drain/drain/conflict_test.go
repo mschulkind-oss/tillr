@@ -184,8 +184,10 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 				f.policy.Seats = map[string]string{}
 			}
 			f.policy.Seats["design"] = "fixture"
-			// Observe the conflict and the breaker hold, not the admitted investigation's work.
-			f.policy.SeatCaps = map[string]int{"design": 0}
+			if tc.trip != "" {
+				// Observe the conflict and the breaker hold, not the admitted investigation's work.
+				f.policy.SeatCaps = map[string]int{"design": 0}
+			}
 			fixtureAt(t, f.store, itemRecord(id, "in-queue"))
 			if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
 				t.Fatal(err)
