@@ -425,11 +425,17 @@ func (l *Loop) runParallel(ctx context.Context, d Decision, result *LoopResult, 
 				return err
 			})
 			if c.err != nil {
+				if node.RunRequest != nil && node.RunRequest.Backend != "" && node.RunRequest.Backend != "command" {
+					l.scale.reopenRamp.CancelProbe(node.RunRequest.Backend, node.RunRequest.RunID)
+				}
 				return
 			}
 			if rec == nil {
 				if node.BuildRestartFrom != "" {
 					if c.err = l.awaitBuildReader(ctx, node.BuildRestartFrom); c.err != nil {
+						if node.RunRequest != nil && node.RunRequest.Backend != "" && node.RunRequest.Backend != "command" {
+							l.scale.reopenRamp.CancelProbe(node.RunRequest.Backend, node.RunRequest.RunID)
+						}
 						return
 					}
 				}
@@ -448,6 +454,9 @@ func (l *Loop) runParallel(ctx context.Context, d Decision, result *LoopResult, 
 					return
 				}
 				rec = &finished
+			} else if node.RunRequest != nil && node.RunRequest.Backend != "" && node.RunRequest.Backend != "command" {
+				clean := rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0
+				l.scale.reopenRamp.ObserveProbeFinished(node.RunRequest.Backend, node.RunRequest.RunID, clean)
 			}
 			// Hook groups retain their completion policy; their final hook is collective.
 			if l.nonLanding || isParallelWriterDecision(node) {

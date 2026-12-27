@@ -279,6 +279,57 @@ func (t *Tracker) ObserveProbeFinished(backend, runID string, cleanExit bool) {
 	}
 }
 
+// ProbeStatus describes the verified store/process state of a reserved or
+// running probe run during pass reconciliation.
+type ProbeStatus int
+
+const (
+	// ProbeInFlight means the probe run is still actively staging, launching, or running.
+	ProbeInFlight ProbeStatus = iota
+	// ProbeMissingOrFailed means the probe run is missing, orphaned, dead, or failed.
+	ProbeMissingOrFailed
+	// ProbeSucceeded means the probe run exited cleanly.
+	ProbeSucceeded
+)
+
+// ReconcileProbes checks every backend that currently holds a probe reservation
+// against live store/process state and clears phantom/dead reservations or lifts
+// the gate for cleanly exited probes. The callback is invoked without holding t.mu.
+func (t *Tracker) ReconcileProbes(check func(backend, runID string) ProbeStatus) {
+	if check == nil {
+		return
+	}
+	type target struct {
+		backend string
+		runID   string
+	}
+	t.mu.Lock()
+	var targets []target
+	for b, st := range t.gating {
+		if st != nil && st.probeRunID != "" {
+			targets = append(targets, target{backend: b, runID: st.probeRunID})
+		}
+	}
+	t.mu.Unlock()
+	for _, tgt := range targets {
+		status := check(tgt.backend, tgt.runID)
+		if status == ProbeInFlight {
+			continue
+		}
+		t.mu.Lock()
+		st := t.gating[tgt.backend]
+		if st != nil && st.probeRunID == tgt.runID {
+			if status == ProbeSucceeded {
+				delete(t.gating, tgt.backend)
+			} else {
+				st.probeRunID = ""
+				st.probeStartedAt = time.Time{}
+			}
+		}
+		t.mu.Unlock()
+	}
+}
+
 // NextCoolInExpiry returns the earliest cool-in completion timestamp among
 // currently active probe runs, or the zero time if none is active.
 func (t *Tracker) NextCoolInExpiry() time.Time {

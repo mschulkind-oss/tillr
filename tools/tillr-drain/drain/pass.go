@@ -1623,6 +1623,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			return err
 		}
 		l.scale.reopenRamp.ObserveShut(shut, at)
+		l.reconcileReopenProbes(r, byRun)
 		tick = Pass{ExamineItem: onlyItem, SessionID: l.currentSessionID(), OwnerMigration: l.ownerMigrationItem != "", LoopHolds: loopHolds, StartRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), DerivedPaths: l.derivedPathInputs(refs), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), BaseReplaysInFlight: replaysInFlight, TrunkProofInFlight: proofInFlight, Build: l.plannerBuild(), Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ExpressLimit: expressLimit, ExpressLimitSet: expressLimitSet, ExtraActiveRuns: l.extraActiveRuns(), ClassifyUnanchored: l.cfg.ClassifyUnanchored, DisableFilingRead: l.cfg.DisableFilingRead, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes(), DiagnosisProbe: l.cfg.DiagnosisProbe, DiagnosisProbeCache: diagnosisProbeCacheFor(l.cfg.Store, l.currentSessionID()), EnableTier1Probes: (isLaneStager && isProcessSteps) || l.cfg.DiagnosisProbe != nil, GetEnv: l.cfg.GetEnv, ReopenGate: l.scale.reopenRamp.Snapshot(), DefaultNodeTimeoutMS: l.cfg.DefaultNodeTimeoutMS}
 		if refs != nil && refs.PurePass {
 			tick.DocPrereqs = l.cachedDocPrereqs()

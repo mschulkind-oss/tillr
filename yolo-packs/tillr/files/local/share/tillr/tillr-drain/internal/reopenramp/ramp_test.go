@@ -175,3 +175,48 @@ func TestReopenRampAllowParallelDispatchAndBlockedBackends(t *testing.T) {
 		t.Fatalf("expected b1 in parallel node 1 to be blocked while probe active, got b=%q ok=%t", b, ok)
 	}
 }
+
+func TestReopenRampReconcileProbes(t *testing.T) {
+	var tr Tracker
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	tr.ObserveShut(map[string]bool{"b1": true, "b2": true, "b3": true, "b4": true}, t0)
+	tr.ObserveShut(map[string]bool{}, t0.Add(time.Second))
+
+	tr.ReserveProbe("b1", "phantom-1")
+	tr.ReserveProbe("b2", "clean-2")
+	tr.ReserveProbe("b3", "inflight-3")
+	tr.ReserveProbe("b4", "old-4")
+
+	tr.ReconcileProbes(func(backend, runID string) ProbeStatus {
+		switch backend {
+		case "b1":
+			return ProbeMissingOrFailed
+		case "b2":
+			return ProbeSucceeded
+		case "b3":
+			return ProbeInFlight
+		case "b4":
+			// Simulate concurrent replacement of probeRunID while check runs.
+			tr.CancelProbe("b4", "old-4")
+			tr.ReserveProbe("b4", "new-4")
+			return ProbeMissingOrFailed
+		default:
+			return ProbeInFlight
+		}
+	})
+
+	snap := tr.Snapshot()
+	if snap["b1"] != 1 {
+		t.Fatalf("expected b1 slot restored to 1 after ProbeMissingOrFailed, got %v", snap)
+	}
+	if _, gated := snap["b2"]; gated {
+		t.Fatalf("expected b2 gate lifted after ProbeSucceeded, got %v", snap)
+	}
+	if snap["b3"] != 0 {
+		t.Fatalf("expected b3 slot still 0 after ProbeInFlight, got %v", snap)
+	}
+	if snap["b4"] != 0 {
+		t.Fatalf("expected b4 new-4 reservation not clobbered by stale check, got %v", snap)
+	}
+}

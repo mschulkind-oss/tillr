@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -705,4 +706,119 @@ func (s *selectiveReleaseSteps) Run(ctx context.Context, req run.Request) (run.R
 		}
 	}
 	return rec, "RESULT: done\n", nil
+}
+
+func TestReopenRampReconcilesPhantomAndDeadProbesOnPass(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "/bin/true"}
+	at := time.Now().UTC()
+	l.cfg.Now = func() time.Time { return at }
+
+	reset := at.Add(time.Hour).Truncate(time.Second)
+	report := filepath.Join(f.root, "quota.report")
+	writeForkFile(t, report, fmt.Sprintf("# run report\nrate limit kind: weekly\nfraction: 1\nstatus: rejected\nreset: %d\n---\n", reset.Unix()))
+	rec := run.Record{
+		RunID:      "refused-run",
+		ItemID:     "item-a",
+		LaneID:     "lane-1",
+		Backend:    "fixture",
+		State:      run.StateExited,
+		ExitCode:   code(1),
+		StartedAt:  at.Format(time.RFC3339),
+		FinishedAt: at.Format(time.RFC3339),
+		ArtifactRefs: []run.ArtifactRef{
+			{Kind: "report", Ref: report},
+		},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	if err := l.recordBackendWindow(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// External probe-backend reopens the backend outside the loop.
+	if err := ProbeBackend(ctx, f.storePath, f.root, "fixture", []string{"/bin/true"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case A: phantom probe reservation with no matching live run or pending work.
+	l.scale.reopenRamp.ObserveShut(map[string]bool{"fixture": true}, at)
+	l.scale.reopenRamp.ObserveShut(map[string]bool{}, at.Add(time.Second))
+	l.scale.reopenRamp.ReserveProbe("fixture", "phantom-run")
+	if snap := l.scale.reopenRamp.Snapshot(); snap["fixture"] != 0 {
+		t.Fatalf("expected reserved slot 0 before pass, got %v", snap)
+	}
+
+	var result LoopResult
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("pass failed: stop=%q err=%v", stop, err)
+	}
+	if result.Dispatched != 1 {
+		t.Fatalf("expected 1 probe dispatched after clearing phantom reservation, got %d", result.Dispatched)
+	}
+	c, ok := l.waitCompletion(hangGuard)
+	if !ok {
+		t.Fatal("dispatched run did not finish")
+	}
+	if stop, err := l.takeCompletion(c, &result); err != nil || stop != "" {
+		t.Fatalf("takeCompletion: stop=%q err=%v", stop, err)
+	}
+
+	// Case B: dead/orphaned run present in store (started, not in l.active) still
+	// holding a probe slot must be cleared on pass so ready items dispatch.
+	l.scale.reopenRamp.ObserveShut(map[string]bool{"fixture": true}, at.Add(2*time.Second))
+	l.scale.reopenRamp.ObserveShut(map[string]bool{}, at.Add(3*time.Second))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		deadID := "dead-f3"
+		if _, err := tx.Append(event.Event{
+			Kind:       run.WorkerStartedKind,
+			ObjectType: "run",
+			ObjectID:   &deadID,
+			At:         at.Add(3 * time.Second),
+			Payload:    []byte(`{"run_id":"dead-f3","item_id":"item-a","lane_id":"lane-1","backend":"fixture"}`),
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	l.scale.reopenRamp.ReserveProbe("fixture", "dead-f3")
+
+	prevDispatched := result.Dispatched
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("pass after dead probe failed: stop=%q err=%v", stop, err)
+	}
+	if result.Dispatched != prevDispatched+1 {
+		t.Fatalf("expected dispatch after clearing dead-f3 reservation, got dispatched=%d (prev=%d)", result.Dispatched, prevDispatched)
+	}
+	c2, ok := l.waitCompletion(hangGuard)
+	if !ok {
+		t.Fatal("second dispatched run did not finish")
+	}
+	if stop, err := l.takeCompletion(c2, &result); err != nil || stop != "" {
+		t.Fatalf("takeCompletion 2: stop=%q err=%v", stop, err)
+	}
+
+	// Case C: a terminal clean probe record in state.db lifts the reopen gate on pass.
+	l.scale.reopenRamp.ObserveShut(map[string]bool{"fixture": true}, at.Add(4*time.Second))
+	l.scale.reopenRamp.ObserveShut(map[string]bool{}, at.Add(5*time.Second))
+	l.scale.reopenRamp.ReserveProbe("fixture", "external-clean-probe")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID:      "external-clean-probe",
+			ItemID:     "item-b",
+			LaneID:     "lane-2",
+			Backend:    "fixture",
+			State:      run.StateExited,
+			ExitCode:   code(0),
+			StartedAt:  at.Add(5 * time.Second).Format(time.RFC3339),
+			FinishedAt: at.Add(6 * time.Second).Format(time.RFC3339),
+		})
+	})
+	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
+		t.Fatalf("pass after terminal clean probe failed: stop=%q err=%v", stop, err)
+	}
+	if snap := l.scale.reopenRamp.Snapshot(); len(snap) != 0 {
+		t.Fatalf("expected reopen gate lifted after terminal clean probe, got %v", snap)
+	}
 }

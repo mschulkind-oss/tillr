@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -809,6 +810,52 @@ func (l *Loop) cancelDecisionProbes(d Decision) {
 			l.scale.reopenRamp.CancelProbe(b, node.RunRequest.RunID)
 		}
 	}
+}
+
+func (l *Loop) reconcileReopenProbes(r *store.Reader, byRun map[string]*pendingWork) {
+	l.scale.reopenRamp.ReconcileProbes(func(_ string, runID string) reopenramp.ProbeStatus {
+		if rec, err := terminalRecord(r, runID); err == nil && rec != nil {
+			if rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 {
+				return reopenramp.ProbeSucceeded
+			}
+			return reopenramp.ProbeMissingOrFailed
+		}
+		work := byRun[runID]
+		primaryID := runID
+		if work != nil && work.Decision.RunRequest != nil && work.Decision.RunRequest.RunID != "" {
+			primaryID = work.Decision.RunRequest.RunID
+		}
+		l.mu.Lock()
+		liveInProc := l.active[runID] || l.activeBrackets[runID] ||
+			l.active[primaryID] || l.activeBrackets[primaryID] ||
+			l.stageLaunch.Stage.Runs[runID] || l.stageLaunch.Stage.Runs[primaryID] ||
+			l.stageLaunch.Launch.Runs[runID] || l.stageLaunch.Launch.Runs[primaryID]
+		stageActive := l.stageLaunch.Stage.Active
+		launchActive := l.stageLaunch.Launch.Active
+		l.mu.Unlock()
+		if liveInProc {
+			return reopenramp.ProbeInFlight
+		}
+		if work == nil || work.Orphaned || work.Ready || work.Done {
+			return reopenramp.ProbeMissingOrFailed
+		}
+		if work.NeedsStage && !work.Staged && stageActive {
+			return reopenramp.ProbeInFlight
+		}
+		if work.Staged && launchActive {
+			var started int
+			err := r.QueryRow(
+				`SELECT 1 FROM events WHERE kind IN (?, ?) AND object_id = ? LIMIT 1`,
+				run.AllocateKind, run.WorkerStartedKind, runID,
+			).Scan(&started)
+			if err != nil {
+				// Not yet started in store; launch coordinator is still starting it.
+				return reopenramp.ProbeInFlight
+			}
+			return reopenramp.ProbeMissingOrFailed
+		}
+		return reopenramp.ProbeMissingOrFailed
+	})
 }
 
 // lanes returns the immutable set of currently offered lanes, not the set of all
