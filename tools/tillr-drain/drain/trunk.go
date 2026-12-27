@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1095,6 +1100,12 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	if err != nil {
 		return "", false, err
 	}
+	if !reading.Confirmed && (reading.RepairedAt == "" || strings.HasSuffix(reading.Evidence, "tip proof record")) {
+		out, held, handled, err := l.settleOpenTrunkFixerCases(ctx, candidate, gate, result)
+		if handled || err != nil {
+			return out, held, err
+		}
+	}
 	if reading.RepairedAt != "" {
 		if recErr := recordTrunkRepair(ctx, l.cfg.Root, reading.RepairedAt, "trunk repaired at "+shortSHA(reading.RepairedAt)); recErr != nil {
 			l.reportf("loop: %s trunk repair at %s not recorded: %v\n", candidate.ItemID, shortSHA(reading.RepairedAt), recErr)
@@ -1370,7 +1381,7 @@ func (l *Loop) acquitRedWithPathsOutcome(ctx context.Context, candidate *Candida
 	gate.SuspectPaths = append(gate.SuspectPaths, suspectPaths...)
 	note := ""
 
-	fixerID, err := l.routeTrunkFixer(ctx, redSHA, redChecks, gate, note, candidate.ItemID)
+	fixerID, err := l.routeTrunkFixer(ctx, redSHA, redChecks, gate, note, candidate.ItemID, candidate.ReplayCheckLogs)
 	if err != nil {
 		return false, false, err
 	}
@@ -1395,18 +1406,23 @@ func (l *Loop) acquitRedWithPathsOutcome(ctx context.Context, candidate *Candida
 		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
 		return false, false, nil
 	}
-	if err := l.recordTrunkRefusal(ctx, *candidate, redSHA, redChecks, fixerID); err != nil {
-		return false, false, err
-	}
 	reason := graphpolicy.TrunkRedWaitReason(redChecks, fixerID, graphpolicy.MechanicOf(gate.RedMechanics, redChecks), intersectingPaths)
+	err = l.holdBehindTrunkFixer(ctx, candidate, redSHA, redChecks, fixerID, reason, result)
+	return err == nil, false, err
+}
+
+func (l *Loop) holdBehindTrunkFixer(ctx context.Context, candidate *Candidate, redSHA string, redChecks []string, fixerID, reason string, result *LoopResult) error {
+	if err := l.recordTrunkRefusal(ctx, *candidate, redSHA, redChecks, fixerID); err != nil {
+		return err
+	}
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + fixerID, Reason: reason}); err != nil {
-		return false, false, err
+		return err
 	}
 	l.runLifecycleHooks(context.WithoutCancel(ctx), LifecycleHookBlocked, candidate.ItemID, StateBlocked, "")
 	l.mu.Lock()
 	result.TrunkAcquitted++
 	l.mu.Unlock()
-	l.reportf("loop: %s acquitted as trunk-already-red: replay found %s red on %s, so %s is held blocked by %s\n",
+	l.reportf("loop: %s acquitted as trunk-already-red: %s red on %s, so %s is held blocked by %s\n",
 		candidate.ItemID, strings.Join(redChecks, ", "), shortSHA(redSHA), candidate.ItemID, fixerID)
 	candidate.TrunkAcquitted = true
 	candidate.TrunkFixer = &trunkFixerHold{
@@ -1414,7 +1430,7 @@ func (l *Loop) acquitRedWithPathsOutcome(ctx context.Context, candidate *Candida
 		RedSHA:        redSHA,
 		FailingChecks: append([]string(nil), redChecks...),
 	}
-	return true, false, nil
+	return nil
 }
 
 // openFixerFor answers an unresolved trunk fixer that already names every one of checks.
@@ -1595,7 +1611,7 @@ func (l *Loop) fileTrunkFixerNoted(ctx context.Context, redSHA string, failing [
 	return l.routeTrunkFixer(ctx, redSHA, failing, gate, note, "")
 }
 
-func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
+func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string, candidateLogs ...map[string]string) (string, error) {
 	// Serialize creation, attachment, and fixer-to-fixer waits so simultaneous
 	// settlements cannot observe or create divergent repair graphs.
 	l.fixerWaitMu.Lock()
@@ -1631,7 +1647,7 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 	for _, sc := range scopes {
 		scopedID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, len(scopes))
 		fallbackID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, 2)
-		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, redSHA, sc.Checks, sc.Checks, gate, note, waitingCandidate)
+		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, redSHA, sc.Checks, sc.Checks, gate, note, waitingCandidate, candidateLogs...)
 		if err != nil {
 			return "", err
 		}
@@ -1672,10 +1688,15 @@ func fixerTextOverlapsChecks(text string, checks []string, root string) bool {
 	return false
 }
 
-func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, redSHA string, failing, scopeChecks []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
+func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, redSHA string, failing, scopeChecks []string, gate GateOutcome, note, waitingCandidate string, candidateLogs ...map[string]string) (string, error) {
 	if fixerID == "" {
 		fixerID = TrunkFixerID(redSHA)
 	}
+	var candidateLogRefs map[string]string
+	if len(candidateLogs) != 0 {
+		candidateLogRefs = candidateLogs[0]
+	}
+	failingCases := trunkFixerEvidenceCases(failing, scopeChecks, gate.CheckLogs, candidateLogRefs)
 	paths, err := l.expandFixerPaths(ctx, redSHA, append(append([]string{}, gate.SuspectPaths...), CheckWatches(gate.CheckWatches, failing)...))
 	if err != nil {
 		return "", err
@@ -1977,8 +1998,8 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if err := item.SetCriterionText(tx, fixerID, "trunk-green", text); err != nil {
 				return err
 			}
-			if len(checkLogs) > 0 {
-				if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs}, l.cfg.Now()); err != nil {
+			if len(checkLogs) > 0 || len(failingCases) > 0 {
+				if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, l.cfg.Now()); err != nil {
 					return err
 				}
 			}
@@ -2018,8 +2039,8 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		if _, err := item.ApplyFiledAsRepair(ctx, tx, env, Utility, cutoffadmission.RepairTrunkFixer); err != nil {
 			return err
 		}
-		if len(checkLogs) > 0 {
-			if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs}, l.cfg.Now()); err != nil {
+		if len(checkLogs) > 0 || len(failingCases) > 0 {
+			if err := appendEffectOn(tx, FixerLogsKind, "item", fixerID, map[string]any{"fixer_item": fixerID, "red_sha": redSHA, "check_logs": checkLogs, "failing_cases": failingCases}, l.cfg.Now()); err != nil {
 				return err
 			}
 		}
@@ -3107,4 +3128,437 @@ func (l *Loop) graphTrunkWaits(ctx context.Context, itemID string) (graphwire.Tr
 		return graphwire.TrunkWaits{}, false
 	}
 	return waits, true
+}
+
+// fixerFailingCase is durable case evidence in an item-scoped drain.fixer-logs event.
+type fixerFailingCase struct {
+	CheckID   string `json:"check_id"`
+	Package   string `json:"package,omitempty"`
+	Case      string `json:"case"`
+	Where     string `json:"where,omitempty"`
+	Assertion string `json:"assertion,omitempty"`
+}
+
+var trunkFixerGoTestName = regexp.MustCompile(`^(Test|Example|Fuzz)[\pL\pN_]*(/[^[:space:]]*)*$`)
+
+func trunkFixerSelectorCases(checks []string) []fixerFailingCase {
+	var cases []fixerFailingCase
+	for _, check := range checks {
+		selector, ok := strings.CutPrefix(check, "go-test:")
+		parts := strings.Split(selector, ":")
+		if ok && len(parts) == 3 && parts[1] != "" && trunkFixerGoTestName.MatchString(parts[2]) {
+			cases = append(cases, fixerFailingCase{CheckID: check, Package: parts[1], Case: parts[2]})
+		}
+	}
+	return cases
+}
+
+func trunkFixerEvidenceCases(checks, scopeChecks []string, replayLogs, candidateLogs map[string]string) []fixerFailingCase {
+	var cases []fixerFailingCase
+	for _, check := range appendUniqueStrings(slices.Clone(checks), scopeChecks...) {
+		ref := replayLogs[check]
+		if ref == "" {
+			ref = candidateLogs[check]
+		}
+		found, _ := trunkFixerLogCases(check, ref)
+		for _, selected := range trunkFixerSelectorCases([]string{check}) {
+			if !slices.ContainsFunc(found, func(c fixerFailingCase) bool {
+				return c.Case == selected.Case && c.Package == selected.Package
+			}) {
+				found = append(found, selected)
+			}
+		}
+		if candidateLogs[check] != "" && candidateLogs[check] != ref {
+			// Candidate logs may supply locations and assertions, never additional case identities.
+			observed, _ := trunkFixerLogCases(check, candidateLogs[check])
+			for i, c := range found {
+				for _, f := range observed {
+					if c.Case != f.Case || (c.Package != "" && f.Package != "" && c.Package != f.Package) {
+						continue
+					}
+					if found[i].Where == "" {
+						found[i].Where = f.Where
+					}
+					if found[i].Assertion == "" {
+						found[i].Assertion = f.Assertion
+					}
+				}
+			}
+		}
+		cases = append(cases, found...)
+	}
+	return cases
+}
+
+// Return the named cases even if some evidence is incomplete, so a partial match
+// can refuse the candidate without allowing a different fallback to acquit it.
+func trunkFixerLogCases(check, ref string) ([]fixerFailingCase, bool) {
+	if ref == "" {
+		return nil, false
+	}
+	raw, err := os.ReadFile(ref)
+	if err != nil {
+		return nil, false
+	}
+	complete := !strings.Contains(string(raw), "more failing case(s) not listed") &&
+		!strings.Contains(string(raw), "no case named in the output;")
+	whole := raw
+	if stem, ok := strings.CutSuffix(ref, ".triage.log"); ok {
+		if data, err := os.ReadFile(stem + ".log"); err == nil {
+			whole = data
+		}
+	}
+	for line := range strings.SplitSeq(string(whole), "\n") {
+		if goBuildFailRe.MatchString(strings.TrimSpace(line)) {
+			complete = false
+		}
+	}
+	goFailures := readGoTestFailures(ref).Failures
+	var cases []fixerFailingCase
+	for _, failure := range goFailures {
+		if failure.Test == "" {
+			complete = false
+			continue
+		}
+		cases = append(cases, fixerFailingCase{CheckID: check, Package: failure.Package, Case: failure.Test})
+	}
+	for _, triage := range readTriageBlock(ref) {
+		if len(triage.Cases) == 0 {
+			complete = false
+		}
+		for _, tc := range triage.Cases {
+			if !isTestName(tc.Name) {
+				complete = false
+				continue
+			}
+			pkg := ""
+			if trunkFixerGoTestName.MatchString(tc.Name) && trunkFixerGoCheck(check) && trunkFixerCaseFile(tc.Where) == "" {
+				pkg, _, _ = strings.Cut(tc.Where, " (")
+			}
+			found := false
+			for i := range cases {
+				if cases[i].Case == tc.Name && (pkg == "" || cases[i].Package == pkg) {
+					cases[i].Where, cases[i].Assertion = tc.Where, tc.Assertion
+					found = true
+				}
+			}
+			if !found {
+				cases = append(cases, fixerFailingCase{CheckID: check, Package: pkg, Case: tc.Name, Where: tc.Where, Assertion: tc.Assertion})
+			}
+		}
+	}
+	return cases, complete && len(cases) > 0
+}
+
+func trunkFixerGoCheck(check string) bool {
+	return check == goAffectedProofCheckID || strings.HasPrefix(check, "go-test:") ||
+		strings.HasPrefix(check, "go-tool/") || strings.HasPrefix(check, "go-substrate/") || strings.HasPrefix(check, "gate-runner/")
+}
+
+var trunkFixerFileLocation = regexp.MustCompile(`^(.+\.[[:alnum:]_]+)(?::\d+){0,2}$`)
+
+func trunkFixerCaseFile(where string) string {
+	where, _, _ = strings.Cut(strings.TrimSpace(where), " (")
+	m := trunkFixerFileLocation.FindStringSubmatch(where)
+	if len(m) == 0 || !filepath.IsLocal(m[1]) {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(m[1]))
+}
+
+func trunkFixerCasesMatch(c, f fixerFailingCase, worktree string) bool {
+	if c.Case != f.Case && !strings.HasPrefix(c.Case, f.Case+"/") && !strings.HasPrefix(f.Case, c.Case+"/") {
+		return false
+	}
+	if c.Package != "" && f.Package != "" {
+		if c.Package != f.Package {
+			return false
+		}
+	} else if a, b := trunkFixerCaseFile(c.Where), trunkFixerCaseFile(f.Where); a != "" && b != "" && a != b {
+		return false
+	}
+	return fixerCheckOverlaps(f.CheckID, c.CheckID, worktree) ||
+		(c.Package != "" && c.Package == f.Package && trunkFixerGoCheck(c.CheckID) && trunkFixerGoCheck(f.CheckID))
+}
+
+type openTrunkFixerCases struct {
+	id, redSHA string
+	checks     []string
+	cases      []fixerFailingCase
+}
+
+func readOpenTrunkFixerCases(r *store.Reader) ([]openTrunkFixerCases, error) {
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT i.item_id, i.state, c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var fixers []openTrunkFixerCases
+	for rows.Next() {
+		var f openTrunkFixerCases
+		var state, text string
+		if err := rows.Scan(&f.id, &state, &text); err != nil {
+			return nil, err
+		}
+		if finishedState(declared.Parsed, state) || closedState(declared.Parsed, state) {
+			continue
+		}
+		f.redSHA = TrunkFixerSHA(f.id)
+		f.checks = fixerChecks(text)
+		f.cases = trunkFixerSelectorCases(f.checks)
+		fixers = append(fixers, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range fixers {
+		if err := fixers[i].readEvents(r); err != nil {
+			return nil, err
+		}
+	}
+	return fixers, nil
+}
+
+func (f *openTrunkFixerCases) readEvents(r *store.Reader) error {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq`, FixerLogsKind, f.id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		var event struct {
+			RedSHA string             `json:"red_sha"`
+			Cases  []fixerFailingCase `json:"failing_cases"`
+		}
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &event); err != nil {
+			return err
+		}
+		if event.RedSHA != "" {
+			f.redSHA = event.RedSHA
+		}
+		f.cases = append(f.cases, event.Cases...)
+	}
+	return rows.Err()
+}
+
+func (l *Loop) settleOpenTrunkFixerCases(ctx context.Context, c *Candidate, gate GateOutcome, result *LoopResult) (out string, held, handled bool, err error) {
+	if l.cfg.Store == "" || gate.Outcome != GateFailed || len(gate.FailingChecks) == 0 {
+		return "", false, false, nil
+	}
+	worktree := c.Worktree
+	if worktree == "" || c.LaneReleasedForReplay() {
+		worktree = l.cfg.Root
+	}
+	logs := gate.CheckLogs
+	for _, check := range gate.FailingChecks {
+		if logs[check] != "" {
+			continue
+		}
+		logs = make(map[string]string, len(gate.CheckLogs))
+		for _, vc := range gateFailingChecksForCandidate(RunDir(l.cfg.Root, c.RunID), *c, l.cfg.Root) {
+			logs[vc.CheckID] = vc.LogRef
+		}
+		for id, ref := range gate.CheckLogs {
+			if ref != "" {
+				logs[id] = ref
+			}
+		}
+		break
+	}
+	var cases []fixerFailingCase
+	complete := true
+	for _, check := range gate.FailingChecks {
+		found, ok := trunkFixerLogCases(check, logs[check])
+		cases = append(cases, found...)
+		complete = complete && ok
+	}
+	if len(cases) == 0 {
+		return "", false, false, nil
+	}
+	// Serialize case-based wait edges with trunk fixer routing and other case matches.
+	l.fixerWaitMu.Lock()
+	defer l.fixerWaitMu.Unlock()
+	matches := func(c fixerFailingCase, f openTrunkFixerCases) bool {
+		return slices.ContainsFunc(f.cases, func(fc fixerFailingCase) bool { return trunkFixerCasesMatch(c, fc, worktree) })
+	}
+	var match openTrunkFixerCases
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		fixers, err := readOpenTrunkFixerCases(r)
+		if err != nil {
+			return err
+		}
+		for _, f := range fixers {
+			if f.id == c.ItemID && (fixerCheckOverlapsAny(f.checks, gate.FailingChecks, worktree) || slices.ContainsFunc(cases, func(c fixerFailingCase) bool { return matches(c, f) })) {
+				handled = true
+				return nil
+			}
+		}
+		for _, f := range fixers {
+			if f.id == c.ItemID || f.redSHA == "" {
+				continue
+			}
+			count := 0
+			for _, c := range cases {
+				if matches(c, f) {
+					count++
+				}
+			}
+			handled = handled || count > 0
+			if !complete || count != len(cases) {
+				continue
+			}
+			cycle, err := wouldCreateWaitCycle(r, c.ItemID, f.id)
+			if err != nil {
+				return err
+			}
+			if !cycle && IsTrunkFixer(c.ItemID) {
+				cycle, err = fixerWaitReaches(r, f.id, c.ItemID)
+				if err != nil {
+					return err
+				}
+			}
+			if !cycle {
+				match = f
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil || match.id == "" {
+		return "", false, handled, err
+	}
+	if worktree != "" && len(match.redSHA) < 40 {
+		if full, err := resolveCommit(ctx, worktree, match.redSHA); err == nil && full != "" {
+			match.redSHA = full
+		}
+	}
+	changed := gate.CandidateChangedPaths
+	if len(changed) == 0 {
+		changed = gate.SuspectPaths
+	}
+	reads := gate.CheckReads
+	if reads == nil {
+		reads = gate.CheckWatches
+	}
+	if c.BaseSHA == "" || c.HeadSHA == "" || worktree == "" {
+		return "", false, true, nil
+	}
+	// Use the tested Git pair for the edit predicate, not the path hints from the gate.
+	diffPaths, err := l.git(ctx, worktree, "diff", "--name-only", "-z", "--no-renames", c.BaseSHA+".."+c.HeadSHA, "--")
+	if err != nil {
+		return "", false, true, nil
+	}
+	paths := strings.FieldsFunc(diffPaths, func(r rune) bool { return r == 0 })
+	if len(changed) == 0 {
+		changed = paths
+	}
+	var caseNames []string
+	for _, failure := range cases {
+		if touched := l.touchedTrunkFixerCase(ctx, *c, failure, worktree, reads, paths); touched != "" {
+			l.reportf("loop: %s failed %s, named by %s, and changed its test in %s\n", c.ItemID, failure.Case, match.id, touched)
+			return "", false, true, nil
+		}
+		caseNames = appendUniqueStrings(caseNames, failure.Case)
+	}
+	intersecting := intersectingRedPaths(gate.FailingChecks, reads, changed)
+	if len(intersecting) == 0 && len(changed) > 0 {
+		return GatePassedInherited, false, true, l.promoteVerdictPassInherited(ctx, *c, match.redSHA, gate.FailingChecks)
+	}
+	reason := fmt.Sprintf("trunk-already-red: %s (fixer %s; cases: %s; paths: %s)", strings.Join(gate.FailingChecks, ", "), match.id, strings.Join(caseNames, ", "), strings.Join(intersecting, ", "))
+	err = l.holdBehindTrunkFixer(ctx, c, match.redSHA, gate.FailingChecks, match.id, reason, result)
+	return "", err == nil, true, err
+}
+
+func (l *Loop) touchedTrunkFixerCase(ctx context.Context, c Candidate, failure fixerFailingCase, worktree string, reads map[string][]string, paths []string) string {
+	if failure.Package != "" && trunkFixerGoTestName.MatchString(failure.Case) {
+		if !slices.ContainsFunc(paths, func(path string) bool { return strings.HasSuffix(path, "_test.go") }) {
+			return ""
+		}
+		mod, rel, ok := resolveReplayGoPackage(indexReplayGoModules(worktree), failure.Package)
+		if !ok {
+			return "an unresolved Go test package"
+		}
+		dir, err := filepath.Rel(worktree, filepath.Join(mod, rel))
+		if err != nil {
+			return "an unresolved Go test package"
+		}
+		for _, path := range paths {
+			if filepath.Dir(path) == dir && strings.HasSuffix(path, "_test.go") && l.touchedTrunkFixerGoTest(ctx, c, worktree, path, testRootName(failure.Case)) {
+				return path
+			}
+		}
+		return ""
+	}
+	if path := trunkFixerCaseFile(failure.Where); path != "" {
+		if slices.Contains(paths, path) {
+			return path
+		}
+		return ""
+	}
+	for _, path := range intersectingRedPaths([]string{failure.CheckID}, reads, paths) {
+		name := filepath.Base(path)
+		if strings.Contains(name, "_test.") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") || strings.HasPrefix(name, "test_") {
+			return path
+		}
+	}
+	return ""
+}
+
+var trunkFixerDiffHunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+func (l *Loop) touchedTrunkFixerGoTest(ctx context.Context, c Candidate, worktree, path, test string) bool {
+	patch, err := l.git(ctx, worktree, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--unified=0", "--no-renames", c.BaseSHA+".."+c.HeadSHA, "--", path)
+	if err != nil {
+		return true
+	}
+	var bounds [2][2]int
+	for i, rev := range []string{c.BaseSHA, c.HeadSHA} {
+		if strings.Contains(patch, []string{"\n--- /dev/null\n", "\n+++ /dev/null\n"}[i]) {
+			continue
+		}
+		blob, err := l.git(ctx, worktree, "cat-file", "blob", rev+":"+path)
+		if err != nil {
+			return true
+		}
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, path, blob, parser.SkipObjectResolution)
+		if err != nil {
+			return true
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == test {
+				bounds[i] = [2]int{files.Position(fn.Pos()).Line, files.Position(fn.End()).Line}
+				break
+			}
+		}
+	}
+	if bounds[0][0] == 0 || bounds[1][0] == 0 {
+		return bounds[0][0] != bounds[1][0]
+	}
+	for line := range strings.SplitSeq(patch, "\n") {
+		m := trunkFixerDiffHunk.FindStringSubmatch(line)
+		if len(m) == 0 {
+			continue
+		}
+		for i, b := range bounds {
+			start, _ := strconv.Atoi(m[1+2*i])
+			count := 1
+			if m[2+2*i] != "" {
+				count, _ = strconv.Atoi(m[2+2*i])
+			}
+			if (count == 0 && b[0] < start && start < b[1]) || (count > 0 && start <= b[1] && start+count-1 >= b[0]) {
+				return true
+			}
+		}
+	}
+	return false
 }

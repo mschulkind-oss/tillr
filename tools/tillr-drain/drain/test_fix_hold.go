@@ -405,7 +405,7 @@ func (l *Loop) findOpenTestFixer(ctx context.Context, candidateID string, groups
 				rows.Close()
 				return err
 			}
-			if row.id == candidateID {
+			if row.id == candidateID || IsTrunkFixer(row.id) {
 				continue
 			}
 			if row.state == "not-started" || finishedState(declared.Parsed, row.state) || closedState(declared.Parsed, row.state) {
