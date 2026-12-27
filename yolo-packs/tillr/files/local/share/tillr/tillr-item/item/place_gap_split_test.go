@@ -432,3 +432,124 @@ func TestAnchorOnlyPlacementReceiptMatchesRowAndUpdate(t *testing.T) {
 	}
 	assertRanksUnchanged(t, s, ranks)
 }
+
+// fileRequestRank files one request with the given destination and returns its new rank.
+func fileRequestRank(t *testing.T, s *store.Store, dest item.Destination, title string) string {
+	t.Helper()
+	ctx := context.Background()
+	var newID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words: []byte(title + "."), Title: title, Destination: dest,
+			At: syncAt, By: "owner", Via: "cli",
+		})
+		if err != nil {
+			return err
+		}
+		var body struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &body); err != nil {
+			return err
+		}
+		newID = body.ItemID
+		return nil
+	}); err != nil {
+		t.Fatalf("file %q with %+v: %v", title, dest, err)
+	}
+	return rankOf(t, s, newID)
+}
+
+// Long runs of placements against a fixed roadmap must all file, keep their ranks in
+// filing order and within the 64-byte cap, and leave every roadmap rank untouched.
+func TestLongPlacementRunsStayOrderedBoundedAndRoadmapImmutable(t *testing.T) {
+	t.Run("last-after-roadmap-row", func(t *testing.T) {
+		tails := map[string]string{
+			"no-other-row": "",
+			"m-tail":       "r-00500" + strings.Repeat("m", 57),
+			"z-tail":       strings.Repeat("z", 64),
+		}
+		for name, tail := range tails {
+			t.Run(name, func(t *testing.T) {
+				s := syncStore(t)
+				ctx := context.Background()
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-500','r','in-queue','r-00500','docs/roadmap.md',0)`); err != nil {
+						return err
+					}
+					if tail == "" {
+						return nil
+					}
+					_, err := tx.Exec(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES('item-tail','tail','in-queue',?,0)`, tail)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				prev := "r-00500"
+				for i := range 70 {
+					got := fileRequestRank(t, s, item.Destination{To: "last"}, fmt.Sprintf("Follow-up %d", i))
+					if got == "" || len(got) > 64 {
+						t.Fatalf("request %d rank %q is empty or longer than 64 bytes", i, got)
+					}
+					if i == 0 && tail != "" {
+						// A non-roadmap tail may be respaced by the first placement, so the
+						// request is compared with the tail's rank as stored after filing.
+						prev = column(t, s, `SELECT rank FROM items WHERE item_id='item-tail'`)
+					}
+					if got <= prev {
+						t.Fatalf("request %d rank %q does not follow %q", i, got, prev)
+					}
+					if got <= "r-00500" {
+						t.Fatalf("request %d rank %q does not follow the roadmap row r-00500", i, got)
+					}
+					prev = got
+				}
+				assertRanksUnchanged(t, s, map[string]string{"item-roadmap-500": "r-00500"})
+			})
+		}
+	})
+
+	t.Run("bounded-between-roadmap-rows", func(t *testing.T) {
+		s := syncStore(t)
+		ctx := context.Background()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			for _, row := range []string{
+				`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-50','a','in-queue','r-00050','docs/roadmap.md',0)`,
+				`INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES('item-roadmap-60','b','in-queue','r-00060','docs/roadmap.md',0)`,
+			} {
+				if _, err := tx.Exec(row); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		prevID := "item-roadmap-50"
+		prev := "r-00050"
+		for i := range 100 {
+			got := fileRequestRank(t, s, item.Destination{After: prevID}, fmt.Sprintf("Bounded %d", i))
+			if got == "" || len(got) > 64 {
+				t.Fatalf("bounded request %d rank %q is empty or longer than 64 bytes", i, got)
+			}
+			if got <= prev || got >= "r-00060" {
+				t.Fatalf("bounded request %d rank %q is not strictly between %q and r-00060", i, got, prev)
+			}
+			prev = got
+			prevID = itemIDOfRank(t, s, got)
+		}
+		assertRanksUnchanged(t, s, map[string]string{"item-roadmap-50": "r-00050", "item-roadmap-60": "r-00060"})
+	})
+}
+
+// itemIDOfRank returns the item whose stored rank is rank.
+func itemIDOfRank(t *testing.T, s *store.Store, rank string) string {
+	t.Helper()
+	var id string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT item_id FROM items WHERE rank=?`, rank).Scan(&id)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
