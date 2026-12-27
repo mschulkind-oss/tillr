@@ -207,20 +207,12 @@ from active on clear -> cleared
 	}
 }
 
-func TestEndToEndExternalProjectOutsideWorkspace(t *testing.T) {
+func TestEndToEndExternalProject(t *testing.T) {
 	t.Parallel()
 
 	binPath := buildStatemapBinary(t)
 
 	projectDir := t.TempDir()
-	if strings.HasPrefix(projectDir, "/workspace") {
-		dir, err := os.MkdirTemp("/tmp", "statemap-external-*")
-		if err != nil {
-			t.Fatalf("expected temporary project directory outside /workspace, got %s (fallback /tmp failed: %v)", projectDir, err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-		projectDir = dir
-	}
 
 	runInProject := func(args ...string) (string, string, int) {
 		t.Helper()
@@ -240,7 +232,7 @@ func TestEndToEndExternalProjectOutsideWorkspace(t *testing.T) {
 		return "", "", -1
 	}
 
-	// Initialize standalone git repo outside /workspace.
+	// Initialize a standalone Git repository.
 	if out, err := exec.Command("git", "init", "-q", projectDir).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}

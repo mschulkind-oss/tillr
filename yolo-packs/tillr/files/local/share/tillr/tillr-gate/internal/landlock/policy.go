@@ -14,6 +14,8 @@ const (
 	ExecFace = "landlock-exec"
 	// PolicyEnv is the environment variable pointing to the serialized Policy JSON.
 	PolicyEnv = "TILLR_LANDLOCK_POLICY"
+	// PolicyFileName is the name of the policy kept in a slot scratch directory.
+	PolicyFileName = "landlock-policy.json"
 )
 
 // Policy defines the filesystem and TCP port allowlist enforced by landlock-exec.
@@ -53,7 +55,7 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	rwSeen := make(map[string]bool)
 	addRW := func(p string) {
 		p = cleanAbs(p)
-		if p == "" || rwSeen[p] {
+		if p == "" || p == "/tmp" || rwSeen[p] {
 			return
 		}
 		rwSeen[p] = true
@@ -95,13 +97,6 @@ func BuildPolicy(opts PolicyOptions) Policy {
 	}
 
 	addRW(opts.ScratchDir)
-	// A Unix socket path holds at most 108 bytes, so tests that bind a socket use
-	// short directories under /tmp (and notify's /tmp/tillr-<uid> fallback) rather
-	// than the long invocation scratch. /tmp is granted only when it holds no
-	// repository input: never when the repository itself lives under /tmp.
-	if repoAbs := cleanAbs(opts.RepoRoot); repoAbs == "" || !isSubpath(repoAbs, "/tmp") {
-		addRW("/tmp")
-	}
 	if opts.NotifyDir != "" {
 		if notifyAbs := cleanAbs(opts.NotifyDir); notifyAbs != "" && (repoAbs == "" || (!isSubpath(notifyAbs, repoAbs) && !isSubpath(repoAbs, notifyAbs))) {
 			addRW(notifyAbs)

@@ -366,13 +366,9 @@ func TestUnformattedRepoFilesHandlesMissingOrFileTMPDIR(t *testing.T) {
 		t.Fatalf("expected %s to be created as directory, err=%v", missingTmp, err)
 	}
 
-	// A TMPDIR that is a file is dropped so just falls back to /tmp, which an outer
-	// tillr-gate --landlock sandbox does not grant.
-	if probe, err := os.MkdirTemp("/tmp", ".just-probe-"); err != nil {
-		t.Skipf("/tmp is not writable under an outer sandbox: %v", err)
-	} else {
-		_ = os.Remove(probe)
-	}
+	// Check the fallback environment without asking just to write to ambient /tmp.
+	writeForkFile(t, filepath.Join(f.root, "tools/gate/checks/format.json"),
+		`{"command":["sh","-c","test -z \"${TMPDIR+x}\" || { echo 'TMPDIR was not dropped'; exit 1; }"]}`)
 	fileTmp := filepath.Join(t.TempDir(), "not-a-dir")
 	writeForkFile(t, fileTmp, "x\n")
 	got, err = unformattedRepoFilesEnv(context.Background(), f.root, append(boundaryGitEnv(), "TMPDIR="+fileTmp))

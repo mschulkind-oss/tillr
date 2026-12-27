@@ -2,6 +2,7 @@
   "id": "drain-architecture",
   "label": "tools/tillr-drain passes TestArchitecture",
   "command": [
+    "git",
     "go",
     "-C",
     "tools/tillr-drain",
@@ -16,19 +17,11 @@
   "budget_ms": 3000,
   "timeout_ms": 90000,
   "reads": [
-    "tools/gate/go-test-edges.json",
-    "tools/statemap/",
-    "tools/tillr-drain/",
-    "tools/tillr-gate/",
-    "tools/tillr-item/",
-    "tools/tillr-land/",
-    "tools/tillr-loop/",
-    "tools/tillr-roll/",
-    "tools/tillr-run/",
-    "tools/tillr-view/",
-    "tools/tillr/"
+    "tests/",
+    "tools/"
   ],
   "tools": [
+    "git",
     "go"
   ]
 }

@@ -182,12 +182,15 @@ func TestPolicyGrantsTheUsersGitConfigReadOnly(t *testing.T) {
 	}
 }
 
-func TestPolicyGrantsTmpOnlyWhenTheRepositoryIsOutsideIt(t *testing.T) {
-	if pol := BuildPolicy(PolicyOptions{RepoRoot: "/srv/repo"}); !slices.Contains(pol.ReadWrite, "/tmp") {
-		t.Fatalf("policy for a repository outside /tmp does not grant /tmp: %v", pol.ReadWrite)
-	}
-	if pol := BuildPolicy(PolicyOptions{RepoRoot: "/tmp/x/repo"}); slices.Contains(pol.ReadWrite, "/tmp") {
-		t.Fatalf("policy for a repository under /tmp grants /tmp, and with it the repository")
+func TestPolicyNeverGrantsAmbientTmp(t *testing.T) {
+	const scratch = "/var/tmp/tg-test/slot"
+	for _, repo := range []string{"", "/workspace", "/tmp/x/repo"} {
+		for _, notify := range []string{"", "/tmp"} {
+			pol := BuildPolicy(PolicyOptions{RepoRoot: repo, ScratchDir: scratch, NotifyDir: notify})
+			if !slices.Equal(pol.ReadWrite, []string{scratch}) {
+				t.Errorf("repo %q, notify %q: read-write = %v, want only %q", repo, notify, pol.ReadWrite, scratch)
+			}
+		}
 	}
 }
 

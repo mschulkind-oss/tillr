@@ -1503,6 +1503,14 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			return invResult{rc: 1, readable: err.Error() + "\n", err: err}
 		}
 		defer releaseScratch()
+		if landlockActive && exePath != "" {
+			shortDir, cleanup, err := landlock.AcquireShortScratch(scratchDir)
+			if err != nil {
+				return invResult{rc: 1, readable: err.Error() + "\n", err: err}
+			}
+			defer cleanup()
+			scratchDir = shortDir
+		}
 
 		envMap := BypassGitShimEnv(baseEnvMap, scratchDir)
 		envMap["GOMAXPROCS"] = "2"
@@ -1564,7 +1572,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				pol.ReadOnly = append(pol.ReadOnly, inv.compiledBinary)
 				pol.ReadDirOnly = append(pol.ReadDirOnly, filepath.Dir(inv.compiledBinary))
 			}
-			polPath := filepath.Join(scratchDir, "landlock-policy.json")
+			polPath := filepath.Join(scratchDir, landlock.PolicyFileName)
 			if perr := landlock.WritePolicy(polPath, pol); perr != nil {
 				return invResult{rc: 1, readable: perr.Error() + "\n", err: perr}
 			}

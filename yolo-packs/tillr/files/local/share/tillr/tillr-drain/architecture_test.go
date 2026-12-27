@@ -221,6 +221,7 @@ type archLayerDecl struct {
 }
 
 func TestArchitecture(t *testing.T) {
+	t.Run("no-hardcoded-tmp", checkNoHardcodedTmpInTests)
 	pkgs := listDrainPackages(t)
 
 	// 1. Universal D-GR47 isolation: no package under tools/tillr-drain/... other than
