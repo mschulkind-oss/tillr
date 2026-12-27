@@ -116,8 +116,8 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 	m := answer.Maintenance
 	fmt.Fprintf(w, "queue groups: milestone %d | maintenance %d (heavy-repair/slow-check/defect), oldest %s\n",
 		m.MilestoneCount, m.MaintenanceCount, whySummaryDuration(m.OldestAgeMS))
-	if c := answer.LeaseChurn; c.Lanes > 0 {
-		fmt.Fprintf(w, "warning: %d lane(s) churning free<->leased (lease_epoch >= 100, max %d)\n", c.Lanes, c.MaxEpoch)
+	if c := answer.HighLeaseEpoch; c.Lanes > 0 {
+		fmt.Fprintf(w, "warning: %d lane(s) with high cumulative lease epoch (lease_epoch >= %d, max %d)\n", c.Lanes, whyview.HighLeaseEpochThreshold, c.MaxEpoch)
 	}
 	if f := answer.DominantFault; f != nil {
 		fmt.Fprintf(w, "faulted: %d %s | %s\n", f.Count, f.Reason, f.Detail)

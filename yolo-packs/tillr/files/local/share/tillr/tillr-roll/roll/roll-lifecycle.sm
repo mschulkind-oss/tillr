@@ -34,8 +34,8 @@ state schema_staged
 state installed
   rationale: All staged binaries are installed in live/, tillr-watch has been moved aside when absent from the commit, and tillr-roll.commit is stamped.
 
-state awaiting_restart wait owner=roller timeout=5s escalate=failed
-  rationale: Role restarts have been requested (sequentially for schema-roll or in parallel for standard install) and the roller is polling build-facts for confirmation up to the 5s deadline.
+state awaiting_restart wait owner=roller timeout=30s escalate=failed
+  rationale: The 30s default deadline applies to each restart child, not to the entire roll. Build-fact confirmation has a separate 5s polling window.
 
 state rolled terminal
   rationale: Commit roll completed with status 0, report printed, and any pending watch retirement published or committed.
@@ -156,8 +156,9 @@ subsystem restart_and_completion
   rationale:
     Either completes immediately when --no-request is set, or requests role
     restarts (drain then view on schema-roll; parallel on standard install)
-    and polls build-facts up to the 5s deadline before reporting and settling
-    watch retirement.
+    with a 30s default deadline per child. A timeout names the role and the
+    last confirmed milestone. The roller then polls build facts for up to
+    5s before reporting and settling watch retirement.
 
   from schema_staged on finalize_roll -> rolled
     guard  NoRestartRequested

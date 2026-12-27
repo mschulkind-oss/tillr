@@ -151,37 +151,51 @@ func TestDefaultRestartReadsTheAnswerRecordNotPrintedLines(t *testing.T) {
 	}
 }
 
-func TestDefaultRestartTimesOutHungCommand(t *testing.T) {
-	live := t.TempDir()
-	program := filepath.Join(live, "tillr-drain")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	oldStderr := os.Stderr
-	readPipe, writePipe, err := os.Pipe()
+func TestDefaultRestartDistinguishesDelayedAcknowledgmentFromRefusal(t *testing.T) {
+	refusal, err := os.ReadFile(filepath.Join(drainContractDir, "restart", "answer-refused.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Stderr = writePipe
-	started := time.Now()
-	got := defaultRestart(live, "/root", "drain", ctx)
-	os.Stderr = oldStderr
-	_ = writePipe.Close()
-	stderr, readErr := io.ReadAll(readPipe)
-	_ = readPipe.Close()
-	if got != "error" {
-		t.Fatalf("defaultRestart answer = %q, want error", got)
-	}
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if !strings.Contains(string(stderr), "restart drain timed out") {
-		t.Fatalf("timeout stderr = %q, want clear timeout report", stderr)
-	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("defaultRestart took %s, want bounded by parent deadline", elapsed)
+	for _, tt := range []struct {
+		name, delay, want, diagnostic string
+	}{
+		{"acknowledgment delayed past deadline", "IFS= read -r ready < acknowledgment-gate\n", "error", "tillr-roll: restart drain timed out: context deadline exceeded (last confirmed milestone: restart command started; no acknowledgment received)"},
+		{"typed refusal", "", "refused", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			live := t.TempDir()
+			program := filepath.Join(live, "tillr-drain")
+			marker := filepath.Join(live, "child-started")
+			if err := unix.Mkfifo(filepath.Join(live, "acknowledgment-gate"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := fmt.Sprintf("#!/bin/sh\ncd '%s' || exit 2\n: > child-started\n%scat <<'ACK'\n%s\nACK\nexit 1\n", live, tt.delay, refusal)
+			if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stderrPath := filepath.Join(t.TempDir(), "stderr")
+			stderr, err := os.Create(stderrPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stderr.Close()
+			oldStderr := os.Stderr
+			os.Stderr = stderr
+			defer func() { os.Stderr = oldStderr }()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			got := defaultRestart(live, "/root", "drain", ctx)
+			if _, err := os.Stat(marker); err != nil {
+				t.Fatalf("child did not reach the acknowledgment step: %v", err)
+			}
+			logged, err := os.ReadFile(stderrPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want || strings.TrimSpace(string(logged)) != tt.diagnostic {
+				t.Fatalf("restart = %q, stderr = %q; want %q, %q", got, logged, tt.want, tt.diagnostic)
+			}
+		})
 	}
 }
 

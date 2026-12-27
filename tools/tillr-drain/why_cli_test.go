@@ -128,3 +128,34 @@ func TestWhyCharterAndWorkflowsDirFlags(t *testing.T) {
 		t.Fatalf("why with --workflows-dir still hit workflow-invalid:\n%s", out)
 	}
 }
+
+func TestWhyCachedSummaryQuietLaneWithHighLeaseEpoch(t *testing.T) {
+	path := fixture(t)
+	s, err := store.Open(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, lease_epoch) VALUES ('quiet','idle',135), ('low','idle',99)`)
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"why", "--summary", "--store", path, "--root", t.TempDir()}
+	code, out := invoke(t, args...)
+	if code != 0 || !strings.Contains(string(out), "1 lane(s) with high cumulative lease epoch (lease_epoch >= 100, max 135)") || strings.Contains(string(out), "churning") || strings.Contains(string(out), "free<->leased") {
+		t.Fatalf("why summary exit %d: %s", code, out)
+	}
+	code, out = invoke(t, append(args, "--json")...)
+	var got struct {
+		HighLeaseEpoch struct {
+			Lanes    int
+			MaxEpoch int `json:"max_lease_epoch"`
+		} `json:"high_lease_epoch"`
+	}
+	if err := json.Unmarshal(out, &got); code != 0 || err != nil || got.HighLeaseEpoch.Lanes != 1 || got.HighLeaseEpoch.MaxEpoch != 135 {
+		t.Fatalf("why summary JSON exit %d, decode %v: %s", code, err, out)
+	}
+}

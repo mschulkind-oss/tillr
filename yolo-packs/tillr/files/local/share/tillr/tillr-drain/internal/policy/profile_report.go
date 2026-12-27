@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,15 +65,15 @@ func activeProfileName(root string) string {
 }
 
 // validateProfileFile reads and fully validates one profile file without writing anything.
-func validateProfileFile(root, path string) (*Policy, error) {
-	p, err := LoadPolicyAt(root, path)
+func validateProfileFile(root, path string) (*Policy, string, error) {
+	p, _, hash, err := ReadPolicyContentAt(root, path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := p.CheckAdapters(root); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return p, nil
+	return p, hash, nil
 }
 
 func classify(p *Policy, name, active string) string {
@@ -105,7 +106,7 @@ func ListProfiles(root, configDir, source string) (ProfileList, error) {
 			continue
 		}
 		entry := ProfileEntry{Name: name, Path: path}
-		p, err := validateProfileFile(root, path)
+		p, _, err := validateProfileFile(root, path)
 		if err != nil {
 			entry.State, entry.Error = ProfileInvalid, err.Error()
 		} else {
@@ -155,23 +156,34 @@ type BackendRoute struct {
 	Reserve    float64  `json:"reserve,omitempty"`
 }
 
+// SeatShare pairs a backend with its configured share of the seat.
+type SeatShare struct {
+	Backend string  `json:"backend"`
+	Share   float64 `json:"share"`
+}
+
 // ProfileShow is the whole `profile show` answer.
 type ProfileShow struct {
-	Active             string                `json:"active,omitempty"`
-	Profiles           []string              `json:"profiles,omitempty"`
-	ConfiguredProfiles []string              `json:"configured_profiles,omitempty"`
-	Why                string                `json:"why,omitempty"`
-	SkippedProfiles    []SkippedProfileQuota `json:"skipped_profiles,omitempty"`
-	Name               string                `json:"name"`
-	Path               string                `json:"path"`
-	State              string                `json:"state"`
-	Source             string                `json:"source,omitempty"`
-	Hash               string                `json:"hash,omitempty"`
-	Summary            string                `json:"summary,omitempty"`
-	Hold               *ProfileHold          `json:"hold,omitempty"`
-	DefaultBackend     string                `json:"default_backend"`
-	Seats              map[string][]string   `json:"seats"`
-	Escalate           map[string][]string   `json:"escalate,omitempty"`
+	Active             string                 `json:"active,omitempty"`
+	Profiles           []string               `json:"profiles,omitempty"`
+	ConfiguredProfiles []string               `json:"configured_profiles,omitempty"`
+	Why                string                 `json:"why,omitempty"`
+	SkippedProfiles    []SkippedProfileQuota  `json:"skipped_profiles,omitempty"`
+	Name               string                 `json:"name"`
+	Path               string                 `json:"path"`
+	State              string                 `json:"state"`
+	Source             string                 `json:"source,omitempty"`
+	Hash               string                 `json:"hash,omitempty"`
+	AcceptedHash       string                 `json:"accepted_hash,omitempty"`
+	Summary            string                 `json:"summary,omitempty"`
+	Hold               *ProfileHold           `json:"hold,omitempty"`
+	DefaultBackend     string                 `json:"default_backend"`
+	Seats              map[string][]string    `json:"seats"`
+	SeatShares         map[string][]SeatShare `json:"seat_shares,omitempty"`
+	Escalate           map[string][]string    `json:"escalate,omitempty"`
+	BackendCaps        map[string]int         `json:"backend_caps,omitempty"`
+	SeatCaps           map[string]int         `json:"seat_caps,omitempty"`
+	WorkCaps           map[string]int         `json:"work_caps,omitempty"`
 	// UnusedSeats are mapped seats the repository's seat catalog does not declare.
 	UnusedSeats []string       `json:"unused_seats,omitempty"`
 	Backends    []BackendRoute `json:"backends"`
@@ -179,9 +191,13 @@ type ProfileShow struct {
 
 func buildShow(p *Policy, name, path, state string) ProfileShow {
 	s := ProfileShow{Name: name, Path: path, State: state, Summary: p.EffectiveSummary(), Hold: p.Hold,
-		DefaultBackend: p.DefaultBackend, Seats: map[string][]string{}, Escalate: p.Escalate, UnusedSeats: p.UnusedSeats()}
+		DefaultBackend: p.DefaultBackend, Seats: map[string][]string{}, Escalate: p.Escalate, UnusedSeats: p.UnusedSeats(),
+		SeatShares: map[string][]SeatShare{}, BackendCaps: p.BackendCaps, SeatCaps: p.SeatCaps, WorkCaps: p.WorkCaps}
 	for _, seat := range p.SeatNames() {
 		s.Seats[seat] = p.SeatList(seat)
+		for i, share := range p.SeatShares[seat] {
+			s.SeatShares[seat] = append(s.SeatShares[seat], SeatShare{Backend: s.Seats[seat][i], Share: share})
+		}
 	}
 	for _, b := range BackendNames(p.Backends) {
 		be := p.Backends[b]
@@ -232,16 +248,23 @@ func ShowNamedProfile(root, configDir, name string, configured []string) (Profil
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
 		return ProfileShow{}, drainmodel.Usagef("profile %q not found in %s", name, configDir)
 	}
-	p, err := validateProfileFile(root, path)
+	p, hash, err := validateProfileFile(root, path)
 	if err != nil {
 		return ProfileShow{}, drainmodel.Usagef("profile %q is invalid: %v", name, err)
 	}
-	state, _ := ReadPolicyState(root)
+	state, stateErr := ReadPolicyState(root)
+	if stateErr != nil {
+		state = PolicyState{}
+	}
 	s := buildShow(p, name, path, classify(p, name, state.Profile))
 	s.setSelection(state)
 	s.ConfiguredProfiles = configured
-	if s.State == ProfileActive {
-		s.Source, s.Hash = state.Source, state.Hash
+	s.Hash = hash
+	if name == state.Profile {
+		s.Source = state.Source
+		if hash != state.Hash {
+			s.AcceptedHash = state.Hash
+		}
 	}
 	return s, nil
 }
@@ -283,7 +306,9 @@ func (s ProfileShow) WriteText(w io.Writer) {
 	if s.Source != "" {
 		fmt.Fprintf(w, "source: %s\n", s.Source)
 	}
-	if s.Hash != "" {
+	if s.AcceptedHash != "" {
+		fmt.Fprintf(w, "disk hash: %s\naccepted hash: %s\n", s.Hash, s.AcceptedHash)
+	} else if s.Hash != "" {
 		fmt.Fprintf(w, "hash: %s\n", s.Hash)
 	}
 	if s.Summary != "" {
@@ -301,7 +326,14 @@ func (s ProfileShow) WriteText(w io.Writer) {
 		if slices.Contains(s.UnusedSeats, seat) {
 			note = " (unused: not in the seat catalog)"
 		}
-		fmt.Fprintf(w, "  %-12s %s%s\n", seat, strings.Join(s.Seats[seat], ", "), note)
+		routes := s.Seats[seat]
+		if shares := s.SeatShares[seat]; len(shares) > 0 {
+			routes = make([]string, 0, len(shares))
+			for _, share := range shares {
+				routes = append(routes, fmt.Sprintf("%s (share %g)", share.Backend, share.Share))
+			}
+		}
+		fmt.Fprintf(w, "  %-12s %s%s\n", seat, strings.Join(routes, ", "), note)
 	}
 	if len(s.Escalate) > 0 {
 		fmt.Fprintln(w, "escalation:")
@@ -322,6 +354,18 @@ func (s ProfileShow) WriteText(w io.Writer) {
 		fmt.Fprintln(w)
 		if len(b.Quota) > 0 || b.QuotaGroup != "" || b.Reserve != 0 {
 			fmt.Fprintf(w, "    quota: command %q group %q reserve %.2f\n", strings.Join(b.Quota, " "), b.QuotaGroup, b.Reserve)
+		}
+	}
+	for _, caps := range []struct {
+		label  string
+		values map[string]int
+	}{{"backend caps", s.BackendCaps}, {"seat caps", s.SeatCaps}, {"work caps", s.WorkCaps}} {
+		if len(caps.values) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "%s:\n", caps.label)
+		for _, name := range slices.Sorted(maps.Keys(caps.values)) {
+			fmt.Fprintf(w, "  %s: %d\n", name, caps.values[name])
 		}
 	}
 }

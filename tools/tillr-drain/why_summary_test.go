@@ -38,15 +38,15 @@ func TestWhyCachedSummaryDominantFaultSnippet(t *testing.T) {
 	}
 }
 
-func TestWhyCachedSummaryLeaseChurnWarning(t *testing.T) {
+func TestWhyCachedSummaryHighLeaseEpochWarning(t *testing.T) {
 	var buf bytes.Buffer
-	printWhyCachedSummary(&buf, whyview.WhyCachedSummary{LeaseChurn: whyview.WhyLeaseChurn{Lanes: 2, MaxEpoch: 25846}})
-	if got := buf.String(); !strings.Contains(got, "warning: 2 lane(s) churning free<->leased (lease_epoch >= 100, max 25846)") {
-		t.Fatalf("lease churn warning missing: %q", got)
+	printWhyCachedSummary(&buf, whyview.WhyCachedSummary{HighLeaseEpoch: whyview.WhyHighLeaseEpoch{Lanes: 2, MaxEpoch: 25846}})
+	if got := buf.String(); !strings.Contains(got, "warning: 2 lane(s) with high cumulative lease epoch (lease_epoch >= 100, max 25846)") {
+		t.Fatalf("high lease epoch warning missing: %q", got)
 	}
 	buf.Reset()
 	printWhyCachedSummary(&buf, whyview.WhyCachedSummary{})
-	if strings.Contains(buf.String(), "churning") {
-		t.Fatalf("no lanes churning must print no warning: %q", buf.String())
+	if strings.Contains(buf.String(), "high cumulative lease epoch") {
+		t.Fatalf("no high lease epochs must print no warning: %q", buf.String())
 	}
 }

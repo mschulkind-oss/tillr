@@ -1013,16 +1013,30 @@ func defaultRestart(live, root, role string, parent ...context.Context) string {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, filepath.Join(live, "tillr-"+role), "restart", "--root", root, "--wait", "--json")
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "tillr-roll: restart %s timed out: %v\n", role, ctx.Err())
-		return "error"
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	milestone := "restart command not started"
+	err := cmd.Start()
+	if err == nil {
+		milestone = "restart command started; no acknowledgment received"
+		err = cmd.Wait()
 	}
 	var answer struct {
 		Answer string `json:"answer"`
 	}
-	if json.Unmarshal(bytes.TrimSpace(out), &answer) != nil || answer.Answer == "" {
+	received := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &answer) == nil && answer.Answer != ""
+	if ctx.Err() != nil {
+		if received {
+			milestone = fmt.Sprintf("received %q acknowledgment", answer.Answer)
+		}
+		stopped := "canceled"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			stopped = "timed out"
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "tillr-roll: restart %s %s: %v (last confirmed milestone: %s)\n", role, stopped, ctx.Err(), milestone)
+		return "error"
+	}
+	if !received {
 		return "error"
 	}
 	if err == nil || answer.Answer == "refused" {

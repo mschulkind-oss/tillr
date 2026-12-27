@@ -11,7 +11,7 @@ retirement, restart confirmation, and failure reporting.
 ```mermaid
 stateDiagram-v2
     [*] --> initialized
-    state "awaiting_restart (wait: owner=roller, timeout=5s)" as awaiting_restart
+    state "awaiting_restart (wait: owner=roller, timeout=30s)" as awaiting_restart
     note right of failed
         held
     end note
@@ -40,7 +40,7 @@ stateDiagram-v2
     schema_staged --> failed: fail
     installed --> failed: fail
     awaiting_restart --> failed: fail
-    awaiting_restart --> failed: timeout (5s)
+    awaiting_restart --> failed: timeout (30s)
     rolled --> [*]
     failed --> [*]
 ```
@@ -58,7 +58,7 @@ stateDiagram-v2
 | `loop_checked` | normal | — | — | Staged tillr-drain loop --check --json has run, fresh store build facts have been read, and schema-roll necessity is known. |
 | `schema_staged` | normal | — | — | Schema-roll sibling binaries are staged in live/.tillr-schema-roll-<digest> and live/tillr-drain has been replaced atomically. |
 | `installed` | normal | — | — | All staged binaries are installed in live/, tillr-watch has been moved aside when absent from the commit, and tillr-roll.commit is stamped. |
-| `awaiting_restart` | wait | roller | `5s` -> `failed` | Role restarts have been requested (sequentially for schema-roll or in parallel for standard install) and the roller is polling build-facts for confirmation up to the 5s deadline. |
+| `awaiting_restart` | wait | roller | `30s` -> `failed` | The 30s default deadline applies to each restart child, not to the entire roll. Build-fact confirmation has a separate 5s polling window. |
 | `rolled` | terminal | — | — | Commit roll completed with status 0, report printed, and any pending watch retirement published or committed. |
 | `failed` | terminal, held | — | — | Commit roll failed at a named step or restart report check; live binaries and watch retirement backup are preserved and RollFailedError is returned. |
 
@@ -103,8 +103,9 @@ binaries directly into the live bin directory.
 
 Either completes immediately when --no-request is set, or requests role
 restarts (drain then view on schema-roll; parallel on standard install)
-and polls build-facts up to the 5s deadline before reporting and settling
-watch retirement.
+with a 30s default deadline per child. A timeout names the role and the
+last confirmed milestone. The roller then polls build facts for up to
+5s before reporting and settling watch retirement.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 )
 
 func profileDoc(extra string) string {
@@ -125,7 +129,7 @@ func TestProfileShow(t *testing.T) {
 		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.State != "held" || got.Hold.Reason != "not yet" || got.Source != "" || got.Hash != "" || len(got.Seats["build"]) != 1 || len(got.Escalate) != 0 || len(got.Backends) != 2 || got.Backends[0].QuotaGroup != "g" {
+		if got.State != "held" || got.Hold.Reason != "not yet" || got.Source != "" || got.Hash != policy.ContentHash([]byte(profileDoc(`"hold":{"reason":"not yet","depends_on":["OQ-1"]},`))) || len(got.Seats["build"]) != 1 || len(got.Escalate) != 0 || len(got.Backends) != 2 || got.Backends[0].QuotaGroup != "g" {
 			t.Fatalf("%+v", got)
 		}
 	})
@@ -196,5 +200,74 @@ func TestProfileShowFallbackChain(t *testing.T) {
 	}
 	if got.Name != "alpha" || got.Active != "beta" || got.Why != state.Why || strings.Join(got.Profiles, ",") != "alpha,beta,held" || strings.Join(got.Configured, ",") != "alpha,beta,held" || len(got.Skipped) != 1 || got.Skipped[0].Profile != "alpha" {
 		t.Fatalf("chain: %+v", got)
+	}
+}
+
+func TestProfileShowUsesOneRevisionForHashRoutesAndCaps(t *testing.T) {
+	root, cfg := profileFixture(t)
+	doc := strings.Replace(profileDoc(`"backend_caps":{"b":0},"seat_caps":{"build":3},"work_caps":{"fixer":4},`), `"build":"b"`, `"build":[{"backend":"b","share":0.25},{"backend":"c","share":0.75}]`, 1)
+	path := filepath.Join(cfg, "backend-policy.p.json")
+	writeFile(t, path, doc)
+	var active *policy.Policy
+	state := policy.PolicyState{Profile: "p", Source: "user-default"}
+	var recorded bool
+	if err := policy.RefreshPolicy(root, path, time.Now, &sync.RWMutex{}, &active, &state, &recorded, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	acceptedHash := fmt.Sprintf("%x", sha256.Sum256([]byte(doc)))
+	if active == nil || state.Refusal != "" || state.Hash != acceptedHash {
+		t.Fatalf("profile was not accepted: %+v", state)
+	}
+	edited := strings.NewReplacer(`"m1"`, `"disk-model"`, `"build":3`, `"build":6`, `"share":0.25`, `"share":0.4`, `"share":0.75`, `"share":0.6`).Replace(doc)
+	writeFile(t, path, edited)
+	diskHash := fmt.Sprintf("%x", sha256.Sum256([]byte(edited)))
+	for _, tt := range []struct {
+		label, name, model, hash, accepted string
+		cap                                int
+		shares                             []policy.SeatShare
+	}{
+		{"accepted snapshot", "", "m1", acceptedHash, "", 3, []policy.SeatShare{{Backend: "b", Share: 0.25}, {Backend: "c", Share: 0.75}}},
+		{"named disk revision", "p", "disk-model", diskHash, acceptedHash, 6, []policy.SeatShare{{Backend: "b", Share: 0.4}, {Backend: "c", Share: 0.6}}},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			var names []string
+			if tt.name != "" {
+				names = []string{tt.name}
+			}
+			code, out := invoke(t, append([]string{"profile", "show", "--root", root}, names...)...)
+			if code != 0 {
+				t.Fatalf("text exit %d: %s", code, out)
+			}
+			hashLines := "\nhash: " + tt.hash + "\n"
+			if tt.accepted != "" {
+				hashLines = "\ndisk hash: " + tt.hash + "\naccepted hash: " + tt.accepted + "\n"
+			}
+			for _, want := range []string{hashLines, "model " + tt.model + " ", fmt.Sprintf("b (share %g), c (share %g)", tt.shares[0].Share, tt.shares[1].Share), "backend caps:\n  b: 0\n", fmt.Sprintf("seat caps:\n  build: %d\n", tt.cap), "work caps:\n  fixer: 4\n"} {
+				if !strings.Contains(string(out), want) {
+					t.Errorf("text lacks %q:\n%s", want, out)
+				}
+			}
+			if tt.accepted != "" && strings.Contains(string(out), "\nhash: "+tt.accepted+"\n") {
+				t.Fatalf("disk revision uses accepted hash:\n%s", out)
+			}
+			code, out = invoke(t, append([]string{"profile", "show", "--root", root, "--json"}, names...)...)
+			var got struct {
+				Hash         string
+				AcceptedHash string                        `json:"accepted_hash"`
+				SeatShares   map[string][]policy.SeatShare `json:"seat_shares"`
+				BackendCaps  map[string]int                `json:"backend_caps"`
+				SeatCaps     map[string]int                `json:"seat_caps"`
+				WorkCaps     map[string]int                `json:"work_caps"`
+				Backends     []struct{ Name, Model string }
+			}
+			if err := json.Unmarshal(out, &got); code != 0 || err != nil {
+				t.Fatalf("JSON exit %d, decode %v: %s", code, err, out)
+			}
+			if got.Hash != tt.hash || got.AcceptedHash != tt.accepted || len(got.Backends) != 2 || got.Backends[0].Name != "b" || got.Backends[0].Model != tt.model ||
+				!reflect.DeepEqual(got.BackendCaps, map[string]int{"b": 0}) || !reflect.DeepEqual(got.SeatCaps, map[string]int{"build": tt.cap}) || !reflect.DeepEqual(got.WorkCaps, map[string]int{"fixer": 4}) ||
+				!reflect.DeepEqual(got.SeatShares, map[string][]policy.SeatShare{"build": tt.shares}) {
+				t.Fatalf("unexpected profile projection: %s", out)
+			}
+		})
 	}
 }

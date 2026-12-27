@@ -21,25 +21,24 @@ import (
 )
 
 type WhyCachedSummary struct {
-	Capacity      WhyCapacity              `json:"capacity"`
-	LoopLive      *bool                    `json:"loop_live"`
-	Alarms        []alarms.Alarm           `json:"alarms"`
-	Cutoff        *WhyCutoffSummary        `json:"cutoff"`
-	Disposition   *WhyDispositionSummary   `json:"disposition"`
-	Buckets       map[holdrules.Bucket]int `json:"buckets"`
-	HoldsByReason []WhyHoldReason          `json:"holds_by_reason"`
-	Running       []WhyRunningItem         `json:"running"`
-	Maintenance   WhyMaintenanceSummary    `json:"maintenance"`
-	DominantFault *WhyFaultCause           `json:"dominant_fault"`
-	LeaseChurn    WhyLeaseChurn            `json:"lease_churn"`
+	Capacity       WhyCapacity              `json:"capacity"`
+	LoopLive       *bool                    `json:"loop_live"`
+	Alarms         []alarms.Alarm           `json:"alarms"`
+	Cutoff         *WhyCutoffSummary        `json:"cutoff"`
+	Disposition    *WhyDispositionSummary   `json:"disposition"`
+	Buckets        map[holdrules.Bucket]int `json:"buckets"`
+	HoldsByReason  []WhyHoldReason          `json:"holds_by_reason"`
+	Running        []WhyRunningItem         `json:"running"`
+	Maintenance    WhyMaintenanceSummary    `json:"maintenance"`
+	DominantFault  *WhyFaultCause           `json:"dominant_fault"`
+	HighLeaseEpoch WhyHighLeaseEpoch        `json:"high_lease_epoch"`
 }
 
-// leaseChurnWarnEpoch is the lease_epoch at which a lane is reported as churning between
-// free and leased. lease_epoch counts every lease, so this is a cumulative signal.
-const leaseChurnWarnEpoch = 100
+// HighLeaseEpochThreshold flags a high cumulative lease epoch, regardless of current lane activity.
+const HighLeaseEpochThreshold = 100
 
-// WhyLeaseChurn counts lanes whose cumulative lease_epoch reached leaseChurnWarnEpoch.
-type WhyLeaseChurn struct {
+// WhyHighLeaseEpoch counts lanes whose cumulative lease_epoch reached HighLeaseEpochThreshold.
+type WhyHighLeaseEpoch struct {
 	Lanes    int   `json:"lanes"`
 	MaxEpoch int64 `json:"max_lease_epoch"`
 }
@@ -133,7 +132,7 @@ func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Tim
 	if out.DominantFault, err = readDominantFault(r); err != nil {
 		return out, storelog.ReadFailure(err)
 	}
-	if out.LeaseChurn, err = readLeaseChurn(r); err != nil {
+	if out.HighLeaseEpoch, err = readHighLeaseEpoch(r); err != nil {
 		return out, storelog.ReadFailure(err)
 	}
 	return out, nil
@@ -402,10 +401,8 @@ func readDominantFault(r *store.Reader) (*WhyFaultCause, error) {
 	return &out, nil
 }
 
-// readLeaseChurn reports lanes that have been leased and freed many times. It reads lanes,
-// which readCapacity already reads for the same summary.
-func readLeaseChurn(r *store.Reader) (WhyLeaseChurn, error) {
-	var out WhyLeaseChurn
-	err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(lease_epoch), 0) FROM lanes WHERE lease_epoch >= ?`, leaseChurnWarnEpoch).Scan(&out.Lanes, &out.MaxEpoch)
+func readHighLeaseEpoch(r *store.Reader) (WhyHighLeaseEpoch, error) {
+	var out WhyHighLeaseEpoch
+	err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(lease_epoch), 0) FROM lanes WHERE lease_epoch >= ?`, HighLeaseEpochThreshold).Scan(&out.Lanes, &out.MaxEpoch)
 	return out, err
 }
