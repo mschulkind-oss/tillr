@@ -45,7 +45,7 @@ func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, fr
 		return nil
 	}
 
-	conflicts, err := ReadConflicts(r)
+	conflicts, err := ReadConflictsForItems(r, []string{itemID})
 	if err != nil {
 		return Internalf("reading conflicts for %q: %v", itemID, err)
 	}

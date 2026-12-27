@@ -87,7 +87,7 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 	}
 	defer s.Close()
 	pending := func(r *store.Reader) ([]item.Conflict, []string, error) {
-		conflicts, err := item.ReadConflicts(r)
+		conflicts, err := readConflictsCached(r)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -113,7 +113,7 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 			return nil, nil, err
 		}
 		def := rec.Parsed
-		rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id LIKE ? ORDER BY item_id`, GateBudgetItemPrefix+"%")
+		rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id >= ? AND item_id < ? ORDER BY item_id`, GateBudgetItemPrefix, GateBudgetItemPrefix+"{")
 		if err != nil {
 			return nil, nil, err
 		}

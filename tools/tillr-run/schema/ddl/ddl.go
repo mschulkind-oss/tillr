@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS lanes (
   leased_until    INTEGER,
   lifecycle       TEXT NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active', 'draining', 'retired'))
 );
+CREATE INDEX IF NOT EXISTS lanes_run ON lanes(run_id, lane_id);
 
 CREATE TABLE IF NOT EXISTS read_only_runs (
  run_id TEXT PRIMARY KEY,

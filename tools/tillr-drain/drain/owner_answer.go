@@ -28,7 +28,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		return err
 	}
 	var conflicts map[string]item.Conflict
-	err = s.ReadTx(ctx, func(r *store.Reader) error { var e error; conflicts, e = item.ReadConflicts(r); return e })
+	err = s.ReadTx(ctx, func(r *store.Reader) error { var e error; conflicts, e = readConflictsCached(r); return e })
 	s.Close()
 	if err != nil {
 		return err

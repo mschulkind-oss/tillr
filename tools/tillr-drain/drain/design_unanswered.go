@@ -28,7 +28,7 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 	defer s.Close()
 	found := []designFinding{}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		conflicts, err := item.ReadConflicts(r)
+		conflicts, err := readConflictsCached(r)
 		if err != nil {
 			return err
 		}

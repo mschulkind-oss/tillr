@@ -124,7 +124,7 @@ func rebuildActiveProjection(ctx context.Context, tx store.MigrationExec) error 
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO active_item_work(item_id, head_seq, updated_at)
 SELECT item_id, 0, unixepoch('subsec') * 1000
-FROM items
+FROM items INDEXED BY items_pending
 WHERE state NOT IN (`+terminalStates+`)`); err != nil {
 		return err
 	}
@@ -401,7 +401,7 @@ func unprojectedItems(q querier, itemIDs []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT i.item_id FROM items i WHERE i.state NOT IN (` + terminalStates + `)`
+	query := `SELECT i.item_id FROM items i INDEXED BY items_pending WHERE i.state NOT IN (` + terminalStates + `)`
 	if healed {
 		query += ` AND NOT EXISTS (SELECT 1 FROM active_item_work a WHERE a.item_id=i.item_id)`
 	}
@@ -649,7 +649,7 @@ func ActiveItems(r *store.Reader) (map[string]bool, error) {
 	if err != nil || !hasItems {
 		return out, err
 	}
-	ids, err := queryStrings(r, `SELECT item_id FROM items WHERE state NOT IN (`+terminalStates+`)`)
+	ids, err := queryStrings(r, `SELECT item_id FROM items INDEXED BY items_pending WHERE state NOT IN (`+terminalStates+`)`)
 	for _, id := range ids {
 		out[id] = true
 	}

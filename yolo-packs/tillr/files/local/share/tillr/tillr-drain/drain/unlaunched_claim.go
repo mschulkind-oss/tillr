@@ -320,10 +320,10 @@ func unlaunchedNodeClaims(r *store.Reader) ([]Decision, error) {
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil || !hasNodes {
 		return nil, err
 	}
-	rows, err := r.Query(`SELECT n.run_id FROM node_runs n WHERE n.outcome='running'
+	rows, err := r.Query(`SELECT n.run_id FROM node_runs n INDEXED BY node_runs_running WHERE n.outcome='running'
  AND NOT EXISTS(SELECT 1 FROM runs WHERE run_id=n.run_id)
- AND NOT EXISTS(SELECT 1 FROM dispatches WHERE run_id=n.run_id)
- AND NOT EXISTS(SELECT 1 FROM lanes WHERE run_id=n.run_id)
+ AND NOT EXISTS(SELECT 1 FROM dispatches INDEXED BY dispatches_run WHERE run_id=n.run_id)
+ AND NOT EXISTS(SELECT 1 FROM lanes INDEXED BY lanes_run WHERE run_id=n.run_id)
  ORDER BY n.item_id, n.node_id`)
 	if err != nil {
 		return nil, err
@@ -381,7 +381,7 @@ func (l *Loop) releaseUnlaunchedClaims(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		conflicts, err := item.ReadConflicts(r)
+		conflicts, err := readConflictsCached(r)
 		if err != nil {
 			return err
 		}

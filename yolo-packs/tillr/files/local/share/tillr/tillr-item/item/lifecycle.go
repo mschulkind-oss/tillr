@@ -210,7 +210,11 @@ func releaseWaitersForBlocker(ctx context.Context, tx *store.Tx, d definition.De
 		return nil
 	}
 
-	conflicts, err := ReadConflicts(r)
+	waiterIDs := make([]string, 0, len(waiters))
+	for _, bw := range waiters {
+		waiterIDs = append(waiterIDs, bw.id)
+	}
+	conflicts, err := ReadConflictsForItems(r, waiterIDs)
 	if err != nil {
 		return Internalf("reading conflicts while releasing waiters of %q: %v", closedID, err)
 	}

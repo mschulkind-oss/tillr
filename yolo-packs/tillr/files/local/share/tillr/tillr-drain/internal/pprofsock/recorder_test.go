@@ -157,15 +157,78 @@ func TestRecorderTriggerCooldownArtifactsAndRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("retained %d captures, want 2", len(entries))
-	}
+	dirs := 0
 	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), stagingPrefix) {
+			continue
+		}
+		dirs++
 		for _, name := range captureArtifacts() {
 			if _, err := os.Stat(filepath.Join(base, entry.Name(), name)); err != nil {
 				t.Fatalf("capture artifact %s/%s: %v", entry.Name(), name, err)
 			}
 		}
+	}
+	if dirs != 2 {
+		t.Fatalf("retained %d captures, want 2", dirs)
+	}
+}
+
+func TestRecorderWritesSustainedPressureBreachSummary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sample func(int64) Sample
+		want   func(PressureBreach) bool
+	}{
+		{"cpu", func(n int64) Sample { return Sample{CPU: time.Duration(n) * 20 * time.Millisecond} }, func(b PressureBreach) bool { return b.CPUPct >= 300 }},
+		{"allocation", func(n int64) Sample { return Sample{TotalAllocBytes: uint64(n) << 29} }, func(b PressureBreach) bool { return b.AllocMBPerSec >= 200 }},
+		{"character-io", func(n int64) Sample { return Sample{IORCharBytes: uint64(n) << 29} }, func(b PressureBreach) bool { return b.IORCharMBPerSec >= 300 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			logs := make(chan string, 8)
+			var calls atomic.Int64
+			cfg := RecorderConfig{
+				Interval: 5 * time.Millisecond, Cooldown: time.Hour, CPUPercent: 100_000,
+				GoroutineLimit: 10_000, AllocRateMBPerSec: 1_000_000, RSSBytes: 1 << 60,
+				IORateMBPerSec: 1_000_000, IOSyscallsPerSec: 1_000_000, NetRateMBPerSec: 1_000_000,
+				OpenFDs: 10_000, WALBytes: 1 << 60, PressureCPU: 300, PressureAllocMB: 200, PressureIOMB: 300,
+				Sampler: func() (Sample, error) { return tc.sample(calls.Add(1)), nil },
+				Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) error { return nil },
+			}
+			recorder := StartRecorder(context.Background(), root, nil, cfg, func(format string, args ...any) {
+				logs <- fmt.Sprintf(format, args...)
+			})
+			defer recorder.Close()
+			deadline := time.After(2 * time.Second)
+			for {
+				path := filepath.Join(root, ".tillr", "loop", "profiles", activePressureFile)
+				if raw, err := os.ReadFile(path); err == nil {
+					var breach PressureBreach
+					if err := json.Unmarshal(raw, &breach); err != nil {
+						t.Fatal(err)
+					}
+					if breach.Level != "warn" || breach.Event != "perf.pressure.breach" || breach.ConsecutiveCaptures != 3 || breach.ProfileDirectory != filepath.Dir(path) || !tc.want(breach) {
+						t.Fatalf("breach summary = %+v", breach)
+					}
+					select {
+					case line := <-logs:
+						var logged PressureBreach
+						if err := json.Unmarshal([]byte(line), &logged); err != nil || logged.Event != "perf.pressure.breach" {
+							t.Fatalf("structured log = %q, err=%v", line, err)
+						}
+					case <-time.After(time.Second):
+						t.Fatal("pressure breach was not logged")
+					}
+					return
+				}
+				select {
+				case <-deadline:
+					t.Fatal("sustained pressure summary was not written")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+		})
 	}
 }
 

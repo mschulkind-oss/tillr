@@ -265,6 +265,9 @@ func (c *countingConn) ExecContext(ctx context.Context, query string, args []dri
 				}
 			}
 			res, err := se.ExecContext(ctx, args)
+			if err == nil {
+				recordQueryPressure(query, args)
+			}
 			if release != nil {
 				release()
 			}
@@ -287,6 +290,7 @@ func (c *countingConn) ExecContext(ctx context.Context, query string, args []dri
 		}
 		res, err := e.ExecContext(ctx, query, args)
 		if err == nil {
+			recordQueryPressure(query, args)
 			c.trackRawTx(query)
 		}
 		return res, err
@@ -327,7 +331,8 @@ func (c *countingConn) QueryContext(ctx context.Context, query string, args []dr
 				return nil, err
 			}
 			sqlQueriesIssued.Add(1)
-			return countingRows{Rows: rows, release: release, onClose: func() { c.putStmt(query, stmt) }}, nil
+			recordQueryPressure(query, args)
+			return countingRows{Rows: rows, query: query, release: release, onClose: func() { c.putStmt(query, stmt) }}, nil
 		}
 		c.putStmt(query, stmt)
 	}
@@ -342,7 +347,8 @@ func (c *countingConn) QueryContext(ctx context.Context, query string, args []dr
 			return nil, err
 		}
 		sqlQueriesIssued.Add(1)
-		return countingRows{Rows: rows, release: release}, nil
+		recordQueryPressure(query, args)
+		return countingRows{Rows: rows, query: query, release: release}, nil
 	}
 	return nil, driver.ErrSkip
 }
@@ -450,7 +456,11 @@ func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue)
 			}
 			defer release()
 		}
-		return e.ExecContext(ctx, args)
+		res, err := e.ExecContext(ctx, args)
+		if err == nil {
+			recordQueryPressure(s.query, args)
+		}
+		return res, err
 	}
 	return nil, driver.ErrSkip
 }
@@ -467,7 +477,8 @@ func (s countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue
 			return nil, err
 		}
 		sqlQueriesIssued.Add(1)
-		return countingRows{Rows: rows, release: release}, nil
+		recordQueryPressure(s.query, args)
+		return countingRows{Rows: rows, query: s.query, release: release}, nil
 	}
 	return nil, driver.ErrSkip
 }
@@ -483,7 +494,12 @@ func (s countingStmt) Query(args []driver.Value) (driver.Rows, error) {
 		return nil, err
 	}
 	sqlQueriesIssued.Add(1)
-	return countingRows{Rows: rows, release: release}, nil
+	named := make([]driver.NamedValue, len(args))
+	for i, value := range args {
+		named[i] = driver.NamedValue{Ordinal: i + 1, Value: value}
+	}
+	recordQueryPressure(s.query, named)
+	return countingRows{Rows: rows, query: s.query, release: release}, nil
 }
 
 func (s countingStmt) CheckNamedValue(nv *driver.NamedValue) error {
@@ -495,6 +511,7 @@ func (s countingStmt) CheckNamedValue(nv *driver.NamedValue) error {
 
 type countingRows struct {
 	driver.Rows
+	query   string
 	release func() // ends the query's fence lease; nil for none
 	onClose func() // returns cached statement to conn; nil for none
 }
@@ -516,6 +533,7 @@ func (r countingRows) Next(dest []driver.Value) error {
 	err := r.Rows.Next(dest)
 	if err == nil {
 		sqlRowsRead.Add(1)
+		recordQueryPressureRow(r.query)
 	}
 	return err
 }

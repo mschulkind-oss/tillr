@@ -413,6 +413,7 @@ CREATE TABLE IF NOT EXISTS dispatches (
   backend       TEXT
 );
 CREATE INDEX IF NOT EXISTS dispatches_item ON dispatches (item_id);
+CREATE INDEX IF NOT EXISTS dispatches_run ON dispatches (run_id, item_id);
 CREATE TABLE IF NOT EXISTS seat_dispatches (
   ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL UNIQUE,
@@ -449,6 +450,8 @@ CREATE TABLE IF NOT EXISTS node_runs (
  quick_way INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(item_id,attempt,node_id)
 );
+CREATE INDEX IF NOT EXISTS node_runs_running ON node_runs(run_id, item_id, node_id)
+ WHERE outcome = 'running';
 CREATE TABLE IF NOT EXISTS node_artifacts (
  item_id TEXT NOT NULL,
  attempt INTEGER NOT NULL,

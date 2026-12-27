@@ -79,6 +79,10 @@ type RecorderConfig struct {
 	OpenFDs           int
 	WALBytes          int64
 	WALPath           string
+	PressureCPU       float64
+	PressureAllocMB   float64
+	PressureIOMB      float64
+	PressureCaptures  int
 	Sampler           Sampler
 	Now               func() time.Time
 	Capture           CaptureFunc
@@ -89,6 +93,22 @@ type CaptureMeta struct {
 	Trigger   string `json:"trigger"`
 	Timestamp string `json:"timestamp"`
 }
+
+type PressureBreach struct {
+	Level               string  `json:"level"`
+	Event               string  `json:"event"`
+	Timestamp           string  `json:"timestamp"`
+	ConsecutiveCaptures int     `json:"consecutive_captures"`
+	ProfileDirectory    string  `json:"profile_directory"`
+	CPUPct              float64 `json:"cpu_pct"`
+	AllocMBPerSec       float64 `json:"alloc_mb_per_sec"`
+	IORCharMBPerSec     float64 `json:"io_rchar_mb_per_sec"`
+	CPUThreshold        float64 `json:"cpu_threshold"`
+	AllocThreshold      float64 `json:"alloc_threshold_mb_per_sec"`
+	IOThreshold         float64 `json:"io_threshold_mb_per_sec"`
+}
+
+const activePressureFile = "active-pressure.json"
 
 func defaultSampler() (Sample, error) {
 	var usage syscall.Rusage
@@ -189,6 +209,18 @@ func applyRecorderDefaults(cfg *RecorderConfig) {
 	if cfg.Capture == nil {
 		cfg.Capture = capture
 	}
+	if cfg.PressureCPU <= 0 {
+		cfg.PressureCPU = 150
+	}
+	if cfg.PressureAllocMB <= 0 {
+		cfg.PressureAllocMB = 200
+	}
+	if cfg.PressureIOMB <= 0 {
+		cfg.PressureIOMB = 300
+	}
+	if cfg.PressureCaptures <= 0 {
+		cfg.PressureCaptures = 3
+	}
 }
 
 // StartRecorder watches outward process load signals and writes bounded pprof flight
@@ -211,6 +243,8 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 		defer ticker.Stop()
 		prior, havePrior := Sample{}, false
 		cpuWindows, allocWindows := 0, 0
+		pressureCPU, pressureAlloc, pressureIO := 0, 0, 0
+		pressureAlerted := false
 		lastCapture := time.Time{}
 		for {
 			select {
@@ -237,6 +271,17 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 					allocWindows++
 				} else {
 					allocWindows = 0
+				}
+				pressureCPU = sustainedWindow(next.CPUPercent >= cfg.PressureCPU, pressureCPU)
+				pressureAlloc = sustainedWindow(next.AllocMBPerSec >= cfg.PressureAllocMB, pressureAlloc)
+				pressureIO = sustainedWindow(next.IORCharMBPerSec >= cfg.PressureIOMB, pressureIO)
+				if pressureCPU == 0 && pressureAlloc == 0 && pressureIO == 0 {
+					pressureAlerted = false
+				}
+				windows := max(pressureCPU, max(pressureAlloc, pressureIO))
+				if !pressureAlerted && windows >= cfg.PressureCaptures {
+					pressureAlerted = true
+					recordPressureBreach(root, cfg, next, windows, logf)
 				}
 				reason := anomalyTrigger(cfg, next, cpuWindows, allocWindows)
 				if reason == "" || (!lastCapture.IsZero() && cfg.Now().Sub(lastCapture) < cfg.Cooldown) {
@@ -268,6 +313,56 @@ func (r *Recorder) Close() {
 	}
 	r.cancel()
 	r.workers.Wait()
+}
+
+func sustainedWindow(breached bool, windows int) int {
+	if breached {
+		return windows + 1
+	}
+	return 0
+}
+
+func recordPressureBreach(root string, cfg RecorderConfig, sample Sample, windows int, logf func(string, ...any)) {
+	profiles := filepath.Join(root, ".tillr", "loop", "profiles")
+	breach := PressureBreach{
+		Level: "warn", Event: "perf.pressure.breach", Timestamp: cfg.Now().UTC().Format(time.RFC3339),
+		ConsecutiveCaptures: windows, ProfileDirectory: profiles,
+		CPUPct: sample.CPUPercent, AllocMBPerSec: sample.AllocMBPerSec, IORCharMBPerSec: sample.IORCharMBPerSec,
+		CPUThreshold: cfg.PressureCPU, AllocThreshold: cfg.PressureAllocMB, IOThreshold: cfg.PressureIOMB,
+	}
+	raw, err := json.Marshal(breach)
+	if err != nil {
+		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
+		return
+	}
+	if err := writeActivePressure(profiles, raw); err != nil {
+		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
+	}
+	logf("%s", raw)
+}
+
+func writeActivePressure(profiles string, raw []byte) error {
+	if err := os.MkdirAll(profiles, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(profiles, ".active-pressure-")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(profiles, activePressureFile))
 }
 
 // SamplePercent reports process CPU use relative to wall time, where one fully busy core is 100%.

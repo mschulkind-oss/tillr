@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcache"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -174,7 +175,7 @@ func PromoteWhaleBound(ctx context.Context, storePath string, now time.Time, bou
 }
 
 func dueWhaleConflicts(r *store.Reader, now time.Time, bound time.Duration) ([]item.Conflict, error) {
-	conflicts, err := item.ReadConflicts(r)
+	conflicts, err := conflictcache.Read(r)
 	if err != nil {
 		return nil, err
 	}
