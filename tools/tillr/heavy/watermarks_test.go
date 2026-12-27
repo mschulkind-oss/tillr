@@ -277,3 +277,45 @@ func TestWatermarkMigrationAndCorruptFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCheckWatermarksKeepsNamedSelectorsAndPrunesRetiredDeclaredChecks(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	const sel1 = "go-test:tools/tillr-drain:./drain:TestOne"
+	const sel2 = "go-test:tools/tillr-drain:./drain:TestTwo"
+	const retired = "retired-static-check"
+	wm := CheckWatermarks{
+		Version: CheckWatermarksVersion,
+		Checks: map[string]CheckWatermark{
+			sel1:      {CheckID: sel1, Status: "green", GreenCommit: "c1", GreenTreeSHA: "t1"},
+			sel2:      {CheckID: sel2, Status: "green", GreenCommit: "c2", GreenTreeSHA: "t2"},
+			"chk-a":   {CheckID: "chk-a", Status: "green", GreenCommit: "c2"},
+			retired:   {CheckID: retired, Status: "green", GreenCommit: "c1"},
+			"go-test": {CheckID: "go-test", Status: "green", GreenCommit: "c1"},
+		},
+	}
+	raw, err := json.Marshal(wm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, CheckWatermarksFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	active := map[string]CheckDeclaration{"chk-a": {CheckID: "chk-a", Reads: []string{"a/"}}}
+
+	got, err := ReadCheckWatermarks(ctx, "", dir, "", active)
+	if err != nil {
+		t.Fatalf("ReadCheckWatermarks: %v", err)
+	}
+	for _, id := range []string{sel1, sel2, "chk-a"} {
+		if c, ok := got.Checks[id]; !ok || c.Status != "green" {
+			t.Fatalf("%s = %+v (present %v), want green and kept", id, c, ok)
+		}
+	}
+	if _, ok := got.Checks[retired]; ok {
+		t.Fatalf("retired declared check %s should be pruned", retired)
+	}
+	if _, ok := got.Checks["go-test"]; ok {
+		t.Fatalf("malformed go-test id without selector parts should be pruned")
+	}
+}

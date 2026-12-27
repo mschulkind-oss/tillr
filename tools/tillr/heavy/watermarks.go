@@ -280,7 +280,7 @@ func applyActiveDeclarations(wm *CheckWatermarks, activeChecks map[string]CheckD
 		return
 	}
 	for id := range wm.Checks {
-		if _, ok := activeChecks[id]; !ok {
+		if _, ok := activeChecks[id]; !ok && !isNamedGoTestSelectorID(id) {
 			delete(wm.Checks, id)
 		}
 	}
@@ -306,6 +306,19 @@ func applyActiveDeclarations(wm *CheckWatermarks, activeChecks map[string]CheckD
 		c.EffectiveReads = EffectiveCheckReads(c.Status, c.Reads, c.ObservedReads)
 		wm.Checks[id] = c
 	}
+}
+
+// isNamedGoTestSelectorID reports whether id is a go-test:<module>:<pkg>:<TestName>
+// selector. Targeted replay writes one watermark per selector; these keys are not
+// declared checks, so activeChecks pruning must keep them. They never count toward
+// DeriveGlobalGreen, which reads only declared checks.
+func isNamedGoTestSelectorID(id string) bool {
+	rest, ok := strings.CutPrefix(id, "go-test:")
+	if !ok {
+		return false
+	}
+	parts := strings.SplitN(rest, ":", 3)
+	return len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] != ""
 }
 
 func migrateCheckWatermarks(ctx context.Context, root, dir string, activeChecks map[string]CheckDeclaration) CheckWatermarks {

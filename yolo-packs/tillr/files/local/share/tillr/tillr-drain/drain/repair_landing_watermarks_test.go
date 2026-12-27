@@ -11,7 +11,9 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/internal/heavycadence"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 func TestLandedRepairWatermarksRequireAPassOnTheLandedTree(t *testing.T) {
@@ -343,4 +345,92 @@ func TestRedHeavySelectorUnprovedReceiptsRemainUnresolved(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Each serial focused selector proof must leave every earlier selector watermark on disk,
+// clear the red record through the cadence gate, and never credit the parent declared suite.
+func TestNamedSelectorWatermarksSurviveSerialProofsWithoutCreditingParentSuite(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t)
+	checksDir := filepath.Join(f.root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"go-test-tillr-drain", "dst-invariants", "logging-architecture"} {
+		writeForkFile(t, filepath.Join(checksDir, id+".json"), `{"id":"`+id+`","scope":"tree","tier":"heavy","reads":["docs/"]}`+"\n")
+	}
+	selectors := []string{
+		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestOne",
+		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestTwo",
+		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestThree",
+		"go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestFour",
+	}
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	tree, err := l.revParse(ctx, f.root, tip+"^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := heavyDirectory(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	red := HeavyRun{BaseSHA: tip, TipSHA: tip, Result: "red"}
+	for _, selector := range selectors {
+		red.Checks = append(red.Checks, HeavyCheck{CheckID: selector, Result: "fail"})
+	}
+	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", red); err != nil {
+		t.Fatal(err)
+	}
+	heavycadence.RecordRun(ctx, f.root, tip, "red", time.Now().Add(-time.Hour))
+	l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+		return HeavyCheck{CheckID: id, Result: "pass"}, nil
+	}}
+
+	wmPath := filepath.Join(dir, heavy.CheckWatermarksFile)
+	for i, selector := range selectors {
+		if err := l.reconcileRedSelectors(ctx, tip, tree, []string{selector}); err != nil {
+			t.Fatal(err)
+		}
+		disk := readCheckWatermarksFile(t, wmPath)
+		for _, earlier := range selectors[:i+1] {
+			if got := disk.Checks[earlier]; got.Status != "green" || got.GreenCommit != tip || got.GreenTreeSHA != tree {
+				t.Fatalf("after proof %d, selector %s on disk = %+v, want green at %s tree %s", i+1, earlier, got, tip, tree)
+			}
+		}
+	}
+
+	final := readCheckWatermarksFile(t, wmPath)
+	policy := testbudgets.HeavyCadencePolicy{IntervalMinutes: 120, CommitThreshold: 40}
+	if due, reason := heavycadence.CheckDue(ctx, f.root, "", policy, tip, time.Now()); !due || reason != "red-checks-cleared" {
+		t.Fatalf("four serial selector proofs: due=%v reason=%s, want red-checks-cleared", due, reason)
+	}
+	if got := final.Checks["go-test-tillr-drain"]; got.Status == "green" {
+		t.Fatalf("focused selector pass credited parent suite: %+v", got)
+	}
+	if got := final.Checks["dst-invariants"]; got.Status != "unknown" {
+		t.Fatalf("unrelated declared check = %+v, want unknown", got)
+	}
+	derived, err := heavyrun.DeriveGlobalGreen(ctx, f.root, dir, TrunkRef, final, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if derived != "" {
+		t.Fatalf("DeriveGlobalGreen advanced to %s with unrelated declared checks unknown", derived)
+	}
+}
+
+func readCheckWatermarksFile(t *testing.T, path string) heavy.CheckWatermarks {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wm heavy.CheckWatermarks
+	if err := json.Unmarshal(raw, &wm); err != nil {
+		t.Fatal(err)
+	}
+	return wm
 }
