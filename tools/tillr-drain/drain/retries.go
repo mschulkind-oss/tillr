@@ -670,10 +670,11 @@ runLoaded:
 			}
 			releaseBlocked = true
 		} else if c, ok := conflicts[req.ItemID]; ok {
-			if c.Status == "raised" && c.RunID == req.RunID && c.ConflictID != "" {
-				// An explicit operator retry supersedes the run's raised gate or repeat
-				// conflict; leaving it raised makes the planner route back to a design
-				// seat that the retry itself is authorized to bypass.
+			gateRepeat := strings.HasPrefix(c.Text, fmt.Sprintf("%s run %s ended (refused at %s)", IdenticalRepeatPrefix, req.RunID, RefusalGate))
+			if gateRepeat && c.Status == "raised" && c.WaitingOn == "design" && c.RunID == req.RunID && c.ConflictID != "" &&
+				c.DesignRunID == "" && c.ObstacleKind == "" && c.TriageVersion == "" && !breakers[req.ItemID].Tripped && retryOwnsBlockedWait {
+				// An explicit build retry supersedes just this gate repeat. An obstacle,
+				// a design run, or a circuit-breaker reset has its own disposition.
 				c.Text += "\n\n" + req.By + " superseded this conflict by retry " + req.RunID + " (tillr drain retry): " + req.Why + ". The raised conflict is closed and the item is dispatched fresh."
 				c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
 				if err := item.RecordConflict(tx, c, at); err != nil {

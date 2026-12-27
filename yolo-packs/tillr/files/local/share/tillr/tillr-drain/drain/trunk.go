@@ -1178,11 +1178,11 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	if checkReads == nil {
 		checkReads = gate.CheckWatches
 	}
-	// Checks the owner released, disabled checks, and checks a later proof cleared never hold
-	// the candidate. A failing check with missing or whole-tree reads is inherited.
+	// Graphstore facts only hold on narrow reads. Without a fact, a live gate and
+	// replay still follow OQ-GP7: whole-tree or undeclared reads cover every path.
 	holdable := reading.Red
 	if waits, ok := l.graphTrunkWaits(ctx, candidate.ItemID); ok {
-		holdable = graphpolicy.DropChecks(holdable, waits.Excluded())
+		excluded := waits.Excluded()
 		gate.RedMechanics = waits.RemedyItems()
 		merged := make(map[string][]string, len(checkReads)+len(waits.Reds))
 		for k, v := range checkReads {
@@ -1192,18 +1192,14 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			if len(merged[r.CheckID]) == 0 && len(r.Reads) > 0 {
 				merged[r.CheckID] = r.Reads
 			}
+			if !graphpolicy.NarrowReads(effectiveReads(r.CheckID, merged)) {
+				excluded[r.CheckID] = true
+			}
 		}
+		holdable = graphpolicy.DropChecks(holdable, excluded)
 		checkReads = merged
 	}
-	// A red check whose reads are whole-tree or missing gives no candidate-specific evidence,
-	// so it never holds the candidate. This matches the failing-check split at the fixer path.
-	var narrowHoldable []string
-	for _, c := range holdable {
-		if graphpolicy.NarrowReads(effectiveReads(c, checkReads)) {
-			narrowHoldable = append(narrowHoldable, c)
-		}
-	}
-	intersecting := intersectingRedPaths(narrowHoldable, checkReads, changedPaths)
+	intersecting := intersectingRedPaths(holdable, checkReads, changedPaths)
 	isNonBlockingRepair := IsHeavyRepairItem(candidate.ItemID) || (!IsTrunkFixer(candidate.ItemID) && l.isTrunkRepairCandidate(ctx, candidate.ItemID))
 	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair {
 		if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, reading.Red); err != nil {

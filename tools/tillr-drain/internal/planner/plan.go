@@ -3870,17 +3870,6 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	if !p.lands() || (item.State != lc.Blocked && conflict.Status != "answered" && conflict.Status != "question") || (conflict.Status == "question" && item.State != lc.Ready && item.State != lc.Blocked) {
 		hasConflict = false
 	}
-	gateWorkflowReturn := false
-	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
-		// A first gate refusal from a workflow candidate returns to its producing
-		// build stage. The raised conflict is the evidence trail for that refusal,
-		// not a request to replace the retained build with a conflict-design run.
-		returned := p.returnedEnding(item.ItemID)
-		gateWorkflowReturn = returned != nil && gateBuildReturn(returned) && conflict.DesignRunID == ""
-		if gateWorkflowReturn {
-			hasConflict = false
-		}
-	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
 		if p.retryFor(item.ItemID) == nil && p.circuitBreakerTripped(item) {
 			if brief := p.BreakerRetryBrief(item.ItemID); brief != "" && conflict.Status == "raised" && conflict.WaitingOn == "design" {
@@ -4109,11 +4098,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	}
 
 	switch {
-	case p.dependencyBlocked(edges) || (item.State == lc.Blocked && !gateWorkflowReturn):
+	case p.isBlocked(item, edges):
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonBlocked
 	case p.lands() && p.unproved[item.ItemID] != "":
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.unproved[item.ItemID]
-	case item.State != lc.Ready && !gateWorkflowReturn:
+	case item.State != lc.Ready:
 		decision.Action, decision.Reason = drainmodel.ActionHold, drainmodel.ReasonNotReady
 	case p.heldByDispatchScope(item) != "":
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.heldByDispatchScope(item)

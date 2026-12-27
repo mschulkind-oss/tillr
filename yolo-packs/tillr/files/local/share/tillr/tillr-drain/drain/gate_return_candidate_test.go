@@ -99,6 +99,9 @@ func TestGateRefusalOnExpandedPiecesStagesWholeBuildOnCandidate(t *testing.T) {
 	if err := l.markExamined(ctx, Decision{ItemID: "item-a", LaneID: "lane-1", RunRequest: &run.Request{RunID: verifyRunID}}); err != nil {
 		t.Fatalf("markExamined: %v", err)
 	}
+	if c, ok := conflictOf(t, f, "item-a"); ok {
+		t.Fatalf("the writer projection of the first gate refusal is not a repeat: %+v", c)
+	}
 
 	l.cfg.Lanes = []string{"lane-2"}
 	var p plannedApplication

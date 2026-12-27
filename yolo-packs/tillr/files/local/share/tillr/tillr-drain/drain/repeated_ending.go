@@ -244,6 +244,11 @@ func readItemChain(r *store.Reader, history runHistory, itemID string) ([]chainE
 		if !ok {
 			continue
 		}
+		// A workflow gate refusal is also projected onto its writer for return routing.
+		// Only the run that recorded the refusal contributes a gate ending to the chain.
+		if e.Step == RefusalGate && history.Refusals[prior.RunID] != RefusalGate {
+			continue
+		}
 		chain = append(chain, chainEnding{RunID: prior.RunID, Producer: producerOf(decisions[prior.RunID]), Cause: e.Step, Key: e.Evidence})
 	}
 	return chain, decisions, nil
