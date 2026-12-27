@@ -19,6 +19,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -28,35 +29,6 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-func TestActiveOverBudgetWorktreeCheckBackoff(t *testing.T) {
-	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	key := activeWorktreeBudgetKey("/lane-root", 1024, map[string]bool{"run-a": true})
-	snap := worktreebudget.Snapshot{TotalBytes: 2048, DiskBudgetBytes: 1024}
-	walks := 1 // the first budget check measures the worktree tree
-	check := func(now time.Time, currentKey string, cachedAt time.Time) {
-		if _, ok := cachedActiveBudgetSnapshot(now, currentKey, key, cachedAt, snap); ok {
-			return
-		}
-		walks++
-	}
-	check(t0.Add(time.Minute), key, t0)
-	if walks != 1 {
-		t.Fatalf("walks within backoff = %d, want one", walks)
-	}
-	if !overshootEmissionSuppressed(t0.Add(time.Minute), "same-payload", "same-payload", t0) {
-		t.Fatal("same overshoot payload was not suppressed within backoff")
-	}
-	check(t0.Add(worktreeBudgetOvershootBackoff), key, t0)
-	changedRunKey := activeWorktreeBudgetKey("/lane-root", 1024, map[string]bool{"run-b": true})
-	check(t0.Add(time.Minute), changedRunKey, t0)
-	if walks != 3 {
-		t.Fatalf("walks after expiry and active run change = %d, want three", walks)
-	}
-	if overshootEmissionSuppressed(t0.Add(worktreeBudgetOvershootBackoff), "same-payload", "same-payload", t0) {
-		t.Fatal("overshoot emission remained suppressed after backoff")
-	}
-}
 
 func TestPeriodicDirGCReclaimsAbandonedDetachedSlot(t *testing.T) {
 	f := newRefusalLoopFixture(t)
@@ -842,7 +814,7 @@ func TestWorktreeBoundsFollowSavedScaleTargetAndLiveScale(t *testing.T) {
 	checkBudgetMatchesWhy(6)
 }
 
-func TestWorktreeOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
+func TestWorktreeCollectOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)
 	l, reports := newWorktreeCollectTestLoop(t, f)
@@ -887,8 +859,9 @@ func TestWorktreeOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
 		t.Fatalf("overshoot report lines after 3 unchanged passes = %d, want 1:\n%s", got, reports.String())
 	}
 
-	// Growing scratch changes the overshoot facts and records a second event (once across two passes).
+	// A fresh measurement after explicit invalidation reports changed bytes once.
 	writeCollectFile(t, filepath.Join(scInUse, "more.bin"), strings.Repeat("y", 4096))
+	worktreebudget.InvalidateLaneRoot(f.laneRoot)
 	for pass := 1; pass <= 2; pass++ {
 		if _, err := l.collectIdleWorktrees(ctx); err != nil {
 			t.Fatalf("collectIdleWorktrees changed pass %d: %v", pass, err)
@@ -2154,5 +2127,113 @@ func TestWorktreeStoreInUseKeepsReadyQueuedLaneInUse(t *testing.T) {
 	}
 	if _, err := os.Stat(queuedWorktree); err != nil {
 		t.Fatalf("ready queued worktree was reclaimed: %v", err)
+	}
+}
+
+func TestWorktreeCollectKeepsOvershootUntilInvalidatedOrExpired(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	now := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return now }
+	l.cfg.WorktreeDiskBudgetOverride = 1
+	const holder, runID = "item-disk-holder", "run-disk-holder"
+	_, tree, scratch, _, _ := stageFixtureIdleItemDir(t, f, holder, runID)
+	writeCollectFile(t, filepath.Join(scratch, "large"), strings.Repeat("x", 8192))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=? WHERE lane_id=?`, runID, holder)
+		return err
+	})
+	// Even after custody changes, the staging lock protects the oversized tree.
+	unlock, acquired, err := stagelaunch.AcquireStageLock(tree)
+	if err != nil || !acquired {
+		t.Fatalf("protect worktree: acquired=%v err=%v", acquired, err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			unlock()
+		}
+	}()
+	passes := 0
+	collect := func(label string, walks int64, events int) worktreebudget.Snapshot {
+		t.Helper()
+		passes++
+		before := worktreebudget.DefaultCacheWalks()
+		snap, err := l.collectIdleWorktrees(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if got := worktreebudget.DefaultCacheWalks() - before; got != walks {
+			t.Fatalf("%s: %d walks, want %d", label, got, walks)
+		}
+		var n int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=?`, worktreeBudgetOvershootKind).Scan(&n)
+		})
+		if n != events || snap.TotalBytes <= l.cfg.WorktreeDiskBudgetOverride {
+			t.Fatalf("%s: %d overshoot events, want %d; used=%d budget=%d", label, n, events, snap.TotalBytes, l.cfg.WorktreeDiskBudgetOverride)
+		}
+		return snap
+	}
+	first := collect("initial walk", 1, 1)
+	grow := func() {
+		writeCollectFile(t, filepath.Join(scratch, fmt.Sprint(passes)), strings.Repeat("y", 2048))
+		// A direct scratch entry defeats the ordinary shallow fingerprint.
+		writeCollectFile(t, filepath.Join(filepath.Dir(scratch), "drift"), strings.Repeat("z", passes))
+		writeCollectFile(t, filepath.Join(settings.EffectiveLoopDir(f.root), "extra-log"), strings.Repeat("z", 1024*passes))
+	}
+	for range 4 {
+		now = now.Add(time.Minute)
+		grow()
+		snap := collect("kept despite growing scratch and run logs", 0, 1)
+		if snap.TotalBytes != first.TotalBytes || snap.RunLogBytes != first.RunLogBytes {
+			t.Fatalf("kept bytes changed: tree=%d logs=%d, want %d and %d", snap.TotalBytes, snap.RunLogBytes, first.TotalBytes, first.RunLogBytes)
+		}
+	}
+	now = now.Add(time.Minute)
+	fresh := collect("expiry with changed bytes", 1, 2)
+	if fresh.TotalBytes <= first.TotalBytes || fresh.RunLogBytes <= first.RunLogBytes {
+		t.Fatalf("expiry did not remeasure both bytes: tree=%d logs=%d, previously %d and %d", fresh.TotalBytes, fresh.RunLogBytes, first.TotalBytes, first.RunLogBytes)
+	}
+	now = now.Add(worktreebudget.KeptMeasurementTTL)
+	collect("expiry with identical payload", 1, 2)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL WHERE lane_id=?`, holder)
+		return err
+	})
+	if snap := collect("custody change", 1, 3); snap.Items[holder].InUse {
+		t.Fatal("released lane still marked in use")
+	}
+	// An empty indexed directory changes the indexed set but not custody or bytes.
+	const indexed = "item-new-index"
+	path := filepath.Join(f.laneRoot, indexed)
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return lanepool.UpsertLaneDir(tx, lanepool.LaneDir{LaneID: indexed, Path: path})
+	})
+	collect("indexed lane change", 1, 3)
+	l.cfg.PostLanding.Pool.PreservePaths = []string{"unused-path"}
+	collect("preserve path change", 1, 3)
+	worktreebudget.InvalidateLaneRoot(f.laneRoot)
+	collect("explicit invalidation", 1, 3)
+	l.cfg.WorktreeDiskBudgetOverride++
+	collect("budget change while still over budget", 1, 4)
+	if _, err := os.Stat(tree); err != nil {
+		t.Fatalf("protected tree was lost: %v", err)
+	}
+	unlock()
+	locked = false
+	// Releasing the stage lock does not change the indexed or in-use sets.
+	// The next pass still tries this candidate using the kept measurement.
+	before := worktreebudget.DefaultCacheWalks()
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil || snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride || worktreebudget.DefaultCacheWalks()-before != 1 {
+		t.Fatalf("reclaim within kept window: bytes=%d walks=%d err=%v", snap.TotalBytes, worktreebudget.DefaultCacheWalks()-before, err)
+	}
+	if _, err := os.Stat(tree); !os.IsNotExist(err) {
+		t.Fatalf("unlocked tree was not collected: %v", err)
 	}
 }

@@ -6453,13 +6453,30 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	sort.Strings(reasons)
 	idle := freeSlots > 0 && len(readyItems) > 0
 	_, err = l.recordSlotIdle(ctx, idle, SlotIdleFact{
-		FreeSlots:   freeSlots,
-		ActiveSlots: activeSlots,
-		SlotLimit:   limit,
-		ReadyItems:  readyItems,
-		Reasons:     reasons,
+		FreeSlots:     freeSlots,
+		ActiveSlots:   activeSlots,
+		SlotLimit:     limit,
+		ReadyItems:    readyItems,
+		Reasons:       reasons,
+		WaitingOnDisk: idle && activeSlots > 0 && slotIdleDiskWait(reasons),
 	}, at)
 	return err
+}
+
+func slotIdleDiskWait(reasons []string) bool {
+	diskBound := false
+	for _, reason := range reasons {
+		switch reason {
+		case ReasonWorktreeBound:
+			diskBound = true
+		case ReasonBackendWindow, ReasonIntakeSourcePaused:
+		default:
+			if source, ok := strings.CutPrefix(reason, ReasonIntakeSourcePaused+": "); !ok || source == "" {
+				return false
+			}
+		}
+	}
+	return diskBound
 }
 
 // pruneLoopState bounds the loop's in-memory maps after each pass: stopped-run marks for

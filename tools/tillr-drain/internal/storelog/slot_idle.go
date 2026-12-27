@@ -27,12 +27,13 @@ func init() {
 
 // SlotIdleFact is the payload of a drain.slot-idle event.
 type SlotIdleFact struct {
-	SessionID   string   `json:"session_id,omitempty"`
-	FreeSlots   int      `json:"free_slots"`
-	ActiveSlots int      `json:"active_slots"`
-	SlotLimit   int      `json:"slot_limit"`
-	ReadyItems  []string `json:"ready_items,omitempty"`
-	Reasons     []string `json:"reasons,omitempty"`
+	SessionID     string   `json:"session_id,omitempty"`
+	FreeSlots     int      `json:"free_slots"`
+	ActiveSlots   int      `json:"active_slots"`
+	SlotLimit     int      `json:"slot_limit"`
+	ReadyItems    []string `json:"ready_items,omitempty"`
+	Reasons       []string `json:"reasons,omitempty"`
+	WaitingOnDisk bool     `json:"waiting_on_disk,omitempty"`
 }
 
 // SlotIdleClearedFact is the payload of a drain.slot-idle-cleared event.
@@ -58,69 +59,74 @@ func RecordSlotIdle(ctx context.Context, storePath, sessionID string, idle bool,
 	if fact.SessionID == "" {
 		fact.SessionID = id
 	}
-	lastKind, err := latestSlotIdleKind(ctx, storePath)
+	last, err := latestSlotIdle(ctx, storePath)
 	if err != nil {
 		return false, err
 	}
-	currentlyIdle := lastKind == SlotIdleKind
-	if idle == currentlyIdle {
+	currentlyIdle := last.Kind == SlotIdleKind
+	if idle && currentlyIdle {
+		var previous SlotIdleFact
+		if err := json.Unmarshal(last.Payload, &previous); err != nil {
+			return false, err
+		}
+		if previous.WaitingOnDisk == fact.WaitingOnDisk {
+			return false, nil
+		}
+	} else if idle == currentlyIdle {
 		return false, nil
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	var (
-		kind string
-		body []byte
-	)
-	if idle {
-		kind = SlotIdleKind
-		body, err = json.Marshal(fact)
-	} else {
-		kind = SlotIdleClearedKind
-		body, err = json.Marshal(SlotIdleClearedFact{
+	appendFact := func(kind string, payload any) error {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		_, err = telemetrydb.AppendSample(ctx, storePath, telemetrydb.Sample{
+			TS:         at.UTC().UnixMilli(),
+			Kind:       kind,
+			ObjectType: "session",
+			ObjectID:   id,
+			SubjectKey: id,
+			Payload:    body,
+		})
+		return err
+	}
+	if currentlyIdle {
+		if err := appendFact(SlotIdleClearedKind, SlotIdleClearedFact{
 			SessionID:   fact.SessionID,
 			FreeSlots:   fact.FreeSlots,
 			ActiveSlots: fact.ActiveSlots,
 			SlotLimit:   fact.SlotLimit,
-		})
+		}); err != nil {
+			return false, err
+		}
 	}
-	if err != nil {
-		return false, err
-	}
-	if _, err := telemetrydb.AppendSample(ctx, storePath, telemetrydb.Sample{
-		TS:         at.UTC().UnixMilli(),
-		Kind:       kind,
-		ObjectType: "session",
-		ObjectID:   id,
-		SubjectKey: id,
-		Payload:    body,
-	}); err != nil {
-		return false, err
+	if idle {
+		if err := appendFact(SlotIdleKind, fact); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }
 
-// latestSlotIdleKind returns the kind of the newest slot-idle or slot-idle-cleared
-// sample, or "" when neither exists. A missing telemetry.db has no prior sample.
-func latestSlotIdleKind(ctx context.Context, storePath string) (string, error) {
+// latestSlotIdle returns the newest idle transition, or a zero sample if none exists.
+func latestSlotIdle(ctx context.Context, storePath string) (telemetrydb.Sample, error) {
 	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(storePath))
 	if err != nil {
-		return "", err
+		return telemetrydb.Sample{}, err
 	}
 	defer r.Close()
-	var (
-		lastKind string
-		lastSeq  int64 = -1
-	)
+	var last telemetrydb.Sample
 	for _, kind := range []string{SlotIdleKind, SlotIdleClearedKind} {
 		sample, ok, err := r.Latest(ctx, kind)
 		if err != nil {
-			return "", err
+			return telemetrydb.Sample{}, err
 		}
-		if ok && sample.Seq > lastSeq {
-			lastKind, lastSeq = kind, sample.Seq
+		if ok && sample.Seq > last.Seq {
+			last = sample
 		}
 	}
-	return lastKind, nil
+	return last, nil
 }

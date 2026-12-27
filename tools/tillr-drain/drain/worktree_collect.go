@@ -46,7 +46,6 @@ const (
 	worktreeCollectedKind              = "drain.worktree-collected"
 	worktreeBudgetOvershootKind        = "drain.worktree-budget-overshoot"
 	worktreeBudgetOvershootClearedKind = "drain.worktree-budget-overshoot-cleared"
-	worktreeBudgetOvershootBackoff     = 5 * time.Minute
 )
 
 // collectIdleWorktreesScanHook is an optional test hook called during the
@@ -285,12 +284,6 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 		}
 	}
 	l.laneMu.Unlock()
-
-	now := l.collectNow()
-	activeKey := activeWorktreeBudgetKey(l.cfg.LaneRoot, diskBudgetBytes, activeRunIDs)
-	if cached, ok := cachedActiveBudgetSnapshot(now, activeKey, l.endedLanes.activeBudgetKey, l.endedLanes.activeBudgetAt, l.endedLanes.activeBudgetSnap); ok && len(activeRunIDs) > 0 {
-		return cached, nil
-	}
 
 	var idleMeta map[string]idleWorktreeCandidate
 	var poolScratchMeta []idleWorktreeCandidate
@@ -636,13 +629,16 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 	}
 
 	preservePaths := l.postLandingSettings().Pool.PreservePaths
-	snap, err := worktreebudget.MeasureIndexedLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, indexedLaneIDs, inUse, preservePaths...)
+	measure := func() (worktreebudget.Snapshot, bool, func(), error) {
+		snap, reusedKept, keep, err := worktreebudget.MeasureForCollection(l.collectNow, l.cfg.Root, l.cfg.LaneRoot, indexedLaneIDs, inUse, diskBudgetBytes, preservePaths...)
+		snap.CountLimit = countLimit
+		snap.DiskBudgetBytes = diskBudgetBytes
+		return snap, reusedKept, keep, err
+	}
+	snap, reusedKept, keep, err := measure()
 	if err != nil {
 		return worktreebudget.Snapshot{}, err
 	}
-	snap.CountLimit = countLimit
-	snap.DiskBudgetBytes = diskBudgetBytes
-	snap.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
 	cachedBytes := make(map[string]int64, len(snap.Items))
 	for laneID, usage := range snap.Items {
 		cachedBytes[laneID] = usage.TotalBytes
@@ -652,6 +648,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 	}
 
 	if !l.cfg.ItemWorktrees || l.cfg.Store == "" {
+		if keep != nil {
+			keep()
+		}
 		return snap, nil
 	}
 
@@ -659,8 +658,10 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 		var waitCands []idleWorktreeCandidate
 		var lruCands []idleWorktreeCandidate
 		for laneID, meta := range idleMeta {
-			usage, ok := snap.Items[laneID]
-			if !ok || (!usage.HasWorktree && usage.ScratchBytes == 0 && !(meta.terminal && usage.TotalBytes > 0)) {
+			usage := snap.Items[laneID]
+			// A kept measurement can miss new contents in an already indexed lane.
+			// The current classification and collection guards still apply.
+			if !reusedKept && !usage.HasWorktree && usage.ScratchBytes == 0 && !(meta.terminal && usage.TotalBytes > 0) {
 				continue
 			}
 			meta.hasWorktree = usage.HasWorktree
@@ -730,15 +731,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 
 		remeasure := func() error {
 			worktreebudget.InvalidateLaneRoot(l.cfg.LaneRoot)
-			measured, measureErr := worktreebudget.MeasureIndexedLaneRootCachedAt(l.collectNow(), l.cfg.LaneRoot, indexedLaneIDs, inUse, preservePaths...)
-			if measureErr != nil {
-				return measureErr
-			}
-			measured.CountLimit = countLimit
-			measured.DiskBudgetBytes = diskBudgetBytes
-			measured.RunLogBytes = worktreebudget.MeasureRunLogs(l.cfg.Root)
-			snap = measured
-			return nil
+			var measureErr error
+			snap, _, keep, measureErr = measure()
+			return measureErr
 		}
 
 		collectedLanes := map[string]bool{}
@@ -817,39 +812,14 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 	}
 
 	if diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes {
+		if keep != nil {
+			keep()
+		}
 		l.reportOvershoot(ctx, snap)
-		if len(activeRunIDs) > 0 {
-			l.endedLanes.activeBudgetKey = activeKey
-			l.endedLanes.activeBudgetAt = now
-			l.endedLanes.activeBudgetSnap = snap
-		}
-	} else {
-		l.endedLanes.activeBudgetKey = ""
-		if l.endedLanes.lastOvershoot != "" {
-			l.clearOvershoot(ctx, snap)
-		}
+	} else if l.endedLanes.lastOvershoot != "" {
+		l.clearOvershoot(ctx, snap)
 	}
 	return snap, nil
-}
-
-func overshootEmissionSuppressed(now time.Time, key, lastKey string, lastAt time.Time) bool {
-	return key == lastKey && !lastAt.IsZero() && !now.Before(lastAt) && now.Sub(lastAt) < worktreeBudgetOvershootBackoff
-}
-
-func cachedActiveBudgetSnapshot(now time.Time, key, cachedKey string, cachedAt time.Time, snap worktreebudget.Snapshot) (worktreebudget.Snapshot, bool) {
-	if key == "" || key != cachedKey || cachedAt.IsZero() || now.Before(cachedAt) || now.Sub(cachedAt) >= worktreeBudgetOvershootBackoff {
-		return worktreebudget.Snapshot{}, false
-	}
-	return snap, true
-}
-
-func activeWorktreeBudgetKey(laneRoot string, budget int64, activeRuns map[string]bool) string {
-	runs := make([]string, 0, len(activeRuns))
-	for runID := range activeRuns {
-		runs = append(runs, runID)
-	}
-	sort.Strings(runs)
-	return fmt.Sprintf("%s|%d|%s", filepath.Clean(laneRoot), budget, strings.Join(runs, ","))
 }
 
 func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition, faults map[string]ItemFault) string {
@@ -1566,13 +1536,12 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 	}
 	key := string(raw)
 	now := l.collectNow()
-	if overshootEmissionSuppressed(now, key, l.endedLanes.lastOvershoot, l.endedLanes.lastOvershootAt) {
+	if key == l.endedLanes.lastOvershoot {
 		return
 	}
 	line := formatOvershootLine(snap, holding)
 	if l.cfg.Store == "" {
 		l.endedLanes.lastOvershoot = key
-		l.endedLanes.lastOvershootAt = now
 		l.reportf("%s\n", line)
 		return
 	}
@@ -1593,14 +1562,11 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 		return
 	}
 	l.endedLanes.lastOvershoot = key
-	l.endedLanes.lastOvershootAt = now
 	l.reportf("%s\n", line)
 }
 
 func (l *Loop) clearOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {
 	l.endedLanes.lastOvershoot = ""
-	l.endedLanes.lastOvershootAt = time.Time{}
-	l.endedLanes.activeBudgetKey = ""
 	if l.cfg.Store == "" {
 		return
 	}

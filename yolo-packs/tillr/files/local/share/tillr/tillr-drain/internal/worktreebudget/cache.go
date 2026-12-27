@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +18,9 @@ import (
 // reused when the shallow lane-root directory fingerprint has not changed.
 const DefaultCacheTTL = 30 * time.Second
 
+// KeptMeasurementTTL bounds reuse after a collection pass could not get below budget.
+const KeptMeasurementTTL = 5 * time.Minute
+
 const maxCacheEntries = 64
 
 type cachedMeasurement struct {
@@ -24,17 +28,25 @@ type cachedMeasurement struct {
 	measuredAt     time.Time
 	snap           Snapshot
 	worktreeCounts map[string]int
+	fingerprintOK  bool
+	kept           *keptMeasurement
 }
 
-// Cache caches MeasureLaneRoot walks per lane root, bounded by a TTL and
-// invalidated immediately whenever the shallow directory listing or entry
-// timestamps under laneRoot change, or when Invalidate is called after a
-// reclaim. Callers' inUse maps are re-projected on every hit without walking.
+type keptMeasurement struct {
+	root                          string
+	laneIDs, inUse, preservePaths []string
+	budget                        int64
+	finishedAt                    time.Time
+}
+
+// Cache reuses lane-root measurements until the TTL or shallow fingerprint changes.
+// A collection pass that stays over budget can keep its measurement longer,
+// keyed by custody and collection inputs rather than filesystem timestamps.
 type Cache struct {
 	ttl   time.Duration
 	now   func() time.Time
 	mu    sync.Mutex
-	items map[string]cachedMeasurement
+	items map[string]*cachedMeasurement
 	walks atomic.Int64
 }
 
@@ -43,7 +55,7 @@ func NewCache(ttl time.Duration) *Cache {
 	return &Cache{
 		ttl:   ttl,
 		now:   time.Now,
-		items: map[string]cachedMeasurement{},
+		items: map[string]*cachedMeasurement{},
 	}
 }
 
@@ -60,34 +72,109 @@ func MeasureLaneRootCachedAt(now time.Time, laneRoot string, inUse map[string]bo
 	return defaultCache.MeasureAt(now, laneRoot, inUse, preservePaths...)
 }
 
-// MeasureIndexedLaneRootCachedAt measures an active indexed lane set without
-// enumerating laneRoot. The index changes the work bound; the count remains
-// observable through DefaultCacheWalks for existing telemetry and tests.
-func MeasureIndexedLaneRootCachedAt(now time.Time, laneRoot string, laneIDs []string, inUse map[string]bool, preservePaths ...string) (Snapshot, error) {
+// MeasureForCollection measures indexed lanes and the loop's run logs. Call keep
+// only if the pass finishes over budget after trying its eligible candidates.
+func MeasureForCollection(now func() time.Time, root, laneRoot string, laneIDs []string, inUse map[string]bool, budget int64, preservePaths ...string) (snap Snapshot, reusedKept bool, keep func(), err error) {
+	return defaultCache.measureForCollection(now, root, laneRoot, laneIDs, inUse, budget, preservePaths)
+}
+
+func (c *Cache) measureForCollection(now func() time.Time, root, laneRoot string, laneIDs []string, inUse map[string]bool, budget int64, preservePaths []string) (Snapshot, bool, func(), error) {
 	key := filepath.Clean(laneRoot)
-	fp, fpOK := indexedLaneFingerprint(key, laneIDs, preservePaths)
-	if fpOK {
-		defaultCache.mu.Lock()
-		entry, ok := defaultCache.items[key]
-		defaultCache.mu.Unlock()
-		if ok && entry.fingerprint == fp && !now.Before(entry.measuredAt) && now.Sub(entry.measuredAt) < defaultCache.ttl {
-			return projectInUse(entry.snap, entry.worktreeCounts, inUse), nil
+	at := now()
+	ids := append([]string{}, laneIDs...)
+	sort.Strings(ids)
+	busy := make([]string, 0, len(inUse))
+	for id, used := range inUse {
+		if used {
+			busy = append(busy, id)
 		}
 	}
-	defaultCache.walks.Add(1)
-	snap, counts, err := measureLaneRootWithCounts(laneRoot, laneIDs, inUse, preservePaths)
+	sort.Strings(busy)
+
+	c.mu.Lock()
+	entry := c.items[key]
+	var kept *keptMeasurement
+	if entry != nil {
+		kept = entry.kept
+		if kept != nil && (!measurementValidAt(at, kept.finishedAt, KeptMeasurementTTL) ||
+			kept.budget != budget || kept.root != root ||
+			!slices.Equal(kept.laneIDs, ids) || !slices.Equal(kept.inUse, busy) ||
+			!slices.Equal(kept.preservePaths, preservePaths)) {
+			delete(c.items, key)
+			entry, kept = nil, nil
+		}
+	}
+	c.mu.Unlock()
+	if kept != nil {
+		snap := projectInUse(entry.snap, entry.worktreeCounts, inUse)
+		return snap, true, nil, nil
+	}
+
+	fp, fpOK := indexedLaneFingerprint(key, ids, preservePaths)
+	if entry != nil && fpOK && entry.fingerprintOK && entry.fingerprint == fp && measurementValidAt(at, entry.measuredAt, c.ttl) &&
+		(budget <= 0 || entry.snap.TotalBytes <= budget) {
+		snap := projectInUse(entry.snap, entry.worktreeCounts, inUse)
+		snap.RunLogBytes = MeasureRunLogs(root)
+		return snap, false, nil, nil
+	}
+
+	c.walks.Add(1)
+	snap, counts, err := measureLaneRootWithCounts(laneRoot, ids, inUse, preservePaths)
 	if err != nil {
-		return snap, err
+		return snap, false, nil, err
 	}
-	if fpOK {
-		defaultCache.mu.Lock()
-		if defaultCache.items == nil {
-			defaultCache.items = map[string]cachedMeasurement{}
+	snap.RunLogBytes = MeasureRunLogs(root)
+	finishedAt := now()
+	entry = &cachedMeasurement{
+		fingerprint: fp, fingerprintOK: fpOK, measuredAt: at,
+		snap: projectInUse(snap, counts, nil), worktreeCounts: counts,
+	}
+	c.mu.Lock()
+	c.storeMeasurement(key, entry)
+	c.mu.Unlock()
+	if budget <= 0 || snap.TotalBytes <= budget {
+		return snap, false, nil, nil
+	}
+	measurement := &keptMeasurement{
+		root: root, laneIDs: ids, inUse: busy, preservePaths: slices.Clone(preservePaths),
+		budget: budget, finishedAt: finishedAt,
+	}
+	return snap, false, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.items[key] == entry {
+			entry.kept = measurement
 		}
-		defaultCache.items[key] = cachedMeasurement{fingerprint: fp, measuredAt: now, snap: projectInUse(snap, counts, nil), worktreeCounts: counts}
-		defaultCache.mu.Unlock()
+	}, nil
+}
+
+func measurementValidAt(now, measuredAt time.Time, ttl time.Duration) bool {
+	return !now.Before(measuredAt) && now.Sub(measuredAt) < ttl
+}
+
+// storeMeasurement requires c.mu.
+func (c *Cache) storeMeasurement(key string, entry *cachedMeasurement) {
+	if c.items == nil {
+		c.items = map[string]*cachedMeasurement{}
 	}
-	return snap, nil
+	if len(c.items) >= maxCacheEntries {
+		for k, v := range c.items {
+			if v.kept != nil && measurementValidAt(entry.measuredAt, v.kept.finishedAt, KeptMeasurementTTL) {
+				continue
+			}
+			if v.kept != nil || !measurementValidAt(entry.measuredAt, v.measuredAt, c.ttl) {
+				delete(c.items, k)
+			}
+		}
+		if len(c.items) >= maxCacheEntries {
+			for k, v := range c.items {
+				if v.kept == nil {
+					delete(c.items, k)
+				}
+			}
+		}
+	}
+	c.items[key] = entry
 }
 
 // InvalidateLaneRoot drops any cached measurement for laneRoot (or all roots
@@ -155,7 +242,7 @@ func (c *Cache) MeasureAt(now time.Time, laneRoot string, inUse map[string]bool,
 		c.mu.Lock()
 		entry, ok := c.items[key]
 		c.mu.Unlock()
-		if ok && entry.fingerprint == fp && !now.Before(entry.measuredAt) && now.Sub(entry.measuredAt) < c.ttl {
+		if ok && entry.fingerprintOK && entry.fingerprint == fp && measurementValidAt(now, entry.measuredAt, c.ttl) {
 			return projectInUse(entry.snap, entry.worktreeCounts, inUse), nil
 		}
 	}
@@ -169,25 +256,10 @@ func (c *Cache) MeasureAt(now time.Time, laneRoot string, inUse map[string]bool,
 		// Store an unmutated copy so subsequent caller mutations cannot alias cache state.
 		stored := projectInUse(snap, counts, nil)
 		c.mu.Lock()
-		if c.items == nil {
-			c.items = map[string]cachedMeasurement{}
-		}
-		if len(c.items) >= maxCacheEntries {
-			for k, v := range c.items {
-				if now.Sub(v.measuredAt) >= c.ttl || now.Before(v.measuredAt) {
-					delete(c.items, k)
-				}
-			}
-			if len(c.items) >= maxCacheEntries {
-				clear(c.items)
-			}
-		}
-		c.items[key] = cachedMeasurement{
-			fingerprint:    fp,
-			measuredAt:     now,
-			snap:           stored,
-			worktreeCounts: counts,
-		}
+		c.storeMeasurement(key, &cachedMeasurement{
+			fingerprint: fp, fingerprintOK: true, measuredAt: now,
+			snap: stored, worktreeCounts: counts,
+		})
 		c.mu.Unlock()
 	}
 	return snap, nil
@@ -267,10 +339,8 @@ func indexedLaneFingerprint(laneRoot string, laneIDs, preservePaths []string) (u
 		return true
 	}
 	writeStr(laneRoot)
-	ids := append([]string(nil), laneIDs...)
-	sort.Strings(ids)
-	writeInt64(int64(len(ids)))
-	for _, laneID := range ids {
+	writeInt64(int64(len(laneIDs)))
+	for _, laneID := range laneIDs {
 		laneDir := filepath.Join(laneRoot, laneID)
 		writeStr(laneID)
 		info, err := os.Stat(laneDir)

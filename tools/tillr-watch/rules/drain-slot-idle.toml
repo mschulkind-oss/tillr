@@ -1,12 +1,10 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a worker slot
 # stays free while a ready item waits for 2 minutes.
 #
-# A slot idle only because the drain is intentionally waiting does not alarm: a
-# dispatch-scope pause, backend quota window, or worktree-bound disk-budget hold,
-# in any order and combination, is the whole reason set. Any other reason
-# in the transition, or no reason at all, still starts the timer. The drain emits
-# slot-idle once per idle transition, so a reason change while already idle is
-# not seen here.
+# Silence intentional waits: only dispatch-scope pauses and backend quota windows,
+# or a disk-budget wait the drain reports as intentional while a worker is active.
+# When that disk-wait flag flips, the drain clears and replaces the idle sample,
+# so a disk stall with no active workers starts a fresh timer.
 [[rule]]
 id = "drain-slot-idle"
 scope = "core"
@@ -18,7 +16,7 @@ events = ["drain.slot-idle", "drain.slot-idle-cleared"]
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.slot-idle" and not all_match(event.reasons, "^(backend-window|worktree-bound|intake-source-paused(: .+)?)$")'
+after = 'event.kind == "drain.slot-idle" and not (event.waiting_on_disk == true) and not all_match(event.reasons, "^(backend-window|intake-source-paused(: .+)?)$")'
 match = 'event.kind == "drain.slot-idle-cleared"'
 threshold_duration = "2m"
 window = "24h"

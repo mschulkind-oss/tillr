@@ -158,3 +158,39 @@ func BenchmarkMeasureLaneRootCached(b *testing.B) {
 		}
 	}
 }
+
+func TestMeasureForCollectionKeepsFromWalkFinishWithoutRenewal(t *testing.T) {
+	laneRoot := t.TempDir()
+	scratch := filepath.Join(laneRoot, "item-a", "scratch", "run-1", "data")
+	writeCacheTestFile(t, scratch, "initial bytes")
+	cache := NewCache(DefaultCacheTTL)
+	started := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	finished := started.Add(time.Minute)
+	now := started
+	read := func(clock func() time.Time) (Snapshot, bool, func()) {
+		t.Helper()
+		snap, reused, keep, err := cache.measureForCollection(clock, "", laneRoot, []string{"item-a"}, nil, 1, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap, reused, keep
+	}
+	first, reused, keep := read(func() time.Time {
+		at := now
+		now = finished // The clock advances between the start and finish samples.
+		return at
+	})
+	if reused || keep == nil || cache.Walks() != 1 {
+		t.Fatalf("first overshoot: reused=%v keep=%v walks=%d", reused, keep != nil, cache.Walks())
+	}
+	keep()
+	writeCacheTestFile(t, scratch, "more bytes now")
+	now = finished.Add(KeptMeasurementTTL - time.Nanosecond)
+	if snap, reused, _ := read(func() time.Time { return now }); !reused || cache.Walks() != 1 || snap.TotalBytes != first.TotalBytes {
+		t.Fatalf("before expiry: reused=%v walks=%d bytes=%d, want reused single walk with %d bytes", reused, cache.Walks(), snap.TotalBytes, first.TotalBytes)
+	}
+	now = finished.Add(KeptMeasurementTTL)
+	if snap, reused, _ := read(func() time.Time { return now }); reused || cache.Walks() != 2 || snap.TotalBytes <= first.TotalBytes {
+		t.Fatalf("at expiry: reused=%v walks=%d bytes=%d, want fresh second walk with more than %d bytes", reused, cache.Walks(), snap.TotalBytes, first.TotalBytes)
+	}
+}

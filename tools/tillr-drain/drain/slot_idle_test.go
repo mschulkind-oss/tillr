@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -135,5 +137,77 @@ func TestObserveSlotIdleRespectsAIMDEffectiveLimit(t *testing.T) {
 	}
 	if clearedFact.SlotLimit != 0 || clearedFact.FreeSlots != 0 {
 		t.Fatalf("cleared SlotIdleFact = %+v, want SlotLimit=0 FreeSlots=0", clearedFact)
+	}
+}
+
+func TestObserveSlotIdleDiskWaitFollowsActiveWorkerAndOtherReasons(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-ready", "item-other")
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	const holder, runID = "item-holder", "run-holder"
+	stageFixtureItemDir(t, f, holder, runID)
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	pid := os.Getpid()
+	start, err := run.ProcessStart(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET state='running', started_at=?, finished_at=0, runner_pid=?, runner_start=? WHERE run_id=?`, at.UnixMilli(), pid, start, runID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', retention_state='leased', run_id=? WHERE lane_id=?`, runID, holder)
+		return err
+	})
+	plans := []plannedApplication{
+		{decision: Decision{ItemID: "item-ready", Action: ActionHold, Position: "queued", Reason: ReasonWorktreeBound}},
+		{decision: Decision{ItemID: "item-other", Action: ActionHold, Position: "queued", Reason: "no-lane"}},
+	}
+	observe := func(when time.Time, active int, waiting bool) {
+		t.Helper()
+		if err := l.observeSlotIdle(ctx, plans, when); err != nil {
+			t.Fatal(err)
+		}
+		sample := latestSlotIdleSample(t, ctx, f.storePath)
+		var fact SlotIdleFact
+		if err := json.Unmarshal(sample.Payload, &fact); err != nil {
+			t.Fatal(err)
+		}
+		if sample.Kind != SlotIdleKind || sample.TS != when.UnixMilli() || fact.ActiveSlots != active || fact.WaitingOnDisk != waiting {
+			t.Fatalf("sample %s at %d: %+v; want slot-idle at %s, active=%d, waiting_on_disk=%v", sample.Kind, sample.TS, fact, when, active, waiting)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(sample.Payload, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := fields["waiting_on_disk"]; present != waiting {
+			t.Fatalf("waiting_on_disk presence = %t, want %t: %s", present, waiting, sample.Payload)
+		}
+	}
+	observe(at, 1, false)
+	plans[1].decision.Reason = ReasonIntakeSourcePaused + ": sync-plan"
+	observe(at.Add(time.Millisecond), 1, true)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET state='exited', finished_at=? WHERE run_id=?`, at.Add(time.Minute).UnixMilli(), runID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', retention_state='free', run_id=NULL WHERE lane_id=?`, holder)
+		return err
+	})
+	observe(at.Add(time.Minute), 0, false)
+
+	r, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(f.storePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	samples, err := r.ReadWindow(ctx, 0, math.MaxInt64, SlotIdleKind, SlotIdleClearedKind)
+	if err != nil || len(samples) != 5 {
+		t.Fatalf("idle transitions = %+v, err=%v; want idle and two clear/new pairs", samples, err)
+	}
+	for i := 1; i < len(samples); i += 2 {
+		if samples[i].Kind != SlotIdleClearedKind || samples[i+1].Kind != SlotIdleKind || samples[i].TS != samples[i+1].TS {
+			t.Fatalf("samples %d and %d are not a clear/new pair: %+v", i, i+1, samples[i:i+2])
+		}
 	}
 }

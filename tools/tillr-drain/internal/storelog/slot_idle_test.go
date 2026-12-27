@@ -41,6 +41,15 @@ func TestRecordSlotIdleTransitions(t *testing.T) {
 		t.Fatalf("steady idle = (%v, %v), want (false, nil)", wrote, err)
 	}
 
+	// The prior payload omitted waiting_on_disk. Changing it while still idle
+	// closes the prior episode and opens the new one at the same instant.
+	fact.WaitingOnDisk = true
+	flippedAt := base.Add(25 * time.Second)
+	wrote, err = RecordSlotIdle(ctx, storePath, "sess-1", true, fact, flippedAt)
+	if err != nil || !wrote {
+		t.Fatalf("disk wait flip = (%v, %v), want (true, nil)", wrote, err)
+	}
+
 	// Transition to not-idle -> writes drain.slot-idle-cleared.
 	wrote, err = RecordSlotIdle(ctx, storePath, "sess-1", false, SlotIdleFact{FreeSlots: 0, ActiveSlots: 2, SlotLimit: 2}, base.Add(30*time.Second))
 	if err != nil || !wrote {
@@ -57,8 +66,17 @@ func TestRecordSlotIdleTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(samples) != 2 || samples[0].Kind != SlotIdleKind || samples[1].Kind != SlotIdleClearedKind {
-		t.Fatalf("telemetry slot-idle samples = %+v, want [%s %s]", samples, SlotIdleKind, SlotIdleClearedKind)
+	want := []string{SlotIdleKind, SlotIdleClearedKind, SlotIdleKind, SlotIdleClearedKind}
+	if len(samples) != len(want) {
+		t.Fatalf("telemetry slot-idle samples = %+v, want %v", samples, want)
+	}
+	for i, sample := range samples {
+		if sample.Kind != want[i] {
+			t.Fatalf("sample %d kind = %q, want %q", i, sample.Kind, want[i])
+		}
+	}
+	if samples[1].TS != flippedAt.UnixMilli() || samples[2].TS != flippedAt.UnixMilli() {
+		t.Fatalf("disk wait flip did not clear and restart at the same instant: %+v", samples[1:3])
 	}
 
 	// Negative: state.db received no slot-idle events.
