@@ -45,8 +45,11 @@ func Apply(env map[string]string, scratch string) string {
 	_ = os.MkdirAll(gotmp, 0o755)
 	xdgConfig := filepath.Join(absScratch, "xdg-config")
 	_ = os.MkdirAll(xdgConfig, 0o755)
+	notifyDir := filepath.Join(absScratch, "n")
+	_ = os.MkdirAll(notifyDir, 0o700)
 	env["TMPDIR"] = absScratch
 	env["GOTMPDIR"] = gotmp
+	env["TILLR_NOTIFY_DIR"] = notifyDir
 	env["XDG_CONFIG_HOME"] = xdgConfig
 	env["YOLO_DURABLE_DIR"] = absScratch
 	env["GIT_CONFIG_NOSYSTEM"] = "1"

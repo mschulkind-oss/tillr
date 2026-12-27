@@ -22,7 +22,7 @@ func TestApplySetsTheContractAndStripsGitSelection(t *testing.T) {
 		env[k] = "outer"
 	}
 	gotmp := Apply(env, scratch)
-	if gotmp != filepath.Join(scratch, "gotmp") || env["GOTMPDIR"] != gotmp || env["TMPDIR"] != scratch || env["YOLO_DURABLE_DIR"] != scratch {
+	if gotmp != filepath.Join(scratch, "gotmp") || env["GOTMPDIR"] != gotmp || env["TMPDIR"] != scratch || env["YOLO_DURABLE_DIR"] != scratch || env["TILLR_NOTIFY_DIR"] != filepath.Join(scratch, "n") {
 		t.Fatalf("scratch paths wrong: %v", env)
 	}
 	if env["GIT_CONFIG_NOSYSTEM"] != "1" || env["GIT_CONFIG_GLOBAL"] != filepath.Join(scratch, "gitconfig") || env["TZ"] != "UTC" {
