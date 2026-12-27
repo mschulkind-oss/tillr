@@ -944,7 +944,7 @@ func readCircuitBreakerResets(r *store.Reader, itemIDs []string, idsJSON []byte,
 			itemEditedKind         = "item.edited"
 		)
 		eRows, err := r.Query(
-			`SELECT seq, object_id, ts FROM events
+			`SELECT seq, object_id, ts, kind, payload FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
 			    AND kind IN (?, ?, ?, ?)
 			  ORDER BY seq`,
@@ -955,9 +955,10 @@ func readCircuitBreakerResets(r *store.Reader, itemIDs []string, idsJSON []byte,
 		}
 		for eRows.Next() {
 			var seq int64
-			var itemID string
+			var itemID, kind string
 			var atRaw any
-			if err := eRows.Scan(&seq, &itemID, &atRaw); err != nil {
+			var payload []byte
+			if err := eRows.Scan(&seq, &itemID, &atRaw, &kind, &payload); err != nil {
 				eRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
@@ -966,7 +967,14 @@ func readCircuitBreakerResets(r *store.Reader, itemIDs []string, idsJSON []byte,
 				eRows.Close()
 				return nil, storelog.ReadFailure(err)
 			}
-			updateReset(itemID, CircuitBreakerReset{AtMS: atMS, EventSeq: seq})
+			reset := CircuitBreakerReset{AtMS: atMS, EventSeq: seq}
+			if kind == RunRecoveryGrantKind {
+				var grant RunRecoveryGrant
+				if json.Unmarshal(payload, &grant) == nil {
+					reset.SupersededRunID = grant.RunID
+				}
+			}
+			updateReset(itemID, reset)
 		}
 		if err := eRows.Err(); err != nil {
 			eRows.Close()
@@ -1026,6 +1034,12 @@ func readCircuitBreakerResets(r *store.Reader, itemIDs []string, idsJSON []byte,
 	}
 
 	return resets, nil
+}
+
+// ParseTimestampMS normalizes SQLite timestamp values stored either as Unix millisecond
+// integers or as RFC3339Nano/RFC3339 text into Unix milliseconds UTC.
+func ParseTimestampMS(raw any) (int64, error) {
+	return parseTimestampMS(raw)
 }
 
 // parseTimestampMS normalizes SQLite timestamp values stored either as Unix millisecond

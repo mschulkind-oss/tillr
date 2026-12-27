@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 )
 
@@ -63,5 +64,29 @@ func TestRunRecoveryDecisionRejectsInvalidDisposition(t *testing.T) {
 		if err == nil || decision.Action != "" {
 			t.Errorf("state %q: got decision %+v, error %v; want an error and no action", state, decision, err)
 		}
+	}
+}
+
+func TestHasRecoveryGrantMatchesLatestFinishedWhenReaderFollowsWriter(t *testing.T) {
+	const id = "item-a"
+	grant := runhistory.RunRecoveryGrant{RunID: "run-item-a-a22-r1-n2", InvestigationID: "inv-1"}
+	p := &planner{
+		recoveryGrants: map[string]runhistory.RunRecoveryGrant{id: grant},
+		Latest:         map[string]string{id: "run-item-a-a22-r1-n1"},
+		LatestFinished: map[string]string{id: "run-item-a-a22-r1-n2"},
+	}
+	if !p.hasRecoveryGrant(id) {
+		t.Fatal("hasRecoveryGrant = false when grant names LatestFinished post-gate reader run; want true")
+	}
+	// A newer running attempt clears LatestFinished and advances Latest, consuming the grant.
+	p.Latest[id] = "run-item-a-a23-r1-n1"
+	p.LatestFinished[id] = ""
+	if p.hasRecoveryGrant(id) {
+		t.Fatal("hasRecoveryGrant = true after newer running attempt started; want false")
+	}
+	// A newer finished attempt advances both Latest and LatestFinished, keeping the grant consumed.
+	p.LatestFinished[id] = "run-item-a-a23-r1-n1"
+	if p.hasRecoveryGrant(id) {
+		t.Fatal("hasRecoveryGrant = true after newer attempt finished; want false")
 	}
 }

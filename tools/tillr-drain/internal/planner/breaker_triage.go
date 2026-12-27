@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -49,6 +50,8 @@ type BreakerTriage struct {
 	Attempt     int               `json:"attempt"`
 	Disposition runrecovery.State `json:"disposition"`
 	Diagnosis   string            `json:"diagnosis"`
+	EventSeq    int64             `json:"-"`
+	EventAtMS   int64             `json:"-"`
 }
 
 // MechanicEnvironment is what could make the same mechanic run end differently: the running
@@ -88,7 +91,7 @@ func isLegacyNoVerdict(t BreakerTriage) bool {
 // ReadBreakerLedger reads each item's mechanic history: its valid triage (the one that spends
 // the allowance) and its infra-invalid endings, in event order.
 func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]BreakerInvalid, error) {
-	rows, err := r.Query(`SELECT kind, object_id, payload FROM events WHERE kind IN (?, ?) ORDER BY seq`, BreakerTriageKind, BreakerTriageInvalidKind)
+	rows, err := r.Query(`SELECT seq, ts, kind, object_id, payload FROM events WHERE kind IN (?, ?) ORDER BY seq`, BreakerTriageKind, BreakerTriageInvalidKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,8 +99,10 @@ func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]
 	valid := map[string]BreakerTriage{}
 	invalid := map[string][]BreakerInvalid{}
 	for rows.Next() {
+		var seq int64
+		var atRaw any
 		var kind, id, raw string
-		if err := rows.Scan(&kind, &id, &raw); err != nil {
+		if err := rows.Scan(&seq, &atRaw, &kind, &id, &raw); err != nil {
 			return nil, nil, err
 		}
 		if kind == BreakerTriageInvalidKind {
@@ -116,6 +121,11 @@ func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]
 			invalid[id] = append(invalid[id], BreakerInvalid{RunID: t.RunID})
 			continue
 		}
+		atMS, err := runhistory.ParseTimestampMS(atRaw)
+		if err != nil {
+			return nil, nil, err
+		}
+		t.EventSeq, t.EventAtMS = seq, atMS
 		valid[id] = t
 	}
 	return valid, invalid, rows.Err()
@@ -231,6 +241,17 @@ func (p *Planner) mechanicEnvironment(backend string, resolved bool) MechanicEnv
 	return env
 }
 
+// triageFromPriorGeneration reports whether a recorded mechanic verdict predates the
+// current breaker generation's reset boundary. A prior-generation verdict still spends the
+// item's lifetime mechanic allowance (D-MC12), but its retry authorization belonged to the
+// superseded generation and must not be reported as a current retry refusal.
+func triageFromPriorGeneration(t BreakerTriage, reset runhistory.CircuitBreakerReset) bool {
+	if reset.EventSeq > 0 && t.EventSeq > 0 {
+		return t.EventSeq < reset.EventSeq
+	}
+	return reset.AtMS > 0 && t.EventAtMS > 0 && t.EventAtMS < reset.AtMS
+}
+
 func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend bool) Decision {
 	d := p.BreakerHoldDecision(row.ItemID, reason)
 	if d.Action == "" {
@@ -269,8 +290,10 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 		d.RunRecoveryEscalated = true
 		if used {
 			d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
-			if _, reason := p.breakerRetry(row.ItemID); reason != "" {
-				d.Reason += "; retry refused: " + reason
+			if !triageFromPriorGeneration(triage, p.circuitBreakers[row.ItemID].Reset) {
+				if _, reason := p.breakerRetry(row.ItemID); reason != "" {
+					d.Reason += "; retry refused: " + reason
+				}
 			}
 		} else if rearmDenied {
 			d.Reason += "; mechanic returned no verdict (" + strconv.Itoa(len(invalid)) + " infra-invalid ending(s)); it runs again only after the mechanic environment changes, and never after " + strconv.Itoa(MaxInfraInvalidEndings)

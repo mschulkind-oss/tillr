@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -140,5 +141,85 @@ func TestRunRecoveryHeldStatesAdmit(t *testing.T) {
 				t.Fatalf("old grant leaked to the next ending: %+v", d)
 			}
 		})
+	}
+}
+
+func TestRetryCircuitBreakerClearsAutomaticallyAfterReaderRunAndLegacyTriage(t *testing.T) {
+	const id = "item-a"
+	f, l := passFixture(t, id)
+	ctx := t.Context()
+	at := l.cfg.Now()
+	planRecovery := func() plannedApplication {
+		t.Helper()
+		plans, _, err := l.passPlansModeWithHousekeeping(ctx, at, nil, false, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range plans {
+			if plan.decision.ItemID == id {
+				return plan
+			}
+		}
+		t.Fatal("item missing from plan")
+		return plannedApplication{}
+	}
+
+	const writerRunID = "run-item-a-a22-r1-n1"
+	const readerRunID = "run-item-a-a22-r1-n2"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// Prior-generation legacy unstamped retry_with_brief verdict, followed by an item edit
+		// that starts a new breaker generation.
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?,?,'item',?,?)`,
+			at.Add(-10*time.Second).UnixMilli(), internalplanner.BreakerTriageKind, id,
+			`{"run_id":"run-item-a-a4-n1","attempt":4,"disposition":"retry_with_brief","diagnosis":"stale a4 diagnosis"}`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?,'item.edited','item',?,'{}')`,
+			at.Add(-8*time.Second).UnixMilli(), id); err != nil {
+			return err
+		}
+		// New-generation writer run (tripping the breaker) followed by a finished post-gate reader run
+		// so Latest is writerRunID while LatestFinished is readerRunID.
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES (?,?,'lane-1','fixture',?,1,?,?,'[]',50,16000000)`,
+			writerRunID, id, run.StateExited, at.Add(-4*time.Second).UnixMilli(), at.Add(-3*time.Second).UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens) VALUES (?,?,'lane-1','fixture',?,0,?,?,'[]',51,1000)`,
+			readerRunID, id, run.StateExited, at.Add(-2*time.Second).UnixMilli(), at.Add(-time.Second).UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?,'drain.judge.request','run',?,'{"post_gate_reader":"compliance"}')`,
+			at.Add(-2*time.Second).UnixMilli(), readerRunID)
+		return err
+	})
+
+	plan := planRecovery()
+	if d := plan.decision; d.Action != ActionHold || !strings.HasPrefix(d.Reason, ReasonRetryCircuitBreaker) || d.SupersedesRunID != readerRunID {
+		t.Fatalf("decision = %+v, want retry-circuit-breaker superseding %s", d, readerRunID)
+	}
+	if strings.Contains(plan.decision.Reason, "retry refused:") {
+		t.Fatalf("prior-generation legacy triage misreported as retry refused: %q", plan.decision.Reason)
+	}
+	write := l.holdWriter(plan, at)
+	if write == nil {
+		t.Fatal("breaker escalation has no admission writer")
+	}
+	if err := l.writeHolds(ctx, []*holdWrite{write}); err != nil {
+		t.Fatal(err)
+	}
+	investigation := investigationOf(t, f, id)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, investigation)
+		return err
+	})
+	if err := l.clearLandedItemFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := activeFault(t, f, id); held {
+		t.Fatal("settled investigation still holds the item")
+	}
+	next := planRecovery().decision
+	if next.Action != ActionDispatch || next.RunRequest == nil || !next.RunRequest.FreshSession || !strings.Contains(next.Reason, investigation) {
+		t.Fatalf("expected fresh dispatch after reader-run breaker investigation settled, got %+v", next)
 	}
 }

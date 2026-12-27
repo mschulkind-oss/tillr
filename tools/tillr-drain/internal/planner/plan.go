@@ -3881,9 +3881,9 @@ func readAuxiliaryAttemptCounts(r *store.Reader, itemIDs []string) (map[string]m
  WHERE e.kind=? AND json_valid(e.payload)
  AND e.seq > COALESCE((SELECT MAX(reset.seq) FROM events reset
    WHERE reset.object_type='item' AND reset.object_id=e.object_id
-     AND (reset.kind='drain.retry' OR (reset.kind='drain.retry.design'
+     AND (reset.kind IN ('drain.retry', ?) OR (reset.kind='drain.retry.design'
        AND COALESCE(json_extract(reset.payload,'$.requested_by'),'')<>'design'))),0)
- ORDER BY e.seq`, AuxiliaryAttemptKind)
+ ORDER BY e.seq`, AuxiliaryAttemptKind, runhistory.RunRecoveryGrantKind)
 	if err != nil {
 		return nil, err
 	}

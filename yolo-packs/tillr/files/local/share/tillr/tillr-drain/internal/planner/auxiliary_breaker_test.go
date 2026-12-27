@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -121,5 +122,40 @@ func TestDesignDiagnosisDoesNotResetRepeatedUnfixedCeiling(t *testing.T) {
 	p := &planner{auxiliaryAttempts: counts}
 	if !p.AuxiliaryCapReached("item-a", "repeated-unfixed", "fp", "escalation", 2) {
 		t.Fatal("automatic design diagnosis reset the repeated-unfixed ceiling")
+	}
+}
+
+func TestRunRecoveryGrantResetsAuxiliaryGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
+ (1,?,'item','item-a','{"family":"split-call","fingerprint":"fp","outcome":"failure"}'),
+ (2,?,'item','item-a','{"family":"split-call","fingerprint":"fp","outcome":"failure"}'),
+ (3,?,'item','item-a','{"run_id":"run-item-a-a1-n1","investigation_id":"inv-1"}'),
+ (4,?,'item','item-a','{"family":"split-call","fingerprint":"fp","outcome":"failure"}')`,
+			AuxiliaryAttemptKind, AuxiliaryAttemptKind, runhistory.RunRecoveryGrantKind, AuxiliaryAttemptKind)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var counts map[string]map[string]int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		counts, err = readAuxiliaryAttemptCounts(r, []string{"item-a"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := &planner{auxiliaryAttempts: counts}
+	if got := p.AuxiliaryFailureCount("item-a", "split-call", "fp", "failure"); got != 1 {
+		t.Fatalf("failures after run-recovery grant = %d, want 1", got)
+	}
+	if p.AuxiliaryCapReached("item-a", "split-call", "fp", "failure", 2) {
+		t.Fatal("auxiliary ceiling remained tripped after run-recovery grant")
 	}
 }

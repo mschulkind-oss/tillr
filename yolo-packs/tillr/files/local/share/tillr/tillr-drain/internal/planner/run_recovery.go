@@ -164,9 +164,14 @@ func (p *planner) holdFromRunRecovery(itemID string, event runrecovery.Event, in
 // A newer attempt consumes the grant; it must not authorize recovery of that attempt.
 func (p *planner) hasRecoveryGrant(itemID string) bool {
 	grant, ok := p.recoveryGrants[itemID]
-	latest := p.Latest[itemID]
-	if latest == "" {
-		latest = p.LatestFinished[itemID]
+	if !ok || grant.RunID == "" {
+		return false
 	}
-	return ok && grant.RunID == latest
+	if grant.RunID == p.Latest[itemID] {
+		return true
+	}
+	// Recovery faults record LatestFinished when a post-gate reader or excluded judge
+	// finished after the writer attempt in Latest. LatestFinished is set only when the
+	// newest run of any kind is terminal, so any newer run clears this match.
+	return p.LatestFinished[itemID] != "" && grant.RunID == p.LatestFinished[itemID]
 }
