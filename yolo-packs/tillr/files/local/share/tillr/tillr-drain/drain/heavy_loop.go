@@ -350,6 +350,15 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				return nil
 			}
 			if plan.NamedRecovery {
+				tlog.Event(ctx, tlog.DrainHeavy, tlog.Info, "heavy.dispatch",
+					tlog.Str("purpose", "named-recovery"),
+					tlog.Str("tip", tip),
+					tlog.Str("reason", reason),
+					tlog.Int("selector_count", len(plan.Selectors)),
+					tlog.Str("selectors", strings.Join(plan.Selectors, ",")),
+					tlog.Bool("close_named_parents", plan.CloseNamedParents),
+					tlog.Str("only_red_checks", ""),
+				)
 				l.startNamedSelectorRecovery(ctx, tip, plan)
 				return nil
 			}
@@ -476,6 +485,17 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				runner.Lock = hold
 				if l.heavyProofMayStart(heavyCtx) && l.admitHeavyProofNow(heavyCtx) {
 					started := time.Now()
+					purpose := "periodic-discovery"
+					if len(onlyRedChecks) > 0 {
+						purpose = "aggregate-reproof"
+					}
+					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Info, "heavy.dispatch",
+						tlog.Str("purpose", purpose),
+						tlog.Str("tip", requested),
+						tlog.Int("selector_count", 0),
+						tlog.Str("selectors", ""),
+						tlog.Str("only_red_checks", strings.Join(onlyRedChecks, ",")),
+					)
 					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Debug, "heavy.proof.start", tlog.Str("tip", requested), tlog.Str("decision", "run"))
 					out, err = runner.RunAttempt(heavyCtx, requested)
 					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Debug, "heavy.proof.result", tlog.Str("tip", requested), tlog.Str("result", heavyAttemptResult(out, err)), tlog.DurMS("dur_ms", time.Since(started)))
@@ -2421,6 +2441,14 @@ func (l *Loop) recordExactSelectorVerdict(ctx context.Context, commit string, ch
 	if err != nil {
 		return err
 	}
+	tlog.Event(ctx, tlog.DrainHeavy, tlog.Info, "heavy.selector.settled",
+		tlog.Str("tip", commit),
+		tlog.Str("selector", check.CheckID),
+		tlog.Str("parent_check_id", check.ParentCheckID),
+		tlog.Str("result", check.Result),
+		tlog.Str("derived_green", derived),
+		tlog.Bool("green_advanced", derived != ""),
+	)
 	l.reportWatermarkDerivedGreen(ctx, commit, derived)
 	return nil
 }
