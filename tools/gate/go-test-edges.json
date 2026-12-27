@@ -1711,16 +1711,31 @@
   "github.com/mschulkind-oss/tillr-run/run": {
     "build_tests": {
       "github.com/mschulkind-oss/tillr-run": [
+        "TestAgyPreTurnRefusalRecordsNoExtractionAlarms",
         "TestExecSetsTillrRunBinFromContentHashedBinary",
         "TestExecSymlinkedPoolWorktreeResolvesBriefFromItemLaneDir",
         "TestFinalReportFromCommitOffer",
+        "TestGitShimLiveRepository",
+        "TestGitShimRebase",
+        "TestGitShimRefusesPrimaryCheckoutWritesOnANonstandardTrunkBranch",
+        "TestGoShimConsumerRemedyUnblocksWholeSuite",
+        "TestGoShimConsumerRepoRefusalNamesNoGateShards",
+        "TestGoShimRunsRealGoWhenMiseShimsFirstOnPATH",
         "TestLaneConfinementShippedAdaptersWriteLaneFiles",
         "TestMalformedOrUnreadableOfferMarksReportIncomplete",
+        "TestMechanicShimsAllowMediatedAndReadOnlyFaces",
+        "TestMechanicShimsRefuseAcrossBashAndSh",
+        "TestNestedLaneShimsReachTheRealProgram",
         "TestNonZeroPiWorkerRecordsStderrTail",
+        "TestPiChildOutputGrantIgnoresWorkerEnvironment",
+        "TestPkillAndKillallAreRefusedWithRemedies",
         "TestResolveTillrRunBinPackCache",
         "TestSettledLingeringHarnessEndsAsAnswered",
         "TestSettledResumeCannotUsePriorSegmentReport",
+        "TestShimGitPathInvocationPinsConfigEnvWithoutShimVars",
         "TestStderrTailTruncatesToLastLinesWithinLimit",
+        "TestStoreAndCLIShims",
+        "TestTriageShimsAllowRecordTriageAndRefuseMutations",
         "TestZeroExitAndStaleStreamErrDoNotLeakStderrTail"
       ],
       "github.com/mschulkind-oss/tillr-watch": [
