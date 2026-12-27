@@ -283,10 +283,10 @@ func TestItemWorktreesLoopTwoItemsRunConcurrentlyInSeparateDirectories(t *testin
 	l.cfg.Steps = steps
 
 	result := &LoopResult{}
-	graphPass(t, l, result)
+	report := graphRestartPassResult(t, l, result)
 
-	if steps.maxInFlight < 2 {
-		t.Fatalf("max concurrent items = %d, want 2 running at once", steps.maxInFlight)
+	if steps.maxInFlight != 2 {
+		t.Fatalf("max concurrent items = %d, want 2 running at once\n%s", steps.maxInFlight, report)
 	}
 	if steps.laneByItem["item-a"] != "item-a" || steps.laneByItem["item-b"] != "item-b" {
 		t.Fatalf("laneByItem = %v, want item-a->item-a and item-b->item-b", steps.laneByItem)

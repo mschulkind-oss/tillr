@@ -84,15 +84,14 @@ func TestPurePassZeroSubprocesses(t *testing.T) {
 // cached trunk state outside the scheduling pass, and signal passWake.
 func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 	t.Setenv("TILLR_LOOP_STORE", "")
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
 	defer cancel()
 
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
-	l.cfg.Report = io.Discard
-	l.cfg.StorePollInterval = time.Hour
+	report := &lockedBuffer{}
+	l.cfg.Report = report
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}
-	holdWALKeeper(t, f.storePath)
 
 	if err := l.seedActorCaches(ctx, &LoopResult{}); err != nil {
 		t.Fatalf("seedActorCaches: %v", err)
@@ -102,10 +101,29 @@ func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 		t.Fatal("seedActorCaches did not populate cached trunk tip")
 	}
 
-	// Drain any startup wake signal so we observe the actor-driven wake below.
-	select {
-	case <-l.actors.PassWakeChan():
-	default:
+	// The fallback timer is armed after each actor iteration, including the startup scan.
+	// Disable fallback ticks so an iteration can only follow one of our explicit wakes.
+	observeIterations := func(timer *func(time.Duration) (<-chan time.Time, func())) <-chan struct{} {
+		settled := make(chan struct{}, 1)
+		*timer = func(time.Duration) (<-chan time.Time, func()) {
+			select {
+			case settled <- struct{}{}:
+			default:
+			}
+			return nil, func() {}
+		}
+		return settled
+	}
+	syncSettled := observeIterations(&l.actors.Sync.Timer)
+	trunkSettled := observeIterations(&l.actors.TrunkProof.Timer)
+	gcSettled := observeIterations(&l.actors.GC.Timer)
+	waitSettled := func(settled <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-settled:
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v\n%s", what, ctx.Err(), report.String())
+		}
 	}
 
 	result := &LoopResult{}
@@ -115,6 +133,16 @@ func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 	defer stopTrunk()
 	stopGC := l.startGCActor(ctx, result)
 	defer stopGC()
+
+	// A startup scan can observe the moved trunk before the explicit wake and
+	// leave nothing for that wake to do. Wait for startup before changing inputs.
+	waitSettled(syncSettled, "sync startup")
+	waitSettled(trunkSettled, "trunk-proof startup")
+	waitSettled(gcSettled, "gc startup")
+	select {
+	case <-l.actors.PassWakeChan():
+	default:
+	}
 
 	// Advance trunk on disk and wake all three actors.
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "advance trunk")
@@ -131,16 +159,9 @@ func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 	l.signalTrunkProofWake()
 	l.signalGCWake()
 
-	deadline := time.Now().Add(hangGuard)
-	for time.Now().Before(deadline) {
-		if l.actors.Sync.Runs.Load() > beforeSync &&
-			l.actors.TrunkProof.Runs.Load() > beforeTrunk &&
-			l.actors.GC.Runs.Load() > beforeGC &&
-			l.cachedTrunkTip() == newTip {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitSettled(syncSettled, "sync wake")
+	waitSettled(trunkSettled, "trunk-proof wake")
+	waitSettled(gcSettled, "gc wake")
 	if l.actors.Sync.Runs.Load() <= beforeSync {
 		t.Fatal("sync actor did not run after wake")
 	}
@@ -154,13 +175,11 @@ func TestBackgroundActorsSyncTrunkProofAndGC(t *testing.T) {
 		t.Fatalf("trunk-proof actor cached tip = %q, want %q", got, newTip)
 	}
 
-	// The trunk cache update must wake the scheduling pass.
-	timer := time.NewTimer(hangGuard)
-	defer timer.Stop()
+	// All actors have finished handling the wake, so a pass wake must already be queued.
 	select {
 	case <-l.actors.PassWakeChan():
-	case <-timer.C:
-		t.Fatal("trunk-proof actor did not signal passWake after trunk moved")
+	default:
+		t.Fatalf("no pass wake after trunk moved\n%s", report.String())
 	}
 }
 
