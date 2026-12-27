@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -233,7 +234,7 @@ func TestTwo(t *testing.T) {}
 		}
 	})
 
-	t.Run("unset leaves behavior unchanged and runs all siblings", func(t *testing.T) {
+	t.Run("unset runs all siblings after a shard timeout", func(t *testing.T) {
 		mod := writePriorityTestModule(t, map[string]string{
 			"pkga/a_test.go": `package pkga
 import "testing"
@@ -252,7 +253,7 @@ func TestTwo(t *testing.T) {}
 				}
 				if index == 0 {
 					close(shard0Failed)
-					return nil, &ShardError{Message: "shard 0 failed"}
+					return nil, &ShardError{Message: "shard 0 timed out", TimedOut: true}
 				}
 				<-shard0Failed
 				mu.Lock()
@@ -263,6 +264,46 @@ func TestTwo(t *testing.T) {}
 		})
 		if err == nil {
 			t.Fatal("expected error from RunUncached")
+		}
+		if completed != 1 {
+			t.Fatalf("completed siblings = %d, want 1", completed)
+		}
+	})
+
+	t.Run("cached run continues siblings after a shard timeout when fail-fast is unset", func(t *testing.T) {
+		mod := writePriorityTestModule(t, map[string]string{
+			"pkga/a_test.go": `package pkga
+import "testing"
+func TestOne(t *testing.T) {}
+`,
+			"pkgb/b_test.go": `package pkgb
+import "testing"
+func TestTwo(t *testing.T) {}
+`,
+		})
+		t.Setenv(FailFastEnv, "")
+		timedOut := make(chan struct{})
+		var mu sync.Mutex
+		completed := 0
+		_, err := RunCached(mod, 2, nil, t.TempDir(), "0", RunOptions{
+			Cache: true,
+			runCachedGroupFn: func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error) {
+				if opts.cancelCh != nil {
+					t.Errorf("expected nil cancelCh when fail-fast is unset")
+				}
+				if strings.HasSuffix(pkg, "/pkga") {
+					close(timedOut)
+					return nil, "miss", &ShardError{Message: "pkga shard timed out", TimedOut: true}
+				}
+				<-timedOut
+				mu.Lock()
+				completed++
+				mu.Unlock()
+				return []TestEvent{{Action: goTestActionPass, Package: pkg}}, "miss", nil
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error from RunCached")
 		}
 		if completed != 1 {
 			t.Fatalf("completed siblings = %d, want 1", completed)

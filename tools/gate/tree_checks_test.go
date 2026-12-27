@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -743,6 +744,45 @@ func TestTreeGoTestShardsDeclarationsUseAcceptedFlags(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("expected at least one check declaration invoking tillr-gate shards")
+	}
+}
+
+func TestGoTestTillrDrainUsesBoundedShards(t *testing.T) {
+	t.Parallel()
+	root, _ := loadTestContext(t)
+	raw, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", "go-test-tillr-drain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decl struct {
+		Command []string `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		t.Fatal(err)
+	}
+	if len(decl.Command) != 3 || decl.Command[0] != "sh" || decl.Command[1] != "-c" {
+		t.Fatalf("unexpected command shape: %q", decl.Command)
+	}
+	fields := strings.Fields(decl.Command[2])
+	joined := strings.Join(fields, " ")
+	for _, want := range []string{"tillr-gate . shards", " tools/tillr-drain ", " -k 6 ", " --cache "} {
+		if !strings.Contains(" "+joined+" ", want) && !strings.Contains(joined, want) {
+			t.Fatalf("go-test-tillr-drain command lacks %q: %s", want, joined)
+		}
+	}
+	var shardTimeout float64
+	for i, field := range fields {
+		if field != "--shard-timeout" || i+1 >= len(fields) {
+			continue
+		}
+		shardTimeout, err = strconv.ParseFloat(fields[i+1], 64)
+		if err != nil {
+			t.Fatalf("invalid --shard-timeout %q: %v", fields[i+1], err)
+		}
+		break
+	}
+	if shardTimeout < 120 || shardTimeout > 180 {
+		t.Fatalf("--shard-timeout = %g, want a bounded 120-180 second deadline", shardTimeout)
 	}
 }
 
