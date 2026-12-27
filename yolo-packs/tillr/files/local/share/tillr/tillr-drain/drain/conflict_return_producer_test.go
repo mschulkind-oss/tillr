@@ -60,7 +60,9 @@ func TestConflictReturnToProducer(t *testing.T) {
 			if !ok || resume.Kind != graphstore.KindResume || resume.Rule != "row-11" || resume.CurrentState() != graphstore.StateFog {
 				t.Fatalf("conflict on %s did not return to the producer: %+v in %v", tc.kind, resume, g.NodeIDs())
 			}
-			if resume.Seat != "build" || !resume.Write || resume.Brief != "a.go" {
+			// No writer is recorded for these paths in this fixture, so the resume goes to the
+			// nearest earlier writer and says so.
+			if resume.Seat != "build" || !resume.Write || resume.Brief != "a.go\nthe writer of these paths was not recorded" {
 				t.Fatalf("resume is not the producer's seat with the conflicting paths: %+v", resume)
 			}
 			resumed := false

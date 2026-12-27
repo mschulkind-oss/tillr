@@ -43,12 +43,17 @@ type Facts struct {
 	ChangedDocumentPaths map[graphstore.NodeID][]string
 	// RevertedLandings maps a landed land-attempt node to the revert check detail (row 22).
 	RevertedLandings map[graphstore.NodeID]string
+	// ConflictWriters maps a take-in or land attempt that ended `conflict` to the done
+	// nodes that changed a conflicting path (row 11). The caller that records the conflict
+	// computes it; the policy reads only this list.
+	ConflictWriters map[graphstore.NodeID][]graphstore.NodeID
 }
 
 // FactKinds is the closed list of fact kinds, as recorded on the nodes a rule adds.
 var FactKinds = []string{
 	"backend", "session", "question", "item-landed", "trunk-check",
 	"queue-edge", "intake-finding", "judge-requested", "owner-release", "trunk-moved", "document-paths",
+	"conflict-writers",
 }
 
 // ForbiddenFacts are inputs no rule may name (Section 5.2).
@@ -425,7 +430,11 @@ func revertedCheckBrief(g graphstore.Graph, n graphstore.Node) string {
 }
 
 func resume(g graphstore.Graph, n graphstore.Node, rule, brief string) ([]graphstore.Node, []graphstore.Edge) {
-	p := producer(g, n)
+	return resumeFrom(n, producer(g, n), rule, brief)
+}
+
+// resumeFrom adds the resume of session p (the node that last wrote) after n.
+func resumeFrom(n, p graphstore.Node, rule, brief string) ([]graphstore.Node, []graphstore.Edge) {
 	id := graphstore.NodeID("resume-of-" + string(n.ID))
 	node := graphstore.Node{
 		ID: id, Kind: graphstore.KindResume, Seat: p.Seat, Write: p.Write,
@@ -435,6 +444,102 @@ func resume(g graphstore.Graph, n graphstore.Node, rule, brief string) ([]graphs
 		{Type: graphstore.EdgeAfter, From: n.ID, To: id},
 		{Type: graphstore.EdgeResumes, From: p.ID, To: id},
 	}
+}
+
+// judgeOrGate is what row 4 adds after a session's ending that leaves its work ready for
+// review: a read-only judge when the item asks for one, otherwise a gate run. It returns
+// the fact that decided the choice, "" for the gate run.
+func judgeOrGate(g graphstore.Graph, n graphstore.Node, f Facts) ([]graphstore.Node, []graphstore.Edge, string) {
+	if f.JudgeRequested {
+		id := graphstore.NodeID("judge-after-" + string(n.ID))
+		node := graphstore.Node{
+			ID: id, Kind: graphstore.KindJudge, Seat: JudgeSeat, Write: false,
+			Rule: "row-4", Premises: premiseOf(n.ID),
+		}
+		return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}, "judge-requested"
+	}
+	add, edges := command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
+	if brief := revertedCheckBrief(g, n); brief != "" {
+		add[0].Brief = brief
+	}
+	return add, edges, ""
+}
+
+// continuesRow11 reports that n is a row-11 resume or continues one: a resume wired after
+// or resuming another resume, back to a row-11 resume.
+func continuesRow11(g graphstore.Graph, n graphstore.Node) bool {
+	seen := map[graphstore.NodeID]bool{n.ID: true}
+	cur := n
+	for {
+		if cur.Kind == graphstore.KindResume && cur.Rule == "row-11" {
+			return true
+		}
+		prev, ok := priorResume(g, cur, seen)
+		if !ok {
+			return false
+		}
+		cur = prev
+	}
+}
+
+// priorResume is the resume node that n is wired after or that resumes, if any.
+func priorResume(g graphstore.Graph, n graphstore.Node, seen map[graphstore.NodeID]bool) (graphstore.Node, bool) {
+	for _, e := range g.Edges {
+		if e.To != n.ID || (e.Type != graphstore.EdgeAfter && e.Type != graphstore.EdgeResumes) || seen[e.From] {
+			continue
+		}
+		if p, ok := g.Nodes[e.From]; ok && p.Kind == graphstore.KindResume {
+			seen[p.ID] = true
+			return p, true
+		}
+	}
+	return graphstore.Node{}, false
+}
+
+// conflictWriterKind is a node that can write the conflicting paths (Section 5.3, row 11).
+func conflictWriterKind(k graphstore.Kind) bool {
+	switch k {
+	case graphstore.KindWork, graphstore.KindRewrite, graphstore.KindTriage, graphstore.KindResume,
+		graphstore.KindBackendMove, graphstore.KindDesignAnswer:
+		return true
+	}
+	return false
+}
+
+// conflictResume adds row 11's resume of a take-in or land attempt that ended `conflict`.
+// The session is the listed writer with the highest claim revision (ties broken by the
+// lower node id); a listed node that is missing, not done, unclaimed, not a writer or
+// not Write is ignored. With no usable writer, it is the nearest earlier writer and the
+// brief says the writer was not recorded. A cut's conflict keeps the producer walk.
+// The fact is "conflict-writers" when the list decided the session.
+func conflictResume(g graphstore.Graph, n graphstore.Node, f Facts) ([]graphstore.Node, []graphstore.Edge, string) {
+	if _, inCut := cutOf(g, n); !inCut {
+		if w, ok := usableConflictWriter(g, f.ConflictWriters[n.ID]); ok {
+			add, edges := resumeFrom(n, w, "row-11", n.Ending.Evidence)
+			return add, edges, "conflict-writers"
+		}
+	}
+	brief := n.Ending.Evidence
+	if _, inCut := cutOf(g, n); !inCut {
+		brief += "\nthe writer of these paths was not recorded"
+	}
+	add, edges := resume(g, n, "row-11", brief)
+	return add, edges, ""
+}
+
+func usableConflictWriter(g graphstore.Graph, listed []graphstore.NodeID) (graphstore.Node, bool) {
+	var best graphstore.Node
+	found := false
+	for _, id := range listed {
+		w, ok := g.Nodes[id]
+		if !ok || w.CurrentState() != graphstore.StateDone || w.Claim == nil || !w.Write || w.Seat == "" || !conflictWriterKind(w.Kind) {
+			continue
+		}
+		if !found || w.Claim.Revision > best.Claim.Revision || (w.Claim.Revision == best.Claim.Revision && w.ID < best.ID) {
+			best, found = w, true
+		}
+	}
+	return best, found
 }
 
 func command(n graphstore.Node, prefix string, kind graphstore.Kind, cmd, rule string) ([]graphstore.Node, []graphstore.Edge) {
@@ -465,19 +570,11 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		add, edges = command(n, "cut-after-", graphstore.KindCut, "cut", "row-24")
 		return add, edges, nil, "row-24", ""
 	case cause == "submitted" && isWriterKind(n.Kind): // row 4
-		if f.JudgeRequested {
-			id := graphstore.NodeID("judge-after-" + string(n.ID))
-			node := graphstore.Node{
-				ID: id, Kind: graphstore.KindJudge, Seat: JudgeSeat, Write: false,
-				Rule: "row-4", Premises: premiseOf(n.ID),
-			}
-			return []graphstore.Node{node}, []graphstore.Edge{{Type: graphstore.EdgeAfter, From: n.ID, To: id}}, nil, "row-4", "judge-requested"
-		}
-		add, edges = command(n, "gate-after-", graphstore.KindGateRun, "gate", "row-4")
-		if brief := revertedCheckBrief(g, n); brief != "" {
-			add[0].Brief = brief
-		}
-		return add, edges, nil, "row-4", ""
+		add, edges, fact := judgeOrGate(g, n, f)
+		return add, edges, nil, "row-4", fact
+	case cause == "answered" && n.Kind == graphstore.KindResume && continuesRow11(g, n): // row 4 for a row-11 resume
+		add, edges, fact := judgeOrGate(g, n, f)
+		return add, edges, nil, "row-4", fact
 	case n.Kind == graphstore.KindJudge && cause == "fail": // row 7
 		add, edges = resume(g, n, "row-7", n.Ending.Evidence)
 		return add, edges, nil, "row-7", ""
@@ -527,7 +624,8 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 		}
 		return nil, nil, nil, "", ""
 	case cause == "conflict" && (n.Kind == graphstore.KindTakeIn || n.Kind == graphstore.KindLandAttempt): // row 11
-		add, edges = resume(g, n, "row-11", n.Ending.Evidence)
+		var fact string
+		add, edges, fact = conflictResume(g, n, f)
 		if n.Kind == graphstore.KindTakeIn {
 			// The node the take-in preceded still waits: it follows the producer's
 			// resolution of the conflict, not the take-in that failed.
@@ -538,7 +636,7 @@ func route(g graphstore.Graph, n graphstore.Node, f Facts) (add []graphstore.Nod
 				}
 			}
 		}
-		return add, edges, nil, "row-11", ""
+		return add, edges, nil, "row-11", fact
 	case cause == "backend-closed": // row 16
 		backend := f.NextBackend[n.Seat]
 		if backend == "" {
