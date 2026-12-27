@@ -10,6 +10,34 @@ import (
 	"github.com/mschulkind-oss/tillr/graphstore"
 )
 
+// FactGraphDriven is the fact kind that marks an item whose nodes the fog-node dispatcher
+// runs. Its subject is the item id; its value is the start node (empty for the whole graph).
+const FactGraphDriven = "graph-driven"
+
+// RecordGraphDriven records that the dispatcher runs item's nodes after startNode
+// ("" for the whole graph).
+func (w Writer) RecordGraphDriven(ctx context.Context, requestID, itemID string, startNode graphstore.NodeID) error {
+	_, err := w.recordFact(ctx, graphstore.RecordFactRequest{
+		RequestID: requestID, Kind: FactGraphDriven, Subject: itemID, Value: string(startNode),
+	})
+	return err
+}
+
+// GraphDriven reads the graph-driven fact of itemID: its start node and whether the item
+// has the fact at all.
+func (w Writer) GraphDriven(ctx context.Context, itemID string) (graphstore.NodeID, bool, error) {
+	q, err := w.ReadQueue(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	for _, f := range q.Facts {
+		if f.Kind == FactGraphDriven && f.Subject == itemID {
+			return graphstore.NodeID(f.Value), true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // ReadQueue reads the queue graph, inter-item edges, rank, lanes in use, and facts.
 func (w Writer) ReadQueue(ctx context.Context) (graphstore.Queue, error) {
 	gs, err := w.open(ctx)

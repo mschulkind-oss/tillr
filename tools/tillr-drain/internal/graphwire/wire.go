@@ -39,6 +39,7 @@ func Policy(extra ...string) graphstore.Policy {
 		graphstore.FactTrunkRed,
 		graphstore.FactTrunkCheckDisabled,
 		graphstore.FactOwnerRelease,
+		FactGraphDriven,
 	)
 	return graphstore.NewPolicy(append(append([]string(nil), baseSeats...), extra...), tracked, facts)
 }
@@ -71,6 +72,10 @@ type Stage struct {
 	// Backend is the backend the scheduler chose for the run; the claim records it, and
 	// rows 16 and 17 read it ("" when none was recorded, as for an imported run).
 	Backend string
+	// StartHead and EndHead are the item-branch heads the run started and ended at
+	// ("" when not recorded). They are kept in the execution note; see ReadHeads.
+	StartHead string
+	EndHead   string
 }
 
 func (s Stage) node() graphstore.Node {
@@ -176,6 +181,14 @@ func record(ctx context.Context, gs *graphstore.SQLite, s Stage, ending graphsto
 			return err
 		}
 	}
+	if s.StartHead != "" || s.EndHead != "" {
+		if err := refusal(gs.Note(ctx, graphstore.NoteRequest{
+			RequestID: req + ":heads", ItemID: s.ItemID, NodeID: n.ID,
+			Note: graphstore.NoteRecord{Kind: graphstore.NoteSegment, Text: segmentText("", s.StartHead, s.EndHead)},
+		})); err != nil {
+			return err
+		}
+	}
 	return refusal(gs.End(ctx, graphstore.EndRequest{RequestID: req + ":end", ItemID: s.ItemID, NodeID: n.ID, Ending: ending}))
 }
 
@@ -188,6 +201,9 @@ type Execution struct {
 	// Backend is the backend the run was chosen on, recorded at the claim ("" for a
 	// command node, which runs no model).
 	Backend string
+	// StartHead and EndHead are the item-branch heads the run started and ended at.
+	StartHead string
+	EndHead   string
 }
 
 // Execute runs a policy-added command node through the store's writer: it claims the
@@ -229,7 +245,7 @@ func (w Writer) Execute(ctx context.Context, itemID string, id graphstore.NodeID
 			return err
 		}
 	}
-	text := strings.TrimSpace(strings.Join([]string{"run " + x.Run, x.Command, x.Result}, "; "))
+	text := segmentText(strings.TrimSpace(strings.Join([]string{"run " + x.Run, x.Command, x.Result}, "; ")), x.StartHead, x.EndHead)
 	if err := refusal(gs.Note(ctx, graphstore.NoteRequest{
 		RequestID: req + ":segment", ItemID: itemID, NodeID: id,
 		Note: graphstore.NoteRecord{Kind: graphstore.NoteSegment, Text: text},
@@ -237,6 +253,95 @@ func (w Writer) Execute(ctx context.Context, itemID string, id graphstore.NodeID
 		return err
 	}
 	return refusal(gs.End(ctx, graphstore.EndRequest{RequestID: req + ":end", ItemID: itemID, NodeID: id, Ending: ending}))
+}
+
+// Choice is what the scheduler fixes when it claims a fog node, before its run starts.
+type Choice struct {
+	Run     string
+	Seat    string
+	Backend string
+	Model   string
+	Effort  string
+	// StartHead is the item-branch head the run starts from ("" when not known).
+	StartHead string
+}
+
+// Claim fixes the fog node id for the run c describes, before the run starts. The claim
+// records the seat, backend, model and effort in its Chosen; the run id and start head go
+// in an execution note, which ReadHeads reads back. Claiming a node that is not in fog
+// is refused by the store.
+func (w Writer) Claim(ctx context.Context, itemID string, id graphstore.NodeID, c Choice) error {
+	gs, err := w.open(ctx)
+	if err != nil {
+		return err
+	}
+	defer gs.Close()
+	v, err := gs.ReadItem(ctx, itemID, 0)
+	if err != nil {
+		return err
+	}
+	n, ok := v.Graph.Nodes[id]
+	if !ok {
+		return fmt.Errorf("graphwire: item %s has no node %s", itemID, id)
+	}
+	by := c.Run
+	if by == "" {
+		by = "drain"
+	}
+	req := "claim:" + itemID + ":" + string(id)
+	if err := refusal(gs.Claim(ctx, graphstore.ClaimRequest{
+		RequestID: req + ":claim", ItemID: itemID, NodeID: id, Base: v.Revision, By: by, Premises: n.Premises,
+		Chosen: graphstore.Chosen{Seat: c.Seat, Backend: c.Backend, Model: c.Model, Effort: c.Effort},
+	})); err != nil {
+		return err
+	}
+	return refusal(gs.Note(ctx, graphstore.NoteRequest{
+		RequestID: req + ":segment", ItemID: itemID, NodeID: id,
+		Note: graphstore.NoteRecord{Kind: graphstore.NoteSegment, Text: segmentText("run "+by, c.StartHead, "")},
+	}))
+}
+
+// Heads prefixes: the execution note carries the item-branch heads as lines of its text.
+const (
+	startHeadPrefix = "start-head: "
+	endHeadPrefix   = "end-head: "
+)
+
+// segmentText is an execution note's text: the first line (skipped when empty), then the
+// start and end heads when they are known.
+func segmentText(first, start, end string) string {
+	var lines []string
+	if first != "" {
+		lines = append(lines, first)
+	}
+	if start != "" {
+		lines = append(lines, startHeadPrefix+start)
+	}
+	if end != "" {
+		lines = append(lines, endHeadPrefix+end)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// ReadHeads reads back the start and end heads a node's execution notes recorded (the
+// last of each kept). A node whose notes carry no heads reads as not recorded: both
+// heads are "" and recorded is false.
+func ReadHeads(n graphstore.Node) (start, end string, recorded bool) {
+	for _, note := range n.Notes {
+		if note.Kind != graphstore.NoteSegment {
+			continue
+		}
+		for _, line := range strings.Split(note.Text, "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, startHeadPrefix):
+				start = strings.TrimPrefix(line, startHeadPrefix)
+			case strings.HasPrefix(line, endHeadPrefix):
+				end = strings.TrimPrefix(line, endHeadPrefix)
+			}
+		}
+	}
+	return start, end, start != "" || end != ""
 }
 
 // Apply evaluates the policy function over the item's graph and hands its
