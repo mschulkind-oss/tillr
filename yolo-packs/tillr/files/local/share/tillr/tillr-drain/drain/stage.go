@@ -3054,13 +3054,29 @@ func dropStaleCarriedHead(spec *StageSpec, d *Decision, proof carriedProof) {
 func (s *LaneStager) breakerTriageBrief(ctx context.Context, spec StageSpec, baseSHA string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## Retry breaker diagnosis (read-only)\n\nTrigger: %s\n", quoteBriefLines(spec.BreakerTrigger))
-	b.WriteString("Do not change the repository or store, run checks, or retry the work. Diagnose only from available evidence, even if access is limited. This ending replaces the generic RESULT/OBSTACLE instructions: do not use a footer or obstacle tool to report the diagnosis. Call finish_node with summary set to a string containing one JSON object, without Markdown fences. For example: `{\"verdict\":\"escalate_whale\",\"diagnosis\":\"The saved run has no verifier report; inspect the missing report before retrying.\"}`. Choose exactly one verdict: `close_obsolete` (include full `commit_sha` on trunk that makes the item obsolete), `retry_with_brief` (diagnosis must tell the next worker how to make one fresh attempt), `amend_or_split`, `file_defect_and_wait` (include a reproducible `command` and an array of repository-relative `paths`), or `escalate_whale` (use this if the evidence is insufficient for any other verdict).\n")
+	b.WriteString("Do not change the repository or store, run checks, or retry the work. Diagnose only from available evidence, even if access is limited. This ending replaces the generic RESULT/OBSTACLE instructions: do not use a footer or obstacle tool to report the diagnosis. Call finish_node with summary set to a string containing one JSON object, without Markdown fences. For example: `{\"verdict\":\"escalate_whale\",\"diagnosis\":\"The saved run has no verifier report; inspect the missing report before retrying.\"}`. Choose exactly one verdict: `close_obsolete` (include full `commit_sha` on trunk that makes the item obsolete), `retry_with_brief` (include a `findings` array with `problem`, repository-relative `paths`, and exactly one of `criterion` or `check` per finding; at least one name must match a refusal listed below), `amend_or_split`, `file_defect_and_wait` (include a reproducible `command` and an array of repository-relative `paths`), or `escalate_whale` (use this if the evidence is insufficient for any other verdict).\n")
 	db, err := store.OpenRead(ctx, s.Store)
 	if err != nil {
 		return "", err
 	}
 	defer db.Close()
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		_, refusals, err := internalplanner.ReadBreakerBinding(r, spec.ItemID)
+		if err != nil {
+			return err
+		}
+		b.WriteString("\nFinding names in this breaker generation:\n")
+		for _, refusal := range refusals {
+			for _, name := range refusal.Criteria {
+				fmt.Fprintf(&b, "- criterion: %s\n", quoteBriefLines(name))
+			}
+			for _, name := range refusal.Checks {
+				fmt.Fprintf(&b, "- check: %s\n", quoteBriefLines(name))
+			}
+			if len(refusal.Criteria) == 0 && len(refusal.Checks) == 0 {
+				fmt.Fprintf(&b, "- check: %s\n", quoteBriefLines(refusal.Step))
+			}
+		}
 		b.WriteString("\nRecent runs and verifier/refusal findings:\n")
 		rows, err := r.Query(`SELECT a.run_id, a.state, COALESCE(a.seat,''),
  COALESCE((SELECT substr(e.payload,1,1200) FROM events e WHERE e.object_id = a.run_id AND e.kind = ? ORDER BY e.seq DESC LIMIT 1),'')

@@ -1133,6 +1133,11 @@ func (l *Loop) defectiveCandidateEvidence(ctx context.Context, c Candidate, verd
 // Defective intake and closure share a transaction: neither can survive alone.
 func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.JudgeEntry, output item.JudgeOutput, options item.JudgeOptions, result *LoopResult) error {
 	verdicts := output.Verdicts
+	for _, v := range verdicts {
+		if v.Verdict == item.VerdictNotDone {
+			c.UnmetCriteria = append(c.UnmetCriteria, v.CriterionID)
+		}
+	}
 	if c.Evaluator != nil && entry.Verdict == item.VerdictNotDone {
 		var findings []item.JudgeEntry
 		for _, v := range verdicts {
@@ -1971,6 +1976,7 @@ func (l *Loop) holdJudge(ctx context.Context, c Candidate, judgeID, reason, deta
 	}{refusalPayload: refusalPayload{ItemID: c.ItemID, LaneID: c.LaneID, TickID: c.TickID, Step: reason, Detail: detail, Evidence: c.EvidenceKey, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA}, WriterRunID: writer}
 	if reason == ReasonEvalFailed || reason == ReasonJudgeBlocked {
 		payload.VerifyFeedback = c.VerifyFeedback
+		payload.UnmetCriteria = c.UnmetCriteria
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload.refusalPayload)
 	l.attachRepairedChecks(ctx, &payload.refusalPayload)

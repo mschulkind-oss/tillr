@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
@@ -65,7 +66,7 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Policy.Seats[item.SeatMechanic] = "fixture"
-	const diagnosis = "Keep the rejected commit as evidence. Rebuild the validation from trunk."
+	const diagnosis = "Keep the rejected commit and finish the validation."
 	steps := &breakerRetrySteps{
 		workThenJudgeNormalFailSteps: &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1},
 		diagnosis:                    diagnosis,
@@ -123,9 +124,48 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 	if !strings.Contains(steps.workBriefs[1], diagnosis) {
 		t.Fatalf("retry brief omitted the mechanic's diagnosis:\n%s", steps.workBriefs[1])
 	}
-	if trunk := runGit(t, f.root, "rev-parse", TrunkRef); steps.firstHead != trunk {
-		t.Fatalf("retry started on %s, want trunk %s", steps.firstHead, trunk)
+	var reviewed string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload,'$.retry.binding.head_sha') FROM events WHERE kind=? AND object_id='item-a'`, internalplanner.BreakerTriageKind).Scan(&reviewed)
+	})
+	if reviewed == "" || steps.firstHead != reviewed || reviewed == runGit(t, f.root, "rev-parse", TrunkRef) {
+		t.Fatalf("retry started on %s, want reviewed non-trunk commit %s", steps.firstHead, reviewed)
 	}
+	restarted, err := NewLoop(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.readStore(t.Context(), func(r *store.Reader) error {
+		events, err := r.EventsOfKind(0, internalplanner.BreakerRetrySpentKind)
+		if err != nil {
+			return err
+		}
+		if len(events) != 1 {
+			t.Fatalf("spent events = %d, want 1", len(events))
+		}
+		var spent internalplanner.BreakerRetrySpent
+		if err := json.Unmarshal(events[0].Payload, &spent); err != nil {
+			return err
+		}
+		if spent.RetryRunID != retry.RunID || spent.MechanicRunID != steps.runs[2].RunID {
+			t.Fatalf("wrong spend: %+v", spent)
+		}
+		triages, _, err := internalplanner.ReadBreakerLedger(r)
+		if err != nil {
+			return err
+		}
+		reason, err := internalplanner.CheckBreakerRetry(r, work.ItemID, spent.MechanicRunID, &triages[work.ItemID].Retry.Binding)
+		if err != nil {
+			return err
+		}
+		if reason != "mechanic retry already spent" {
+			t.Fatalf("restarted authorization check: %q", reason)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 type breakerRetrySteps struct {
@@ -144,7 +184,7 @@ func (s *breakerRetrySteps) Run(ctx context.Context, req run.Request) (run.Recor
 		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z",
 		StatedEnding: &run.StatedEnding{
 			Cause: "pass", Source: run.MechanicFinishSource,
-			Evidence: mustJSON(run.MechanicVerdict{Verdict: string(runrecovery.StateRetryWithBrief), Diagnosis: s.diagnosis}),
+			Evidence: mustJSON(run.MechanicVerdict{Verdict: string(runrecovery.StateRetryWithBrief), Diagnosis: s.diagnosis, Findings: []run.MechanicFinding{{Check: RefusalVerifyNotDone, Problem: "validation missing", Paths: []string{"tools/item-a/result.txt"}}}}),
 		},
 	}
 	fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
@@ -157,7 +197,7 @@ func TestBreakerMechanicSettlement(t *testing.T) {
 		want                 runrecovery.State
 	}{
 		{"close on trunk evidence", "close_obsolete", "", runrecovery.StateCloseObsolete},
-		{"retry once", "retry_with_brief", "", runrecovery.StateRetryWithBrief},
+		{"prose retry routes to whale", "retry_with_brief", "", runrecovery.StateEscalateWhale},
 		{"design amendment", "amend_or_split", "", runrecovery.StateAmendOrSplit},
 		{"self-hosted defect", "file_defect_and_wait", settings.BreakerTillrBugFileItem, runrecovery.StateFileDefectAndWait},
 		{"consumer defect", "file_defect_and_wait", settings.BreakerTillrBugEscalateWhale, runrecovery.StateEscalateWhale},
@@ -254,22 +294,157 @@ func TestBreakerMechanicSettlement(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if tc.want == runrecovery.StateRetryWithBrief {
-				retry := decisionFor(t, l, "item-a").decision
-				if retry.RunRequest == nil || retry.BreakerTriage || retry.BreakerRetryBrief != v.Diagnosis || retry.RunRequest.Resume {
-					t.Fatalf("expected one fresh attempt with the diagnosis, got %+v", retry)
-				}
-				fixtureWrite(t, f, func(tx *store.Tx) error {
-					_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES(?,'item-a',?,'fixture','exited',5,6)`, retry.RunRequest.RunID, retry.LaneID)
-					return err
-				})
-			}
-			if tc.want == runrecovery.StateEscalateWhale || tc.want == runrecovery.StateRetryWithBrief {
+			if tc.want == runrecovery.StateEscalateWhale {
 				next := decisionFor(t, l, "item-a").decision
 				if next.Action != ActionHold || next.BreakerTriage || !strings.Contains(next.Reason, v.Diagnosis) {
 					t.Fatalf("expected whale hold with diagnosis, got %+v", next)
 				}
 			}
+		})
+	}
+}
+
+func TestBreakerRetryAuthorizationRejectsStaleEvidenceAndSurvivesStageFailure(t *testing.T) {
+	for _, scenario := range []string{"stale edit at settlement", "wrong generation finding", "reviewed commit missing", "stage failure", "edit after Git stage"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+			l.cfg.Lanes = []string{"lane-1"}
+			l.cfg.Policy.Seats = map[string]string{"build": "fixture", item.SeatMechanic: "fixture"}
+			realStage := l.cfg.Stage
+			at := l.cfg.Now()
+			trunk := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "commit", "--allow-empty", "-qm", "reviewed candidate")
+			reviewed := runGit(t, f.root, "rev-parse", "HEAD")
+			runGit(t, f.root, "reset", "--hard", trunk)
+			changedRevision := func() {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET edit_revision=edit_revision+1 WHERE item_id='item-a'`)
+					return err
+				})
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				// Record a finding from before a breaker reset, and a different current refusal.
+				if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,usage_tokens) VALUES
+     ('old-run','item-a','lane-1','fixture','exited',1,2,0), ('current-run','item-a','lane-1','fixture','exited',?,?,16000000)`, at.Add(-2*time.Second).UnixMilli(), at.Add(-time.Second).UnixMilli()); err != nil {
+					return err
+				}
+				if err := appendEffect(tx, RefusalKind, "old-run", refusalPayload{ItemID: "item-a", Step: RefusalGate, FailingChecks: []string{"old-check"}}, at.Add(-4*time.Second)); err != nil {
+					return err
+				}
+				if err := appendEffectOn(tx, item.VerdictsWithdrawnKind, "item", "item-a", struct{}{}, at.Add(-3*time.Second)); err != nil {
+					return err
+				}
+				return appendEffect(tx, RefusalKind, "current-run", refusalPayload{ItemID: "item-a", Step: RefusalGate, HeadSHA: reviewed, BaseSHA: trunk, FailingChecks: []string{"current-check"}}, at.Add(-time.Second))
+			})
+			claim := func() *pendingWork {
+				t.Helper()
+				plan := decisionFor(t, l, "item-a")
+				ok, work, err := l.applyPlan(ctx, plan, trunk, at)
+				if !ok || work == nil || err != nil {
+					t.Fatalf("claim: ok=%v work=%+v err=%v plan=%+v", ok, work, err, plan.decision)
+				}
+				return work
+			}
+			mechanic := claim()
+			d := mechanic.Decision
+			if !d.BreakerTriage || d.BreakerBinding == nil || d.BreakerBinding.HeadSHA != reviewed || d.BreakerBinding.Generation.EventSeq == 0 {
+				t.Fatalf("mechanic dispatch did not bind revision, commit and generation: %+v", d)
+			}
+			ready, cancelled, err := l.stageAssignedRun(ctx, d, trunk, at, &LoopResult{})
+			if ready == nil || cancelled || err != nil {
+				fixtureRead(t, f, func(r *store.Reader) error {
+					faults, err := ReadItemFaults(r)
+					t.Logf("stage faults: %+v", faults)
+					return err
+				})
+				t.Fatalf("stage mechanic: ready=%v cancelled=%v err=%v", ready != nil, cancelled, err)
+			}
+			if scenario == "stale edit at settlement" {
+				changedRevision()
+			}
+			check := "current-check"
+			if scenario == "wrong generation finding" {
+				check = "old-check"
+			}
+			rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Format(time.RFC3339Nano)}
+			rec.StatedEnding = &run.StatedEnding{Cause: "pass", Source: run.MechanicFinishSource, Evidence: mustJSON(run.MechanicVerdict{
+				Verdict: "retry_with_brief", Diagnosis: "finish validation", Findings: []run.MechanicFinding{{Check: check, Problem: "test fails", Paths: []string{"tools/item-a/result.txt"}}},
+			})}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+			if out := l.settleBreakerTriage(ctx, *ready, rec, at); out.err != nil || out.stop != "" {
+				t.Fatalf("settle mechanic: %+v", out)
+			}
+			if err := l.markExamined(ctx, *ready); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "stale edit at settlement" || scenario == "wrong generation finding" {
+				plan := decisionFor(t, l, d.ItemID).decision
+				if plan.RunRequest != nil || !strings.Contains(plan.Reason, "retry refused:") {
+					t.Fatalf("wanted whale hold: %+v", plan)
+				}
+				return
+			}
+			work := claim()
+			if work.Decision.BreakerRetryRunID != rec.RunID {
+				t.Fatalf("missing authorization: %+v", work.Decision)
+			}
+			switch scenario {
+			case "reviewed commit missing":
+				object := runGit(t, f.root, "rev-parse", "--path-format=absolute", "--git-path", "objects/"+reviewed[:2]+"/"+reviewed[2:])
+				if err := os.Remove(object); err != nil {
+					t.Fatal(err)
+				}
+			case "stage failure":
+				l.cfg.Stage = stagerFunc(func(ctx context.Context, spec StageSpec) error {
+					if err := realStage.Stage(ctx, spec); err != nil {
+						return err
+					}
+					return Externalf("simulated request staging failure")
+				})
+			case "edit after Git stage":
+				l.cfg.Stage = stagerFunc(func(ctx context.Context, spec StageSpec) error {
+					if err := realStage.Stage(ctx, spec); err != nil {
+						return err
+					}
+					changedRevision()
+					return nil
+				})
+			}
+			staged, _, err := l.stageAssignedRun(ctx, work.Decision, trunk, at, &LoopResult{})
+			if err != nil || staged != nil {
+				t.Fatalf("stage should not commit: staged=%v err=%v", staged != nil, err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				events, err := r.EventsOfKind(0, internalplanner.BreakerRetrySpentKind)
+				if err != nil {
+					return err
+				}
+				if len(events) != 0 {
+					t.Fatal("failed stage spent authorization")
+				}
+				reason, err := internalplanner.CheckBreakerRetry(r, d.ItemID, rec.RunID, work.Decision.BreakerBinding)
+				if err != nil {
+					return err
+				}
+				if scenario == "edit after Git stage" {
+					if reason != "item edit revision changed" {
+						t.Fatalf("expected invalid revision, got %q", reason)
+					}
+				} else if reason != "" {
+					t.Fatalf("authorization no longer available: %s", reason)
+				}
+				if scenario == "reviewed commit missing" {
+					faults, err := ReadItemFaults(r)
+					if err != nil {
+						return err
+					}
+					if faults[d.ItemID].Reason != ReasonCandidateLost {
+						t.Fatalf("faults = %+v, want candidate-lost", faults)
+					}
+				}
+				return nil
+			})
 		})
 	}
 }

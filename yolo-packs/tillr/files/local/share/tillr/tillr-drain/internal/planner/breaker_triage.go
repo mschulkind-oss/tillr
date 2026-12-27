@@ -44,6 +44,7 @@ func init() {
 
 // BreakerTriage records the one valid diagnosis across retry and amendment generations.
 type BreakerTriage struct {
+	Retry       *BreakerRetry     `json:"retry,omitempty"`
 	RunID       string            `json:"run_id"`
 	Attempt     int               `json:"attempt"`
 	Disposition runrecovery.State `json:"disposition"`
@@ -166,10 +167,34 @@ func MechanicRearmAllowed(cur MechanicEnvironment, invalid []BreakerInvalid) boo
 	return true
 }
 
-func (p *Planner) BreakerRetryBrief(id string) string {
+func (p *Planner) breakerRetry(id string) (BreakerTriage, string) {
 	t := p.breakerTriages[id]
-	if t.Disposition == runrecovery.StateRetryWithBrief && t.Attempt+1 == p.nextAttempt(id) {
-		return t.Diagnosis
+	if t.Disposition != runrecovery.StateRetryWithBrief {
+		return BreakerTriage{}, ""
+	}
+	if t.Retry == nil {
+		return BreakerTriage{}, "mechanic retry has no bound authorization"
+	}
+	var reason string
+	err := p.withReader(func(r *store.Reader) error {
+		var err error
+		reason, err = CheckBreakerRetry(r, id, t.RunID, &t.Retry.Binding)
+		return err
+	})
+	if err != nil {
+		p.runRecoveryErr = err
+		return BreakerTriage{}, ""
+	}
+	if reason != "" {
+		return BreakerTriage{}, reason
+	}
+	return t, ""
+}
+
+func (p *Planner) BreakerRetryBrief(id string) string {
+	t, _ := p.breakerRetry(id)
+	if t.Retry != nil {
+		return t.RetryBrief()
 	}
 	return ""
 }
@@ -243,6 +268,9 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 	if routed.To == runrecovery.StateEscalateWhale {
 		if used {
 			d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
+			if _, reason := p.breakerRetry(row.ItemID); reason != "" {
+				d.Reason += "; retry refused: " + reason
+			}
 		} else if rearmDenied {
 			d.Reason += "; mechanic returned no verdict (" + strconv.Itoa(len(invalid)) + " infra-invalid ending(s)); it runs again only after the mechanic environment changes, and never after " + strconv.Itoa(MaxInfraInvalidEndings)
 		}

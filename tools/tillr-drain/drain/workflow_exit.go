@@ -234,6 +234,31 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	}
 	if !recorded {
 		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			var retry *internalplanner.BreakerRetry
+			if disposition == runrecovery.StateRetryWithBrief {
+				binding, refusals, err := internalplanner.ReadBreakerBinding(tx.Reader(), d.ItemID)
+				if err != nil {
+					return err
+				}
+				reason := "mechanic dispatch did not record a binding"
+				if d.BreakerBinding != nil {
+					reason = d.BreakerBinding.Mismatch(binding)
+					if reason == "" {
+						if seq := internalplanner.MatchBreakerFinding(v.Findings, refusals); seq != 0 {
+							retry = &internalplanner.BreakerRetry{Binding: *d.BreakerBinding, Findings: v.Findings, RefusalSeq: seq}
+						} else {
+							reason = "no valid structured findings match a refusal in this breaker generation"
+						}
+					}
+				}
+				if retry == nil {
+					v.Diagnosis += "; retry refused: " + reason
+					disposition, err = route(string(runrecovery.StateEscalateWhale), false, false)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			switch disposition {
 			case runrecovery.StateCloseObsolete:
 				_, err := item.Close(ctx, tx, d.ItemID, "obsolete at commit "+v.CommitSHA+": "+v.Diagnosis, item.SeatMechanic, at)
@@ -253,7 +278,7 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 				}
 			}
 			return appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", d.ItemID,
-				internalplanner.BreakerTriage{RunID: rec.RunID, Attempt: d.Attempt, Disposition: disposition, Diagnosis: v.Diagnosis}, at)
+				internalplanner.BreakerTriage{RunID: rec.RunID, Attempt: d.Attempt, Disposition: disposition, Diagnosis: v.Diagnosis, Retry: retry}, at)
 		}); err != nil {
 			return laneOutcome{err: err}
 		}

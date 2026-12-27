@@ -60,6 +60,7 @@
         "drain.base-advanced",
         "drain.base-replay-ended",
         "drain.base-replay-started",
+        "drain.breaker-retry-spent",
         "drain.breaker-triage",
         "drain.breaker-triage-invalid",
         "drain.build-started",

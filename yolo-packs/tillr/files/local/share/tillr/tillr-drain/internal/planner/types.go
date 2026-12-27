@@ -292,7 +292,10 @@ type Decision struct {
 	BreakerTriage     bool                            `json:"breaker_triage,omitempty"`
 	BreakerMayAmend   bool                            `json:"breaker_may_amend,omitempty"`
 	// BreakerEnvironment is the mechanic environment captured when the run was dispatched (D-MC12).
-	BreakerEnvironment  *MechanicEnvironment          `json:"breaker_environment,omitempty"`
+	BreakerEnvironment *MechanicEnvironment `json:"breaker_environment,omitempty"`
+	BreakerBinding     *BreakerBinding      `json:"breaker_binding,omitempty"`
+	BreakerRetryRunID  string               `json:"breaker_retry_run_id,omitempty"`
+
 	BreakerRetryBrief   string                        `json:"breaker_retry_brief,omitempty"`
 	NodeSession         *flowgraph.NodeSessionBinding `json:"node_session,omitempty"`
 	SessionHandoff      string                        `json:"session_handoff,omitempty"`

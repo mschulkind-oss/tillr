@@ -336,6 +336,14 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			}
 		case RefusalVerifyNotDone:
 			payload.VerifyFeedback = candidate.VerifyFeedback
+			payload.UnmetCriteria = candidate.UnmetCriteria
+			if len(payload.UnmetCriteria) == 0 && payload.VerifyFeedback != nil {
+				for _, finding := range payload.VerifyFeedback.Findings {
+					if finding.Criterion != "" {
+						payload.UnmetCriteria = append(payload.UnmetCriteria, finding.Criterion)
+					}
+				}
+			}
 			if candidate.VerifyReplan {
 				payload.Replan = true
 			}

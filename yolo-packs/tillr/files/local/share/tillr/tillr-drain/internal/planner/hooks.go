@@ -60,6 +60,7 @@ type RefusalPayload struct {
 	TickID         string   `json:"tick_id,omitempty"`
 	RedSHA         string   `json:"red_sha,omitempty"`
 	FailingChecks  []string `json:"failing_checks,omitempty"`
+	UnmetCriteria  []string `json:"unmet_criteria,omitempty"`
 	FixerItem      string   `json:"fixer_item,omitempty"`
 	// RepairedChecks names the check IDs a refused fixer item was repairing.
 	RepairedChecks     []storelog.RepairedCheck    `json:"repaired_checks,omitempty"`

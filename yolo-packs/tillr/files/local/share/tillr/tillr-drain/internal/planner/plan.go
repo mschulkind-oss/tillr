@@ -2703,14 +2703,35 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					return nil, nil, p.runRecoveryErr
 				}
 				if !decision.BreakerTriage && policyPkg.IsDispatchAction(decision.Action) {
-					decision.BreakerRetryBrief = p.BreakerRetryBrief(item.ItemID)
-					if decision.BreakerRetryBrief != "" {
+					if t, _ := p.breakerRetry(item.ItemID); t.Retry != nil {
+						decision.BreakerRetryBrief = t.RetryBrief()
+						decision.BreakerRetryRunID = t.RunID
+						decision.BreakerBinding = &t.Retry.Binding
 						resumeNode, reused = 0, nil
+						if decision.BlockConflict == nil {
+							decision.Returned, decision.RetryCandidate = nil, nil
+							decision.NodeBaseSHA = t.Retry.Binding.HeadSHA
+							if w != nil && t.Retry.Binding.HeadSHA != "" {
+								reusedFrom = drainmodel.AttemptFromRunID(item.ItemID, t.Retry.Binding.RunID)
+								for i, stage := range w.Stages {
+									if stage.Access == "write" {
+										resumeNode = i
+										break
+									}
+								}
+								decision.ReusedAttempt = reusedFrom
+								useSplitDonor = false
+							}
+						}
 						if req := decision.RunRequest; req != nil {
 							req.Resume, req.SessionTurn, req.ResumePrompt = false, false, ""
+							req.FreshSession = true
 							decision.WorkerSessionReason = ""
 						}
 					}
+				}
+				if p.runRecoveryErr != nil {
+					return nil, nil, p.runRecoveryErr
 				}
 				conflictWorkflow := false
 				if c := decision.BlockConflict; c != nil && c.WaitingOn == "design" && c.TriageVersion == "" && policyPkg.IsDispatchAction((decision).Action) && decision.RunRequest != nil && decision.RunRequest.Backend != "command" {

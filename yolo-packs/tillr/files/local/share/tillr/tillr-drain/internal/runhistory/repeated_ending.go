@@ -53,8 +53,22 @@ const (
 	DefaultCircuitBreakerMaxTokens             int64 = 15_000_000
 )
 
+// BreakerRefusal is a recorded run refusal and the names a mechanic finding can match.
+type BreakerRefusal struct {
+	Seq         int64
+	RunID       string
+	WriterRunID string   `json:"writer_run_id"`
+	Step        string   `json:"step"`
+	BaseSHA     string   `json:"base_sha"`
+	HeadSHA     string   `json:"head_sha"`
+	Restart     bool     `json:"restart"`
+	Criteria    []string `json:"unmet_criteria"`
+	Checks      []string `json:"failing_checks"`
+}
+
 // CircuitBreakerAttempt is one terminal run attempt of an item, in chronological order.
 type CircuitBreakerAttempt struct {
+	Refusals   []BreakerRefusal
 	RunID      string
 	Attempt    int
 	Seat       string
@@ -86,6 +100,7 @@ type CircuitBreakerReset struct {
 
 // CircuitBreakerState summarizes an item's current-generation retry budget.
 type CircuitBreakerState struct {
+	Refusals       []BreakerRefusal `json:"-"`
 	ItemID         string
 	FailedAttempts int
 	TotalAttempts  int
@@ -226,6 +241,9 @@ func EvaluateCircuitBreaker(itemID string, attempts []CircuitBreakerAttempt, res
 			lastChurnSeat = ""
 			st.DesignChurnBounces = 0
 			continue
+		}
+		if a.Seat != item.SeatMechanic {
+			st.Refusals = append(st.Refusals, a.Refusals...)
 		}
 		if a.Tokens > 0 {
 			st.CumulativeTokens += a.Tokens
@@ -441,6 +459,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 
 	// 2. Read refusal and gate-verdict events for those runs to classify failed attempts.
 	refusalStep := map[string]string{}
+	refusals := map[string][]BreakerRefusal{}
 	refusalCount := map[string]int{}
 	refusalCountKnown := map[string]bool{}
 	gateFailed := map[string]bool{}
@@ -497,6 +516,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			case run.FinishKind:
 				finishSeq[objID] = seq
 			case storelog.RefusalKind:
+				var refusal BreakerRefusal
+				if json.Unmarshal(raw, &refusal) == nil && refusal.Step != "" {
+					refusal.Seq, refusal.RunID = seq, objID
+					refusals[objID] = append(refusals[objID], refusal)
+				}
 				var p struct {
 					Step           string                  `json:"step"`
 					RefusalCauses  []storelog.RefusalCause `json:"refusal_causes"`
@@ -793,6 +817,7 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			strings.EqualFold(strings.TrimSpace(seat), "review")
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
 			RunID:             rr.runID,
+			Refusals:          refusals[rr.runID],
 			Attempt:           attemptNum,
 			Seat:              seat,
 			StartedAt:         rr.startedAt,

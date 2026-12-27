@@ -1,9 +1,11 @@
 package procguard
 
 import (
+	"bufio"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +22,8 @@ const (
 )
 
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
-// whose <pid> is no longer present under /proc and whose live lock (.tillr-live.lock
+// whose <pid> is no longer present under /proc (or whose heavy-proof scratch is
+// unlocked and unreferenced) and whose live lock (.tillr-live.lock
 // or legacy .lock) is not held (with legacy unlocked directories additionally gated by
 // scopedTmpLegacyGrace so recent dirs from older binaries or the mkdir-to-flock window
 // are not unlinked), and /tmp/go-build*,
@@ -169,25 +172,30 @@ func sweepStaleTmpDirsWith(tmpRoot, procRoot string, uid int, ownerUID func(os.F
 			continue
 		}
 		if isScoped {
-			// A PID that still exists owns its directory; check that before the lock, so a
-			// directory whose owner is alive is never reaped on a lock probe alone.
-			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); !os.IsNotExist(err) {
+			_, ownerErr := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid)))
+			ownerGone := os.IsNotExist(ownerErr)
+			heavy := strings.HasPrefix(name, "th-")
+			if !ownerGone && (!heavy || ownerErr != nil) {
 				continue
 			}
-			switch checkScopedTmpLock(path) {
+			lock, files := acquireScopedTmpLocks(path)
+			switch lock {
 			case scopedTmpLockHeld:
 				continue
 			case scopedTmpLockAbsent:
-				if now.Sub(info.ModTime()) < scopedTmpLegacyGrace {
+				if !ownerGone || now.Sub(info.ModTime()) < scopedTmpLegacyGrace {
 					continue
 				}
 			case scopedTmpLockReleased:
-				// Lockfile exists and is unheld: owning process is gone;
-				// owner is gone: remove immediately.
+				if heavy && (runtime.GOOS != "linux" || heavyTmpReferenced(procRoot, path, filepath.Join(resolvedTmpRoot, name), files)) {
+					releaseScopedTmpLocks(files)
+					continue
+				}
 			}
 			if err := os.RemoveAll(path); err != nil {
 				errs = append(errs, err)
 			}
+			releaseScopedTmpLocks(files)
 			continue
 		}
 		if now.Sub(info.ModTime()) < goBuildGrace {
@@ -224,32 +232,35 @@ const (
 	scopedTmpLockReleased
 )
 
-func checkScopedTmpLock(dir string) scopedTmpLock {
-	sawLockFile := false
+// Hold the markers through removal so another sweeper or scratch user cannot
+// acquire them between the proc check and removal.
+func acquireScopedTmpLocks(dir string) (scopedTmpLock, []*os.File) {
+	var locks []*os.File
 	for _, name := range []string{tmpLiveLockName, tmpLegacyLockName} {
-		lockPath := filepath.Join(dir, name)
-		f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR, 0)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return scopedTmpLockHeld
+			releaseScopedTmpLocks(locks)
+			return scopedTmpLockHeld, nil
 		}
-		sawLockFile = true
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			_ = f.Close()
-			return scopedTmpLockHeld
+		locks = append(locks, f)
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			releaseScopedTmpLocks(locks)
+			return scopedTmpLockHeld, nil
 		}
-		if err == nil {
-			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		}
+	}
+	if len(locks) == 0 {
+		return scopedTmpLockAbsent, nil
+	}
+	return scopedTmpLockReleased, locks
+}
+
+func releaseScopedTmpLocks(locks []*os.File) {
+	for _, f := range locks {
 		_ = f.Close()
 	}
-	if sawLockFile {
-		return scopedTmpLockReleased
-	}
-	return scopedTmpLockAbsent
 }
 
 func isAgeGatedTmpName(name string) bool {
@@ -357,4 +368,73 @@ func statOwnerUID(info os.FileInfo) (int, bool) {
 		return 0, false
 	}
 	return int(st.Uid), true
+}
+
+// heavyTmpReferenced treats incomplete proc inspection as a reference. ENOENT is
+// normal for exited processes, closed fds, and links without a target (zombies).
+func heavyTmpReferenced(procRoot, path, resolvedPath string, locks []*os.File) bool {
+	ownLockFDs := make(map[string]bool, len(locks))
+	for _, f := range locks {
+		ownLockFDs[strconv.FormatUint(uint64(f.Fd()), 10)] = true
+	}
+	self := strconv.Itoa(os.Getpid())
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return true
+	}
+	matches := func(target string) bool {
+		target = strings.TrimSuffix(target, " (deleted)")
+		return pathWithinTmpDir(target, path) || pathWithinTmpDir(target, resolvedPath)
+	}
+	linkReferenced := func(path string) bool {
+		target, err := os.Readlink(path)
+		return (err != nil && !os.IsNotExist(err)) || matches(target)
+	}
+	for _, entry := range entries {
+		if pid, err := strconv.Atoi(entry.Name()); err != nil || pid <= 0 {
+			continue
+		}
+		dir := filepath.Join(procRoot, entry.Name())
+		if linkReferenced(filepath.Join(dir, "cwd")) || linkReferenced(filepath.Join(dir, "exe")) {
+			return true
+		}
+		fdDir := filepath.Join(dir, "fd")
+		fds, err := os.ReadDir(fdDir)
+		if err != nil && !os.IsNotExist(err) {
+			return true
+		}
+		for _, fd := range fds {
+			if entry.Name() == self && ownLockFDs[fd.Name()] {
+				continue
+			}
+			if linkReferenced(filepath.Join(fdDir, fd.Name())) {
+				return true
+			}
+		}
+		maps, err := os.Open(filepath.Join(dir, "maps"))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		scan := bufio.NewScanner(maps)
+		for scan.Scan() {
+			line := scan.Text()
+			// The first five fields contain no spaces; the pathname may.
+			for range 5 {
+				_, line, _ = strings.Cut(strings.TrimLeft(line, " "), " ")
+			}
+			target := strings.TrimLeft(line, " ")
+			if matches(target) || matches(strings.ReplaceAll(target, `\012`, "\n")) {
+				_ = maps.Close()
+				return true
+			}
+		}
+		_ = maps.Close()
+		if scan.Err() != nil && !errors.Is(scan.Err(), syscall.ESRCH) {
+			return true
+		}
+	}
+	return false
 }

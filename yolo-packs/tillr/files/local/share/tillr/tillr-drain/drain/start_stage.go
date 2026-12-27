@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/ticketbridge"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -466,6 +467,10 @@ func (l *Loop) stageAssignedRun(ctx context.Context, d Decision, base string, at
 		return nil, false, errRestartPending
 	}
 
+	if ready.BreakerRetryRunID != "" && ready.BlockConflict == nil && ready.BreakerBinding.BaseSHA != "" {
+		base = ready.BreakerBinding.BaseSHA
+	}
+
 	committed, err := l.recordDispatchStaged(ctx, ready, base, requestPath, at)
 	if err != nil {
 		if errors.Is(err, errRestartPending) || stoppedByOperator(ctx, err) || ctx.Err() != nil || isStoreReadFailure(err) || store.IsBusy(err) || l.cfg.Store == "" {
@@ -685,6 +690,19 @@ func (l *Loop) recordDispatchStaged(ctx context.Context, d Decision, base, reque
 				}
 				if exists {
 					return nil
+				}
+				if d.BreakerRetryRunID != "" {
+					reason, err := internalplanner.CheckBreakerRetry(tx.Reader(), d.ItemID, d.BreakerRetryRunID, d.BreakerBinding)
+					if err != nil {
+						return err
+					}
+					if reason != "" {
+						return retractClaim(tx, d, at, true)
+					}
+					spend := internalplanner.BreakerRetrySpent{MechanicRunID: d.BreakerRetryRunID, RetryRunID: d.RunRequest.RunID}
+					if err := appendEffectOn(tx, internalplanner.BreakerRetrySpentKind, "item", d.ItemID, spend, at.UTC()); err != nil {
+						return err
+					}
 				}
 				payload := dispatchStaged{
 					RunID:        d.RunRequest.RunID,

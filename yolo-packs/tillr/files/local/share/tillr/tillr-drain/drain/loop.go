@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/scopelock"
 	"io"
 	"os"
@@ -3019,7 +3020,15 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 	for _, decision := range decisions {
 		endInputs := timeHandoffPhase(ctx, "stage_dispatch_inputs")
 		if decision.ItemID != "" && l.cfg.Store != "" {
+			var retryDenied string
 			if err := l.readStore(ctx, func(r *store.Reader) error {
+				if decision.BreakerRetryRunID != "" {
+					var err error
+					retryDenied, err = internalplanner.CheckBreakerRetry(r, decision.ItemID, decision.BreakerRetryRunID, decision.BreakerBinding)
+					if err != nil || retryDenied != "" {
+						return err
+					}
+				}
 				rev, rerr := item.CurrentEditRevision(r, decision.ItemID)
 				if rerr != nil {
 					return rerr
@@ -3029,6 +3038,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}); err != nil {
 				endInputs()
 				return nil, err
+			}
+			if retryDenied != "" {
+				endInputs()
+				continue
 			}
 		}
 		request := decision.RunRequest
@@ -3107,6 +3120,22 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				return l.holdItemFault(ctx, Candidate{ItemID: request.ItemID, RunID: request.RunID, LaneID: decision.LaneID}, ph.Reason, stepErr.Error())
 			}
 			return l.holdStageFailed(ctx, decision, step, stepErr)
+		}
+		boundRetry := decision.BreakerRetryRunID != "" && decision.BlockConflict == nil
+		if boundRetry && decision.BreakerBinding.HeadSHA != "" {
+			b := decision.BreakerBinding
+			for _, sha := range []string{b.HeadSHA, b.BaseSHA} {
+				if _, err := l.git(ctx, l.cfg.Root, "cat-file", "-e", sha+"^{commit}"); err != nil {
+					if err := failStage("restore reviewed candidate", &lanepool.PreserveHoldError{Reason: ReasonCandidateLost, Err: fmt.Errorf("reviewed candidate %s (base %s) cannot be restored: %w", b.HeadSHA, b.BaseSHA, err)}); err != nil {
+						return nil, err
+					}
+					boundRetry = false
+					break
+				}
+			}
+			if !boundRetry {
+				continue
+			}
 		}
 		endPrepare := timeHandoffPhase(ctx, "stage_prepare")
 		baseSHA := mainSHA
@@ -3404,7 +3433,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				continue
 			}
 			spec.InputPaths = paths
-			if !revertedSession && !freshConflictReturn(decision) && !carriedHeadDropped {
+			if !boundRetry && !revertedSession && !freshConflictReturn(decision) && !carriedHeadDropped {
 				spec.Continue = spec.Continue || (decision.NodeIndex > 0 && !freshRetry && !freshCandidateReturn && decision.RetryCandidate == nil) || decision.WorkflowRestart
 			}
 			if decision.NodeIndex >= 1 && spec.KeptHeadSHA == "" &&
@@ -3647,15 +3676,17 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		}
 		// The blocker advance runs before any preserved-work preparation, so it never
 		// moves spec.BaseSHA after spec.WorktreePrepared is set (D-ORPD2).
-		if handled, rebaseErr := l.advanceStaleWorkflowSpecForLandedBlockers(ctx, &decision, &spec, mainSHA, result); rebaseErr != nil {
-			endPrepare()
-			if holdErr := failStage("advance stale workflow base", rebaseErr); holdErr != nil {
-				return nil, holdErr
+		if !boundRetry {
+			if handled, rebaseErr := l.advanceStaleWorkflowSpecForLandedBlockers(ctx, &decision, &spec, mainSHA, result); rebaseErr != nil {
+				endPrepare()
+				if holdErr := failStage("advance stale workflow base", rebaseErr); holdErr != nil {
+					return nil, holdErr
+				}
+				continue
+			} else if handled {
+				endPrepare()
+				continue
 			}
-			continue
-		} else if handled {
-			endPrepare()
-			continue
 		}
 		retryDonor, retryErr := l.operatorRetryDonor(ctx, &decision, &spec, freshCandidateRetry, freshCandidateReturn, revertedSession)
 		if retryErr != nil {
@@ -3665,7 +3696,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			continue
 		}
 		applyPreserved := retryDonor != nil || spec.Continue || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil
-		if !l.nonLanding && applyPreserved && (retryDonor != nil || (!freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
+		if !boundRetry && !l.nonLanding && applyPreserved && (retryDonor != nil || (!freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
 			(spec.KeptHeadSHA == "" || spec.KeptHeadSHA == spec.BaseSHA))) {
 			prevRun := spec.PreviousRunID
 			if prevRun == "" {
@@ -3756,6 +3787,16 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
+		if boundRetry {
+			b := decision.BreakerBinding
+			spec.KeptHeadSHA, spec.KeptItemBaseSHA = b.HeadSHA, b.BaseSHA
+			spec.Continue, spec.WorktreePrepared, spec.RestartResetTo = false, false, ""
+			spec.BaseSHA = mainSHA
+			if b.HeadSHA != "" {
+				spec.BaseSHA = b.BaseSHA
+			}
+			spec.SessionID = ""
+		}
 		endPrepare()
 		endStageLane := timeHandoffPhase(ctx, "stage_lane")
 		observation, observeErr := pipelineStart(l.cfg.Root, spec.RunID, "stage")
@@ -3767,7 +3808,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			continue
 		}
 		err := l.stageLane(ctx, spec)
-		if refusal := asLaneRefusal(err); refusal != nil && refusal.Reason == ReasonStaleBase {
+		if refusal := asLaneRefusal(err); !boundRetry && refusal != nil && refusal.Reason == ReasonStaleBase {
 			// The lane's base predates a landed dependency and the drain is the mover:
 			// restage it onto that dependency now and stage again. A conflict is routed
 			// by the rebase itself; a failure that remains is held with its clear command.

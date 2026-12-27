@@ -3313,6 +3313,13 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err := carryReturnedNodeInputs(tx, d); err != nil {
 				return err
 			}
+			if d.BreakerTriage {
+				binding, _, err := internalplanner.ReadBreakerBinding(tx.Reader(), d.ItemID)
+				if err != nil {
+					return err
+				}
+				d.BreakerBinding = &binding
+			}
 			work = &pendingWork{Decision: d, BaseSHA: base, Owner: owner, LoopID: l.currentSessionID()}
 			nodes = parallelNodes(d)
 			keep := make(map[string]bool, len(nodes))

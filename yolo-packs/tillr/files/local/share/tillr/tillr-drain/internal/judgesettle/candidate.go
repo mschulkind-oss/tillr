@@ -49,6 +49,7 @@ type Candidate struct {
 	// TrunkMoved is set when the D-GP18 undeclared-at-tip path rebased the lane onto the tip.
 	TrunkMoved     bool            `json:"-"`
 	VerifyFeedback *VerifyFeedback `json:"-"`
+	UnmetCriteria  []string        `json:"-"`
 	// PieceScope is set on a fence refusal of a piece that wrote outside its own
 	// write_scope but inside its item's: the session names the piece to run again, and
 	// the refusal records the escaped paths (drain/verify_return.go).
