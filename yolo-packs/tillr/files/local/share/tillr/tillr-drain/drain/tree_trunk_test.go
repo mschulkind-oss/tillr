@@ -130,13 +130,13 @@ func TestAcquittedTreeItemReturnsOnlyAfterItsFixerLands(t *testing.T) {
 }
 
 func TestAcquittedAuthorizedRetryIsNotChargedOrStranded(t *testing.T) {
-	f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := git(t, f.root, "rev-parse", "main")
 	steps := &trunkSteps{ProcessSteps: f.steps(t, always(t, "original-red", 1), always(t, "land", 0), always(t, "verdict", 0))}
-	// The first failure goes back to its worker; the identical second one waits on the whale.
+	// The first failure goes back to its worker; the identical second one has a typed no-policy hold.
 	first, err := runTrunkLoop(t, f, steps, io.Discard)
-	if err != nil || first.Rejected != 2 || !strings.Contains(first.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
+	if err != nil || first.Rejected != 2 || !strings.Contains(first.Detail, "item_041 (no-policy)") {
 		t.Fatalf("first=%+v err=%v", first, err)
 	}
 	charged := len(eventsOf(t, f.store))
@@ -164,7 +164,8 @@ func TestAcquittedAuthorizedRetryIsNotChargedOrStranded(t *testing.T) {
 			t.Fatalf("acquitted retry charged: %s %s", e.Kind, e.Payload)
 		}
 	}
-	legacyItemState(t, f.store, drain.TrunkFixerID(base), "landed")
+	closeFixtureItem(t, f.store, drain.TrunkFixerID(base))
+	git(t, f.root, "commit", "--allow-empty", "-m", "repaired trunk")
 	steps.GateProgram = always(t, "repaired", 0)
 	third, err := runTrunkLoop(t, f, steps, io.Discard)
 	if err != nil || third.Dispatched != 0 || third.Candidates != 1 || third.Landed != 1 {
@@ -173,7 +174,7 @@ func TestAcquittedAuthorizedRetryIsNotChargedOrStranded(t *testing.T) {
 }
 
 func TestAcquittedPredecessorDoesNotBecomeASecondFailure(t *testing.T) {
-	f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	base := git(t, f.root, "rev-parse", "main")
 	steps := &trunkSteps{ProcessSteps: f.steps(t, stub(t, "gate", failingTreeGateBody), always(t, "land", 0), always(t, "verdict", 0)),
@@ -182,10 +183,11 @@ func TestAcquittedPredecessorDoesNotBecomeASecondFailure(t *testing.T) {
 	if err != nil || first.TrunkAcquitted != 1 || first.Rejected != 0 || first.RefusedSteps[drain.RefusalGate] != 0 {
 		t.Fatalf("first=%+v err=%v", first, err)
 	}
-	legacyItemState(t, f.store, drain.TrunkFixerID(base), "landed")
+	closeFixtureItem(t, f.store, drain.TrunkFixerID(base))
+	git(t, f.root, "commit", "--allow-empty", "-m", "repaired trunk")
 	// A fixer may repair an input the item's next decision reads. That makes
 	// this decision a readmission, but cannot turn acquittal into a failed run.
-	fixtureAt(t, f.store, itemRecordFenced("item_041", "blocked", "", []string{"candidate.txt", "src/"}))
+	fixtureAt(t, f.store, itemRecordFenced("item_041", "in-queue", "", []string{"candidate.txt", "src/"}))
 	steps.ProcessSteps.GateProgram = always(t, "own-red", 1)
 	steps.replays = nil
 	second, err := runTrunkLoop(t, f, steps, io.Discard)

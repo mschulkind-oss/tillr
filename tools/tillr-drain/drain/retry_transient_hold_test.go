@@ -208,8 +208,8 @@ func TestDrainRetryClearsSettleFailedWithUnfinishedCandidateLessWork(t *testing.
 	}
 	retryID := seedActiveRetryWithoutClearingFault(t, f, "item-a", runID, now.Add(2*time.Second))
 
-	planned := mustPlan(t, l)
-	if len(planned) == 0 || planned[0].decision.Action != ActionRetry || planned[0].decision.RetryID != retryID || planned[0].decision.SupersedesRunID != runID {
+	planned := planEntryFor(t, l, "item-a")
+	if planned.decision.Action != ActionRetry || planned.decision.RetryID != retryID || planned.decision.SupersedesRunID != runID {
 		t.Fatalf("plan with candidate-less pendingWork = %+v, want ActionRetry superseding %s", planned, runID)
 	}
 	row := whyRowForItemInFixture(t, f, l, "item-a")
@@ -217,7 +217,7 @@ func TestDrainRetryClearsSettleFailedWithUnfinishedCandidateLessWork(t *testing.
 		t.Fatalf("why with candidate-less pendingWork = %+v, want operator retry", row)
 	}
 
-	ok, _, err := l.applyPlan(ctx, planned[0], base, now.Add(3*time.Second))
+	ok, _, err := l.applyPlan(ctx, planned, base, now.Add(3*time.Second))
 	if err != nil || !ok {
 		t.Fatalf("applyPlan(ActionRetry) with candidate-less pendingWork: ok=%v err=%v", ok, err)
 	}

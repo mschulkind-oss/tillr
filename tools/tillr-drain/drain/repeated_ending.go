@@ -19,11 +19,11 @@ import (
 type secondFailure struct {
 	WorkerSession                     *WorkerSession
 	itemID, outcomeRun, current, text string
-	// noDesignSeat is a policy that names no design seat: no seat can diagnose the repeat,
-	// so it is the owner's (the policy is the owner's to change).
+	// noDesignSeat records that the policy cannot diagnose the repeat; the planner projects
+	// the route as no-policy so changing policy is the concrete next action.
 	noDesignSeat bool
-	// forceOwner routes to the operator whatever the policy and the item's block hold: a
-	// conflict after a conflict restart (D-JL12).
+	// forceOwner preserves the post-restart conflict as an escalation input; RouteEscalation
+	// still keeps the resulting record on the typed design route (D-JL12).
 	forceOwner bool
 }
 
@@ -314,23 +314,18 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 		if err != nil {
 			return err
 		}
-		// Requests have no block by design; route them to design to amend or split
-		// via obstacle_amendment.go. Items without a block remain on the same typed
-		// design route so a missing seat becomes no-policy rather than a whale hold.
-		if !isRequest || sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
-			if isRequest {
-				if !strings.Contains(c.Text, "tillr drain retry") {
-					cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)
-					if err != nil {
-						return err
-					}
-					c.Text += "\n\nThis item is a filed request with no document block; clear the hold and deliver a revised instruction in the next run's brief with: " + cmd
-				}
-			} else {
-				c.Text += "\n\nNo item block reference is recorded; the owner must supply one before a design amendment."
+		// A repeat stays on the design route. A policy with no design seat is projected by
+		// conflictDecision as no-policy; a conflict never invents a whale hold.
+		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
+		c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
+		if isRequest && !strings.Contains(c.Text, "tillr drain retry") {
+			cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)
+			if err != nil {
+				return err
 			}
-		} else {
-			c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
+			c.Text += "\n\nThis item is a filed request with no document block; clear the hold and deliver a revised instruction in the next run's brief with: " + cmd
+		} else if !isRequest {
+			c.Text += "\n\nNo item block reference is recorded; the design seat must supply one from the settled request or record a contextualized owner question."
 		}
 	} else if sf.forceOwner {
 		route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})

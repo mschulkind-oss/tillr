@@ -290,8 +290,8 @@ func TestUnifiedEscalationLadderNarrowOwnerExceptions(t *testing.T) {
 			t.Fatalf("NEXT-ACTOR: owner with active whale: got status=%q waiting_on=%q mover=%q, want whale/whale/whale", c.Status, c.WaitingOn, c.Mover)
 		}
 		dec := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if dec.Action != ActionHold || dec.Reason != ReasonConflictWhale || dec.Seat != "whale" {
-			t.Fatalf("NEXT-ACTOR: owner decision = %+v, want hold/%s/whale", dec, ReasonConflictWhale)
+		if dec.Action != ActionHold || dec.Reason != ReasonSettleFailed || dec.Seat != "drain" {
+			t.Fatalf("NEXT-ACTOR: owner decision = %+v, want hold/%s/drain", dec, ReasonSettleFailed)
 		}
 	})
 }

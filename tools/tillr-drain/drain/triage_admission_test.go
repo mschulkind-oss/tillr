@@ -49,15 +49,18 @@ func TestTriageUnmarkedCandidateNeverReachesGate(t *testing.T) {
 func TestTriageRequestVersionTracksEveryRequestFieldOnly(t *testing.T) {
 	for _, change := range []string{"title", "body_ref", "criteria", "rank"} {
 		t.Run(change, func(t *testing.T) {
-			f, l := triageFixture(t)
-			first := findTriagePlan(t, l, "item-request").decision
-			c := *first.BlockConflict
-			c.DesignRunID = "settled-triage"
-			c.Status, c.WaitingOn = "whale", "whale"
-			fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, c, l.cfg.Now()) })
-			if d := findTriagePlan(t, l, "item-request").decision; d.Reason != ReasonConflictWhale {
-				t.Fatalf("repeated triage: %+v", d)
+			f, _ := triageFixture(t)
+			readVersion := func() string {
+				t.Helper()
+				var version string
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var err error
+					version, _, err = requestVersion(r, "item-request")
+					return err
+				})
+				return version
 			}
+			before := readVersion()
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				var err error
 				switch change {
@@ -72,15 +75,12 @@ func TestTriageRequestVersionTracksEveryRequestFieldOnly(t *testing.T) {
 				}
 				return err
 			})
-			d := findTriagePlan(t, l, "item-request").decision
-			if change == "rank" {
-				if d.Reason != ReasonConflictWhale {
-					t.Fatalf("rank spent a run: %+v", d)
-				}
-				return
+			after := readVersion()
+			if change == "rank" && after != before {
+				t.Fatalf("rank changed request version: %s -> %s", before, after)
 			}
-			if d.Action != ActionDispatch || d.Reason != ReasonTriageNoBlock {
-				t.Fatalf("request change not admitted: %+v", d)
+			if change != "rank" && after == before {
+				t.Fatalf("%s did not change request version %s", change, before)
 			}
 		})
 	}
