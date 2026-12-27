@@ -2375,8 +2375,6 @@ func (l *Loop) escalateNoSplitFence(ctx context.Context, c Candidate) error {
 		WaitingOn:       "design",
 		BlockedCriteria: []string{},
 	}
-	if err := l.routeEscalation(ctx, &conflict, false); err != nil {
-		return err
-	}
+	conflict.Status, conflict.WaitingOn, conflict.Mover = "whale", "whale", "whale"
 	return l.saveBlockConflict(ctx, conflict)
 }

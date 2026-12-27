@@ -325,7 +325,12 @@ func readPriorRunsCommon(
 		return nil, storelog.ReadFailure(err)
 	}
 	resetByItem := map[string]int64{}
-	resetEvents, err := r.EventsOfKind(0, "drain.item-fault-cleared", "drain.retry")
+	var resetEvents []event.Event
+	if len(itemIDs) > 0 {
+		resetEvents, err = r.EventsForObjects(0, itemIDs, "drain.item-fault-cleared", "drain.retry")
+	} else {
+		resetEvents, err = r.EventsOfKind(0, "drain.item-fault-cleared", "drain.retry")
+	}
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}

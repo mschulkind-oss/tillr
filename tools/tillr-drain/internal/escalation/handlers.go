@@ -68,10 +68,10 @@ func NoSplitFenceRemedy(itemID, intakeSource string) string {
 }
 
 // BoundaryNoSplitPresentation is how a boundary-scope-escape hold reads once the
-// design seat has answered SPLIT-ANSWER: no-split. It remains with design to resolve
-// from settled policy or record a contextualized OQ-*; it never becomes a direct owner hold.
-// intakeSource is the item's intake_source (empty when unknown); see NoSplitFenceRemedy.
-func BoundaryNoSplitPresentation(_ Route, itemID, intakeSource string) (class, where, mover string) {
+// design seat has answered SPLIT-ANSWER: no-split. The recorded answer has exhausted
+// the design route, so the hold belongs to the whale. intakeSource is the item's
+// intake_source (empty when unknown); see NoSplitFenceRemedy.
+func BoundaryNoSplitPresentation(itemID, intakeSource string) (class, where, mover string) {
 	fix := NoSplitFenceRemedy(itemID, intakeSource)
-	return "waits on work", "fence", "design; " + fix + "; record a contextualized OQ-* for any genuine owner decision"
+	return "waits on work", "fence", "whale; " + fix + "; record a contextualized OQ-* for any genuine owner decision"
 }

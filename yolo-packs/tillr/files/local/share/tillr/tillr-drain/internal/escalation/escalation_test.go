@@ -82,30 +82,24 @@ func TestHandlerRefBoundRejectsNilAndNonFunctions(t *testing.T) {
 	}
 }
 
-func TestBoundaryNoSplitPresentationFollowsTheLadder(t *testing.T) {
-	class, _, mover := BoundaryNoSplitPresentation(RouteEscalation(Input{Whale: true}), "item-x", "")
-	if class != "waits on work" || !strings.HasPrefix(mover, "design; ") || !strings.Contains(mover, "OQ-*") {
-		t.Errorf("whale active: %q, %q", class, mover)
-	}
-	class, _, mover = BoundaryNoSplitPresentation(RouteEscalation(Input{}), "item-x", "")
-	if class != "waits on work" || !strings.HasPrefix(mover, "design; ") || !strings.Contains(mover, "tillr drain retry --item item-x") {
-		t.Errorf("no whale: %q, %q", class, mover)
+func TestBoundaryNoSplitPresentationIsWhaleHold(t *testing.T) {
+	class, _, mover := BoundaryNoSplitPresentation("item-x", "")
+	if class != "waits on work" || !strings.HasPrefix(mover, "whale; ") || !strings.Contains(mover, "OQ-*") {
+		t.Errorf("no-split hold: %q, %q", class, mover)
 	}
 }
 
 func TestBoundaryNoSplitRemedyNeverNamesApplyForSyncItems(t *testing.T) {
 	for _, src := range []string{intakemeta.SyncDesign, intakemeta.SyncPlan} {
-		for _, whale := range []bool{true, false} {
-			_, _, mover := BoundaryNoSplitPresentation(RouteEscalation(Input{Whale: whale}), "item-s", src)
-			if strings.Contains(mover, "tillr item apply") || strings.Contains(mover, "allowed_paths") {
-				t.Errorf("%s whale=%v: remedy names apply or allowed_paths: %q", src, whale, mover)
-			}
-			if !strings.Contains(mover, "tillr:item directive") || !strings.Contains(mover, "tillr drain retry --item item-s") {
-				t.Errorf("%s whale=%v: remedy lacks directive or retry: %q", src, whale, mover)
-			}
+		_, _, mover := BoundaryNoSplitPresentation("item-s", src)
+		if strings.Contains(mover, "tillr item apply") || strings.Contains(mover, "allowed_paths") {
+			t.Errorf("%s: remedy names apply or allowed_paths: %q", src, mover)
+		}
+		if !strings.Contains(mover, "tillr:item directive") || !strings.Contains(mover, "tillr drain retry --item item-s") {
+			t.Errorf("%s: remedy lacks directive or retry: %q", src, mover)
 		}
 	}
-	_, _, mover := BoundaryNoSplitPresentation(RouteEscalation(Input{}), "item-r", intakemeta.Request)
+	_, _, mover := BoundaryNoSplitPresentation("item-r", intakemeta.Request)
 	if !strings.Contains(mover, "tillr item apply") {
 		t.Errorf("request item keeps the apply remedy: %q", mover)
 	}

@@ -837,8 +837,7 @@ func LaneWaitHolders(offered []string, express bool, busy map[string]bool, works
 }
 
 // RouteBoundaryNoSplit presents a boundary-scope-escape hold whose design answer was
-// SPLIT-ANSWER: no-split on the unified ladder: the whale when one is attached, the
-// owner otherwise. ok is false for any other hold.
+// SPLIT-ANSWER: no-split as a whale hold. ok is false for any other hold.
 func RouteBoundaryNoSplit(r *store.Reader, d planner.Decision, noSplit map[string]item.SplitCall) (class, where, mover string, ok bool, err error) {
 	if d.Reason != drainmodel.ReasonBoundaryScopeEscape {
 		return "", "", "", false, nil
@@ -846,15 +845,11 @@ func RouteBoundaryNoSplit(r *store.Reader, d planner.Decision, noSplit map[strin
 	if _, answered := noSplit[d.ItemID]; !answered {
 		return "", "", "", false, nil
 	}
-	whale, err := escalation.WhaleActiveInReader(r)
-	if err != nil {
-		return "", "", "", false, err
-	}
 	intakeSource, err := ItemIntakeSource(r, d.ItemID)
 	if err != nil {
 		return "", "", "", false, err
 	}
-	class, where, mover = escalation.BoundaryNoSplitPresentation(escalation.RouteEscalation(escalation.Input{Whale: whale}), d.ItemID, intakeSource)
+	class, where, mover = escalation.BoundaryNoSplitPresentation(d.ItemID, intakeSource)
 	return class, where, mover, true, nil
 }
 
