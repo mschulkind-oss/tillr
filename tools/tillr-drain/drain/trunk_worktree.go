@@ -38,6 +38,18 @@ func (l *Loop) observeTrunkCoreWorktree(ctx context.Context) error {
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		var unchanged int
+		if err := tx.QueryRow(`SELECT EXISTS(
+			SELECT 1 FROM events e
+			WHERE e.kind=? AND e.object_id=?
+			  AND e.seq=(SELECT MAX(seq) FROM events WHERE kind=? AND object_id=?)
+			  AND json_extract(e.payload,'$.worktree')=?
+		)`, trunkCoreWorktreeKind, config, trunkCoreWorktreeKind, config, worktree).Scan(&unchanged); err != nil {
+			return err
+		}
+		if unchanged != 0 {
+			return nil
+		}
 		_, err := tx.Append(event.Event{Kind: trunkCoreWorktreeKind, ObjectType: "repository", ObjectID: &config, Payload: body, At: l.cfg.Now()})
 		return err
 	})

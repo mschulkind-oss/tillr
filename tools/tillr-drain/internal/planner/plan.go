@@ -5594,11 +5594,21 @@ func producingWriteStage(w *flowgraph.Workflow, idx int) (int, bool) {
 
 func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 	latest := p.Latest[itemID]
-	if latest == "" || !p.mayBeARetry(itemID) {
+	recovered := latest == ""
+	if recovered {
+		latest = p.History.recoveredGateRefusalByItem[itemID]
+	}
+	if latest == "" || (!recovered && !p.mayBeARetry(itemID)) {
 		return nil
 	}
 	reason := p.retryHoldReason(itemID)
+	if recovered {
+		reason = p.History.Refusals[latest]
+	}
 	cause, ok := runhistory.ReturnedReasons[reason]
+	if recovered && reason == runhistory.RefusalGate {
+		cause, ok = runhistory.RefusalGate, true
+	}
 	e := p.History.Endings[latest]
 	if reason == runhistory.ReasonEvalFailed && e.Step == reason && (e.WorkerSession != nil || e.Evidence != "") {
 		cause, ok = reason, true
@@ -8589,21 +8599,22 @@ func activeLeasesExcept(r *store.Reader, now time.Time, lanes []string, exceptLa
 // is known at all, whether it has ever been in progress, and what the loop recorded about a
 // run's outcome.
 type runHistory struct {
-	Known                  map[string]bool
-	RanBefore              map[string]bool
-	verdictsWithdrawnSeq   map[string]int64
-	ReopenedAfterRun       map[string]bool
-	waitReleases           map[string]string
-	Judged                 map[string]bool
-	Refusals               map[string]string
-	judgeHolds             map[string]string
-	GateResults            map[string]string
-	Endings                map[string]RefusalPayload
-	ObstacleCalls          map[string]*flowgraph.WorkerSession
-	JudgeWriters           map[string]string
-	ObstacleEndings        map[string]obstacles.Hold
-	missingWorktreeSettled map[string]bool
-	workflowReleased       map[string]bool
+	Known                      map[string]bool
+	RanBefore                  map[string]bool
+	verdictsWithdrawnSeq       map[string]int64
+	ReopenedAfterRun           map[string]bool
+	waitReleases               map[string]string
+	Judged                     map[string]bool
+	Refusals                   map[string]string
+	recoveredGateRefusalByItem map[string]string
+	judgeHolds                 map[string]string
+	GateResults                map[string]string
+	Endings                    map[string]RefusalPayload
+	ObstacleCalls              map[string]*flowgraph.WorkerSession
+	JudgeWriters               map[string]string
+	ObstacleEndings            map[string]obstacles.Hold
+	missingWorktreeSettled     map[string]bool
+	workflowReleased           map[string]bool
 	// parkedLandRuns are the returned runs whose land call the loop answered and has not
 	// yet delivered or closed: the resume of such a run continues its attempt.
 	parkedLandRuns map[string]bool
@@ -8712,7 +8723,7 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 	history := runHistory{
 		Known: map[string]bool{}, RanBefore: map[string]bool{}, Judged: map[string]bool{}, waitReleases: map[string]string{},
 		verdictsWithdrawnSeq: map[string]int64{}, ReopenedAfterRun: map[string]bool{},
-		Refusals: map[string]string{}, judgeHolds: map[string]string{}, GateResults: map[string]string{},
+		Refusals: map[string]string{}, recoveredGateRefusalByItem: map[string]string{}, judgeHolds: map[string]string{}, GateResults: map[string]string{},
 		Endings: map[string]RefusalPayload{}, ObstacleCalls: map[string]*flowgraph.WorkerSession{}, JudgeWriters: map[string]string{}, ObstacleEndings: map[string]obstacles.Hold{},
 		missingWorktreeSettled: map[string]bool{},
 		workflowReleased:       map[string]bool{},
@@ -8790,9 +8801,16 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 			if err := json.Unmarshal(e.Payload, &payload); err == nil && payload.Step != "" && payload.Step != "judge-grant-absent" {
 				history.Refusals[*e.ObjectID] = payload.Step
 				history.Endings[*e.ObjectID] = payload.RefusalPayload
+				if payload.ItemID != "" && payload.Step == runhistory.RefusalGate && payload.WorkerSession != nil {
+					history.recoveredGateRefusalByItem[payload.ItemID] = *e.ObjectID
+				}
 				if payload.WriterRunID != "" {
 					history.JudgeWriters[*e.ObjectID] = payload.WriterRunID
-					history.judgeHolds[payload.WriterRunID] = payload.Step
+					holdReason := payload.Step
+					if holdReason == runhistory.RefusalGate {
+						holdReason = drainmodel.ReasonGateFailed
+					}
+					history.judgeHolds[payload.WriterRunID] = holdReason
 					if payload.WorkerSession != nil || payload.Evidence != "" {
 						history.Endings[payload.WriterRunID] = payload.RefusalPayload
 					}

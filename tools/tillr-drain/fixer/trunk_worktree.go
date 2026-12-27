@@ -18,13 +18,16 @@ func CheckCoreWorktreeConfig(ctx context.Context, root string) (configPath, work
 	if err != nil {
 		return "", "", false, err
 	}
-	if raw, err := os.ReadFile(filepath.Join(absRoot, ".git", "config")); err == nil {
+	configPath = filepath.Join(absRoot, ".git", "config")
+	if raw, err := os.ReadFile(configPath); err == nil {
 		if !bytes.Contains(bytes.ToLower(raw), []byte("worktree")) {
 			return "", "", false, nil
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", absRoot, "--work-tree="+absRoot,
-		"config", "--local", "--no-includes", "--show-origin", "--null", "--get", "core.worktree")
+	// Read the shared config as a file. Discovering it as a repository config can
+	// make Git chdir to the stale core.worktree value before this observation.
+	cmd := exec.CommandContext(ctx, "git", "config", "--file", configPath,
+		"--no-includes", "--show-origin", "--null", "--get", "core.worktree")
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError

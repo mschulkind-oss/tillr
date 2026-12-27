@@ -470,14 +470,10 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 			return false, Candidate{}, nil
 		}
 	}
-	stampCand := Candidate{
-		ItemID:   c.ItemID,
-		LaneID:   c.LaneID,
-		RunID:    c.RunID,
-		Worktree: c.Worktree,
-		BaseSHA:  c.BaseSHA,
-		HeadSHA:  stampHead,
-	}
+	// Keep the workflow's writer/producer provenance on the stamped candidate so
+	// a recovered gate refusal can return to the writer rather than starting plan.
+	stampCand := c
+	stampCand.HeadSHA = stampHead
 	if !changed {
 		if priorChecks := gateFailingChecksForCandidate(RunDir(l.cfg.Root, stampCand.RunID), stampCand, l.cfg.Root); len(priorChecks) > 0 {
 			stampCand.RequiredFailures = priorChecks

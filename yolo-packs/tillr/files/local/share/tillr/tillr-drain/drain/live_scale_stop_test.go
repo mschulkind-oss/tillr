@@ -298,8 +298,9 @@ while [ ! -f "$FRESH_LANES_TEST/$TILLR_RUN_ID.release" ] && [ ! -f "$FRESH_LANES
 }
 
 func TestStartupLaneProvenanceForDefaultZeroNegativeAndInPlaceRestart(t *testing.T) {
-	// An owner's exported lane target would win over the default this case asserts; t.Setenv
-	// restores the original value when the case ends.
+	// Isolate owner defaults so this case exercises the built-in lane target, not a local
+	// drain.json or exported lane target. t.Setenv restores the environment afterwards.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("TILLR_DRAIN_LANES", "")
 	os.Unsetenv("TILLR_DRAIN_LANES")
 	f := newLoopFixture(t, stub(t, "noop-worker", `printf 'RESULT: done\n'`))

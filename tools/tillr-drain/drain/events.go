@@ -491,7 +491,14 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	var landingAnswer *landingAnswerPublication
-	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
+	var refusalBody any = payload
+	if writerRunID := judgeWriterRun(candidate); writerRunID != "" && writerRunID != candidate.RunID {
+		refusalBody = struct {
+			refusalPayload
+			WriterRunID string `json:"writer_run_id"`
+		}{refusalPayload: payload, WriterRunID: writerRunID}
+	}
+	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, refusalBody, at, func(tx *store.Tx) error {
 		if signalA != nil {
 			return appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", candidate.ItemID, *signalA, at)
 		}

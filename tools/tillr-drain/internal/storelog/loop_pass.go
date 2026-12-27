@@ -240,9 +240,9 @@ type LoopPassParams struct {
 // at least LoopPassInterval has elapsed since LastLoopPassAt. A failed write is logged
 // and never stops or fails the pass.
 func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
-	if ctx.Err() != nil {
-		return time.Time{}, false
-	}
+	// The pass has finished by the time telemetry is written. A stop that cancelled
+	// the pass must not erase the completed pass's timing record.
+	ctx = context.WithoutCancel(ctx)
 	var (
 		at         time.Time
 		wallMS     int64

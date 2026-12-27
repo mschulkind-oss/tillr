@@ -4308,6 +4308,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			end()
 		}
 	}()
+	// The actor-free pass used by standalone consumers has no trunk-proof actor to
+	// observe the shared config. Record the hazard before later Git safety checks fail.
+	if !l.actorsActive() {
+		if err := l.observeTrunkCoreWorktree(ctx); err != nil {
+			l.reportf("loop: could not record trunk core.worktree observation: %v\n", err)
+		}
+	}
 	if !l.nonLanding {
 		if err := l.timePassPhase("resolve_proved_fixers", func() error { return l.resolveProvedFixers(ctx) }); err != nil {
 			return "", err

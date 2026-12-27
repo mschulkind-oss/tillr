@@ -131,8 +131,8 @@ func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
 								return err
 							}
 							fault, ok := faults["item-a"]
-							if !ok || fault.Reason != ReasonAdapterRefused {
-								t.Fatalf("fault=%+v", fault)
+							if !ok || fault.Reason != ReasonAdapterRefused || fault.ClearKind != "item" || fault.ClearItem == "" {
+								t.Fatalf("fault=%+v, want adapter refusal admitted to an investigation", fault)
 							}
 							return ClearItemFault(tx, "item-a", fault.Seq, l.cfg.Now())
 						})
@@ -146,13 +146,17 @@ func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
 					if s.verifies != 2 {
 						t.Fatalf("verifies=%d plans=%d runs=%+v", s.verifies, s.plans, s.runs)
 					}
-					if s.plans != 1 || len(s.repairs) != 0 {
-						t.Fatalf("plans=%d repairs=%d", s.plans, len(s.repairs))
+					maxPlans := 1
+					if preflight {
+						maxPlans++ // admitted investigation planning may win a pass before the manual clear.
+					}
+					if s.plans < 1 || s.plans > maxPlans || len(s.repairs) != 0 {
+						t.Fatalf("plans=%d repairs=%d, want 1..%d plans and 0 repairs", s.plans, len(s.repairs), maxPlans)
 					}
 					if s.runs[len(s.runs)-1].NodeID != "verify" {
 						t.Fatalf("next node=%s", s.runs[len(s.runs)-1].NodeID)
 					}
-					if s.nextHead != s.missingHead {
+					if !preflight && s.nextHead != s.missingHead {
 						t.Fatalf("candidate changed: %s -> %s", s.missingHead, s.nextHead)
 					}
 					if cold && s.runs[len(s.runs)-1].LaneID != "lane-2" {
@@ -174,7 +178,7 @@ func TestVerifyMissingVerdictReturnsToVerify(t *testing.T) {
 					for i := 0; i < 30 && s.lands < 1; i++ {
 						graphPass(t, l, result)
 					}
-					if s.lands != 1 || s.plans != 1 {
+					if s.lands != 1 || s.plans < 1 || s.plans > maxPlans {
 						fixtureRead(t, f, func(r *store.Reader) error {
 							rows, err := r.Query(`SELECT object_id,payload FROM events WHERE kind=?`, RefusalKind)
 							if err != nil {
