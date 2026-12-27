@@ -128,6 +128,16 @@ type State struct {
 	TrunkGen atomic.Int64
 	GCGen    atomic.Int64
 
+	// DocsDirty is set by a document-originated sync wake (a watched file or a
+	// docs.changed notification). The sync actor consumes it and always runs,
+	// because a file edit leaves no store event or trunk move to compare.
+	DocsDirty atomic.Bool
+
+	// syncInputsMu guards syncInputs, the actionable store head and trunk tip that
+	// the last completed sync step read.
+	syncInputsMu sync.Mutex
+	syncInputs   SyncInputs
+
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep SweepMark
 	GCSweep    GCSweepMark
@@ -190,6 +200,34 @@ func (s *State) SignalSync() {
 	ch := s.Sync.Wake
 	s.cacheMu.RUnlock()
 	gateland.SignalWake(ch)
+}
+
+// SyncInputs records the planner inputs a completed sync step read.
+type SyncInputs struct {
+	Known     bool
+	ActionSeq int64
+	Trunk     string
+}
+
+// SetSyncInputs records the inputs of a completed sync step.
+func (s *State) SetSyncInputs(in SyncInputs) {
+	s.syncInputsMu.Lock()
+	s.syncInputs = in
+	s.syncInputsMu.Unlock()
+}
+
+// SyncInputsSnapshot returns the inputs recorded by the last completed sync step.
+func (s *State) SyncInputsSnapshot() SyncInputs {
+	s.syncInputsMu.Lock()
+	defer s.syncInputsMu.Unlock()
+	return s.syncInputs
+}
+
+// SignalDocsSync marks a document change and wakes the sync actor, which must
+// then run rather than skip on unchanged store and trunk inputs.
+func (s *State) SignalDocsSync() {
+	s.DocsDirty.Store(true)
+	s.SignalSync()
 }
 
 // SignalTrunkProof wakes the trunk-proof actor.

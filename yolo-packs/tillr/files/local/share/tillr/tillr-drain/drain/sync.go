@@ -327,7 +327,7 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 					case <-debounce.C:
 						if pending {
 							pending = false
-							l.signalSyncWake()
+							l.actors.SignalDocsSync()
 						}
 					}
 				}
@@ -358,13 +358,24 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if fromFallback && l.syncIdleFallbackUnchanged(actorCtx) && !l.quotaPoolDue(actorCtx) {
 				return
 			}
+			// A docs-originated wake (DocsDirty) always runs. Any other explicit
+			// wake that changed no store, trunk, or question-index input is a
+			// duplicate and returns here.
+			if !fromFallback && !l.actors.DocsDirty.Load() && !l.quotaPoolDue(actorCtx) && l.syncWakeUnchanged(actorCtx) {
+				return
+			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
 			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
+			actionSeq, actionErr := l.actionableEventHead(actorCtx)
+			l.actors.DocsDirty.Store(false)
 			if err := l.runSyncStep(actorCtx, result, false); err != nil {
 				l.reportActorError(actorCtx, "sync", err)
 				return
+			}
+			if actionErr == nil {
+				l.actors.SetSyncInputs(bgactors.SyncInputs{Known: true, ActionSeq: actionSeq, Trunk: l.syncedTrunkSHA()})
 			}
 			if watcher != nil {
 				l.updateDocsWatcherDirs(actorCtx, watcher)
@@ -386,6 +397,21 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 		}
 		<-done
 	}
+}
+
+// syncWakeUnchanged reports whether a non-docs sync wake repeats the last sync
+// against the same actionable store head and trunk tip. It answers false until a
+// sync has recorded its inputs, so the first wake always runs.
+func (l *Loop) syncWakeUnchanged(ctx context.Context) bool {
+	recorded := l.actors.SyncInputsSnapshot()
+	if !recorded.Known {
+		return false
+	}
+	head, err := l.actionableEventHead(ctx)
+	if err != nil || head != recorded.ActionSeq {
+		return false
+	}
+	return recorded.Trunk != "" && recorded.Trunk == l.syncedTrunkSHA()
 }
 
 func (l *Loop) syncIdleFallbackUnchanged(ctx context.Context) bool {

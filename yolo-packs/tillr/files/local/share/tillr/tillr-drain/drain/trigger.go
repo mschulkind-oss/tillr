@@ -173,7 +173,7 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				l.signalGCWake()
 				signalWake(tn.wake)
 			case notify.TopicDocsChanged:
-				l.signalSyncWake()
+				l.actors.SignalDocsSync()
 			case notify.TopicWhaleDuty:
 				// Addressed foreground waiters consume this topic. The drain's own
 				// delivery records must not turn back into a scheduling pass.
@@ -352,6 +352,24 @@ func (l *Loop) idleTriggerUnchanged(ctx context.Context) bool {
 	return l.idleState != nil && l.idleUnchanged(ctx, l.cfg.Now().UTC())
 }
 
+// leasedTriggerUnchanged is the active-lease counterpart of idleTriggerUnchanged.
+// It reports true only when the wake changed no planner input since the latest
+// plan: no actionable store event, no document generation bump, and no trunk
+// move. Leases, completions, and deadlines keep their own wakes.
+func (l *Loop) leasedTriggerUnchanged(ctx context.Context) bool {
+	l.mu.Lock()
+	planned, planDocsGen, plannedSeq := l.idleWait.planRows, l.idleWait.planDocsGen, l.idleWait.planActionableSeq
+	l.mu.Unlock()
+	if planned == nil || planDocsGen != l.actors.DocsGen.Load() {
+		return false
+	}
+	head, err := l.actionableEventHead(ctx)
+	if err != nil || head != plannedSeq {
+		return false
+	}
+	return true
+}
+
 func (l *Loop) triggerWaitDuration(ctx context.Context, leases []LaneLease, at time.Time) time.Duration {
 	backendWait := l.idleBackendWaitActive()
 	wait := l.cfg.StorePollInterval
@@ -524,7 +542,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleTriggerUnchanged(ctx) {
+			if l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx)) {
 				continue
 			}
 			return "", nil
@@ -537,7 +555,7 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 				}
 				return "", err
 			}
-			if l.idleTriggerUnchanged(ctx) {
+			if l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx)) {
 				continue
 			}
 			return "", nil

@@ -738,7 +738,8 @@ type Loop struct {
 	// idleWait.detail retains all holds, not just the five printed examples, so
 	// a changed reason outside the summary still reports a changed queue.
 	// planRows and planDocsGen identify the store rows and document generation
-	// of the latest full plan, guarded by mu.
+	// of the latest full plan, guarded by mu. planActionableSeq is the newest
+	// actionable event head in that same plan snapshot.
 	idleWait struct {
 		detail               string
 		zeroProgressFrontier int64
@@ -747,6 +748,7 @@ type Loop struct {
 		zeroProgressKnown    bool
 		planRows             *idleStoreRows
 		planDocsGen          int64
+		planActionableSeq    int64
 		nextExpiry           time.Time
 		active               atomic.Bool
 		snapMu               sync.RWMutex
@@ -1975,7 +1977,7 @@ func (l *Loop) startIndexRefresh(ctx context.Context, tip string) {
 			return
 		}
 		l.actors.DocsGen.Add(1)
-		l.actors.SignalSync()
+		l.actors.SignalDocsSync()
 		l.signalPassWake()
 	}()
 }

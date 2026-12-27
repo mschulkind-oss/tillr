@@ -86,6 +86,27 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 // head sequence numbers so concurrent idle telemetry (such as loop.pass or
 // process.cpu) does not bump DocsGen/GCGen or spuriously wake an idle loop.
 func (l *Loop) hasNonTelemetryEventAfter(ctx context.Context, afterSeq int64) (bool, error) {
+	return l.hasEventAfterMatching(ctx, afterSeq, func(kind, objType string) bool {
+		return !isIdleTelemetryEvent(kind, objType)
+	})
+}
+
+// isActionableFrontierAdvisory reports events that change no planner, sweep, or
+// sync input: idle telemetry and run heartbeats. Every other store event is
+// actionable and must wake or invalidate.
+func isActionableFrontierAdvisory(kind, objectType string) bool {
+	return isIdleTelemetryEvent(kind, objectType) || kind == "run.activity"
+}
+
+// hasActionableEventAfter reports whether an event after afterSeq is actionable.
+func (l *Loop) hasActionableEventAfter(ctx context.Context, afterSeq int64) (bool, error) {
+	return l.hasEventAfterMatching(ctx, afterSeq, func(kind, objType string) bool {
+		return !isActionableFrontierAdvisory(kind, objType)
+	})
+}
+
+// hasEventAfterMatching reports whether any event after afterSeq satisfies match.
+func (l *Loop) hasEventAfterMatching(ctx context.Context, afterSeq int64, match func(kind, objType string) bool) (bool, error) {
 	if l.cfg.Store == "" {
 		return false, nil
 	}
@@ -106,7 +127,7 @@ func (l *Loop) hasNonTelemetryEventAfter(ctx context.Context, afterSeq int64) (b
 			if scanErr := rows.Scan(&kind, &objType); scanErr != nil {
 				return scanErr
 			}
-			if !isIdleTelemetryEvent(kind, objType) {
+			if match(kind, objType) {
 				found = true
 				return nil
 			}
@@ -114,6 +135,47 @@ func (l *Loop) hasNonTelemetryEventAfter(ctx context.Context, afterSeq int64) (b
 		return rows.Err()
 	})
 	return found, err
+}
+
+// actionableEventHead returns the newest actionable event's seq, or 0 when the
+// store holds none.
+func (l *Loop) actionableEventHead(ctx context.Context) (int64, error) {
+	if l.cfg.Store == "" {
+		return 0, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return 0, err
+	}
+	defer s.Close()
+	var head int64
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var readErr error
+		head, readErr = actionableEventHeadWith(r)
+		return readErr
+	})
+	return head, err
+}
+
+// actionableEventHeadWith scans the newest events first and stops at the first
+// actionable one, so a run of advisory telemetry costs only its own length.
+func actionableEventHeadWith(r *store.Reader) (int64, error) {
+	rows, err := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events ORDER BY seq DESC`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var seq int64
+		var kind, objType string
+		if err := rows.Scan(&seq, &kind, &objType); err != nil {
+			return 0, err
+		}
+		if !isActionableFrontierAdvisory(kind, objType) {
+			return seq, nil
+		}
+	}
+	return 0, rows.Err()
 }
 
 func (l *Loop) hasStageFaults() bool {
@@ -187,9 +249,14 @@ func (l *Loop) recordPlanStoreRows(r *store.Reader, docsGen int64) error {
 	if err != nil {
 		return err
 	}
+	actionableSeq, err := actionableEventHeadWith(r)
+	if err != nil {
+		return err
+	}
 	l.mu.Lock()
 	l.idleWait.planRows = &rows
 	l.idleWait.planDocsGen = docsGen
+	l.idleWait.planActionableSeq = actionableSeq
 	l.mu.Unlock()
 	return nil
 }

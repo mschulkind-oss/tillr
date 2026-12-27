@@ -1728,8 +1728,10 @@ func (l *Loop) runGCMaintenanceStep(ctx context.Context, result *LoopResult, gen
 	return l.runGCStepMode(ctx, result, generation, false)
 }
 
+// storeMaxSeq is the newest actionable event's seq: advisory telemetry such as
+// run.activity heartbeats must not force a GC sweep that changes no input.
 func (l *Loop) storeMaxSeq(ctx context.Context) (int64, error) {
-	return l.readEventHeadSeq(ctx)
+	return l.actionableEventHead(ctx)
 }
 
 func (l *Loop) gcSweepMarkBefore(ctx context.Context, collectWorktrees bool) (bgactors.GCSweepMark, bool) {

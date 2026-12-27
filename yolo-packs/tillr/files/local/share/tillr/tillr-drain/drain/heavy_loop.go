@@ -1747,7 +1747,7 @@ func (l *Loop) trunkSweepMarkBefore(ctx context.Context) (bgactors.SweepMark, bo
 	if !ok {
 		return bgactors.SweepMark{}, false
 	}
-	seq, err := l.readEventHeadSeq(ctx)
+	seq, err := l.actionableEventHead(ctx)
 	if err != nil {
 		return bgactors.SweepMark{}, false
 	}
@@ -1765,7 +1765,7 @@ func (l *Loop) trunkSweepUnchanged(ctx context.Context, prev, now bgactors.Sweep
 	if now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
-	changed, err := l.hasNonTelemetryEventAfter(ctx, prev.Seq)
+	changed, err := l.hasActionableEventAfter(ctx, prev.Seq)
 	return err == nil && !changed
 }
 
