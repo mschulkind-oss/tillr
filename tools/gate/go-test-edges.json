@@ -409,6 +409,17 @@
       "tools/tillr-drain/drain/testdata/workflow-check/"
     ]
   },
+  "github.com/mschulkind-oss/tillr-drain/internal/lanelease": {
+    "builds": [],
+    "read_tests": {
+      "tools/statemap/": [
+        "TestLaneLeaseLivenessRejectsMissingTimeoutExit"
+      ]
+    },
+    "reads": [
+      "tools/statemap/"
+    ]
+  },
   "github.com/mschulkind-oss/tillr-drain/internal/outsidework": {
     "builds": [],
     "read_tests": {
