@@ -586,7 +586,6 @@ func TestSurfaceBlockRejectsTransitiveCycleAndChainDepthWithoutParking(t *testin
 }
 
 func TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem(t *testing.T) {
-	ctx := context.Background()
 	steps := &outsideWorkTestSteps{}
 	steps.onRun = func(_ context.Context, req run.Request, laneDir, target, base string) (run.Record, error) {
 		durable := run.DurableDir(laneDir, req.RunID)
@@ -630,10 +629,11 @@ func TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem(t *testing.T) {
 	}
 
 	f, l := setupOutsideWorkLoopFixture(t, []string{"lane-1", "lane-2"}, steps, "item-alpha", "item-bravo")
-	if _, err := l.pass(ctx, &LoopResult{}); err != nil {
-		t.Fatalf("pass: %v", err)
+	result := &LoopResult{}
+	report := graphRestartPassResult(t, l, result)
+	if result.Dispatched != 2 {
+		t.Fatalf("dispatched %d workers, want 2\n%s", result.Dispatched, report)
 	}
-	drainActiveRuns(t, l, &LoopResult{})
 
 	var all []item.OutsideWorkRecord
 	fixtureRead(t, f, func(r *store.Reader) error {
@@ -642,7 +642,7 @@ func TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem(t *testing.T) {
 		return err
 	})
 	if len(all) != 2 {
-		t.Fatalf("len(ListOutsideWork) = %d, want 2", len(all))
+		t.Fatalf("len(ListOutsideWork) = %d, want 2\n%s", len(all), report)
 	}
 	for _, rec := range all {
 		if rec.Disposition != item.OutsideWorkDispositionPendingTriage || rec.TargetItemID != "" {
