@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/tlog"
-	"github.com/mschulkind-oss/tillr/definition"
 )
 
 // TestPlanCandidateEventsMatchEnvelopes replays a planning tick with drain.plan logging on and
