@@ -447,7 +447,7 @@ depends-on:
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Comments = &settings.Comments{Paths: []string{"docs/design/"}, MaxRunning: 3}
 	l.cfg.QuestionsCmd = []string{"cat", indexFile}
-	// Omit design seat so the repeated-refusal escalation holds for operator/whale without dispatching design.
+	// Omit design seat so the repeated-refusal conflict projects as no-policy without dispatching design.
 	adapterDir := t.TempDir()
 	writeForkFile(t, filepath.Join(adapterDir, "ending-capability"), "footer\n")
 	l.cfg.Policy.Seats = map[string]string{"plan": "fixture", "build": "fixture"}
@@ -484,8 +484,8 @@ depends-on:
 			return err
 		}
 		c, ok := conflicts["item-other"]
-		if !ok || c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
-			t.Fatalf("expected whale escalation hold for item-other, got %+v (ok=%v)", c, ok)
+		if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("expected a design-routed repeated-ending conflict for item-other, got %+v (ok=%v)", c, ok)
 		}
 		if !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
 			t.Fatalf("expected conflict text to start with %q, got:\n%s", IdenticalRepeatPrefix, c.Text)

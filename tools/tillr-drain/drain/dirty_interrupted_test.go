@@ -615,8 +615,8 @@ func TestNormalExitClaimingCommitWithDirtyWorktreeRefusesBoundaryScopeEscape(t *
 		}
 		assertFenceEscapeRefusals(t, f, "run-item-a-a1-n1", "run-item-a-a2-n1")
 		c, ok := conflictOf(t, f, "item-a")
-		if !ok || c.Status != "whale" || c.WaitingOn != "whale" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
-			t.Fatalf("expected a bounded identical-repeat whale hold, got %+v (ok=%v)", c, ok)
+		if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
+			t.Fatalf("expected a bounded identical-repeat design conflict, got %+v (ok=%v)", c, ok)
 		}
 	})
 

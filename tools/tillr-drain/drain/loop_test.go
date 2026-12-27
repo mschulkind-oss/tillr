@@ -953,8 +953,8 @@ func TestACandidateFailureDoesNotStopTheLoopAndDoesNotFailOver(t *testing.T) {
 	// The loop ran both items and then found nothing dispatchable: a red gate is a verdict
 	// about one candidate, never a reason to stop. Each refusal goes back to its worker
 	// with the evidence once; the second, identical refusal is a repeat, which waits on the
-	// the whale because the fixture's policy names no design seat.
-	if result.Stop != drain.StopQueueDrained || !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
+	// no-policy because the fixture's policy names no design seat.
+	if result.Stop != drain.StopQueueDrained || !strings.Contains(result.Detail, "item_041 ("+drain.ReasonNoPolicy+")") {
 		t.Fatalf("a candidate failure stopped the loop after %d generation(s): %q (%s)", result.Ticks, result.Stop, result.Detail)
 	}
 	assertCoordinatorGenerations(t, result, 8)
@@ -1753,7 +1753,7 @@ func TestARunThatReportsBlockedBlocksTheItemWithoutJudging(t *testing.T) {
 	if countMatching(runs, "gate --item") != 0 || countMatching(runs, "verdict") != 0 {
 		t.Fatalf("a blocked run was judged: %v", runs)
 	}
-	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
+	if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonSettleFailed+")") {
 		t.Fatalf("the stop does not name the block: %s", result.Detail)
 	}
 	if refusals := refusalsOf(t, eventsOf(t, f.store)); len(refusals) != 0 {
@@ -2844,9 +2844,9 @@ exec "`+sibling(t, "item")+`" "$@"
 			t.Fatalf("the first loop held an item with %s: %s", drain.ReasonNotReady, got.Detail)
 		}
 		for _, want := range []string{
-			"item_041 (" + drain.ReasonConflictWhale + ")",
+			"item_041 (" + drain.ReasonNoPolicy + ")",
 			"item_042 (" + drain.ReasonSettleFailed + ")",
-			"item_043 (" + drain.ReasonConflictWhale + ")",
+			"item_043 (" + drain.ReasonNoPolicy + ")",
 			"item_044 (" + drain.ReasonRunUnjudged + ")",
 		} {
 			if !strings.Contains(got.Detail, want) {

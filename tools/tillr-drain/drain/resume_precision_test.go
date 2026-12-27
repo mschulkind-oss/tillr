@@ -249,9 +249,6 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 					return err
 				}
 				seat, status := "design", "raised"
-				if mode == "owner" {
-					seat, status = "whale", "whale"
-				}
 				if c.WaitingOn != seat || c.Status != status || c.RunID != req.RunID || !strings.Contains(c.Text, first.RunRequest.RunID) || !strings.Contains(c.Text, IdenticalRepeatPrefix) {
 					t.Fatalf("missing second-failure disposition: %+v", c)
 				}
@@ -269,8 +266,8 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 				t.Fatalf("no-op judged or redispatched: %+v", result)
 			}
 			if mode == "owner" {
-				if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
-					t.Fatalf("whale hold bypassed: %+v", d)
+				if d := mustPlan(t, l)[0].decision; d.Action != ActionHold || d.Reason != ReasonNoPolicy {
+					t.Fatalf("no-policy hold bypassed: %+v", d)
 				}
 			} else if mode != "prior-still-orphaned" {
 				if d := mustPlan(t, l)[0].decision; d.Seat != "design" || d.BlockConflict == nil {
