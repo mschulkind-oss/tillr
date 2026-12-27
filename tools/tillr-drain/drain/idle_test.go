@@ -964,12 +964,8 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 			return n
 		}
 
-		// Wait for the initial idle pass and trigger wait to settle.
-		waitUntil(t, func() bool {
-			sig.mu.Lock()
-			defer sig.mu.Unlock()
-			return countEvents(LoopPassKind) >= 1 && strings.Contains(sig.buf.String(), "waiting for a trigger")
-		})
+		// LoopPassKind is recorded after the pass returns from its trigger wait,
+		// so the first idle wait need not have recorded any passes yet.
 		time.Sleep(100 * time.Millisecond)
 		settledPlans := planCalls.Load()
 		settledPasses := countEvents(LoopPassKind)

@@ -19,12 +19,12 @@ import (
 )
 
 // socketRuntimeDir returns an admitted test directory for a case's notify socket.
-// A Unix socket path holds at most 108 bytes on Linux, so use a relative path
-// when the testing directory itself is too long.
+// Linux's 108-byte sun_path includes the trailing NUL, so use a relative path
+// when the socket path would exceed 107 bytes.
 func socketRuntimeDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if len(filepath.Join(dir, strings.Repeat("0", 21))) > 108 {
+	if len(filepath.Join(dir, strings.Repeat("0", 21))) > 107 {
 		t.Chdir(dir)
 		dir = "."
 	}
