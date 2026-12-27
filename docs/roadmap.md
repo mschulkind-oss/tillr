@@ -178,7 +178,7 @@ switches.
    terminal-state tables, node-run outcome switches, and TypeScript board state constants onto one
    canonical state contract served in the snapshot payload. Check it against the writer inventory.
 
-7. **P4b: Finish [`statemap` liveness, bounded-retry, and lock checks](design/statemap-liveness.md).** The [remaining core lifecycle migrations](design/statemap-remaining-migrations.md) are shipped. Its next layer, the [automatic way out of every fault state](design/statemap-liveness.md#8-every-fault-state-needs-an-automatic-way-out), is this milestone's typed-role check and the closing of the nine loopholes. Keep the liveness expansion and drift audit active independently of simulation and Quint, without reopening already generated route ownership.
+7. **P4b: Finish [`statemap` liveness, bounded-retry, and lock checks](design/statemap-liveness.md).** The [remaining core lifecycle migrations](design/statemap-remaining-migrations.md) are shipped. The [automatic-recovery checker](design/statemap-liveness.md#85-three-rules) is built. The remaining work is to migrate each router and give the [parked fault states](design/statemap-liveness.md#87-the-exit-for-each-parked-state) automatic exits. Keep the liveness expansion and drift audit active independently of simulation and Quint, without reopening already generated route ownership.
 
 ### Tier 0: Queue, escalation, and graph correctness
 
@@ -1737,8 +1737,6 @@ Last because it changes how tillr is delivered and nothing about what it does.
 4. **Remove the Pi fork.** Complete fork removal once the owner rulings on fork flags and retirement preconditions clear.
 
 5. **Finish item checklists `ic3` through `ic5`.** Build the remaining slices from the [item checklist design](design/tillr-item-checklists.md) and [build plan](design/tillr-item-checklists-plan.md); the earlier filing and criterion slices already landed, and [`OQ-IC1`](design/tillr-item-checklists.md#OQ-IC1) is pruned.
-
-6. **Finish `statemap` runtime liveness `sml-7` and `sml-8`.** Add the `locks=`, `held`, `on_error`, and structured monotonic witnesses from the [liveness design](design/statemap-liveness.md) and [strict checks plan](design/statemap-liveness-plan.md), then verify retry counters, terminal routing, and lock ownership in production paths. Preserve the closed decision record at [`D-SML8`](design/statemap-liveness.md#D-SML8).
 
 7. **Build the Observatory Benchmark Explorer.** Add the read-only `/benchmarks` view from the [design](design/observatory-benchmark-explorer.md) and [build plan](design/observatory-benchmark-explorer-plan.md), including backend discovery, leaderboard, Pareto scatter, disagreement matrix, and path-confined drill-down. [`OQ-BE1`](design/observatory-benchmark-explorer.md#OQ-BE1) is settled priceless under [`OQ-OR1`](reference/observatory-redesign.md#why-its-this-way), so the USD cost toggle remains in [Icebox](#icebox).
 

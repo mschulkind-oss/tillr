@@ -1165,8 +1165,15 @@ func TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint(t *testing.T) {
 func TestHeartbeatCheckpointsBeforeRecordingProcessCPU(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	var offset atomic.Int64
+	passReachedHousekeeping := make(chan struct{})
+	var passReachedOnce sync.Once
 	base := time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
-	l.cfg.Now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
+	l.cfg.Now = func() time.Time {
+		if callerHasFrame("(*Loop).sweepStaleLoopPresenceIfDue") && callerHasFrame("(*Loop).runPasses") {
+			passReachedOnce.Do(func() { close(passReachedHousekeeping) })
+		}
+		return base.Add(time.Duration(offset.Load()))
+	}
 	fakeProc := filepath.Join(t.TempDir(), "proc")
 	l.procRoot = fakeProc
 	l.selfPID = 500
@@ -1174,16 +1181,31 @@ func TestHeartbeatCheckpointsBeforeRecordingProcessCPU(t *testing.T) {
 	writeFakeProcEntry(t, fakeProc, 600, "tillr-watch", "R", 0, 0, 2000, "tillr-watch", "wait")
 	l.keepWALWhileRunning()
 	defer l.closeWALKeeper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
 	defer cancel()
 	if err := l.refreshSession(ctx, l.cfg.Now().Add(PassInterval)); err != nil {
 		t.Fatal(err)
 	}
+	checkpointEntered := make(chan struct{})
 	var cpuAtBegin, cpuAtEnd atomic.Int64
+	var restarted atomic.Bool
 	cpuAtBegin.Store(-1)
 	cpuAtEnd.Store(-1)
-	l.beforeCheckpoint = func() { cpuAtBegin.Store(int64(len(readProcessCPUEvents(t, f.storePath)))) }
-	l.checkpointed = func(store.Checkpointed) { cpuAtEnd.Store(int64(len(readProcessCPUEvents(t, f.storePath)))) }
+	l.beforeCheckpoint = func() {
+		close(checkpointEntered)
+		select {
+		case <-passReachedHousekeeping:
+		case <-ctx.Done():
+			return
+		}
+		// Join any sample launched by the pass before allowing the checkpoint to run.
+		l.processCPUTelemetry.Wait()
+		cpuAtBegin.Store(int64(len(readProcessCPUEvents(t, f.storePath))))
+	}
+	l.checkpointed = func(c store.Checkpointed) {
+		restarted.Store(c.Restarted)
+		cpuAtEnd.Store(int64(len(readProcessCPUEvents(t, f.storePath))))
+	}
 	ticks := make(chan time.Time)
 	l.heartbeatClock = func() heartbeatTicker { return heartbeatTicker{C: ticks, Stop: func() {}} }
 	stop := l.keepSessionAlive(ctx, cancel)
@@ -1191,9 +1213,27 @@ func TestHeartbeatCheckpointsBeforeRecordingProcessCPU(t *testing.T) {
 	writeFakeProcEntry(t, fakeProc, 600, "tillr-watch", "R", 6000, 0, 2000, "tillr-watch", "wait")
 	offset.Store(int64(CheckpointInterval))
 	ticks <- l.cfg.Now()
-	waitUntil(t, func() bool { return len(readProcessCPUEvents(t, f.storePath)) == 1 })
+	select {
+	case <-checkpointEntered:
+	case <-ctx.Done():
+		t.Fatal("heartbeat did not enter the due checkpoint")
+	}
+	passDone := make(chan error, 1)
+	go func() { passDone <- l.runPasses(ctx, &LoopResult{}) }()
+	waitUntil(t, func() bool { return len(readProcessCPUEvents(t, f.storePath)) >= 1 })
 	if err := stop(); err != nil {
 		t.Fatalf("keepSessionAlive returned %v", err)
+	}
+	cancel()
+	if err := <-passDone; err != nil {
+		t.Fatalf("concurrent pass: %v", err)
+	}
+	l.tmpSweep.Wait()
+	if !restarted.Load() {
+		t.Error("due heartbeat did not restart the WAL")
+	}
+	if got := len(readProcessCPUEvents(t, f.storePath)); got != 1 {
+		t.Errorf("recorded %d process-CPU samples, want 1", got)
 	}
 	if cpuAtBegin.Load() != 0 || cpuAtEnd.Load() != 0 {
 		t.Errorf("process-CPU events seen at the cycle's begin and end = %d and %d, want 0 and 0: the record came before the checkpoint", cpuAtBegin.Load(), cpuAtEnd.Load())

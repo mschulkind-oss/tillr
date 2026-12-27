@@ -91,7 +91,7 @@ An owner cycle (`cycle.steps` with `fenced == true`) shares a single per-cycle w
 
 ### Heartbeat ordering
 
-In `(*Loop).keepSessionAlive` (`tools/tillr-drain/drain`), `l.checkpointIfDue(ctx)` runs before `l.recordProcessCPUIfDue(ctx)` on every shared one-minute tick. Restarting the WAL first prevents `drain.process-cpu`'s `queue.changed` notification from waking the loop's wildcard notify subscriber into a pass read just as `CheckpointOwner` begins its cycle, while `tools/tillr/store` continues publishing `drain.process-cpu` and `drain.checkpoint-not-restarted` for `tillr-watch` and `tillr-view`.
+In `(*Loop).keepSessionAlive` (`tools/tillr-drain/drain`), the checkpoint check runs before the process-CPU sample. The heartbeat primes the baseline at startup and owns periodic process-CPU sampling; passes do not sample independently. Restarting the WAL first prevents `drain.process-cpu`'s `queue.changed` notification from waking the loop's wildcard notify subscriber into a pass read just as `CheckpointOwner` begins its cycle, while `tools/tillr/store` continues publishing `drain.process-cpu` and `drain.checkpoint-not-restarted` for `tillr-watch` and `tillr-view`.
 
 ---
 
@@ -141,7 +141,7 @@ Designer's decisions [`D-SCR1`](#D-SCR1)–[`D-SCR5`](#D-SCR5) (from an operator
 | :--- | :--- |
 | <a id="D-SCR1"></a>`D-SCR1` | Use a per-canonical-path two-beat `readFence` at `countingConnector`/`countingConn` bounded by `checkpointFenceBudget`, keeping bulk `PASSIVE` unfenced; reject `PRAGMA wal_checkpoint(RESTART)` with `busy_timeout`, a continuous whole-cycle fence, and snapshot-sharing alone. |
 | <a id="D-SCR2"></a>`D-SCR2` | Enter `writeQueue` in Beat 2 before `restart-write` and re-pin + run a delta `PASSIVE` whenever `!c.Complete()` or `writeQueue.committedSeq()` advanced during bulk `PASSIVE` (without `FenceTimedOut` or `Busy`). |
-| <a id="D-SCR3"></a>`D-SCR3` | Run `l.checkpointIfDue` ahead of `l.recordProcessCPUIfDue` in `(*Loop).keepSessionAlive` while keeping `drain.process-cpu` and `drain.checkpoint-not-restarted` notifications intact for `tillr-watch` and `tillr-view`. |
+| <a id="D-SCR3"></a>`D-SCR3` | Run `l.checkpointIfDueUnlessStopped` ahead of `l.recordProcessCPUSync` in `(*Loop).keepSessionAlive` while keeping `drain.process-cpu` and `drain.checkpoint-not-restarted` notifications intact for `tillr-watch` and `tillr-view`. |
 | <a id="D-SCR4"></a>`D-SCR4` | Capture raw `runtime.Callers` PCs during owner cycles and symbolize only on missed restarts (`!Restarted && !WriterBusy && !PinBusy`) into `fence_timed_out`, `read_starts_total`, `read_starts`, and `open_reads`. |
 | <a id="D-SCR5"></a>`D-SCR5` | Verify loop behavior with `TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart` and `TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint` asserting recorded state rather than elapsed time. |
 

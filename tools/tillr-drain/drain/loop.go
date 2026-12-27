@@ -1317,7 +1317,6 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			}
 			result, err = faultResult(result, heartbeatErr)
 		}
-		l.waitProcessCPU()
 		l.spendReport.Wait()
 		l.tmpSweep.Wait()
 	}()
@@ -1571,9 +1570,6 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		}
 		pt := newLoopPassTimer(l.cfg.Now)
 		l.passTimer = pt
-		endCPU := pt.StartPhase("record_process_cpu")
-		l.recordProcessCPUIfDue(ctx)
-		endCPU()
 		// The /tmp sweep is housekeeping; it runs in the background so a due sweep
 		// never delays this pass's dispatch.
 		l.tmpSweep.Trigger(func() {

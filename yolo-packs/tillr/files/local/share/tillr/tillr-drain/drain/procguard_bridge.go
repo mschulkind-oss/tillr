@@ -166,16 +166,8 @@ func (l *Loop) processCPUParams(at time.Time) procguard.CPUTrackerParams {
 	}
 }
 
-func (l *Loop) recordProcessCPUIfDue(ctx context.Context) {
-	l.processCPUTelemetry.Trigger(ctx, l.processCPUParams(l.cfg.Now().UTC()))
-}
-
 func (l *Loop) recordProcessCPUSync(ctx context.Context) {
 	l.processCPUTelemetry.RunSync(ctx, l.processCPUParams(l.cfg.Now().UTC()))
-}
-
-func (l *Loop) waitProcessCPU() {
-	l.processCPUTelemetry.Wait()
 }
 
 func examinationRunIDs(work *pendingWork) []string {

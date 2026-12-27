@@ -59,13 +59,13 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 		mu.Unlock()
 	}
 
-	// Pass 1 at t0: records drain.loop-pass and primes process-cpu / tmp-usage baselines.
+	// At t0, prime the heartbeat baselines and record a loop pass.
+	l.primeProcessCPU()
 	if err := l.runPasses(ctx, &LoopResult{}); err != nil {
 		t.Fatalf("first runPasses: %v", err)
 	}
-	l.waitProcessCPU()
 
-	// Pass 2 at t0 + 1m: records drain.loop-pass, drain.process-cpu, drain.system-cpu, and drain.tmp-usage.
+	// At t0 + 1m, record a second pass and a due heartbeat sample.
 	setNow(now.Add(time.Minute))
 	writeFakeProcEntry(t, fakeProc, 1001, "tillr-drain", "R", 400, 80, 5000, "/usr/local/bin/tillr-drain", "loop")
 	if err := os.WriteFile(filepath.Join(fakeProc, "stat"), []byte("cpu  300 0 100 300 100 0 0 0 0 0\n"), 0o644); err != nil {
@@ -74,7 +74,7 @@ func TestHighFrequencyHeartbeatsRouteToTelemetryDBNotStateDB(t *testing.T) {
 	if err := l.runPasses(ctx, &LoopResult{}); err != nil {
 		t.Fatalf("second runPasses: %v", err)
 	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(ctx)
 
 	// Verify all three heartbeat kinds landed in sibling telemetry.db.
 	tr, err := telemetrydb.OpenRead(ctx, telemetrydb.SiblingPath(f.storePath))

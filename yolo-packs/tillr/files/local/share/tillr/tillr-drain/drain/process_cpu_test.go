@@ -135,23 +135,16 @@ func TestProcessCPUEventShapeAndMinuteCadenceFromFakeProc(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pass at t0 primes the baseline and appends no event yet.
-	var result LoopResult
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("first runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	// Sampling at t0 primes the baseline and appends no event yet.
+	l.recordProcessCPUSync(t.Context())
 	if events := readProcessCPUEvents(t, f.storePath); len(events) != 0 {
 		t.Fatalf("expected 0 %s events at baseline t0, got %+v", ProcessCPUKind, events)
 	}
 
-	// Pass at t0 + 30s still appends nothing (< 1 minute).
+	// Sampling at t0 + 30s still appends nothing (< 1 minute).
 	now = now.Add(30 * time.Second)
 	writeFakeProcEntry(t, fakeProc, 2001, "tillr-watch", "R", 4000, 100, 6000, "/usr/local/bin/tillr-watch", "wait", "--owner", "whale", "--follow")
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("30s runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	if events := readProcessCPUEvents(t, f.storePath); len(events) != 0 {
 		t.Fatalf("expected 0 %s events at +30s, got %+v", ProcessCPUKind, events)
 	}
@@ -167,10 +160,7 @@ func TestProcessCPUEventShapeAndMinuteCadenceFromFakeProc(t *testing.T) {
 	writeFakeProcEntry(t, fakeProc, 3001, "tillr-view", "R", 7500, 900, 7000, "/home/user/.cache/tillr/bin/tillr-view-deadbeef01234567", "serve", "--store", ".tillr/state.db")
 	writeFakeProcEntry(t, fakeProc, 4001, "tillr-watch", "S", 18000, 0, 8000, "/usr/local/bin/tillr-watch", "daemon")
 
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("60s runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	events := readProcessCPUEvents(t, f.storePath)
 	if len(events) != 1 {
 		t.Fatalf("expected 1 %s event at +1m, got %d: %+v", ProcessCPUKind, len(events), events)
@@ -224,10 +214,7 @@ func TestProcessCPUEventShapeAndMinuteCadenceFromFakeProc(t *testing.T) {
 	writeFakeProcEntry(t, fakeProc, 3002, "tillr", "R", 1200, 300, 9500, "tillr", "view", "serve", "--store", ".tillr/state.db")
 
 	now = now.Add(time.Minute)
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("120s runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	events = readProcessCPUEvents(t, f.storePath)
 	if len(events) != 2 {
 		t.Fatalf("expected 2 %s events at +2m, got %d", ProcessCPUKind, len(events))
@@ -259,10 +246,7 @@ func TestProcessCPUEventShapeAndMinuteCadenceFromFakeProc(t *testing.T) {
 	// Its process_key must be distinct so a restarted watcher never inherits the exited process's identity.
 	writeFakeProcEntry(t, fakeProc, 2001, "tillr-watch", "R", 3600, 0, 9900, "/usr/local/bin/tillr-watch", "wait", "--owner", "whale")
 	now = now.Add(time.Minute)
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("180s runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	events = readProcessCPUEvents(t, f.storePath)
 	if len(events) != 3 {
 		t.Fatalf("expected 3 %s events at +3m, got %d", ProcessCPUKind, len(events))
@@ -375,9 +359,9 @@ func TestProcessCPULogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 		return err
 	})
 
-	// Advance 1 minute with telemetry.db unwritable; recordProcessCPUIfDue logs and lets the pass continue.
+	// Advance 1 minute with telemetry.db unwritable; the sample logs its write failure.
 	now = now.Add(time.Minute)
-	l.lastLoopPassAt = now // isolate the write failure to recordProcessCPUIfDue
+	l.lastLoopPassAt = now // isolate the CPU telemetry write failure
 	writeFakeProcEntry(t, fakeProc, 700, "tillr-drain", "R", 3000, 0, 1000, "tillr-drain", "loop")
 
 	telPath := telemetrydb.SiblingPath(f.storePath)
@@ -385,11 +369,7 @@ func TestProcessCPULogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var result LoopResult
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("runPasses during telemetry failure: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	if !strings.Contains(report.String(), "loop: process cpu was not recorded:") {
 		t.Fatalf("expected failure log in report, got %q", report.String())
 	}
@@ -400,13 +380,10 @@ func TestProcessCPULogsWriteFailureWithoutStoppingLoop(t *testing.T) {
 		t.Fatalf("expected 0 events after failed write, got %+v", got)
 	}
 
-	// Next pass retries because baseline was preserved on write failure.
+	// Next sample retries because baseline was preserved on write failure.
 	now = now.Add(time.Second)
 	writeFakeProcEntry(t, fakeProc, 700, "tillr-drain", "R", 3050, 0, 1000, "tillr-drain", "loop")
-	if err := l.runPasses(context.Background(), &result); err != nil {
-		t.Fatalf("retry runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.recordProcessCPUSync(t.Context())
 	got := readProcessCPUEvents(t, f.storePath)
 	if len(got) != 1 || got[0].Fact.SelfCPUPercent != 50 {
 		t.Fatalf("expected retried event at 50%% CPU (3050 ticks / 61s), got %+v", got)
@@ -456,19 +433,17 @@ func TestRecordProcessCPUPassDoesNotBlockOnSlowSampler(t *testing.T) {
 		nowMu.Unlock()
 	}
 
-	// Baseline pass primes snapshots.
-	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
-		t.Fatalf("baseline runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	// Prime the snapshots just as the heartbeat does at startup.
+	l.primeProcessCPU()
 
 	// Advance 1 minute with a blocked sampler: runPasses must return without waiting for releaseSampler.
 	setNow(now.Add(time.Minute))
 	writeFakeProcEntry(t, fakeProc, 800, "tillr-drain", "R", 6010, 10, 1000, "tillr-drain", "loop")
 
-	passDone := make(chan error, 1)
+	sampleDone := make(chan struct{})
 	go func() {
-		passDone <- l.runPasses(context.Background(), &LoopResult{})
+		defer close(sampleDone)
+		l.recordProcessCPUSync(t.Context())
 	}()
 
 	select {
@@ -477,6 +452,11 @@ func TestRecordProcessCPUPassDoesNotBlockOnSlowSampler(t *testing.T) {
 		close(releaseSampler)
 		t.Fatal("timed out waiting for background telemetry sampler to start")
 	}
+
+	passDone := make(chan error, 1)
+	go func() {
+		passDone <- l.runPasses(context.Background(), &LoopResult{})
+	}()
 
 	select {
 	case err := <-passDone:
@@ -494,7 +474,7 @@ func TestRecordProcessCPUPassDoesNotBlockOnSlowSampler(t *testing.T) {
 	waitUntil(t, func() bool {
 		return len(readProcessCPUEvents(t, f.storePath)) == 1 && len(readTmpUsageEvents(t, f.storePath)) == 1
 	})
-	l.waitProcessCPU()
+	<-sampleDone
 }
 
 func TestRecordProcessCPUPassDoesNotBlockOnContendedLock(t *testing.T) {
@@ -526,10 +506,7 @@ func TestRecordProcessCPUPassDoesNotBlockOnContendedLock(t *testing.T) {
 		nowMu.Unlock()
 	}
 
-	if err := l.runPasses(context.Background(), &LoopResult{}); err != nil {
-		t.Fatalf("baseline runPasses: %v", err)
-	}
-	l.waitProcessCPU()
+	l.primeProcessCPU()
 
 	// Hold processCPUTelemetry.Mu (simulating contention with keepSessionAlive) while
 	// advancing 1 minute and running a pass.
@@ -554,6 +531,4 @@ func TestRecordProcessCPUPassDoesNotBlockOnContendedLock(t *testing.T) {
 	}
 
 	l.processCPUTelemetry.Mu.Unlock()
-	waitUntil(t, func() bool { return len(readProcessCPUEvents(t, f.storePath)) == 1 })
-	l.waitProcessCPU()
 }

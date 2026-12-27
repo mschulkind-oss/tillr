@@ -597,7 +597,7 @@ func TestIdleStageFaultBeforeNextPassStillBacksOffFirst(t *testing.T) {
 		{
 			name: "between_passes",
 			match: func() bool {
-				return callerHasFrame("(*Loop).recordProcessCPUIfDue")
+				return callerHasFrame("newLoopPassTimer")
 			},
 		},
 		{

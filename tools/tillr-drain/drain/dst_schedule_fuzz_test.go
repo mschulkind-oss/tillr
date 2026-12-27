@@ -211,7 +211,7 @@ func scheduleManifest(t *testing.T, c dst.Case, input []byte) dst.Manifest {
 	return m
 }
 
-func replayScheduleCase(t *testing.T, c dst.Case, input []byte) dst.Result {
+func replayScheduleCase(t *testing.T, c dst.Case, input []byte, expected *dst.Result) dst.Result {
 	t.Helper()
 	canonical, err := dst.ResolveCase(withCaseLabel(c, ""))
 	if err != nil || canonical.ID != c.ID {
@@ -222,9 +222,13 @@ func replayScheduleCase(t *testing.T, c dst.Case, input []byte) dst.Result {
 	defer runtime.close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	r, err := dst.ReplayAgainst(ctx, c, runtime.adapter, runtime.enabled, runtime.check, nil, nil, runtime.project)
+	r, err := dst.ReplayAgainst(ctx, c, runtime.adapter, runtime.enabled, runtime.check, nil, expected, runtime.project)
 	if err != nil {
 		r.Outcome, r.Code, r.Reason = "driver", "replay", err.Error()
+	} else if expected != nil && r.Outcome == "pass" &&
+		(r.Outcome != expected.Outcome || r.Code != expected.Code || r.Reason != expected.Reason || r.Turn != expected.Turn || len(r.Turns) != len(expected.Turns)) {
+		// ReplayAgainst compares each turn online; compare the final verdict too.
+		return dst.Compare(*expected, r, runtime.project)
 	}
 	return r
 }
@@ -240,7 +244,7 @@ func exploreDST(t *testing.T, input []byte) dst.Result {
 	if err != nil {
 		return dst.Result{Outcome: "unverified", Code: "schedule", Reason: err.Error()}
 	}
-	return replayScheduleCase(t, c, input)
+	return replayScheduleCase(t, c, input, nil)
 }
 
 func loadScheduleCase(path string) (dst.Case, error) {
@@ -387,8 +391,8 @@ func TestDSTResolvedScheduleIgnoresChangedGeneratorOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	one := replayScheduleCase(t, resolved, []byte{4, 0})
-	two := replayScheduleCase(t, resolved, []byte{4, 1, 0})
+	one := replayScheduleCase(t, resolved, []byte{4, 0}, nil)
+	two := replayScheduleCase(t, resolved, []byte{4, 1, 0}, &one)
 	if one.Outcome != "pass" || two.Outcome != "pass" {
 		t.Fatalf("resolved replay changed with generator bytes: %s/%s", one.Outcome, two.Outcome)
 	}
@@ -416,7 +420,7 @@ func TestDSTScheduleExploresEnabledOrder(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Fatalf("input %x resolved operations %v, want %v", tc.input, got, tc.want)
 		}
-		if r := replayScheduleCase(t, c, tc.input); r.Outcome != "pass" {
+		if r := replayScheduleCase(t, c, tc.input, nil); r.Outcome != "pass" {
 			t.Fatalf("input %x did not replay: %s/%s: %s", tc.input, r.Outcome, r.Code, r.Reason)
 		}
 	}
@@ -434,21 +438,35 @@ func TestDSTScheduleSelectionRejectsNoAlternative(t *testing.T) {
 	}
 }
 
+func requirePassingScheduleReplay(t *testing.T, c dst.Case, expected *dst.Result) {
+	t.Helper()
+	if expected == nil {
+		first := replayScheduleCase(t, c, nil, nil)
+		if first.Outcome != "pass" {
+			t.Fatalf("first execution: %s at turn %d: %s: %s", first.Outcome, first.Turn, first.Code, first.Reason)
+		}
+		expected = &first
+	}
+	if r := replayScheduleCase(t, c, nil, expected); r.Outcome != "pass" {
+		t.Fatalf("replay: %s at turn %d: %s: %s", r.Outcome, r.Turn, r.Code, r.Reason)
+	}
+}
+
 func TestDSTSavedCases(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("testdata", "dst", "*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(paths) == 0 {
+		t.Fatal("no saved DST schedules")
+	}
 	for _, path := range paths {
-		path := path
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			c, err := loadScheduleCase(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r := replayScheduleCase(t, c, nil); r.Outcome != "pass" {
-				t.Fatalf("%s at turn %d: %s", r.Outcome, r.Turn, r.Code)
-			}
+			requirePassingScheduleReplay(t, c, nil)
 		})
 	}
 }
@@ -456,14 +474,49 @@ func TestDSTSavedCases(t *testing.T) {
 func TestDSTReplaySchedule(t *testing.T) {
 	path := os.Getenv("TILLR_DST_CASE")
 	if path == "" {
-		t.Skip("set TILLR_DST_CASE to a resolved schedule case.json")
+		t.Skip("set TILLR_DST_CASE to a resolved schedule case.json; optionally set TILLR_DST_EXPECTED_RESULT to a prior verdict.json")
 	}
 	c, err := loadScheduleCase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := replayScheduleCase(t, c, nil); r.Outcome != "pass" {
-		t.Fatalf("%s at turn %d: %s", r.Outcome, r.Turn, r.Code)
+	var expected *dst.Result
+	if resultPath := os.Getenv("TILLR_DST_EXPECTED_RESULT"); resultPath != "" {
+		data, err := os.ReadFile(resultPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &expected); err != nil {
+			t.Fatal(err)
+		}
+		if expected == nil || !reflect.DeepEqual(expected.Case, c) {
+			t.Fatal("expected result does not describe the resolved schedule")
+		}
+	}
+	requirePassingScheduleReplay(t, c, expected)
+}
+
+func TestDSTScheduleReplayStopsAtFirstProjectedDivergence(t *testing.T) {
+	c, err := dst.ResolveCase(deliveryCase("wake-before-scan"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := replayScheduleCase(t, c, nil, nil)
+	if first.Outcome != "pass" || len(first.Turns) < 3 {
+		t.Fatalf("first execution: %s at turn %d: %s: %s", first.Outcome, first.Turn, first.Code, first.Reason)
+	}
+	// Change only the recorded delivery path. The adapter's durable effects and
+	// safety findings are unchanged, but the projected observation must differ.
+	const turn = 2
+	first.Turns[turn-1].Delivery = "fallback"
+	for _, finding := range checkDelivery(c, first.Turns[:turn]) {
+		if finding.Outcome != "pass" {
+			t.Fatalf("changed observation violates %s: %s", finding.Code, finding.Reason)
+		}
+	}
+	got := replayScheduleCase(t, c, nil, &first)
+	if got.Outcome != "unverified" || got.Code != "divergence" || got.Turn != turn || len(got.Turns) != turn || !strings.Contains(got.Reason, "Delivery") {
+		t.Fatalf("replay = %s/%s at turn %d with %d recorded turns: %s; want delivery divergence at turn %d", got.Outcome, got.Code, got.Turn, len(got.Turns), got.Reason, turn)
 	}
 }
 
@@ -490,7 +543,7 @@ func TestDSTReduce(t *testing.T) {
 		project = projectDelivery
 	}
 	reduced, ok := dst.ReduceCase(original, func(c dst.Case) dst.Result {
-		return replayScheduleCase(t, c, nil)
+		return replayScheduleCase(t, c, nil, nil)
 	}, project)
 	if !ok {
 		t.Fatal("failure did not replay as a stable product violation")
