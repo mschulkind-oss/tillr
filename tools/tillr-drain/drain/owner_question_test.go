@@ -356,8 +356,8 @@ func TestOwnerDecisionWithNoDocumentStaysAConflictAndNamesTheMissingHome(t *test
 			return err
 		}
 		row := answer.Rows[0]
-		if !strings.Contains(row.Why, "no document exists") || !strings.HasPrefix(row.Mover, "drain;") || answer.Summary.OwnerWaiting != 0 || answer.Summary.DrainNext != 1 {
-			t.Fatalf("unanswerable owner wait: %+v %+v", row, answer.Summary)
+		if row.Reason != ReasonSettleFailed || !strings.HasPrefix(row.Mover, "drain;") || answer.Summary.OwnerWaiting != 0 || answer.Summary.DrainNext != 1 {
+			t.Fatalf("missing-document conflict was not admitted for drain investigation: %+v %+v", row, answer.Summary)
 		}
 		return nil
 	})

@@ -41,11 +41,16 @@ func landedWaitFixture(t *testing.T, earlierRun bool) (refusalLoopFixture, *Loop
 	return f, l, id, designRun
 }
 
-func landWaitBlocker(t *testing.T, f refusalLoopFixture) {
+func landWaitBlocker(t *testing.T, f refusalLoopFixture, l *Loop) {
 	t.Helper()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='blocker'`)
-		return err
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='blocker'`); err != nil {
+			return err
+		}
+		return appendEffect(tx, "item.update", "blocker", struct {
+			ItemID string `json:"item_id"`
+			State  string `json:"state"`
+		}{ItemID: "blocker", State: StateLanded}, l.cfg.Now())
 	})
 }
 
@@ -98,7 +103,7 @@ func TestPassReleasesWaitForLandedItem(t *testing.T) {
 			if d := decisionFor(t, l, id).decision; d.Action != ActionHold || d.Reason != ReasonBlocked {
 				t.Fatalf("item did not wait for the unlanded blocker: %+v", d)
 			}
-			landWaitBlocker(t, f)
+			landWaitBlocker(t, f, l)
 			// Trunk-proof actor steps release waits without dispatching the item.
 			for range 2 {
 				if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
@@ -113,7 +118,7 @@ func TestPassReleasesWaitForLandedItem(t *testing.T) {
 func TestRetryNamesWorkingStateCommandForLandedWait(t *testing.T) {
 	ctx := context.Background()
 	f, l, id, runID := landedWaitFixture(t, true)
-	landWaitBlocker(t, f)
+	landWaitBlocker(t, f, l)
 	s, err := store.Open(ctx, f.storePath, true)
 	if err != nil {
 		t.Fatal(err)
@@ -259,8 +264,13 @@ func TestReplacesLinkReleasesNamedItemWaitWhenReplacementLands(t *testing.T) {
 	}
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='new-blocker'`)
-		return err
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='new-blocker'`); err != nil {
+			return err
+		}
+		return appendEffect(tx, "item.update", "new-blocker", struct {
+			ItemID string `json:"item_id"`
+			State  string `json:"state"`
+		}{ItemID: "new-blocker", State: StateLanded}, l.cfg.Now())
 	})
 	if err := l.runTrunkProofStep(ctx, &LoopResult{}, false); err != nil {
 		t.Fatal(err)

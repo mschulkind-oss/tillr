@@ -39,8 +39,8 @@ func TestTriageSettledWithoutBlockEscalatesOncePerRequest(t *testing.T) {
 			}
 			for i := 0; i < 2; i++ {
 				hold := findTriagePlan(t, l, d.ItemID)
-				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictWhale {
-					t.Fatalf("second triage: %+v", hold.decision)
+				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonSettleFailed || hold.decision.RunRequest != nil {
+					t.Fatalf("second triage was not held for investigation: %+v", hold.decision)
 				}
 				_, _, err := l.applyPlan(context.Background(), hold, base, l.cfg.Now())
 				if err != nil {
@@ -55,12 +55,20 @@ func TestTriageSettledWithoutBlockEscalatesOncePerRequest(t *testing.T) {
 				if !strings.Contains(cs[d.ItemID].Text, strings.TrimSpace(report)) {
 					t.Errorf("report lost: %+v", cs[d.ItemID])
 				}
+				faults, err := ReadItemFaults(tx.Reader())
+				if err != nil {
+					return err
+				}
+				fault := faults[d.ItemID]
+				if fault.Reason != ReasonSettleFailed || fault.ClearKind != "item" || fault.ClearItem == "" {
+					t.Errorf("settled triage did not admit an investigation: %+v", fault)
+				}
 				_, err = tx.Exec(`UPDATE items SET title='Add a changed request' WHERE item_id=?`, d.ItemID)
 				return err
 			})
 			next := findTriagePlan(t, l, d.ItemID).decision
-			if next.Action != ActionDispatch || next.Reason != ReasonTriageNoBlock || next.BlockConflict.TriageVersion == d.BlockConflict.TriageVersion {
-				t.Fatalf("changed request not retriaged: %+v", next)
+			if next.Action != ActionHold || next.Reason != ReasonSettleFailed || next.RunRequest != nil {
+				t.Fatalf("changed request bypassed the admitted investigation: %+v", next)
 			}
 		})
 	}
@@ -75,8 +83,8 @@ func TestTriageMissingDocumentRecordsOwnerConflictWithoutRun(t *testing.T) {
 				return err
 			})
 			p := findTriagePlan(t, l, "item-request")
-			if p.decision.RunRequest != nil || p.decision.Reason != ReasonConflictWhale {
-				t.Fatalf("no-document: %+v", p.decision)
+			if p.decision.RunRequest == nil || p.decision.Action != ActionDispatch || p.decision.Reason != ReasonTriageNoBlock || p.decision.Seat != "design" {
+				t.Fatalf("no-document was not routed to design triage: %+v", p.decision)
 			}
 			_, _, err := l.applyPlan(context.Background(), p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
 			if err != nil {
@@ -84,8 +92,8 @@ func TestTriageMissingDocumentRecordsOwnerConflictWithoutRun(t *testing.T) {
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				cs, err := item.ReadConflicts(tx.Reader())
-				if cs["item-request"].WaitingOn != "whale" || cs["item-request"].RunID != "" {
-					t.Errorf("no conflict: %+v", cs)
+				if cs["item-request"].WaitingOn != "design" || cs["item-request"].RunID == "" {
+					t.Errorf("design conflict did not claim its triage run: %+v", cs)
 				}
 				return err
 			})
