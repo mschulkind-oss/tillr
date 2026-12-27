@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 	"github.com/mschulkind-oss/tillr/tlog"
 	"time"
@@ -1021,6 +1022,9 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	self, err := os.Executable()
 	if err != nil {
 		return detachedGateHandle{}, Externalf("locating executable for gate supervisor: %v", err)
+	}
+	if resolved, resolveErr := siblings.ResolveExecutable(self, "tillr-drain", exec.LookPath); resolveErr == nil {
+		self = resolved
 	}
 	readyR, readyW, err := os.Pipe()
 	if err != nil {

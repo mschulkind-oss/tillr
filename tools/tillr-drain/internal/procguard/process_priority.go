@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 	"golang.org/x/sys/unix"
@@ -534,6 +535,10 @@ func (p *ProcessPriority) ApplyToCmd(cmd *exec.Cmd, class ProcessClass, selfExe 
 				return drainmodel.Externalf("locating executable for nice wrapper: %v", err)
 			}
 			selfExe = exe
+		}
+		resolved, err := siblings.ResolveExecutable(selfExe, "tillr-drain", exec.LookPath)
+		if err == nil {
+			selfExe = resolved
 		}
 		origArgs := cmd.Args
 		if len(origArgs) == 0 {

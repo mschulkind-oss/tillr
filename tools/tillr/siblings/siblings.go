@@ -58,6 +58,10 @@ func (e *Error) Error() string { return e.Msg }
 // dir is the directory of selfExe after a trailing " (deleted)" (what Linux appends to the
 // path of a replaced running executable) is dropped and symlinks are followed. A lone
 // standalone or `*.test` binary has no bundle and resolves through lookPath.
+func ResolveExecutable(selfExe, canonicalName string, lookPath func(string) (string, error)) (string, error) {
+	return Resolve("", selfExe, canonicalName, lookPath)
+}
+
 func Resolve(explicit, selfExe, target string, lookPath func(string) (string, error)) (string, error) {
 	if explicit != "" && explicit != target {
 		if strings.ContainsRune(explicit, filepath.Separator) {
@@ -76,6 +80,11 @@ func Resolve(explicit, selfExe, target string, lookPath func(string) (string, er
 	}
 	dir, base := filepath.Dir(exe), filepath.Base(exe)
 
+	if isBackupExecutable(base) {
+		if plain := filepath.Join(dir, target); executableFile(plain) {
+			return plain, nil
+		}
+	}
 	if hasStagedCandidate(dir, target) {
 		if digest := selfDigest(exe, deleted); digest != "" {
 			staged := filepath.Join(dir, SchemaStage+digest, target)
@@ -113,6 +122,10 @@ func Resolve(explicit, selfExe, target string, lookPath func(string) (string, er
 
 // LazyDigest is the 64-hex source digest in a pack launcher's `<program>-<digest>` cache
 // file name, or "" for any other name.
+func isBackupExecutable(base string) bool {
+	return strings.HasPrefix(base, ".tillr-") && strings.Contains(base, ".backup-")
+}
+
 func LazyDigest(base string) string {
 	i := strings.LastIndexByte(base, '-')
 	if i < 0 {

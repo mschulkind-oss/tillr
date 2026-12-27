@@ -81,6 +81,21 @@ func TestSymlinkedExecutableResolvesBesideTheRealFile(t *testing.T) {
 	}
 }
 
+func TestBackupExecutableResolvesStableDrain(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, ".tillr-drain.backup-1528997652")
+	want := put(t, filepath.Join(dir, "tillr-drain"), "stable")
+	got, err := ResolveExecutable(backup, "tillr-drain", pathHas("/p/tillr-drain"))
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v; want stable %q", got, err, want)
+	}
+
+	got, err = ResolveExecutable(backup+" (deleted)", "tillr-drain", pathHas("/p/tillr-drain"))
+	if err != nil || got != want {
+		t.Fatalf("deleted: got %q, %v; want stable %q", got, err, want)
+	}
+}
+
 func TestDeletedSuffixIsStripped(t *testing.T) {
 	dir := t.TempDir()
 	self := filepath.Join(dir, "tillr")

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/tlog"
 )
 
@@ -111,6 +112,9 @@ func (s *ProcessSteps) stepCommand(ctx context.Context, argv []string, env []str
 		exe, err := os.Executable()
 		if err != nil || exe == "" {
 			exe = os.Args[0]
+		}
+		if resolved, resolveErr := siblings.ResolveExecutable(exe, "tillr-drain", exec.LookPath); resolveErr == nil {
+			exe = resolved
 		}
 		cmd = exec.CommandContext(ctx, exe, argv[index+1:]...)
 	} else {

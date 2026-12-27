@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/procgroup"
+	"github.com/mschulkind-oss/tillr/siblings"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/scratchclean"
@@ -438,12 +439,24 @@ func TerminateHeavySupervisorGroup(pid int, startTicks string, grace time.Durati
 	}
 }
 
+func stableTillrDrainExecutable() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	resolved, resolveErr := siblings.ResolveExecutable(self, "tillr-drain", exec.LookPath)
+	if resolveErr == nil {
+		return resolved, nil
+	}
+	return self, nil
+}
+
 func RunSupervisedTree(cmd *exec.Cmd) error {
 	return runSupervisedTree(context.Background(), cmd, nil)
 }
 
 func runSupervisedTree(ctx context.Context, cmd *exec.Cmd, stepLock *os.File) error {
-	self, err := os.Executable()
+	self, err := stableTillrDrainExecutable()
 	if err != nil {
 		return err
 	}
@@ -509,7 +522,7 @@ func RunOwnedHeavy(ctx context.Context, cmd *exec.Cmd, mode string, stepLocks ..
 	if !ok {
 		return Externalf("heavy judge has no runner ownership")
 	}
-	self, err := os.Executable()
+	self, err := stableTillrDrainExecutable()
 	if err != nil {
 		return err
 	}
