@@ -106,9 +106,41 @@ func isActionableFrontierAdvisory(kind, objectType string) bool {
 
 // hasActionableEventAfter reports whether an event after afterSeq is actionable.
 func (l *Loop) hasActionableEventAfter(ctx context.Context, afterSeq int64) (bool, error) {
-	return l.hasEventAfterMatching(ctx, afterSeq, func(kind, objType string) bool {
-		return !isActionableFrontierAdvisory(kind, objType)
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	var found bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, qErr := r.Query(`SELECT kind, COALESCE(object_type, ''), COALESCE(json_extract(payload,'$.phase'),'') FROM events WHERE seq > ?`, afterSeq)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var kind, objType, phase string
+			if scanErr := rows.Scan(&kind, &objType, &phase); scanErr != nil {
+				return scanErr
+			}
+			if kind == "drain.heavy-progress" {
+				if phase == "ended" {
+					found = true
+					return nil
+				}
+				continue
+			}
+			if !isActionableFrontierAdvisory(kind, objType) {
+				found = true
+				return nil
+			}
+		}
+		return rows.Err()
 	})
+	return found, err
 }
 
 // hasEventAfterMatching reports whether any event after afterSeq satisfies match.

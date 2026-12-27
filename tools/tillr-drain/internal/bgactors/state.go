@@ -50,6 +50,16 @@ type GCSweepMark struct {
 	Valid             bool
 }
 
+// LandingCallSweepMark records the inputs that last reconciled pending landing
+// calls: the newest landing decision, latest completed heavy proof, and trunk tip.
+// Guarded by LandingCallMu.
+type LandingCallSweepMark struct {
+	ActionSeq     int64
+	HeavyEndedSeq int64
+	Trunk         string
+	Valid         bool
+}
+
 // TrunkCache holds the trunk-proof actor's latest cached refs and unproved
 // blocker state read by the pure scheduling pass without spawning git.
 type TrunkCache struct {
@@ -99,10 +109,11 @@ type State struct {
 	liveRunCancel   context.CancelFunc
 
 	// PassMu serializes scheduling-pass assignment WriteTx (D-SN1).
-	PassMu  sync.Mutex
-	SyncMu  sync.Mutex
-	TrunkMu sync.Mutex
-	GCMu    sync.Mutex
+	PassMu        sync.Mutex
+	SyncMu        sync.Mutex
+	TrunkMu       sync.Mutex
+	GCMu          sync.Mutex
+	LandingCallMu sync.Mutex
 	// LandSettleMu keeps background document sync (runSyncStep) from mutating
 	// item criteria or state between a trunk landing commit (Steps.Land) and
 	// completeItem/recordLandedJudge settling that candidate's verdict and state.
@@ -139,8 +150,9 @@ type State struct {
 	syncInputs   SyncInputs
 
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
-	TrunkSweep SweepMark
-	GCSweep    GCSweepMark
+	TrunkSweep       SweepMark
+	GCSweep          GCSweepMark
+	LandingCallSweep LandingCallSweepMark
 	// FallbackReplanUnixNano marks the last full plan triggered by a fallback timer.
 	// It bounds suppression when notifications or frontier snapshots are incomplete.
 	FallbackReplanUnixNano atomic.Int64

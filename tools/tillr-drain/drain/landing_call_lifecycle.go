@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -67,6 +68,62 @@ func recordLandingCallLanding(tx *store.Tx, runID, commit string, at time.Time) 
 // Reconcile from durable landing rows, item state and the green ref, so a loop
 // replacement between the native state transition and the call event can catch up.
 func (l *Loop) reconcileLandingCalls(ctx context.Context) error {
+	return l.reconcileLandingCallsMode(ctx, false)
+}
+
+func (l *Loop) reconcileLandingCallsForced(ctx context.Context) error {
+	l.actors.LandingCallMu.Lock()
+	l.actors.LandingCallSweep = bgactors.LandingCallSweepMark{}
+	l.actors.LandingCallMu.Unlock()
+	return l.reconcileLandingCallsMode(ctx, true)
+}
+
+func (l *Loop) landingCallSweepMarkBefore(ctx context.Context) (bgactors.LandingCallSweepMark, bool) {
+	trunk, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		return bgactors.LandingCallSweepMark{}, false
+	}
+	mark := bgactors.LandingCallSweepMark{Trunk: trunk, Valid: true}
+	if l.cfg.Store == "" {
+		return mark, true
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return bgactors.LandingCallSweepMark{}, false
+	}
+	defer db.Close()
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT COALESCE((SELECT seq FROM events WHERE kind IN (?,?,?, ?,?) ORDER BY seq DESC LIMIT 1),0)`, callOffered, callAnswered, callLanded, callDelivered, callClosed).Scan(&mark.ActionSeq); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COALESCE((SELECT seq FROM events WHERE kind=? AND json_extract(payload,'$.phase')='ended' ORDER BY seq DESC LIMIT 1),0)`, "drain.heavy-progress").Scan(&mark.HeavyEndedSeq)
+	})
+	if err != nil {
+		return bgactors.LandingCallSweepMark{}, false
+	}
+	return mark, true
+}
+
+func (l *Loop) reconcileLandingCallsMode(ctx context.Context, force bool) error {
+	l.actors.LandingCallMu.Lock()
+	defer l.actors.LandingCallMu.Unlock()
+	mark, markOK := l.landingCallSweepMarkBefore(ctx)
+	if !force && markOK {
+		prev := l.actors.LandingCallSweep
+		if prev.Valid && prev.ActionSeq == mark.ActionSeq && prev.HeavyEndedSeq == mark.HeavyEndedSeq && prev.Trunk == mark.Trunk {
+			return nil
+		}
+	}
+	if err := l.reconcileLandingCallsFull(ctx); err != nil {
+		return err
+	}
+	if markOK {
+		l.actors.LandingCallSweep = mark
+	}
+	return nil
+}
+
+func (l *Loop) reconcileLandingCallsFull(ctx context.Context) error {
 	type openCall struct{ id, itemID, state, landed, recorded string }
 	var calls []openCall
 	var closedState string

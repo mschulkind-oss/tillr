@@ -95,6 +95,94 @@ func TestGCStepModeSkipsUnchangedStoreAndRunsOnSeqOrFallback(t *testing.T) {
 	}
 }
 
+func TestReconcileLandingCallsSkipsUnchangedAndReactsToInputs(t *testing.T) {
+	f, l := passFixture(t, "landing-reconcile-sweep")
+	ctx := context.Background()
+	if err := l.reconcileLandingCallsForced(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	capture := store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := capture.Stop()
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callOffered, "landing-reconcile-sweep-call", landingCall{landingOffer: landingOffer{CallID: "landing-reconcile-sweep-call", Tool: "land"}, ItemID: "landing-reconcile-sweep", RunID: "landing-reconcile-run"}, l.cfg.Now().UTC())
+	})
+	capture = store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	decision := capture.Stop()
+	if decision.Queries <= unchanged.Queries {
+		t.Fatalf("landing decision issued %d queries, want above unchanged %d", decision.Queries, unchanged.Queries)
+	}
+
+	capture = store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	afterDecision := capture.Stop()
+	if afterDecision.Queries > 8 {
+		t.Fatalf("unchanged reconcile after decision issued %d queries, want marked short-circuit", afterDecision.Queries)
+	}
+
+	heavyCommit(t, f.root, "trunk-advance")
+	capture = store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	trunkAdvance := capture.Stop()
+	if trunkAdvance.Queries <= afterDecision.Queries {
+		t.Fatalf("trunk advance issued %d queries, want above unchanged %d", trunkAdvance.Queries, afterDecision.Queries)
+	}
+
+	capture = store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCallsForced(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restart := capture.Stop()
+	if restart.Queries <= afterDecision.Queries {
+		t.Fatalf("fresh restart reconcile issued %d queries, want full reconcile above unchanged %d", restart.Queries, afterDecision.Queries)
+	}
+}
+
+func TestReconcileLandingCallsIgnoresHeavyProgressButReactToCompletion(t *testing.T) {
+	f, l := passFixture(t, "landing-heavy-progress")
+	ctx := context.Background()
+	if err := l.reconcileLandingCallsForced(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999, 'drain.heavy-progress', 'trunk', 'tip1', '{"phase":"progress","outcome":"running"}')`)
+		return err
+	})
+	capture := store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	progress := capture.Stop()
+	if progress.Queries > 8 {
+		t.Fatalf("heavy progress issued %d queries, want landing reconcile short-circuit", progress.Queries)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(100000, 'drain.heavy-progress', 'trunk', 'tip1', '{"phase":"ended","outcome":"green"}')`)
+		return err
+	})
+	capture = store.StartQueryPressureCapture()
+	if err := l.reconcileLandingCalls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	completion := capture.Stop()
+	if completion.Queries <= progress.Queries {
+		t.Fatalf("heavy completion issued %d queries, want above progress %d", completion.Queries, progress.Queries)
+	}
+}
+
 func TestTrunkProofStepSkipsUnchangedAndReusesConflictCache(t *testing.T) {
 	f, l := passFixture(t, "conflict-cache-trunk")
 	ctx := context.Background()

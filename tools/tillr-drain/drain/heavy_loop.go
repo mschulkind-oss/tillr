@@ -1775,6 +1775,13 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 	l.actors.TrunkProof.Runs.Add(1)
 
 	mark, markOK := l.trunkSweepMarkBefore(ctx)
+	if startup {
+		if err := l.reconcileLandingCallsForced(ctx); err != nil {
+			return err
+		}
+	} else if err := l.reconcileLandingCalls(ctx); err != nil {
+		return err
+	}
 	if !startup && markOK && l.trunkSweepUnchanged(ctx, l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
 		return nil
 	}
@@ -1818,9 +1825,6 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 			if err := l.maybeRolling(ctx, mainSHA, false, result); err != nil {
 				return err
 			}
-		}
-		if err := l.reconcileLandingCalls(ctx); err != nil {
-			return err
 		}
 		if err := l.closeStaleRemoteSyncItems(ctx); err != nil {
 			return err
