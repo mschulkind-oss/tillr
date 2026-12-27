@@ -63,6 +63,7 @@ import (
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/testbudgets"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // Plan computes one tick's decisions for items that can participate, in queue order,
@@ -130,16 +131,16 @@ func planDefinition(r *store.Reader, tick Pass, policy *policyPkg.Policy, questi
 	if counter := planDefinitionCalls.Load(); counter != nil {
 		counter.Add(1)
 	}
-	return planWithDetails(r, tick, policy, questions, def, nil)
+	return planWithDetails(context.Background(), r, tick, policy, questions, def, nil)
 }
 
-func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+func planDefinitionWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
 	tick.Profile.begin()
 	defer tick.Profile.finish()
 	if counter := planDefinitionCalls.Load(); counter != nil {
 		counter.Add(1)
 	}
-	return planWithDetailsWith(readTx, singleReader, tick, policy, questions, def, nil)
+	return planWithDetailsWith(ctx, readTx, singleReader, tick, policy, questions, def, nil)
 }
 
 // planDetails supplies read faces with facts that are not part of the decisions.
@@ -171,8 +172,8 @@ type planDetails struct {
 	DesignDocHolds      map[string]Decision
 }
 
-func planWithDetails(r *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
-	return planWithDetailsWith(func(fn func(*store.Reader) error) error { return fn(r) }, r, tick, policy, questions, def, details)
+func planWithDetails(ctx context.Context, r *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+	return planWithDetailsWith(ctx, func(fn func(*store.Reader) error) error { return fn(r) }, r, tick, policy, questions, def, details)
 }
 
 // CapBaselines is the policy file's three cap maps as the store resolver takes them. A nil
@@ -184,7 +185,7 @@ func CapBaselines(p *policyPkg.Policy) runtimeconfig.CapBaselines {
 	return runtimeconfig.CapBaselines{Backend: p.BackendCaps, Seat: p.SeatCaps, Work: p.WorkCaps}
 }
 
-func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
 	tick.Profile.begin()
 	defer tick.Profile.finish()
 	questions = tick.Profile.wrapQuestions(questions)
@@ -1251,6 +1252,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 	}
 	cycleBreaks := 0
+	verdicts := map[string]string{}
 	for {
 		clear(maskedWorkers)
 		owners := make(map[string]string, len(deskOwners))
@@ -1391,10 +1393,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 				p.borrowExpressSlot(lane)
 			}
 		}
-		decisions, claimed, err := p.planItems(items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at, &preloaded)
+		decisions, claimed, err := p.planItems(ctx, items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at, &preloaded)
 		if err != nil {
 			return nil, err
 		}
+		recordPlanRevisions(ctx, verdicts, decisions)
 		unused := false
 		for lane, owner := range p.WorkerLanes {
 			if claimed[lane] != owner {
@@ -1452,6 +1455,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			details.IceboxDocs = p.IceboxDocs
 			details.DesignDocHolds = p.designDocumentHolds(items, root, def)
 		}
+		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "plan.ledger", tlog.Int("items", len(items)), tlog.Int("decisions", len(decisions)), tlog.Int("cycle_breaks", cycleBreaks))
 		return decisions, nil
 	}
 }
@@ -1719,7 +1723,7 @@ func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEd
 
 // planItems decides every item in order with the planner's lane state, and answers the
 // decisions and, for each lane a dispatch or retry took, the item that took it.
-func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults map[string]runhistory.ItemFault, works map[string]*PendingWork, inputs map[string]*runhistory.RunInputs, retries map[string]runhistory.RetryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *policyPkg.Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time, pre *passPreloaded) ([]record.Envelope, map[string]string, error) {
+func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[string][]itemEdge, faults map[string]runhistory.ItemFault, works map[string]*PendingWork, inputs map[string]*runhistory.RunInputs, retries map[string]runhistory.RetryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *policyPkg.Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time, pre *passPreloaded) ([]record.Envelope, map[string]string, error) {
 	if hook := planItemsHook.Load(); hook != nil {
 		(*hook)()
 	}
@@ -3000,6 +3004,7 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 		if err != nil {
 			return nil, nil, err
 		}
+		emitPlanCandidate(ctx, decision)
 		decisions = append(decisions, env)
 		decided = append(decided, idx)
 		if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
@@ -9381,4 +9386,32 @@ func designAnswerResumePrompt(c item.Conflict) string {
 // continue against the replaced request text.
 func conflictAnswerRecordsAmendment(c item.Conflict) bool {
 	return strings.HasPrefix(strings.TrimSpace(c.AnswerDetail), "Recorded amendment ")
+}
+
+// recordPlanRevisions emits plan.revision for each item whose verdict differs from the one
+// the previous planning attempt in this tick reached.
+func recordPlanRevisions(ctx context.Context, verdicts map[string]string, decisions []record.Envelope) {
+	if !tlog.Enabled(tlog.DrainPlan, tlog.Debug) {
+		return
+	}
+	for _, env := range decisions {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil {
+			continue
+		}
+		verdict := d.Action + "/" + d.Reason
+		if prev, ok := verdicts[d.ItemID]; ok && prev != verdict {
+			tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "plan.revision",
+				tlog.Str("item_id", d.ItemID), tlog.Str("from_verdict", prev), tlog.Str("to_verdict", verdict))
+		}
+		verdicts[d.ItemID] = verdict
+	}
+}
+
+// emitPlanCandidate records the decision an item received at the point it was decided.
+func emitPlanCandidate(ctx context.Context, decision Decision) {
+	tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "plan.candidate",
+		tlog.Str("item_id", decision.ItemID), tlog.Str("decision_id", decision.DecisionID),
+		tlog.Str("from", decision.From), tlog.Str("action", decision.Action),
+		tlog.Str("reason", decision.Reason), tlog.Str("lane_id", decision.LaneID))
 }

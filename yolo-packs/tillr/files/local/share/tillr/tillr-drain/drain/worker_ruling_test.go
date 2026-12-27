@@ -119,7 +119,7 @@ func TestPlannerDoesNotDispatchAcrossRepeatedEndingExamination(t *testing.T) {
 		return nil
 	}
 	tick := Pass{Now: l.cfg.Now().Format(time.RFC3339Nano), AvailableLanes: &l.cfg.Lanes}
-	envs, err := planDefinitionWith(read, nil, tick, l.cfg.Policy, nil, defaultDefinition())
+	envs, err := planDefinitionWith(context.Background(), read, nil, tick, l.cfg.Policy, nil, defaultDefinition())
 	if err != nil {
 		t.Fatal(err)
 	}

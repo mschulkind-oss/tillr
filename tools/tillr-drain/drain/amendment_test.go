@@ -54,7 +54,7 @@ func planDecisionForTestItem(t *testing.T, l *Loop, itemID string, policy *Polic
 	}
 	var out Decision
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		envs, err := planWithDetails(r, Pass{
+		envs, err := planWithDetails(context.Background(), r, Pass{
 			Now:            l.cfg.Now().Format(time.RFC3339Nano),
 			AvailableLanes: &[]string{"lane-1"},
 			ItemWorktrees:  true,

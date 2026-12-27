@@ -50,7 +50,7 @@ func TestPlanProfileAttributionBoundaries(t *testing.T) {
 	}
 
 	readTx := func(fn func(*store.Reader) error) error { return st.ReadTx(context.Background(), fn) }
-	envs, err := planDefinitionWith(readTx, nil, Pass{
+	envs, err := planDefinitionWith(context.Background(), readTx, nil, Pass{
 		Now: now.Format("2006-01-02T15:04:05Z07:00"), Root: root, Profile: profile,
 	}, pol, staticPerfQuestions{}, def)
 	if err != nil {

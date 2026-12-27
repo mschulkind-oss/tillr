@@ -95,7 +95,7 @@ func TestSplitCallPlanningRoutesToDesignSeatAndHoldsWhenUnavailable(t *testing.T
 		}
 		var out Decision
 		if err := s.ReadTx(ctx, func(r *store.Reader) error {
-			envs, err := planWithDetails(r, Pass{
+			envs, err := planWithDetails(context.Background(), r, Pass{
 				Now:            l.cfg.Now().Format(time.RFC3339Nano),
 				AvailableLanes: &[]string{"lane-1"},
 			}, nil, nil, def, nil)
@@ -149,7 +149,7 @@ func TestSplitCallPlanningRoutesToDesignSeatAndHoldsWhenUnavailable(t *testing.T
 			t.Fatal(defErr)
 		}
 		if err := s.ReadTx(ctx, func(r *store.Reader) error {
-			envs, err := planWithDetails(r, Pass{
+			envs, err := planWithDetails(context.Background(), r, Pass{
 				Now:            l.cfg.Now().Format(time.RFC3339Nano),
 				MaxDispatches:  &zero,
 				AvailableLanes: &[]string{"lane-1"},
@@ -690,7 +690,7 @@ func TestSplitCallDesignDispatchUsesItemDirectoryUnderItemWorktrees(t *testing.T
 	}
 	var d Decision
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		envs, err := planWithDetails(r, Pass{
+		envs, err := planWithDetails(context.Background(), r, Pass{
 			Now:            l.cfg.Now().Format(time.RFC3339Nano),
 			AvailableLanes: &[]string{"lane-1", "lane-2"},
 			ItemWorktrees:  true,

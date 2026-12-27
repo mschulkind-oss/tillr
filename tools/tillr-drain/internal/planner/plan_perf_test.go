@@ -229,7 +229,7 @@ func TestPlanPerformanceSkipsTwoThousandInertTerminalItems(t *testing.T) {
 	}
 
 	start := time.Now()
-	envs, err := planDefinitionWith(readTx, nil, tick, pol, staticPerfQuestions{}, def)
+	envs, err := planDefinitionWith(context.Background(), readTx, nil, tick, pol, staticPerfQuestions{}, def)
 	elapsed := time.Since(start)
 	optimizedReadTxCount := readTxCount
 	if err != nil {
@@ -240,7 +240,7 @@ func TestPlanPerformanceSkipsTwoThousandInertTerminalItems(t *testing.T) {
 	if len(envs) != 600 {
 		t.Fatalf("decisions = %d, want 600 active-item decisions", len(envs))
 	}
-	baseline, err := planWithDetailsWith(readTx, nil, tick, pol, staticPerfQuestions{}, def, &planDetails{Items: baselineItems})
+	baseline, err := planWithDetailsWith(context.Background(), readTx, nil, tick, pol, staticPerfQuestions{}, def, &planDetails{Items: baselineItems})
 	if err != nil {
 		t.Fatalf("baseline active-item plan: %v", err)
 	}
@@ -510,7 +510,7 @@ func TestPrincipleZeroDrainHotPathScaleInvariance(t *testing.T) {
 		}
 		tick := Pass{Now: s.now.Format(time.RFC3339Nano), Root: s.root}
 		start := time.Now()
-		envs, err := planDefinitionWith(countingReadTx, nil, tick, s.pol, staticPerfQuestions{}, s.def)
+		envs, err := planDefinitionWith(context.Background(), countingReadTx, nil, tick, s.pol, staticPerfQuestions{}, s.def)
 		elapsed := time.Since(start)
 		if err != nil {
 			t.Fatalf("terminal=%d Plan: %v", terminal, err)
@@ -581,7 +581,7 @@ func BenchmarkPlan600Items(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		envs, err := planDefinitionWith(readTx, nil, tick, pol, staticPerfQuestions{}, def)
+		envs, err := planDefinitionWith(context.Background(), readTx, nil, tick, pol, staticPerfQuestions{}, def)
 		if err != nil {
 			b.Fatal(err)
 		}

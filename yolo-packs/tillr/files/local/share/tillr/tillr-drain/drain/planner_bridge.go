@@ -402,11 +402,11 @@ func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 	return internalplanner.NamedWaitHold(def, hold, id, wait, attempt)
 }
 func overrideIDs(pol *Policy) []string { return internalplanner.OverrideIDs(pol) }
-func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
-	return internalplanner.PlanDefinitionWith(readTx, singleReader, tick, pol, questions, def)
+func planDefinitionWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	return internalplanner.PlanDefinitionWith(ctx, readTx, singleReader, tick, pol, questions, def)
 }
-func planWithDetails(r *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
-	return internalplanner.PlanWithDetails(r, tick, pol, questions, def, details)
+func planWithDetails(ctx context.Context, r *store.Reader, tick Pass, pol *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+	return internalplanner.PlanWithDetails(ctx, r, tick, pol, questions, def, details)
 }
 func plannerDocumentKey(root, doc string) string {
 	return internalplanner.PlannerDocumentKey(root, doc)

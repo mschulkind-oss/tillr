@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"context"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
@@ -57,11 +58,11 @@ func NamedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 	return namedWaitHold(def, hold, id, wait, attempt)
 }
 func OverrideIDs(pol *policyPkg.Policy) []string { return overrideIDs(pol) }
-func PlanDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, pol *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
-	return planDefinitionWith(readTx, singleReader, tick, pol, questions, def)
+func PlanDefinitionWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, pol *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	return planDefinitionWith(ctx, readTx, singleReader, tick, pol, questions, def)
 }
-func PlanWithDetails(r *store.Reader, tick Pass, pol *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *PlanDetails) ([]record.Envelope, error) {
-	return planWithDetails(r, tick, pol, questions, def, details)
+func PlanWithDetails(ctx context.Context, r *store.Reader, tick Pass, pol *policyPkg.Policy, questions docintake.QuestionSource, def definition.Definition, details *PlanDetails) ([]record.Envelope, error) {
+	return planWithDetails(ctx, r, tick, pol, questions, def, details)
 }
 func PlannerDocumentKey(root, doc string) string { return plannerDocumentKey(root, doc) }
 func PromoteBlockersWithWorks(r *store.Reader, items []ItemRow, edges map[string][]ItemEdge, works map[string]*PendingWork, def definition.Definition) ([]ItemRow, error) {

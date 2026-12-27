@@ -827,7 +827,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		NoSplitCalls:        noSplitCalls,
 		PendingRewriteCalls: pendingRewriteCalls,
 	}
-	envs, err := planWithDetails(r, tick, policy, questions, def, &details)
+	envs, err := planWithDetails(context.Background(), r, tick, policy, questions, def, &details)
 	if err != nil {
 		return answer, err
 	}

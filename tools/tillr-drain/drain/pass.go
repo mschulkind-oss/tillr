@@ -1518,6 +1518,7 @@ func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.T
 }
 
 func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) (err error) {
+	phaseStarted := time.Now()
 	ctx, span := tlog.Start(ctx, tlog.DrainPlan, tlog.Debug, "read_pass_plans")
 	defer func() {
 		outcome := "ok"
@@ -1531,6 +1532,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		leaseCount := 0
 		if leases != nil {
 			leaseCount = len(*leases)
+		}
+		if passID, ok := ctx.Value(passIDContextKey{}).(string); ok {
+			tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "pass.phase",
+				tlog.Str("pass_id", passID), tlog.Str("phase", "planning"),
+				tlog.DurMS("dur_ms", time.Since(phaseStarted)), tlog.Str("outcome", outcome))
 		}
 		span.End(outcome, tlog.Int("admitted_count", planCount), tlog.Int("lease_count", leaseCount))
 	}()
@@ -1724,7 +1730,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		return nil
 	}
-	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
+	if passID, ok := ctx.Value(passIDContextKey{}).(string); ok {
+		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "plan.input",
+			tlog.Str("pass_id", passID), tlog.Str("only_item", onlyItem))
+	}
+	envs, err := planDefinitionWith(ctx, readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
 	}
@@ -4079,13 +4089,27 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 
 // pass advances each item's one planned transition without waiting for a sibling.
 // A fixed point waits on completion, expiry, polling, or operator cancellation.
+type passIDContextKey struct{}
+
+var passSequence atomic.Uint64
+
 func (l *Loop) pass(ctx context.Context, result *LoopResult) (stop string, err error) {
-	ctx, span := tlog.Start(ctx, tlog.DrainPass, tlog.Info, "pass")
+	passID := fmt.Sprintf("%d-%d", time.Now().UTC().UnixNano(), passSequence.Add(1))
+	ctx = context.WithValue(ctx, passIDContextKey{}, passID)
+	passStarted := time.Now()
+	tlog.Event(ctx, tlog.DrainPass, tlog.Debug, "pass.begin",
+		tlog.Str("pass_id", passID), tlog.Str("mode", "loop"), tlog.Str("trigger", "pass"))
+	ctx, span := tlog.Start(ctx, tlog.DrainPass, tlog.Info, "pass", tlog.Str("pass_id", passID))
 	defer func() {
 		outcome := "ok"
 		if err != nil {
 			outcome = "error"
 		}
+		elapsed := time.Since(passStarted)
+		tlog.Event(ctx, tlog.DrainPass, tlog.Debug, "pass.phase",
+			tlog.Str("pass_id", passID), tlog.Str("phase", "pass"), tlog.DurMS("dur_ms", elapsed), tlog.Str("outcome", outcome))
+		tlog.Event(ctx, tlog.DrainPass, tlog.Debug, "pass.result",
+			tlog.Str("pass_id", passID), tlog.Str("outcome", outcome), tlog.Str("stop_reason", stop), tlog.DurMS("dur_ms", elapsed))
 		span.End(outcome, tlog.Str("stop_reason", stop))
 	}()
 	if err := l.probeConditions(ctx); err != nil {
