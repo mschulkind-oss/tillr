@@ -232,6 +232,73 @@ func TestRecorderWritesSustainedPressureBreachSummary(t *testing.T) {
 	}
 }
 
+func TestRecorderClearsPressureMarkerWhenQuietAndRewritesAfterRebreach(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, ".tillr", "loop", "profiles", activePressureFile)
+	cpu := []time.Duration{0, 40 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond, 120 * time.Millisecond, 160 * time.Millisecond}
+	var samples atomic.Int64
+	cfg := RecorderConfig{
+		Interval: 10 * time.Millisecond, CPUPercent: 1_000_000,
+		GoroutineLimit: 1_000_000, AllocRateMBPerSec: 1_000_000, RSSBytes: 1 << 60,
+		IORateMBPerSec: 1_000_000, IOSyscallsPerSec: 1_000_000, NetRateMBPerSec: 1_000_000,
+		OpenFDs: 1_000_000, WALBytes: 1 << 60,
+		PressureCPU: 300, PressureAllocMB: 1_000_000, PressureIOMB: 1_000_000, PressureCaptures: 2,
+		Sampler: func() (Sample, error) {
+			i := samples.Add(1) - 1
+			if i >= int64(len(cpu)) {
+				i = int64(len(cpu) - 1)
+			}
+			return Sample{CPU: cpu[i]}, nil
+		},
+		Capture: func(context.Context, string, *http.Client, string, Sample, func() time.Time) error { return nil },
+	}
+	recorder := StartRecorder(context.Background(), root, nil, cfg, nil)
+	defer recorder.Close()
+
+	waitActivePressure(t, marker, true)
+	waitActivePressure(t, marker, false)
+	waitActivePressure(t, marker, true)
+}
+
+func TestRecorderClearsInheritedPressureMarkerOnStartup(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(root, ".tillr", "loop", "profiles", activePressureFile)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte(`{"event":"perf.pressure.breach"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := StartRecorder(context.Background(), root, nil, RecorderConfig{Interval: time.Hour}, nil)
+	defer recorder.Close()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("inherited pressure marker still exists: err=%v", err)
+	}
+}
+
+func waitActivePressure(t *testing.T, path string, wantExists bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, err := os.Stat(path)
+		exists := err == nil
+		if exists == wantExists {
+			return
+		}
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("stat pressure marker: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("pressure marker existence=%t, want %t", fileExists(path), wantExists)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func TestCaptureWritesCompleteArtifactSetAndMetrics(t *testing.T) {
 	root := t.TempDir()
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {

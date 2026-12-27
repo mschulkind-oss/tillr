@@ -230,6 +230,10 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	profiles := filepath.Join(root, ".tillr", "loop", "profiles")
+	if err := clearActivePressure(profiles); err != nil {
+		logf("warning: could not clear stale pressure marker: %v", err)
+	}
 	// These rates are intentionally sparse enough for an always-on process while
 	// still making the captured block and mutex profiles useful.
 	runtime.SetBlockProfileRate(1_000_000_000)
@@ -275,8 +279,11 @@ func StartRecorder(parent context.Context, root string, client *http.Client, cfg
 				pressureCPU = sustainedWindow(next.CPUPercent >= cfg.PressureCPU, pressureCPU)
 				pressureAlloc = sustainedWindow(next.AllocMBPerSec >= cfg.PressureAllocMB, pressureAlloc)
 				pressureIO = sustainedWindow(next.IORCharMBPerSec >= cfg.PressureIOMB, pressureIO)
-				if pressureCPU == 0 && pressureAlloc == 0 && pressureIO == 0 {
+				if pressureCPU == 0 && pressureAlloc == 0 && pressureIO == 0 && pressureAlerted {
 					pressureAlerted = false
+					if err := clearActivePressure(filepath.Join(root, ".tillr", "loop", "profiles")); err != nil {
+						logf("warning: could not clear pressure marker: %v", err)
+					}
 				}
 				windows := max(pressureCPU, max(pressureAlloc, pressureIO))
 				if !pressureAlerted && windows >= cfg.PressureCaptures {
@@ -339,6 +346,14 @@ func recordPressureBreach(root string, cfg RecorderConfig, sample Sample, window
 		logf(`{"level":"warn","event":"perf.pressure.breach","error":%q}`, err)
 	}
 	logf("%s", raw)
+}
+
+func clearActivePressure(profiles string) error {
+	err := os.Remove(filepath.Join(profiles, activePressureFile))
+	if err == nil || os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
 
 func writeActivePressure(profiles string, raw []byte) error {
