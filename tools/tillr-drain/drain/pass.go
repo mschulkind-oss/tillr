@@ -1518,18 +1518,31 @@ func (p *passPlanSubphases) switchAt(phase string, at time.Time) {
 	p.phase, p.boundary = phase, at
 }
 
-func emitPassSubphase(ctx context.Context, mod tlog.Module, phase string, elapsed time.Duration) {
+func emitDrainPassSubphase(ctx context.Context, phase string, elapsed time.Duration) {
 	passID, _ := ctx.Value(passIDContextKey{}).(string)
-	tlog.Event(ctx, mod, tlog.Debug, "pass.subphase",
+	tlog.Event(ctx, tlog.DrainPass, tlog.Debug, "pass.subphase",
+		tlog.Str("pass_id", passID), tlog.Str("phase", phase), tlog.DurMS("dur_ms", elapsed))
+}
+
+func emitDrainPlanSubphase(ctx context.Context, phase string, elapsed time.Duration) {
+	passID, _ := ctx.Value(passIDContextKey{}).(string)
+	tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "pass.subphase",
 		tlog.Str("pass_id", passID), tlog.Str("phase", phase), tlog.DurMS("dur_ms", elapsed))
 }
 
 func startPassSubphase(ctx context.Context, mod tlog.Module, phase string) func() {
-	if !tlog.Enabled(mod, tlog.Debug) {
+	if mod == tlog.DrainPlan {
+		if !tlog.Enabled(tlog.DrainPlan, tlog.Debug) {
+			return func() {}
+		}
+		started := time.Now()
+		return func() { emitDrainPlanSubphase(ctx, phase, time.Since(started)) }
+	}
+	if !tlog.Enabled(tlog.DrainPass, tlog.Debug) {
 		return func() {}
 	}
 	started := time.Now()
-	return func() { emitPassSubphase(ctx, mod, phase, time.Since(started)) }
+	return func() { emitDrainPassSubphase(ctx, phase, time.Since(started)) }
 }
 
 func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) (err error) {
@@ -1556,7 +1569,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			ended := time.Now()
 			subphases.switchAt("", ended)
 			for phase, elapsed := range subphases.elapsed {
-				emitPassSubphase(ctx, tlog.DrainPlan, phase, elapsed)
+				emitDrainPlanSubphase(ctx, phase, elapsed)
 			}
 			if passID, ok := ctx.Value(passIDContextKey{}).(string); ok {
 				tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "pass.phase",
