@@ -151,12 +151,12 @@ func TestADesignGateRefusalReturnsEvenWhenEvidenceRepeats(t *testing.T) {
 		requireConflictBreaker(t, f, id, i+2, i+1, "", "")
 		raisedForDesign(t, f, l, design, "was refused at the gate")
 	}
-	// A refusal whose evidence repeats the previous one is an unchanged input: it parks once on
-	// the whale (D-CAD2) instead of returning to the design seat.
+	// A refusal whose evidence repeats the previous one is an unchanged design conflict:
+	// it remains raised for design diagnosis without creating a person-waiting hold.
 	repeat := endDesignRunWith(t, f, l, RefusalGate, "", "gate:go-test=b")
 	settleDesign(t, l)
-	if c, _ := conflictOf(t, f, id); c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != repeat {
-		t.Fatalf("a repeated gate refusal did not park once on the whale: %+v", c)
+	if c, _ := conflictOf(t, f, id); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != repeat {
+		t.Fatalf("a repeated gate refusal did not remain raised for design: %+v", c)
 	}
 }
 

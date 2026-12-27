@@ -1583,8 +1583,8 @@ printf 'RESULT: done\n'`)
 		if !strings.Contains(report.String(), drain.ScopeEscape) || !strings.Contains(report.String(), ".tillr/escaped.txt") || !strings.Contains(report.String(), `denied entry ".tillr" (the store and lane state belong to the loop)`) {
 			t.Fatalf("the report does not name the escape, path, and deny-list entry: %s", report.String())
 		}
-		if !strings.Contains(result.Detail, "item_041 ("+drain.ReasonConflictWhale+")") {
-			t.Fatalf("the stop does not name the repeat's whale hold: %s", result.Detail)
+		if !strings.Contains(result.Detail, "item_041 (no-policy)") {
+			t.Fatalf("the stop does not name the repeat's typed no-policy hold: %s", result.Detail)
 		}
 	})
 }
@@ -1669,9 +1669,9 @@ func refusalsOf(t *testing.T, log []event.Event) []refusalEvent {
 
 // returnedThenRepeated fails unless the item's run was refused at step twice: the first
 // refusal went back to its worker with the evidence, and the second, identical one is a
-// repeat, which waits on the owner because the fixture's policy names no design seat (the
-// owner's ruling of 2026-11-17). The item is blocked on that conflict and the drained stop
-// names the owner's hold.
+// repeat. Because the fixture has no design seat, the planner reports its typed no-policy
+// hold instead of inventing a person-waiting conflict. The item is blocked and the stop
+// names the hold.
 func returnedThenRepeated(t *testing.T, store string, result drain.LoopResult, itemID, step string) {
 	t.Helper()
 	refusals := []refusalEvent{}
@@ -1686,8 +1686,8 @@ func returnedThenRepeated(t *testing.T, store string, result drain.LoopResult, i
 	if got := itemStateOf(t, store, itemID); got != "blocked" {
 		t.Fatalf("the repeat left %s %q, want blocked on its conflict", itemID, got)
 	}
-	if !strings.Contains(result.Detail, itemID+" ("+drain.ReasonConflictWhale+")") {
-		t.Fatalf("the stop does not name %s's whale hold: %s", itemID, result.Detail)
+	if !strings.Contains(result.Detail, itemID+" (no-policy)") {
+		t.Fatalf("the stop does not name %s's typed no-policy hold: %s", itemID, result.Detail)
 	}
 }
 

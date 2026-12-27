@@ -215,11 +215,11 @@ func TestAGateRefusedDesignRunGoesBackToTheDesignSeatOnceThenParksOnRepeat(t *te
 	settleDesign(t, l)
 	raisedForDesign(t, f, l, design, "was refused at the gate")
 
-	// An identical refusal repeats unchanged inputs: it parks once on the whale.
+	// An identical refusal repeats unchanged inputs: it remains raised for design diagnosis.
 	repeat := endDesignRun(t, f, l, RefusalGate)
 	settleDesign(t, l)
-	if c, _ := conflictOf(t, f, "item-a"); c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != repeat {
-		t.Fatalf("an identical gate refusal did not park once on the whale: %+v", c)
+	if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != repeat {
+		t.Fatalf("an identical gate refusal did not remain raised for design: %+v", c)
 	}
 	// A pass with nothing new to settle writes nothing.
 	before := eventCount(t, f.storePath)

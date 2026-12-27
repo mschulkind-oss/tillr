@@ -494,11 +494,24 @@ func TestGateNonGateAcquittalDeduplicatesDefectAndReleasesOnLanding(t *testing.T
 		t.Fatalf("defect fence %v does not cover tools/tillr-gate/ and pack mirror", defectFence)
 	}
 
-	// Mark the defect item landed (and proved) and verify releaseTrunkAcquittals releases item-a and item-b.
+	// Record a real landed trunk commit and green proof for the defect; a state-only
+	// mutation is not enough evidence to release items waiting on a landed blocker.
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "land gate defect")
+	landedSHA := runGit(t, f.root, "rev-parse", "HEAD")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateLanded, defectID)
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateLanded, defectID); err != nil {
+			return err
+		}
+		var eventSeq int64
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(event_seq), 0) + 1 FROM landings`).Scan(&eventSeq); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq)
+			VALUES('landing-defect-repair', ?, 'run-defect-repair', 'verdict-defect-repair', 'landed', ?, ?, ?, ?, ?)`, defectID, base, landedSHA, base, landedSHA, eventSeq)
 		return err
 	})
+	writeGreenProof(t, l, landedSHA, time.Now().UTC(), []string{"gate-defect-repair"})
 	if err := l.releaseTrunkAcquittals(context.Background()); err != nil {
 		t.Fatalf("releaseTrunkAcquittals: %v", err)
 	}
