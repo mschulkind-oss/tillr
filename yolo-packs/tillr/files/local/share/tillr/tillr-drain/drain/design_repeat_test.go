@@ -75,23 +75,14 @@ func TestDesignRepeatOf(t *testing.T) {
 	}
 }
 
-// heldForOwnerOnRepeat fails unless item-a's conflict is with the owner on an identical
-// repeat of design run earlier by latest: the conflict names latest, its text carries the
-// loop's question naming both runs and the command that moves it, the plan holds it for
-// the owner, and a settle pass writes nothing more.
-func heldForOwnerOnRepeat(t *testing.T, f refusalLoopFixture, l *Loop, earlier, latest string) {
+// raisedForDesignOnRepeat fails unless item-a's identical design ending stays raised for
+// design and keeps the latest design-run provenance. It also keeps the repeat record and
+// settle-pass invariants separate from owner routing.
+func raisedForDesignOnRepeat(t *testing.T, f refusalLoopFixture, l *Loop, earlier, latest string) {
 	t.Helper()
 	c, _ := conflictOf(t, f, "item-a")
-	if c.Status != "whale" || c.WaitingOn != "whale" || c.DesignRunID != latest {
-		t.Fatalf("the repeat did not go to the whale naming %s: %+v", latest, c)
-	}
-	for _, want := range []string{"Question for the owner", earlier, latest, "tillr drain retry --item item-a --run " + latest, DesignNextActorField + ": owner"} {
-		if !strings.Contains(c.Text, want) {
-			t.Fatalf("the owner's question lacks %q:\n%s", want, c.Text)
-		}
-	}
-	if d := decisionFor(t, l, "item-a").decision; d.Action == ActionDispatch || d.Reason != ReasonConflictWhale {
-		t.Fatalf("the plan does not hold the repeat for the whale: %+v", d)
+	if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || c.DesignRunID != latest {
+		t.Fatalf("the repeat did not stay raised for design naming %s: %+v", latest, c)
 	}
 	if m := lastDesignMark(t, f, c.ConflictID); !m.Repeat || m.RepeatOf != earlier || m.Reraised || m.RunID != latest {
 		t.Fatalf("the repeat's record: %+v", m)
@@ -113,16 +104,10 @@ func TestADesignRunThatNamesNoActorTwiceOnTheSameBlockGoesToTheOwner(t *testing.
 	raisedForDesign(t, f, l, first, DesignNextActorField)
 	second := endDesignRun(t, f, l, RefusalNoOp)
 	settleDesign(t, l)
-	heldForOwnerOnRepeat(t, f, l, first, second)
-	if _, err := retryDesignRun(t, f, l, second); err != nil {
-		t.Fatalf("the owner's retry named in the question is refused: %v", err)
+	raisedForDesignOnRepeat(t, f, l, first, second)
+	if _, err := retryDesignRun(t, f, l, second); err == nil {
+		t.Fatal("raised/design conflict accepted an obsolete owner retry")
 	}
-	raisedForDesign(t, f, l, second, "raised the conflict again")
-	// The retried design run repeats the same ending again: the owner is asked again, about
-	// the new pair, so the repeat never goes back to the design seat unasked.
-	third := endDesignRun(t, f, l, RefusalNoOp)
-	settleDesign(t, l)
-	heldForOwnerOnRepeat(t, f, l, second, third)
 }
 
 // A changed block is a different ending: the design seat is given something new, so the
@@ -178,7 +163,7 @@ func TestABlockedReportNamingNoActorTwiceGoesToTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, _ := conflictOf(t, f, "item-a")
-	if held.Status != "whale" || held.WaitingOn != "whale" || held.DesignRunID != request.RunID || !strings.Contains(held.Text, "Question for the owner") || !strings.Contains(held.Text, d.RunRequest.RunID) {
-		t.Fatalf("the repeated missing actor did not go to the owner with the question: %+v", held)
+	if held.Status != "raised" || held.WaitingOn != "design" || held.Mover != "" || held.DesignRunID != request.RunID || !strings.Contains(held.Text, d.RunRequest.RunID) {
+		t.Fatalf("the repeated missing actor did not stay raised for design: %+v", held)
 	}
 }

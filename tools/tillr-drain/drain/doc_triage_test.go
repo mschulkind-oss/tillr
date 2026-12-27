@@ -152,9 +152,9 @@ func TestAStoreDeclaredItemIsNotSentForADocumentBlock(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET seat='design', body_ref='', workflow='doc-triage@v1', workflow_args='' WHERE item_id=?`, id)
 		return err
 	})
-	// With no body reference to triage into, the request goes straight to the owner.
-	if d := planFor(t, l, id); d.Reason != ReasonConflictWhale || d.BlockConflict == nil {
-		t.Fatalf("control: an argument-less stored item should be held by the triage whale escalation: %+v", d)
+	// With no body reference to triage into, the request still gets design triage.
+	if d := planFor(t, l, id); d.Action != ActionDispatch || d.Reason != ReasonTriageNoBlock || d.Seat != "design" || d.BlockConflict == nil {
+		t.Fatalf("control: an argument-less stored item should be dispatched to design triage: %+v", d)
 	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET workflow_args='{"docs":["docs/request.md"]}' WHERE item_id=?`, id)

@@ -402,14 +402,14 @@ func TestFreshAttemptConflictParksForOwnerRegardlessOfBlockDesignSeatOrHunks(t *
 				t.Fatal(err)
 			}
 
-			// Mechanical repeat failures route to the whale, even when a design seat exists.
+			// A generic repeat stays raised for design, with the fresh-attempt evidence intact.
 			c := itemConflict(t, f)
-			if c.WaitingOn != "whale" || c.Status != "whale" {
-				t.Fatalf("expected whale park after fresh attempt conflict, got %+v", c)
+			if c.WaitingOn != "design" || c.Status != "raised" || c.Mover != "" || c.RunID != p3.decision.RunRequest.RunID {
+				t.Fatalf("expected fresh attempt conflict to stay raised for design, got %+v", c)
 			}
 			next := mustPlan(t, l)[0].decision
-			if next.Action != ActionHold || next.Reason != ReasonConflictWhale {
-				t.Fatalf("expected conflict-whale hold with no further dispatch, got %+v", next)
+			if next.Action != ActionDispatch || next.Reason != ReasonConflictDesign || next.Seat != "design" {
+				t.Fatalf("expected conflict-design dispatch after fresh attempt, got %+v", next)
 			}
 		})
 	}
@@ -446,8 +446,8 @@ func TestConflictsBeforeRetryDoNotCountTowardRestart(t *testing.T) {
 		}
 	}
 	held := mustPlan(t, l)[0].decision
-	if held.Action != ActionHold || held.Reason != ReasonConflictWhale {
-		t.Fatalf("expected conflict-whale hold at end of cycle 1, got %+v", held)
+	if held.Action != ActionDispatch || held.Reason != ReasonConflictDesign || held.Seat != "design" {
+		t.Fatalf("expected design routing at the cycle boundary, got %+v", held)
 	}
 	latestRun := itemConflict(t, f).RunID
 
@@ -464,8 +464,8 @@ func TestConflictsBeforeRetryDoNotCountTowardRestart(t *testing.T) {
 	})
 
 	pRetry := mustPlan(t, l)[0]
-	if pRetry.decision.Action != ActionRetry {
-		t.Fatalf("expected ActionRetry, got %+v", pRetry.decision)
+	if pRetry.decision.Action != ActionDispatch || pRetry.decision.Reason != ReasonConflictDesign || pRetry.decision.Seat != "design" {
+		t.Fatalf("expected design routing after retry, got %+v", pRetry.decision)
 	}
 	if ok, _, err := l.applyPlan(context.Background(), pRetry, trunk0, l.cfg.Now()); err != nil || !ok {
 		t.Fatalf("apply retry: %v %v", ok, err)
@@ -480,14 +480,13 @@ func TestConflictsBeforeRetryDoNotCountTowardRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// First conflict after retry must NOT immediately park or restart: it must return to
-	// the worker (ReasonReturned) because conflicts before `tillr drain retry` do not count.
+	// Conflicts before retry do not count: the first conflict in the new cycle remains a
+	// normal raised/design route rather than restarting or parking the item.
 	afterFirst := mustPlan(t, l)[0].decision
-	if afterFirst.Action != ActionDispatch || afterFirst.Reason != ReasonReturned {
-		t.Fatalf("first conflict after retry should return to worker, got %+v", afterFirst)
+	if afterFirst.Action != ActionDispatch || afterFirst.Reason != ReasonConflictDesign || afterFirst.Seat != "design" {
+		t.Fatalf("first conflict after retry should route to design, got %+v", afterFirst)
 	}
-	// Verify JSON marshaling of conflict if any exists is not parked.
-	if c := itemConflict(t, f); c.ConflictID != "" && c.Status == "owner" {
+	if c := itemConflict(t, f); c.WaitingOn != "design" || c.Status == "whale" {
 		raw, _ := json.Marshal(c)
 		t.Fatalf("item parked on first conflict after retry: %s", raw)
 	}

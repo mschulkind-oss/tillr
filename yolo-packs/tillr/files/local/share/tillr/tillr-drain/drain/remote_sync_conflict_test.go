@@ -23,7 +23,7 @@ const remoteSyncOwnerReport = "OBSTACLE: owner\nQUESTION: which value wins?\nRES
 
 func TestRemoteSyncRetryPreservesObstacleEscalation(t *testing.T) {
 	for _, tc := range []struct{ who, reason, report string }{
-		{"whale", "owner", remoteSyncOwnerReport},
+		{"design", "owner", remoteSyncOwnerReport},
 		{"operator", "tooling", "OBSTACLE: tooling\nCOMMAND: resolver\nEVIDENCE: cannot start\nPATHS: two.txt\nRESULT: blocked\n"},
 	} {
 		t.Run(tc.who, func(t *testing.T) {
@@ -37,6 +37,10 @@ func TestRemoteSyncRetryPreservesObstacleEscalation(t *testing.T) {
 			}
 			p.l.recordPush(ctx, settings.PushTip, p.local[2], conflict)
 			checkRemoteSyncMover(t, p, st, tc.who, "escalated ("+tc.reason+")")
+			c, ok := conflictOf(t, p.f, st.ItemID)
+			if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || c.RunID != "run-obstacle" {
+				t.Fatalf("stored routing after retry = %+v, want raised/design for the original obstacle", c)
+			}
 		})
 	}
 }
@@ -56,10 +60,10 @@ func TestRemoteSyncAlreadyPublishedGreenKeepsEscalation(t *testing.T) {
 			push := func() {
 				t.Helper()
 				out, err := PushOnce(ctx, root, p.l.cfg.Store)
-				if err == nil || out.OK || out.Kind != pushKindConflict || out.Mover != "whale" || !strings.Contains(out.Detail, "escalated (owner)") {
-					t.Errorf("manual push = %+v, %v; want conflict with whale mover", out, err)
+				if err == nil || out.OK || out.Kind != pushKindConflict || out.Mover != "design" || !strings.Contains(out.Detail, "escalated (owner)") {
+					t.Errorf("manual push = %+v, %v; want %s record with design mover", out, err, pushKindConflict)
 				}
-				checkRemoteSyncMover(t, p, st, "whale", "escalated (owner)")
+				checkRemoteSyncMover(t, p, st, "design", "escalated (owner)")
 			}
 			if failedFetch {
 				runGit(t, root, "remote", "set-url", "origin", p.remote+"-unavailable")
@@ -75,7 +79,7 @@ func TestRemoteSyncStaleSweepClearsConflictWithoutLanding(t *testing.T) {
 	ctx := context.Background()
 	p, st := fileDispatchableRemoteSyncRepair(t)
 	blockRemoteSyncRepair(t, p, st, remoteSyncOwnerReport)
-	checkRemoteSyncMover(t, p, st, "whale", "escalated (owner)")
+	checkRemoteSyncMover(t, p, st, "design", "escalated (owner)")
 	runGit(t, p.f.root, "reset", "--hard", st.RemoteTip)
 	main := ownerCommit(t, p.f.root, "reconciled.txt")
 	p.l.cfg.Lanes = nil

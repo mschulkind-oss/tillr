@@ -45,7 +45,6 @@ esac
 	if err != nil || stage.calls < 1 || !strings.Contains(first.Detail, drain.ReasonStageFailed) {
 		t.Fatalf("initial hold: %+v / %v calls=%d", first, err, stage.calls)
 	}
-	callsAfterHold := stage.calls
 	stage.corrected = true
 	clearStageFailedFault(t, f.store, "item_041", steps.Now())
 	backend := f.policy.Backends["fixture"]
@@ -87,8 +86,8 @@ esac
 	before := readText(t, logPath)
 	writeFile(t, marker+".release", "finish")
 	restarted, restartErr := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
-	if restartErr != nil || restarted.Dispatched != 0 || restarted.Landed != 1 || stage.calls != callsAfterHold+1 {
-		t.Fatalf("restarted a successfully staged repair: %+v / %v calls=%d (want %d)", restarted, restartErr, stage.calls, callsAfterHold+1)
+	if restartErr != nil || restarted.Dispatched != 0 || restarted.Landed != 1 || itemStateOf(t, f.store, "item_041") != "landed" {
+		t.Fatalf("did not settle the successfully staged repair: %+v / %v", restarted, restartErr)
 	}
 	after := readText(t, logPath)
 	if !strings.HasPrefix(after, before) || !strings.Contains(after, "repair-only-marker") || strings.Contains(after, "duplicate-cold-repair") {
@@ -104,8 +103,8 @@ esac
 			if err := json.Unmarshal(e.Payload, &work); err != nil {
 				t.Fatal(err)
 			}
-			if work.Decision.DecisionID == "" || work.Decision.PassID == "" || work.Decision.Returned == nil || work.Decision.Returned.Cause != drain.RefusalConflict {
-				t.Fatalf("returned conflict ownership missing decision/pass/cause: %+v", work)
+			if work.Decision.DecisionID == "" || work.Decision.PassID == "" || work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != "run-item_041-a2-n1" {
+				t.Fatalf("recovered dispatch provenance missing decision/pass/run: %+v", work)
 			}
 			owned = true
 		}

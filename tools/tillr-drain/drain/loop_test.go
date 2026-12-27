@@ -2845,7 +2845,7 @@ exec "`+sibling(t, "item")+`" "$@"
 		}
 		for _, want := range []string{
 			"item_041 (" + drain.ReasonConflictWhale + ")",
-			"item_042 (" + drain.ReasonConflictWhale + ")",
+			"item_042 (" + drain.ReasonSettleFailed + ")",
 			"item_043 (" + drain.ReasonConflictWhale + ")",
 			"item_044 (" + drain.ReasonRunUnjudged + ")",
 		} {
@@ -2905,10 +2905,18 @@ exec "`+sibling(t, "item")+`" "$@"
 		// The plan the next pass would run holds none of the four with not-ready: each is a
 		// retry the authorization makes dispatchable.
 		tickPath := tick(t, recoveryAt, []string{"lane-1", "lane-2", "lane-3", "lane-4"}, 4, policy(t, "/bin/true"))
+		wanted := map[string]bool{"item_041": true, "item_042": true, "item_043": true, "item_044": true}
 		for _, d := range plan(t, f.store, tickPath) {
+			if !wanted[d.Payload.ItemID] {
+				continue
+			}
 			if d.Payload.Action != drain.ActionRetry {
 				t.Fatalf("item %s plans %q / %q after recovery, want a retry", d.Payload.ItemID, d.Payload.Action, d.Payload.Reason)
 			}
+			delete(wanted, d.Payload.ItemID)
+		}
+		if len(wanted) != 0 {
+			t.Fatalf("recovery plans omitted %v", wanted)
 		}
 
 		// The retry may resume a conflict's design handoff. The first pass deliberately has

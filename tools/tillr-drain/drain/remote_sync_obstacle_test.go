@@ -15,8 +15,8 @@ func checkRemoteSyncMover(t *testing.T, p *pushFixture, st remoteSyncState, who,
 	t.Helper()
 	ev := lastPushEvent(t, p.f)
 	text, _ := ev["detail"].(string)
-	if ev["kind"] != pushKindConflict || ev["escalated_mover"] != who || ev["remote_tip"] != st.RemoteTip || !strings.Contains(text, detail) {
-		t.Fatalf("push event = %+v, want %s escalation (%s)", ev, who, detail)
+	if ev["kind"] != pushKindConflict || ev["escalated_mover"] != who || ev["remote_tip"] != st.RemoteTip || !strings.HasPrefix(text, pushKindConflict+":") || !strings.Contains(text, detail) {
+		t.Fatalf("push event = %+v, want %s %s record (%s)", ev, who, pushKindConflict, detail)
 	}
 }
 
@@ -62,20 +62,20 @@ func TestRemoteSyncSeatAndOwnerObstacleEscalation(t *testing.T) {
 		if err := p.l.reportedBlock(ctx, d, report); err != nil {
 			t.Fatal(err)
 		}
-		if c, ok := conflictOf(t, p.f, st.ItemID); !ok || c.RunID != id || c.WaitingOn != "whale" {
-			t.Fatalf("%s conflict = %+v", id, c)
+		if c, ok := conflictOf(t, p.f, st.ItemID); !ok || c.RunID != id || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("%s conflict = %+v, want raised/design with no mover", id, c)
 		}
 		checkRemoteSyncMover(t, p, st, who, "escalated ("+o.Kind+")")
 	}
 	obstacle("run-seat", "OBSTACLE: seat\nTRIED: x\nMISSING: stronger model\nRESULT: blocked\n", false, "operator")
-	obstacle("run-owner", "OBSTACLE: owner\nQUESTION: which value wins?\nRESULT: blocked\n", false, "whale")
+	obstacle("run-owner", "OBSTACLE: owner\nQUESTION: which value wins?\nRESULT: blocked\n", false, "design")
 }
 
 func checkRemoteSyncRepeat(t *testing.T, p *pushFixture, st remoteSyncState) {
 	t.Helper()
 	c, ok := conflictOf(t, p.f, st.ItemID)
-	if !ok || c.WaitingOn != "whale" || c.BodyRef != "" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || !strings.Contains(c.Text, "reconcile main with the staged remote tip") || strings.Contains(c.Text, "supply one") || strings.Contains(c.Text, "amend the item's block") {
-		t.Fatalf("repeat conflict = %+v, want operator reconciliation without a block", c)
+	if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" || c.BodyRef != "" || !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || !strings.Contains(c.Text, "reconcile main with the staged remote tip") || strings.Contains(c.Text, "supply one") || strings.Contains(c.Text, "amend the item's block") {
+		t.Fatalf("repeat conflict = %+v, want raised/design reconciliation without a block", c)
 	}
 	checkRemoteSyncMover(t, p, st, "operator", "escalated (repeated ending)")
 }

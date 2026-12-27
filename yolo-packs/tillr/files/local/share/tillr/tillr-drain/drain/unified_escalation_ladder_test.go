@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -125,9 +124,7 @@ func TestUnifiedEscalationLadderActiveWhaleEscalation(t *testing.T) {
 		t.Fatalf("expected 0 whale notices before whale escalation, got %+v", notices)
 	}
 
-	// Step 3 (worker -> designer -> whale): next worker reports the same unanswered
-	// obstacle; with foreground_delivery showing an active whale, it escalates to
-	// waiting_on="whale" and conflict-whale, never conflict-owner.
+	// Step 3: a generic repeat stays on the design rung, even with an active whale.
 	if err := l.reportedBlock(ctx, Decision{ItemID: id, RunRequest: &run.Request{RunID: "run-w2"}}, obstacleText); err != nil {
 		t.Fatalf("repeated worker reportedBlock: %v", err)
 	}
@@ -135,28 +132,15 @@ func TestUnifiedEscalationLadderActiveWhaleEscalation(t *testing.T) {
 	if !ok {
 		t.Fatal("missing conflict after repeated block")
 	}
-	if c2.Status != "whale" || c2.WaitingOn != "whale" || c2.Mover != "whale" {
-		t.Fatalf("repeated conflict with active whale: got status=%q waiting_on=%q mover=%q, want whale/whale/whale", c2.Status, c2.WaitingOn, c2.Mover)
+	if c2.Status != "raised" || c2.WaitingOn != "design" || c2.Mover != "" {
+		t.Fatalf("repeated conflict with active whale: got status=%q waiting_on=%q mover=%q, want raised/design/empty", c2.Status, c2.WaitingOn, c2.Mover)
 	}
-	if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "whale" {
-		t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "whale")
-	}
-
-	dWhale := p.ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c2)
-	if dWhale.Action != ActionHold || dWhale.Reason != ReasonConflictWhale || dWhale.Seat != "whale" {
-		t.Fatalf("whale conflict decision = %+v, want hold/%s/whale", dWhale, ReasonConflictWhale)
-	}
-	if dWhale.Reason == ReasonConflictOwner {
-		t.Fatalf("active whale escalation must never land on %s", ReasonConflictOwner)
+	if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "design" {
+		t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "design")
 	}
 
-	// Shipped watch rule drain-conflict-whale wakes operator-session.
-	if whaleRule.Delivery.Receiver != "operator-session" {
-		t.Fatalf("drain-conflict-whale receiver = %q, want operator-session", whaleRule.Delivery.Receiver)
-	}
-	notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, l.cfg.Now().Add(time.Second))
-	if len(notices) != 1 || notices[0].Bundle.RuleID != "drain-conflict-whale" || notices[0].Bundle.Subject != id {
-		t.Fatalf("operator-session notices = %+v, want 1 drain-conflict-whale notice for %s", notices, id)
+	if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, l.cfg.Now().Add(time.Second)); len(notices) != 0 {
+		t.Fatalf("generic repeat emitted whale notices: %+v", notices)
 	}
 }
 
@@ -165,7 +149,7 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 	whaleRule := loadShippedWatchRule(t, "drain-conflict-whale")
 	const obstacleText = "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: same obstacle\nRESULT: blocked"
 
-	t.Run("absent whale stays waiting_on=whale", func(t *testing.T) {
+	t.Run("absent whale stays on design", func(t *testing.T) {
 		f, l, id := provenanceFixture(t, false, "")
 		attachForegroundWatch(t, f, false)
 		l.cfg.Policy = &Policy{
@@ -195,22 +179,24 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 		if !ok {
 			t.Fatal("missing conflict")
 		}
-		if c.Status != "whale" || c.WaitingOn != "whale" || c.Mover != "whale" {
-			t.Fatalf("no-whale fallthrough: got status=%q waiting_on=%q mover=%q, want whale/whale/whale", c.Status, c.WaitingOn, c.Mover)
+		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("no-whale fallthrough: got status=%q waiting_on=%q mover=%q, want raised/design/empty", c.Status, c.WaitingOn, c.Mover)
 		}
-		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "whale" {
-			t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "whale")
+		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "design" {
+			t.Fatalf("items.waiting_on waiter = %q, want %q", dbWaitingOn, "design")
 		}
 		d := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if d.Action != ActionHold || d.Reason != ReasonConflictWhale || d.Seat != "whale" {
-			t.Fatalf("no-whale decision = %+v, want hold/%s/whale", d, ReasonConflictWhale)
+		if d.Action != ActionHold || d.Seat != "design" {
+			t.Fatalf("no-whale decision = %+v, want design hold without policy", d)
+		}
+		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, l.cfg.Now().Add(time.Second)); len(notices) != 0 {
+			t.Fatalf("generic repeat emitted whale notices: %+v", notices)
 		}
 	})
 
-	t.Run("30m zero-progress bound routes whale to design", func(t *testing.T) {
+	t.Run("generic repeat has no whale promotion", func(t *testing.T) {
 		f, l, id := provenanceFixture(t, false, "")
 		attachForegroundWatch(t, f, true)
-		start := l.cfg.Now().UTC()
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			if _, err := tx.Exec(`UPDATE items SET body_ref = 'docs/design/x.md#a' WHERE item_id = ?`, id); err != nil {
 				return err
@@ -224,49 +210,17 @@ func TestUnifiedEscalationLadderNoWhaleFallthroughAndBoundPromotion(t *testing.T
 				AnswerHead:  "abc123",
 				DesignRunID: "run-d1",
 				Text:        obstacleText,
-			}, start)
+			}, l.cfg.Now().UTC())
 		})
-
-		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, start); len(notices) != 0 {
-			t.Fatalf("expected 0 whale notices before whale escalation, got %+v", notices)
-		}
-
 		if err := l.reportedBlock(ctx, Decision{ItemID: id, RunRequest: &run.Request{RunID: "run-w2"}}, obstacleText); err != nil {
 			t.Fatalf("reportedBlock: %v", err)
 		}
-		afterBlock := l.cfg.Now().UTC().Add(time.Second)
-		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, afterBlock); len(notices) != 1 {
-			t.Fatalf("expected 1 whale notice before bound, got %+v", notices)
-		}
-
-		// Before 30m: no promotion.
-		promoted, err := escalation.PromoteWhaleBound(ctx, l.cfg.Store, afterBlock.Add(escalation.WhaleEscalationBound-time.Minute), 0)
-		if err != nil || len(promoted) != 0 {
-			t.Fatalf("before 30m bound: promoted=%v err=%v, want none", promoted, err)
-		}
-
-		// At 30m zero-progress bound: drain:whaleBoundPromote routes a stalled whale escalation back to design.
-		promoted, err = escalation.PromoteWhaleBound(ctx, l.cfg.Store, afterBlock.Add(escalation.WhaleEscalationBound), 0)
-		if err != nil || len(promoted) != 1 || promoted[0] != id {
-			t.Fatalf("at 30m bound: promoted=%v err=%v, want [%s]", promoted, err, id)
-		}
 		c, ok := conflictOf(t, f, id)
-		if !ok {
-			t.Fatal("missing conflict after promotion")
+		if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
+			t.Fatalf("generic repeat = %+v, want raised/design/empty", c)
 		}
-		if c.Status != "raised" || c.WaitingOn != "design" || c.Mover != "" {
-			t.Fatalf("after 30m promotion: got status=%q waiting_on=%q mover=%q, want raised/design/empty", c.Status, c.WaitingOn, c.Mover)
-		}
-		if dbWaitingOn := readItemWaiter(t, f, id); dbWaitingOn != "design" {
-			t.Fatalf("items.waiting_on waiter after promotion = %q, want %q", dbWaitingOn, "design")
-		}
-		d := (&planner{}).ConflictDecision(itemRow{ItemID: id, State: StateBlocked}, c)
-		if d.Action != ActionHold || d.Reason != ReasonNoPolicy || d.Seat != "design" {
-			t.Fatalf("promoted decision = %+v, want hold/%s/design", d, ReasonNoPolicy)
-		}
-		// Whale watch notice clears once status leaves "whale".
-		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, afterBlock.Add(escalation.WhaleEscalationBound+time.Second)); len(notices) != 0 {
-			t.Fatalf("expected whale notice to clear after promotion, got %+v", notices)
+		if notices := evalWhaleConflictNotices(t, l.cfg.Store, whaleRule, l.cfg.Now().Add(time.Hour)); len(notices) != 0 {
+			t.Fatalf("generic repeat emitted whale notice: %+v", notices)
 		}
 	})
 }

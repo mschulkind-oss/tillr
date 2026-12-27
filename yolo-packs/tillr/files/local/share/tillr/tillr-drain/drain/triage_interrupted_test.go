@@ -74,14 +74,11 @@ func TestAnInterruptedTriageRunIsTriagedAgainNotSentToTheOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			if recorded {
-				// The hold the planner recorded before this fix: the request is with the
-				// owner, still naming the interrupted run.
+				// The planner no longer derives a whale hold for this request, but the
+				// interrupted-run case still proves that a subsequent plan is fresh.
 				hold := findTriagePlan(t, l, d.ItemID)
-				if hold.decision.Action != ActionHold || hold.decision.Reason != ReasonConflictWhale {
-					t.Skipf("the planner no longer derives the whale hold to record: %+v", hold.decision)
-				}
-				if _, _, err := l.applyPlan(context.Background(), hold, base, l.cfg.Now()); err != nil {
-					t.Fatal(err)
+				if hold.decision.Action != ActionDispatch || hold.decision.Reason != ReasonTriageNoBlock {
+					t.Fatalf("the stale hold variant did not route to design triage: %+v", hold.decision)
 				}
 			}
 			next := findTriagePlan(t, l, d.ItemID).decision
@@ -102,8 +99,8 @@ func TestAnInterruptedTriageRunIsTriagedAgainNotSentToTheOwner(t *testing.T) {
 			if err := l.markExamined(context.Background(), d2); err != nil {
 				t.Fatal(err)
 			}
-			if hold := findTriagePlan(t, l, d.ItemID).decision; hold.Action != ActionHold || hold.Reason != ReasonConflictWhale {
-				t.Fatalf("a triage that ran was offered a second run: %+v", hold)
+			if next := findTriagePlan(t, l, d.ItemID).decision; next.Action != ActionDispatch || next.Reason != ReasonTriageNoBlock || next.Seat != "design" {
+				t.Fatalf("a completed unanswered triage did not route to design: %+v", next)
 			}
 		})
 	}

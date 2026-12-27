@@ -416,20 +416,20 @@ func TestAGeneratedItemsOwnerHoldShowsTheLoopsQuestion(t *testing.T) {
 			if row.ItemID != fixer {
 				continue
 			}
-			if row.Reason != ReasonConflictWhale {
-				t.Fatalf("fixer not held on the whale: %+v", row)
+			if row.Reason != ReasonSettleFailed {
+				t.Fatalf("fixer not held on settle-failed: %+v", row)
 			}
 			if strings.Contains(row.Why, "no document exists") || strings.Contains(row.Mover, "triage") {
 				t.Fatalf("generated item presented as an undeclared request: %+v", row)
 			}
-			if !strings.Contains(row.Why, "Question for the owner") || !strings.Contains(row.Why, "TestSlow") {
-				t.Fatalf("hold does not say what the question is: %q", row.Why)
+			if !strings.Contains(row.Why, "OBSTACLE: tooling") || !strings.Contains(row.Why, "TestSlow") || !strings.Contains(row.Why, "test timed out") {
+				t.Fatalf("hold lost the obstacle evidence: %q", row.Why)
 			}
-			if !strings.HasPrefix(row.Mover, "drain; ") || !strings.Contains(row.Mover, "conflict-fixer-run") || row.Class != "waits on work" {
-				t.Fatalf("mover does not name the drain and the conflict: %+v", row)
+			if !strings.HasPrefix(row.Mover, "drain; ") || !strings.Contains(row.Mover, "recover settlement") || row.Class != "waits on work" {
+				t.Fatalf("mover does not name the drain recovery: %+v", row)
 			}
-			if answer.Summary.OwnerWaiting != 0 || answer.Summary.DrainNext != 1 {
-				t.Fatalf("summary does not count the whale escalation: %+v", answer.Summary)
+			if answer.Summary.OwnerWaiting != 0 || answer.Summary.DrainNext != 2 {
+				t.Fatalf("summary does not count drain recovery work: %+v", answer.Summary)
 			}
 			return nil
 		}

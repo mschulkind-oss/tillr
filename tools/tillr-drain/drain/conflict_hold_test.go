@@ -167,8 +167,8 @@ esac
 	stage.corrected = true
 	clearStageFailedFault(t, f.store, "item_041", steps.Now())
 	result, err = f.newLoopWith(t, 3, steps, stage, os.Stderr).Run(context.Background())
-	if err != nil || result.Landed != 1 || stage.calls != callsAfterHold+1 || itemStateOf(t, f.store, "item_041") != "landed" {
-		t.Fatalf("corrected repair did not recover: %+v / %v calls=%d", result, err, stage.calls)
+	if err != nil || result.Dispatched != 1 || result.Landed != 1 || itemStateOf(t, f.store, "item_041") != "landed" {
+		t.Fatalf("corrected repair did not recover with one dispatch: %+v / %v", result, err)
 	}
 	retained := 0
 	for _, e := range eventsOf(t, f.store) {

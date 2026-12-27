@@ -178,9 +178,31 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 		{"moved-tip-first-conflict-reaches-limit", true, 4, "attempts"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const id = "item_041"
+			const id = "item-041"
 			f := newLoopFixture(t, stub(t, "adapter", conflictAdapter))
+			if f.policy.Seats == nil {
+				f.policy.Seats = map[string]string{}
+			}
+			f.policy.Seats["design"] = "fixture"
 			fixtureAt(t, f.store, itemRecord(id, "in-queue"))
+			if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(f.root, "docs", "work.md"), "# Work\n\n## work\n\n<!-- tillr: item id=\""+id+"\" paths=\"base.txt\" -->\n- **c1:** Update base.txt.\n")
+			git(t, f.root, "add", "docs/work.md")
+			git(t, f.root, "commit", "-qm", "add work block")
+			db, err := store.Open(context.Background(), f.store, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.WriteTx(context.Background(), func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref='docs/work.md#work' WHERE item_id=?`, id)
+				return err
+			}); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			db.Close()
 			conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 			land := conflictLandScriptWithTrunkMove(t, f.root, conflict, conflict, 1, tc.moveTrunk)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -219,7 +241,11 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 				want = append(want, conflictCharge{i, i, drain.ReasonReturned})
 			}
 			budget.requireCharges(t, want)
-			requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip, runhistory.CircuitBreakerReset{})
+			if tc.trip == "" {
+				requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip, budget.reset, drain.ReasonSettleFailed)
+			} else {
+				requireLandingConflictHold(t, f, steps.Now(), result, id, restarted.RunID, tc.attempts, tc.trip, budget.reset)
+			}
 		})
 	}
 }
@@ -288,7 +314,7 @@ func (s *conflictBudgetStager) requireCharges(t *testing.T, want []conflictCharg
 	}
 }
 
-func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, result drain.LoopResult, id, lastRun string, attempts int, trippedBy string, reset runhistory.CircuitBreakerReset) {
+func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, result drain.LoopResult, id, lastRun string, attempts int, trippedBy string, reset runhistory.CircuitBreakerReset, plannerReasons ...string) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.OpenRead(ctx, f.store)
@@ -316,6 +342,9 @@ func requireLandingConflictHold(t *testing.T, f loopFixture, now time.Time, resu
 		want := drain.ReasonConflictDesign
 		if trippedBy != "" {
 			want = cb.Reason()
+		}
+		if len(plannerReasons) > 0 {
+			want = plannerReasons[0]
 		}
 		if !strings.Contains(result.Detail, fmt.Sprintf("%s (%s)", id, want)) {
 			return fmt.Errorf("live loop stop = %q, want %s", result.Detail, want)

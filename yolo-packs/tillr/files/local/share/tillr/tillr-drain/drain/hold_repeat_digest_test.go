@@ -3,7 +3,6 @@ package drain
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -45,7 +44,7 @@ func TestCheckHoldRepeatDigestNamesDuplicateConflictOwnerHold(t *testing.T) {
 }
 
 // The planner pass, not only checkHoldRepeatDigest, keeps a finished candidate whose head already
-// has an active conflict-owner hold at that digest as a conflict-owner hold, not settle-failed.
+// has an active conflict-owner hold at that digest in settle-failed without redispatching it.
 func TestPlannerKeepsConflictOwnerHoldAtUnchangedDigest(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	l.cfg.Lanes = []string{"lane-1"}
@@ -77,10 +76,7 @@ func TestPlannerKeepsConflictOwnerHoldAtUnchangedDigest(t *testing.T) {
 		return err
 	})
 	d := plan()
-	if d.Action != ActionHold || d.Reason != ReasonConflictWhale {
-		t.Fatalf("plan = %s %q, want hold %q", d.Action, d.Reason, ReasonConflictWhale)
-	}
-	if strings.HasPrefix(d.Reason, ReasonSettleFailed) {
-		t.Fatalf("reason %q is settle-failed", d.Reason)
+	if d.Action != ActionHold || d.Reason != ReasonSettleFailed {
+		t.Fatalf("plan = %s %q, want hold %q", d.Action, d.Reason, ReasonSettleFailed)
 	}
 }
