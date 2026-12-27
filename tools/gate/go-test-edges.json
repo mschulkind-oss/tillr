@@ -737,6 +737,22 @@
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
+      "tools/tillr-bridge/": [
+        "TestCheckDeclarationsCoverSelectionInputs",
+        "TestCommentOnlyEditSkipsPackageFanout",
+        "TestCrossModuleSourceScanningEdges",
+        "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
+        "TestDrainSubpackageIsolation",
+        "TestEdgeDigestCacheMatchesUncached",
+        "TestEdgesFileHonestAndEnvRead",
+        "TestHeavyFailuresReplay",
+        "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
+        "TestNarrowedModuleLoadingMatchesFullGraph",
+        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
+        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
+        "TestSelectAffectedPackagesContractConsumers",
+        "TestSelectionRules"
+      ],
       "tools/tillr-cli/": [
         "TestCheckDeclarationsCoverSelectionInputs",
         "TestCommentOnlyEditSkipsPackageFanout",
@@ -903,22 +919,6 @@
         "TestSelectAffectedPackagesContractConsumers",
         "TestSelectionRules"
       ],
-      "tools/tillr-bridge/": [
-        "TestCheckDeclarationsCoverSelectionInputs",
-        "TestCommentOnlyEditSkipsPackageFanout",
-        "TestCrossModuleSourceScanningEdges",
-        "TestDrainInternalPackagesRunPreMergeOQDPD1OptionA",
-        "TestDrainSubpackageIsolation",
-        "TestEdgeDigestCacheMatchesUncached",
-        "TestEdgesFileHonestAndEnvRead",
-        "TestHeavyFailuresReplay",
-        "TestLandlockPolicyGrantsRepoContractAndHookParityEdges",
-        "TestNarrowedModuleLoadingMatchesFullGraph",
-        "TestOverBudgetPackageRunsTargetedTestsPreMerge",
-        "TestRepoPreMergeGoAffectedExcludesHeavySimulationTests",
-        "TestSelectAffectedPackagesContractConsumers",
-        "TestSelectionRules"
-      ],
       "tools/tillr-view/": [
         "TestCheckDeclarationsCoverSelectionInputs",
         "TestCommentOnlyEditSkipsPackageFanout",
@@ -1023,6 +1023,9 @@
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
       ],
+      "tools/tillr-bridge/": [
+        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
+      ],
       "tools/tillr-cli/": [
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
@@ -1064,9 +1067,6 @@
       "tools/tillr-trace/": [
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
         "TestShardsLandlockPolicyGrantsTillrViewForTillrBuilders"
-      ],
-      "tools/tillr-bridge/": [
-        "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards"
       ],
       "tools/tillr-view/": [
         "TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards",
@@ -1559,6 +1559,9 @@
         "TestTheRequestFaceRefusesWhatItCannotDerive",
         "TestTriageBriefTemplatePreflightAndNoLandingHooks"
       ],
+      "tools/tillr-trace/bash-shim.sh": [
+        "TestAgyAndMuseRecordProcExecViaBashEnv"
+      ],
       "tools/tillr/eventcontract/": [
         "TestPureGoShardSkipsTillrRunBinaryBuild"
       ],
@@ -1567,9 +1570,6 @@
       ],
       "tools/tillr/testbin/": [
         "TestPureGoShardSkipsTillrRunBinaryBuild"
-      ],
-      "tools/tillr-trace/bash-shim.sh": [
-        "TestAgyAndMuseRecordProcExecViaBashEnv"
       ],
       "yolo-packs/tillr/programs/": [
         "TestPackLaunchersPassInstallRootOnColdAndWarmPaths",
@@ -2166,6 +2166,9 @@
         "TestTrunkProofLagRuleLint",
         "TestWatchLintRealRepo"
       ],
+      "tools/tillr/": [
+        "TestWatchDepsExcludeUtilityModules"
+      ],
       "tools/tillr/examples/": [
         "TestDrainRepeatedItemConflictsRule",
         "TestShippedRulesCoexistenceAndRecordedVerdictEvalWithoutRoot",
@@ -2182,6 +2185,7 @@
       "config/tillr/gate-policy.json",
       "config/tillr/seats.json",
       "config/tillr/workflows/",
+      "tools/tillr/",
       "tools/tillr/examples/",
       "tools/tillr/watch/testdata/"
     ]
@@ -2231,6 +2235,22 @@
   "github.com/mschulkind-oss/tillr/cmd/tillr-bench": {
     "builds": [
       "github.com/mschulkind-oss/tillr-store"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/cmd/tillr-build-audit": {
+    "builds": [],
+    "read_tests": {
+      ".justfile": [
+        "TestTillrBuildGoBuildUsesTrimpath",
+        "TestTillrBuildRecordsTelemetryAndBuildsInParallel"
+      ],
+      "yolo-packs/tillr/pack.json": [
+        "TestPackBuildCommandsUseTrimpath"
+      ]
+    },
+    "reads": [
+      ".justfile",
+      "yolo-packs/tillr/pack.json"
     ]
   },
   "github.com/mschulkind-oss/tillr/conformance": {
@@ -2658,6 +2678,9 @@
       "tools/statemap/": [
         "TestNoDirectGroupKillOutsideHelper"
       ],
+      "tools/tillr-bridge/": [
+        "TestNoDirectGroupKillOutsideHelper"
+      ],
       "tools/tillr-cli/": [
         "TestNoDirectGroupKillOutsideHelper"
       ],
@@ -2683,9 +2706,6 @@
         "TestNoDirectGroupKillOutsideHelper"
       ],
       "tools/tillr-store/": [
-        "TestNoDirectGroupKillOutsideHelper"
-      ],
-      "tools/tillr-bridge/": [
         "TestNoDirectGroupKillOutsideHelper"
       ],
       "tools/tillr-trace/": [
@@ -3182,6 +3202,10 @@
       "tools/gate/allowed-commit-identities.json": [
         "TestAgentsGuideLinksResolve"
       ],
+      "tools/tillr-bridge/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
       "tools/tillr-cli/": [
         "TestCallout",
         "TestCheckRollingEnabled",
@@ -3264,10 +3288,6 @@
       ],
       "tools/tillr-watch/": [
         "TestAgentsGuideLinksResolve",
-        "TestCheckRollingEnabled",
-        "TestConsumerContractStaticPositiveAndNegative"
-      ],
-      "tools/tillr-bridge/": [
         "TestCheckRollingEnabled",
         "TestConsumerContractStaticPositiveAndNegative"
       ],
@@ -3406,22 +3426,6 @@
     },
     "reads": [
       "tools/tillr-watch/rules/"
-    ]
-  },
-  "github.com/mschulkind-oss/tillr/cmd/tillr-build-audit": {
-    "builds": [],
-    "read_tests": {
-      ".justfile": [
-        "TestTillrBuildGoBuildUsesTrimpath",
-        "TestTillrBuildRecordsTelemetryAndBuildsInParallel"
-      ],
-      "yolo-packs/tillr/pack.json": [
-        "TestPackBuildCommandsUseTrimpath"
-      ]
-    },
-    "reads": [
-      ".justfile",
-      "yolo-packs/tillr/pack.json"
     ]
   },
   "github.com/mschulkind-oss/tillr/workflow": {
