@@ -135,7 +135,7 @@ func TestWaitForTriggerAutoStartsRelayWhenAbsent(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	l.cfg.StorePollInterval = DefaultFallbackPollInterval
 	l.cfg.NotifyBin = tillrBin
-	l.cfg.NotifyIdleExit = 250 * time.Millisecond
+	l.cfg.NotifyIdleExit = 30 * time.Second
 
 	if sock, ok := notify.ActiveSocketPath(f.storePath); ok {
 		t.Fatalf("relay socket unexpectedly present before start: %s", sock)
@@ -144,7 +144,7 @@ func TestWaitForTriggerAutoStartsRelayWhenAbsent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopNotify := l.startTriggerNotify(ctx)
-	defer stopNotify()
+	t.Cleanup(stopNotify)
 
 	if _, ok := notify.ActiveSocketPath(f.storePath); !ok {
 		t.Fatal("startTriggerNotify did not auto-start relay when absent")
@@ -179,6 +179,11 @@ func TestWaitForTriggerAutoStartsRelayWhenAbsent(t *testing.T) {
 		}
 	case <-time.After(hangGuard):
 		t.Fatal("waitForTrigger did not wake via auto-started relay")
+	}
+
+	stopNotify()
+	if sock, ok := notify.ActiveSocketPath(f.storePath); ok {
+		t.Fatalf("auto-started relay remained after trigger stop: %s", sock)
 	}
 }
 

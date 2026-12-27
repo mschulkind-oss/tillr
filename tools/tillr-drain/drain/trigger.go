@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,6 +41,51 @@ type triggerNotify struct {
 	wake   chan struct{}
 	cancel context.CancelFunc
 	done   chan struct{}
+
+	relayMu sync.Mutex
+	relay   *notifyRelayProcess
+}
+
+type notifyRelayProcess struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+}
+
+func (r *notifyRelayProcess) stop() {
+	select {
+	case <-r.done:
+		return
+	default:
+	}
+	if err := r.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		_ = r.cmd.Process.Kill()
+	}
+	select {
+	case <-r.done:
+	case <-time.After(time.Second):
+		_ = r.cmd.Process.Kill()
+		<-r.done
+	}
+}
+
+func (tn *triggerNotify) ownRelay(relay *notifyRelayProcess) {
+	tn.relayMu.Lock()
+	previous := tn.relay
+	tn.relay = relay
+	tn.relayMu.Unlock()
+	if previous != nil {
+		previous.stop()
+	}
+}
+
+func (tn *triggerNotify) stopRelay() {
+	tn.relayMu.Lock()
+	relay := tn.relay
+	tn.relay = nil
+	tn.relayMu.Unlock()
+	if relay != nil {
+		relay.stop()
+	}
 }
 
 func (l *Loop) notifyEnabled() bool {
@@ -72,7 +118,7 @@ func (l *Loop) startTriggerNotify(ctx context.Context) func() {
 	// Best-effort synchronous initial subscribe so frames emitted immediately
 	// after Loop.Run starts are not missed before the first waitForTrigger.
 	initCtx, initCancel := context.WithTimeout(subCtx, notifyAutoStartWait)
-	initialSub, _ := l.subscribeWithAutoStart(initCtx)
+	initialSub, _ := l.subscribeWithAutoStart(initCtx, tn)
 	initCancel()
 
 	l.mu.Lock()
@@ -81,14 +127,18 @@ func (l *Loop) startTriggerNotify(ctx context.Context) func() {
 
 	go l.runTriggerNotifyLoop(subCtx, initialSub, tn)
 
+	var stopOnce sync.Once
 	return func() {
-		cancel()
-		<-tn.done
-		l.mu.Lock()
-		if l.triggerNotify == tn {
-			l.triggerNotify = nil
-		}
-		l.mu.Unlock()
+		stopOnce.Do(func() {
+			cancel()
+			<-tn.done
+			tn.stopRelay()
+			l.mu.Lock()
+			if l.triggerNotify == tn {
+				l.triggerNotify = nil
+			}
+			l.mu.Unlock()
+		})
 	}
 }
 
@@ -114,7 +164,7 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				backoff = notifyReconnectCap
 			}
 			attemptCtx, attemptCancel := context.WithTimeout(ctx, notifyAutoStartWait)
-			nextSub, err := l.subscribeWithAutoStart(attemptCtx)
+			nextSub, err := l.subscribeWithAutoStart(attemptCtx, tn)
 			attemptCancel()
 			if err != nil {
 				continue
@@ -220,7 +270,7 @@ func jitteredBackoff(base time.Duration) time.Duration {
 	return base + time.Duration(delta)
 }
 
-func (l *Loop) subscribeWithAutoStart(ctx context.Context) (*notify.Subscription, error) {
+func (l *Loop) subscribeWithAutoStart(ctx context.Context, tn *triggerNotify) (*notify.Subscription, error) {
 	sub, err := notify.Subscribe(ctx, l.cfg.Store, "*")
 	if err == nil {
 		return sub, nil
@@ -228,7 +278,7 @@ func (l *Loop) subscribeWithAutoStart(ctx context.Context) (*notify.Subscription
 	if !isRelayAbsent(err) {
 		return nil, err
 	}
-	if startErr := l.ensureRelayStarted(ctx); startErr != nil {
+	if startErr := l.ensureRelayStarted(ctx, tn); startErr != nil {
 		return nil, startErr
 	}
 	delay := 5 * time.Millisecond
@@ -258,7 +308,7 @@ func isRelayAbsent(err error) bool {
 		errors.Is(err, syscall.ECONNREFUSED)
 }
 
-func (l *Loop) ensureRelayStarted(ctx context.Context) error {
+func (l *Loop) ensureRelayStarted(ctx context.Context, tn *triggerNotify) error {
 	idleExit := l.notifyIdleExit()
 	if l.notifyStartRelay != nil {
 		return l.notifyStartRelay(ctx, l.cfg.Store, idleExit)
@@ -301,7 +351,12 @@ func (l *Loop) ensureRelayStarted(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	relay := &notifyRelayProcess{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		_ = cmd.Wait()
+		close(relay.done)
+	}()
+	tn.ownRelay(relay)
 	return nil
 }
 
