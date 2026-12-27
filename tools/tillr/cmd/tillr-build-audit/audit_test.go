@@ -86,3 +86,34 @@ func writeLog(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildAuditDocsOnlyCommitIsNotDuplicate(t *testing.T) {
+	// A docs-only commit moves the green commit, so the binary embeds a new stamp and is
+	// rebuilt once at the new commit. Two builds of the same tree at two commits are two keys.
+	before := entry("rebuilt")
+	after := entry("rebuilt")
+	after.CommitSHA = "9999999"
+	if report := reconcile([]buildEntry{before, after}); report.failed() {
+		t.Fatalf("rebuild at a new green commit was flagged as duplicate: %+v", report.Duplicates)
+	}
+}
+
+func TestBuildAuditKeepsProofAndUnprovedBuildsApart(t *testing.T) {
+	proved := entry("rebuilt")
+	proved.ProofHash = "aaa"
+	unproved := entry("rebuilt")
+	unproved.ProofHash = "bbb"
+	if report := reconcile([]buildEntry{proved, unproved}); report.failed() {
+		t.Fatalf("proved and unproved builds at one commit were flagged as duplicate: %+v", report.Duplicates)
+	}
+}
+
+func TestBuildAuditFlagsRebuildAtSameCommitAndProof(t *testing.T) {
+	first := entry("rebuilt")
+	first.CommitSHA = "def456"
+	first.ProofHash = "aaa"
+	second := first
+	if report := reconcile([]buildEntry{first, second}); len(report.Duplicates) != 1 {
+		t.Fatalf("same binary, tree, commit and proof rebuilt twice not flagged: %+v", report)
+	}
+}

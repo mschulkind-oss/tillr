@@ -16,6 +16,7 @@ type buildEntry struct {
 	Binary        string `json:"binary"`
 	ModuleTreeSHA string `json:"module_tree_sha"`
 	CommitSHA     string `json:"commit_sha"`
+	ProofHash     string `json:"proof_hash"`
 	CgoEnabled    bool   `json:"cgo_enabled"`
 	Trimpath      bool   `json:"trimpath"`
 	Result        string `json:"result"`
@@ -24,11 +25,15 @@ type buildEntry struct {
 	LaunchID      string `json:"launch_id"`
 }
 
-// buildKey is the identity a rebuild is reconciled by: the same binary from the same module tree
-// with the same cgo setting should be answered by the cache after its first build.
+// buildKey is the identity a rebuild is reconciled by: the same binary from the same module tree,
+// at the same green commit with the same -ldflags proof and cgo setting, should be answered by the
+// cache after its first build. The green commit is part of the key because the binary embeds it
+// (the buildstamp greenRevision), so a build at a new commit is a new binary, not a duplicate.
 type buildKey struct {
 	Binary        string
 	ModuleTreeSHA string
+	CommitSHA     string
+	ProofHash     string
 	CgoEnabled    bool
 }
 
@@ -99,7 +104,7 @@ func reconcile(entries []buildEntry) auditReport {
 			continue
 		}
 		report.Rebuilds++
-		rebuilds[buildKey{entry.Binary, entry.ModuleTreeSHA, entry.CgoEnabled}]++
+		rebuilds[buildKey{entry.Binary, entry.ModuleTreeSHA, entry.CommitSHA, entry.ProofHash, entry.CgoEnabled}]++
 	}
 	for key, count := range rebuilds {
 		if count > 1 {
@@ -120,8 +125,8 @@ func writeReport(w io.Writer, path string, report auditReport) {
 	fmt.Fprintf(w, "tillr-build-audit: %s\n", path)
 	fmt.Fprintf(w, "builds: %d (cache hits %d, rebuilds %d)\n", report.Entries, report.Hits, report.Rebuilds)
 	for _, dup := range report.Duplicates {
-		fmt.Fprintf(w, "duplicate rebuild: %s module_tree_sha=%s cgo_enabled=%t rebuilt %d times\n",
-			dup.Key.Binary, dup.Key.ModuleTreeSHA, dup.Key.CgoEnabled, dup.Rebuilds)
+		fmt.Fprintf(w, "duplicate rebuild: %s module_tree_sha=%s commit_sha=%s proof_hash=%s cgo_enabled=%t rebuilt %d times\n",
+			dup.Key.Binary, dup.Key.ModuleTreeSHA, dup.Key.CommitSHA, dup.Key.ProofHash, dup.Key.CgoEnabled, dup.Rebuilds)
 	}
 	for _, entry := range report.NoTrimpath {
 		fmt.Fprintf(w, "built without -trimpath: %s at %s (launch %s)\n", entry.Binary, entry.TS, entry.LaunchID)

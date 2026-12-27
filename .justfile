@@ -247,34 +247,67 @@ tillr-build *args:
     # `tillr-cli` builds the dispatcher named `tillr`; the shared library module of that name is
     # not a program, so it is built through its dependents rather than emitted here.
     #
-    # Every binary is keyed for the shared binary cache by the whole tools/ tree at the green
-    # commit, not one module's tree: sibling modules reach each other through `replace`
-    # directives (tools/tillr-store, tools/tillr-view and others), so one module's tree is not
-    # its full input. A missing tree id, or a missing Go toolchain version, disables the cache
-    # for that binary and it is rebuilt.
+    # Every binary is keyed for the shared binary cache by the trees of the modules it builds
+    # from, not the whole tools/ tree and not its own module alone: sibling modules reach each
+    # other through `replace` directives (tools/tillr-store, tools/tillr-view and others), so
+    # module_tree_sha hashes its module's closure of siblings. A missing tree id, or a missing
+    # Go toolchain version, disables the cache for that binary and it is rebuilt.
     goos=$(go env GOOS)
     goarch=$(go env GOARCH)
     go_version=$(go version)
-    tools_sha=$(git -C "$work/source" rev-parse --verify --quiet "$green:tools" || true)
     proof_hash=$(printf '%s' "$proof" | sha256sum | cut -d' ' -f1)
     cache_dir="${TILLR_BIN_CACHE_DIR:-${GOCACHE:-$HOME/.cache/go-build}/tillr-bin-cache}"
     telemetry="${TILLR_BUILD_LOG:-${GOCACHE:-$HOME/.cache/go-build}/tillr-build-telemetry.jsonl}"
     workspace_json=$(printf '%s' "$PWD" | sed 's/\\/\\\\/g; s/"/\\"/g')
     launch_id="${TILLR_LAUNCH_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-    export work proof green goos goarch go_version tools_sha proof_hash cache_dir telemetry workspace_json launch_id
+    export work proof green goos goarch go_version proof_hash cache_dir telemetry workspace_json launch_id
 
     # Best-effort: a telemetry line that cannot be written never fails the build.
     log_build() {
-        { mkdir -p "$(dirname "$telemetry")" && printf '{"ts":"%s","binary":"%s","module_tree_sha":"%s","commit_sha":"%s","cgo_enabled":false,"trimpath":true,"result":"%s","duration_ms":%s,"workspace":"%s","launch_id":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$green" "$3" "$4" "$workspace_json" "$launch_id" >> "$telemetry"; } 2>/dev/null || true
+        { mkdir -p "$(dirname "$telemetry")" && printf '{"ts":"%s","binary":"%s","module_tree_sha":"%s","commit_sha":"%s","proof_hash":"%s","cgo_enabled":false,"trimpath":true,"result":"%s","duration_ms":%s,"workspace":"%s","launch_id":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$green" "$proof_hash" "$3" "$4" "$workspace_json" "$launch_id" >> "$telemetry"; } 2>/dev/null || true
     }
     export -f log_build
+
+    # The sibling closure of one tools/ module: the module itself, then every `replace X => ../Y`
+    # target of it and of each sibling, transitively. A go.mod that cannot be read fails the
+    # closure, so the caller disables the cache instead of keying on an incomplete set.
+    module_closure() {
+        local module=$1 next found sibling seen=" " pending=()
+        pending=("$module")
+        while [ "${#pending[@]}" -gt 0 ]; do
+            next=${pending[0]}
+            pending=("${pending[@]:1}")
+            case "$seen" in *" $next "*) continue ;; esac
+            seen="$seen$next "
+            printf '%s\n' "$next"
+            found=$(go -C "$work/source/tools/$next" mod edit -print) || return 1
+            while IFS= read -r sibling; do
+                pending+=("$sibling")
+            done < <(printf '%s\n' "$found" | sed -n 's#^.*=>[[:space:]]*\.\./\([^[:space:]/]*\)[[:space:]]*$#\1#p')
+        done
+    }
+    export -f module_closure
+
+    # The cache input of one binary: the git tree id of each module in its closure at the green
+    # commit, hashed in order. Empty when any id is missing, which disables the cache.
+    module_tree_sha() {
+        local module=$1 members member tree listing=""
+        members=$(module_closure "$module") || return 0
+        while IFS= read -r member; do
+            tree=$(git -C "$work/source" rev-parse --verify --quiet "$green:tools/$member" || true)
+            [ -n "$tree" ] || return 0
+            listing="$listing$member $tree"$'\n'
+        done <<< "$members"
+        printf '%s' "$listing" | sha256sum | cut -d' ' -f1
+    }
+    export -f module_tree_sha
 
     # One module: a cache hit copies the cached binary; otherwise go build -trimpath (so the
     # build from $work/source shares the host GOCACHE with every other staging directory) and
     # the result is stored for the next identical build.
     build_one() {
         set -euo pipefail
-        local module=$1 name tags="" key="" cached tmp result started
+        local module=$1 name tags="" key="" cached tmp result started tree
         name="$module"
         [ "$module" = "tillr-cli" ] && name="tillr"
         if [ "$module" = "tillr-view" ]; then
@@ -288,8 +321,9 @@ tillr-build *args:
                 printf 'tillr-build: %s carries no front end in green %s; pass --web-dist to its serve face for external assets\n' "$name" "$green"
             fi
         fi
-        if [ -n "$tools_sha" ] && [ -n "$go_version" ]; then
-            key=$(printf '%s\n' "$name" "$tools_sha" "$goos" "$goarch" "CGO_ENABLED=0" "$tags" "$go_version" "$green" "$proof_hash" | sha256sum | cut -d' ' -f1)
+        tree=$(module_tree_sha "$module")
+        if [ -n "$tree" ] && [ -n "$go_version" ]; then
+            key=$(printf '%s\n' "$name" "$tree" "$goos" "$goarch" "CGO_ENABLED=0" "$tags" "$go_version" "$green" "$proof_hash" | sha256sum | cut -d' ' -f1)
         fi
         cached="$cache_dir/$name-$key"
         started=$(date +%s%3N)
@@ -307,7 +341,7 @@ tillr-build *args:
                 fi
             fi
         fi
-        log_build "$name" "$tools_sha" "$result" "$(( $(date +%s%3N) - started ))"
+        log_build "$name" "$tree" "$result" "$(( $(date +%s%3N) - started ))"
     }
     export -f build_one
 
