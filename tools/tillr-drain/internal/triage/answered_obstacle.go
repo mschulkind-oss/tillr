@@ -31,6 +31,7 @@ func WorkerConflictReport(text string) string {
 		"\n\nThis item is a filed request",
 		"\n\nQuestion for the owner",
 		"\n\nStale base:",
+		"\n\nThe worker named a ",
 	} {
 		if before, _, ok := strings.Cut(text, marker); ok {
 			text = before
@@ -74,14 +75,30 @@ func RepeatedAnsweredObstacle(previous, next item.Conflict, current Obstacle) bo
 	}
 	switch current.Kind {
 	case ObstacleOwner:
-		return CollapseSingleLine(first.Field("QUESTION")) == CollapseSingleLine(current.Field("QUESTION"))
+		return sameProse(first, current, "QUESTION")
+	case ObstacleSeat:
+		return sameProse(first, current, "TRIED") && sameProse(first, current, "MISSING")
+	case ObstacleAccess:
+		return sameProse(first, current, "MISSING") && sameProse(first, current, "EVIDENCE")
+	case ObstacleTrunk:
+		return sameProse(first, current, "BASE") && sameList(first, current, "CHECKS") && sameProse(first, current, "EVIDENCE")
+	case ObstacleTooling:
+		return sameProse(first, current, "COMMAND") && sameProse(first, current, "EVIDENCE") && sameList(first, current, "PATHS")
 	default:
 		// A distinct obstacle on the same criteria (different evidence, paths or checks)
 		// is a new finding the design seat has not answered, not a repeat.
-		return CollapseSingleLine(first.Field("EVIDENCE")) == CollapseSingleLine(current.Field("EVIDENCE")) &&
-			slices.Equal(sortedList(first, "PATHS"), sortedList(current, "PATHS")) &&
-			slices.Equal(sortedList(first, "CHECKS"), sortedList(current, "CHECKS"))
+		return sameProse(first, current, "EVIDENCE") && sameList(first, current, "PATHS") && sameList(first, current, "CHECKS")
 	}
+}
+
+// sameProse reports whether two obstacles state the same prose field, whitespace-normalized.
+func sameProse(a, b Obstacle, name string) bool {
+	return CollapseSingleLine(a.Field(name)) == CollapseSingleLine(b.Field(name))
+}
+
+// sameList reports whether two obstacles list the same entries for a list field.
+func sameList(a, b Obstacle, name string) bool {
+	return slices.Equal(sortedList(a, name), sortedList(b, name))
 }
 
 // sortedList answers a list field's entries sorted and without duplicates.
