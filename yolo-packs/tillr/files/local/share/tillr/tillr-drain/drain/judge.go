@@ -116,15 +116,12 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 		return c, false, err
 	}
 	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := readItems(r)
+		row, found, err := readItemByID(r, c.ItemID)
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			if row.ItemID == c.ItemID {
-				mode = row.JudgeMode
-				break
-			}
+		if found {
+			mode = row.JudgeMode
 		}
 		_, _, graph, err := item.ReadWorkflowSelection(r, c.ItemID)
 		compatibilityNode = compatibilityReviewSlot(graph)

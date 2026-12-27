@@ -702,16 +702,13 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 		}
 	}
 	if work.Candidate != nil && work.Candidate.Evaluator == nil && policy != nil {
-		rows, err := readItems(r)
+		row, found, err := readItemByID(r, d.ItemID)
 		if err != nil {
 			return Decision{}, err
 		}
 		var judgeMode string
-		for _, row := range rows {
-			if row.ItemID == d.ItemID {
-				judgeMode = row.JudgeMode
-				break
-			}
+		if found {
+			judgeMode = row.JudgeMode
 		}
 		reason, deferredBy, held, err := candidateReviewBackendHold(r, work, judgeMode, policy, shut)
 		if err != nil {
@@ -2528,17 +2525,12 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			return false, nil, err
 		}
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
-			rows, err := readItems(r)
-			if err != nil {
+			row, found, err := readItemByID(r, p.decision.ItemID)
+			if err != nil || !found {
 				return err
 			}
-			for _, row := range rows {
-				if row.ItemID == p.decision.ItemID {
-					plainInputs, err = currentRunInputs(ctx, r, row, l.cfg.Policy, l.cfg.Root, l.build)
-					return err
-				}
-			}
-			return nil
+			plainInputs, err = currentRunInputs(ctx, r, row, l.cfg.Policy, l.cfg.Root, l.build)
+			return err
 		})
 		s.Close()
 		if err != nil {
@@ -2689,19 +2681,18 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				return decline("the dispatch backend window closed", "an eligible backend window to open for the "+d.Seat+" seat")
 			}
 		}
+		var targetRow itemRow
+		hasTargetRow := false
 		var items []itemRow
 		if d.Action == ActionDispatch || d.Action == ActionRetry {
-			items, err = readItems(tx.Reader())
+			targetRow, hasTargetRow, err = readItemByID(tx.Reader(), d.ItemID)
 			if err != nil {
 				return err
 			}
-		}
-		var targetRow itemRow
-		hasTargetRow := false
-		for _, row := range items {
-			if row.ItemID == d.ItemID {
-				targetRow, hasTargetRow = row, true
-				break
+			// These capacity and express-order checks need board-wide item facts.
+			items, err = readItems(tx.Reader())
+			if err != nil {
+				return err
 			}
 		}
 		// A hold can arrive after the planner reads the queue but before

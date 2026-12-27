@@ -26,21 +26,19 @@ func (l *Loop) repairBasis(ctx context.Context, c Candidate, landed LandOutcome,
 		return nil, err
 	}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := readItems(r)
+		row, found, err := readItemByID(r, c.ItemID)
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			if row.ItemID == c.ItemID {
-				inputs, err := currentRunInputs(ctx, r, row, policy, l.cfg.Root, l.build)
-				if err != nil {
-					return err
-				}
-				hold.Inputs = *inputs
-				return nil
-			}
+		if !found {
+			return errors.New("repair item disappeared")
 		}
-		return errors.New("repair item disappeared")
+		inputs, err := currentRunInputs(ctx, r, row, policy, l.cfg.Root, l.build)
+		if err != nil {
+			return err
+		}
+		hold.Inputs = *inputs
+		return nil
 	})
 	return hold, err
 }

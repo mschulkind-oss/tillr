@@ -424,6 +424,23 @@ func readItemEdges(r *store.Reader, itemID string) ([]itemEdge, error) {
 	return internalplanner.ReadItemEdges(r, itemID)
 }
 func readItems(r *store.Reader) ([]itemRow, error) { return internalplanner.ReadItems(r) }
+func readItemByID(r *store.Reader, id string) (itemRow, bool, error) {
+	if id == "" {
+		return itemRow{}, false, nil
+	}
+	def, err := definition.ForReader(r)
+	if err != nil {
+		return itemRow{}, false, err
+	}
+	rows, err := internalplanner.ReadItemsByIDs(r, def.Parsed, id)
+	if err != nil {
+		return itemRow{}, false, err
+	}
+	if len(rows) == 0 {
+		return itemRow{}, false, nil
+	}
+	return rows[0], true, nil
+}
 func readLanes(r *store.Reader, now time.Time) (map[string]bool, error) {
 	return internalplanner.ReadLanes(r, now)
 }

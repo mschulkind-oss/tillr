@@ -2537,16 +2537,11 @@ func isTrunkRepairItem(r *store.Reader, itemID string) (bool, error) {
 	if r == nil || itemID == "" {
 		return false, nil
 	}
-	rows, err := readItems(r)
-	if err != nil {
+	row, found, err := readItemByID(r, itemID)
+	if err != nil || !found {
 		return false, err
 	}
-	for _, row := range rows {
-		if row.ItemID == itemID {
-			return row.TrunkRepair, nil
-		}
-	}
-	return false, nil
+	return row.TrunkRepair, nil
 }
 
 type remainingTestsRecord struct {

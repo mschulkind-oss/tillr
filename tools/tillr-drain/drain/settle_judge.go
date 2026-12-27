@@ -653,7 +653,15 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 			if err != nil {
 				return err
 			}
-			itemRows, err := readItems(r)
+			itemIDs := make([]string, 0, len(works))
+			for itemID := range works {
+				itemIDs = append(itemIDs, itemID)
+			}
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			itemRows, err := readItemsByIDs(r, declared.Parsed, itemIDs...)
 			if err != nil {
 				return err
 			}

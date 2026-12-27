@@ -21,6 +21,45 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestReadItemsByIDsMatchesFullReadAndScopesRows(t *testing.T) {
+	st, _, _, _ := setupPerfStore(t, 500, 0, 0)
+	ctx := context.Background()
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		def, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		all, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		var expected ItemRow
+		for _, row := range all {
+			if row.ItemID == "item-queued-0250" {
+				expected = row
+				break
+			}
+		}
+		got, err := readItemsByIDs(r, def.Parsed, "item-queued-0250", "missing", "")
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 || !reflect.DeepEqual(got[0], expected) {
+			t.Errorf("scoped read differs from full read: got %#v, want %#v", got, expected)
+		}
+		empty, err := readItemsByIDs(r, def.Parsed, "", "")
+		if err != nil {
+			return err
+		}
+		if len(empty) != 0 {
+			t.Errorf("empty IDs returned %d rows", len(empty))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setupPerfStore(tb testing.TB, queuedCount, blockedCount, landedCount int) (*store.Store, *policyPkg.Policy, string, time.Time) {
 	tb.Helper()
 	ctx := context.Background()
