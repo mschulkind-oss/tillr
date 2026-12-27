@@ -456,6 +456,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) (err error) {
 		}
 	}
 	if len(covered) == 0 {
+		tlog.Event(ctx, tlog.DrainFixer, tlog.Debug, "fixer.proof.skip", tlog.Str("reason", "no-covering-proof"))
 		return nil
 	}
 	at := l.cfg.Now().UTC()
@@ -467,6 +468,13 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) (err error) {
 		}
 		declared := lifecycle.Parsed
 		for _, f := range covered {
+			decision := "resolve"
+			if f.greenSuperseded {
+				decision = "supersede"
+			} else if f.keepLive {
+				decision = "keep-live"
+			}
+			tlog.Event(ctx, tlog.DrainFixer, tlog.Debug, "fixer.proof.decision", tlog.Str("item_id", f.id), tlog.Str("commit", f.proof.Commit), tlog.Str("decision", decision))
 			var state string
 			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, f.id).Scan(&state); err != nil {
 				return err

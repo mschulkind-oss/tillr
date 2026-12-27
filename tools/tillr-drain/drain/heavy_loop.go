@@ -420,9 +420,13 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			} else {
 				runner.Lock = hold
 				if l.heavyProofMayStart(heavyCtx) && l.admitHeavyProofNow(heavyCtx) {
+					started := time.Now()
+					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Debug, "heavy.proof.start", tlog.Str("tip", requested), tlog.Str("decision", "run"))
 					out, err = runner.RunAttempt(heavyCtx, requested)
+					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Debug, "heavy.proof.result", tlog.Str("tip", requested), tlog.Str("result", heavyAttemptResult(out, err)), tlog.DurMS("dur_ms", time.Since(started)))
 					hold.Close()
 				} else {
+					tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Debug, "heavy.proof.skip", tlog.Str("tip", requested), tlog.Str("reason", "admission-refused"))
 					hold.Close()
 					err = errRestartPending
 				}
@@ -632,7 +636,23 @@ func (l *Loop) anyExclusiveItemActive(ctx context.Context) bool {
 	return active
 }
 
+func heavyAttemptResult(out HeavyAttempt, err error) string {
+	if err != nil {
+		return "error"
+	}
+	if out.Busy {
+		return "busy"
+	}
+	if len(out.Runs) == 0 {
+		return "empty"
+	}
+	return out.Runs[len(out.Runs)-1].Result
+}
+
 func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
+	for _, check := range run.Checks {
+		tlog.Event(ctx, tlog.DrainHeavy, tlog.Debug, "heavy.check.result", tlog.Str("tip", run.TipSHA), tlog.Str("check_id", check.CheckID), tlog.Str("result", check.Result))
+	}
 	l.reportf("loop: heavy run %s at %s; green base %s\n", run.Result, shortSHA(run.TipSHA), shortSHA(run.BaseSHA))
 	l.recordHeavyCadenceRun(ctx, run)
 	if run.Result == "green" || run.Result == "passed" {
@@ -704,8 +724,10 @@ func (l *Loop) repairHeavyRun(ctx context.Context, run HeavyRun) error {
 		}
 	}
 	if len(checks) == 0 {
+		tlog.Event(ctx, tlog.DrainHeavy, tlog.Debug, "heavy.repair.skip", tlog.Str("tip", run.TipSHA), tlog.Str("reason", "no-failed-checks"))
 		return nil
 	}
+	tlog.Event(ctx, tlog.DrainHeavy, tlog.Debug, "heavy.repair.trigger", tlog.Str("tip", run.TipSHA), tlog.Int("failed_checks", len(checks)))
 	if l.decoupleHeavyFailures(ctx) {
 		return l.fileBestEffortHeavyRepairs(ctx, run.TipSHA, checks)
 	}
@@ -852,6 +874,7 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 	if len(checks) == 0 {
 		return nil
 	}
+	tlog.Event(ctx, tlog.DrainHeavy, tlog.Debug, "heavy.watermark.advance", tlog.Str("commit", commit), tlog.Int("checks", len(checks)))
 	// Landing may apply the gated change on a newer trunk. The targeted judge
 	// did not prove that different tree.
 	tree, err := l.revParse(ctx, l.cfg.Root, candidate.HeadSHA+"^{tree}")

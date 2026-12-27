@@ -37,6 +37,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const (
@@ -180,7 +181,11 @@ type idleWorktreeCandidate struct {
 // It collects ended items and named waits, then reclaims idle worktrees and
 // scratch under disk pressure. Queued work without a named wait keeps its checkout,
 // as do live or interrupted nodes; any remaining overshoot is reported.
-func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapshot, error) {
+func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudget.Snapshot, collectErr error) {
+	started := time.Now()
+	defer func() {
+		tlog.Event(ctx, tlog.DrainCustody, tlog.Debug, "worktree.collect.result", tlog.Str("result", map[bool]string{true: "error", false: "ok"}[collectErr != nil]), tlog.DurMS("dur_ms", time.Since(started)), tlog.Int64("disk_budget_bytes", snapshot.DiskBudgetBytes))
+	}()
 	countLimit, diskBudgetBytes := l.effectiveWorktreeBounds()
 	if l.nonLanding || l.cfg.LaneRoot == "" {
 		return worktreebudget.Snapshot{
@@ -1488,6 +1493,7 @@ func (l *Loop) isEndedRunScratchCollectable(r *store.Reader, runID string, lease
 }
 
 func (l *Loop) recordIdleWorktreeCollected(ctx context.Context, itemID, laneID, reason string, deleted []string, freedBytes int64) {
+	tlog.Event(ctx, tlog.DrainCustody, tlog.Debug, "worktree.gc.reclaim", tlog.Str("lane_id", laneID), tlog.Str("item_id", itemID), tlog.Str("reason", reason), tlog.Int64("freed_bytes", freedBytes))
 	l.reportf("loop: collected idle worktree %s (%s: %s, freed %s)\n", laneID, reason, strings.Join(deleted, ", "), worktreebudget.FormatBytes(freedBytes))
 	if l.cfg.Store == "" {
 		return
@@ -1544,6 +1550,7 @@ func formatOvershootLine(snap worktreebudget.Snapshot, holding bool) string {
 }
 
 func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {
+	tlog.Event(ctx, tlog.DrainCustody, tlog.Debug, "worktree.gc.hold", tlog.Int64("used_bytes", snap.TotalBytes), tlog.Int64("budget_bytes", snap.DiskBudgetBytes), tlog.Bool("holding", true))
 	holding := snap.DiskBoundHolding()
 	raw, err := json.Marshal(WorktreeBudgetOvershoot{
 		TotalBytes:          snap.TotalBytes,

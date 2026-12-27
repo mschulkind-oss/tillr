@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 const (
@@ -56,7 +57,9 @@ func asCandidateRebaseConflict(err error) *candidateRebaseConflict {
 }
 
 func recordTrunkRepair(ctx context.Context, root, sha, reason string) error {
-	return wrapFixerError(fixer.RecordTrunkRepair(ctx, root, sha, reason))
+	err := wrapFixerError(fixer.RecordTrunkRepair(ctx, root, sha, reason))
+	tlog.Event(ctx, tlog.DrainFixer, tlog.Debug, "trunk.repair.file", tlog.Str("sha", sha), tlog.Str("reason", reason), tlog.Str("result", map[bool]string{true: "error", false: "filed"}[err != nil]))
+	return err
 }
 
 func deferredRepairPrefixes(detail string) []string {
@@ -196,6 +199,7 @@ func (l *Loop) readTrunkRefreshSnapshot(ctx context.Context, includeStoreRedChec
 
 func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
+		tlog.Event(ctx, tlog.DrainFixer, tlog.Debug, "trunk.repair.skip", tlog.Str("reason", "refresh-prerequisite"))
 		return nil
 	}
 	lanes, storeRedChecks, landings, err := l.readTrunkRefreshSnapshot(ctx, true)

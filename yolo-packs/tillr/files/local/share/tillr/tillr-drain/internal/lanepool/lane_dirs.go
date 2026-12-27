@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/schema/ddl"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // LaneDirsDDL creates the active lane-directory index. Historical directories
@@ -64,17 +65,20 @@ ON CONFLICT(lane_id) DO UPDATE SET
  item_id=excluded.item_id,path=excluded.path,state=excluded.state,
  preserved=excluded.preserved,cached_bytes=excluded.cached_bytes,updated_at=excluded.updated_at`,
 		dir.LaneID, dir.ItemID, filepath.Clean(dir.Path), dir.State, boolInt(dir.Preserved), dir.CachedBytes, at.UnixMilli())
+	tlog.Event(context.Background(), tlog.DrainCustody, tlog.Debug, "lane.dir.upsert", tlog.Str("lane_id", dir.LaneID), tlog.Str("state", dir.State), tlog.Str("result", map[bool]string{true: "error", false: "updated"}[err != nil]))
 	return err
 }
 
 // DeleteLaneDir forgets a reclaimed lane. Missing rows are already reclaimed.
 func DeleteLaneDir(tx *store.Tx, laneID string) error {
 	_, err := tx.Exec(`DELETE FROM lane_dirs WHERE lane_id=?`, laneID)
+	tlog.Event(context.Background(), tlog.DrainCustody, tlog.Debug, "lane.dir.delete", tlog.Str("lane_id", laneID), tlog.Str("result", map[bool]string{true: "error", false: "deleted"}[err != nil]))
 	return err
 }
 
 // DeleteIndexedLaneDir synchronizes one filesystem reclaim with the index.
 func DeleteIndexedLaneDir(ctx context.Context, storePath, laneID string) error {
+	tlog.Event(ctx, tlog.DrainCustody, tlog.Debug, "lane.dir.reclaim", tlog.Str("lane_id", laneID), tlog.Str("decision", "delete-index"))
 	if storePath == "" {
 		return nil
 	}
