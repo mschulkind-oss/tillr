@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -515,6 +516,11 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, d, rec := savedFixture(t)
+			// Drain machinery faults are admitted to the universal mechanic seat.
+			if l.cfg.Policy.Seats == nil {
+				l.cfg.Policy.Seats = map[string]string{}
+			}
+			l.cfg.Policy.Seats[item.SeatMechanic] = "fixture"
 			lane := d.LaneID
 			wt := l.laneTarget(lane)
 
@@ -540,9 +546,14 @@ func TestPreStageSingleWorkerTimedOutRunSettlesWithoutSettleFailed(t *testing.T)
 			}
 
 			if tc.seedSettleFailed {
-				if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: lane}, ReasonSettleFailed, "settle: lane worktree "+wt+" has no .git (stat "+filepath.Join(wt, ".git")+": no such file or directory)"); err != nil {
-					t.Fatalf("holdItemFault: %v", err)
-				}
+				// Seed the stale derived hold without admitting a live investigation: the
+				// missing-worktree reconciliation below is what proves this hold stale.
+				fault := ItemFault{ItemID: d.ItemID, RunID: rec.RunID, LaneID: lane, Reason: ReasonSettleFailed, Detail: "settle: lane worktree " + wt + " has no .git (stat " + filepath.Join(wt, ".git") + ": no such file or directory)"}
+				fault.DeclareClearingFact()
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := l.writeItemFaultRowsTx(tx, fault)
+					return err
+				})
 				if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
 					t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
 				}

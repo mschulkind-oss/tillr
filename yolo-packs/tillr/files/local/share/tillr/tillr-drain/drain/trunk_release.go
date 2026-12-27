@@ -233,8 +233,11 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		// behind it on the next pass without an operator retry.
 		return underlying, nil
 	}
-	if defect && state != StateLanded {
-		if finishedState(declared.Parsed, state) {
+	if defect {
+		// A tooling defect is an obstacle record, not a repair fixer. Its landed state
+		// means the named defect has been acquired into the base staging and must
+		// release every wait behind it immediately; it needs no landed-fixer proof.
+		if state == StateLanded || finishedState(declared.Parsed, state) {
 			return underlying, nil
 		}
 		return "", nil
