@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -126,6 +127,64 @@ func TestLaneBasePolicyStagesAndRecordsSelectedCommit(t *testing.T) {
 			}
 			if mode != "bootstrap" && count != 0 {
 				t.Fatalf("unexpected bootstrap notice: %s", output.String())
+			}
+		})
+	}
+}
+
+func TestLaneBaseStagesSplitChildWithParentLanding(t *testing.T) {
+	for name, staleCache := range map[string]bool{"direct": false, "stale actor cache": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, parent := splitFixture(t)
+			l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+			green := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "update-ref", GreenRef, green)
+			const doc = "docs/design/parent-design.md"
+			if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, doc), "# Parent design\n")
+			runGit(t, f.root, "add", doc)
+			runGit(t, f.root, "commit", "-qm", "Land parent design")
+			landed := runGit(t, f.root, "rev-parse", TrunkRef)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				return recordFixtureLanding(tx, parent, "design-run", landed, 1)
+			})
+			parts, err := FileSplit(ctx, f.root, f.storePath, parent, strings.NewReader(splitExample), l.cfg.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, f.root, "commit", "--allow-empty", "-qm", "Later unproved trunk commit")
+			tip := runGit(t, f.root, "rev-parse", TrunkRef)
+			if err := l.stageLanes(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.resetLane(ctx, "lane-1"); err != nil {
+				t.Fatal(err)
+			}
+			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: l.cfg.LaneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+			if staleCache {
+				l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: green, Green: green, Valid: true})
+				l.actors.Active.Store(true)
+				t.Cleanup(func() { l.actors.Active.Store(false) })
+			}
+			plan := mustPlanItem(t, l, parts["first"])
+			ok, work, err := l.applyPlan(ctx, plan, tip, l.cfg.Now())
+			if err != nil || !ok || work == nil {
+				t.Fatalf("claim split child: ok=%v work=%+v err=%v", ok, work, err)
+			}
+			staged, err := l.stageDispatches(ctx, []Decision{work.Decision}, work.BaseSHA, &LoopResult{})
+			if err != nil || len(staged) != 1 {
+				t.Fatalf("stage split child: %+v, %v", staged, err)
+			}
+			base, err := os.ReadFile(filepath.Join(l.laneDirPath(work.Decision.LaneID), BaseSHAFile))
+			if err != nil || strings.TrimSpace(string(base)) != landed {
+				t.Fatalf("split child base_sha=%q, err=%v; want parent landing %s (green %s)", base, err, landed, green)
+			}
+			checkout := l.laneTarget(work.Decision.LaneID)
+			if got, err := os.ReadFile(filepath.Join(checkout, doc)); err != nil || string(got) != "# Parent design\n" {
+				t.Fatalf("staged parent design=%q, err=%v", got, err)
 			}
 		})
 	}

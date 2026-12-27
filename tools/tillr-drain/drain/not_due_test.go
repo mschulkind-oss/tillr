@@ -224,7 +224,7 @@ func TestNotDueReportOnlyWritesZeroDispatchesAndEvents(t *testing.T) {
 	}
 	s.Close()
 
-	if write := holdWriter(plannedApplication{decision: Decision{ItemID: "future-item", Action: ActionHold, Reason: ReasonNotDue, DueAt: &future}}, now); write != nil {
+	if write := (&Loop{}).holdWriter(plannedApplication{decision: Decision{ItemID: "future-item", Action: ActionHold, Reason: ReasonNotDue, DueAt: &future}}, now); write != nil {
 		t.Fatal("holdWriter returned non-nil for ReasonNotDue, want nil (report-only)")
 	}
 	if _, err := l.pass(context.Background(), &LoopResult{}); err != nil {

@@ -56,6 +56,7 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		hold,       // run_link_missing_held
 		hold,       // run_unjudged_held
 		hold,       // repeating_call_held
+		unexpected, // investigating
 		func() string { return runhistory.RepeatActionFreshAttempt }, // fresh_attempt
 		func() string { return drainmodel.ActionRetry },              // generation_cleared
 	)
@@ -158,4 +159,14 @@ func (p *planner) holdFromRunRecovery(itemID string, event runrecovery.Event, in
 		return Decision{ItemID: itemID}, false
 	}
 	return decision, true
+}
+
+// A newer attempt consumes the grant; it must not authorize recovery of that attempt.
+func (p *planner) hasRecoveryGrant(itemID string) bool {
+	grant, ok := p.recoveryGrants[itemID]
+	latest := p.Latest[itemID]
+	if latest == "" {
+		latest = p.LatestFinished[itemID]
+	}
+	return ok && grant.RunID == latest
 }

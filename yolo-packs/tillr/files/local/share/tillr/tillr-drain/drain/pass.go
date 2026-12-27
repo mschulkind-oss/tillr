@@ -32,6 +32,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/scalepause"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -1242,6 +1243,7 @@ type plannedApplication struct {
 	definitionSHA       string
 	definition          *definition.Definition
 	finished            bool
+	hasItemFault        bool
 	dispatchDeclined    bool
 	cutoffSnapshot      *plannedCutoffSnapshot
 	expressAheadChecked bool
@@ -1925,8 +1927,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 				}
 			}
 		}
+		_, hasFault := folds.faults[d.ItemID]
 		*plans = append(*plans, plannedApplication{
-			decision: d, work: work, version: version, parentRunID: parent, start: start,
+			decision: d, work: work, hasItemFault: hasFault, version: version, parentRunID: parent, start: start,
 			plannedWaits:  plannedWaits,
 			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
@@ -2084,20 +2087,29 @@ type holdWrite struct {
 	itemID   string
 	reason   string
 	checkDup bool
+	notify   bool
 	write    func(*store.Tx) error
 }
 
 // holdWriter returns nil for report-only holds. Persistent holds recheck their
 // definition and input version at the write, just as a single hold would.
-func holdWriter(p plannedApplication, at time.Time) *holdWrite {
+func (l *Loop) holdWriter(p plannedApplication, at time.Time) *holdWrite {
 	d := p.decision
-	if !persistentHold(d) {
+	recovery := runrecovery.InvestigationFault(d.Reason)
+	if recovery == runrecovery.StateEscalateWhale && !d.RunRecoveryEscalated {
+		recovery = ""
+	}
+	if l.nonLanding || p.finished || p.hasItemFault {
+		recovery = ""
+	}
+	if !persistentHold(d) && recovery == "" {
 		return nil
 	}
 	return &holdWrite{
 		itemID:   d.ItemID,
 		reason:   d.Reason,
-		checkDup: !writesOwnerConflict(d),
+		checkDup: !writesOwnerConflict(d) && recovery == "",
+		notify:   recovery != "",
 		write: func(tx *store.Tx) error {
 			current, err := currentDefinition(tx.Reader(), p)
 			if err != nil || !current {
@@ -2113,8 +2125,24 @@ func holdWriter(p plannedApplication, at time.Time) *holdWrite {
 			if err != nil || version != p.version {
 				return err
 			}
+			if recovery != "" {
+				faults, err := ReadItemFaults(tx.Reader())
+				if err != nil {
+					return err
+				}
+				if _, held := faults[d.ItemID]; !held {
+					reason, _, _ := strings.Cut(d.Reason, ":")
+					_, err = l.appendItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, Reason: reason, Detail: d.Reason})
+					if err != nil {
+						return err
+					}
+				}
+			}
 			if writesOwnerConflict(d) {
 				return item.RecordConflict(tx, *d.BlockConflict, at)
+			}
+			if !persistentHold(d) {
+				return nil
 			}
 			return recordDirtyDecision(tx, d, at)
 		},
@@ -2200,10 +2228,13 @@ func (l *Loop) writeHolds(ctx context.Context, writes []*holdWrite) error {
 		return err
 	}
 	defer s.Close()
-	return l.writeTx(ctx, s, func(tx *store.Tx) error {
-		// Hold bookkeeping is the pass's own output; publishing it would wake the
-		// next pass to re-plan the same queue.
-		tx.SuppressNotify()
+	notify := slices.ContainsFunc(pending, func(w *holdWrite) bool { return w != nil && w.notify })
+	err = l.writeTx(ctx, s, func(tx *store.Tx) error {
+		// Only an actual recovery admission changes the queue; the other hold
+		// writes are bookkeeping and need not wake the next pass.
+		if !notify {
+			tx.SuppressNotify()
+		}
 		for _, w := range pending {
 			if w == nil {
 				continue
@@ -2214,6 +2245,10 @@ func (l *Loop) writeHolds(ctx context.Context, writes []*holdWrite) error {
 		}
 		return nil
 	})
+	if err == nil && notify {
+		l.signalPassWake()
+	}
+	return err
 }
 
 func (l *Loop) checkReleasedHolds(ctx context.Context, plans []plannedApplication, at time.Time) error {
@@ -2452,7 +2487,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		return nil
 	}
 	if p.decision.Action == ActionHold {
-		if write := holdWriter(p, at); write != nil {
+		if write := l.holdWriter(p, at); write != nil {
 			if err := l.writeHolds(ctx, []*holdWrite{write}); err != nil {
 				return false, nil, err
 			}
@@ -2463,6 +2498,23 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		return false, nil, nil
 	}
 	purePass := l.actorsActive() || (p.start != nil && p.start.purePass)
+	if purePass && !l.nonLanding && p.start != nil && p.start.holdReason == "" && isDispatch(p.decision) && strings.HasPrefix(p.decision.ItemID, "item-part-") {
+		// A split can be filed before the trunk actor refreshes its cached per-item bases.
+		// Recheck the parent floor before the claim, without Git under the write lock.
+		start := *p.start
+		tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil {
+			return false, nil, err
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var err error
+			start.base, err = lanepool.AdvanceSplitParentLandingBase(ctx, r, l.cfg.Root, start.base, tip, p.decision.ItemID)
+			return err
+		}); err != nil {
+			return false, nil, err
+		}
+		p.start = &start
+	}
 	// Refresh before claiming; a claimed dispatch is never checked after staging.
 	if !purePass && (p.decision.Action == ActionDispatch || p.decision.Action == ActionRetry) && p.decision.RunRequest != nil {
 		if err := l.refreshQuotas(ctx); err != nil {
@@ -3528,14 +3580,24 @@ func (l *Loop) selfHealInterruptedRuns(ctx context.Context, s *store.Store, at t
 			}
 			return active, nil
 		},
-		AuthorizeRetry: func(ctx context.Context, tx *store.Tx, itemID, runID, by, why, ack string, at time.Time) error {
-			_, err := AuthorizeRetry(ctx, tx, RetryRequest{
-				ItemID: itemID, RunID: runID, By: by, Why: why, Acknowledge: ack, At: at,
-			})
-			return err
-		},
-		Reportf: l.reportf,
+		AuthorizeRetry: authorizeInterruptedRunRecovery,
+		Reportf:        l.reportf,
 	})
+}
+
+func authorizeInterruptedRunRecovery(ctx context.Context, tx *store.Tx, itemID, runID, by, why, ack string, at time.Time) error {
+	_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+		ItemID: itemID, RunID: runID, By: by, Why: why, Acknowledge: ack, At: at,
+	})
+	if err != nil {
+		return err
+	}
+	state := runrecovery.StateRunLinkMissingHeld
+	if ack == RetryAckUnjudged {
+		state = runrecovery.StateRunUnjudgedHeld
+	}
+	_, err = runrecovery.Step(ctx, state, runrecovery.EventSelfHeal, runrecovery.SelfHealInput{Committed: true}, runrecovery.DefaultHandlers{})
+	return err
 }
 
 // laneReleased is drain.lane-released's payload: the lane and why it was released.
@@ -4750,7 +4812,7 @@ plans:
 				}
 				return "", err
 			}
-			if write := holdWriter(p, at); write != nil {
+			if write := l.holdWriter(p, at); write != nil {
 				holdWrites = append(holdWrites, write)
 			}
 			continue

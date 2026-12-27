@@ -266,6 +266,7 @@ func (p *Planner) BreakerTriageDecision(row ItemRow, reason string, mayAmend boo
 		return Decision{ItemID: row.ItemID}
 	}
 	if routed.To == runrecovery.StateEscalateWhale {
+		d.RunRecoveryEscalated = true
 		if used {
 			d.Reason += "; mechanic diagnosis: " + triage.Diagnosis
 			if _, reason := p.breakerRetry(row.ItemID); reason != "" {

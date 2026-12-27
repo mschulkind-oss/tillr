@@ -26,35 +26,47 @@ stateDiagram-v2
     note right of repeating_call_held
         held
     end note
-    run_ended --> retry_breaker_held: evaluate_breaker [BreakerIsTripped]
-    run_ended --> generation_cleared: evaluate_breaker [BreakerIsClear]
-    run_ended --> run_link_missing_held: evaluate_run [RunLinkIsMissing]
-    run_ended --> run_unjudged_held: evaluate_run [RunRequiresUnjudgedAcknowledgement]
-    run_ended --> generation_cleared: evaluate_run [InterruptedRunCanRecover]
-    run_ended --> fresh_attempt: evaluate_repeating [RecordedFreshAttempt]
-    run_ended --> repeating_call_held: evaluate_repeating [RecordedRepeatingHold]
-    run_ended --> fresh_attempt: settle_repeating [MayStartFreshAttempt] / RepeatingCallCount < 1
+    run_ended --> retry_breaker_held: evaluate_breaker [BreakerIsTripped] (automatic)
+    run_ended --> generation_cleared: evaluate_breaker [BreakerIsClear] (automatic)
+    run_ended --> run_link_missing_held: evaluate_run [RunLinkIsMissing] (automatic)
+    run_ended --> run_unjudged_held: evaluate_run [RunRequiresUnjudgedAcknowledgement] (automatic)
+    run_ended --> generation_cleared: evaluate_run [InterruptedRunCanRecover] (automatic)
+    run_ended --> fresh_attempt: evaluate_repeating [RecordedFreshAttempt] (automatic)
+    run_ended --> repeating_call_held: evaluate_repeating [RecordedRepeatingHold] (automatic)
+    run_ended --> fresh_attempt: settle_repeating [MayStartFreshAttempt] / RepeatingCallCount < 1 (automatic)
     run_ended --> repeating_call_held: exhausted (RepeatingCallCount >= 1) / escalate_effect HoldExhaustedRepeatingCall
-    run_ended --> repeating_call_held: settle_repeating [RepeatingCallMustHold]
-    retry_breaker_held --> escalate_whale: triage_breaker [MechanicRearmIsDenied]
-    retry_breaker_held --> mechanic_triaging: triage_breaker [MechanicIsAvailable] / CompletedTriages < 1
+    run_ended --> repeating_call_held: settle_repeating [RepeatingCallMustHold] (automatic)
+    retry_breaker_held --> escalate_whale: triage_breaker [MechanicRearmIsDenied] (automatic)
+    retry_breaker_held --> mechanic_triaging: triage_breaker [MechanicIsAvailable] / CompletedTriages < 1 (automatic)
     retry_breaker_held --> escalate_whale: exhausted (CompletedTriages >= 1) / escalate_effect EscalateBreaker
-    retry_breaker_held --> escalate_whale: triage_breaker [MechanicIsUnavailable]
-    mechanic_triaging --> close_obsolete: settle_mechanic [MechanicClosesObsolete]
-    mechanic_triaging --> retry_with_brief: settle_mechanic [MechanicRetriesWithBrief]
-    mechanic_triaging --> amend_or_split: settle_mechanic [MechanicAmendsOrSplits]
-    mechanic_triaging --> file_defect_and_wait: settle_mechanic [MechanicFilesDefect]
-    mechanic_triaging --> evidence_rerunning: settle_mechanic [MechanicRecoversEvidence]
-    mechanic_triaging --> escalate_whale: settle_mechanic [MechanicNeedsWhale]
-    evidence_rerunning --> generation_cleared: settle_evidence [EvidenceNowPresent]
-    evidence_rerunning --> evidence_rerunning: settle_evidence [EvidenceRerunPending] / RerunCount < 1
+    retry_breaker_held --> escalate_whale: triage_breaker [MechanicIsUnavailable] (automatic)
+    mechanic_triaging --> close_obsolete: settle_mechanic [MechanicClosesObsolete] (automatic)
+    mechanic_triaging --> retry_with_brief: settle_mechanic [MechanicRetriesWithBrief] (automatic)
+    mechanic_triaging --> amend_or_split: settle_mechanic [MechanicAmendsOrSplits] (automatic)
+    mechanic_triaging --> file_defect_and_wait: settle_mechanic [MechanicFilesDefect] (automatic)
+    mechanic_triaging --> evidence_rerunning: settle_mechanic [MechanicRecoversEvidence] (automatic)
+    mechanic_triaging --> escalate_whale: settle_mechanic [MechanicNeedsWhale] (automatic)
+    evidence_rerunning --> generation_cleared: settle_evidence [EvidenceNowPresent] (automatic)
+    evidence_rerunning --> evidence_rerunning: settle_evidence [EvidenceRerunPending] / RerunCount < 1 (automatic)
     evidence_rerunning --> escalate_whale: exhausted (RerunCount >= 1) / escalate_effect EscalateEvidence
-    evidence_rerunning --> file_defect_and_wait: settle_evidence [EvidenceDefectEligible]
-    evidence_rerunning --> escalate_whale: settle_evidence [EvidenceNeedsWhale]
-    escalate_whale --> generation_cleared: recover
-    run_link_missing_held --> generation_cleared: recover
-    run_unjudged_held --> generation_cleared: recover
-    repeating_call_held --> generation_cleared: recover
+    evidence_rerunning --> file_defect_and_wait: settle_evidence [EvidenceDefectEligible] (automatic)
+    evidence_rerunning --> escalate_whale: settle_evidence [EvidenceNeedsWhale] (automatic)
+    escalate_whale --> generation_cleared: recover (manual)
+    run_link_missing_held --> generation_cleared: recover (manual)
+    run_unjudged_held --> generation_cleared: recover (manual)
+    repeating_call_held --> generation_cleared: recover (manual)
+    investigating --> generation_cleared: recover (manual)
+    escalate_whale --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
+    escalate_whale --> escalate_whale: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    run_link_missing_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
+    run_link_missing_held --> run_link_missing_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    run_unjudged_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
+    run_unjudged_held --> run_unjudged_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    repeating_call_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
+    repeating_call_held --> repeating_call_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    investigating --> generation_cleared: settle_investigation (automatic)
+    run_link_missing_held --> generation_cleared: self_heal [SelfHealCommitted] (automatic)
+    run_unjudged_held --> generation_cleared: self_heal [SelfHealCommitted] (automatic)
     close_obsolete --> [*]
     retry_with_brief --> [*]
     amend_or_split --> [*]
@@ -75,12 +87,20 @@ stateDiagram-v2
 | `retry_with_brief` | terminal | — | — | Authorize one fresh attempt with the mechanic's findings. |
 | `amend_or_split` | terminal | — | — | Hand off to the design seat to amend or split the item. |
 | `file_defect_and_wait` | terminal | — | — | File or join a defect and wait for its resolution. |
-| `escalate_whale` | human_wait, held | whale | — | The whale can intervene using the mechanic diagnosis when available. |
-| `run_link_missing_held` | human_wait, held | drain | — | The run link is missing, unfinished, or lacks a terminal outcome. |
-| `run_unjudged_held` | human_wait, held | whale | — | A non-interrupted ended run requires acknowledgement before retry. |
-| `repeating_call_held` | human_wait, held | drain | — | The model exhausted the one fresh-session recovery attempt or already recovered in-session. |
+| `escalate_whale` | human_wait, role=fault, held | whale | — | The whale can intervene using the mechanic diagnosis when available. |
+| `run_link_missing_held` | human_wait, role=fault, held | drain | — | The run link is missing, unfinished, or lacks a terminal outcome. |
+| `run_unjudged_held` | human_wait, role=fault, held | whale | — | A non-interrupted ended run requires acknowledgement before retry. |
+| `repeating_call_held` | human_wait, role=fault, held | drain | — | The model exhausted the one fresh-session recovery attempt or already recovered in-session. |
+| `investigating` | role=operational | — | — | The admitted investigation owns the fault hold until it settles. |
 | `fresh_attempt` | terminal | — | — | A fresh session may start outside this router call. |
 | `generation_cleared` | terminal | — | — | Normal planning or an explicit recovery may resume outside this router call. |
+
+## Actors
+
+| Actor | Trigger |
+| :--- | :--- |
+| `drain` | automatic |
+| `operator` | manual |
 
 ## Transitions
 
@@ -90,15 +110,15 @@ Selects the four planner hold sinks and their terminal recovery handoffs.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `run_ended` | `evaluate_breaker(BreakerTripped, BreakerReason)` | `BreakerIsTripped` | — | `HoldBreaker` -> `{Action, Reason}` | `retry_breaker_held` | `drain` | — |
-| `run_ended` | `evaluate_breaker(BreakerTripped, BreakerReason)` | `BreakerIsClear` | — | `ClearBreaker` -> `{Action, Reason}` | `generation_cleared` | `drain` | — |
-| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `RunLinkIsMissing` | — | `HoldMissingRun` -> `{Action, Reason}` | `run_link_missing_held` | `drain` | — |
-| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `RunRequiresUnjudgedAcknowledgement` | — | `HoldUnjudgedRun` -> `{Action, Reason}` | `run_unjudged_held` | `drain` | — |
-| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `InterruptedRunCanRecover` | — | `RecoverInterruptedRun` -> `{Action, Reason}` | `generation_cleared` | `drain` | — |
-| `run_ended` | `evaluate_repeating(RecordedRoute)` | `RecordedFreshAttempt` | — | `ContinueFreshAttempt` -> `{Action, Reason}` | `fresh_attempt` | `drain` | — |
-| `run_ended` | `evaluate_repeating(RecordedRoute)` | `RecordedRepeatingHold` | — | `HoldRecordedRepeatingCall` -> `{Action, Reason}` | `repeating_call_held` | `drain` | — |
-| `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `MayStartFreshAttempt` | `RepeatingCallCount < 1` (escalate -> `repeating_call_held`) escalate_effect `HoldExhaustedRepeatingCall` | `StartFreshAttempt` -> `{Action, Reason, Route, NextBackend}` | `fresh_attempt` | `drain` | — |
-| `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `RepeatingCallMustHold` | — | `HoldRepeatingCall` -> `{Action, Reason, Route, NextBackend}` | `repeating_call_held` | `drain` | — |
+| `run_ended` | `evaluate_breaker(BreakerTripped, BreakerReason)` | `BreakerIsTripped` | — | `HoldBreaker` -> `{Action, Reason}` | `retry_breaker_held` | `drain`, automatic | — |
+| `run_ended` | `evaluate_breaker(BreakerTripped, BreakerReason)` | `BreakerIsClear` | — | `ClearBreaker` -> `{Action, Reason}` | `generation_cleared` | `drain`, automatic | — |
+| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `RunLinkIsMissing` | — | `HoldMissingRun` -> `{Action, Reason}` | `run_link_missing_held` | `drain`, automatic | — |
+| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `RunRequiresUnjudgedAcknowledgement` | — | `HoldUnjudgedRun` -> `{Action, Reason}` | `run_unjudged_held` | `drain`, automatic | — |
+| `run_ended` | `evaluate_run(MissingRun, MissingFinish, NoOutcome, Unjudged, Interrupted, Detail)` | `InterruptedRunCanRecover` | — | `RecoverInterruptedRun` -> `{Action, Reason}` | `generation_cleared` | `drain`, automatic | — |
+| `run_ended` | `evaluate_repeating(RecordedRoute)` | `RecordedFreshAttempt` | — | `ContinueFreshAttempt` -> `{Action, Reason}` | `fresh_attempt` | `drain`, automatic | — |
+| `run_ended` | `evaluate_repeating(RecordedRoute)` | `RecordedRepeatingHold` | — | `HoldRecordedRepeatingCall` -> `{Action, Reason}` | `repeating_call_held` | `drain`, automatic | — |
+| `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `MayStartFreshAttempt` | `RepeatingCallCount < 1` (escalate -> `repeating_call_held`) escalate_effect `HoldExhaustedRepeatingCall` | `StartFreshAttempt` -> `{Action, Reason, Route, NextBackend}` | `fresh_attempt` | `drain`, automatic | — |
+| `run_ended` | `settle_repeating(RepeatingCallCount, Recovered, Ended, Backend)` | `RepeatingCallMustHold` | — | `HoldRepeatingCall` -> `{Action, Reason, Route, NextBackend}` | `repeating_call_held` | `drain`, automatic | — |
 
 ### breaker_triage
 
@@ -106,15 +126,15 @@ Spend one automatic diagnosis per item on a valid verdict, re-arm the mechanic o
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicRearmIsDenied` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
-| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain` | — |
-| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRecoversEvidence` | — | `RerunEvidenceStep` -> `{Action}` | `evidence_rerunning` | `drain` | — |
-| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain` | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicRearmIsDenied` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsAvailable` | `CompletedTriages < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateBreaker` | `DispatchMechanic` -> `{Action}` | `mechanic_triaging` | `drain`, automatic | — |
+| `retry_breaker_held` | `triage_breaker(CompletedTriages, MechanicAvailable, RearmDenied)` | `MechanicIsUnavailable` | — | `EscalateBreaker` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicClosesObsolete` | — | `CloseObsolete` -> `{Action}` | `close_obsolete` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRetriesWithBrief` | — | `RetryWithBrief` -> `{Action}` | `retry_with_brief` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicAmendsOrSplits` | — | `AmendOrSplit` -> `{Action}` | `amend_or_split` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicFilesDefect` | — | `FileDefectAndWait` -> `{Action}` | `file_defect_and_wait` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicRecoversEvidence` | — | `RerunEvidenceStep` -> `{Action}` | `evidence_rerunning` | `drain`, automatic | — |
+| `mechanic_triaging` | `settle_mechanic(Verdict, MayAmend, FileTillrBug, EvidenceConfirmedMissing)` | `MechanicNeedsWhale` | — | `EscalateMechanic` -> `{Action}` | `escalate_whale` | `drain`, automatic | — |
 
 ### evidence_recovery
 
@@ -122,10 +142,10 @@ A missing verdict or declared artifact gets one re-run of its step before any de
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNowPresent` | — | `ResumeOrdinarySettlement` -> `{Action, Reason}` | `generation_cleared` | `drain` | — |
-| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceRerunPending` | `RerunCount < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateEvidence` | `DispatchEvidenceRerun` -> `{Action, Reason}` | `evidence_rerunning` | `drain` | — |
-| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceDefectEligible` | — | `FileEvidenceDefect` -> `{Action, Reason}` | `file_defect_and_wait` | `drain` | — |
-| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNeedsWhale` | — | `EscalateEvidence` -> `{Action, Reason}` | `escalate_whale` | `drain` | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNowPresent` | — | `ResumeOrdinarySettlement` -> `{Action, Reason}` | `generation_cleared` | `drain`, automatic | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceRerunPending` | `RerunCount < 1` (escalate -> `escalate_whale`) escalate_effect `EscalateEvidence` | `DispatchEvidenceRerun` -> `{Action, Reason}` | `evidence_rerunning` | `drain`, automatic | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceDefectEligible` | — | `FileEvidenceDefect` -> `{Action, Reason}` | `file_defect_and_wait` | `drain`, automatic | — |
+| `evidence_rerunning` | `settle_evidence(EvidenceMissing, RerunCount, TypedRefusal, ReproducedInfra, ItemLocalCause, SignatureItems, OpenDefect)` | `EvidenceNeedsWhale` | — | `EscalateEvidence` -> `{Action, Reason}` | `escalate_whale` | `drain`, automatic | — |
 
 ### held_recovery
 
@@ -133,7 +153,26 @@ Every held state has an explicit release to a new generation.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `escalate_whale` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
-| `run_link_missing_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
-| `run_unjudged_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
-| `repeating_call_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator` | — |
+| `escalate_whale` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
+| `run_link_missing_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
+| `run_unjudged_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
+| `repeating_call_held` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
+| `investigating` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
+
+### investigation_recovery
+
+Admit run faults to the shared investigation transaction, then grant a fresh attempt when the investigation settles.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `escalate_whale` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `escalate_whale` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `escalate_whale` | `drain`, automatic, admission `failed` | — |
+| `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `run_link_missing_held` | `drain`, automatic, admission `failed` | — |
+| `run_unjudged_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `run_unjudged_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `run_unjudged_held` | `drain`, automatic, admission `failed` | — |
+| `repeating_call_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
+| `repeating_call_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `repeating_call_held` | `drain`, automatic, admission `failed` | — |
+| `investigating` | `settle_investigation(ItemID, RunID, InvestigationID)` | — | — | `GrantFreshAttempt` | `generation_cleared` | `drain`, automatic | — |
+| `run_link_missing_held` | `self_heal(Committed)` | `SelfHealCommitted` | — | — | `generation_cleared` | `drain`, automatic | — |
+| `run_unjudged_held` | `self_heal(Committed)` | `SelfHealCommitted` | — | — | `generation_cleared` | `drain`, automatic | — |

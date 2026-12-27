@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -277,6 +278,12 @@ func (l *Loop) admitsAt(f ItemFault, pass bool) bool {
 // blocked_by edge were written together, otherwise the failed self-loop that leaves the fault
 // where it is and never counts as progress.
 func stepAdmission(from holdlifecycle.State, f ItemFault, committed bool) error {
+	if state := runrecovery.InvestigationFault(f.Reason); state != "" {
+		if _, err := runrecovery.Step(context.Background(), state, runrecovery.EventAdmitInvestigation,
+			runrecovery.AdmitInvestigationInput{Committed: committed}, runrecovery.DefaultHandlers{}); err != nil {
+			return fmt.Errorf("admit run recovery fault %q: %w", f.Reason, err)
+		}
+	}
 	_, err := holdlifecycle.Step(context.Background(), from, holdlifecycle.EventAdmitInvestigation, holdlifecycle.AdmitInvestigationInput{
 		ItemID:      f.ItemID,
 		FaultReason: f.Reason,
@@ -340,6 +347,9 @@ func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFaul
 			return 0, err
 		}
 		route := admission.Routing(admission.RouteInput{HasDrainSource: l.hasDrainSource(), SelfFault: selfFault, StaleBase: f.Reason == ReasonStaleBase, Prior: prior})
+		if runrecovery.InvestigationFault(f.Reason) == runrecovery.StateEscalateWhale {
+			route.Seat = admission.SeatDesign
+		}
 		investigation, err = l.fileInvestigationTx(tx, f, dec.Key, route)
 		if err != nil {
 			return 0, err

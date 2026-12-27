@@ -659,7 +659,11 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 			base = landed
 		}
 	}
-	base, err := advanceBlockedByLandingBase(ctx, r, root, base, tip, itemID)
+	base, err := AdvanceSplitParentLandingBase(ctx, r, root, base, tip, itemID)
+	if err != nil {
+		return "", err
+	}
+	base, err = advanceBlockedByLandingBase(ctx, r, root, base, tip, itemID)
 	if err != nil {
 		return "", err
 	}
@@ -876,6 +880,37 @@ func PriorItemLanding(ctx context.Context, r *store.Reader, root, tip, itemID st
 		return "", nil
 	}
 	return sha, nil
+}
+
+// AdvanceSplitParentLandingBase uses the split receipt, not a dependency edge:
+// the parent can wait on the child even though its design already landed.
+func AdvanceSplitParentLandingBase(ctx context.Context, r *store.Reader, root, base, tip, itemID string) (string, error) {
+	part, err := item.SplitPartContext(r, itemID)
+	if err != nil || part == nil {
+		return base, err
+	}
+	for _, landing := range []func(context.Context, *store.Reader, string, string, string) (string, error){PriorItemLanding, DesignAnswerLanded} {
+		sha, err := landing(ctx, r, root, tip, part.ParentID)
+		if err != nil {
+			return "", err
+		}
+		if sha == "" || sha == base {
+			continue
+		}
+		if includes, err := ContainsCommit(ctx, root, sha, base); err != nil {
+			return "", err
+		} else if includes {
+			continue
+		}
+		if advances, err := ContainsCommit(ctx, root, base, sha); err != nil {
+			return "", err
+		} else if advances {
+			base = sha
+		} else {
+			base = tip
+		}
+	}
+	return base, nil
 }
 
 // advanceBlockedByLandingBase advances base to at least the newest trunk landing commit

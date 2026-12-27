@@ -230,12 +230,20 @@ func TestLoopPassPublishesPlannerBreakerDisposition(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.ReadTx(t.Context(), func(r *store.Reader) error {
-		summary, seq, err := readiness.ReadQueueDisposition(r, []string{"breaker-item"})
+		// The pass publishes its input snapshot, then admits the investigation.
+		// That changes the queue and makes the snapshot correctly historical.
+		snapshot, err := readiness.ReadQueueDispositionSnapshot(r)
 		if err != nil {
 			return err
 		}
-		if seq == nil || summary.Held != 1 || summary.Runnable != 0 || len(summary.Holds) != 1 || summary.Holds[0].Reason != ReasonRetryCircuitBreaker {
-			t.Errorf("pass did not publish its breaker disposition: %+v (revision %v)", summary, seq)
+		if snapshot == nil {
+			t.Fatal("pass did not publish a planner disposition")
+		}
+		if d, ok := snapshot.Items["breaker-item"]; !ok || d.Runnable || d.Hold.Reason != ReasonRetryCircuitBreaker {
+			t.Errorf("pass did not publish its breaker disposition: %+v", snapshot)
+		}
+		if current, err := readiness.QueueDispositionCurrent(r, snapshot.InputSeq); err != nil || current {
+			t.Errorf("admission did not invalidate the old planner snapshot: current=%v err=%v", current, err)
 		}
 		var n int
 		if err := r.QueryRow(`SELECT count(*) FROM whale_escalations WHERE item_id='breaker-item' AND closed_at IS NULL`).Scan(&n); err != nil {

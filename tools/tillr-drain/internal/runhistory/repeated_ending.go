@@ -946,9 +946,9 @@ func readCircuitBreakerResets(r *store.Reader, itemIDs []string, idsJSON []byte,
 		eRows, err := r.Query(
 			`SELECT seq, object_id, ts FROM events
 			  WHERE object_id IN (SELECT value FROM json_each(?))
-			    AND kind IN (?, ?, ?)
+			    AND kind IN (?, ?, ?, ?)
 			  ORDER BY seq`,
-			string(idsJSON), itemRequestAmendedKind, itemEditedKind, item.VerdictsWithdrawnKind,
+			string(idsJSON), itemRequestAmendedKind, itemEditedKind, item.VerdictsWithdrawnKind, RunRecoveryGrantKind,
 		)
 		if err != nil {
 			return nil, storelog.ReadFailure(err)

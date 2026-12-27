@@ -956,6 +956,7 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		details.NextOrdinals = attempts
 	}
 	var faults map[string]runhistory.ItemFault
+	var recoveryGrants map[string]runhistory.RunRecoveryGrant
 	var obstacleHolds map[string]obstacles.Hold
 	var releasedObstacles map[string]string
 	var conditionWaits map[string][]item.ConditionWait
@@ -981,6 +982,10 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		faults, err = runhistory.ReadItemFaultsForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
+		recoveryGrants, err = runhistory.ReadRunRecoveryGrants(r, openItemIDs)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -1289,7 +1294,7 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 			reopenSlots:             maps.Clone(tick.ReopenGate),
 			forks:                   append([]plannedFork(nil), forks...),
 			Tick:                    tick, Policy: policy, Held: lanes, unlaunchedLanes: unlaunchedLanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
-			Priors: attemptPriors, Retries: retries, Classes: classes, Latest: latest, LatestFinished: latestFinished,
+			Priors: attemptPriors, Retries: retries, recoveryGrants: recoveryGrants, Classes: classes, Latest: latest, LatestFinished: latestFinished,
 			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits, conditionMeta: conditionMeta, conditionConfigs: conditionConfigs,
 			waits: waits, MaskedWorkers: maskedWorkers,
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress), activeJudgeAgents: maps.Clone(initialActiveJudge),
@@ -2383,6 +2388,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			var reused []string
 			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
+			if p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil {
+				e = nil
+			}
 			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
@@ -2668,7 +2676,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			obstacleReleased := p.Latest[item.ItemID] != "" && p.releasedObstacles[item.ItemID] == p.Latest[item.ItemID]
 			missingWorktreeReleased := p.Latest[item.ItemID] != "" && p.History.missingWorktreeSettled[p.Latest[item.ItemID]]
 			workflowReleased := p.Latest[item.ItemID] != "" && p.History.workflowReleased[p.Latest[item.ItemID]]
-			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !workflowReleased && !p.waitReleased(item.ItemID) {
+			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !workflowReleased && !p.waitReleased(item.ItemID) && !p.hasRecoveryGrant(item.ItemID) {
 				hold = pre.commandNodeHolds[item.ItemID]
 			}
 			if loadErr == nil && w != nil {
@@ -3188,6 +3196,7 @@ type Planner struct {
 	Classes           map[string]policyPkg.AttemptClass
 	Latest            map[string]string
 	LatestFinished    map[string]string
+	recoveryGrants    map[string]runhistory.RunRecoveryGrant
 	ObstacleHolds     map[string]obstacles.Hold
 	releasedObstacles map[string]string
 	// conditionWaits is every active outside condition wait, by item. An item with an entry
@@ -3952,8 +3961,9 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// policy or the tillr build changed without knowing what the change means (audit
 	// finding F-01). An item moves on an event that names it: the operator's retry, a
 	// design answer for it, or the recovery of a killed run.
+	recoveryGranted := p.hasRecoveryGrant(item.ItemID) && retry == nil
 	waitReleased := p.waitReleased(item.ItemID)
-	if waitReleased {
+	if waitReleased || recoveryGranted {
 		// The named blocker landed. Start fresh, not from the run that was held.
 		attempt.infrastructureFailure = false
 		if p.Policy != nil {
@@ -3988,7 +3998,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		returned = answeredObstacle
 	}
 	interrupted, restaged := false, false
-	if priors := p.Priors[item.ItemID]; !waitReleased && len(priors) > 0 {
+	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && len(priors) > 0 {
 		interrupted = priors[len(priors)-1].Class == policyPkg.AttemptInterrupted
 		restaged = priors[len(priors)-1].Restaged
 	}
@@ -4002,7 +4012,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 	// session or a hold for the operator (repeating_call.go). An operator's
 	// retry outranks it.
 	var repeated *runhistory.RepeatedCall
-	if priors := p.Priors[item.ItemID]; !waitReleased && retry == nil && !interrupted && len(priors) > 0 && priors[len(priors)-1].Class == policyPkg.AttemptRepeating {
+	if priors := p.Priors[item.ItemID]; !waitReleased && !recoveryGranted && retry == nil && !interrupted && len(priors) > 0 && priors[len(priors)-1].Class == policyPkg.AttemptRepeating {
 		repeated = priors[len(priors)-1].Repeated
 	}
 	var repeatedDisposition runRecoveryDisposition
@@ -4029,7 +4039,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		(verifyBuildReturn(returned) || returned.Cause == runhistory.ReasonEvalFailed) {
 		retriedVerify = returned
 	}
-	if retry != nil || interrupted || repeated != nil {
+	if retry != nil || recoveryGranted || interrupted || repeated != nil {
 		returned = nil
 	}
 	if returned != nil && p.Policy != nil {
@@ -4162,7 +4172,7 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			return decision
 		}
 		return p.BreakerTriageDecision(item, p.circuitBreakerReason(item.ItemID), !hasConflict)
-	case retry == nil && breakerRetry == "" && (!interrupted || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.Latest[item.ItemID]) && docintake.HoldEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
+	case retry == nil && !recoveryGranted && breakerRetry == "" && (!interrupted || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == drainmodel.ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.Latest[item.ItemID]) && docintake.HoldEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
 		decision.Action, decision.Reason = drainmodel.ActionHold, p.retryHoldReason(item.ItemID)
 		decision.SupersedesRunID = p.Latest[item.ItemID]
 		if p.LatestFinished[item.ItemID] != "" {
@@ -4366,6 +4376,11 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 		}
 		decision.Action = drainmodel.ActionDispatch
 		decision.Reason = drainmodel.ReasonReady
+		if recoveryGranted {
+			grant := p.recoveryGrants[item.ItemID]
+			decision.Reason = "fresh attempt after run investigation " + grant.InvestigationID
+			decision.SupersedesRunID = grant.RunID
+		}
 		decision.BreakerRetryBrief = breakerRetry
 		if questions.repairMissingTarget {
 			decision.Reason = drainmodel.ReasonDependencyTargetMissing
@@ -4376,6 +4391,9 @@ func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
 			decision.InfrastructureFrom = attempt.failedRun
 		}
 		decision.RunRequest = p.requestForItem(item, lane, attempt.backend)
+		if recoveryGranted {
+			decision.RunRequest.FreshSession = true
+		}
 		if interrupted {
 			decision.Reason = "earlier run orphaned by a loop stop"
 		}

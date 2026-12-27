@@ -25,7 +25,7 @@
 | **D4-03** | M3 | Storage | Tiered storage semantic compaction (`OQ-TS2/3/5`) unbuilt; manual `tillr-store compact` still does legacy archive/delete/vacuum. | `docs/design/tiered-storage-and-event-compaction.md:249–286,334–337` | `tools/tillr-store/compact.go:272–308,518–579` | `queued-m3` |
 | **D4-06** | B2 | Scratch | Released `/tmp/th-*` heavy-proof scratch formerly stayed until the owning loop exited. | [D-WT1](../reference/workspace-tmpfs-scratch.md#D-WT1) | `sweepStaleTmpDirsWith` now reclaims unlocked heavy-proof scratch if the Linux process reference check clears it, even while the owner lives. | `done` (`TestSweepReleasedHeavyTmpWithLiveMapping`) |
 | **D5-01** | B1 | Statemap | Refreshing a closed backend window bumps `window_gen=window_gen+1` via direct SQL outside `backend-closure-store.sm`. | `tools/tillr-drain/schema/backend-closure-store.sm:1–35`, `backend-closure-store-transitions.md:27–34` | `tools/tillr-drain/internal/policy/quota_window.go:163–194` | `done` (`b39f0642`) |
-| **D5-05** | B3 | Statemap | `D-SML11` automatic-recovery/fault-exit checker skips 8 of 9 `.sm` machines (only `hold-lifecycle.sm` has an `actor` stanza). | `docs/design/statemap-liveness.md:258,385–393` | `yolo-packs/statemap/files/local/share/statemap/check/check.go:346–347` | `queued` |
+| **D5-05** | B3 | Statemap | Migrate the remaining routers to automatic-recovery and fault-exit enforcement. | [D-SML11](../design/statemap-liveness.md#D-SML11) | Slice 1 checks `run-recovery.sm`: `TestRunRecoveryLivenessRejectsMissingAssuredExit` removes each of its four admission exits, and `TestRunRecoveryHeldStatesAdmit` exercises admission and settlement in SQLite. | Slice 1 `done`; remaining routers `queued` |
 
 ---
 
@@ -51,6 +51,6 @@
 
 - **Batch 1 (In Progress — 3 parallel workers):** `D1-01`, `D1-02`, `D2-01`, `D4-01`, `D4-02`, `D5-01`, `D5-02` (7 gaps, 6 P1 + 1 P2).
 - **Batch 2 (Next — 3 parallel workers):** `D1-03`, `D3-01`, `D3-02`, `D3-03`, `D4-06` (5 gaps, 4 P1 + 1 P2).
-- **Batch 3 (Follow-up):** `D2-03`, `D2-04`, `D4-04`, `D4-05`, `D4-07`, `D4-08`, `D5-03`, `D5-04`, plus per-machine `D-SML11` migration (`D5-05`, starting with `run_recovery.sm`).
+- **Batch 3 (Follow-up):** `D2-03`, `D2-04`, `D4-04`, `D4-05`, `D4-07`, `D4-08`, `D5-03`, `D5-04`, plus per-machine `D-SML11` migration (`D5-05`, after `run-recovery.sm`).
 - **M3 Architectural Slice:** `D4-03` (tiered storage semantic compaction).
 - **Awaiting Owner Ruling:** `D2-02`, `D5-06`.

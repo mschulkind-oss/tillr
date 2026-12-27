@@ -2,6 +2,8 @@ package runrecovery
 
 import (
 	"context"
+	"errors"
+	"strings"
 )
 
 const (
@@ -235,4 +237,37 @@ func (DefaultHandlers) FileEvidenceDefect(_ context.Context, _ SettleEvidenceInp
 
 func (DefaultHandlers) EscalateMechanic(_ context.Context, _ SettleMechanicInput) (SettleMechanicOutput, error) {
 	return SettleMechanicOutput{Action: string(StateEscalateWhale)}, nil
+}
+
+// InvestigationFault maps planner hold reasons to their run-recovery states.
+func InvestigationFault(reason string) State {
+	name, _, _ := strings.Cut(reason, ":")
+	switch name {
+	case reasonRunLinkMissing:
+		return StateRunLinkMissingHeld
+	case reasonRunUnjudged:
+		return StateRunUnjudgedHeld
+	case reasonRepeatingCall:
+		return StateRepeatingCallHeld
+	case "retry-circuit-breaker":
+		return StateEscalateWhale
+	default:
+		return ""
+	}
+}
+
+func (DefaultHandlers) InvestigationCommitted(_ context.Context, in AdmitInvestigationInput) (bool, error) {
+	return in.Committed, nil
+}
+
+func (DefaultHandlers) InvestigationNotCommitted(_ context.Context, in AdmitInvestigationInput) (bool, error) {
+	return !in.Committed, nil
+}
+
+func (DefaultHandlers) SelfHealCommitted(_ context.Context, in SelfHealInput) (bool, error) {
+	return in.Committed, nil
+}
+
+func (DefaultHandlers) GrantFreshAttempt(context.Context, SettleInvestigationInput) (SettleInvestigationOutput, error) {
+	return SettleInvestigationOutput{}, errors.New("settle investigation requires a durable fresh-attempt grant")
 }

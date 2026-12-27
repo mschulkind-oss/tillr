@@ -110,6 +110,7 @@ var compiledInSMStates = []string{
 	string(runrecovery.StateRunLinkMissingHeld),
 	string(runrecovery.StateRunUnjudgedHeld),
 	string(runrecovery.StateRepeatingCallHeld),
+	string(runrecovery.StateInvestigating),
 	string(runrecovery.StateFreshAttempt),
 	string(runrecovery.StateGenerationCleared),
 	string(holdlifecycle.StateUnheld),

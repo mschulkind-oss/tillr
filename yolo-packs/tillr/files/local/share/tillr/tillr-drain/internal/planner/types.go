@@ -288,9 +288,10 @@ func (t Pass) PlansItem(id string, work *PendingWork) bool {
 
 // Decision is the drain.decision payload: design §5.5's field list.
 type Decision struct {
-	BreakerGeneration *runhistory.CircuitBreakerReset `json:"breaker_generation,omitempty"`
-	BreakerTriage     bool                            `json:"breaker_triage,omitempty"`
-	BreakerMayAmend   bool                            `json:"breaker_may_amend,omitempty"`
+	BreakerGeneration    *runhistory.CircuitBreakerReset `json:"breaker_generation,omitempty"`
+	RunRecoveryEscalated bool                            `json:"run_recovery_escalated,omitempty"`
+	BreakerTriage        bool                            `json:"breaker_triage,omitempty"`
+	BreakerMayAmend      bool                            `json:"breaker_may_amend,omitempty"`
 	// BreakerEnvironment is the mechanic environment captured when the run was dispatched (D-MC12).
 	BreakerEnvironment *MechanicEnvironment `json:"breaker_environment,omitempty"`
 	BreakerBinding     *BreakerBinding      `json:"breaker_binding,omitempty"`

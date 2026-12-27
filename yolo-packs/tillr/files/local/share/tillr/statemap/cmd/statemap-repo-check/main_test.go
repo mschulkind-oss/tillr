@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/tools/statemap/check"
 	"github.com/mschulkind-oss/tillr/tools/statemap/codegen"
 	"github.com/mschulkind-oss/tillr/tools/statemap/export"
 	"github.com/mschulkind-oss/tillr/tools/statemap/internal/testfixture"
@@ -236,5 +237,54 @@ func TestRepoCheckLiveConsumersIndependentOfLiveness(t *testing.T) {
 	}
 	if code := run([]string{root, "--live-consumers", "--json"}, &out, &stderr); code != 1 || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "state idle on event start") || !strings.Contains(out.String(), "missing live production consumer") || stderr.Len() != 0 {
 		t.Fatalf("with flag: exit %d: %s %s", code, out.String(), stderr.String())
+	}
+}
+
+func TestRunRecoveryLivenessRejectsMissingAssuredExit(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(root, ".statemap.json")); err == nil {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Skip("the standalone statemap pack does not ship the tillr repository specs")
+		}
+		root = parent
+	}
+	data, err := os.ReadFile(filepath.Join(root, "tools/tillr-drain/internal/runrecovery/run-recovery.sm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	assertCheck := func(source, want string) {
+		t.Helper()
+		machine, err := spec.ParseString("run-recovery.sm", source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings := check.CheckWithOptions(machine, check.Options{Liveness: true}).Diagnostics
+		if want == "" && len(findings) == 0 {
+			return
+		}
+		for _, finding := range findings {
+			if want != "" && finding.Rule == "SM012" && strings.Contains(finding.Message, want) {
+				return
+			}
+		}
+		t.Fatalf("liveness findings = %+v, want %q", findings, want)
+	}
+	assertCheck(source, "")
+	for _, state := range []string{"run_link_missing_held", "run_unjudged_held", "repeating_call_held", "escalate_whale"} {
+		t.Run(state, func(t *testing.T) {
+			edge := "  from " + state + " on admit_investigation -> investigating\n    guard InvestigationCommitted\n    actor drain\n    admission committed\n\n"
+			if strings.Count(source, edge) != 1 {
+				t.Fatal("assured exit not found uniquely")
+			}
+			assertCheck(strings.Replace(source, edge, "", 1), state)
+		})
 	}
 }

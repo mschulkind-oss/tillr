@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -173,6 +174,13 @@ func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 		return 0, err
 	}
 	for i, f := range out {
+		if runrecovery.InvestigationFault(f.Reason) != "" {
+			if _, err := runrecovery.Step(context.Background(), runrecovery.StateInvestigating, runrecovery.EventSettleInvestigation, runrecovery.SettleInvestigationInput{
+				ItemID: f.ItemID, RunID: f.RunID, InvestigationID: f.ClearItem,
+			}, grantRunRecovery{tx: tx, at: at}); err != nil {
+				return i, err
+			}
+		}
 		extra := map[string]any{"blocker_item": f.ClearItem, "resolution": states[f.ItemID]}
 		if err := runhistory.ClearItemFaultWithTx(tx, f, at, by, extra); err != nil {
 			return i, err
@@ -192,4 +200,14 @@ func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 		}
 	}
 	return len(out), nil
+}
+
+type grantRunRecovery struct {
+	runrecovery.DefaultHandlers
+	tx *store.Tx
+	at time.Time
+}
+
+func (h grantRunRecovery) GrantFreshAttempt(_ context.Context, in runrecovery.SettleInvestigationInput) (runrecovery.SettleInvestigationOutput, error) {
+	return runrecovery.SettleInvestigationOutput{}, runhistory.RecordRunRecoveryGrant(h.tx, in, h.at)
 }

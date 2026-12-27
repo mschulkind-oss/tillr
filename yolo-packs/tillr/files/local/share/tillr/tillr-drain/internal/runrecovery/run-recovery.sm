@@ -6,6 +6,9 @@ machine run_recovery
     runs, retries, breaker arithmetic, and the decision envelope remain the
     authoritative facts.
 
+actor drain    trigger=automatic
+actor operator trigger=manual
+
 state run_ended initial
   rationale: One call-local evaluation of an ended run or repeating-call settlement.
 
@@ -30,21 +33,24 @@ state amend_or_split terminal
 state file_defect_and_wait terminal
   rationale: File or join a defect and wait for its resolution.
 
-state escalate_whale human_wait held
+state escalate_whale human_wait held role=fault
   owner whale
   rationale: The whale can intervene using the mechanic diagnosis when available.
 
-state run_link_missing_held human_wait held
+state run_link_missing_held human_wait held role=fault
   owner drain
   rationale: The run link is missing, unfinished, or lacks a terminal outcome.
 
-state run_unjudged_held human_wait held
+state run_unjudged_held human_wait held role=fault
   owner whale
   rationale: A non-interrupted ended run requires acknowledgement before retry.
 
-state repeating_call_held human_wait held
+state repeating_call_held human_wait held role=fault
   owner drain
   rationale: The model exhausted the one fresh-session recovery attempt or already recovered in-session.
+
+state investigating role=operational
+  rationale: The admitted investigation owns the fault hold until it settles.
 
 state fresh_attempt terminal
   rationale: A fresh session may start outside this router call.
@@ -79,6 +85,15 @@ event settle_mechanic
 event settle_evidence
   input { EvidenceMissing bool, RerunCount int, TypedRefusal bool, ReproducedInfra bool, ItemLocalCause bool, SignatureItems int, OpenDefect bool }
   output { Action string, Reason string }
+
+event admit_investigation
+  input { Committed bool }
+
+event settle_investigation
+  input { ItemID string, RunID string, InvestigationID string }
+
+event self_heal
+  input { Committed bool }
 
 event recover
   input { ItemID string }
@@ -224,3 +239,66 @@ subsystem held_recovery
   from repeating_call_held on recover -> generation_cleared
     effect ClearHeldRecovery
     actor  operator
+
+  from investigating on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor  operator
+
+subsystem investigation_recovery
+  rationale: Admit run faults to the shared investigation transaction, then grant a fresh attempt when the investigation settles.
+
+  from escalate_whale on admit_investigation -> investigating
+    guard InvestigationCommitted
+    actor drain
+    admission committed
+
+  from escalate_whale on admit_investigation -> escalate_whale
+    guard InvestigationNotCommitted
+    actor drain
+    admission failed
+    witness "admission_retried_next_pass"
+
+  from run_link_missing_held on admit_investigation -> investigating
+    guard InvestigationCommitted
+    actor drain
+    admission committed
+
+  from run_link_missing_held on admit_investigation -> run_link_missing_held
+    guard InvestigationNotCommitted
+    actor drain
+    admission failed
+    witness "admission_retried_next_pass"
+
+  from run_unjudged_held on admit_investigation -> investigating
+    guard InvestigationCommitted
+    actor drain
+    admission committed
+
+  from run_unjudged_held on admit_investigation -> run_unjudged_held
+    guard InvestigationNotCommitted
+    actor drain
+    admission failed
+    witness "admission_retried_next_pass"
+
+  from repeating_call_held on admit_investigation -> investigating
+    guard InvestigationCommitted
+    actor drain
+    admission committed
+
+  from repeating_call_held on admit_investigation -> repeating_call_held
+    guard InvestigationNotCommitted
+    actor drain
+    admission failed
+    witness "admission_retried_next_pass"
+
+  from investigating on settle_investigation -> generation_cleared
+    effect GrantFreshAttempt
+    actor  drain
+
+  from run_link_missing_held on self_heal -> generation_cleared
+    guard SelfHealCommitted
+    actor drain
+
+  from run_unjudged_held on self_heal -> generation_cleared
+    guard SelfHealCommitted
+    actor drain

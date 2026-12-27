@@ -539,10 +539,19 @@ runLoaded:
 	if err != nil {
 		return Retry{}, err
 	}
-	if breakers[req.ItemID].Tripped {
-		_, err = runrecovery.Step(ctx, runrecovery.StateEscalateWhale, runrecovery.EventRecover,
+	recovery := runrecovery.InvestigationFault(triage.Reason)
+	recoveringFault := recovery != "" && triage.RunID == retrySupersedesRunID
+	if recoveringFault && triage.ClearKind == "item" {
+		recovery = runrecovery.StateInvestigating
+	} else if !recoveringFault && breakers[req.ItemID].Tripped {
+		recovery = runrecovery.StateEscalateWhale
+	} else if !recoveringFault {
+		recovery = ""
+	}
+	if recovery != "" {
+		_, err = runrecovery.Step(ctx, recovery, runrecovery.EventRecover,
 			runrecovery.RecoverInput{ItemID: req.ItemID},
-			breakerRetryHandlers{tx: tx, req: req, retry: retry})
+			heldRunRetryHandlers{tx: tx, req: req, retry: retry})
 	} else {
 		err = recordBuildRetry(ctx, tx, req, retry)
 	}
@@ -601,7 +610,7 @@ runLoaded:
 	}); err != nil {
 		return Retry{}, Internalf("resetting verifier triage for %q: %v", req.ItemID, err)
 	}
-	if retryRouteOut.ClearFault {
+	if retryRouteOut.ClearFault || recoveringFault {
 		if err := clearItemFault(tx, triage, at); err != nil {
 			return Retry{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
 		}
@@ -793,16 +802,16 @@ func RegateEnvelope(regate Regate) (record.Envelope, error) {
 	}, nil
 }
 
-// breakerRetryHandlers clears the generation by recording the same durable
+// heldRunRetryHandlers clears the generation by recording the same durable
 // authorization as an ordinary build retry, in the operator's transaction.
-type breakerRetryHandlers struct {
+type heldRunRetryHandlers struct {
 	runrecovery.DefaultHandlers
 	tx    *store.Tx
 	req   RetryRequest
 	retry Retry
 }
 
-func (h breakerRetryHandlers) ClearHeldRecovery(ctx context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
+func (h heldRunRetryHandlers) ClearHeldRecovery(ctx context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
 	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(ctx, h.tx, h.req, h.retry)
 }
 

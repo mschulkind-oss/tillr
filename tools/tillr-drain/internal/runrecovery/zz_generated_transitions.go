@@ -24,12 +24,13 @@ const (
 	StateRunLinkMissingHeld State = "run_link_missing_held"
 	StateRunUnjudgedHeld    State = "run_unjudged_held"
 	StateRepeatingCallHeld  State = "repeating_call_held"
+	StateInvestigating      State = "investigating"
 	StateFreshAttempt       State = "fresh_attempt"
 	StateGenerationCleared  State = "generation_cleared"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
+func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onInvestigating func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateRunEnded:
@@ -92,6 +93,11 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onRepeatingCallHeld(), nil
+	case StateInvestigating:
+		if onInvestigating == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onInvestigating(), nil
 	case StateFreshAttempt:
 		if onFreshAttempt == nil {
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
@@ -110,7 +116,7 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateFreshAttempt, StateGenerationCleared:
+	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateInvestigating, StateFreshAttempt, StateGenerationCleared:
 		return true
 	default:
 		return false
@@ -153,18 +159,21 @@ func (s State) HeldLocks() []string {
 type Event string
 
 const (
-	EventEvaluateBreaker   Event = "evaluate_breaker"
-	EventEvaluateRun       Event = "evaluate_run"
-	EventEvaluateRepeating Event = "evaluate_repeating"
-	EventSettleRepeating   Event = "settle_repeating"
-	EventTriageBreaker     Event = "triage_breaker"
-	EventSettleMechanic    Event = "settle_mechanic"
-	EventSettleEvidence    Event = "settle_evidence"
-	EventRecover           Event = "recover"
+	EventEvaluateBreaker     Event = "evaluate_breaker"
+	EventEvaluateRun         Event = "evaluate_run"
+	EventEvaluateRepeating   Event = "evaluate_repeating"
+	EventSettleRepeating     Event = "settle_repeating"
+	EventTriageBreaker       Event = "triage_breaker"
+	EventSettleMechanic      Event = "settle_mechanic"
+	EventSettleEvidence      Event = "settle_evidence"
+	EventAdmitInvestigation  Event = "admit_investigation"
+	EventSettleInvestigation Event = "settle_investigation"
+	EventSelfHeal            Event = "self_heal"
+	EventRecover             Event = "recover"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onSettleEvidence func() R, onRecover func() R) (R, error) {
+func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onSettleEvidence func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onSelfHeal func() R, onRecover func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventEvaluateBreaker:
@@ -202,6 +211,21 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onSettleEvidence(), nil
+	case EventAdmitInvestigation:
+		if onAdmitInvestigation == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAdmitInvestigation(), nil
+	case EventSettleInvestigation:
+		if onSettleInvestigation == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleInvestigation(), nil
+	case EventSelfHeal:
+		if onSelfHeal == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSelfHeal(), nil
 	case EventRecover:
 		if onRecover == nil {
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
@@ -215,7 +239,7 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventSettleEvidence, EventRecover:
+	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventSettleEvidence, EventAdmitInvestigation, EventSettleInvestigation, EventSelfHeal, EventRecover:
 		return true
 	default:
 		return false
@@ -305,6 +329,29 @@ type SettleEvidenceOutput struct {
 	Reason string
 }
 
+type AdmitInvestigationInput struct {
+	Committed bool
+}
+
+type AdmitInvestigationOutput struct {
+}
+
+type SettleInvestigationInput struct {
+	ItemID          string
+	RunID           string
+	InvestigationID string
+}
+
+type SettleInvestigationOutput struct {
+}
+
+type SelfHealInput struct {
+	Committed bool
+}
+
+type SelfHealOutput struct {
+}
+
 type RecoverInput struct {
 	ItemID string
 }
@@ -368,6 +415,9 @@ type Handlers interface {
 	EvidenceRerunPending(ctx context.Context, in SettleEvidenceInput) (bool, error)
 	EvidenceDefectEligible(ctx context.Context, in SettleEvidenceInput) (bool, error)
 	EvidenceNeedsWhale(ctx context.Context, in SettleEvidenceInput) (bool, error)
+	InvestigationCommitted(ctx context.Context, in AdmitInvestigationInput) (bool, error)
+	InvestigationNotCommitted(ctx context.Context, in AdmitInvestigationInput) (bool, error)
+	SelfHealCommitted(ctx context.Context, in SelfHealInput) (bool, error)
 	HoldBreaker(ctx context.Context, in EvaluateBreakerInput) (EvaluateBreakerOutput, error)
 	ClearBreaker(ctx context.Context, in EvaluateBreakerInput) (EvaluateBreakerOutput, error)
 	HoldMissingRun(ctx context.Context, in EvaluateRunInput) (EvaluateRunOutput, error)
@@ -391,6 +441,7 @@ type Handlers interface {
 	EscalateEvidence(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
 	FileEvidenceDefect(ctx context.Context, in SettleEvidenceInput) (SettleEvidenceOutput, error)
 	ClearHeldRecovery(ctx context.Context, in RecoverInput) (RecoverOutput, error)
+	GrantFreshAttempt(ctx context.Context, in SettleInvestigationInput) (SettleInvestigationOutput, error)
 }
 
 func asEvaluateBreakerInput(input any) (EvaluateBreakerInput, error) {
@@ -509,6 +560,57 @@ func asSettleEvidenceInput(input any) (SettleEvidenceInput, error) {
 		return *v, nil
 	default:
 		return SettleEvidenceInput{}, fmt.Errorf("event %q expects SettleEvidenceInput, got %T", EventSettleEvidence, input)
+	}
+}
+
+func asAdmitInvestigationInput(input any) (AdmitInvestigationInput, error) {
+	if input == nil {
+		return AdmitInvestigationInput{}, nil
+	}
+	switch v := input.(type) {
+	case AdmitInvestigationInput:
+		return v, nil
+	case *AdmitInvestigationInput:
+		if v == nil {
+			return AdmitInvestigationInput{}, nil
+		}
+		return *v, nil
+	default:
+		return AdmitInvestigationInput{}, fmt.Errorf("event %q expects AdmitInvestigationInput, got %T", EventAdmitInvestigation, input)
+	}
+}
+
+func asSettleInvestigationInput(input any) (SettleInvestigationInput, error) {
+	if input == nil {
+		return SettleInvestigationInput{}, nil
+	}
+	switch v := input.(type) {
+	case SettleInvestigationInput:
+		return v, nil
+	case *SettleInvestigationInput:
+		if v == nil {
+			return SettleInvestigationInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SettleInvestigationInput{}, fmt.Errorf("event %q expects SettleInvestigationInput, got %T", EventSettleInvestigation, input)
+	}
+}
+
+func asSelfHealInput(input any) (SelfHealInput, error) {
+	if input == nil {
+		return SelfHealInput{}, nil
+	}
+	switch v := input.(type) {
+	case SelfHealInput:
+		return v, nil
+	case *SelfHealInput:
+		if v == nil {
+			return SelfHealInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SelfHealInput{}, fmt.Errorf("event %q expects SelfHealInput, got %T", EventSelfHeal, input)
 	}
 }
 
@@ -813,6 +915,21 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
+		case EventAdmitInvestigation:
+			in, err := asAdmitInvestigationInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.InvestigationCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateInvestigating, Guard: "InvestigationCommitted", Effect: "", Actor: "drain"}, nil
+			}
+			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
+			}
 		}
 	case StateRunLinkMissingHeld:
 		switch event {
@@ -826,6 +943,31 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
+		case EventAdmitInvestigation:
+			in, err := asAdmitInvestigationInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.InvestigationCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateInvestigating, Guard: "InvestigationCommitted", Effect: "", Actor: "drain"}, nil
+			}
+			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateRunLinkMissingHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
+			}
+		case EventSelfHeal:
+			in, err := asSelfHealInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.SelfHealCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "SelfHealCommitted", Effect: "", Actor: "drain"}, nil
+			}
 		}
 	case StateRunUnjudgedHeld:
 		switch event {
@@ -839,6 +981,31 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
+		case EventAdmitInvestigation:
+			in, err := asAdmitInvestigationInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.InvestigationCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateInvestigating, Guard: "InvestigationCommitted", Effect: "", Actor: "drain"}, nil
+			}
+			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateRunUnjudgedHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
+			}
+		case EventSelfHeal:
+			in, err := asSelfHealInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.SelfHealCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "SelfHealCommitted", Effect: "", Actor: "drain"}, nil
+			}
 		}
 	case StateRepeatingCallHeld:
 		switch event {
@@ -852,6 +1019,44 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
+		case EventAdmitInvestigation:
+			in, err := asAdmitInvestigationInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.InvestigationCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateInvestigating, Guard: "InvestigationCommitted", Effect: "", Actor: "drain"}, nil
+			}
+			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateRepeatingCallHeld, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
+			}
+		}
+	case StateInvestigating:
+		switch event {
+		case EventRecover:
+			in, err := asRecoverInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			out, err := h.ClearHeldRecovery(ctx, in)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
+		case EventSettleInvestigation:
+			in, err := asSettleInvestigationInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			out, err := h.GrantFreshAttempt(ctx, in)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "GrantFreshAttempt", Actor: "drain", Output: out}, nil
 		}
 	}
 	return TransitionResult{}, &UndeclaredTransitionError{State: state, Event: event}
