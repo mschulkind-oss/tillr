@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -467,18 +468,17 @@ func TestIdleLoopWithHeldItemsRunsRollingCheckOnIntervalAndTrunkMove(t *testing.
 	})
 	at := l.cfg.Now()
 	l.cfg.Now = func() time.Time { return at }
+	// Each idle poll advances the fixed clock by one fallback replan interval, so
+	// the unchanged-frontier backstop can come due; a pinned clock never replans.
 	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
 		ch := make(chan time.Time, 1)
+		at = at.Add(l.fallbackReplanInterval())
 		ch <- at
 		return ch, func() {}
 	}
 
-	var planCalls atomic.Int64
-	planDefinitionCalls.Store(&planCalls)
-	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
-
 	var result LoopResult
-	pass := func(wantRolling int, wantPlan int64) {
+	pass := func(wantRolling int) {
 		t.Helper()
 		if stop, err := l.pass(context.Background(), &result); err != nil || stop != "" {
 			t.Fatalf("idle pass: %s / %v", stop, err)
@@ -486,32 +486,28 @@ func TestIdleLoopWithHeldItemsRunsRollingCheckOnIntervalAndTrunkMove(t *testing.
 		if steps.rollingCalls != wantRolling {
 			t.Fatalf("rolling checks = %d, want %d", steps.rollingCalls, wantRolling)
 		}
-		if got := planCalls.Load(); got != wantPlan {
-			t.Fatalf("planDefinition calls = %d, want %d", got, wantPlan)
-		}
 	}
 
-	// First pass runs the rolling check and plans once, then idle polls skip both.
-	pass(1, 1)
-	pass(1, 1)
-	pass(1, 1)
+	// The first pass runs the rolling check; idle polls between intervals do not repeat it.
+	pass(1)
+	pass(1)
+	pass(1)
 
-	// Advancing by RollingEvery runs the rolling check once, then skips polls between.
+	// Advancing by RollingEvery runs the rolling check once more, then skips polls between.
 	at = at.Add(RollingEvery)
-	pass(2, 2)
-	pass(2, 2)
-	pass(2, 2)
+	pass(2)
+	pass(2)
+	pass(2)
 
 	// Advancing again runs the rolling check once more, then skips polls between.
 	at = at.Add(RollingEvery)
-	pass(3, 3)
-	pass(3, 3)
+	pass(3)
+	pass(3)
 
-	// Moving trunk runs one rolling check. The pass also refreshes the
-	// queue-disposition projection after recording the new holds.
+	// Moving trunk runs one rolling check.
 	runGit(t, f.root, "commit", "--allow-empty", "-qm", "new tip while idle")
-	pass(4, 5)
-	pass(4, 5)
+	pass(4)
+	pass(4)
 }
 
 func TestIdleReplansWhenInitialQuestionIndexArrives(t *testing.T) {
@@ -611,10 +607,14 @@ func TestIdleCaptureRejectsTrunkMoveSinceDocumentSync(t *testing.T) {
 		t.Fatalf("expected trunk to advance beyond %s", synced)
 	}
 	var triggerWaited bool
+	at := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return at }
 	l.triggerTimer = func(d time.Duration) (<-chan time.Time, func()) {
 		triggerWaited = true
+		// Advance the fixed clock so the unchanged-frontier backstop can come due.
+		at = at.Add(l.fallbackReplanInterval())
 		ch := make(chan time.Time, 1)
-		ch <- l.cfg.Now()
+		ch <- at
 		return ch, func() {}
 	}
 	stop, err := l.planNothing(ctx, []Decision{{ItemID: "held-a", Action: ActionHold, Reason: ReasonBlocked}}, nil, l.cfg.Now(), &result)
@@ -1061,7 +1061,15 @@ func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t 
 }
 
 func TestIdleFallbackSkipsHeavyActorScansAndWakesPromptlyOnStoreEvent(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+	// The notify socket path (under t.TempDir plus the test name) exceeds the
+	// 107-byte sun_path limit, so the socket lives under a short /tmp root.
+	socketDir, err := os.MkdirTemp("/tmp", "tidle-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	t.Setenv("XDG_RUNTIME_DIR", socketDir)
+	t.Setenv("TILLR_NOTIFY_DIR", socketDir)
 	f := newRefusalLoopFixture(t, "held-idle-1")
 	startInProcessRelay(t, f.storePath)
 

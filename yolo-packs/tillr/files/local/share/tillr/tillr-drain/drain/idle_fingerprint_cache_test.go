@@ -41,8 +41,11 @@ func TestIdleFingerprintAndRestartCacheSkipUnchangedDataVersion(t *testing.T) {
 	if got := l.idleWait.fpQueries.Load(); got != 1 {
 		t.Fatalf("fpQueries after 5 idle ticks = %d, want 1 (should hit data_version cache)", got)
 	}
-	if hits := l.idleWait.fpCacheHits.Load(); hits < 10 {
-		t.Fatalf("fpCacheHits = %d, want >= 10", hits)
+	// idleUnchanged reads the fingerprint each tick, so it alone hits the cache.
+	// idleFallbackUnchanged returns early on the cheap actionable-event-head
+	// frontier check and never reaches the fingerprint cache.
+	if hits := l.idleWait.fpCacheHits.Load(); hits != 5 {
+		t.Fatalf("fpCacheHits = %d, want 5 (one per idleUnchanged tick)", hits)
 	}
 
 	// Appending a non-telemetry event from another connection bumps data_version and wakes idleUnchanged.
