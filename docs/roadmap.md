@@ -1048,6 +1048,8 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 
 9. **Stop 15s `tillr-item sync` tight retry loops on already-landed items.** Skip or self-reconcile items that already hold a current landing receipt instead of emitting `drain.sync-refused` every 15s without backoff.
 
+10. **Stop mirroring test files into `yolo-packs/tillr/files/` and evaluate prebuilt pack binaries.** Exclude `*_test.go` and test-only fixtures from `just pack-sync` and `tools/tillr/packsync` (cutting `yolo-packs/tillr/files/local/share/tillr/` by more than half from 5,922 files) to eliminate `yolo host` render stalls on pack updates, and evaluate replacing the source-plus-launcher pack layout with prebuilt binaries or a pack build hook.
+
 ### External ticket waits
 
 1. **Wait on an external ticket and resume when it resolves.** Depends on the outbound filing work (`etb5`) in the [external ticket bridge](design/external-ticket-bridge.md) and on [outside-condition holds](design/tillr-outside-condition-holds.md); confirm whether the resume is automatic and file a gap item if not. Source: `TILLR-413-experiment-charter-multi-charter-or-lightweight-drains`.
