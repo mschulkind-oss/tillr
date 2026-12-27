@@ -17,7 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
+func seedWhyHistoryStore(t testing.TB, finishedCount int) string {
 	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), fmt.Sprintf("board-%d.sqlite3", finishedCount))
@@ -159,9 +159,10 @@ func seedWhyHistoryStore(t *testing.T, finishedCount int) string {
 			}); err != nil {
 				return err
 			}
+			callID := fmt.Sprintf("call-%d", i)
 			if _, err := tx.Append(event.Event{
-				Kind: callOffered, ObjectType: "call", At: at.Add(31 * time.Second),
-				Payload: []byte(fmt.Sprintf(`{"call_id":"call-%d","run_id":%q,"item_id":%q,"tool":"land"}`, i, runID, itemID)),
+				Kind: callOffered, ObjectType: "call", ObjectID: &callID, At: at.Add(31 * time.Second),
+				Payload: []byte(fmt.Sprintf(`{"call_id":%q,"run_id":%q,"item_id":%q,"tool":"land"}`, callID, runID, itemID)),
 			}); err != nil {
 				return err
 			}

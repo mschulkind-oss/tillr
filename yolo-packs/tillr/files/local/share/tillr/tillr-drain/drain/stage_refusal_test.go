@@ -726,7 +726,7 @@ var (
 	refusalTemplateErr  error
 )
 
-func getRefusalTemplate(t *testing.T) string {
+func getRefusalTemplate(t testing.TB) string {
 	t.Helper()
 	refusalTemplateOnce.Do(func() {
 		durable := scratchParentRoot()
@@ -956,7 +956,7 @@ func seedRefusalItemAt(t *testing.T, s *store.Store, itemID string, at time.Time
 	seedRefusalItemWithBodyRef(t, s, itemID, at, "")
 }
 
-func seedRefusalItemWithBodyRef(t *testing.T, s *store.Store, itemID string, at time.Time, bodyRef string) {
+func seedRefusalItemWithBodyRef(t testing.TB, s *store.Store, itemID string, at time.Time, bodyRef string) {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
 		"item_id":       itemID,

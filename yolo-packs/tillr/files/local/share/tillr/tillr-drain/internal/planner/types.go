@@ -139,6 +139,14 @@ type DerivedPathInputs struct {
 	Patterns        []string
 }
 
+const (
+	PassSnapshotLoad           = "snapshot_load"
+	PassFrontierReadiness      = "frontier_readiness"
+	PassConflictHoldProjection = "conflict_hold_projection"
+	PassDecisionPlanning       = "decision_planning"
+	PassGitWorktreeProbes      = "git_worktree_probes"
+)
+
 // Pass is the pure planner's input. The store supplies lanes when none are offered.
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.
@@ -146,6 +154,8 @@ type Pass struct {
 	// Profile optionally records planner wall, CPU, store, Git, child-wait and work-count
 	// attribution. Nil leaves the ordinary planning path unchanged.
 	Profile *PlanProfile `json:"-"`
+	// PassSubphase switches the caller's exclusive timing bucket; nil skips timing.
+	PassSubphase func(string) `json:"-"`
 	// ObserveQueue records claim and idle facts from the same snapshot as the items.
 	ObserveQueue func(*store.Reader, map[string]item.WaitingOn) error `json:"-"`
 	// CheckQueuedPlan verifies the final decisions for queued items with an unused lane.

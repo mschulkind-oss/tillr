@@ -197,6 +197,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	if err != nil {
 		return nil, err
 	}
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassSnapshotLoad)
+	}
 	var shut, quotaShut map[string]bool
 	var items []ItemRow
 	var boardStates map[string]string
@@ -282,6 +285,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	}); err != nil {
 		return nil, err
 	}
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassFrontierReadiness)
+	}
 	tick.Profile.setCounts(len(items), len(openItemIDs), -1)
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -338,6 +344,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		return nil, err
 	}
 
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassSnapshotLoad)
+	}
 	var history runHistory
 	latestFinished := map[string]string{}
 	var priors map[string][]policyPkg.PriorRun
@@ -474,6 +483,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		return nil, storelog.ReadFailure(err)
 	}
 
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassFrontierReadiness)
+	}
 	states := maps.Clone(boardStates)
 	if states == nil {
 		states = make(map[string]string, len(items))
@@ -545,6 +557,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 			if tick.StartRefs != nil && len(tick.StartRefs.GitEnv) > 0 {
 				gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 			}
+			if tick.PassSubphase != nil {
+				tick.PassSubphase(PassGitWorktreeProbes)
+			}
 			tick.Profile.addGit(func() {
 				if tick.StartRefs != nil {
 					green, err = tick.StartRefs.Proved(gitCtx, root, gatePolicy.LaneBase)
@@ -554,6 +569,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 			})
 			if err != nil {
 				return nil, err
+			}
+			if tick.PassSubphase != nil {
+				tick.PassSubphase(PassFrontierReadiness)
 			}
 		}
 	}
@@ -582,11 +600,17 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 					gitCtx = heavy.WithGitEnv(gitCtx, tick.StartRefs.GitEnv)
 				}
 			}
+			if tick.PassSubphase != nil {
+				tick.PassSubphase(PassGitWorktreeProbes)
+			}
 			tick.Profile.addGit(func() {
 				unproved, err = lanepool.UnprovedBlockersFromCommits(gitCtx, root, green, tip, states, plannedEdges, commits)
 			})
 			if err != nil {
 				return nil, err
+			}
+			if tick.PassSubphase != nil {
+				tick.PassSubphase(PassFrontierReadiness)
 			}
 		}
 	}
@@ -625,6 +649,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	// refuses mechanically instead of letting it fall through a silent default.
 	if err := checkOverrides(policy, states); err != nil {
 		return nil, err
+	}
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassConflictHoldProjection)
 	}
 	var forks []plannedFork
 	var deskOwners map[string]string
@@ -928,6 +955,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if tick.PassSubphase != nil {
+		tick.PassSubphase(PassDecisionPlanning)
 	}
 	commentHolds := map[string]string{}
 	for _, row := range items {

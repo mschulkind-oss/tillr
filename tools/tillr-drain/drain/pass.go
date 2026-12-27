@@ -1435,11 +1435,14 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 	for {
 		var refs *startRefs
 		if !l.nonLanding {
+			endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
 			tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 			if err != nil {
+				endProbe()
 				return nil, nil, err
 			}
 			refs = &startRefs{Tip: tip, GitEnv: l.cfg.ChildEnv, LandRevision: l.trunkLandRevision(ctx, tip)}
+			endProbe()
 		}
 		var wtSnap *worktreebudget.Snapshot
 		if l.cfg.ItemWorktrees && !l.nonLanding {
@@ -1457,7 +1460,9 @@ func (l *Loop) passPlansModeWithHousekeeping(ctx context.Context, at time.Time, 
 		}
 		// Planning also reads working-tree inputs. A landing during that read
 		// can mix versions before a start has been decided; retry the snapshot.
+		endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
 		current, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		endProbe()
 		if err != nil || current == refs.Tip {
 			return plans, leases, err
 		}
@@ -1496,9 +1501,44 @@ func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.T
 	}, nil, at, onlyItem, refs, plans, leases, wtSnap, disposition)
 }
 
+// passPlanSubphases partitions a planner read without overlapping its read transactions
+// or charging trace emission to any bucket. A replan gets its own partition.
+type passPlanSubphases struct {
+	started, boundary time.Time
+	phase             string
+	elapsed           map[string]time.Duration
+}
+
+func (p *passPlanSubphases) enter(phase string) {
+	p.switchAt(phase, time.Now())
+}
+
+func (p *passPlanSubphases) switchAt(phase string, at time.Time) {
+	p.elapsed[p.phase] += at.Sub(p.boundary)
+	p.phase, p.boundary = phase, at
+}
+
+func emitPassSubphase(ctx context.Context, mod tlog.Module, phase string, elapsed time.Duration) {
+	passID, _ := ctx.Value(passIDContextKey{}).(string)
+	tlog.Event(ctx, mod, tlog.Debug, "pass.subphase",
+		tlog.Str("pass_id", passID), tlog.Str("phase", phase), tlog.DurMS("dur_ms", elapsed))
+}
+
+func startPassSubphase(ctx context.Context, mod tlog.Module, phase string) func() {
+	if !tlog.Enabled(mod, tlog.Debug) {
+		return func() {}
+	}
+	started := time.Now()
+	return func() { emitPassSubphase(ctx, mod, phase, time.Since(started)) }
+}
+
 func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot, disposition *readiness.QueueDisposition) (err error) {
-	phaseStarted := time.Now()
 	ctx, span := tlog.Start(ctx, tlog.DrainPlan, tlog.Debug, "read_pass_plans")
+	var subphases *passPlanSubphases
+	if tlog.Enabled(tlog.DrainPlan, tlog.Debug) {
+		started := time.Now()
+		subphases = &passPlanSubphases{started: started, boundary: started, phase: internalplanner.PassSnapshotLoad, elapsed: make(map[string]time.Duration)}
+	}
 	defer func() {
 		outcome := "ok"
 		if err != nil {
@@ -1512,10 +1552,17 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if leases != nil {
 			leaseCount = len(*leases)
 		}
-		if passID, ok := ctx.Value(passIDContextKey{}).(string); ok {
-			tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "pass.phase",
-				tlog.Str("pass_id", passID), tlog.Str("phase", "planning"),
-				tlog.DurMS("dur_ms", time.Since(phaseStarted)), tlog.Str("outcome", outcome))
+		if subphases != nil {
+			ended := time.Now()
+			subphases.switchAt("", ended)
+			for phase, elapsed := range subphases.elapsed {
+				emitPassSubphase(ctx, tlog.DrainPlan, phase, elapsed)
+			}
+			if passID, ok := ctx.Value(passIDContextKey{}).(string); ok {
+				tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "pass.phase",
+					tlog.Str("pass_id", passID), tlog.Str("phase", "planning"),
+					tlog.DurMS("dur_ms", ended.Sub(subphases.started)), tlog.Str("outcome", outcome))
+			}
 		}
 		span.End(outcome, tlog.Int("admitted_count", planCount), tlog.Int("lease_count", leaseCount))
 	}()
@@ -1714,6 +1761,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "plan.input",
 			tlog.Str("pass_id", passID), tlog.Str("only_item", onlyItem))
 	}
+	if subphases != nil {
+		tick.PassSubphase = subphases.enter
+	}
 	envs, err := planDefinitionWith(ctx, readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
@@ -1729,6 +1779,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 	}
 	overlayLocalHolds := func() error {
+		if subphases != nil {
+			subphases.enter(internalplanner.PassConflictHoldProjection)
+		}
 		for i := range decisions {
 			reason, held, err := holds.heldFor(decisions[i].ItemID)
 			if err != nil {
@@ -1757,6 +1810,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	versions := make([]string, len(decisions))
 	heldVersions := make([]string, len(decisions))
 	cutoffSnapshot := &plannedCutoffSnapshot{}
+	if subphases != nil {
+		subphases.enter(internalplanner.PassSnapshotLoad)
+	}
 	postPlanRead := func(r *store.Reader) error {
 		var err error
 		if l.localHoldsChangedSince(holds) {
@@ -1833,6 +1889,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		if err := overlayLocalHolds(); err != nil {
 			return err
 		}
+		if subphases != nil {
+			subphases.enter(internalplanner.PassDecisionPlanning)
+		}
 		for i := range decisions {
 			versions[i], err = inputVersionFrom(r, decisions[i], folds)
 			if err != nil {
@@ -1900,6 +1959,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			start = &plannedStart{tip: refs.Tip, base: refs.Tip, purePass: refs.PurePass, unprovedSet: refs.UnprovedSet}
 			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) && !conflictReturn {
 				var err error
+				if subphases != nil {
+					subphases.enter(internalplanner.PassGitWorktreeProbes)
+				}
 				start.green, err = refs.Proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 				if err == nil && start.green != "" {
 					if refs.PurePass {
@@ -1924,6 +1986,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 				}
 				if err != nil {
 					return err
+				}
+				if subphases != nil {
+					subphases.enter(internalplanner.PassDecisionPlanning)
 				}
 			}
 		}
@@ -4138,6 +4203,11 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 // A fixed point waits on completion, expiry, polling, or operator cancellation.
 type passIDContextKey struct{}
 
+const (
+	passDispatchSettle = "dispatch_settle"
+	passPlanTotal      = "plan_total"
+)
+
 var passSequence atomic.Uint64
 
 func (l *Loop) pass(ctx context.Context, result *LoopResult) (stop string, err error) {
@@ -4380,7 +4450,10 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	// The actor-free pass used by standalone consumers has no trunk-proof actor to
 	// observe the shared config. Record the hazard before later Git safety checks fail.
 	if !l.actorsActive() {
-		if err := l.observeTrunkCoreWorktree(ctx); err != nil {
+		endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
+		probeErr := l.observeTrunkCoreWorktree(ctx)
+		endProbe()
+		if err := probeErr; err != nil {
 			l.reportf("loop: could not record trunk core.worktree observation: %v\n", err)
 		}
 	}
@@ -4408,7 +4481,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			return "", err
 		}
 		endDrain := l.startPassPhase("drain_completions")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		drained, stop, err := l.drainCompletionsCount(ctx, result)
+		endDispatch()
 		endDrain()
 		if stop != "" || err != nil {
 			return stop, err
@@ -4472,7 +4547,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			return "", err
 		}
 		endDrain := l.startPassPhase("drain_completions")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		stop, err = l.drainCompletions(ctx, result)
+		endDispatch()
 		endDrain()
 		if stop != "" || err != nil {
 			return stop, err
@@ -4483,7 +4560,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			return "", err
 		}
 		endDrain := l.startPassPhase("drain_completions")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		stop, err = l.drainCompletions(ctx, result)
+		endDispatch()
 		endDrain()
 		if stop != "" || err != nil {
 			return stop, err
@@ -4507,6 +4586,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	at := l.cfg.Now().UTC()
 	if !l.nonLanding && mainSHA != "" {
 		if err := l.timePassPhase("refresh_lanes_trunk_green", func() error {
+			endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
+			defer endProbe()
 			return l.refreshLanesTrunkGreen(ctx, mainSHA)
 		}); err != nil {
 			return "", err
@@ -4527,7 +4608,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		// trunk/document sync, so the pass cannot stop as queue-drained without
 		// another pass to run that maintenance.
 		endDrainMaint := l.startPassPhase("drain_completions")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		maintenanceDrained, stop, err = l.drainCompletionsCount(ctx, result)
+		endDispatch()
 		endDrainMaint()
 		if stop != "" || err != nil {
 			return stop, err
@@ -4566,9 +4649,11 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		l.mu.Unlock()
 		passSignals = l.actors.PassSignals.Load()
 		endPlan := l.startPassPhase("plan")
+		endPlanTotal := startPassSubphase(ctx, tlog.DrainPlan, passPlanTotal)
 		l.endedLanes.planCollectionMu.Lock()
 		defer l.endedLanes.planCollectionMu.Unlock()
 		defer endPlan()
+		defer endPlanTotal()
 		var disposition readiness.QueueDisposition
 		plans, leases, err := l.passPlansModeWithHousekeeping(ctx, at, generation, purePass, &disposition, false)
 		if err != nil {
@@ -4618,6 +4703,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	}
 	if len(finished) != 0 {
 		endEndRuns := l.startPassPhase("end_terminal_runs")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		locator, _ := l.cfg.Steps.(runStreamLocator)
 		locate := locatorFunc(locator)
 		if locate == nil {
@@ -4631,6 +4717,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 		skipped, err := endRunsWithLocator(ctx, l.cfg.Store, finished, locate)
+		endDispatch()
 		endEndRuns()
 		if err != nil {
 			return "", err
@@ -4698,7 +4785,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	// bounded by the lane count.
 	replans := 0
 	endDrainPlans := l.startPassPhase("drain_completions")
+	endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 	drained, stop, err := l.drainCompletionsCount(ctx, result)
+	endDispatch()
 	endDrainPlans()
 	if stop != "" || err != nil {
 		return stop, err
@@ -4734,7 +4823,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			}
 		}
 		if hasDispatch {
+			endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
 			h, err := l.observeTrunk(ctx, "")
+			endProbe()
 			if err != nil {
 				return "", err
 			}
@@ -4895,10 +4986,12 @@ plans:
 			passClaims[d.RunRequest.RunID] = true
 		}
 		endApply := l.startPassPhase("apply_plans")
+		endDispatch := startPassSubphase(ctx, tlog.DrainPass, passDispatchSettle)
 		before := l.dispatchDeclines.Load()
 		beforeStateChanged := l.stateChangedDeclines.Load()
 		beforeApplied := timing.Applied
 		cancelled, changed, err := l.applyReadyPlanBounded(ctx, p, &mainSHA, at, timing, &laneWatch{watched, epochs}, result, asyncInlineStages)
+		endDispatch()
 		endApply()
 		if err != nil {
 			if isStoreBusyError(err) && ctx.Err() == nil {
@@ -4984,10 +5077,12 @@ plans:
 	}
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
+		endProbe := startPassSubphase(ctx, tlog.DrainPass, internalplanner.PassGitWorktreeProbes)
 		l.runWorktreeCollection(ctx)
 		if !l.nonLanding {
 			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
 		}
+		endProbe()
 		endCollect()
 	}
 	// A saturated pass (every ready item waits on a busy berth, nothing can take one)
