@@ -45,8 +45,10 @@ type DisabledTest struct {
 
 type HeavyCheck struct {
 	// CarriedRedFrom is the judged tip of an unresolved check not proved by this receipt.
-	CarriedRedFrom  string   `json:"carried_red_from,omitempty"`
-	CheckID         string   `json:"check_id"`
+	CarriedRedFrom string `json:"carried_red_from,omitempty"`
+	CheckID        string `json:"check_id"`
+	// ParentCheckID is the declared suite whose failure was narrowed to this selector.
+	ParentCheckID   string   `json:"parent_check_id,omitempty"`
 	Tier            string   `json:"tier,omitempty"`
 	Result          string   `json:"result"`
 	DurationMS      int64    `json:"duration_ms"`
@@ -162,6 +164,12 @@ type CheckWatermarkSummary struct {
 	FixerItem           string    `json:"fixer_item,omitempty"`
 }
 
+// RedCheckEvidence classifies a recorded failure relative to the trunk and catalog.
+type RedCheckEvidence struct {
+	CheckID string `json:"check_id"`
+	State   string `json:"state"`
+}
+
 type HeavyStatus struct {
 	GreenProvedAt     time.Time               `json:"green_proved_at"`
 	GreenCommit       string                  `json:"green_commit"`
@@ -172,6 +180,7 @@ type HeavyStatus struct {
 	UnavailableChecks []HeavyCheck            `json:"unavailable_checks"`
 	Overruns          []HeavyCheck            `json:"overruns"`
 	DisabledCount     int                     `json:"disabled_count"`
+	RedEvidence       []RedCheckEvidence      `json:"red_evidence,omitempty"`
 	Watermarks        []CheckWatermarkSummary `json:"watermarks,omitempty"`
 	Result            string                  `json:"result"`
 	Detail            string                  `json:"detail,omitempty"`
@@ -383,7 +392,7 @@ func ReadCheckTiers(root string) (map[string]string, error) {
 	entries, err := os.ReadDir(checksDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return tiers, nil
+			return nil, nil
 		}
 		return tiers, err
 	}
@@ -516,10 +525,10 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 	if err != nil && !os.IsNotExist(err) {
 		return status, err
 	}
-	tiers, _ := ReadCheckTiers(root)
+	tiers, catalogErr := ReadCheckTiers(root)
+	var run HeavyRun
 	var runResult, runDetail string
 	if err == nil {
-		var run HeavyRun
 		if err = json.Unmarshal(raw, &run); err != nil {
 			return status, err
 		}
@@ -553,12 +562,14 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 			status.Detail = out.Detail
 		}
 	}
+	var proofChecks map[string]CheckWatermark
 	if _, statErr := os.Stat(filepath.Join(dir, CheckWatermarksFile)); statErr == nil {
 		activeChecks, _ := ReadActiveHeavyDeclarations(root)
 		wm, wmErr := ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
 		if wmErr != nil && len(wm.Checks) == 0 {
 			return status, wmErr
 		}
+		proofChecks = wm.Checks
 		if len(wm.Checks) > 0 {
 			ids := make([]string, 0, len(wm.Checks))
 			for id := range wm.Checks {
@@ -609,6 +620,10 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 			clearedStaleFailure := false
 			retained := status.FailingChecks[:0]
 			for _, failed := range status.FailingChecks {
+				if isNamedGoTestSelectorID(failed.CheckID) {
+					retained = append(retained, failed)
+					continue
+				}
 				watermark, ok := wm.Checks[failed.CheckID]
 				if ok && watermark.Status == "green" && watermark.GreenCommit != "" &&
 					failed.FirstRedLanding != "" && watermark.GreenCommit != failed.FirstRedLanding {
@@ -640,7 +655,77 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 			}
 		}
 	}
+	if catalogErr != nil {
+		tiers = nil
+	}
+	status.projectRedEvidence(ctx, root, run.TipSHA, tiers, proofChecks)
 	return status, nil
+}
+
+func (s *HeavyStatus) projectRedEvidence(ctx context.Context, root, runTip string, tiers map[string]string, checks map[string]CheckWatermark) {
+	if len(s.FailingChecks) == 0 {
+		return
+	}
+	trees := map[string]string{}
+	treeAt := func(commit string) string {
+		if commit == "" {
+			return ""
+		}
+		if tree, ok := trees[commit]; ok {
+			return tree
+		}
+		tree, _ := GitOutput(ctx, root, "rev-parse", commit+"^{tree}")
+		trees[commit] = tree
+		return tree
+	}
+	currentTree := treeAt(s.TipCommit)
+	live := s.FailingChecks[:0]
+	states := map[string]string{}
+	closed := false
+	for _, check := range s.FailingChecks {
+		state := "live-red"
+		if isNamedGoTestSelectorID(check.CheckID) {
+			judged := check.CarriedRedFrom
+			if judged == "" {
+				judged = runTip
+			}
+			wm := checks[check.CheckID]
+			if wm.Status == "red" {
+				if wm.LastJudgedCommit != "" {
+					judged = wm.LastJudgedCommit
+				} else if judged == "" {
+					judged = wm.RedSinceCommit
+				}
+			}
+			if wm.Status == "green" && currentTree != "" && wm.GreenTreeSHA == currentTree && judged != "" {
+				if _, err := GitOutput(ctx, root, "merge-base", "--is-ancestor", judged, wm.GreenCommit); err == nil {
+					closed = true
+					state = "historical-red"
+				}
+			}
+			if currentTree == "" || treeAt(judged) != currentTree {
+				state = "historical-red"
+			}
+		} else if tiers != nil && tiers[check.CheckID] == "" {
+			state = "out-of-catalog"
+		}
+		if state == "live-red" {
+			live = append(live, check)
+		}
+		if _, seen := states[check.CheckID]; !seen {
+			s.RedEvidence = append(s.RedEvidence, RedCheckEvidence{CheckID: check.CheckID, State: state})
+			states[check.CheckID] = state
+		}
+	}
+	s.FailingChecks = live
+	for i, wm := range s.Watermarks {
+		if wm.Status == "red" && states[wm.CheckID] == "historical-red" {
+			s.Watermarks[i].Status = "historical-red"
+		}
+	}
+	if closed && s.GreenCommit == s.TipCommit && len(live) == 0 && len(s.UnavailableChecks) == 0 && s.Result == "red" {
+		s.Result, s.Detail = "green", ""
+	}
 }
 
 func readRunning(dir string) (HeavyRunning, bool, error) {

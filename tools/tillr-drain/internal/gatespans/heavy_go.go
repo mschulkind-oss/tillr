@@ -327,6 +327,7 @@ func DeclarationGoSuiteFailures(ctx context.Context, laneRoot, dir, id string, d
 		checkID := GoTestPrefix + mod + ":" + fc.pkg + ":" + fc.test
 		check := suite
 		check.CheckID = checkID
+		check.ParentCheckID = id
 		check.Reads = nil
 		check.Needs = nil
 		check.Tools = nil
@@ -383,6 +384,7 @@ func GoSuiteFailures(label string, evidence LegacyFailure, suite HeavyCheck) []H
 		}
 		check := suite
 		check.CheckID = GoTestPrefix + module + ":" + test.Package + ":" + test.Name
+		check.ParentCheckID = suite.CheckID
 		// A fixture may read outside its module (such as bin/pi-forks).
 		// No declared read set exists at individual test granularity.
 		check.Reads = nil

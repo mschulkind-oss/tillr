@@ -310,6 +310,12 @@ func judgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: checks[0].CheckID, Source: checkresult.HeavyCheckWord, Word: checks[0].Result}).Outcome == checkresult.Fail {
 				emitted = DeclarationGoSuiteFailures(ctx, cfg.LaneRoot, dir, id, declared[id], checks[0])
 			}
+			// A split receipt names the failed tests, but the declared suite is still red.
+			if emitted[0].ParentCheckID == id {
+				if err := SaveHeavyCheck(ctx, checks[0]); err != nil {
+					return nil, err
+				}
+			}
 			for _, check := range emitted {
 				if err := SaveHeavyCheck(ctx, check); err != nil {
 					return nil, err

@@ -43,7 +43,7 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 	}
 	wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
 	for _, check := range run.Checks {
-		if !UnresolvedRedCheck(ctx, check) || RedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks[check.CheckID]) {
+		if !UnresolvedRedCheck(ctx, check) || ReceiptRedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks) {
 			continue
 		}
 		if check.CarriedRedFrom == "" {
@@ -126,8 +126,42 @@ func UnresolvedRedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
 	return result.Outcome == checkresult.Fail || result.Detail == checkresult.DetailError
 }
 
+// ReceiptRedCheckProved keeps the entire attributed selector group in a red
+// receipt until its parent is proved. A targeted aggregate run must not drop
+// siblings which passed on its tree but might need replay on the next tree.
+func ReceiptRedCheckProved(ctx context.Context, root, tip, redTip string, check HeavyCheck, checks map[string]heavy.CheckWatermark) bool {
+	if check.ParentCheckID != "" {
+		parent := checks[check.ParentCheckID]
+		if parent.Status != "green" || parent.GreenCommit == "" || parent.GreenTreeSHA == "" {
+			return false
+		}
+		// The parent is already closed. A later tree is cadence work, not a
+		// reason to reopen its old selector failures.
+		return namedSelectorProved(ctx, root, tip, parent.GreenTreeSHA, redTip, check, parent)
+	}
+	return RedCheckProved(ctx, root, tip, redTip, check, checks[check.CheckID])
+}
+
+func namedSelectorProved(ctx context.Context, root, tip, tree, redTip string, check HeavyCheck, proof heavy.CheckWatermark) bool {
+	if proof.Status != "green" || tree == "" || proof.GreenTreeSHA != tree || proof.GreenCommit == "" {
+		return false
+	}
+	if check.CarriedRedFrom != "" {
+		redTip = check.CarriedRedFrom
+	}
+	if _, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", redTip, proof.GreenCommit); err != nil {
+		return false
+	}
+	_, err := heavy.GitOutput(ctx, root, "merge-base", "--is-ancestor", proof.GreenCommit, tip)
+	return err == nil
+}
+
 // RedCheckProved reports whether the check has covering green watermark evidence.
 func RedCheckProved(ctx context.Context, root, tip, redTip string, check heavy.HeavyCheck, proof heavy.CheckWatermark) bool {
+	if fixer.IsNamedGoTestSelector(check.CheckID) {
+		tree, err := heavy.GitOutput(ctx, root, "rev-parse", tip+"^{tree}")
+		return err == nil && namedSelectorProved(ctx, root, tip, tree, redTip, check, proof)
+	}
 	if proof.Status != "green" || proof.GreenCommit == "" {
 		return false
 	}

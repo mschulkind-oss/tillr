@@ -69,6 +69,7 @@ type (
 	HeavyRun               = heavy.HeavyRun
 	HeavyRunning           = heavy.HeavyRunning
 	HeavyStatus            = heavy.HeavyStatus
+	RedCheckEvidence       = heavy.RedCheckEvidence
 	ProjectStatusInput     = heavy.ProjectStatusInput
 	ProjectStatusOutput    = heavy.ProjectStatusOutput
 	Querier                = heavy.Querier

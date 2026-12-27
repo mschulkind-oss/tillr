@@ -21,6 +21,7 @@ import (
 )
 
 type WhyCachedSummary struct {
+	RedEvidence    []heavy.RedCheckEvidence `json:"red_evidence,omitempty"`
 	Capacity       WhyCapacity              `json:"capacity"`
 	LoopLive       *bool                    `json:"loop_live"`
 	Alarms         []alarms.Alarm           `json:"alarms"`

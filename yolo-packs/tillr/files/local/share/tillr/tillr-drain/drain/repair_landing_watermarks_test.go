@@ -432,3 +432,96 @@ func readCheckWatermarksFile(t *testing.T, path string) heavy.CheckWatermarks {
 	}
 	return wm
 }
+
+func TestNamedSelectorWatermarkReconciliationClosesParentAndProjectsRedEvidence(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t)
+	const parent = "go-test-tillr-drain"
+	const first = "go-test:tools/tillr-drain:./drain:TestFirst"
+	const second = "go-test:tools/tillr-drain:./drain:TestSecond"
+	const worker = "worker-command"
+	writeActiveHeavyCheckDecl(t, f.root, parent, []string{"."})
+	runGit(t, f.root, "add", "tools/gate/checks")
+	runGit(t, f.root, "commit", "-qm", "declare suite")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	l.recordWatermarkProofAndDerive(ctx, base, []string{parent})
+	writeForkFile(t, filepath.Join(f.root, "changed"), "red tree\n")
+	runGit(t, f.root, "add", "changed")
+	runGit(t, f.root, "commit", "-qm", "change tree")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	tree := runGit(t, f.root, "rev-parse", tip+"^{tree}")
+	dir, err := heavyDirectory(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, busy, err := acquireLoopLock(ctx, f.root)
+	if err != nil || busy || hold == nil {
+		t.Fatalf("acquiring proof authority: busy=%v err=%v", busy, err)
+	}
+	checks := []HeavyCheck{
+		{CheckID: first, ParentCheckID: parent, Result: "fail"},
+		{CheckID: second, ParentCheckID: parent, Result: "fail"},
+	}
+	err = (HeavyRunner{Root: f.root, Lock: hold}).RecordCheckWatermarks(ctx, tip, append([]HeavyCheck{{CheckID: parent, Result: "fail"}}, checks...))
+	hold.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := HeavyRun{TipSHA: tip, Result: "red", Checks: checks}
+	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", red); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	heavycadence.RecordRun(ctx, f.root, tip, "red", now)
+
+	var judged []string
+	l.cfg.Steps = &predispatchTestSteps{Steps: l.cfg.Steps, fn: func(_ context.Context, _ string, id, _ string) (HeavyCheck, error) {
+		judged = append(judged, id)
+		return HeavyCheck{CheckID: id, Result: "pass"}, nil
+	}}
+	if err := l.reconcileRedSelectors(ctx, tip, tree, []string{first}); err != nil {
+		t.Fatal(err)
+	}
+	red.Checks = append(red.Checks, HeavyCheck{CheckID: worker, Result: "fail"})
+	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", red); err != nil {
+		t.Fatal(err)
+	}
+	status, err := heavy.ReadStatusForBranch(ctx, f.root, "", TrunkRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, row := range status.RedEvidence {
+		states[row.CheckID] = row.State
+	}
+	if states[first] != "historical-red" || states[second] != "live-red" || states[worker] != "out-of-catalog" || status.GreenCommit != base {
+		t.Fatalf("partial proof projected as states=%v green=%s, want historical/live/out-of-catalog and green=%s", states, status.GreenCommit, base)
+	}
+	if err := heavyrun.PublishHeavyJSON(dir, "heavy.json", HeavyRun{TipSHA: tip, Result: "red", Checks: checks}); err != nil {
+		t.Fatal(err)
+	}
+	l.startRedSelectorReconciliation(ctx, tip)
+	l.heavyState.WG.Wait()
+	if got := runGit(t, f.root, "rev-parse", heavy.GreenRef); got != tip {
+		t.Fatalf("green ref = %s, want %s", got, tip)
+	}
+	if strings.Join(judged, ",") != first+","+second {
+		t.Fatalf("judge calls = %v, want only the two selectors, once each", judged)
+	}
+	status, err = heavy.ReadStatusForBranch(ctx, f.root, "", TrunkRef)
+	if err != nil || status.Result != "green" || len(status.FailingChecks) != 0 {
+		t.Fatalf("settled trunk status = %+v (err %v), want green without live failures", status, err)
+	}
+
+	writeForkFile(t, filepath.Join(f.root, "changed"), "later tree\n")
+	runGit(t, f.root, "add", "changed")
+	runGit(t, f.root, "commit", "-qm", "advance after selector closure")
+	later := runGit(t, f.root, "rev-parse", TrunkRef)
+	policy := testbudgets.HeavyCadencePolicy{IntervalMinutes: 120, CommitThreshold: 40}
+	if due, reason := heavycadence.CheckDue(ctx, f.root, "", policy, later, now); due || reason != "cadence-not-due" {
+		t.Fatalf("after closure, cadence = %t %s, want ordinary cadence", due, reason)
+	}
+	if due, reason := heavycadence.CheckDue(ctx, f.root, "", policy, later, now.Add(3*time.Hour)); !due || reason != "interval-elapsed" {
+		t.Fatalf("scheduled heavy audit = %t %s, want interval-elapsed", due, reason)
+	}
+}

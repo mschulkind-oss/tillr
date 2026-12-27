@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/whyview"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
@@ -56,6 +57,9 @@ func whySummaryFace(ctx context.Context, path, root, nowArg string, all, asJSON 
 	}); err != nil {
 		return fail(err)
 	}
+	if status, err := heavy.ReadStatus(ctx, root, path); err == nil {
+		answer.RedEvidence = status.RedEvidence
+	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -79,6 +83,9 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 	ordinary, express := answer.Capacity.Ordinary, answer.Capacity.Express
 	fmt.Fprintf(w, "capacity: ordinary %s | express %s | %s | active alarms: %d\n",
 		whyPoolLine(ordinary), whyPoolLine(express), loop, len(answer.Alarms))
+	for _, evidence := range answer.RedEvidence {
+		fmt.Fprintf(w, "trunk evidence: %s: %s\n", evidence.State, evidence.CheckID)
+	}
 	if c := answer.Cutoff; c != nil {
 		scope := "admitted items only"
 		if !c.AdmittedOnly {

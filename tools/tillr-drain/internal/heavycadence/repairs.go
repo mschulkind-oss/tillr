@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -249,6 +250,12 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 	}
 	cleared := st.LastResult == "red" && redRun && run.TipSHA == st.LastTipSHA &&
 		redChecksProved(ctx, root, dir, storePath, tip, run)
+	if cleared && slices.ContainsFunc(run.Checks, func(check heavy.HeavyCheck) bool { return check.ParentCheckID != "" }) {
+		// Closed parents return to ordinary cadence. Preserve the actual last
+		// suite run's time rather than claiming that a suite ran at closure.
+		st.LastResult = "green"
+		cleared = false
+	}
 	due, reason, err := ShouldRun(ctx, root, policy, st, greenSHA, tip, cleared, now)
 	if err != nil {
 		return true, "cadence-error"
@@ -288,7 +295,7 @@ func redChecksProved(ctx context.Context, root, dir, storePath, tip string, run 
 			continue
 		}
 		found = true
-		if !heavyrun.RedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks[check.CheckID]) {
+		if !heavyrun.ReceiptRedCheckProved(ctx, root, tip, run.TipSHA, check, wm.Checks) {
 			return false
 		}
 	}

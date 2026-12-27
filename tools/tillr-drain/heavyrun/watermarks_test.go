@@ -411,3 +411,75 @@ func TestHeavyRunnerReportsAndRepairsCorruptWatermarks(t *testing.T) {
 		t.Fatalf("green ref from corrupt evidence = %q, %v; want empty", got, err)
 	}
 }
+
+func TestRecordCheckProofClosesNamedSelectorParentWatermark(t *testing.T) {
+	const parent = "go-test-suite"
+	const first = "go-test:tools/suite:./pkg:TestFirst"
+	const second = "go-test:tools/suite:./pkg:TestSecond"
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		proofs    int
+		stale     bool
+		aggregate bool
+		wantGreen bool
+	}{
+		{name: "all on current tree", proofs: 2, wantGreen: true},
+		{name: "partial", proofs: 1},
+		{name: "one pass on earlier tree", proofs: 2, stale: true},
+		{name: "separate aggregate failure", proofs: 2, aggregate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _ := heavyRepo(t)
+			writeHeavyWatermarkTestDeclaration(t, root, "tools/gate/checks", parent)
+			base := heavyCommit(t, root, "base")
+			runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+				t.Fatal("targeted proof must not invoke the heavy judge")
+				return nil, nil
+			})
+			if _, err := runner.RecordCheckProofAndDerive(ctx, base, []HeavyCheck{{CheckID: parent, Result: "pass"}}); err != nil {
+				t.Fatal(err)
+			}
+			red := heavyCommit(t, root, "red")
+			checks := []HeavyCheck{{CheckID: first, ParentCheckID: parent, Result: "fail"}, {CheckID: second, ParentCheckID: parent, Result: "fail"}}
+			if err := runner.RecordCheckWatermarks(ctx, red, append([]HeavyCheck{{CheckID: parent, Result: "fail"}}, checks...)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.aggregate {
+				checks = append(checks, HeavyCheck{CheckID: parent, Result: "fail"})
+			}
+			dir, err := HeavyDirectory(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := PublishHeavyJSON(dir, "heavy.json", HeavyRun{TipSHA: red, Result: "red", Checks: checks}); err != nil {
+				t.Fatal(err)
+			}
+			intermediate := heavyCommit(t, root, "intermediate")
+			tip := heavyCommit(t, root, "repaired")
+			for i, id := range []string{first, second}[:tc.proofs] {
+				commit := tip
+				if i == 0 && tc.stale {
+					commit = intermediate
+				}
+				if _, err := runner.RecordCheckProofAndDerive(ctx, commit, []HeavyCheck{{CheckID: id, Result: "pass"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wm, err := heavy.ReadCheckWatermarks(ctx, root, dir, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStatus, wantRef := "red", base
+			if tc.wantGreen {
+				wantStatus, wantRef = "green", tip
+			}
+			if got := wm.Checks[parent]; got.Status != wantStatus || got.GreenCommit != wantRef {
+				t.Fatalf("parent = %+v, want %s with green commit %s", got, wantStatus, wantRef)
+			}
+			if got := heavyGit(t, root, "rev-parse", heavy.GreenRef); got != wantRef {
+				t.Fatalf("green ref = %s, want %s", got, wantRef)
+			}
+		})
+	}
+}

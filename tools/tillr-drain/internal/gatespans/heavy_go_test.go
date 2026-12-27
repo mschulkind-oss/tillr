@@ -127,6 +127,9 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"f
 		if c.CheckID != wantIDs[i] {
 			t.Fatalf("checks[%d].CheckID = %q, want %q", i, c.CheckID, wantIDs[i])
 		}
+		if c.ParentCheckID != "go-test-tillr-drain" {
+			t.Fatalf("checks[%d].ParentCheckID = %q, want go-test-tillr-drain", i, c.ParentCheckID)
+		}
 		if c.Reads != nil {
 			t.Fatalf("checks[%d].Reads = %v, want nil", i, c.Reads)
 		}

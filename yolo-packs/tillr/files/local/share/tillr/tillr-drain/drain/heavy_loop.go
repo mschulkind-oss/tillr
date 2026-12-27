@@ -967,7 +967,7 @@ func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, id
 }
 
 func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string, ids []string) {
-	if l.cfg.Root == "" || commit == "" || len(ids) == 0 {
+	if l.cfg.Root == "" || commit == "" {
 		return
 	}
 	checks := make([]HeavyCheck, 0, len(ids))
@@ -979,9 +979,6 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		}
 		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
 		provedIDs = append(provedIDs, id)
-	}
-	if len(checks) == 0 {
-		return
 	}
 	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
 	if err != nil || busy || hold == nil {
@@ -999,7 +996,9 @@ func (l *Loop) recordWatermarkProofAndDerive(ctx context.Context, commit string,
 		l.reportf("loop: recording proved check watermarks at %s: %v\n", shortSHA(commit), err)
 		return
 	}
-	l.reportClearedRepairWatermarks(ctx, commit, provedIDs)
+	if len(provedIDs) > 0 {
+		l.reportClearedRepairWatermarks(ctx, commit, provedIDs)
+	}
 	if derived != "" {
 		if l.cfg.Store != "" {
 			trunkSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
@@ -2230,14 +2229,14 @@ type requiredHeavyStep interface {
 }
 
 // startRedSelectorReconciliation schedules a bounded, advisory proof outside the
-// ordinary lane path. The identity includes the red receipt, unresolved set, and tree;
+// ordinary lane path. The identity includes the trunk tip, unresolved set, and tree;
 // it is claimed before launch so clock-driven admission checks cannot retry it.
 func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
 	if l.cfg.Root == "" || tip == "" {
 		return
 	}
-	status, err := heavy.ReadStatusForBranch(ctx, l.cfg.Root, l.cfg.Store, l.trunkRef())
-	if err != nil || status.Result != "red" {
+	plan, err := heavycadence.PlanRedReproof(ctx, l.cfg.Root, l.cfg.Store, tip)
+	if err != nil {
 		return
 	}
 	tree, err := l.revParse(ctx, l.cfg.Root, tip+"^{tree}")
@@ -2253,21 +2252,30 @@ func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
 		return
 	}
 	var unresolved []string
-	for _, check := range status.FailingChecks {
+	var pendingParent bool
+	seen := map[string]bool{}
+	for _, check := range plan.Unresolved {
 		if !fixer.IsNamedGoTestSelector(check.CheckID) {
 			continue
 		}
-		watermark := wm.Checks[check.CheckID]
-		if watermark.Status == "green" && watermark.GreenTreeSHA == tree {
-			continue
+		pendingParent = pendingParent || check.ParentCheckID != ""
+		if !seen[check.CheckID] && !heavyrun.RedCheckProved(ctx, l.cfg.Root, tip, check.CarriedRedFrom, check, wm.Checks[check.CheckID]) {
+			seen[check.CheckID] = true
+			unresolved = append(unresolved, check.CheckID)
 		}
-		unresolved = append(unresolved, check.CheckID)
 	}
-	if len(unresolved) == 0 {
+	// A cancelled rolling run can persist a named failure before publishing a
+	// receipt. Keep that replayable, but do not infer a parent from it.
+	for id, check := range wm.Checks {
+		if check.Status == "red" && !seen[id] && fixer.IsNamedGoTestSelector(id) {
+			unresolved = append(unresolved, id)
+		}
+	}
+	if len(unresolved) == 0 && !pendingParent {
 		return
 	}
 	sort.Strings(unresolved)
-	identity := status.TipCommit + "\x00" + strings.Join(unresolved, "\x00") + "\x00" + tree
+	identity := tip + "\x00" + strings.Join(unresolved, "\x00") + "\x00" + tree
 	sum := sha256.Sum256([]byte(identity))
 	key := hex.EncodeToString(sum[:])
 
@@ -2285,6 +2293,10 @@ func (l *Loop) startRedSelectorReconciliation(ctx context.Context, tip string) {
 
 	go func() {
 		defer l.heavyState.WG.Done()
+		if len(unresolved) == 0 {
+			l.recordWatermarkProofAndDerive(ctx, tip, nil)
+			return
+		}
 		if err := l.reconcileRedSelectors(ctx, tip, tree, unresolved); err != nil && ctx.Err() == nil {
 			l.reportf("loop: advisory red-selector reconciliation at %s: %v\n", shortSHA(tip), err)
 		}
@@ -2386,7 +2398,11 @@ func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree stri
 			return err
 		}
 		check, judgeErr := step.JudgeRequired(ctx, work, selector, "")
-		currentTree, treeErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{tree}")
+		currentTip, treeErr := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		var currentTree string
+		if treeErr == nil {
+			currentTree, treeErr = l.revParse(ctx, l.cfg.Root, currentTip+"^{tree}")
+		}
 		if treeErr != nil || currentTree != expectedTree {
 			reason := "trunk tree advanced during reconciliation"
 			if treeErr != nil {
@@ -2419,13 +2435,6 @@ func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree stri
 				reason += " (" + check.Detail + ")"
 			}
 			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", reason); err != nil {
-				return err
-			}
-			continue
-		}
-		currentTip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-		if err != nil {
-			if err := l.recordRedSelectorDisposition(ctx, tip, selector, expectedTree, "failed", "unusable: unable to resolve trunk tip: "+err.Error()); err != nil {
 				return err
 			}
 			continue

@@ -2,6 +2,7 @@ package heavyrun
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -231,6 +232,11 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 			Word:   check.Result,
 		})
 		prior := ws.Watermarks.Checks[check.CheckID]
+		if derive && fixer.IsNamedGoTestSelector(check.CheckID) && prior.LastJudgedCommit != "" {
+			if _, err := heavy.GitOutput(ctx, r.Root, "merge-base", "--is-ancestor", prior.LastJudgedCommit, commit); err != nil {
+				continue
+			}
+		}
 		if !derive && prior.LastJudgedCommit != "" {
 			// A resumed or out-of-order landing must not replace a newer verdict.
 			if _, err := heavy.GitOutput(ctx, r.Root, "merge-base", "--is-ancestor", commit, prior.LastJudgedCommit); err == nil {
@@ -247,6 +253,16 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 		}, now)
 		updated = true
 	}
+	if derive && ws.ReadFault == nil && (len(checks) == 0 || slices.ContainsFunc(checks, func(check HeavyCheck) bool {
+		return fixer.IsNamedGoTestSelector(check.CheckID)
+	})) {
+		ws.Trunk = r.Trunk
+		closed, err := ws.closeNamedSelectorParents(ctx, now)
+		if err != nil {
+			return "", err
+		}
+		updated = updated || closed
+	}
 	if updated {
 		ws.Watermarks.UpdatedAt = now.UTC()
 		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
@@ -257,6 +273,90 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 		return "", nil
 	}
 	return DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
+}
+
+// closeNamedSelectorParents uses the complete red receipt, not just the selectors
+// in this call. Keep that receipt unchanged: a presumed pass is not a suite run.
+func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, now time.Time) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(ws.Dir, "heavy.json"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var run HeavyRun
+	if err := json.Unmarshal(raw, &run); err != nil {
+		return false, err
+	}
+	if run.TipSHA == "" || run.Result != "red" && run.Result != "unknown" || ws.TipTreeSHA == "" {
+		return false, nil
+	}
+	groups := map[string][]HeavyCheck{}
+	blocked := map[string]bool{}
+	for _, check := range run.Checks {
+		outcome := classifyCheckCtx(ctx, checkresult.Observation{
+			Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+		}).Outcome
+		if outcome != checkresult.Pass {
+			blocked[check.CheckID] = true
+		}
+		if check.ParentCheckID != "" && UnresolvedRedCheck(ctx, check) {
+			groups[check.ParentCheckID] = append(groups[check.ParentCheckID], check)
+		}
+	}
+	if len(groups) == 0 {
+		return false, nil
+	}
+	trunk := ws.Trunk
+	if trunk == "" {
+		trunk, err = ConfiguredTrunkRef(ws.Root)
+		if err != nil {
+			return false, err
+		}
+	}
+	if !strings.HasPrefix(trunk, "refs/") {
+		trunk = "refs/heads/" + trunk
+	}
+	tree, err := heavy.GitOutput(ctx, ws.Root, "rev-parse", trunk+"^{tree}")
+	if err != nil || tree != ws.TipTreeSHA {
+		return false, err
+	}
+	active, err := heavy.ReadActiveHeavyDeclarationsAtCommit(ctx, ws.Root, ws.TipSHA)
+	if err != nil {
+		return false, err
+	}
+	updated := false
+	for parent, selectors := range groups {
+		decl, ok := active[parent]
+		if !ok || blocked[parent] {
+			continue
+		}
+		prior := ws.Watermarks.Checks[parent]
+		if slices.ContainsFunc(selectors, func(check HeavyCheck) bool {
+			redTip := check.CarriedRedFrom
+			if redTip == "" {
+				redTip = run.TipSHA
+			}
+			if prior.Status == "red" && prior.LastJudgedCommit != "" {
+				if _, err := heavy.GitOutput(ctx, ws.Root, "merge-base", "--is-ancestor", prior.LastJudgedCommit, redTip); err != nil {
+					return true
+				}
+			}
+			return !fixer.IsNamedGoTestSelector(check.CheckID) ||
+				!namedSelectorProved(ctx, ws.Root, ws.TipSHA, ws.TipTreeSHA, redTip, check, ws.Watermarks.Checks[check.CheckID])
+		}) {
+			continue
+		}
+		if prior.Status == "green" && prior.GreenCommit == ws.TipSHA {
+			continue
+		}
+		ws.Watermarks.Checks[parent] = heavy.AdvanceWatermark(prior, ws.TipSHA, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
+			CheckID: parent, Outcome: checkresult.Pass, Reads: decl.Reads, Remember: decl.Remember,
+		}, now)
+		updated = true
+	}
+	return updated, nil
 }
 
 // DeriveGlobalGreen computes the oldest green_commit along trunk's first-parent history

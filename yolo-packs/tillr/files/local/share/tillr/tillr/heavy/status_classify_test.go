@@ -336,15 +336,19 @@ func TestReadStatusRecordsGateTierOnFirstRedLanding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(status.FailingChecks) != 3 {
-		t.Fatalf("FailingChecks = %+v, want 3", status.FailingChecks)
+	if len(status.FailingChecks) != 2 {
+		t.Fatalf("FailingChecks = %+v, want 2 live failures", status.FailingChecks)
 	}
 	gotTiers := map[string]string{}
 	for _, c := range status.FailingChecks {
 		gotTiers[c.CheckID] = c.Tier
 	}
-	if gotTiers["fast-doc"] != "fast" || gotTiers["heavy-suite"] != "heavy" || gotTiers["undeclared-check"] != "heavy" {
-		t.Fatalf("tiers = %+v, want fast-doc=fast, heavy-suite=heavy, undeclared-check=heavy", gotTiers)
+	if gotTiers["fast-doc"] != "fast" || gotTiers["heavy-suite"] != "heavy" {
+		t.Fatalf("tiers = %+v, want fast-doc=fast, heavy-suite=heavy", gotTiers)
+	}
+
+	if got := status.RedEvidence; len(got) != 3 || got[2] != (RedCheckEvidence{CheckID: "undeclared-check", State: "out-of-catalog"}) {
+		t.Fatalf("red evidence = %+v, want undeclared-check out-of-catalog", got)
 	}
 
 	// Also verify watermark fallback populates Tier and FirstRedLanding.

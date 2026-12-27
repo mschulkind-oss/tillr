@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -156,6 +157,50 @@ func TestWhyCachedSummaryQuietLaneWithHighLeaseEpoch(t *testing.T) {
 		} `json:"high_lease_epoch"`
 	}
 	if err := json.Unmarshal(out, &got); code != 0 || err != nil || got.HighLeaseEpoch.Lanes != 1 || got.HighLeaseEpoch.MaxEpoch != 135 {
+		t.Fatalf("why summary JSON exit %d, decode %v: %s", code, err, out)
+	}
+}
+
+func TestWhyCachedSummaryClassifiesTrunkRedEvidence(t *testing.T) {
+	root := t.TempDir()
+	runFixtureGit(t, root, "init", "-b", "main")
+	runFixtureGit(t, root, "config", "user.name", "Fixture")
+	runFixtureGit(t, root, "config", "user.email", "fixture@example.invalid")
+	writeFile(t, filepath.Join(root, "tools/gate/checks/go-test-suite.json"), `{"id":"go-test-suite","tier":"heavy","scope":"tree"}`)
+	runFixtureGit(t, root, "add", ".")
+	runFixtureGit(t, root, "commit", "-qm", "declare suite")
+	old := runFixtureGit(t, root, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(root, "change"), "new tree")
+	runFixtureGit(t, root, "add", "change")
+	runFixtureGit(t, root, "commit", "-qm", "change tree")
+	tip := runFixtureGit(t, root, "rev-parse", "HEAD")
+	const live = "go-test:tools/suite:./pkg:TestLive"
+	const historical = "go-test:tools/suite:./pkg:TestHistorical"
+	const worker = "worker-command"
+	raw, err := json.Marshal(heavy.HeavyRun{TipSHA: tip, Result: "red", Checks: []heavy.HeavyCheck{
+		{CheckID: live, Result: "fail"},
+		{CheckID: historical, Result: "fail", CarriedRedFrom: old},
+		{CheckID: worker, Result: "fail"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, ".git/tillr-gate/heavy.json"), string(raw))
+	args := []string{"why", "--summary", "--store", fixture(t), "--root", root}
+	code, out := invoke(t, args...)
+	if code != 0 {
+		t.Fatalf("why summary exit %d: %s", code, out)
+	}
+	for _, line := range []string{"live-red: " + live, "historical-red: " + historical, "out-of-catalog: " + worker} {
+		if !strings.Contains(string(out), "trunk evidence: "+line) {
+			t.Fatalf("why summary missing %q:\n%s", line, out)
+		}
+	}
+	code, out = invoke(t, append(args, "--json")...)
+	var got struct {
+		RedEvidence []heavy.RedCheckEvidence `json:"red_evidence"`
+	}
+	if err := json.Unmarshal(out, &got); code != 0 || err != nil || len(got.RedEvidence) != 3 {
 		t.Fatalf("why summary JSON exit %d, decode %v: %s", code, err, out)
 	}
 }
