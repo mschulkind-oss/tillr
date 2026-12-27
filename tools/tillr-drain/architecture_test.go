@@ -620,9 +620,9 @@ var migratedReasonUseAllowances = map[string]string{
 }
 
 var migratedReasonSelectionAllowances = map[string]string{
-	"drain/loop.go:stageDispatches":            "generated hold-lifecycle output adapter",
-	"drain/workflow_order.go:commandNodeHold":  "persisted-event decoding",
-	"drain/workflow_order.go:commandNodeHolds": "persisted-event decoding",
+	"drain/loop.go:stageDispatches":                 "generated hold-lifecycle output adapter",
+	"drain/workflow_order.go:commandNodeHoldReason": "persisted-event decoding",
+	"drain/workflow_order.go:commandNodeHolds":      "persisted-event decoding",
 }
 
 func checkMigratedReasonSelectionOwnership(t *testing.T) {

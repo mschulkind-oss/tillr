@@ -58,7 +58,7 @@ func init() {
 	internalplanner.RegisterSelectWorkflowDeferred(selectWorkflowDeferred)
 	internalplanner.RegisterConflictDesignWorkflow(conflictDesignWorkflow)
 	internalplanner.RegisterEvaluatorNode(evaluatorNode)
-	internalplanner.RegisterCommandNodeHold(commandNodeHold)
+	internalplanner.RegisterCommandNodeHold(readCommandNodeHold)
 	internalplanner.RegisterLiveFirstSegmentWorker(liveFirstSegmentWorker)
 	internalplanner.RegisterLiveDrainingWorker(liveDrainingWorker)
 	internalplanner.RegisterPendingDecisionExcept(pendingDecisionExcept)

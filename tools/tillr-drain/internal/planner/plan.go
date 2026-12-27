@@ -1244,13 +1244,13 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 				return cErr
 			}
 			if len(candidates) > 0 {
-				preloaded.commandNodeHolds = make(map[string]string, len(candidates))
+				preloaded.commandNodeHolds = make(map[string]CommandNodeHold, len(candidates))
 				for _, id := range candidates {
-					hold, hErr := commandNodeHold(r, id)
+					hold, hErr := commandNodeHoldFn(r, id)
 					if hErr != nil {
 						return storelog.ReadFailure(hErr)
 					}
-					if hold != "" {
+					if hold.Reason != "" {
 						preloaded.commandNodeHolds[id] = hold
 					}
 				}
@@ -1898,7 +1898,11 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		obsHold, held := p.ObstacleHolds[item.ItemID]
 		faultDecision := func() Decision {
 			d := Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held", SupersedesRunID: fault.RunID}
-			if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.DesignRunID == fault.RunID {
+			breakerFault := fault.Reason == drainmodel.ReasonRetryCircuitBreaker
+			if breakerFault && fault.Detail != "" {
+				d.Reason = fault.Detail
+			}
+			if conflict, ok := p.Conflicts[item.ItemID]; ok && (conflict.DesignRunID == fault.RunID || (breakerFault && conflict.RunID == fault.RunID)) {
 				d.ConflictID, d.BlockConflict = conflict.ConflictID, &conflict
 			}
 			identifyDecision(&d)
@@ -2707,7 +2711,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			missingWorktreeReleased := p.Latest[item.ItemID] != "" && p.History.missingWorktreeSettled[p.Latest[item.ItemID]]
 			workflowReleased := p.Latest[item.ItemID] != "" && p.History.workflowReleased[p.Latest[item.ItemID]]
 			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !workflowReleased && !p.waitReleased(item.ItemID) && !p.hasRecoveryGrant(item.ItemID) {
-				hold = pre.commandNodeHolds[item.ItemID]
+				hold = pre.commandNodeHolds[item.ItemID].Reason
 			}
 			if loadErr == nil && w != nil {
 				if scopeErr := w.CheckScopes(nil); scopeErr != nil {
@@ -2721,7 +2725,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			}
 			if hold != "" {
 				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: hold, From: "held", Attempt: p.nextAttempt(item.ItemID), Workflow: w}
-				if hold == runhistory.ReasonRepeatingCall {
+				if hold == drainmodel.ReasonRunUnjudged {
+					decision.SupersedesRunID = pre.commandNodeHolds[item.ItemID].RunID
+				} else if hold == runhistory.ReasonRepeatingCall {
 					if priors := p.Priors[item.ItemID]; len(priors) > 0 && priors[len(priors)-1].Repeated != nil && priors[len(priors)-1].Repeated.RunID != "" {
 						decision.SupersedesRunID = priors[len(priors)-1].Repeated.RunID
 					} else {
@@ -3127,7 +3133,7 @@ type passPreloaded struct {
 	seatExplicit     map[string]bool
 	filedBy          map[string]string
 	workflows        map[string]preloadedWorkflow
-	commandNodeHolds map[string]string
+	commandNodeHolds map[string]CommandNodeHold
 }
 
 type cachedBackendHold struct {

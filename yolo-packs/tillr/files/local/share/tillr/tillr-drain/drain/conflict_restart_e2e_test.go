@@ -73,6 +73,9 @@ esac
 		"body_ref":      "docs/work.md#work",
 	}))
 	f.policy.Seats = map[string]string{"plan": "fixture", "build": "fixture", "design": "fixture"}
+	// Keep the design route mapped, but leave the breaker investigation queued.
+	// The fixture adapter only models the original item's plan and build stages.
+	f.policy.SeatCaps = map[string]int{"design": 0}
 	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +193,21 @@ esac
 			t.Fatalf("restarted brief contains forbidden conflict-fix text %q:\n%s", forbidden, restartBrief)
 		}
 	}
-	refusals := refusalsOf(t, eventsOf(t, f.store))
+	events := eventsOf(t, f.store)
+	var investigation string
+	for _, e := range events {
+		if e.Kind != "drain.item-fault" || e.ObjectID == nil || *e.ObjectID != "item-041" {
+			continue
+		}
+		fault := eventPayload(t, e)
+		if fault["reason"] == drain.ReasonRetryCircuitBreaker && fault["run_id"] == stage.specs[5].RunID && fault["clear_kind"] == "item" {
+			investigation, _ = fault["clear_item"].(string)
+		}
+	}
+	if investigation == "" {
+		t.Fatal("breaker hold did not admit an investigation for the restarted build")
+	}
+	refusals := refusalsOf(t, events)
 	conflictingStages := []int{1, 2, 3, 5}
 	if result.Landed != 0 || len(refusals) != len(conflictingStages) {
 		t.Fatalf("landed %d, refusals %+v; want no landing and four build conflicts", result.Landed, refusals)

@@ -1647,7 +1647,7 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		// count, because it must never ration work: when a tick dispatched anything, or when
 		// the pile answered "nothing dispatchable", the loop has a real answer and does not
 		// wait at all.
-		if err, stopped := l.maybeStageFaultBackoff(ctx, result.Dispatched, dispatched, result); err != nil {
+		if err, stopped := l.maybeStageFaultBackoff(ctx, l.dispatched(result), dispatched, result); err != nil {
 			return err
 		} else if stopped {
 			return nil

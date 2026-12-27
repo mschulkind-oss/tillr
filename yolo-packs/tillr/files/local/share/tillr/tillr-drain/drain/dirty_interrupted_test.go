@@ -155,9 +155,11 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 		if got := runGit(t, f.root, "show", "refs/tillr/runs/"+prev+":tools/item-a/committed-"+prev+".txt"); got != "committed-"+prev {
 			t.Fatalf("held run's partial commit = %q, want %q", got, "committed-"+prev)
 		}
-		if d := mustPlan(t, l)[0].decision; d.Reason != ReasonRepeatingCall || d.Action != ActionHold {
-			t.Fatalf("workflow not held after fresh session repeated: %+v", d)
+		held := decisionFor(t, l, "item-a").decision
+		if held.Reason != ReasonRepeatingCall || held.Action != ActionHold || held.SupersedesRunID != prev {
+			t.Fatalf("workflow not held after fresh session repeated: %+v", held)
 		}
+		investigationOf(t, f, "item-a")
 	})
 
 	t.Run("signal", func(t *testing.T) {

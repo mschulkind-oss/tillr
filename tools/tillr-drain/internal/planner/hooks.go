@@ -320,7 +320,7 @@ var (
 	selectWorkflowDeferredFn                func(*store.Reader, string, ItemRow, map[string]string, *policyPkg.Policy) func() (*flowgraph.Workflow, string, string, error)
 	conflictDesignWorkflowFn                func(string, map[string]string, *policyPkg.Policy) (*flowgraph.Workflow, error)
 	evaluatorNodeFn                         func(Decision) bool
-	commandNodeHoldFn                       func(*store.Reader, string) (string, error)
+	commandNodeHoldFn                       func(*store.Reader, string) (CommandNodeHold, error)
 	liveFirstSegmentWorkerFn                func(*store.Reader, *PendingWork, time.Time, map[string]bool) (bool, error)
 	liveDrainingWorkerFn                    func(*store.Reader, *PendingWork, time.Time) (bool, error)
 	pendingDecisionExceptFn                 func(*store.Reader, *PendingWork, time.Time, *runhistory.RunInputs, *string, *policyPkg.Policy, map[string]bool, int, string, string, bool) (Decision, error)
@@ -400,7 +400,13 @@ func RegisterConflictDesignWorkflow(fn func(string, map[string]string, *policyPk
 	conflictDesignWorkflowFn = fn
 }
 func RegisterEvaluatorNode(fn func(Decision) bool) { evaluatorNodeFn = fn }
-func RegisterCommandNodeHold(fn func(*store.Reader, string) (string, error)) {
+
+type CommandNodeHold struct {
+	Reason string
+	RunID  string
+}
+
+func RegisterCommandNodeHold(fn func(*store.Reader, string) (CommandNodeHold, error)) {
 	commandNodeHoldFn = fn
 }
 func RegisterLiveFirstSegmentWorker(fn func(*store.Reader, *PendingWork, time.Time, map[string]bool) (bool, error)) {
@@ -610,12 +616,6 @@ func evaluatorNode(d Decision) bool {
 		return evaluatorNodeFn(d)
 	}
 	return false
-}
-func commandNodeHold(r *store.Reader, id string) (string, error) {
-	if commandNodeHoldFn != nil {
-		return commandNodeHoldFn(r, id)
-	}
-	return "", nil
 }
 func liveFirstSegmentWorker(r *store.Reader, work *PendingWork, at time.Time, faces map[string]bool) (bool, error) {
 	if liveFirstSegmentWorkerFn != nil {

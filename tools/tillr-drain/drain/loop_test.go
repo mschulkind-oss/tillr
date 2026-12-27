@@ -2902,6 +2902,26 @@ exec "`+sibling(t, "item")+`" "$@"
 			}
 		}
 
+		// The acknowledged workflow retry clears the investigation hold for that exact run.
+		var raised, cleared bool
+		for _, e := range eventsOf(t, f.store) {
+			if e.ObjectID == nil || *e.ObjectID != "item_044" || (e.Kind != "drain.item-fault" && e.Kind != "drain.item-fault-cleared") {
+				continue
+			}
+			fault := eventPayload(t, e)
+			if fault["reason"] != drain.ReasonRunUnjudged {
+				continue
+			}
+			if fault["run_id"] != failed["item_044"] {
+				t.Fatalf("%s = %+v, want run %s", e.Kind, fault, failed["item_044"])
+			}
+			raised = raised || e.Kind == "drain.item-fault"
+			cleared = cleared || e.Kind == "drain.item-fault-cleared"
+		}
+		if !raised || !cleared {
+			t.Fatalf("unjudged workflow run fault raised=%v, cleared=%v; want both", raised, cleared)
+		}
+
 		// The plan the next pass would run holds none of the four with not-ready: each is a
 		// retry the authorization makes dispatchable.
 		tickPath := tick(t, recoveryAt, []string{"lane-1", "lane-2", "lane-3", "lane-4"}, 4, policy(t, "/bin/true"))

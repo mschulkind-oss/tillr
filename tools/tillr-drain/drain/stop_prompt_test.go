@@ -423,6 +423,8 @@ func TestStopDuringRollingProofEndsPromptlyAndNextLoopResumesProof(t *testing.T)
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
 	clock := &manualClock{now: l.cfg.Now(), ticks: make(chan time.Time)}
 	steps := &blockingRollingSteps{started: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	l.cfg.Now = clock.Now
 	l.heartbeatClock = clock.heartbeat
 	l.cfg.Steps = steps
@@ -433,16 +435,34 @@ func TestStopDuringRollingProofEndsPromptlyAndNextLoopResumesProof(t *testing.T)
 	}
 	done := make(chan runOutcome, 1)
 	go func() {
-		res, err := l.Run(context.Background())
+		res, err := l.Run(ctx)
 		done <- runOutcome{res, err}
 	}()
-	<-steps.started
+	guard := time.NewTimer(hangGuard)
+	defer guard.Stop()
+	select {
+	case <-steps.started:
+	case out := <-done:
+		t.Fatalf("loop exited before starting rolling proof: %+v / %v", out.result, out.err)
+	case <-guard.C:
+		t.Fatal("rolling proof did not start")
+	}
 
 	requestSessionStop(t, f.storePath, 1)
 	clock.advance(PassInterval)
-	clock.ticks <- clock.Now()
-
-	out := <-done
+	var out runOutcome
+	// The loop can notice the stop before the manual heartbeat reaches it.
+	select {
+	case out = <-done:
+	case clock.ticks <- clock.Now():
+		select {
+		case out = <-done:
+		case <-guard.C:
+			t.Fatal("loop did not stop after the heartbeat")
+		}
+	case <-guard.C:
+		t.Fatal("loop neither accepted a heartbeat nor stopped")
+	}
 	if out.err != nil || out.result.Stop != StopOperatorStop {
 		t.Fatalf("stopped rolling loop answered %+v / %v, want operator-stop", out.result, out.err)
 	}

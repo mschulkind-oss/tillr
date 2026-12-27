@@ -147,26 +147,37 @@ func (l *Loop) nextWorkflowNode(ctx context.Context, d Decision) (int, error) {
 }
 
 func commandNodeHold(r *store.Reader, id string) (string, error) {
+	hold, err := readCommandNodeHold(r, id)
+	return hold.Reason, err
+}
+
+func readCommandNodeHold(r *store.Reader, id string) (internalplanner.CommandNodeHold, error) {
 	question, err := publishedOwnerQuestion(r, id)
 	if err != nil {
-		return "", err
+		return internalplanner.CommandNodeHold{}, err
 	}
 	if question {
 		// A published question is the planner's question-open (or question-removed)
 		// decision. An older workflow node must not replace the owner wait with a
 		// node retry, even when that node recorded failed rather than blocked.
-		return "", nil
+		return internalplanner.CommandNodeHold{}, nil
 	}
 	var node, outcome, runID string
 	err = r.QueryRow(`SELECT n.node_id,n.outcome,n.run_id FROM node_runs n JOIN runs r ON r.run_id=n.run_id
  WHERE n.item_id=? AND n.attempt=(SELECT MAX(attempt) FROM node_runs WHERE item_id=?)
  AND n.outcome IN ('failed','fault','refused','unjudged','repeating-call') ORDER BY n.rowid DESC LIMIT 1`, id, id).Scan(&node, &outcome, &runID)
 	if err == sql.ErrNoRows {
-		return unreadAnswerHold(r, id)
+		reason, err := unreadAnswerHold(r, id)
+		return internalplanner.CommandNodeHold{Reason: reason}, err
 	}
 	if err != nil {
-		return "", err
+		return internalplanner.CommandNodeHold{}, err
 	}
+	reason, err := commandNodeHoldReason(r, id, node, outcome, runID)
+	return internalplanner.CommandNodeHold{Reason: reason, RunID: runID}, err
+}
+
+func commandNodeHoldReason(r *store.Reader, id, node, outcome, runID string) (string, error) {
 	var released bool
 	if err := r.QueryRow(
 		`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`,
@@ -327,7 +338,7 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 	// A successful harness with a missing declared file is not a failed task.
 	// Read the refusal for this producer, not the last sibling to finish.
 	var step string
-	err = r.QueryRow(`SELECT json_extract(payload,'$.step') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&step)
+	err := r.QueryRow(`SELECT json_extract(payload,'$.step') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&step)
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}

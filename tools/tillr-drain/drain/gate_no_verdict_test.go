@@ -46,6 +46,27 @@ func (s *noVerdictSteps) gatesOf(itemID string) []Candidate {
 	return out
 }
 
+type landingNoVerdictSteps struct {
+	*noVerdictSteps
+	storePath string
+}
+
+func (s *landingNoVerdictSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
+	st, err := store.Open(ctx, s.storePath, true)
+	if err != nil {
+		return LandOutcome{}, err
+	}
+	defer st.Close()
+	// A successful landing port leaves a receipt; otherwise recovery correctly
+	// sees a finished run with no durable outcome after the candidate is released.
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		return recordFixtureLanding(tx, c.ItemID, c.RunID, c.HeadSHA, 1)
+	}); err != nil {
+		return LandOutcome{}, err
+	}
+	return LandOutcome{Result: LandLanded}, nil
+}
+
 // A gate that answers "error" reached no verdict, so nothing about the candidate was
 // judged. The loop gives the same binding one automatic retry -- same commit, same lane --
 // with no operator, no retry authorization and no count. A second inconclusive answer
@@ -53,7 +74,7 @@ func (s *noVerdictSteps) gatesOf(itemID string) []Candidate {
 func TestGateNoVerdictRegatesTheSameCandidate(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	steps := &noVerdictSteps{errors: 1}
-	l.cfg.Steps = steps
+	l.cfg.Steps = &landingNoVerdictSteps{noVerdictSteps: steps, storePath: f.storePath}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]'`)
 		return err
