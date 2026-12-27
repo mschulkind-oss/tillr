@@ -7,11 +7,52 @@ summary: "Verify post-relaunch recovery, keep ordinary work independent of trunk
 
 # Drain recovery plan
 
-Revision 6 records the owner-approved long-term recovery plan. M1 foundations are complete: red-trunk
-independence is established, the 15-minute timer is deleted, the true milestone cutoff is in force,
-and Wave 1 is the source of truth (SoT). The old dated observations below are historical baselines,
-not a current live readback. Do not treat their unresolved checkboxes as current operational status.
-For live drain inspection, use the [operating manual](../reference/whale-operating-manual.md).
+Revision 7 (2026-12-27) supersedes the Pillar 1 receipt-only closure plan with the owner-mandated
+**Exact-Selector Trunk Recovery Plan** below, after cold audit `8fcdf270` proved that production
+dispatch (`PlanRedReproof` + `heavy_loop.go:335–365`) still launched the full 6-shard
+`go-test-tillr-drain` suite instead of exact failing named selectors. Revision 6's five-pillar
+long-term plan remains below for Pillars 2–5. The old dated observations below are historical
+baselines, not a current live readback. For live drain inspection, use the
+[operating manual](../reference/whale-operating-manual.md).
+
+## Exact-Selector Trunk Recovery Plan (Revision 7, Owner-Approved 2026-12-27)
+
+**Non-negotiable owner contract (zero exceptions):**
+- Never freeze `main` or pause ordinary landings to finish a full-suite proof.
+- When a heavy check fails, extract and persist the complete named failure inventory (`pass`, `fail`, `skip`, `timeout` + culprit + unexecuted).
+- In recovery mode, dispatch **only** the affected exact named red selectors — never substitute the parent suite (`go-test-tillr-drain`) when its red inventory is named.
+- Treat drain landings and out-of-band `main` commits identically.
+- The moment the last required named selector has a valid pass, close the parent suite watermark to **presumptive green** and advance `refs/tillr/green` immediately with **zero** second/full-suite run. Periodic heavy cadence exists solely for later rediscovery.
+- Verify the **deployed live process** (binary identity, `heavy-attempt.spec.json`, process argv, watermarks, `refs/tillr/green`), never just `HEAD`.
+
+### Live Status Matrix (`Code` vs `Deployed` vs `Observed`)
+
+| Step | Scope & Exact File Targets | Code | Deployed | Observed |
+|---|---|---|---|---|
+| **Step 1 — Complete named red inventory** | `tools/tillr-drain/internal/gatespans/heavy_go.go`, `tools/tillr-drain/internal/gatespans/heavy_steps.go` | pending | pending | pending |
+| **Step 2 — Exact named-selector recovery dispatch** | `tools/tillr-drain/heavyrun/red_reproof.go`, `tools/tillr-drain/internal/heavycadence/repairs.go`, `tools/tillr-drain/drain/heavy_loop.go` | pending | pending | pending |
+| **Step 3 — Presumptive green on last valid selector pass** | `tools/tillr-drain/heavyrun/watermarks.go`, `tools/tillr-drain/drain/heavy_loop.go`, `tools/tillr/heavy/status.go` | pending | pending | pending |
+| **Step 4 — Deployed process verification, last-seat alarms & honest summary** | Deployed `/workspace/.yolo/durable/bin/tillr-drain`, `heavy-attempt.spec.json`, `check-watermarks.json`, `refs/tillr/green`, fallback-alarm & `why --summary` acceptance tests | pending | pending | pending |
+
+### Step-by-Step Acceptance Criteria
+
+1. **Step 1 — Complete, named red inventory (`heavy_go.go`, `heavy_steps.go`).**
+   - Extract and persist exact per-test outcomes (`pass`, `fail`, `skip`, `timeout` + timeout culprit + unexecuted tests) from failed heavy gate artifacts, never collapsing a red suite to only a suite failure bit.
+   - **Pass:** A fixture with a failure and an interrupted/timed-out shard preserves completed verdicts, names the timeout culprit when known, and never counts skipped/unexecuted tests as passing. Missing evidence is reported as a bounded diagnosis, never a freeze or false green.
+2. **Step 2 — Exact named-selector reproof as primary recovery dispatch (`red_reproof.go`, `repairs.go`, `heavy_loop.go`).**
+   - Return an explicit recovery mode carrying exact named selectors, separate from periodic heavy cadence and diagnostic discovery.
+   - Do not admit the parent suite as a substitute when its red inventory is named.
+   - Consume qualifying landing receipts first; use `JudgeRequired` for remaining affected exact selectors identically for drain landings and out-of-band commits.
+   - **Pass:** Driving the real loop with a red suite and multiple named obligations records child requests for **exact selectors only**, **never invokes the parent suite command** in recovery mode, and allows unrelated ordinary work to land concurrently.
+3. **Step 3 — Presumptive green on the last valid selector pass, with zero second run (`watermarks.go`, `heavy_loop.go`, `status.go`).**
+   - Persist partial selector closure across moving `main` tips (do not erase a named obligation when an in-flight proof is superseded; carry evidence only when identity/impact rules support it, re-running only affected outstanding selectors otherwise).
+   - When the final required exact selector passes validly, close the parent suite watermark to presumptive green and advance `refs/tillr/green` immediately without a full-suite re-run.
+   - **Pass:** Simulated lane and out-of-band commits with tip movement between passes advance `refs/tillr/green` on the last valid selector pass with no freeze and no post-fix suite run; wrong-tree, no-test, timeout, and incomplete receipts cannot clear an obligation; a later ordinary cadence run can reopen red.
+4. **Step 4 — Verify the deployed process, last-seat-only alarms, and honest summary.**
+   - Roll the verified build live and inspect the deployed binary's identity, `.git/tillr-gate/heavy-attempt.spec.json`, live process argv, `check-watermarks.json`, and `refs/tillr/green` (fixing any single remaining red selector such as `TestWritingSessionAnswersFirstComment` through exact-selector recovery, not a full-suite freeze).
+   - Add acceptance fixtures proving fallback profile `backend-window` alarms fire **only** when the final fallback profile is unavailable (not on non-final fallbacks) and proving `why --summary` matches real lane occupancy.
+   - Keep profiling, storage compaction (`TILLR-557`), consumer-repo `D-OD8` (`TILLR-558`), and broader design-gap audits decoupled from green recovery.
+   - **Pass:** Independent cold audit confirms every step above against code, deployed binary, and live observed state.
 
 ## Current Recovery Streams
 
