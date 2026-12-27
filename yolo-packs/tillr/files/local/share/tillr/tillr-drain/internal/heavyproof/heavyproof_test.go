@@ -28,12 +28,6 @@ func TestHeavyIDsKeepsOrderAndIsNeverNil(t *testing.T) {
 	}
 }
 
-func TestCapDeferredByPrefersTheFixerList(t *testing.T) {
-	if CapDeferredBy(nil) != "" {
-		t.Fatal("nil hold names a fixer")
-	}
-}
-
 func TestItemExplicitlyLinksCheckNeedsAnExplicitLink(t *testing.T) {
 	if ItemExplicitlyLinksCheck("item-x", []string{"mentions chk in prose"}, "chk") {
 		t.Fatal("a prose mention linked the check")

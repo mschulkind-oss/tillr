@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
-	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
-	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/rewritehistory"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -187,9 +185,6 @@ func seedRewriteWaitingCandidate(t *testing.T, f refusalLoopFixture, tOld string
 			return err
 		}
 		if err := appendEffect(tx, candidateRetirementKind, c.runID, cand, now); err != nil {
-			return err
-		}
-		if err := appendEffect(tx, heavyproof.RedCapHeldKind, c.runID, internalplanner.RedCapHold{Root: f.root, Candidate: cand}, now); err != nil {
 			return err
 		}
 		advanced := work

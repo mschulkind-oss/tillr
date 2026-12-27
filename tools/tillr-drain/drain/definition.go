@@ -127,9 +127,6 @@ func definitionWork(d definition.Definition, work *pendingWork) *pendingWork {
 	if !holdEnabled(d, ReasonGateStallRerun) {
 		copy.GateStall = nil
 	}
-	if !holdEnabled(d, ReasonRedCap) {
-		copy.RedCapHold = nil
-	}
 	if !holdEnabled(d, ReasonTrunkPathDirty) {
 		copy.DirtyHold = nil
 	}

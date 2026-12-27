@@ -441,7 +441,6 @@ func pendingEligibility(work *pendingWork) gateland.Eligibility {
 		HasCandidate:        work.Candidate != nil,
 		Gated:               work.Gated,
 		HasDirtyHold:        work.DirtyHold != nil,
-		HasRedCapHold:       work.RedCapHold != nil,
 		HasRepairHold:       work.RepairHold != nil,
 		LaneReleased:        work.LaneReleased,
 		NeedsStage:          work.NeedsStage,

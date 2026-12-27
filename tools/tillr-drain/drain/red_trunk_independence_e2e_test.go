@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
-	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 	"os"
@@ -165,12 +163,6 @@ exit 1`)
 					if out, err := steps.Gate(ctx, c); err != nil || out.Outcome != GatePassed {
 						t.Fatalf("gate before hold: %+v / %v", out, err)
 					}
-					// Replay a legacy saved cap with red_cap still enabled. The
-					// live check reads pkg/, not the candidate's base.txt.
-					writeForkFile(t, filepath.Join(f.root, "config/tillr/gate-policy.json"), `{"red_cap":{"enabled":true,"landings":1,"minutes":1}}`)
-					if err := l.holdRedCap(ctx, c, &redcap.Hold{OverlappingChecks: []string{"suite-a"}, OverlappingPaths: []string{"base.txt"}}); !errors.Is(err, errRedCapHeld) {
-						t.Fatalf("save red cap: %v", err)
-					}
 				}
 				l = p.replacement(t, steps)
 			}
@@ -195,8 +187,14 @@ exit 1`)
 				t.Fatalf("pass: %q / %v", stop, err)
 			}
 			drainOwned(t, l, &outcome)
-			if got := readGateArgLines(t, log); len(got) != 1 || got[0] != "ordinary" {
-				t.Fatalf("required ordinary gate runs = %q", got)
+			// A saved red-cap event no longer holds the candidate, so the restarted pass
+			// gates it again; every other scenario runs the ordinary gate once.
+			wantRuns := 1
+			if scenario == "saved-red-cap" {
+				wantRuns = 2
+			}
+			if got := readGateArgLines(t, log); len(got) != wantRuns || got[len(got)-1] != "ordinary" {
+				t.Fatalf("required ordinary gate runs = %q, want %d", got, wantRuns)
 			}
 			wantLand := scenario != "candidate-regression" && scenario != "foreign-tree"
 			fixtureWrite(t, f, func(tx *store.Tx) error {

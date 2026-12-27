@@ -323,7 +323,6 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 	}
 	defer s.Close()
 
-	at := l.cfg.Now().UTC()
 	var found []gateland.LandCandidate
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		works, err := readPending(r)
@@ -371,15 +370,6 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 			_, kind, _ := readItemStateAndKind(r, itemID)
 			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID], kind) {
 				continue
-			}
-			if work.RedCapHold != nil {
-				cap, err := work.RedCapHold.Current(ctx, r, at)
-				if err != nil {
-					return err
-				}
-				if cap != nil {
-					continue
-				}
 			}
 			if work.DirtyHold != nil {
 				paths, err := work.DirtyHold.Paths(ctx)
@@ -477,12 +467,6 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		work := works[itemID]
 		if !isCandidateLandEligible(work, runID) {
 			return nil
-		}
-		if work.RedCapHold != nil {
-			cap, err := work.RedCapHold.Current(claimCtx, r, at)
-			if err != nil || cap != nil {
-				return err
-			}
 		}
 		if work.DirtyHold != nil && preDirtyHold == nil {
 			return nil

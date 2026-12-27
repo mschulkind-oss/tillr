@@ -1262,7 +1262,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			row.WaitingOn = append(row.WaitingOn, d.QuestionID)
 		case (d.Reason == ReasonBackendClosed || strings.HasPrefix(d.Reason, ReasonBackendMissing) || d.BackendHoldCause != "") && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
-		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == ReasonFixerPackageBusy || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
+		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == ReasonFixerPackageBusy || d.Reason == "awaits-rewrite") && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
 		case (d.Reason == ReasonDiagnosisTicketHeld || d.Reason == ReasonDiagnosisFleetSuspended) && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, "diagnosis ticket "+d.DeferredBy)
@@ -3089,7 +3089,7 @@ func isLoopWideHold(reason string) bool {
 		ReasonBackendMissing:
 		return true
 	}
-	return strings.HasPrefix(reason, ReasonRedCap+": ") || strings.HasPrefix(reason, ReasonBackendMissing+": ")
+	return strings.HasPrefix(reason, ReasonBackendMissing+": ")
 }
 
 func parseIceboxReason(reason string) (title, roadmap string, ok bool) {

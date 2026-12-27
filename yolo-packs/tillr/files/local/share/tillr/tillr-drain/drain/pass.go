@@ -242,7 +242,7 @@ func pendingDecisionStoreOnly(r *store.Reader, work *pendingWork, at time.Time, 
 	var out pendingStoreDecision
 	out.sentinelInputs = &RunInputs{}
 	copyWork := *work
-	copyWork.RepairHold, copyWork.RedCapHold, copyWork.DirtyHold = nil, nil, nil
+	copyWork.RepairHold, copyWork.DirtyHold = nil, nil
 	var err error
 	out.decision, err = pendingDecisionInternal(r, &copyWork, at, out.sentinelInputs, nil, policy, shut, gates, exceptLane, exceptRunID, waiting, &out.reachedRepair, &out.reachedCandidate)
 	return out, err
@@ -266,18 +266,6 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 		}
 	}
 	if pre.reachedCandidate {
-		if work.RedCapHold != nil {
-			cap, err := work.RedCapHold.Current(context.Background(), nil, at)
-			if err != nil {
-				return Decision{}, err
-			}
-			if cap != nil {
-				hold := work.Decision
-				hold.From, hold.To, hold.Action, hold.Reason, hold.DeferredBy = "candidate", "", ActionHold, cap.Reason(), capDeferredBy(cap)
-				identifyDecision(&hold)
-				return hold, nil
-			}
-		}
 		if work.DirtyHold != nil {
 			paths, err := work.DirtyHold.Paths(context.Background())
 			if err != nil {
@@ -742,17 +730,6 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 	}
 	if reachedCandidate != nil {
 		*reachedCandidate = true
-	}
-	if work.RedCapHold != nil {
-		cap, err := work.RedCapHold.Current(context.Background(), r, at)
-		if err != nil {
-			return Decision{}, err
-		}
-		if cap != nil {
-			d.From, d.To, d.Action, d.Reason, d.DeferredBy = "candidate", "", ActionHold, cap.Reason(), capDeferredBy(cap)
-			identifyDecision(&d)
-			return d, nil
-		}
 	}
 	if work.DirtyHold != nil {
 		paths, err := work.DirtyHold.Paths(context.Background())
@@ -2099,7 +2076,7 @@ func writesOwnerConflict(d Decision) bool {
 
 func persistentHold(d Decision) bool {
 	return writesOwnerConflict(d) || strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") ||
-		strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") || strings.HasPrefix(d.Reason, ReasonRedCap+": ") ||
+		strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") ||
 		d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed
 }
 

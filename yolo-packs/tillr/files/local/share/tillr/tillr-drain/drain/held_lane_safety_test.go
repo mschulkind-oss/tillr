@@ -28,7 +28,6 @@ func TestRetainLaneHoldClasses(t *testing.T) {
 		{"held repair", errRepairHeld, false},
 		{"pending repair handoff", errRepairPending, true},
 		{"dirty trunk", errDirtyHeld, false},
-		{"red cap", errRedCapHeld, false},
 		{"rewritten trunk", errTrunkRewritten, false},
 		{"trunk acquitted", errTrunkAcquittedHeld, false},
 		{"post-gate backend window", errPostGateBackendHeld, false},
@@ -195,34 +194,6 @@ func TestHeldCandidateWorktreeDependentHoldsKeepLane(t *testing.T) {
 				t.Fatalf("kept lane changed to %s", got)
 			}
 		})
-	}
-}
-
-func TestIdleRedCapCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
-	t.Parallel()
-	f, l, c := heldCandidateFixture(t)
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		return appendEffect(tx, redCapHeldKind, c.RunID, redCapHold{Root: f.root, Candidate: c}, l.cfg.Now())
-	})
-	if err := l.releaseIdleHeldCandidates(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	reader := openFixture(t, f.storePath)
-	defer reader.Close()
-	if err := reader.ReadTx(context.Background(), func(r *store.Reader) error {
-		works, err := readPending(r)
-		if err != nil {
-			return err
-		}
-		if w := works[c.ItemID]; !w.LaneReleased || !w.Gated || w.Candidate.HeadSHA != c.HeadSHA {
-			t.Fatalf("red-cap release lost candidate or passing verdict: %+v", w)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := runGit(t, f.root, "rev-parse", "refs/tillr/runs/"+c.RunID+"^{commit}"); got != c.HeadSHA {
-		t.Fatalf("pin %s, want %s", got, c.HeadSHA)
 	}
 }
 

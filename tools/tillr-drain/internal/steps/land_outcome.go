@@ -1,7 +1,6 @@
 package steps
 
 import (
-	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-land/land"
 )
 
@@ -34,7 +33,6 @@ type LandOutcome struct {
 	TrunkAfter      string
 	RebaseTargetSHA string
 	LockObservation *LandObservation
-	RedCap          *redcap.Hold
 	Result          string
 	Reason          string
 	ConflictPaths   []string

@@ -138,9 +138,9 @@ func TestPendingLandingHoldsAreDefinitionScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Completes, d.Prerequisites = "hook", nil
-	original := &pendingWork{RepairHold: &repairHold{}, GateStall: &gateStallHold{}, RedCapHold: &redCapHold{}, DirtyHold: &dirtyHold{}, Gated: true}
+	original := &pendingWork{RepairHold: &repairHold{}, GateStall: &gateStallHold{}, DirtyHold: &dirtyHold{}, Gated: true}
 	got := definitionWork(d, original)
-	if got.RepairHold != nil || got.GateStall != nil || got.RedCapHold != nil || got.DirtyHold != nil || got.Gated {
+	if got.RepairHold != nil || got.GateStall != nil || got.DirtyHold != nil || got.Gated {
 		t.Fatalf("landing holds retained: %+v", got)
 	}
 	if original.RepairHold == nil || original.DirtyHold == nil || !original.Gated {

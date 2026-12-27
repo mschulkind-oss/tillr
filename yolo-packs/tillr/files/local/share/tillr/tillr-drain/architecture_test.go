@@ -139,7 +139,6 @@ var drainAllowlist = map[string]bool{
 	"quota_probe.go":              true,
 	"readmit.go":                  true,
 	"recovery.go":                 true,
-	"red_cap.go":                  true,
 	"refs.go":                     true,
 	"refusal.go":                  true,
 	"remote_sync.go":              true,

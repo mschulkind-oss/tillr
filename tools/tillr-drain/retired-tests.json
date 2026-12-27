@@ -539,6 +539,30 @@
     {
       "test": "TestWriteHoldsIsOneTransaction",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestCapDeferredByPrefersTheFixerList",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
+    },
+    {
+      "test": "TestIdleRedCapCandidateFromOlderLoopReleasesBeforePlanning",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
+    },
+    {
+      "test": "TestRedCapHoldLiftsWhenOverlappingChecksTurnGreen",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
+    },
+    {
+      "test": "TestRedCapRetainsCandidateAndLandsAfterFixerWithEveryOfferedLaneOccupied",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
+    },
+    {
+      "test": "TestRedCapSupersededCandidateSettlesWithoutGreenMovement",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
+    },
+    {
+      "test": "TestRedCapZeroStillReportsLandingsSinceGreen",
+      "reason": "removed with the red cap: the drain red-cap hold, its bridges and the drain.red-cap event are deleted, so the test has no subject"
     }
   ]
 }

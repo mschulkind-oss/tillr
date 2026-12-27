@@ -149,7 +149,6 @@ const (
 	ReasonPredecessorUnstaged        = drainmodel.ReasonPredecessorUnstaged
 	ReasonItemDefinitionFault        = drainmodel.ReasonItemDefinitionFault
 	ReasonStaleBase                  = drainmodel.ReasonStaleBase
-	ReasonRedCap                     = drainmodel.ReasonRedCap
 	ReasonRepairStagingFailed        = drainmodel.ReasonRepairStagingFailed
 	ReasonTrunkPathDirty             = drainmodel.ReasonTrunkPathDirty
 	ReasonTrunkUnproved              = drainmodel.ReasonTrunkUnproved

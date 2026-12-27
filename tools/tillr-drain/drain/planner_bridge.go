@@ -100,7 +100,6 @@ type (
 	dispatchStaged        = internalplanner.DispatchStaged
 	gateStallHold         = internalplanner.GateStallHold
 	dirtyHold             = internalplanner.DirtyHold
-	redCapHold            = internalplanner.RedCapHold
 	repairHold            = internalplanner.RepairHold
 	resumedSegment        = internalplanner.ResumedSegment
 	pendingWork           = internalplanner.PendingWork

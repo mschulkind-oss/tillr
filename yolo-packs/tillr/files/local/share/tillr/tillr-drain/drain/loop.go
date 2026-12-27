@@ -2224,7 +2224,7 @@ func (l *Loop) backOff(ctx context.Context) (bool, error) {
 func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneLease, at time.Time, result *LoopResult) (string, error) {
 	held := heldDetail(holds)
 	for _, d := range holds {
-		if strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") || strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") || strings.HasPrefix(d.Reason, ReasonRedCap+": ") {
+		if strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") || strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") {
 			result.Detail = held
 			if strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") && len(leases) == 0 {
 				if l.idleWait.detail != held {
@@ -7002,9 +7002,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		} else {
 			return "", false, err
 		}
-	}
-	if landed.Result == LandRefused && landed.Reason == ReasonRedCap {
-		return "", false, l.holdRedCap(ctx, candidate, landed.RedCap)
 	}
 	var questionRef, conflictStatus string
 	if candidate.BlockConflict != nil {
