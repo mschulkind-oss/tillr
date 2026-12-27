@@ -108,7 +108,8 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			return nil, err
 		}
 		if !nodeFailed {
-			runLinkMissing, err = isRunLinkMissingDesignHold(r, req.ItemID, req.RunID)
+			namedAwaitingRun := c.Status == "awaiting" && c.WaitingOn == "design" && c.DesignRunID == req.RunID
+			runLinkMissing, err = isRunLinkMissingDesignHold(r, req.ItemID, req.RunID, namedAwaitingRun)
 			if err != nil {
 				return nil, err
 			}
@@ -293,27 +294,42 @@ func operatorHoldOnDesignRun(r *store.Reader, req runhistory.RetryRequest, c ite
 }
 
 // isRunLinkMissingDesignHold answers whether runID is the terminal design run that left
-// the raised or awaiting conflict unclassified as run-link-missing. A blocked answer node
-// is the exact reported shape: it ended the run but neither refused nor landed, so the
-// retry supersedes that run and returns the conflict to the design seat.
-func isRunLinkMissingDesignHold(r *store.Reader, itemID, runID string) (bool, error) {
-	var latest string
-	err := r.QueryRow(
-		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
-		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
-		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
-	).Scan(&latest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, storelog.ReadFailure(err)
-	}
-	if latest != runID {
-		return false, nil
+// the conflict unclassified as run-link-missing. An awaiting conflict names its design run
+// directly; a raised conflict must still refer to the item's latest terminal run. A blocked
+// answer node is the reported shape: it ended without refusing or landing, so retry returns
+// the conflict to the design seat.
+func isRunLinkMissingDesignHold(r *store.Reader, itemID, runID string, namedAwaitingRun bool) (bool, error) {
+	if namedAwaitingRun {
+		var state string
+		err := r.QueryRow(`SELECT state FROM runs WHERE item_id = ? AND run_id = ?`, itemID, runID).Scan(&state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, storelog.ReadFailure(err)
+		}
+		if state != run.StateExited && state != run.StateFailedToStart && state != run.StateTimedOut {
+			return false, nil
+		}
+	} else {
+		var latest string
+		err := r.QueryRow(
+			`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+			  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+			itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+		).Scan(&latest)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, storelog.ReadFailure(err)
+		}
+		if latest != runID {
+			return false, nil
+		}
 	}
 	var outcome sql.NullString
-	err = r.QueryRow(
+	err := r.QueryRow(
 		`SELECT outcome FROM node_runs WHERE item_id=? AND run_id=? ORDER BY rowid DESC LIMIT 1`,
 		itemID, runID,
 	).Scan(&outcome)
