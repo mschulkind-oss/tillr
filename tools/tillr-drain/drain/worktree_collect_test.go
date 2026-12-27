@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -1893,6 +1894,109 @@ func TestWorktreeCollectKeepsUnfinishedAttemptScratchUnderLRUBound(t *testing.T)
 // TestWorktreeCollectPreservesObstacleScratchEvidence reproduces TILLR-475: an exited tooling
 // obstacle leaves nested, reusable evidence in its run scratch while the item waits on the hold.
 // Neither lru-bound whole-lane collection nor age-based per-run scratch GC may delete it.
+func TestGCObstacleProjectionUsesColdIncrementalAndSteadyStateReads(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	const itemID = "item-gc-obstacle-cache"
+	const firstRunID = "run-gc-obstacle-cache-a1-n1"
+	stageFixtureItemDir(t, f, itemID, firstRunID)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = ?`, itemID); err != nil {
+			return err
+		}
+		at := l.cfg.Now().UTC()
+		for i := 0; i < 256; i++ {
+			id := fmt.Sprintf("removed-item-%03d", i)
+			hold := obstacles.NewHold(id, "run-"+id, ObstacleTooling, nil, nil, "", nil)
+			if err := appendEffectOn(tx, obstacles.HeldKind, "item", id, hold, at); err != nil {
+				return err
+			}
+		}
+		hold := obstacles.NewHold(itemID, firstRunID, ObstacleTooling, map[string]string{
+			"COMMAND": "check gc cache", "EVIDENCE": "cold", "DETAIL": "cold",
+		}, nil, "", nil)
+		return appendEffectOn(tx, obstacles.HeldKind, "item", itemID, hold, at)
+	})
+
+	protect := func() (map[string]bool, int64, error) {
+		s, err := store.OpenRead(ctx, f.storePath)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer s.Close()
+		var protected map[string]bool
+		before := store.EventRowsRead()
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			declared, err := definition.ForReader(r)
+			if err != nil {
+				return err
+			}
+			protected, err = protectUnfinishedAttemptRunsIn(r, l, declared.Parsed,
+				map[string]*pendingWork{}, map[string]*pendingWork{}, map[string]bool{}, nil, nil)
+			return err
+		})
+		return protected, store.EventRowsRead() - before, err
+	}
+
+	protected, coldRows, err := protect()
+	if err != nil {
+		t.Fatalf("cold protectUnfinishedAttemptRunsIn: %v", err)
+	}
+	if !protected[itemID] {
+		t.Fatal("cold obstacle hold did not protect its active item")
+	}
+	if coldRows < 256 {
+		t.Fatalf("cold obstacle read = %d rows, want full historical seed", coldRows)
+	}
+
+	protected, steadyRows, err := protect()
+	if err != nil {
+		t.Fatalf("steady protectUnfinishedAttemptRunsIn: %v", err)
+	}
+	if !protected[itemID] {
+		t.Fatal("steady obstacle cache changed the active projection")
+	}
+	if steadyRows != 0 {
+		t.Fatalf("unchanged GC tick read %d event rows, want 0", steadyRows)
+	}
+
+	const secondRunID = "run-gc-obstacle-cache-a1-n2"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		hold := obstacles.NewHold(itemID, secondRunID, ObstacleTooling, map[string]string{
+			"COMMAND": "check gc delta", "EVIDENCE": "incremental", "DETAIL": "incremental",
+		}, nil, "", nil)
+		return appendEffectOn(tx, obstacles.HeldKind, "item", itemID, hold, l.cfg.Now().UTC())
+	})
+	protected, deltaRows, err := protect()
+	if err != nil {
+		t.Fatalf("incremental protectUnfinishedAttemptRunsIn: %v", err)
+	}
+	if !protected[itemID] {
+		t.Fatal("incremental obstacle hold did not protect its active item")
+	}
+	if deltaRows != 1 {
+		t.Fatalf("one appended obstacle event read %d rows, want 1", deltaRows)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, obstacles.ClearedKind, "item", itemID, obstacles.ClearPayload{
+			ItemID: itemID, RunID: secondRunID,
+		}, l.cfg.Now().UTC())
+	})
+	protected, clearRows, err := protect()
+	if err != nil {
+		t.Fatalf("cleared protectUnfinishedAttemptRunsIn: %v", err)
+	}
+	if protected[itemID] {
+		t.Fatal("cleared obstacle hold still protected its item")
+	}
+	if clearRows != 1 {
+		t.Fatalf("one appended obstacle clear read %d rows, want 1", clearRows)
+	}
+}
+
 func TestWorktreeCollectPreservesObstacleScratchEvidence(t *testing.T) {
 	ctx := context.Background()
 	f := newRefusalLoopFixture(t)

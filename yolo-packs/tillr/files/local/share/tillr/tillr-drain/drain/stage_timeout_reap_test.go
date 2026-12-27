@@ -150,6 +150,11 @@ func TestReapDeadAndExpiredReapsWedgedStageRunWithNoLivePID(t *testing.T) {
 		t.Fatalf("pipelineStart: %v", err)
 	}
 
+	// Warm the GC projection once; the later time-only expiry must still run without a new event.
+	if err := l.protectAttemptScratchRuns(context.Background(), map[string]bool{}); err != nil {
+		t.Fatalf("warm GC obstacle projection: %v", err)
+	}
+
 	// Before StageTimeout elapses, periodic reap must NOT evict the active stage.
 	beforeTimeout := time.UnixMilli(obs.StartedAtMS).UTC().Add(time.Minute)
 	reaped, err := l.reapDeadAndExpired(context.Background(), beforeTimeout, nil)
@@ -158,6 +163,11 @@ func TestReapDeadAndExpiredReapsWedgedStageRunWithNoLivePID(t *testing.T) {
 	}
 	if reaped {
 		t.Fatal("reapDeadAndExpired prematurely reaped step=stage before StageTimeout")
+	}
+
+	// A second unchanged GC projection read is independent of time-based reaping.
+	if err := l.protectAttemptScratchRuns(context.Background(), map[string]bool{}); err != nil {
+		t.Fatalf("repeat GC obstacle projection: %v", err)
 	}
 
 	// Past StageTimeout, periodic reap must reap the wedged stage cleanly.

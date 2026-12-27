@@ -349,17 +349,7 @@ func FirstLine(s string) string {
 // Read folds the obstacle-hold events and answers the currently active holds per item
 // together with each item's latest released obstacle-hold run id.
 func Read(r *store.Reader) (map[string]Hold, map[string]string, error) {
-	events, err := r.EventsOfKind(0,
-		HeldKind,
-		ClearedKind,
-		"item.update",
-		"run.allocate",
-		"drain.started",
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	return foldObstacleEvents(r, events)
+	return readCached(r)
 }
 
 // ReadForItems folds obstacle-hold events scoped to itemIDs and runIDs via events_by_object.
@@ -421,8 +411,10 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, m
 }
 
 func foldObstacleEvents(r *store.Reader, events []event.Event) (map[string]Hold, map[string]string, error) {
-	active := map[string]Hold{}
-	released := map[string]string{}
+	return foldObstacleEventsInto(r, map[string]Hold{}, map[string]string{}, events)
+}
+
+func foldObstacleEventsInto(r *store.Reader, active map[string]Hold, released map[string]string, events []event.Event) (map[string]Hold, map[string]string, error) {
 	for _, e := range events {
 		switch e.Kind {
 		case HeldKind:

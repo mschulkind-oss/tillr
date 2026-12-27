@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,6 +99,64 @@ func TestNewHoldFormatsEveryObstacleKind(t *testing.T) {
 				t.Fatalf("MoverText() = %q, want prefix %q and %q", mover, tc.wantMoverPref, tc.wantMoverSub)
 			}
 		})
+	}
+}
+
+func TestReadRebuildsCachedProjectionWhenStoreIsReset(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "reset.sqlite3")
+	appendHold := func(itemID, runID string) {
+		st, err := store.InitFixture(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = st.Close()
+		db, err := sql.Open("sqlite", "file:"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hold := NewHold(itemID, runID, "tooling", map[string]string{"COMMAND": runID}, nil, "", nil)
+		raw, err := json.Marshal(hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, ?, 'item', ?, ?)`,
+			1234, HeldKind, itemID, string(raw))
+		if closeErr := db.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	readActive := func() map[string]Hold {
+		rs, err := store.OpenRead(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Close()
+		var active map[string]Hold
+		if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			active, _, err = Read(r)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return active
+	}
+
+	appendHold("item-old", "run-old")
+	if active := readActive(); active["item-old"].RunID != "run-old" {
+		t.Fatalf("cold active = %v", active)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(path + suffix)
+	}
+	appendHold("item-new", "run-new")
+	active := readActive()
+	if len(active) != 1 || active["item-new"].RunID != "run-new" {
+		t.Fatalf("active after store reset = %v, want only item-new", active)
 	}
 }
 
