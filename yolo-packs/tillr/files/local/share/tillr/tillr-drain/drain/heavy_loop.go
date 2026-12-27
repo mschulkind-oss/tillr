@@ -1288,12 +1288,34 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		var done heavyrun.HeavyProofDone
 		if err == nil {
 			if !attached {
-				// Confirm we still want to proceed or wait on the detached supervisor.
+				purpose := "periodic-discovery"
+				if len(onlyRedChecks) > 0 {
+					purpose = "aggregate-reproof"
+				}
+				tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Info, "heavy.dispatch",
+					tlog.Str("purpose", purpose),
+					tlog.Str("tip", requested),
+					tlog.Bool("detached", true),
+					tlog.Int("selector_count", 0),
+					tlog.Str("selectors", ""),
+					tlog.Str("only_red_checks", strings.Join(onlyRedChecks, ",")),
+				)
 			}
 			done, err = l.awaitDetachedHeavyProof(heavyCtx, procSteps, handle)
 		}
 		if err == nil {
 			err = l.settleDetachedHeavyProof(heavyCtx, handle.dir, done)
+			runResult := "none"
+			if len(done.Attempt.Runs) > 0 {
+				runResult = done.Attempt.Runs[len(done.Attempt.Runs)-1].Result
+			}
+			tlog.Event(heavyCtx, tlog.DrainHeavy, tlog.Info, "heavy.settled",
+				tlog.Str("tip", requested),
+				tlog.Bool("detached", true),
+				tlog.Int("run_count", len(done.Attempt.Runs)),
+				tlog.Str("result", runResult),
+				tlog.Bool("interrupted", done.Interrupted),
+			)
 		}
 		if err == nil && len(done.Attempt.Runs) > 0 {
 			run := done.Attempt.Runs[len(done.Attempt.Runs)-1]
