@@ -126,7 +126,10 @@ func (ws *WatermarkState) reportReadFault(ctx context.Context) {
 }
 
 func invalidNamedPass(check HeavyCheck) bool {
-	return fixer.IsNamedGoTestSelector(check.CheckID) && check.Result == "pass" && !ValidNamedSelectorPass(check)
+	return fixer.IsNamedGoTestSelector(check.CheckID) &&
+		checkresult.Classify(checkresult.Observation{
+			Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+		}).Outcome == checkresult.Pass && !ValidNamedSelectorPass(check)
 }
 
 // SaveWatermarkCheck updates check-watermarks.json atomically for one completed check

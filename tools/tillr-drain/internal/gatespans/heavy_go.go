@@ -17,11 +17,32 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
-	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/subprocenv"
 )
+
+const goShardsInventoryOutEnv = "TILLR_GO_SHARDS_INVENTORY_OUT"
+
+type goInventoryRecord struct {
+	Kind      string            `json:"kind"`
+	Package   string            `json:"package,omitempty"`
+	Shard     int               `json:"shard,omitempty"`
+	Assigned  []string          `json:"assigned,omitempty"`
+	Tests     []goInventoryTest `json:"tests,omitempty"`
+	Diagnosis string            `json:"diagnosis,omitempty"`
+}
+
+type goInventoryTest struct {
+	Name    string `json:"name"`
+	Outcome string `json:"outcome"`
+}
+
+type goTestJSONEvent struct {
+	Action  string `json:"Action"`
+	Package string `json:"Package"`
+	Test    string `json:"Test"`
+}
 
 const (
 	GoTestAbsent  = "test not present at this commit"
@@ -103,7 +124,7 @@ func readGoInventory(path string) goInventory {
 		if ended || lines >= 100000 {
 			return inventory
 		}
-		var r shards.InventoryRecord
+		var r goInventoryRecord
 		if json.Unmarshal(scanner.Bytes(), &r) != nil {
 			return inventory
 		}
@@ -181,7 +202,7 @@ func saveGoJSONLogInventory(suite HeavyCheck, dest string) {
 		if !strings.HasPrefix(strings.TrimSpace(scanner.Text()), "{") {
 			continue
 		}
-		var event shards.TestEvent
+		var event goTestJSONEvent
 		if json.Unmarshal(scanner.Bytes(), &event) != nil || !goImport.MatchString(event.Package) || !goTestName.MatchString(event.Test) {
 			continue
 		}
@@ -207,16 +228,16 @@ func saveGoJSONLogInventory(suite HeavyCheck, dest string) {
 	defer out.Close()
 	encoder := json.NewEncoder(out)
 	for pkg, outcomes := range byPackage {
-		r := shards.InventoryRecord{Kind: "result", Package: pkg, Diagnosis: "shard assignments unavailable"}
+		r := goInventoryRecord{Kind: "result", Package: pkg, Diagnosis: "shard assignments unavailable"}
 		for name, outcome := range outcomes {
-			r.Tests = append(r.Tests, shards.InventoryTest{Name: name, Outcome: outcome})
+			r.Tests = append(r.Tests, goInventoryTest{Name: name, Outcome: outcome})
 		}
 		sort.Slice(r.Tests, func(i, j int) bool { return r.Tests[i].Name < r.Tests[j].Name })
 		if encoder.Encode(r) != nil {
 			return
 		}
 	}
-	_ = encoder.Encode(shards.InventoryRecord{Kind: "end"})
+	_ = encoder.Encode(goInventoryRecord{Kind: "end"})
 }
 
 func openRegularGoEvidence(path string) (*os.File, error) {

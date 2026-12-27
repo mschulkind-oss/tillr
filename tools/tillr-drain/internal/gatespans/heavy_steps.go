@@ -18,7 +18,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-gate/gate"
-	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -413,7 +412,7 @@ func judgeDeclaration(ctx context.Context, cfg HeavyJudgeConfig, dir, only, mode
 					}
 				}()
 				goInventoryOut = filepath.Join(inventoryDir, "tests.jsonl")
-				childEnv = append(childEnv, shards.InventoryOutEnv+"="+goInventoryOut)
+				childEnv = append(childEnv, goShardsInventoryOutEnv+"="+goInventoryOut)
 			}
 		}
 	}

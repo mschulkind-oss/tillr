@@ -148,7 +148,9 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 		case goTestSkipped:
 			return "error", check.Detail
 		}
-		if fixer.IsNamedGoTestSelector(id) && check.Result == "pass" && !heavyrun.ValidNamedSelectorPass(check) {
+		if fixer.IsNamedGoTestSelector(id) &&
+			checkresult.Classify(checkresult.Observation{Check: id, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass &&
+			!heavyrun.ValidNamedSelectorPass(check) {
 			return "error", "focused check did not complete: " + check.Detail
 		}
 		for _, path := range []string{check.LogRef, check.LogPath} {

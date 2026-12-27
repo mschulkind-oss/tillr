@@ -953,7 +953,9 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 	for _, check := range proof.checks {
 		id := check["check_id"]
 		receipt := HeavyCheck{CheckID: id, Result: check["result"], Detail: check["detail"]}
-		if id == "" || receipt.Result != "pass" || (fixer.IsNamedGoTestSelector(id) && !heavyrun.ValidNamedSelectorPass(receipt)) {
+		if id == "" ||
+			checkresult.Classify(checkresult.Observation{Check: id, Source: checkresult.HeavyCheckWord, Word: receipt.Result}).Outcome != checkresult.Pass ||
+			(fixer.IsNamedGoTestSelector(id) && !heavyrun.ValidNamedSelectorPass(receipt)) {
 			continue
 		}
 		ids = append(ids, id)
@@ -2413,7 +2415,7 @@ func (l *Loop) reconcileRedSelectors(ctx context.Context, tip, expectedTree stri
 				return err
 			}
 			status, reason = "settled", "exact selector passed on expected tree"
-		case check.Result == "fail" && !check.GoTimedOut && check.OutputReadError == "" && !check.GateFault:
+		case checkresult.Classify(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail && !check.GoTimedOut && check.OutputReadError == "" && !check.GateFault:
 			if err := l.recordExactSelectorVerdict(ctx, tip, check); err != nil {
 				return err
 			}

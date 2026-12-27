@@ -238,7 +238,9 @@ func readRedReproofAttempts(dir string) (map[string][]string, error) {
 
 // ValidNamedSelectorPass rejects receipts that did not actually finish the test.
 func ValidNamedSelectorPass(check HeavyCheck) bool {
-	return check.Result == "pass" && !check.GoTimedOut && !check.GateFault && check.OutputReadError == "" &&
+	return checkresult.Classify(checkresult.Observation{
+		Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result,
+	}).Outcome == checkresult.Pass && !check.GoTimedOut && !check.GateFault && check.OutputReadError == "" &&
 		check.UnboundPath == "" && check.CarriedRedFrom == "" && (check.Detail == "" || check.Detail == checkresult.DetailPassed)
 }
 

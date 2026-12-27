@@ -14,6 +14,16 @@ import (
 // can leave a useful prefix; absent results say nothing about whether tests ran.
 const InventoryOutEnv = "TILLR_GO_SHARDS_INVENTORY_OUT"
 
+const (
+	inventoryOutcomePass        = "pass"
+	inventoryOutcomeFail        = "fail"
+	inventoryOutcomeSkip        = "skip"
+	inventoryOutcomeTimeout     = "timeout"
+	inventoryOutcomeInterrupted = "interrupted"
+	inventoryOutcomeUnexecuted  = "unexecuted"
+	inventoryOutcomeUnknown     = "unknown"
+)
+
 type InventoryRecord struct {
 	Kind      string          `json:"kind"`
 	Package   string          `json:"package,omitempty"`
@@ -69,16 +79,16 @@ func writeShardInventory(f *os.File, pkg string, index int, names []string, even
 		}
 		switch ev.Action {
 		case "run":
-			state[ev.Test] = "interrupted"
-		case "pass", "skip", "fail", "timeout":
+			state[ev.Test] = inventoryOutcomeInterrupted
+		case inventoryOutcomePass, inventoryOutcomeSkip, inventoryOutcomeFail, inventoryOutcomeTimeout:
 			switch {
 			case strings.HasPrefix(ev.Output, fmt.Sprintf("%s shard %d test %s: ", pkg, index, ev.Test)) &&
-				((ev.Action == "timeout" && strings.HasSuffix(ev.Output, "hung test not identified\n")) ||
-					(ev.Action == "fail" && strings.HasSuffix(ev.Output, "recovery ended without a verdict\n"))):
+				((ev.Action == inventoryOutcomeTimeout && strings.HasSuffix(ev.Output, "hung test not identified\n")) ||
+					(ev.Action == inventoryOutcomeFail && strings.HasSuffix(ev.Output, "recovery ended without a verdict\n"))):
 				// Timeout recovery emits synthetic failure events for assignments that
 				// have no terminal evidence. They are not named test failures.
-				if state[ev.Test] != "interrupted" {
-					state[ev.Test] = "unexecuted"
+				if state[ev.Test] != inventoryOutcomeInterrupted {
+					state[ev.Test] = inventoryOutcomeUnexecuted
 				}
 			default:
 				state[ev.Test] = ev.Action
@@ -88,12 +98,12 @@ func writeShardInventory(f *os.File, pkg string, index int, names []string, even
 	if timedOut {
 		for name := range goTimeoutCulprits(se.Message) {
 			// test2json can synthesize a fail for a test active at process exit.
-			if state[name] != "pass" && state[name] != "skip" {
-				state[name] = "timeout"
+			if state[name] != inventoryOutcomePass && state[name] != inventoryOutcomeSkip {
+				state[name] = inventoryOutcomeTimeout
 			}
 			top, _, _ := strings.Cut(name, "/")
-			if state[top] != "pass" && state[top] != "skip" {
-				state[top] = "timeout"
+			if state[top] != inventoryOutcomePass && state[top] != inventoryOutcomeSkip {
+				state[top] = inventoryOutcomeTimeout
 			}
 		}
 		// The watchdog reports its running set even when testing never panicked.
@@ -101,8 +111,8 @@ func writeShardInventory(f *os.File, pkg string, index int, names []string, even
 			_, names, _ := strings.Cut(headline, "; running: ")
 			names, _, _ = strings.Cut(names, "; not completed: ")
 			for _, name := range strings.Split(names, ", ") {
-				if state[name] == "interrupted" {
-					state[name] = "timeout"
+				if state[name] == inventoryOutcomeInterrupted {
+					state[name] = inventoryOutcomeTimeout
 				}
 			}
 		}
@@ -110,14 +120,14 @@ func writeShardInventory(f *os.File, pkg string, index int, names []string, even
 	if err == nil || (se != nil && strings.Contains(se.Message, "invalid test report")) {
 		// In particular, an aggregate shared-cache hit has no per-test evidence.
 		for name, outcome := range state {
-			if outcome == "unexecuted" {
-				state[name] = "unknown"
+			if outcome == inventoryOutcomeUnexecuted {
+				state[name] = inventoryOutcomeUnknown
 			}
 		}
 	}
 	namedRed := false
 	for name, outcome := range state {
-		namedRed = namedRed || outcome == "timeout" || outcome == "fail"
+		namedRed = namedRed || outcome == inventoryOutcomeTimeout || outcome == inventoryOutcomeFail
 		r.Tests = append(r.Tests, InventoryTest{Name: name, Outcome: outcome})
 	}
 	switch {
