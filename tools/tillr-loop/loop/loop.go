@@ -871,20 +871,24 @@ func startLoopSpan(ctx context.Context, kind string, steps int) (context.Context
 	}
 }
 
+var loopDecisionByStatus = map[int][2]string{
+	ExitPass:     {"continue", "step-passed"},
+	ExitExternal: {"retry", "retryable-step"},
+	ExitStalled:  {"retry", "retryable-step"},
+}
+
 func execute(ctx context.Context, kind string, steps []Step, gateBin string, stdin io.Reader, stdout, stderr io.Writer) (status int) {
 	startLoopStart := time.Now()
 	ctx, span := startLoopSpan(ctx, kind, len(steps))
 	defer func() {
 		span.End(fmt.Sprintf("exit-%d", status))
 		action, reason := "stop", "completed"
-		if status == ExitExternal || status == ExitStalled {
-			action, reason = "retry", "retryable-step"
-		} else if status == ExitPass {
-			action, reason = "continue", "step-passed"
+		if d, ok := loopDecisionByStatus[status]; ok {
+			action, reason = d[0], d[1]
 		}
-		outcome := "ok"
-		if status != ExitPass {
-			outcome = "error"
+		outcome := "error"
+		if status == ExitPass {
+			outcome = "ok"
 		}
 		tlog.Event(ctx, tlog.LoopStepResult, tlog.Info, "loop.step.result", tlog.Int("cycle", 0), tlog.Str("step", kind), tlog.Str("kind", kind), tlog.Str("child_bin", ""), tlog.Int("attempt", 1), tlog.Int("exit_code", status), tlog.Int64("wait_ms", 0), tlog.DurMS("dur_ms", time.Since(startLoopStart)), tlog.Str("outcome", outcome))
 		tlog.Event(ctx, tlog.LoopDecision, tlog.Info, "loop.decision", tlog.Str("action", action), tlog.Str("reason_code", reason))
