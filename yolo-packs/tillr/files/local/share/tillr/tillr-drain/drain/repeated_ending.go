@@ -315,15 +315,9 @@ func recordSecondFailure(tx *store.Tx, sf *secondFailure, at time.Time) error {
 			return err
 		}
 		// Requests have no block by design; route them to design to amend or split
-		// via obstacle_amendment.go. A non-request item with no block has no design
-		// amendment route, so its repeated ending is held for the whale.
+		// via obstacle_amendment.go. Items without a block remain on the same typed
+		// design route so a missing seat becomes no-policy rather than a whale hold.
 		if !isRequest || sf.noDesignSeat || sf.forceOwner || c.DesignRunID != "" {
-			if !isRequest {
-				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
-			} else {
-				route := escalation.RouteEscalation(escalation.Input{Whale: whaleActive})
-				c.Status, c.WaitingOn, c.Mover = route.Status, route.WaitingOn, route.Mover
-			}
 			if isRequest {
 				if !strings.Contains(c.Text, "tillr drain retry") {
 					cmd, err := acceptedBuildRetryCommand(tx.Reader(), sf.itemID, sf.current)

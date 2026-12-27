@@ -4909,6 +4909,9 @@ plans:
 	if !purePass {
 		endCollect := l.startPassPhase("collect_worktrees")
 		l.runWorktreeCollection(ctx)
+		if !l.nonLanding {
+			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
+		}
 		endCollect()
 	}
 	// A saturated pass (every ready item waits on a busy berth, nothing can take one)

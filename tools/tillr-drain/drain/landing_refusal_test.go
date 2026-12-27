@@ -156,7 +156,11 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 				charges = append(charges, conflictCharge{i, i, drain.ReasonReturned})
 			}
 			budget.requireCharges(t, charges)
-			requireLandingConflictHold(t, f, steps.Now(), result, "item-landing", refusals[want-1].runID, want, trip, runhistory.CircuitBreakerReset{})
+			plannerReasons := []string{drain.ReasonNoPolicy}
+			if conflict {
+				plannerReasons = nil
+			}
+			requireLandingConflictHold(t, f, steps.Now(), result, "item-landing", refusals[want-1].runID, want, trip, runhistory.CircuitBreakerReset{}, plannerReasons...)
 			if conflict {
 				returned, restarted := stage.specs[1], stage.specs[3]
 				if returned.Returned == nil || returned.Returned.Cause != drain.RefusalConflict || restarted.Conflict != nil || restarted.Returned == nil || !restarted.Returned.Restart || refusals[0].fixRunID != "" {
