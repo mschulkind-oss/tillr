@@ -424,9 +424,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 					return err
 				}
 				c.DesignRunID = d.RunRequest.RunID
-				if err := l.routeEscalation(ctx, &c, false); err != nil {
-					return err
-				}
+				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
@@ -588,9 +586,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		} else if designNextActor(text) == DesignNextOwner || (d.Seat == "design" && obstacle.Kind == ObstacleOwner) {
 			if d.Seat == "design" {
 				c.DesignRunID = d.RunRequest.RunID
-				if err := l.routeEscalation(ctx, &c, false); err != nil {
-					return err
-				}
+				c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 				c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 			} else if hasDesignSeat {
 				c.Status, c.WaitingOn, c.Mover = "raised", "design", ""
@@ -616,9 +612,7 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			return err
 		}
 		c.DesignRunID = d.RunRequest.RunID
-		if err := l.routeEscalation(ctx, &c, false); err != nil {
-			return err
-		}
+		c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 		c.Text += "\n\nThe design seat returned an owner request without a committed Vantage OQ. The drain records a typed diagnosis hold; resolve it from settled documents or commit a contextualized OQ-* before retrying."
 	} else if repeatedAnsweredObstacle(previous, c, obstacle) {
 		if obstacle.Kind == ObstacleOwner || obstacle.Kind == ObstacleAccess {
