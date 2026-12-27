@@ -246,11 +246,37 @@ tillr-build *args:
     fi
     # `tillr-cli` builds the dispatcher named `tillr`; the shared library module of that name is
     # not a program, so it is built through its dependents rather than emitted here.
-    for module in tillr-cli tillr-drain tillr-gate tillr-item tillr-land tillr-loop tillr-run tillr-store tillr-trace tillr-view tillr-watch; do
-        [ -f "$work/source/tools/$module/go.mod" ] || continue
-        name="${module}"
+    #
+    # Every binary is keyed for the shared binary cache by the whole tools/ tree at the green
+    # commit, not one module's tree: sibling modules reach each other through `replace`
+    # directives (tools/tillr-store, tools/tillr-view and others), so one module's tree is not
+    # its full input. A missing tree id, or a missing Go toolchain version, disables the cache
+    # for that binary and it is rebuilt.
+    goos=$(go env GOOS)
+    goarch=$(go env GOARCH)
+    go_version=$(go version)
+    tools_sha=$(git -C "$work/source" rev-parse --verify --quiet "$green:tools" || true)
+    proof_hash=$(printf '%s' "$proof" | sha256sum | cut -d' ' -f1)
+    cache_dir="${TILLR_BIN_CACHE_DIR:-${GOCACHE:-$HOME/.cache/go-build}/tillr-bin-cache}"
+    telemetry="${TILLR_BUILD_LOG:-${GOCACHE:-$HOME/.cache/go-build}/tillr-build-telemetry.jsonl}"
+    workspace_json=$(printf '%s' "$PWD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    launch_id="${TILLR_LAUNCH_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+    export work proof green goos goarch go_version tools_sha proof_hash cache_dir telemetry workspace_json launch_id
+
+    # Best-effort: a telemetry line that cannot be written never fails the build.
+    log_build() {
+        { mkdir -p "$(dirname "$telemetry")" && printf '{"ts":"%s","binary":"%s","module_tree_sha":"%s","commit_sha":"%s","cgo_enabled":false,"trimpath":true,"result":"%s","duration_ms":%s,"workspace":"%s","launch_id":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$green" "$3" "$4" "$workspace_json" "$launch_id" >> "$telemetry"; } 2>/dev/null || true
+    }
+    export -f log_build
+
+    # One module: a cache hit copies the cached binary; otherwise go build -trimpath (so the
+    # build from $work/source shares the host GOCACHE with every other staging directory) and
+    # the result is stored for the next identical build.
+    build_one() {
+        set -euo pipefail
+        local module=$1 name tags="" key="" cached tmp result started
+        name="$module"
         [ "$module" = "tillr-cli" ] && name="tillr"
-        tags=""
         if [ "$module" = "tillr-view" ]; then
             # A view built without the tag serves the API and answers 404 for the UI with
             # "this binary carries no built front end". Embed the front end when there is one
@@ -262,8 +288,40 @@ tillr-build *args:
                 printf 'tillr-build: %s carries no front end in green %s; pass --web-dist to its serve face for external assets\n' "$name" "$green"
             fi
         fi
-        ( cd "$work/source/tools/$module" && CGO_ENABLED=0 go build -buildvcs=true $tags -ldflags "$proof" -o "$work/bin/$name" . )
+        if [ -n "$tools_sha" ] && [ -n "$go_version" ]; then
+            key=$(printf '%s\n' "$name" "$tools_sha" "$goos" "$goarch" "CGO_ENABLED=0" "$tags" "$go_version" "$green" "$proof_hash" | sha256sum | cut -d' ' -f1)
+        fi
+        cached="$cache_dir/$name-$key"
+        started=$(date +%s%3N)
+        if [ -n "$key" ] && [ -x "$cached" ] && cp "$cached" "$work/bin/$name" 2>/dev/null; then
+            result=cache_hit
+        else
+            ( cd "$work/source/tools/$module" && CGO_ENABLED=0 go build -trimpath -buildvcs=true $tags -ldflags "$proof" -o "$work/bin/$name" . )
+            result=rebuilt
+            if [ -n "$key" ] && mkdir -p "$cache_dir" 2>/dev/null; then
+                tmp="$cache_dir/.$name-$key.$$"
+                if cp "$work/bin/$name" "$tmp" 2>/dev/null && mv -f "$tmp" "$cached" 2>/dev/null; then
+                    :
+                else
+                    rm -f "$tmp"
+                fi
+            fi
+        fi
+        log_build "$name" "$tools_sha" "$result" "$(( $(date +%s%3N) - started ))"
+    }
+    export -f build_one
+
+    # At most four binaries build at once. A failed build makes xargs exit non-zero, which
+    # stops the install before the first rename.
+    modules=()
+    for module in tillr-cli tillr-drain tillr-gate tillr-item tillr-land tillr-loop tillr-run tillr-store tillr-trace tillr-view tillr-watch; do
+        [ -f "$work/source/tools/$module/go.mod" ] || continue
+        modules+=("$module")
     done
+    if ! printf '%s\n' "${modules[@]}" | xargs -P 4 -I{} bash -c 'build_one "$1"' _ {}; then
+        printf 'tillr-build: a binary failed to build; no program was installed\n' >&2
+        exit 1
+    fi
     # Keep the existing install untouched until every staged check passes. Each staged program
     # must run with --help, so a program that cannot start is refused before the first rename.
     for program in "$work/bin/"*; do
@@ -291,6 +349,13 @@ tillr-build *args:
         printf 'tillr-build: %s/%s\n' "$out" "${program##*/}"
     done
     printf 'tillr-build: prepend %s to PATH for the loop and its children: PATH=%s:$PATH\n' "$out" "$out"
+
+# Reconcile the tillr-build telemetry: total cache hits against rebuilds, duplicate rebuilds of one
+# (binary, module_tree_sha, cgo_enabled), and builds without -trimpath. `--strict` exits non-zero
+# when any of those is present. Pass `--log <file>` to read a log other than the default.
+[positional-arguments]
+tillr-build-audit *args:
+    @go run -C tools/tillr ./cmd/tillr-build-audit "$@"
 
 # Test, build and smoke the committed checkout before updating the live bin directory.
 [positional-arguments]
