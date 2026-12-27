@@ -3,5 +3,5 @@
 // recording, the failed-resume test, transport-error parsing and block sections.
 // The Decision- and Loop-bound wrappers stay in the drain package.
 //
-// tillr-arch: layer=5 imports=drainmodel,boundary,storelog,runhistory,policy,conflictcheck,steps,triage
+// tillr-arch: layer=5 imports=drainmodel,statedending,boundary,storelog,runhistory,policy,conflictcheck,steps,triage
 package desk

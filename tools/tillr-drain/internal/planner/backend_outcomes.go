@@ -172,9 +172,11 @@ func AnsweredByAnotherRule(rec run.Record, interrupted map[string]bool, byRun ma
 		}
 	}
 	// An exited workflow evaluator is judged from its verdict file, not its
-	// process footer. Its exit alone is not evidence that the backend is closed.
+	// process footer. Its normal exit alone is not evidence that the backend is closed,
+	// whereas a provider error or adapter fault is.
 	if decision.Workflow != nil && decision.NodeIndex >= 0 && decision.NodeIndex < len(decision.Workflow.Stages) {
-		if slot := flowgraph.EvaluatorSlot(decision.Workflow); slot != "" && decision.Workflow.Stages[decision.NodeIndex].ID == slot && rec.State == run.StateExited {
+		if slot := flowgraph.EvaluatorSlot(decision.Workflow); slot != "" && decision.Workflow.Stages[decision.NodeIndex].ID == slot &&
+			rec.State == run.StateExited && rec.EndCause != run.EndProviderError && rec.EndCause != run.EndAdapterFault {
 			return true
 		}
 	}

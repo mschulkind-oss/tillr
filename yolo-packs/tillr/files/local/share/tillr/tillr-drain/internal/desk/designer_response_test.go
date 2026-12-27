@@ -73,3 +73,52 @@ func TestFailedDesignerResumeReadsIsolatedNodeSession(t *testing.T) {
 		t.Fatalf("FailedDesignerResume() = (%v, %v), want (true, nil)", got, err)
 	}
 }
+
+func TestFailedDesignerResumeExcludesProviderTimeoutAndAdapterFault(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "stream")
+	if err := os.WriteFile(log, []byte("\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exit := 1
+	for _, tc := range []struct {
+		name string
+		rec  run.Record
+		want bool
+	}{
+		{
+			name: "pi stream idle timeout",
+			rec: run.Record{
+				State: run.StateExited, ExitCode: &exit, EndCause: run.EndProviderError,
+				ProviderError: "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)",
+				ArtifactRefs:  []run.ArtifactRef{{Kind: "log", Ref: log}},
+			},
+			want: false,
+		},
+		{
+			name: "adapter fault",
+			rec: run.Record{
+				State: run.StateExited, ExitCode: &exit, EndCause: run.EndAdapterFault,
+				AdapterFault: "adapter rejected the call",
+				ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: log}},
+			},
+			want: false,
+		},
+		{
+			name: "non-timeout provider error on resume still retries designer",
+			rec: run.Record{
+				State: run.StateExited, ExitCode: &exit, EndCause: run.EndProviderError,
+				ProviderError: "invalid resumed session state",
+				ArtifactRefs:  []run.ArtifactRef{{Kind: "log", Ref: log}},
+			},
+			want: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := FailedDesignerResume(ResumeFacts{DesignerReason: "resumed-warm"}, tc.rec)
+			if err != nil || got != tc.want {
+				t.Fatalf("FailedDesignerResume() = (%v, %v), want (%v, nil)", got, err, tc.want)
+			}
+		})
+	}
+}

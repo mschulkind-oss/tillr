@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
 )
 
@@ -127,6 +128,9 @@ func FailedDesignerResume(d ResumeFacts, rec run.Record) (bool, error) {
 	// so only the harness's explicit missing-conversation diagnostic counts here.
 	quotaTurn := rec.Resumed && d.QuotaSingleRun && !strings.HasPrefix(d.DesignerReason, "resumed-") && !workerTurn && !designTurn
 	if (!strings.HasPrefix(d.DesignerReason, "resumed-") && !workerTurn && !designTurn && !quotaTurn) || rec.ExitCode == nil || *rec.ExitCode == 0 || rec.State != run.StateExited {
+		return false, nil
+	}
+	if _, ok := statedending.IsProviderTimeoutRun(rec); ok || rec.EndCause == run.EndAdapterFault {
 		return false, nil
 	}
 	if (workerTurn || designTurn || quotaTurn) && rec.EndCause != run.EndNormalExit && !(infraTurn && rec.EndCause == run.EndProviderError) {

@@ -467,6 +467,33 @@ func (l *Loop) releaseRecoveredInfrastructureRepeatFaults(ctx context.Context) e
 	if err != nil {
 		return err
 	}
+	hasRepeat := false
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		faults, err := ReadItemFaults(tx)
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason == ReasonInfrastructureRepeat && f.RunID != "" {
+				hasRepeat = true
+				break
+			}
+		}
+		return nil
+	})
+	r.Close()
+	if err != nil || !hasRepeat {
+		return err
+	}
+	// Persist unsaved run.finish events before evaluating recovery so infraRecovery and
+	// latestItemBackendNonInfraSeq see the same outcomes as readInfrastructureClosedFrom.
+	if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
+		return err
+	}
+	r, err = store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
 	var candidates []infraRecoveredClear
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
 		var err error
@@ -630,7 +657,7 @@ func runFinishSeq(r *store.Reader, f ItemFault) (int64, error) {
 
 // infraRecovery returns the newest qualifying recovery evidence on the failure's backend.
 func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, afterSeq int64) (infraRecoveryEvidence, bool, error) {
-	returning, prior, err := infraPriorClears(r, f, failure)
+	returning, prior, err := infraPriorClears(r, f, failure, afterSeq)
 	if err != nil {
 		return infraRecoveryEvidence{}, false, err
 	}
@@ -714,8 +741,10 @@ func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, 
 
 // infraPriorClears reports whether an earlier matching automatic clear exists for this fault's
 // identity, and returns those clears so their digests can be refused. Only clears after the latest
-// non-drain clear of ReasonInfrastructureRepeat count, so an operator clear resets the guard.
-func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailure) (bool, []infraClearedFact, error) {
+// non-drain clear, landed/resolved-elsewhere repair clear, or intervening non-infrastructure run
+// for this item on this backend count, so an operator clear, a landed fix, or real item progress
+// resets the guard while cancelled investigations and back-to-back repeats stay guarded.
+func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailure, afterSeq int64) (bool, []infraClearedFact, error) {
 	rows, err := r.Query(`SELECT seq, payload FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq`, itemFaultClearedKind, f.ItemID)
 	if err != nil {
 		return false, nil, err
@@ -733,6 +762,8 @@ func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailur
 			Reason           string `json:"reason"`
 			By               string `json:"by"`
 			AutoClear        string `json:"auto_clear"`
+			BlockerItem      string `json:"blocker_item"`
+			Resolution       string `json:"resolution"`
 			Backend          string `json:"backend"`
 			Node             string `json:"node"`
 			Cause            string `json:"cause"`
@@ -743,7 +774,8 @@ func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailur
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return false, nil, err
 		}
-		if p.Reason == ReasonInfrastructureRepeat && p.By != "drain" {
+		if p.Reason == ReasonInfrastructureRepeat &&
+			(p.By != "drain" || (p.BlockerItem != "" && (p.Resolution == "landed" || p.Resolution == "resolved-elsewhere"))) {
 			boundary = seq
 		}
 		all = append(all, infraClearedFact{Seq: seq, By: p.By, AutoClear: p.AutoClear, Backend: p.Backend, Node: p.Node,
@@ -751,6 +783,13 @@ func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailur
 	}
 	if err := rows.Err(); err != nil {
 		return false, nil, err
+	}
+	interveningSeq, err := latestItemBackendNonInfraSeq(r, f.ItemID, failure.Backend, afterSeq)
+	if err != nil {
+		return false, nil, err
+	}
+	if interveningSeq > boundary {
+		boundary = interveningSeq
 	}
 	var prior []infraClearedFact
 	for _, c := range all {
@@ -770,6 +809,27 @@ func infraPriorClears(r *store.Reader, f ItemFault, failure infrastructureFailur
 		prior = append(prior, c)
 	}
 	return len(prior) > 0, prior, nil
+}
+
+// latestItemBackendNonInfraSeq returns the sequence of the newest non-infrastructure,
+// non-interrupted run.finish for itemID on backend strictly before beforeSeq.
+func latestItemBackendNonInfraSeq(r *store.Reader, itemID, backend string, beforeSeq int64) (int64, error) {
+	if itemID == "" || backend == "" || beforeSeq <= 0 {
+		return 0, nil
+	}
+	var seq int64
+	err := r.QueryRow(`SELECT COALESCE(MAX(e.seq), 0)
+ FROM events e
+ JOIN backend_outcomes o ON o.terminal_seq = e.seq
+ WHERE e.kind = ? AND e.seq < ?
+   AND o.closes = 0 AND o.class NOT IN (?, ?)
+   AND json_extract(e.payload, '$.item_id') = ?
+   AND json_extract(e.payload, '$.backend') = ?`,
+		run.FinishKind, beforeSeq, policy.AttemptInfrastructure, policy.AttemptInterrupted, itemID, backend).Scan(&seq)
+	if err != nil && strings.Contains(err.Error(), "no such table: backend_outcomes") {
+		return 0, nil
+	}
+	return seq, err
 }
 
 // infraRecoveryQualifies applies the D-OD21 guards to one passing probe. A changed-inputs probe is an

@@ -2,12 +2,16 @@ package drain
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -310,4 +314,200 @@ func TestProviderTimeoutStalledHoldClearsWhenBackendRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertInfrastructureRepeatHeld(t, f, "item-a", false)
+}
+
+// A concurrent non-infrastructure run.finish that has not yet been persisted to
+// backend_outcomes reopens ReadInfrastructureClosedFrom; releaseRecoveredInfrastructureRepeatFaults
+// must persist unsaved outcomes before evaluating recovery so the hold clears automatically
+// rather than leaving the fault open for retryItemFaultAdmissions to file an investigation.
+func TestProviderTimeoutStalledHoldClearsOnUnsavedBackendOutcomeWithoutAdmission(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	f, l := passFixture(t, "item-a")
+	admissionLoop(t, f, l)
+	ctx := context.Background()
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+
+	failed := providerTimeoutRecord("run-timeout-1", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, failed) })
+	if held, err := l.recordInfrastructureFailure(ctx, d, failed, ""); err != nil || !held {
+		t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+	}
+	if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+		t.Fatalf("RecordBackendOutcomes: %v", err)
+	}
+
+	// Another run finishes cleanly on the same backend, still unsaved in backend_outcomes.
+	recovered := run.Record{
+		RunID: "run-other-ok", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+		State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+		StartedAt: "2026-12-27T00:00:00Z", FinishedAt: "2026-12-27T00:01:00Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, recovered) })
+
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+	}
+	passStep(t, l)
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+	if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+		t.Fatalf("investigation count = %d, want 0 after automatic recovery on unsaved non-infra run.finish", n)
+	}
+}
+
+// Returning-fault history resets after an intervening non-infrastructure run for the item on
+// the same backend or after a landed/resolved-elsewhere repair clears the fault, while
+// cancelled investigations and immediate back-to-back recurrences stay guarded.
+func TestProviderTimeoutReturningBoundaryResetsOnInterveningRunAndLandedRepair(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	ctx := context.Background()
+
+	recordTimeout := func(t *testing.T, f refusalLoopFixture, l *Loop, d Decision, runID string) {
+		t.Helper()
+		rec := providerTimeoutRecord(runID, d.ItemID, d.LaneID, "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		if held, err := l.recordInfrastructureFailure(ctx, d, rec, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure(%s) = (%v, %v), want held", runID, held, err)
+		}
+	}
+	closingProbe := func(t *testing.T, f refusalLoopFixture, digest string) {
+		t.Helper()
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: digest,
+		})
+	}
+
+	t.Run("intervening non-infrastructure run resets returning boundary", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+
+		// First timeout auto-clears on a closing-outcome probe.
+		recordTimeout(t, f, l, d, "run-t1")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+
+		// The item completes a non-infrastructure run on the same backend.
+		okRec := run.Record{
+			RunID: "run-ok", ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+			StartedAt: "2026-12-27T00:00:00Z", FinishedAt: "2026-12-27T00:01:00Z",
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, okRec) })
+
+		// A later timeout after real progress is a fresh episode and clears on a closing-outcome probe.
+		recordTimeout(t, f, l, d, "run-t2")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+	})
+
+	t.Run("landed repair clear resets boundary while cancelled repair and back-to-back repeat stay guarded", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+
+		// First timeout auto-clears.
+		recordTimeout(t, f, l, d, "run-l1")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+
+		// Second immediate timeout is returning; an unchanged closing-outcome probe does not clear it.
+		recordTimeout(t, f, l, d, "run-l2")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+		// A cancelled investigation clear attributed to "drain" must NOT reset the returning boundary.
+		active, ok := faultOf(t, f, d.ItemID)
+		if !ok {
+			t.Fatal("expected active fault before cancelled clear")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return clearItemFaultWith(tx, active, time.Now().UTC(), "drain", map[string]any{
+				"blocker_item": "item-inv-cancelled",
+				"resolution":   "cancelled",
+			})
+		})
+		recordTimeout(t, f, l, d, "run-l3")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+		// A landed investigation clear attributed to "drain" DOES reset the returning boundary.
+		active, ok = faultOf(t, f, d.ItemID)
+		if !ok {
+			t.Fatal("expected active fault before landed clear")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return clearItemFaultWith(tx, active, time.Now().UTC(), "drain", map[string]any{
+				"blocker_item": "item-inv-landed",
+				"resolution":   "landed",
+			})
+		})
+		recordTimeout(t, f, l, d, "run-l4")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+
+		// An immediate back-to-back repeat after that post-repair clear stays guarded again.
+		recordTimeout(t, f, l, d, "run-l5")
+		closingProbe(t, f, "digest-1")
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+	})
+}
+
+// Terminal provider timeouts on a resumed desk run (with an empty log) or on a workflow
+// evaluator node must not be exempted by AnsweredByAnotherRule, so the backend closes and
+// automatic probing can reopen it.
+func TestProviderTimeoutClosesBackendForResumedDeskAndEvaluatorRuns(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	logPath := filepath.Join(t.TempDir(), "empty.log")
+	if err := os.WriteFile(logPath, []byte("\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deskRec := providerTimeoutRecord("run-desk-timeout", "item-a", "desk-escalation-ladder", "pi-high", timeoutMsg)
+	deskRec.ArtifactRefs = []run.ArtifactRef{{Kind: "log", Ref: logPath}}
+	byRun := map[string]*internalplanner.PendingWork{
+		deskRec.RunID: {Decision: internalplanner.Decision{ItemID: "item-a", DesignerReason: "resumed-warm"}},
+	}
+	if internalplanner.AnsweredByAnotherRule(deskRec, nil, byRun) {
+		t.Fatal("AnsweredByAnotherRule = true for resumed desk provider-timeout; want false so backend closes")
+	}
+
+	evalRec := providerTimeoutRecord("run-eval-timeout", "item-a", "lane-1", "pi-high", timeoutMsg)
+	wf := &workflow.Workflow{
+		Stages: []workflow.WorkflowStage{{ID: "review", Kind: "agent", Seat: "review", Access: "read-only"}},
+		Exit:   &workflow.WorkflowExit{EvaluatorSlot: "review"},
+	}
+	byRun[evalRec.RunID] = &internalplanner.PendingWork{
+		Decision: internalplanner.Decision{ItemID: "item-a", Workflow: wf, NodeIndex: 0},
+	}
+	if internalplanner.AnsweredByAnotherRule(evalRec, nil, byRun) {
+		t.Fatal("AnsweredByAnotherRule = true for evaluator provider-timeout; want false so backend closes")
+	}
+
+	// Normal evaluator exit (judged from its verdict file) stays exempted.
+	normalEval := run.Record{
+		RunID: evalRec.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: "pi-high",
+		State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+	}
+	if !internalplanner.AnsweredByAnotherRule(normalEval, nil, byRun) {
+		t.Fatal("AnsweredByAnotherRule = false for normal-exit evaluator; want true")
+	}
 }
