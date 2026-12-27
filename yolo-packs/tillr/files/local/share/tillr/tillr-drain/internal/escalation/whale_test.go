@@ -76,7 +76,7 @@ func TestPromoteWhaleBoundPromotesOnlyAfterBound(t *testing.T) {
 		if _, err := tx.Exec("INSERT INTO items(item_id,title,state,updated_at) VALUES('item-w','Work','in-queue',1)"); err != nil {
 			return err
 		}
-		return item.RecordConflict(tx, item.Conflict{ConflictID: "c", ItemID: "item-w", RunID: "r", Text: "needs a whale", WaitingOn: "whale", Status: "whale", Mover: "whale"}, start)
+		return item.RecordConflict(tx, item.Conflict{ConflictID: "c", ItemID: "item-w", RunID: "r", Text: TypedDiagnosisMarker, WaitingOn: "whale", Status: "whale", Mover: "whale"}, start)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestPromoteWhaleBoundSkipsTerminalItems(t *testing.T) {
 				ConflictID: "c-yeet",
 				ItemID:     itemID,
 				RunID:      "r-yeet",
-				Text:       "needs a whale",
+				Text:       TypedDiagnosisMarker,
 				WaitingOn:  Whale,
 				Status:     Whale,
 				Mover:      Whale,
@@ -158,7 +158,7 @@ func TestPromoteWhaleBoundSkipsTerminalItems(t *testing.T) {
 					ConflictID: "c-" + id,
 					ItemID:     id,
 					RunID:      "r-" + id,
-					Text:       "needs a whale",
+					Text:       TypedDiagnosisMarker,
 					WaitingOn:  Whale,
 					Status:     Whale,
 					Mover:      Whale,

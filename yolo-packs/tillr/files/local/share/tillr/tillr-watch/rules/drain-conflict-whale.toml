@@ -4,14 +4,14 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["item.conflict"]
+events = ["item.conflict", "whale.escalation"]
 projections = ["items", "charter"]
 
 [rule.when]
 group_by = "item_id"
 pattern = "predicate_match"
-match = 'event.status == "whale" and item.state != charter.closed and item.state not in charter.finished'
-clear_when = 'event.status != "whale"'
+match = 'event.kind == "item.conflict" and event.status == "whale" and item.state != charter.closed and item.state not in charter.finished'
+clear_when = '(event.kind == "item.conflict" and event.status != "whale") or (event.kind == "whale.escalation" and event.status == "open" and event.trigger == "conflict-whale" and not empty(event.conflict_id))'
 window = "24h"
 
 [rule.guidance]
@@ -20,7 +20,7 @@ check = [
   "Run tillr drain why {{subject}} --store <path> to read the conflict and prior escalation."
 ]
 do = [
-  "Answer with tillr drain retry --item {{subject}} --run {{event.run_id}} --by <who> --why <answer>, or amend/close the item; if no progress is made within 30m, drain:whaleBoundPromote promotes it to the owner."
+  "Answer with tillr drain retry --item {{subject}} --run {{event.run_id}} --by <who> --why <answer>, or amend/close the item."
 ]
 
 [rule.delivery]

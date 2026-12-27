@@ -238,8 +238,21 @@ func whyFace(args []string) int {
 		}
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var rootIDs []string
+		if itemID != "" {
+			snap, err := readRootBlockerSnapshot(r)
+			if err != nil {
+				return err
+			}
+			blockers = rootBlockers(snap, itemID)
+			for _, root := range blockers.Roots {
+				if root.Kind != "missing" {
+					rootIDs = append(rootIDs, root.ItemID)
+				}
+			}
+		}
 		var err error
-		answer, err = drain.WhyForItem(r, tick, policy, questions, itemID)
+		answer, err = drain.WhyForItem(r, tick, policy, questions, itemID, rootIDs...)
 		if err == nil {
 			if !fullQuestionDetail && usesDocumentPrereqs && *root != "" {
 				answer.OmittedDetails = []string{"document-sharing prerequisites (bounded default; use --questions-index or --questions-cmd for full optional detail)"}
@@ -254,13 +267,6 @@ func whyFace(args []string) int {
 		}
 		if err == nil && !*asJSON && itemID == "" {
 			err = landedCosts(r, &costs)
-		}
-		if err == nil && itemID != "" {
-			if snap, serr := readRootBlockerSnapshot(r); serr != nil {
-				err = serr
-			} else {
-				blockers = rootBlockers(snap, itemID)
-			}
 		}
 		if err == nil {
 			if absorbed, ok, rerr := heavy.LatestRewrite(r); rerr != nil {

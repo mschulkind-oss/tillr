@@ -196,18 +196,18 @@ func whyUnblockCommand(r *store.Reader, row WhyRow, storePath string, answeredOb
 
 // WhyForItem includes a named landed item without adding landed history to the
 // queue-wide report. When itemID is non-empty, it scopes event reads to the
-// named item, its dependencies/split family, and active lanes, falling back to
-// the full queue only when a runnable named item could lose a lane to an
-// unscoped higher-priority item.
-func WhyForItem(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, itemID string) (WhyAnswer, error) {
-	return whyInternal(r, tick, policy, questions, itemID, itemID != "")
+// named item, its dependencies and split family, the supplied blocker roots,
+// and active lanes. It falls back to the full queue only when a runnable
+// named item could lose a lane to an unscoped higher-priority item.
+func WhyForItem(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, itemID string, rootIDs ...string) (WhyAnswer, error) {
+	return whyInternal(r, tick, policy, questions, itemID, itemID != "", rootIDs...)
 }
 
 func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string) (WhyAnswer, error) {
 	return whyInternal(r, tick, policy, questions, namedItem, namedItem != "")
 }
 
-func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem string, policy *Policy) ([]itemRow, map[string]int, int, error) {
+func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem string, policy *Policy, rootIDs ...string) ([]itemRow, map[string]int, int, error) {
 	allFinished := def.AllFinished()
 	activeStates := drainmodel.ActiveItemStates(def.AllStates(), allFinished)
 	var placeArgs []any
@@ -256,6 +256,9 @@ func readScopedItemsForWhy(r *store.Reader, def definition.Definition, namedItem
 		}
 	}
 	add(namedItem)
+	for _, id := range rootIDs {
+		add(id)
+	}
 	for _, id := range overrideIDs(policy) {
 		add(id)
 	}
@@ -514,7 +517,7 @@ func idlePendingWork(r *store.Reader, works map[string]*pendingWork, leasedLanes
 	return idle, nil
 }
 
-func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool) (WhyAnswer, error) {
+func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string, scoped bool, rootIDs ...string) (WhyAnswer, error) {
 	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
 	if entries, err := item.ReadSyncSkippedRoadmapEntries(r); err != nil {
 		return answer, readFailure(err)
@@ -557,12 +560,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	var precomputedPlaces map[string]int
 	var totalOpen int
 	if scoped && namedItem != "" {
-		items, precomputedPlaces, totalOpen, err = readScopedItemsForWhy(r, def, namedItem, policy)
+		items, precomputedPlaces, totalOpen, err = readScopedItemsForWhy(r, def, namedItem, policy, rootIDs...)
 		if err != nil {
 			return answer, err
 		}
 	} else {
-		extraIDs := overrideIDs(policy)
+		extraIDs := append(overrideIDs(policy), rootIDs...)
 		if namedItem != "" {
 			extraIDs = append(extraIDs, namedItem)
 		}
@@ -861,7 +864,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 						}
 					}
 					if freeLanes <= totalOpen-len(items) {
-						return whyInternal(r, tick, policy, questions, namedItem, false)
+						return whyInternal(r, tick, policy, questions, namedItem, false, rootIDs...)
 					}
 				}
 				break
@@ -978,7 +981,7 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		if !ok {
 			continue
 		}
-		if lifecycleFor(def, it.Kind).IsFinished(it.State) && it.ItemID != namedItem {
+		if lifecycleFor(def, it.Kind).IsFinished(it.State) && it.ItemID != namedItem && !slices.Contains(rootIDs, it.ItemID) {
 			continue
 		}
 		// Some holds are planned with the next dispatch ordinal. Explain the

@@ -98,7 +98,7 @@ func (l *Loop) routeDesignCycleCeiling(ctx context.Context, c *item.Conflict, ma
 // routeDesignCycleCeilingTo routes as routeDesignCycleCeiling does, but buffers its report
 // line in reports so a caller inside a WriteTx callback emits it only after the commit.
 func (l *Loop) routeDesignCycleCeilingTo(ctx context.Context, c *item.Conflict, mark *designUnanswered, spent int, spend string, reports *reportBuffer) {
-	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, spent, spend) + "\n\n" + typedDiagnosisMarker + "; resolve it from settled documents before retrying."
+	c.Text += "\n\n" + designCycleCeilingQuestion(*c, *mark, spent, spend) + "\n\n" + escalation.TypedDiagnosisMarker + "; resolve it from settled documents before retrying."
 	c.Status, c.WaitingOn, c.Mover = "whale", "whale", "whale"
 	c.DesignRunID = mark.RunID
 	mark.Reraised = false

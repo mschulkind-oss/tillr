@@ -44,8 +44,7 @@ type blockerSnapshot struct {
 // RootBlocker is an item at the end of a chain of waits, with the path from the item asked
 // about. Kind is "root", "split-leaf" (a root that is a part of a split item) or "missing"
 // (an edge names an item the store does not carry). Reason and Mover are the planner's
-// answer for the item when it is one of the asked item's direct rows; they are empty for
-// deeper roots, which the planner does not evaluate.
+// answer for an existing root item.
 type RootBlocker struct {
 	ItemID string   `json:"item_id"`
 	Kind   string   `json:"kind"`

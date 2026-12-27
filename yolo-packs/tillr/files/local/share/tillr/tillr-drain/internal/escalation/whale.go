@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcache"
@@ -14,9 +15,19 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-// WhaleEscalationBound is how long a whale-held conflict may make zero progress
-// before drain:whaleBoundPromote hands it to the owner (whale_escalation_bound).
+// WhaleEscalationBound bounds the time a diagnosed whale conflict may wait
+// without progress before it returns to design.
 const WhaleEscalationBound = 30 * time.Minute
+
+// TypedDiagnosisMarker identifies conflicts already routed through drain diagnosis.
+const TypedDiagnosisMarker = "The drain records a typed diagnosis hold"
+
+// NeedsLegacyConflictRoute reports whether a conflict predates typed diagnosis routing.
+func NeedsLegacyConflictRoute(c item.Conflict) bool {
+	return c.ConflictID != "" && c.WaitingOn == Whale &&
+		(c.Status == Whale || c.Status == "raised" || c.Status == "awaiting") &&
+		!strings.Contains(c.Text, TypedDiagnosisMarker)
+}
 
 // Rung spellings a routed escalation carries.
 const (
@@ -107,9 +118,9 @@ func whaleActiveInQuerier(q watch.StateQuerier, table string) (bool, error) {
 	return attached, err
 }
 
-// PromoteWhaleBound is drain:whaleBoundPromote. It promotes every whale-held
-// conflict whose item has had no event for bound (WhaleEscalationBound when zero)
-// to the owner, and returns the promoted item ids. It writes only when one is due.
+// PromoteWhaleBound is drain:whaleBoundPromote. It returns diagnosed whale holds
+// to design when their items have had no event for the bound.
+// Legacy holds stay in place for the drain to verify or adopt their route.
 func PromoteWhaleBound(ctx context.Context, storePath string, now time.Time, bound time.Duration) ([]string, error) {
 	if storePath == "" {
 		return nil, nil
@@ -152,7 +163,7 @@ func PromoteWhaleBound(ctx context.Context, storePath string, now time.Time, bou
 		}
 		for _, c := range due {
 			cur := current[c.ItemID]
-			if cur.ConflictID != c.ConflictID || cur.Status != Whale || cur.WaitingOn != Whale {
+			if cur.ConflictID != c.ConflictID || cur.Status != Whale || cur.WaitingOn != Whale || NeedsLegacyConflictRoute(cur) {
 				continue
 			}
 			finished, err := itemFinishedOrMissing(tx.Reader(), declared.Parsed, hasKind, c.ItemID)
@@ -196,7 +207,7 @@ func dueWhaleConflicts(r *store.Reader, now time.Time, bound time.Duration) ([]i
 	var due []item.Conflict
 	for _, id := range ids {
 		c := conflicts[id]
-		if c.Status != Whale || c.WaitingOn != Whale {
+		if c.Status != Whale || c.WaitingOn != Whale || NeedsLegacyConflictRoute(c) {
 			continue
 		}
 		finished, err := itemFinishedOrMissing(r, declared.Parsed, hasKind, id)
