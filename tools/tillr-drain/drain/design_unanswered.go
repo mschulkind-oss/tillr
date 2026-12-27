@@ -2,6 +2,8 @@ package drain
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -34,13 +36,17 @@ func (l *Loop) settleUnansweredDesignRuns(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		rows, err := readItems(r)
-		if err != nil {
-			return err
-		}
-		items := map[string]itemRow{}
-		for _, row := range rows {
-			items[row.ItemID] = row
+		// Only conflicts can produce findings below. Read their item states with a
+		// narrow projection instead of decoding every item's allowed-path fence.
+		items := make(map[string]itemRow, len(conflicts))
+		for id := range conflicts {
+			var state string
+			err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state)
+			if err == nil {
+				items[id] = itemRow{ItemID: id, State: state}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 		faults, err := ReadItemFaults(r)
 		if err != nil {

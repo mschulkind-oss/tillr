@@ -2118,6 +2118,10 @@ func (p *planner) planItems(items []ItemRow, edges map[string][]itemEdge, faults
 					}
 					if exhausted {
 						decision.Action, decision.Reason, decision.From, decision.To = drainmodel.ActionHold, gatespans.ReasonGateNoVerdict, "candidate", ""
+						// The candidate is parked until an explicit re-gate or a changed
+						// binding. Do not retain its former lane on the hold decision:
+						// later passes would otherwise reclaim and release that lane.
+						decision.LaneID = ""
 						identifyDecision(&decision)
 					}
 					return nil

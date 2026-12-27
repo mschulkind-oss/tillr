@@ -157,6 +157,17 @@ func raisedForDesign(t *testing.T, f refusalLoopFixture, l *Loop, design, want s
 	}
 }
 
+func TestSettleUnansweredDesignRunsDoesNotDecodeAllItemFences(t *testing.T) {
+	f, l := designConflictFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths='not-json' WHERE item_id='item-a'`)
+		return err
+	})
+	if err := l.settleUnansweredDesignRuns(context.Background()); err != nil {
+		t.Fatalf("settling conflicts decoded an unrelated/full-table item fence: %v", err)
+	}
+}
+
 func TestAwaitingDesignRunSettlesWhenLaterPendingHistoryOwnsItem(t *testing.T) {
 	f, l := designConflictFixture(t)
 	design := endDesignRun(t, f, l, RefusalGate)

@@ -12,6 +12,39 @@ import (
 // a run the whale must resolve, so it opens no whale escalation. An item the scope
 // admits still opens one. A run-live hold opens none even when it carries the breaker
 // generation of a retry-circuit-breaker item whose mechanic run is still executing.
+func TestWhaleEscalationDoesNotFullScanInsideWriteTransaction(t *testing.T) {
+	f, l := passFixture(t, "breaker-item")
+	ctx := t.Context()
+	const id = "breaker-item"
+	var p plannedApplication
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		r := tx.Reader()
+		states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{id})
+		if err != nil {
+			return err
+		}
+		d := Decision{ItemID: id, Action: ActionHold, Reason: ReasonRetryCircuitBreaker}
+		generation := states[id].Reset
+		d.BreakerGeneration = &generation
+		p.decision = d
+		p.version, err = inputVersion(r, d)
+		return err
+	})
+	// Warm the read-only eligibility snapshot before measuring the reconciliation.
+	fixtureRead(t, f, func(r *store.Reader) error {
+		_, err := readPendingHistoryStateCached(r)
+		return err
+	})
+	cache := pausedJudgeEligibleCacheFor(f.storePath)
+	before := cache.fullScans.Load()
+	if err := l.reconcileWhaleEscalations(ctx, []plannedApplication{p}, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cache.fullScans.Load() - before; got != 0 {
+		t.Fatalf("reconciliation performed %d paused-judge full scans after warming read-only cache, want 0", got)
+	}
+}
+
 func TestWhaleEscalationOpensOnlyForItemsInsideDispatchScope(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

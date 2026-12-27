@@ -67,10 +67,37 @@ func (l *Loop) reconcileWhaleEscalations(ctx context.Context, plans []plannedApp
 		return err
 	}
 	defer s.Close()
-	return l.writeTx(ctx, s, func(tx *store.Tx) error { return reconcileWhaleEscalations(tx, plans, at) })
+	// inputVersion folds pending history and paused-judge eligibility. Read and
+	// cache those facts before acquiring SQLite's write lock; never run the full
+	// eligibility scan as part of the escalation write transaction.
+	eligible := make([]plannedApplication, 0, len(plans))
+	var folds versionFolds
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		folds, err = readVersionFolds(r)
+		if err != nil {
+			return err
+		}
+		for _, p := range plans {
+			if p.finished || whaleEscalationTrigger(p.decision) == "" {
+				continue
+			}
+			version, err := inputVersionFrom(r, p.decision, folds)
+			if err != nil {
+				return err
+			}
+			if version == p.version {
+				eligible = append(eligible, p)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return l.writeTx(ctx, s, func(tx *store.Tx) error { return reconcileWhaleEscalations(tx, eligible, folds, at) })
 }
 
-func reconcileWhaleEscalations(tx *store.Tx, plans []plannedApplication, at time.Time) error {
+func reconcileWhaleEscalations(tx *store.Tx, plans []plannedApplication, folds versionFolds, at time.Time) error {
 	r := tx.Reader()
 	candidates := map[string]plannedApplication{}
 	var ids []string
@@ -166,7 +193,7 @@ func reconcileWhaleEscalations(tx *store.Tx, plans []plannedApplication, at time
 		if heldByScope != "" {
 			continue
 		}
-		version, err := inputVersion(r, d)
+		version, err := inputVersionFrom(r, d, folds)
 		if err != nil {
 			return err
 		}

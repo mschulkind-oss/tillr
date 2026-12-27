@@ -241,6 +241,25 @@ func TestGateNoVerdictStopsAfterOneRetry(t *testing.T) {
 			t.Errorf("gate binding = %s..%s, want %s..%s", got.BaseSHA, got.HeadSHA, candidate.BaseSHA, candidate.HeadSHA)
 		}
 	}
+	var heldEpoch int64
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT lease_epoch FROM lanes WHERE lane_id=?`, candidate.LaneID).Scan(&heldEpoch)
+	})
+	for i := 0; i < 3; i++ {
+		if _, err := l.Run(context.Background()); err != nil {
+			t.Fatalf("stable held pass %d: %v", i+1, err)
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var got int64
+		if err := r.QueryRow(`SELECT lease_epoch FROM lanes WHERE lane_id=?`, candidate.LaneID).Scan(&got); err != nil {
+			return err
+		}
+		if got != heldEpoch {
+			t.Errorf("held gate-no-verdict lane epoch advanced from %d to %d across stable passes (gate attempts now %d)", heldEpoch, got, len(steps.gatesOf("item-a")))
+		}
+		return nil
+	})
 
 	fixtureRead(t, f, func(r *store.Reader) error {
 		faults, err := ReadItemFaults(r)

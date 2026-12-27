@@ -814,6 +814,14 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 			return nil
 		}
+		// An exhausted no-verdict binding is parked by the planner. Do not claim
+		// an examination lease for it here: claim-settle would otherwise toggle
+		// the lane free/leased on every sync tick despite the stable hold.
+		if exhausted, err := gateNoVerdictExhausted(r, work.Candidate); err != nil {
+			return err
+		} else if exhausted {
+			return nil
+		}
 		if policy := l.currentPolicy(); policy != nil {
 			shut, err := readQuotaShutBackendsFrom(r, at, policy, byRun)
 			if err != nil {
