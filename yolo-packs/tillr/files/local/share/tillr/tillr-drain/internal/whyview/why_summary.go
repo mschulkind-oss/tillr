@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
@@ -28,6 +29,19 @@ type WhyCachedSummary struct {
 	Buckets       map[holdrules.Bucket]int `json:"buckets"`
 	HoldsByReason []WhyHoldReason          `json:"holds_by_reason"`
 	Running       []WhyRunningItem         `json:"running"`
+	Maintenance   WhyMaintenanceSummary    `json:"maintenance"`
+	DominantFault *WhyFaultCause           `json:"dominant_fault"`
+	LeaseChurn    WhyLeaseChurn            `json:"lease_churn"`
+}
+
+// leaseChurnWarnEpoch is the lease_epoch at which a lane is reported as churning between
+// free and leased. lease_epoch counts every lease, so this is a cumulative signal.
+const leaseChurnWarnEpoch = 100
+
+// WhyLeaseChurn counts lanes whose cumulative lease_epoch reached leaseChurnWarnEpoch.
+type WhyLeaseChurn struct {
+	Lanes    int   `json:"lanes"`
+	MaxEpoch int64 `json:"max_lease_epoch"`
 }
 
 type WhyCapacity struct {
@@ -65,6 +79,22 @@ type WhyRunningItem struct {
 	ElapsedMS *int64 `json:"elapsed_ms"`
 }
 
+// WhyMaintenanceSummary splits queued work into milestone items and auto-generated
+// maintenance items. Maintenance items are counted first, so an item is in at most one group.
+// OldestAgeMS is measured from items.updated_at.
+type WhyMaintenanceSummary struct {
+	MilestoneCount   int    `json:"milestone_count"`
+	MaintenanceCount int    `json:"maintenance_count"`
+	OldestAgeMS      *int64 `json:"oldest_maintenance_age_ms"`
+}
+
+// WhyFaultCause is the most common active item fault reason with one cached detail snippet.
+type WhyFaultCause struct {
+	Reason string `json:"reason"`
+	Count  int    `json:"count"`
+	Detail string `json:"detail"`
+}
+
 // ReadWhyCachedSummary observes live state and the persisted plan without computing a new plan.
 func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Time, expressDefault *int, all bool) (WhyCachedSummary, error) {
 	out := WhyCachedSummary{HoldsByReason: []WhyHoldReason{}, Running: []WhyRunningItem{}}
@@ -87,8 +117,8 @@ func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Tim
 	if err != nil {
 		return out, storelog.ReadFailure(err)
 	}
-	out.Buckets = readiness.QueueBuckets()
 	if plan != nil {
+		out.Buckets = readiness.QueueBuckets()
 		cacheStatus, ageMS, err := readiness.DispositionCacheStatus(r, now)
 		if err != nil {
 			return out, storelog.ReadFailure(err)
@@ -96,9 +126,15 @@ func ReadWhyCachedSummary(r *store.Reader, path string, now, presenceAt time.Tim
 		out.Disposition = &WhyDispositionSummary{InputSeq: plan.InputSeq, AgeMS: ageMS, Complete: plan.Complete, CacheStatus: cacheStatus}
 	}
 	if plan != nil || out.Cutoff != nil {
-		if err := out.readQueue(r, state.Cutoff, plan); err != nil {
+		if err := out.readQueue(r, state.Cutoff, plan, now); err != nil {
 			return out, storelog.ReadFailure(err)
 		}
+	}
+	if out.DominantFault, err = readDominantFault(r); err != nil {
+		return out, storelog.ReadFailure(err)
+	}
+	if out.LeaseChurn, err = readLeaseChurn(r); err != nil {
+		return out, storelog.ReadFailure(err)
 	}
 	return out, nil
 }
@@ -195,7 +231,7 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 	return nil
 }
 
-func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneCutoff, plan *readiness.QueueDisposition) error {
+func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneCutoff, plan *readiness.QueueDisposition, now time.Time) error {
 	items, err := readWhySummaryItems(r)
 	if err != nil {
 		return err
@@ -210,6 +246,7 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 	holds := map[string]*WhyHoldReason{}
 	cutoffTotal, cutoffAdmitted := 0, 0
 	for _, queued := range items {
+		out.Maintenance.add(queued.ItemID, queued.UpdatedAt, now)
 		pastCutoff := planner.MilestoneCutoffHoldWithMembership(cutoff, planner.ItemRow{
 			ItemID: queued.ItemID, Rank: queued.Rank, RoadmapMilestone: queued.RoadmapMilestone, Express: queued.Express,
 			IntakeSource: queued.IntakeSource, RepairKind: queued.RepairKind,
@@ -287,6 +324,7 @@ func (out *WhyCachedSummary) readQueue(r *store.Reader, cutoff *heavy.MilestoneC
 type whySummaryItem struct {
 	ItemID, Rank, RoadmapMilestone, State string
 	IntakeSource, RepairKind              string
+	UpdatedAt                             int64
 	Express, Active                       bool
 }
 
@@ -294,7 +332,7 @@ func readWhySummaryItems(r *store.Reader) ([]whySummaryItem, error) {
 	rows, err := r.Query(`WITH active_items AS MATERIALIZED (
 		SELECT DISTINCT item_id FROM runs WHERE state IN ('staged','running','stopping') AND item_id IS NOT NULL
 	)
-	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), i.state, COALESCE(i.express, 0), COALESCE(i.intake_source, ''), COALESCE(i.repair_kind, ''), a.item_id IS NOT NULL
+	SELECT i.item_id, COALESCE(i.rank, ''), COALESCE(i.roadmap_milestone, ''), i.state, COALESCE(i.express, 0), COALESCE(i.intake_source, ''), COALESCE(i.repair_kind, ''), i.updated_at, a.item_id IS NOT NULL
 	FROM items i LEFT JOIN active_items a ON a.item_id = i.item_id
 	WHERE i.state IN ('in-queue','blocked') ORDER BY i.item_id`)
 	if err != nil {
@@ -304,7 +342,7 @@ func readWhySummaryItems(r *store.Reader) ([]whySummaryItem, error) {
 	var items []whySummaryItem
 	for rows.Next() {
 		var item whySummaryItem
-		if err := rows.Scan(&item.ItemID, &item.Rank, &item.RoadmapMilestone, &item.State, &item.Express, &item.IntakeSource, &item.RepairKind, &item.Active); err != nil {
+		if err := rows.Scan(&item.ItemID, &item.Rank, &item.RoadmapMilestone, &item.State, &item.Express, &item.IntakeSource, &item.RepairKind, &item.UpdatedAt, &item.Active); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -318,4 +356,56 @@ func whyElapsedMS(now time.Time, atMS int64) *int64 {
 	}
 	elapsed := max(0, now.Sub(time.UnixMilli(atMS)).Milliseconds())
 	return &elapsed
+}
+
+// maintenanceRepairPrefixes are the item-id prefixes for auto-generated repair work.
+var maintenanceRepairPrefixes = []string{"heavy-repair-", "slow-check-", "defect-"}
+
+func isMaintenanceItem(itemID string) bool {
+	for _, prefix := range maintenanceRepairPrefixes {
+		if strings.HasPrefix(itemID, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// add folds one queued item into the milestone or maintenance group.
+func (m *WhyMaintenanceSummary) add(itemID string, updatedAtMS int64, now time.Time) {
+	if !isMaintenanceItem(itemID) {
+		m.MilestoneCount++
+		return
+	}
+	m.MaintenanceCount++
+	age := max(0, now.Sub(time.UnixMilli(updatedAtMS)).Milliseconds())
+	if m.OldestAgeMS == nil || age > *m.OldestAgeMS {
+		m.OldestAgeMS = &age
+	}
+}
+
+// readDominantFault returns the most common active item fault reason and one cached detail
+// snippet. Full detail text is kept out of the summary; the snippet is truncated.
+func readDominantFault(r *store.Reader) (*WhyFaultCause, error) {
+	var out WhyFaultCause
+	err := r.QueryRow(`SELECT reason, COUNT(*), MIN(detail) FROM active_item_faults
+		GROUP BY reason ORDER BY COUNT(*) DESC, reason ASC LIMIT 1`).Scan(&out.Reason, &out.Count, &out.Detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	const snippetLimit = 160
+	if len(out.Detail) > snippetLimit {
+		out.Detail = out.Detail[:snippetLimit] + "..."
+	}
+	return &out, nil
+}
+
+// readLeaseChurn reports lanes that have been leased and freed many times. It reads lanes,
+// which readCapacity already reads for the same summary.
+func readLeaseChurn(r *store.Reader) (WhyLeaseChurn, error) {
+	var out WhyLeaseChurn
+	err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(lease_epoch), 0) FROM lanes WHERE lease_epoch >= ?`, leaseChurnWarnEpoch).Scan(&out.Lanes, &out.MaxEpoch)
+	return out, err
 }

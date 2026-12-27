@@ -48,6 +48,8 @@ func whyFace(args []string) int {
 	asJSON := fs.Bool("json", false, "print JSON instead of text")
 	summary := fs.Bool("summary", false, "show live capacity and cached queue reasons without replanning (admitted items only when a cutoff is active)")
 	all := fs.Bool("all", false, "include items past the active cutoff in --summary")
+	cached := fs.Bool("cached", false, "with --json, print the cached summary shape from queue_disposition without replanning or walking worktrees")
+	recompute := fs.Bool("recompute", false, "with --json, force the full replan and worktree walk even when a cached plan exists")
 	fix := fs.Bool("fix", false, "print the one exact runnable unblock command for the named item")
 	aboveCutoff := fs.Bool("above-cutoff", false, "show only items admitted by the active milestone cutoff")
 	charterFlag := fs.String("charter", "", "charter name or bundle directory/definition path (overrides .tillr.toml [charter])")
@@ -73,6 +75,12 @@ func whyFace(args []string) int {
 	if *summary && (itemID != "" || *fix) {
 		return fail(drain.Usagef("why --summary reports the queue; use why [item] or why --fix [item] for item detail"))
 	}
+	if *cached && (!*asJSON || *summary || itemID != "" || *fix) {
+		return fail(drain.Usagef("why --cached needs --json and no --summary, item, or --fix"))
+	}
+	if *recompute && (!*asJSON || *cached || *summary || itemID != "" || *fix) {
+		return fail(drain.Usagef("why --recompute needs --json alone; --cached and --recompute cannot be combined"))
+	}
 	if *all && (!*summary || *aboveCutoff) {
 		return fail(drain.Usagef("why --all needs --summary and cannot be combined with --above-cutoff"))
 	}
@@ -86,7 +94,7 @@ func whyFace(args []string) int {
 		return fail(drain.Usagef("why needs --store <path>"))
 	}
 	ctx := context.Background()
-	if *summary {
+	if *summary || (*cached && *asJSON) {
 		return whySummaryFace(ctx, *path, *root, *now, *all, *asJSON)
 	}
 	if err := drain.CheckTrunkWorktree(ctx, *root); err != nil {

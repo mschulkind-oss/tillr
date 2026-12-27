@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/whyview"
+	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -76,9 +77,8 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 		}
 	}
 	ordinary, express := answer.Capacity.Ordinary, answer.Capacity.Express
-	fmt.Fprintf(w, "capacity: ordinary %d/%d occupied (%d workers, %d gating, %d reserved) | express %d/%d occupied (%d workers, %d gating, %d reserved) | %s | active alarms: %d\n",
-		ordinary.Occupied, ordinary.Limit, ordinary.Workers, ordinary.Examining, ordinary.Reserved,
-		express.Occupied, express.Limit, express.Workers, express.Examining, express.Reserved, loop, len(answer.Alarms))
+	fmt.Fprintf(w, "capacity: ordinary %s | express %s | %s | active alarms: %d\n",
+		whyPoolLine(ordinary), whyPoolLine(express), loop, len(answer.Alarms))
 	if c := answer.Cutoff; c != nil {
 		scope := "admitted items only"
 		if !c.AdmittedOnly {
@@ -95,7 +95,7 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 		}
 		fmt.Fprintf(w, "disposition: %s | input_seq: %d | age: %s | complete: %t | coverage: %d/%d in-queue (all)\n",
 			cacheState, d.InputSeq, whySummaryDuration(d.AgeMS), d.Complete, d.Covered, d.Total)
-		fmt.Fprint(w, "buckets (cached):")
+		fmt.Fprintf(w, "buckets (cached):")
 		for _, bucket := range holdrules.Buckets {
 			fmt.Fprintf(w, " %s=%d", bucket, answer.Buckets[bucket])
 		}
@@ -113,6 +113,15 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 	} else {
 		fmt.Fprintln(w, "disposition: unavailable (no cached plan yet)")
 	}
+	m := answer.Maintenance
+	fmt.Fprintf(w, "queue groups: milestone %d | maintenance %d (heavy-repair/slow-check/defect), oldest %s\n",
+		m.MilestoneCount, m.MaintenanceCount, whySummaryDuration(m.OldestAgeMS))
+	if c := answer.LeaseChurn; c.Lanes > 0 {
+		fmt.Fprintf(w, "warning: %d lane(s) churning free<->leased (lease_epoch >= 100, max %d)\n", c.Lanes, c.MaxEpoch)
+	}
+	if f := answer.DominantFault; f != nil {
+		fmt.Fprintf(w, "faulted: %d %s | %s\n", f.Count, f.Reason, f.Detail)
+	}
 	if len(answer.Running) > 0 {
 		fmt.Fprintln(w, "running:")
 		for _, r := range answer.Running {
@@ -123,6 +132,11 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 			fmt.Fprintf(w, "  %s  %s  %s\n", r.ItemID, seat, whySummaryDuration(r.ElapsedMS))
 		}
 	}
+}
+
+func whyPoolLine(p readiness.CapacityPool) string {
+	return fmt.Sprintf("%d/%d active (%d workers, %d gating), %d free, %d warm reserved",
+		p.Workers+p.Examining, p.Limit, p.Workers, p.Examining, max(0, p.Limit-p.Workers-p.Examining), p.Reserved)
 }
 
 func whySummaryDuration(ms *int64) string {

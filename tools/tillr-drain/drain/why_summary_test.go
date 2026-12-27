@@ -91,9 +91,10 @@ func TestWhyCachedSummaryCLI(t *testing.T) {
 		}
 		t.Logf("elapsed %s\n%s", elapsed, out)
 		for _, want := range []string{
-			"ordinary 1/3 active (2 idle) | express 1/2 active (1 idle) | loop live | active alarms:",
+			"capacity: ordinary 1/3 active (1 workers, 0 gating), 2 free, 0 warm reserved | express 0/2 active (0 workers, 0 gating), 2 free, 1 warm reserved | loop live | active alarms:",
+			"queue groups: milestone 11 | maintenance 0",
 			"cutoff: i | past-cutoff: 1 | admitted items only",
-			"input_seq: 7 | age: 45s | complete: false | coverage: 10/11 in-queue",
+			"input_seq: 7 | age: 45s | complete: false | coverage: 10/11 in-queue (all)",
 			"ready=1 waiting=4 deferred=1 needs-owner=1 faulted=1",
 			"4  blocked  [waiting]  wait-a, wait-b, wait-c",
 			"working  build  1m30s",
@@ -166,5 +167,23 @@ func seedWhyCachedSummary(t *testing.T, path string, fn func(*store.Tx) error) {
 	defer s.Close()
 	if err := s.WriteTx(t.Context(), fn); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWhyCachedJSONFlagRules(t *testing.T) {
+	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"))
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"why", "--cached", "--store", path, "--root", root},
+		{"why", "--cached", "--summary", "--json", "--store", path, "--root", root},
+		{"why", "--cached", "--json", "ready", "--store", path, "--root", root},
+		{"why", "--recompute", "--cached", "--json", "--store", path, "--root", root},
+	} {
+		if code, out := invoke(t, args...); code == 0 {
+			t.Fatalf("%v should be refused: %s", args, out)
+		}
+	}
+	if code, out := invoke(t, "why", "--cached", "--json", "--store", path, "--root", root); code != 0 {
+		t.Fatalf("--cached --json should succeed: %d %s", code, out)
 	}
 }

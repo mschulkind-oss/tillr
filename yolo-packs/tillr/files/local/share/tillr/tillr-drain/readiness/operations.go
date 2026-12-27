@@ -62,9 +62,6 @@ func DispositionCacheStatus(r *store.Reader, now time.Time) (string, *int64, err
 	if p == nil {
 		return "missing", nil, nil
 	}
-	if !p.Complete {
-		return "partial", nil, nil
-	}
 	var ageMS *int64
 	if p.ReadAtMS != 0 {
 		age := now.Sub(time.UnixMilli(p.ReadAtMS)).Milliseconds()
@@ -72,9 +69,12 @@ func DispositionCacheStatus(r *store.Reader, now time.Time) (string, *int64, err
 			age = 0
 		}
 		ageMS = &age
-		if age > int64(5*time.Minute/time.Millisecond) {
-			return "stale", ageMS, nil
-		}
+	}
+	if !p.Complete {
+		return "partial", ageMS, nil
+	}
+	if ageMS != nil && *ageMS > int64(5*time.Minute/time.Millisecond) {
+		return "stale", ageMS, nil
 	}
 	current, err := QueueDispositionCurrent(r, p.InputSeq)
 	if err != nil {

@@ -144,7 +144,7 @@ func TestWhySummaryMilestoneAdmissionAndBlockedItems(t *testing.T) {
 	}}
 	out := WhyCachedSummary{Cutoff: &WhyCutoffSummary{Name: "M2", AdmittedOnly: true}, Disposition: &WhyDispositionSummary{}, Buckets: map[holdrules.Bucket]int{}, HoldsByReason: []WhyHoldReason{}}
 	cutoff := &heavy.MilestoneCutoff{Kind: "milestone", Milestone: "M2", Target: "M2", Rank: "b"}
-	if err := s.ReadTx(ctx, func(r *store.Reader) error { return out.readQueue(r, cutoff, plan) }); err != nil {
+	if err := s.ReadTx(ctx, func(r *store.Reader) error { return out.readQueue(r, cutoff, plan, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
 	if out.Cutoff == nil || out.Cutoff.PastCutoff != 1 {
