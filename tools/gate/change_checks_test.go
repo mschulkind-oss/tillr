@@ -221,6 +221,10 @@ func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 		}
 	}
 	delete(envMap, "TILLR_RUN_ID")
+	// Landlock's shards runner may inject a GOCACHEPROG overlay scoped to the
+	// outer test binary. A fixture gate starts a separate sandboxed command tree;
+	// carrying that helper across the boundary makes Go fail before the adapter runs.
+	envMap["GOCACHEPROG"] = ""
 	envMap["GIT_CONFIG_COUNT"] = "2"
 	envMap["GIT_CONFIG_KEY_0"] = "user.name"
 	envMap["GIT_CONFIG_VALUE_0"] = personal[0]
@@ -2455,7 +2459,8 @@ func TestChangeLandingGateRefusesBrokenGateAdapterBeforeMerge(t *testing.T) {
 	cmd.Stderr = &stderr
 	err = cmd.Run()
 	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
-		t.Fatalf("landing gate must refuse broken gate adapter with exit 1, got err=%v stdout=%s stderr=%s", err, stdout.String(), stderr.String())
+		gateLog, _ := os.ReadFile(filepath.Join(f.repo, "logs", "00-gate-adapters-test.log"))
+		t.Fatalf("landing gate must refuse broken gate adapter with exit 1, got err=%v stdout=%s stderr=%s gate-log=%s", err, stdout.String(), stderr.String(), gateLog)
 	}
 
 	var env struct {
