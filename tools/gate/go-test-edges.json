@@ -3408,6 +3408,22 @@
       "tools/tillr-watch/rules/"
     ]
   },
+  "github.com/mschulkind-oss/tillr/cmd/tillr-build-audit": {
+    "builds": [],
+    "read_tests": {
+      ".justfile": [
+        "TestTillrBuildGoBuildUsesTrimpath",
+        "TestTillrBuildRecordsTelemetryAndBuildsInParallel"
+      ],
+      "yolo-packs/tillr/pack.json": [
+        "TestPackBuildCommandsUseTrimpath"
+      ]
+    },
+    "reads": [
+      ".justfile",
+      "yolo-packs/tillr/pack.json"
+    ]
+  },
   "github.com/mschulkind-oss/tillr/workflow": {
     "builds": [],
     "read_tests": {
