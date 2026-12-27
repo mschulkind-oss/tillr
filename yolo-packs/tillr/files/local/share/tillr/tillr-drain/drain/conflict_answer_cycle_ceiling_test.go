@@ -143,8 +143,8 @@ func TestConflictCheckContradictionCycleCeilingRoutesAwayFromDesignSeat(t *testi
 		}
 		return nil
 	})
-	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonConflictWhale {
-		t.Fatalf("next pass did not keep the conflict held: %+v", d)
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || d.Reason != ReasonSettleFailed {
+		t.Fatalf("next pass did not keep the cycle-ceiling hold: %+v", d)
 	}
 	for _, want := range []string{"Circuit breaker tripped", "4 design launches on reraised endings", "MissingFunc", "Item spend so far"} {
 		if !strings.Contains(c.Text, want) {

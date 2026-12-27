@@ -67,8 +67,8 @@ func TestDesignSeatOwnerEscalationTransitionsWaiterToOwner(t *testing.T) {
 			}
 
 			plans := mustPlan(t, l)
-			if len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].decision.Reason != ReasonConflictWhale {
-				t.Fatalf("plans = %+v, want single ActionHold/%s (must not re-dispatch design)", plans, ReasonConflictWhale)
+			if len(plans) != 1 || plans[0].decision.Action != ActionHold || plans[0].decision.Reason != ReasonSettleFailed {
+				t.Fatalf("plans = %+v, want single ActionHold/%s (must not re-dispatch design)", plans, ReasonSettleFailed)
 			}
 		})
 	}
@@ -184,8 +184,8 @@ func TestRetriedConflictRunOwnerEscalationTransitionsWaiterToOwner(t *testing.T)
 	}
 
 	nextPlans := mustPlan(t, l)
-	if len(nextPlans) != 1 || nextPlans[0].decision.Action != ActionHold || nextPlans[0].decision.Reason != ReasonConflictWhale {
-		t.Fatalf("next plans = %+v, want ActionHold/%s", nextPlans, ReasonConflictWhale)
+	if len(nextPlans) != 1 || nextPlans[0].decision.Action != ActionHold || nextPlans[0].decision.Reason != ReasonSettleFailed {
+		t.Fatalf("next plans = %+v, want ActionHold/%s", nextPlans, ReasonSettleFailed)
 	}
 }
 

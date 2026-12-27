@@ -617,7 +617,7 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 		t.Fatalf("expected warm continuation of %s at %s, got SessionTurn=%v Session=%q Head=%s", answerRunID, head1, d2.RunRequest.SessionTurn, d2.DesignerSessionID, d2.DesignContinuationHead)
 	}
 
-	// Answer commits head2; check emits the SAME tuple with reworded claim/actual prose -> identical repeat -> owner!
+	// Answer commits head2; check emits the SAME tuple with reworded claim/actual prose, so the identical repeat returns to design as an owner question.
 	runGit(t, lane, "checkout", "-q", "--detach", head1)
 	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** still calls MissingFunc\n")
 	runGit(t, lane, "add", ".")
@@ -671,8 +671,8 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	}
 
 	cFinal, ok := conflictOf(t, f, "item-a")
-	if !ok || cFinal.Status != "whale" || cFinal.WaitingOn != "whale" {
-		t.Fatalf("identical repeat must route to whale, got %+v (ok=%v)", cFinal, ok)
+	if !ok || cFinal.Status != "raised" || cFinal.WaitingOn != "design" {
+		t.Fatalf("identical repeat must remain a raised/design owner question, got %+v (ok=%v)", cFinal, ok)
 	}
 }
 
@@ -1889,7 +1889,7 @@ func TestConflictAnswerPreCheckCarvedOutAdvancesAndIdenticalRepeatRoutesWhale(t 
 		}
 	})
 
-	t.Run("identical deterministic finding on repeat routes to whale", func(t *testing.T) {
+	t.Run("identical deterministic finding on repeat returns to design", func(t *testing.T) {
 		f, l := conflictAnswerFixture(t, true)
 		l.cfg.Lanes = []string{"lane-1"}
 		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
@@ -1935,8 +1935,8 @@ func TestConflictAnswerPreCheckCarvedOutAdvancesAndIdenticalRepeatRoutesWhale(t 
 			t.Fatalf("answer v2 settleNode = (%v, %v)", handled, err)
 		}
 		cFinal, ok := conflictOf(t, f, "item-a")
-		if !ok || cFinal.Status != "whale" || cFinal.WaitingOn != "whale" {
-			t.Fatalf("identical deterministic repeat must route to whale, got %+v (ok=%v)", cFinal, ok)
+		if !ok || cFinal.Status != "raised" || cFinal.WaitingOn != "design" {
+			t.Fatalf("identical deterministic repeat must remain raised on design, got %+v (ok=%v)", cFinal, ok)
 		}
 	})
 }
