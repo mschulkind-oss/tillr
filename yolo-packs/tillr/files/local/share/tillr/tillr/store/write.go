@@ -104,10 +104,14 @@ func (s *Store) WriteTx(ctx context.Context, fn func(*Tx) error) error {
 func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) error) (result error) {
 	trace := startSQLiteTrace(s.path, operation)
 	defer func() { trace.finish(result) }()
-	_, span := tlog.Start(ctx, tlog.Store, tlog.Info, "write", tlog.Str("operation", operation))
+	started := time.Now()
 	retries := 0
 	defer func() {
-		span.End(writeOutcome(result), tlog.Int("retries", retries), tlog.ErrKind("err", result))
+		attrs := []tlog.Attr{tlog.Int("retries", retries)}
+		if operation != "" {
+			attrs = append(attrs, tlog.Str("operation", operation))
+		}
+		logStoreOperation(ctx, tlog.Store, "write", "", started, result, attrs...)
 	}()
 	// This process's writers take turns before asking SQLite (writequeue.go), so the
 	// busy handler only ever arbitrates between processes.
@@ -133,7 +137,7 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 		}
 		// Logged only after the transaction has ended, so no log lock is held inside it.
 		retries++
-		tlog.Event(ctx, tlog.Store, tlog.Info, "busy-retry", tlog.Str("category", "busy"), tlog.Int("attempt", attempt+1), tlog.ErrKind("err", err))
+		tlog.Store.Debug(ctx, "busy-retry", tlog.Str("category", "busy"), tlog.Int("attempt", attempt+1), tlog.ErrKind("err", err))
 		trace.record("retry.busy", err)
 		if err := sleepContext(ctx, delay); err != nil {
 			return fmt.Errorf("store: waiting to retry busy write transaction: %w", err)
@@ -143,18 +147,6 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 			delay = writeRetryMaxWait
 		}
 	}
-}
-
-// writeOutcome names a finished write for its span: "ok", "busy" when SQLite's busy
-// timeout was exhausted, or "error".
-func writeOutcome(err error) string {
-	switch {
-	case err == nil:
-		return "ok"
-	case IsBusy(err):
-		return "busy"
-	}
-	return "error"
 }
 
 func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *writeQueue, fn func(*Tx) error) (retryable bool, err error) {
@@ -182,8 +174,10 @@ func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *
 // Append writes one event inside this transaction, through the substrate's append
 // primitive. An unregistered kind is refused, and the refusal takes the transaction's
 // rows with it.
-func (t *Tx) Append(e event.Event) (int64, error) {
-	seq, err := event.Append(t.ctx, t.tx, e)
+func (t *Tx) Append(e event.Event) (seq int64, err error) {
+	started := time.Now()
+	defer func() { logStoreOperation(t.ctx, tlog.Store, "event-append", "INSERT", started, err) }()
+	seq, err = event.Append(t.ctx, t.tx, e)
 	if err != nil {
 		return 0, err
 	}
@@ -197,31 +191,57 @@ func (t *Tx) Append(e event.Event) (int64, error) {
 }
 
 // Exec runs one statement inside this transaction.
-func (t *Tx) Exec(query string, args ...any) (sql.Result, error) {
-	res, err := t.tx.ExecContext(t.ctx, query, args...)
+func (t *Tx) Exec(query string, args ...any) (result sql.Result, err error) {
+	started := time.Now()
+	defer func() {
+		attrs := []tlog.Attr{}
+		if result != nil {
+			if rows, rowsErr := result.RowsAffected(); rowsErr == nil {
+				attrs = append(attrs, tlog.Int64("rows_affected", rows))
+			}
+		}
+		logStoreOperation(t.ctx, tlog.Store, "exec", sqlShape(query), started, err, attrs...)
+	}()
+	result, err = t.tx.ExecContext(t.ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	t.notify.mutated = true
-	return res, nil
+	return result, nil
 }
 
 // ExecNoWake runs one statement inside this transaction without marking the
 // transaction as a queue change. Use it only when the rows written are observed
 // through an event appended in the same transaction, or are bookkeeping no
 // wake-hint subscriber schedules work from.
-func (t *Tx) ExecNoWake(query string, args ...any) (sql.Result, error) {
+func (t *Tx) ExecNoWake(query string, args ...any) (result sql.Result, err error) {
+	started := time.Now()
+	defer func() {
+		attrs := []tlog.Attr{}
+		if result != nil {
+			if rows, rowsErr := result.RowsAffected(); rowsErr == nil {
+				attrs = append(attrs, tlog.Int64("rows_affected", rows))
+			}
+		}
+		logStoreOperation(t.ctx, tlog.Store, "exec", sqlShape(query), started, err, attrs...)
+	}()
 	return t.tx.ExecContext(t.ctx, query, args...)
 }
 
 // Query runs one query inside this transaction.
 func (t *Tx) Query(query string, args ...any) (*sql.Rows, error) {
-	return t.tx.QueryContext(t.ctx, query, args...)
+	started := time.Now()
+	rows, err := t.tx.QueryContext(t.ctx, query, args...)
+	logStoreOperation(t.ctx, tlog.Store, "query", sqlShape(query), started, err)
+	return rows, err
 }
 
 // QueryRow runs one query inside this transaction, answering at most one row.
 func (t *Tx) QueryRow(query string, args ...any) *sql.Row {
-	return t.tx.QueryRowContext(t.ctx, query, args...)
+	started := time.Now()
+	row := t.tx.QueryRowContext(t.ctx, query, args...)
+	logStoreOperation(t.ctx, tlog.Store, "query-row", sqlShape(query), started, row.Err())
+	return row
 }
 
 // Reader answers a read surface over this transaction, so a write face reads the
@@ -229,5 +249,5 @@ func (t *Tx) QueryRow(query string, args ...any) *sql.Row {
 // over the store's own handle instead would not see the transaction's uncommitted
 // rows, and the read and the write would describe two different moments.
 func (t *Tx) Reader() *Reader {
-	return &Reader{ctx: t.ctx, q: t.tx, storePath: t.storePath, events: t.events}
+	return &Reader{ctx: t.ctx, q: logQueryer(t.ctx, t.tx), storePath: t.storePath, events: t.events}
 }

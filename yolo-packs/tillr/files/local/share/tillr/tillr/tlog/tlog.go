@@ -23,14 +23,17 @@ const (
 	Warn
 	Info
 	Debug
-	Trace
+	TraceLevel
 )
 
 func (l Level) String() string {
 	return [...]string{"off", "error", "warn", "info", "debug", "trace"}[l]
 }
 func parseLevel(s string) (Level, bool) {
-	for i := Off; i <= Trace; i++ {
+	if s == "verbose" {
+		return TraceLevel, true
+	}
+	for i := Off; i <= TraceLevel; i++ {
 		if s == i.String() {
 			return i, true
 		}
@@ -63,6 +66,11 @@ const (
 	StoreWAL      Module = "store.wal"
 	WatchEvaluate Module = "watch.evaluate"
 	WatchNotify   Module = "watch.notify"
+	WatchPoll     Module = "watch.poll"
+	WatchRule     Module = "watch.rule"
+	WatchDelivery Module = "watch.delivery"
+	WatchTriage   Module = "watch.triage"
+	WatchWake     Module = "watch.wake"
 	ItemCommand   Module = "item.command"
 	ViewQuery     Module = "view.query"
 	RollDeploy    Module = "roll.deploy"
@@ -72,7 +80,7 @@ const (
 	TraceCommand  Module = "trace.command"
 )
 
-var modules = []Module{DrainStart, DrainWake, DrainPass, DrainPlan, DrainHeavy, DrainFixer, DrainRestart, DrainCustody, LoopDispatch, LoopGate, LoopLand, LoopVerdict, RunAdapter, RunOffer, RunTeardown, LandApply, GateExec, GateShard, Store, StoreWAL, WatchEvaluate, WatchNotify, ItemCommand, ViewQuery, RollDeploy, CLICommand, StoreCommand, BridgeCommand, TraceCommand}
+var modules = []Module{DrainStart, DrainWake, DrainPass, DrainPlan, DrainHeavy, DrainFixer, DrainRestart, DrainCustody, LoopDispatch, LoopGate, LoopLand, LoopVerdict, RunAdapter, RunOffer, RunTeardown, LandApply, GateExec, GateShard, Store, StoreWAL, WatchEvaluate, WatchNotify, WatchPoll, WatchRule, WatchDelivery, WatchTriage, WatchWake, ItemCommand, ViewQuery, RollDeploy, CLICommand, StoreCommand, BridgeCommand, TraceCommand}
 
 func validSelector(s string) bool {
 	if ValidModule(s) {
@@ -240,9 +248,26 @@ func resolve(l *logger, m Module) Level {
 	}
 	return Off
 }
-func Enabled(ctx context.Context, m Module, v Level) bool {
+func Enabled(m Module, v Level) bool {
 	l := current.Load()
 	return l != nil && resolve(l, m) >= v && v != Off
+}
+
+func Trace(ctx context.Context, m Module, msg string, attrs ...Attr) {
+	Event(ctx, m, TraceLevel, msg, attrs...)
+}
+
+func (m Module) Trace(ctx context.Context, msg string, attrs ...Attr) {
+	Event(ctx, m, TraceLevel, msg, attrs...)
+}
+func (m Module) Debug(ctx context.Context, msg string, attrs ...Attr) {
+	Event(ctx, m, Debug, msg, attrs...)
+}
+func (m Module) Info(ctx context.Context, msg string, attrs ...Attr) {
+	Event(ctx, m, Info, msg, attrs...)
+}
+func (m Module) Warn(ctx context.Context, msg string, attrs ...Attr) {
+	Event(ctx, m, Warn, msg, attrs...)
 }
 func Event(ctx context.Context, m Module, v Level, msg string, attrs ...Attr) {
 	l := current.Load()
@@ -280,25 +305,31 @@ type spanIDs struct{ trace, parent string }
 
 func correlate(ctx context.Context, r map[string]any) {
 	if ids, ok := ctx.Value(spanKey{}).(spanIDs); ok {
-		r["trace_id"] = ids.trace
-		r["parent_span_id"] = ids.parent
+		if _, set := r["trace_id"]; !set {
+			r["trace_id"] = ids.trace
+		}
+		if _, set := r["parent_span_id"]; !set {
+			r["parent_span_id"] = ids.parent
+		}
 	}
 }
 
 var noopSpan = &Span{}
 
 type Span struct {
-	ctx   context.Context
-	mod   Module
-	level Level
-	op    string
-	start time.Time
-	id    string
-	once  sync.Once
+	ctx    context.Context
+	mod    Module
+	level  Level
+	op     string
+	start  time.Time
+	id     string
+	trace  string
+	parent string
+	once   sync.Once
 }
 
 func Start(ctx context.Context, m Module, lvl Level, op string, attrs ...Attr) (context.Context, *Span) {
-	if !Enabled(ctx, m, lvl) {
+	if !Enabled(m, lvl) {
 		return ctx, noopSpan
 	}
 	ids, _ := ctx.Value(spanKey{}).(spanIDs)
@@ -307,7 +338,7 @@ func Start(ctx context.Context, m Module, lvl Level, op string, attrs ...Attr) (
 	}
 	id := fmt.Sprintf("%x", uint64(time.Now().UnixNano())^uint64(len(op)))
 	child := context.WithValue(ctx, spanKey{}, spanIDs{trace: ids.trace, parent: id})
-	s := &Span{ctx: ctx, mod: m, level: lvl, op: op, start: time.Now(), id: id}
+	s := &Span{ctx: ctx, mod: m, level: lvl, op: op, start: time.Now(), id: id, trace: ids.trace, parent: ids.parent}
 	a := append([]Attr{Str("op", op), Str("trace_id", ids.trace), Str("span_id", id), Str("parent_span_id", ids.parent)}, attrs...)
 	Event(child, m, lvl, "span.start", a...)
 	return child, s
@@ -320,10 +351,7 @@ func (s *Span) End(outcome string, attrs ...Attr) {
 		if s.id == "" {
 			return
 		}
-		a := []Attr{Str("op", s.op), Str("outcome", outcome), DurMS("dur_ms", time.Since(s.start)), Str("span_id", s.id)}
-		if ids, ok := s.ctx.Value(spanKey{}).(spanIDs); ok {
-			a = append(a, Str("trace_id", ids.trace), Str("parent_span_id", ids.parent))
-		}
+		a := []Attr{Str("op", s.op), Str("outcome", outcome), DurMS("dur_ms", time.Since(s.start)), Str("span_id", s.id), Str("trace_id", s.trace), Str("parent_span_id", s.parent)}
 		a = append(a, attrs...)
 		Event(s.ctx, s.mod, s.level, "span.end", a...)
 	})

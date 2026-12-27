@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // ErrStalePlan means another connection committed between planning and writer
@@ -53,7 +56,10 @@ func (s *Store) ApplyPlan(ctx context.Context, plan func(*Reader) (func(*Tx) err
 		// The read transaction has ended, and the write lock now prevents
 		// changes between the check on the witness and the first mutation.
 		var current int64
-		if err := conn.QueryRowContext(ctx, versionQuery).Scan(&current); err != nil {
+		started := time.Now()
+		err := conn.QueryRowContext(ctx, versionQuery).Scan(&current)
+		logStoreOperation(ctx, tlog.Store, "query-row", "PRAGMA", started, err)
+		if err != nil {
 			return err
 		}
 		if current != version {

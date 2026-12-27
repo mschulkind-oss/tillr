@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 // queryer is the read surface a store query needs: *sql.DB for one query on its own,
@@ -101,13 +102,18 @@ func (s *Store) ReadTx(ctx context.Context, fn func(*Reader) error) error {
 
 func (s *Store) readTx(ctx context.Context, db interface {
 	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-}, fn func(*Reader) error) error {
+}, fn func(*Reader) error) (result error) {
+	started := time.Now()
+	defer func() { logStoreOperation(ctx, tlog.Store, "read-transaction", "", started, result) }()
 	var stamp *int64
 	if s.stampDB != nil {
 		// Read before the transaction begins: the snapshot is then at least as new as the
 		// stamp, so a cache keyed on it can be rebuilt needlessly but never kept stale.
 		var v int64
-		if err := s.stampDB.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&v); err != nil {
+		queryStarted := time.Now()
+		err := s.stampDB.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&v)
+		logStoreOperation(ctx, tlog.Store, "query-row", "PRAGMA", queryStarted, err)
+		if err != nil {
 			return fmt.Errorf("store: reading the data version: %w", err)
 		}
 		stamp = &v
@@ -117,7 +123,7 @@ func (s *Store) readTx(ctx context.Context, db interface {
 		return fmt.Errorf("store: beginning the read transaction: %w", err)
 	}
 	defer tx.Rollback()
-	return fn(&Reader{ctx: ctx, q: tx, storePath: s.path, readValues: map[any]readValue{}, events: s.events, dataVersion: stamp})
+	return fn(&Reader{ctx: ctx, q: logQueryer(ctx, tx), storePath: s.path, readValues: map[any]readValue{}, events: s.events, dataVersion: stamp})
 }
 
 // StorePath answers the filesystem path of the store this reader was opened on.

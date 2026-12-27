@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/tlog"
 )
@@ -421,7 +422,7 @@ func (o *CheckpointOwner) TruncateOwnedLog(ctx context.Context) (Checkpointed, e
 		return c, fmt.Errorf("store: setting bounded truncate busy timeout: %w", err)
 	}
 	var busy int
-	err = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames)
+	err = logQueryer(ctx, conn).QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames)
 	_, resetErr := conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA busy_timeout=%d`, o.writer.busyTimeout.Milliseconds()))
 	if err != nil {
 		return c, fmt.Errorf("store: truncating owned log: %w", err)
@@ -560,7 +561,7 @@ func TruncateLog(ctx context.Context, path string) (result Checkpointed, resultE
 	trace.record("truncate.begin", nil)
 	_, err = db.ExecContext(ctx, `PRAGMA busy_timeout=0`)
 	if err == nil {
-		err = db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames)
+		err = logQueryer(ctx, db).QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames)
 	}
 	trace.record("truncate.end", err)
 	if _, resetErr := db.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", owner.writer.busyTimeout.Milliseconds())); err == nil {
@@ -638,7 +639,7 @@ func (s *Store) checkpointIfDue(ctx context.Context, trace *sqliteTraceSpan) err
 func (s *Store) lastCycleAllows(ctx context.Context, log LogState) bool {
 	checkpointWork.Add(1)
 	var value string
-	if err := s.sidecar.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, lastCycleKey).Scan(&value); err != nil {
+	if err := logQueryer(ctx, s.sidecar).QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, lastCycleKey).Scan(&value); err != nil {
 		return true
 	}
 	var salt uint32
@@ -662,13 +663,13 @@ type cycle struct {
 // run runs the cycle and records its outcome into trace, with the log's frames and bytes.
 func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointed, err error) {
 	checkpointWork.Add(1)
-	_, span := tlog.Start(ctx, tlog.StoreWAL, tlog.Info, "checkpoint", tlog.Str("path", y.writer.path))
+	started := time.Now()
 	defer func() {
-		outcome := "error"
+		phase := "error"
 		if err == nil {
-			outcome = outcomePhase(c)
+			phase = outcomePhase(c)
 		}
-		span.End(outcome, tlog.Int("frames", c.LogFrames), tlog.Int("copied_frames", c.CopiedFrames), tlog.ErrKind("err", err))
+		logCheckpoint(ctx, started, err, tlog.Str("phase", phase), tlog.Int("frames", c.LogFrames), tlog.Int("copied_frames", c.CopiedFrames))
 	}()
 	c, err = y.steps(ctx, trace)
 	if err == nil {
@@ -843,7 +844,7 @@ func (y cycle) pinAndCheckpoint(ctx context.Context, trace *sqliteTraceSpan, aft
 	}
 	if err == nil {
 		var n int
-		err = pin.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n)
+		err = logQueryer(ctx, pin).QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n)
 	}
 	trace.record("pin.end", err)
 	if afterPin != nil {
@@ -870,7 +871,7 @@ func (s *Store) checkpoint(ctx context.Context) (Checkpointed, error) {
 	checkpointWork.Add(1)
 	var busy int
 	var c Checkpointed
-	if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames); err != nil {
+	if err := logQueryer(ctx, s.db).QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &c.LogFrames, &c.CopiedFrames); err != nil {
 		return Checkpointed{}, fmt.Errorf("store: checkpointing the log: %w", err)
 	}
 	c.Busy, c.ran = busy != 0, true

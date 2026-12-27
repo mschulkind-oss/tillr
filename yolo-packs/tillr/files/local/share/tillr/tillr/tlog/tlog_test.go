@@ -2,21 +2,23 @@ package tlog
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestParseLevelsResolutionAndValidation(t *testing.T) {
-	levels, err := ParseLevels("all=off,drain=info,drain.pass=trace")
+	levels, err := ParseLevels("all=off,drain=info,drain.pass=verbose")
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := &logger{levels: levels}
-	if resolve(l, DrainPass) != Trace {
+	if resolve(l, DrainPass) != TraceLevel {
 		t.Fatal("exact selector")
 	}
 	if resolve(l, DrainHeavy) != Info {
@@ -25,12 +27,91 @@ func TestParseLevelsResolutionAndValidation(t *testing.T) {
 	if resolve(l, Store) != Off {
 		t.Fatal("all selector")
 	}
-	for _, bad := range []string{"unknown=debug", "all=info,all=off", "store=verbose"} {
+	for _, bad := range []string{"unknown=debug", "all=info,all=off", "store=loud"} {
 		if _, err := ParseLevels(bad); err == nil {
 			t.Fatalf("accepted %q", bad)
 		}
 	}
 }
+func TestTraceAliasEmitsCanonicalTraceAndRegistersWatchModules(t *testing.T) {
+	var got []string
+	closeFn, err := Init(Config{Levels: "watch.rule=verbose", Sink: func(b []byte) error {
+		got = append(got, string(b))
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	Trace(context.Background(), WatchRule, "selected")
+	closeFn()
+	current.Store(nil)
+	if len(got) != 1 || !strings.Contains(got[0], `"level":"trace"`) {
+		t.Fatalf("verbose record = %q", got)
+	}
+	registered := RegisteredModules()
+	for _, module := range []Module{WatchPoll, WatchRule, WatchDelivery, WatchTriage, WatchWake} {
+		found := false
+		for _, candidate := range registered {
+			found = found || candidate == module
+		}
+		if !found {
+			t.Errorf("module %q is not registered", module)
+		}
+	}
+}
+
+func TestChildSpanPropagatesContext(t *testing.T) {
+	var records []map[string]any
+	closeFn, err := Init(Config{Levels: "store=debug", Sink: func(b []byte) error {
+		var record map[string]any
+		if err := json.Unmarshal(b, &record); err != nil {
+			return err
+		}
+		records = append(records, record)
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentCtx, parent := Start(context.Background(), Store, Debug, "parent")
+	childCtx, child := Start(parentCtx, Store, Debug, "child")
+	Event(childCtx, Store, Debug, "inside")
+	child.End("ok")
+	parent.End("ok")
+	closeFn()
+	current.Store(nil)
+	if len(records) != 5 {
+		t.Fatalf("records=%d, want 5", len(records))
+	}
+	traceID, _ := records[0]["trace_id"].(string)
+	parentID, _ := records[0]["span_id"].(string)
+	if traceID == "" || parentID == "" {
+		t.Fatalf("parent ids missing: %#v", records[0])
+	}
+	for _, record := range records[2:] {
+		if record["trace_id"] != traceID {
+			t.Fatalf("trace id changed: %#v", record)
+		}
+	}
+	if records[1]["parent_span_id"] != parentID {
+		t.Fatalf("child parent = %v, want %s", records[1]["parent_span_id"], parentID)
+	}
+}
+
+func TestEnabledUsesModuleOverrides(t *testing.T) {
+	closeFn, err := Init(Config{Levels: "all=debug,store=warn,store.wal=trace", Sink: func([]byte) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFn()
+	if Enabled(Store, Info) || !Enabled(Store, Warn) {
+		t.Fatal("store override did not replace all=debug")
+	}
+	if !Enabled(StoreWAL, TraceLevel) || !Enabled(DrainPass, Debug) || Enabled(DrainPass, TraceLevel) {
+		t.Fatal("module resolution did not honor exact, ancestor, and all selectors")
+	}
+}
+
 func TestDisabledDoesNotCreateFiles(t *testing.T) {
 	root := t.TempDir()
 	closeFn, err := Init(Config{Root: root})
@@ -66,15 +147,23 @@ func TestEventsUseInjectedSink(t *testing.T) {
 		}
 	}
 }
-func TestRotationCapsRetainedBytes(t *testing.T) {
+func TestConcurrentWritersRotateWithinBudget(t *testing.T) {
 	root := t.TempDir()
-	closeFn, err := Init(Config{Root: root, Binary: "unit", Levels: "store=info", MaxBytes: 900, SegmentBytes: 240, MaxRecordBytes: 200})
+	closeFn, err := Init(Config{Root: root, Binary: "unit", Levels: "store=info", MaxBytes: 1200, SegmentBytes: 300, MaxRecordBytes: 200, Queue: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 30; i++ {
-		Event(context.Background(), Store, Info, "event", Int("n", i))
+	var wg sync.WaitGroup
+	for writer := 0; writer < 8; writer++ {
+		wg.Add(1)
+		go func(writer int) {
+			defer wg.Done()
+			for n := 0; n < 100; n++ {
+				Event(context.Background(), Store, Info, "event", Int("writer", writer), Int("n", n))
+			}
+		}(writer)
 	}
+	wg.Wait()
 	closeFn()
 	current.Store(nil)
 	dir := filepath.Join(root, ".tillr", "logs")
@@ -83,14 +172,19 @@ func TestRotationCapsRetainedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var total int64
+	var segments int
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), "unit.jsonl") {
 			info, _ := entry.Info()
 			total += info.Size()
+			segments++
 		}
 	}
-	if total > 900 {
+	if total > 1200 {
 		t.Fatalf("retained %d bytes", total)
+	}
+	if segments < 2 {
+		t.Fatalf("rotation produced %d segments", segments)
 	}
 }
 func TestQueueDropsWithoutBlocking(t *testing.T) {
