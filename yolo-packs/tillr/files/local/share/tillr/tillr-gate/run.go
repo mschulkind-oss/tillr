@@ -719,6 +719,10 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	cmd.Stdout = noSpaceOutput
 	cmd.Stderr = noSpaceOutput
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Output goes through a writer, so exec copies it on goroutines that only end at EOF.
+	// A background child that inherited the pipe would hold the check open after its
+	// command exited; WaitDelay bounds that wait so the group is ended below.
+	cmd.WaitDelay = checkOutputWaitDelay
 	if err := inheritHeavyOwnership(cmd); err != nil {
 		fmt.Fprintln(logFile, err)
 		return outcome
@@ -759,6 +763,10 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		sources.Timeout = timeout
 	}
 	waitErr, state := watchCommand(cmd, logFile, sources)
+	if errors.Is(waitErr, exec.ErrWaitDelay) {
+		// The command itself exited successfully; only its orphaned children held the output.
+		waitErr = nil
+	}
 	if cleanupErr := endCheckGroup(cmd.Process.Pid); cleanupErr != nil {
 		fmt.Fprintf(logFile, "check process group cleanup failed: %v\n", cleanupErr)
 		waitErr = cleanupErr
@@ -887,6 +895,10 @@ const (
 	fastWallTimeoutFloor       = 15 * time.Minute
 	fastWallTimeoutCPUMultiple = 3
 )
+
+// checkOutputWaitDelay bounds how long a finished check's output may stay open
+// because of background children before the check's process group is ended.
+const checkOutputWaitDelay = 5 * time.Second
 
 // checkTimeout returns the hard wall-clock cap for this execution. Fast checks do
 // not declare timeout_ms: their CPU budget remains the reporting target, while a

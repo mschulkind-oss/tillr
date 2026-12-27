@@ -429,7 +429,12 @@ func (l *Loop) syncWakeUnchanged(ctx context.Context) bool {
 	if err != nil || head != recorded.ActionSeq {
 		return false
 	}
-	return recorded.Trunk != "" && recorded.Trunk == l.syncedTrunkSHA()
+	// An out-of-band trunk commit has no store event, so compare the live ref.
+	trunk, _, ok := l.readLiveIdleRefs(ctx)
+	if !ok {
+		return false
+	}
+	return recorded.Trunk != "" && recorded.Trunk == trunk
 }
 
 func (l *Loop) syncIdleFallbackUnchanged(ctx context.Context) bool {

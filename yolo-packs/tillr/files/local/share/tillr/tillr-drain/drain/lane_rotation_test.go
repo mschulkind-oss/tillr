@@ -377,7 +377,9 @@ func TestASlowRecheckProbesALaneInsteadOfAllocatingAnItemToIt(t *testing.T) {
 	l := f.loop(t, steps, stager)
 	now := time.Date(2026, 11, 20, 6, 0, 0, 0, time.UTC)
 	l.cfg.Now = func() time.Time { return now }
-	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+	// A real timer lets the clock run out the wait; the fallback replan is due only then.
+	l.triggerTimer = func(wait time.Duration) (<-chan time.Time, func()) {
+		now = now.Add(wait)
 		ch := make(chan time.Time, 1)
 		ch <- now
 		return ch, func() {}

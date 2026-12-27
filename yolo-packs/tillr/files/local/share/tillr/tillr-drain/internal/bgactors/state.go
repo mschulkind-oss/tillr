@@ -46,6 +46,7 @@ type SweepMark struct {
 // sweep. It is read before the sweep starts so events appended during a sweep
 // trigger the next one. Guarded by GCMu.
 type GCSweepMark struct {
+	Trunk             string
 	Green             string
 	Seq               int64
 	DataVersion       int64

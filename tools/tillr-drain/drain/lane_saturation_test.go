@@ -71,10 +71,14 @@ func TestSaturatedPassWaitsOnceInsteadOfReplanning(t *testing.T) {
 	l.active["foreign"] = true
 	l.mu.Unlock()
 	waits := 0
+	at := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return at }
 	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
 		waits++
+		// Advance the fixed clock so the unchanged-frontier backstop can come due.
+		at = at.Add(l.fallbackReplanInterval())
 		ch := make(chan time.Time, 1)
-		ch <- l.cfg.Now()
+		ch <- at
 		return ch, func() {}
 	}
 	var result LoopResult

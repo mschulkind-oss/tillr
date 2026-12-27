@@ -1736,11 +1736,11 @@ func (l *Loop) runGCMaintenanceStep(ctx context.Context, result *LoopResult, gen
 }
 
 func (l *Loop) gcSweepMarkBefore(ctx context.Context, prev bgactors.GCSweepMark, collectWorktrees bool) (bgactors.GCSweepMark, bool) {
-	_, green, ok := l.readLiveIdleRefs(ctx)
+	trunk, green, ok := l.readLiveIdleRefs(ctx)
 	if !ok {
 		return bgactors.GCSweepMark{}, false
 	}
-	mark := bgactors.GCSweepMark{Green: green, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}
+	mark := bgactors.GCSweepMark{Trunk: trunk, Green: green, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}
 	if dv, ok := l.currentIdleDataVersion(ctx); ok {
 		mark.DataVersion = dv
 		mark.HasDataVersion = true
@@ -1758,7 +1758,7 @@ func (l *Loop) gcSweepMarkBefore(ctx context.Context, prev bgactors.GCSweepMark,
 }
 
 func gcSweepUnchanged(prev, now bgactors.GCSweepMark, collectWorktrees bool, maxAge time.Duration) bool {
-	if !prev.Valid || !now.Valid || prev.Green != now.Green || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
+	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
 	if collectWorktrees && !prev.CollectedWorktree {

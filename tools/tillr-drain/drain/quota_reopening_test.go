@@ -298,6 +298,13 @@ func TestReopenRampUpCompletionHandoffRespectsInFlightProbe(t *testing.T) {
 	})
 	at := time.Now().UTC()
 	l.cfg.Now = func() time.Time { return at }
+	// A pass that finds nothing to dispatch waits for a trigger; the fixed clock must move on.
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		at = at.Add(l.fallbackReplanInterval())
+		ch := make(chan time.Time, 1)
+		ch <- at
+		return ch, func() {}
+	}
 
 	releaseA := make(chan struct{})
 	releaseB := make(chan struct{})
@@ -715,6 +722,13 @@ func TestReopenRampReconcilesPhantomAndDeadProbesOnPass(t *testing.T) {
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "/bin/true"}
 	at := time.Now().UTC()
 	l.cfg.Now = func() time.Time { return at }
+	// A pass that finds nothing to dispatch waits for a trigger; the fixed clock must move on.
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		at = at.Add(l.fallbackReplanInterval())
+		ch := make(chan time.Time, 1)
+		ch <- at
+		return ch, func() {}
+	}
 
 	reset := at.Add(time.Hour).Truncate(time.Second)
 	report := filepath.Join(f.root, "quota.report")
