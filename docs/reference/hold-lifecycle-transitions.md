@@ -19,11 +19,9 @@ stateDiagram-v2
     note right of candidate_fault_held
         held
     end note
-    state "triage_fault_held (human_wait: owner=whale)" as triage_fault_held
     note right of triage_fault_held
         held
     end note
-    state "stale_base_fault_held (human_wait: owner=seat:designer)" as stale_base_fault_held
     note right of stale_base_fault_held
         held
     end note
@@ -105,10 +103,10 @@ stateDiagram-v2
 | `unheld` | initial, role=idle | — | — | Item has no active fault hold in item_faults. |
 | `transient_fault_held` | role=fault, held | — | — | Item has an active transient retry fault hold (resume-failed, settle-failed, or infrastructure-repeat) that an active, unrefused retry for the same run supersedes. |
 | `candidate_fault_held` | role=fault, held | — | — | Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone. |
-| `triage_fault_held` | human_wait, role=fault, held | whale | — | Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold. |
-| `stale_base_fault_held` | human_wait, role=fault, held | seat:designer | — | Preserved stale-base work requires an explicit design-seat recovery before retry. |
+| `triage_fault_held` | role=fault, held | — | — | The drain admits the triage or stage fault to an investigation unless an eligible retry or regate clears it first. |
+| `stale_base_fault_held` | role=fault, held | — | — | Preserved stale-base work that the drain cannot safely restage goes to a mechanic investigation. |
 | `stale_base_restage` | terminal | — | — | A clean or safely advanced stale base is restaged without an item fault. |
-| `non_retryable_fault_held` | role=fault, held | — | — | Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal. |
+| `non_retryable_fault_held` | role=fault, held | — | — | The drain admits faults that retry and regate cannot clear, such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation. |
 | `investigating` | role=operational | — | — | Item has an active fault held by an open investigation item that names it as the clearing fact. The fault leaves this state when that investigation settles, or sooner by an operator or whale action. |
 | `retry_authorized` | normal | — | — | Item has an active, unrefused operator retry authorization ready to plan or dispatch. |
 | `retry_refused` | role=fault | — | — | Derived from an active retry authorization whose acknowledgment does not match the run outcome (retry-judged or retry-unjudged); not an item-fault record. |
@@ -120,7 +118,6 @@ stateDiagram-v2
 | :--- | :--- |
 | `drain` | automatic |
 | `operator` | manual |
-| `whale` | manual |
 | `view` | observation |
 
 ## Error Classes

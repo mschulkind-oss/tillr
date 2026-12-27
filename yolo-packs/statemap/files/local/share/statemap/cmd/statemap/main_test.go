@@ -463,3 +463,69 @@ func TestCLILiveness(t *testing.T) {
 		}
 	}
 }
+
+func TestHoldLifecycleLivenessRejectsMissingAssuredExit(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(root, ".statemap.json")); err == nil {
+			break
+		}
+		parent := filepath.Dir(root)
+		if parent == root {
+			t.Skip("the standalone statemap pack does not ship the tillr repository specs")
+		}
+		root = parent
+	}
+	path := filepath.Join(root, "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"check", "--liveness", path}, &out, &stderr); code != 0 {
+		t.Fatalf("unmodified spec exited %d: %s", code, stderr.String())
+	}
+
+	remove := func(state, event, target, rule string) {
+		t.Helper()
+		t.Run(state+"/"+event+"/"+target, func(t *testing.T) {
+			header := "  from " + state + " on " + event + " -> " + target + "\n"
+			if strings.Count(source, header) != 1 {
+				t.Fatalf("transition header %q not found uniquely", header)
+			}
+			before, after, _ := strings.Cut(source, header)
+			_, rest, ok := strings.Cut(after, "\n\n")
+			if !ok {
+				t.Fatal("transition block has no terminating blank line")
+			}
+			path := filepath.Join(t.TempDir(), "hold-lifecycle.sm")
+			if err := os.WriteFile(path, []byte(before+rest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if code := run([]string{"check", "--liveness", "--json", path}, &out, &stderr); code != 1 {
+				t.Fatalf("mutant exited %d, want 1: %s %s", code, out.String(), stderr.String())
+			}
+			var result check.Result
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatalf("invalid diagnostics: %v: %s", err, out.String())
+			}
+			for _, d := range result.Diagnostics {
+				if d.Rule == rule && strings.Contains(d.Message, `state "`+state+`"`) {
+					return
+				}
+			}
+			t.Fatalf("findings = %+v, want %s for %s", result.Diagnostics, rule, state)
+		})
+	}
+	for _, state := range []string{"transient_fault_held", "candidate_fault_held", "triage_fault_held", "stale_base_fault_held", "non_retryable_fault_held"} {
+		remove(state, "admit_investigation", "investigating", check.RuleFaultRecovery)
+		remove(state, "admit_investigation", state, check.RuleFaultRecovery)
+	}
+	remove("retry_refused", "withdraw_refused_retry", "unheld", check.RuleFaultRecovery)
+	remove("investigating", "settle_investigation", "cleared", check.RuleClosedCycle)
+}

@@ -18,62 +18,61 @@ var admissionCases = []struct {
 	{StateNonRetryableFaultHeld, "exec-setup-refused"},
 }
 
-func TestAdmissionPairOnEveryFaultHold(t *testing.T) {
+func TestHoldLifecycleAdmissionAndSettlement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	h := DefaultHandlers{}
 	for _, c := range admissionCases {
-		in := AdmitInvestigationInput{ItemID: "item-1", FaultReason: c.reason}
+		t.Run(string(c.state), func(t *testing.T) {
+			in := AdmitInvestigationInput{ItemID: "item-1", FaultReason: c.reason}
+			raised, err := Step(ctx, StateUnheld, EventRaiseFault, RaiseFaultInput{
+				ItemID: in.ItemID, FaultReason: in.FaultReason,
+			}, h)
+			if err != nil || raised.To != c.state || ClassifyFaultState(c.reason) != c.state {
+				t.Fatalf("raise fault: res=%+v err=%v, want %s", raised, err, c.state)
+			}
 
-		in.Committed = true
-		res, err := Step(ctx, c.state, EventAdmitInvestigation, in, h)
-		if err != nil {
-			t.Fatalf("%s committed admission: %v", c.state, err)
-		}
-		if res.To != StateInvestigating || res.Guard != "InvestigationCommitted" {
-			t.Fatalf("%s committed admission: To=%s Guard=%q, want investigating via InvestigationCommitted", c.state, res.To, res.Guard)
-		}
-		if res.Actor != "drain" {
-			t.Fatalf("%s committed admission actor = %q, want drain", c.state, res.Actor)
-		}
+			failed, err := Step(ctx, raised.To, EventAdmitInvestigation, in, h)
+			if err != nil || failed.To != c.state || failed.Guard != "InvestigationNotCommitted" {
+				t.Fatalf("failed admission: res=%+v err=%v, want self-loop via InvestigationNotCommitted", failed, err)
+			}
 
-		in.Committed = false
-		res, err = Step(ctx, c.state, EventAdmitInvestigation, in, h)
-		if err != nil {
-			t.Fatalf("%s failed admission: %v", c.state, err)
-		}
-		if res.To != c.state || res.Guard != "InvestigationNotCommitted" {
-			t.Fatalf("%s failed admission: To=%s Guard=%q, want self-loop via InvestigationNotCommitted", c.state, res.To, res.Guard)
-		}
-	}
-}
+			in.Committed = true
+			admitted, err := Step(ctx, failed.To, EventAdmitInvestigation, in, h)
+			if err != nil || admitted.To != StateInvestigating || admitted.Guard != "InvestigationCommitted" || admitted.Actor != "drain" {
+				t.Fatalf("committed admission: res=%+v err=%v, want investigating via InvestigationCommitted by drain", admitted, err)
+			}
 
-func TestInvestigatingSettlesToCleared(t *testing.T) {
-	t.Parallel()
-	res, err := Step(context.Background(), StateInvestigating, EventSettleInvestigation, SettleInvestigationInput{
-		ItemID:          "item-1",
-		FaultReason:     ReasonVerifyTriage,
-		InvestigationID: "investigation-1",
-		Resolution:      "landed",
-	}, DefaultHandlers{})
-	if err != nil {
-		t.Fatalf("settle_investigation: %v", err)
-	}
-	if res.To != StateCleared || res.Guard != "" || res.Actor != "drain" {
-		t.Fatalf("settle_investigation: To=%s Guard=%q Actor=%q, want unguarded drain edge to cleared", res.To, res.Guard, res.Actor)
-	}
-	if out, ok := res.Output.(SettleInvestigationOutput); !ok || !out.Cleared {
-		t.Fatalf("settle_investigation output = %+v, want Cleared", res.Output)
+			settled, err := Step(ctx, admitted.To, EventSettleInvestigation, SettleInvestigationInput{
+				ItemID:          in.ItemID,
+				FaultReason:     in.FaultReason,
+				InvestigationID: "investigation-1",
+				Resolution:      "landed",
+			}, h)
+			if err != nil || settled.To != StateCleared || settled.Guard != "" || settled.Actor != "drain" {
+				t.Fatalf("settle investigation: res=%+v err=%v, want unguarded drain edge to cleared", settled, err)
+			}
+			if out, ok := settled.Output.(SettleInvestigationOutput); !ok || !out.Cleared {
+				t.Fatalf("settle investigation output = %+v, want Cleared", settled.Output)
+			}
+		})
 	}
 }
 
 func TestRefusedRetryWithdrawsToUnheld(t *testing.T) {
 	t.Parallel()
-	res, err := Step(context.Background(), StateRetryRefused, EventWithdrawRefusedRetry, WithdrawRefusedRetryInput{
-		ItemID:  "item-1",
-		RetryID: "retry-1",
-		Refusal: "retry-unjudged",
-	}, DefaultHandlers{})
+	ctx := context.Background()
+	h := DefaultHandlers{}
+	in := EvaluatePlanInput{ItemID: "item-1", HasRetry: true, RetryID: "retry-1", RetryRefusal: ReasonRetryUnjudged}
+	refused, err := Step(ctx, StateUnheld, EventEvaluatePlan, in, h)
+	if err != nil || refused.To != StateRetryRefused || refused.Actor != "drain" {
+		t.Fatalf("evaluate refused retry: res=%+v err=%v", refused, err)
+	}
+	res, err := Step(ctx, refused.To, EventWithdrawRefusedRetry, WithdrawRefusedRetryInput{
+		ItemID:  in.ItemID,
+		RetryID: in.RetryID,
+		Refusal: in.RetryRefusal,
+	}, h)
 	if err != nil {
 		t.Fatalf("withdraw_refused_retry: %v", err)
 	}

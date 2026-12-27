@@ -19,7 +19,6 @@ error host_boundary_violation non_retryable escalate=non_retryable_fault_held
 
 actor drain    trigger=automatic
 actor operator trigger=manual
-actor whale    trigger=manual
 actor view     trigger=observation
 
 state unheld initial role=idle
@@ -31,19 +30,17 @@ state transient_fault_held held role=fault
 state candidate_fault_held held role=fault
   rationale: Item has an active candidate-level fault hold (gate-stalled, gate-harness-error, installed-gate-fault, candidate-record-mismatch, land-harness-error, or land-record-missing) that a retry supersedes by replacing the candidate rather than clearing the fault alone.
 
-state triage_fault_held human_wait held role=fault
-  owner whale
-  rationale: Item has an active triage or stage fault hold (verify-triage, adapter-refused, stage-failed, or run-release-failed) clearable by operator retry or regate when its preconditions hold.
+state triage_fault_held held role=fault
+  rationale: The drain admits the triage or stage fault to an investigation unless an eligible retry or regate clears it first.
 
-state stale_base_fault_held human_wait held role=fault
-  owner seat:designer
-  rationale: Preserved stale-base work requires an explicit design-seat recovery before retry.
+state stale_base_fault_held held role=fault
+  rationale: Preserved stale-base work that the drain cannot safely restage goes to a mechanic investigation.
 
 state stale_base_restage terminal
   rationale: A clean or safely advanced stale base is restaged without an item fault.
 
 state non_retryable_fault_held held role=fault
-  rationale: Item has an active fault hold that cannot be cleared by retry or regate (such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation) and requires explicit fault clearing or acquittal.
+  rationale: The drain admits faults that retry and regate cannot clear, such as exec-setup-refused, preserve-failed, decision-collision, or host-boundary-violation.
 
 state investigating role=operational
   rationale: Item has an active fault held by an open investigation item that names it as the clearing fact. The fault leaves this state when that investigation settles, or sooner by an operator or whale action.
