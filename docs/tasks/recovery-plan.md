@@ -32,7 +32,7 @@ baselines, not a current live readback. For live drain inspection, use the
 | **Step 1 — Complete named red inventory** | `tools/tillr-drain/internal/gatespans/heavy_go.go`, `tools/tillr-drain/internal/gatespans/heavy_steps.go` | pending | pending | pending |
 | **Step 2 — Exact named-selector recovery dispatch** | `tools/tillr-drain/heavyrun/red_reproof.go`, `tools/tillr-drain/internal/heavycadence/repairs.go`, `tools/tillr-drain/drain/heavy_loop.go` | pending | pending | pending |
 | **Step 3 — Presumptive green on last valid selector pass** | `tools/tillr-drain/heavyrun/watermarks.go`, `tools/tillr-drain/drain/heavy_loop.go`, `tools/tillr/heavy/status.go` | pending | pending | pending |
-| **Step 4 — Deployed process verification, last-seat alarms & honest summary** | Deployed `/workspace/.yolo/durable/bin/tillr-drain`, `heavy-attempt.spec.json`, `check-watermarks.json`, `refs/tillr/green`, fallback-alarm & `why --summary` acceptance tests | pending | pending | pending |
+| **Step 4 — Deployed process verification, last-seat alarms & honest summary** | Deployed `tillr-drain` binary in the shared durable bin directory, `heavy-attempt.spec.json`, `check-watermarks.json`, `refs/tillr/green`, fallback-alarm & `why --summary` acceptance tests | pending | pending | pending |
 
 ### Step-by-Step Acceptance Criteria
 
