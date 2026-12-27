@@ -407,6 +407,10 @@ type RunOptions struct {
 	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
 }
 
+func (o RunOptions) failFastEnabled() bool {
+	return o.FailFast || os.Getenv(FailFastEnv) == "1"
+}
+
 func (o *RunOptions) normalized() RunOptions {
 	out := *o
 	if out.ShardTimeout <= 0 {
@@ -695,6 +699,20 @@ func RunShard(
 	opts RunOptions,
 	progress *ProgressTracker,
 ) ([]TestEvent, error) {
+	return isolateShardTimeout(pkg, index, names, opts, func(pending []string, _ bool) ([]TestEvent, error) {
+		return runShardAttempt(pkg, cwd, binary, pending, index, scratch, timeout, gitValues, opts, progress)
+	})
+}
+
+func runShardAttempt(
+	pkg, cwd, binary string,
+	names []string,
+	index int,
+	scratch, timeout string,
+	gitValues [][2]string,
+	opts RunOptions,
+	progress *ProgressTracker,
+) ([]TestEvent, error) {
 	opts = opts.normalized()
 	select {
 	case <-opts.cancelCh:
@@ -712,11 +730,7 @@ func RunShard(
 	if !isExecutableFile(binary) {
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot start: test binary is missing or not executable: %s", label, binary)}
 	}
-	quoted := make([]string, len(names))
-	for i, n := range names {
-		quoted[i] = regexp.QuoteMeta(n)
-	}
-	pattern := "^(" + strings.Join(quoted, "|") + ")$"
+	pattern := namesPattern(names)
 	command := []string{
 		"go", "tool", "test2json", "-t", "-p", pkg, binary,
 		"-test.v=test2json", "-test.count=1",
@@ -793,43 +807,8 @@ func RunShard(
 		events = append(events, ev)
 	}
 
-	if timedOut {
-		active := make(map[string]struct{})
-		doneSet := make(map[string]struct{})
-		for _, ev := range events {
-			if ev.Test != "" && ev.Action == goTestActionRun {
-				active[ev.Test] = struct{}{}
-			} else if ev.Test != "" && (ev.Action == goTestActionPass || ev.Action == goTestActionSkip || ev.Action == goTestActionFail) {
-				active[ev.Test] = struct{}{}
-				delete(active, ev.Test)
-				doneSet[ev.Test] = struct{}{}
-			}
-		}
-		var activeList, pendingList []string
-		for a := range active {
-			activeList = append(activeList, a)
-		}
-		sort.Strings(activeList)
-		for _, n := range names {
-			if _, ok := doneSet[n]; !ok {
-				pendingList = append(pendingList, n)
-			}
-		}
-		sort.Strings(pendingList)
-		detail := strings.Join(activeList, ", ")
-		if detail == "" {
-			detail = "none reported"
-		}
-		remaining := strings.Join(pendingList, ", ")
-		if remaining == "" {
-			remaining = "none"
-		}
-		return nil, &ShardError{
-			Message: fmt.Sprintf("%s timed out after %ss without test progress; running: %s; not completed: %s\n%s",
-				label, formatTimeoutFloat(opts.ShardTimeout), detail, remaining, stderrStr),
-			Events:   events,
-			TimedOut: true,
-		}
+	if timeoutErr := shardTimeoutError(label, names, opts.ShardTimeout, timedOut, procStatus, events, stderrStr); timeoutErr != nil {
+		return nil, timeoutErr
 	}
 
 	hasFail := false
@@ -1009,7 +988,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	if len(priorityUnits) == 0 {
 		priorityUnits = LoadPriorityUnits(os.Getenv(PriorityUnitsEnv))
 	}
-	failFast := opts.FailFast || os.Getenv(FailFastEnv) == "1"
+	failFast := opts.failFastEnabled()
 	var testNumbers []int
 	for number, pkg := range packages {
 		if len(pkg.TestGoFiles) == 0 && len(pkg.XTestGoFiles) == 0 {

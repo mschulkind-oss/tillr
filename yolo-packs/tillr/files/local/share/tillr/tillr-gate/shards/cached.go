@@ -125,6 +125,38 @@ func runCachedGroupWithLandlock(
 	llOpts *landlock.PolicyOptions,
 	compiledBinary string,
 ) ([]TestEvent, string, error) {
+	var status string
+	events, err := isolateShardTimeout(pkg, index, names, opts, func(pending []string, recovering bool) ([]TestEvent, error) {
+		pattern := runPattern
+		if recovering {
+			pattern = namesPattern(pending)
+		}
+		evs, cache, err := runCachedGroupAttempt(pkg, cwd, pending, index, scratchKey, durable, timeout,
+			baseEnv, gitValues, explicitScratch, edgeDigest, pattern, opts, progress, llOpts, compiledBinary, recovering)
+		status = cache
+		return evs, err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return events, status, nil
+}
+
+func runCachedGroupAttempt(
+	pkg, cwd string,
+	names []string,
+	index int,
+	scratchKey, durable, timeout string,
+	baseEnv map[string]string,
+	gitValues [][2]string,
+	explicitScratch bool,
+	edgeDigest, runPattern string,
+	opts RunOptions,
+	progress *ProgressTracker,
+	llOpts *landlock.PolicyOptions,
+	compiledBinary string,
+	recovering bool,
+) ([]TestEvent, string, error) {
 	opts = opts.normalized()
 	select {
 	case <-opts.cancelCh:
@@ -135,6 +167,9 @@ func runCachedGroupWithLandlock(
 	var command []string
 	if compiledBinary == "" {
 		command = []string{"go", "test", "-json", "-ldflags=-s -w", "-timeout", timeout, "-p", "1"}
+		if recovering {
+			command = append(command, "-count=1")
+		}
 		if !opts.Parallel {
 			command = append(command, "-parallel", "1")
 		}
@@ -308,42 +343,8 @@ func runCachedGroupWithLandlock(
 		events = append(events, ev)
 	}
 
-	if timedOut {
-		active := make(map[string]struct{})
-		doneSet := make(map[string]struct{})
-		for _, ev := range events {
-			if ev.Test != "" && ev.Action == goTestActionRun {
-				active[ev.Test] = struct{}{}
-			} else if ev.Test != "" && (ev.Action == goTestActionPass || ev.Action == goTestActionSkip || ev.Action == goTestActionFail) {
-				delete(active, ev.Test)
-				doneSet[ev.Test] = struct{}{}
-			}
-		}
-		var activeList, pendingList []string
-		for a := range active {
-			activeList = append(activeList, a)
-		}
-		sort.Strings(activeList)
-		for _, n := range names {
-			if _, ok := doneSet[n]; !ok {
-				pendingList = append(pendingList, n)
-			}
-		}
-		sort.Strings(pendingList)
-		detail := strings.Join(activeList, ", ")
-		if detail == "" {
-			detail = "none reported"
-		}
-		remaining := strings.Join(pendingList, ", ")
-		if remaining == "" {
-			remaining = "none"
-		}
-		return nil, "", &ShardError{
-			Message: fmt.Sprintf("%s timed out after %ss without test progress; running: %s; not completed: %s\n%s",
-				label, formatTimeoutFloat(opts.ShardTimeout), detail, remaining, stderrStr),
-			Events:   events,
-			TimedOut: true,
-		}
+	if timeoutErr := shardTimeoutError(label, names, opts.ShardTimeout, timedOut, procStatus, events, stderrStr); timeoutErr != nil {
+		return nil, "", timeoutErr
 	}
 
 	hasFail := false
@@ -628,7 +629,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 	if len(priorityUnits) == 0 {
 		priorityUnits = LoadPriorityUnits(os.Getenv(PriorityUnitsEnv))
 	}
-	failFast := opts.FailFast || os.Getenv(FailFastEnv) == "1"
+	failFast := opts.failFastEnabled()
 	var jobs []cachedJob
 	plannedGroups := make(map[string]int)
 

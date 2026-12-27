@@ -250,7 +250,7 @@ print('PASS', flush=True)
 	}
 }
 
-func TestCLIReportsStallAndPreservesCompletedEvents(t *testing.T) {
+func TestCLIRecoversStalledShardAndPreservesCompletedEvents(t *testing.T) {
 	root := requireTempDir(t)
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module fixture\n\ngo 1.23\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -259,12 +259,14 @@ func TestCLIReportsStallAndPreservesCompletedEvents(t *testing.T) {
 import ("testing"; "time")
 func TestPass(t *testing.T) {}
 func TestHung(t *testing.T) { for { time.Sleep(time.Second) } }
+func TestFailAfter(t *testing.T) { t.Fatal("fixture failure") }
+func TestPassAfter(t *testing.T) {}
 `
 	if err := os.WriteFile(filepath.Join(root, "fixture_test.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	eventsPath := filepath.Join(root, "events.jsonl")
-	code, stdout, stderr := runCLIInSubprocess(t, []string{root, "-k", "1", "--shard-timeout", "10", "--events", eventsPath}, nil, "")
+	code, stdout, stderr := runCLIInSubprocess(t, []string{root, "-k", "1", "--shard-timeout", "10", "--events", eventsPath}, map[string]string{FailFastEnv: ""}, "")
 	if code == 0 {
 		t.Fatalf("expected non-zero exit code; stdout=%s stderr=%s", stdout, stderr)
 	}
@@ -278,23 +280,30 @@ func TestHung(t *testing.T) { for { time.Sleep(time.Second) } }
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawPass, sawHungRun bool
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if line == "" {
+	want := map[string]string{"TestPass": "pass", "TestHung": "timeout", "TestFailAfter": "fail", "TestPassAfter": "pass"}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		var ev TestEvent
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Test == "" {
 			continue
 		}
-		var ev TestEvent
-		if json.Unmarshal([]byte(line), &ev) == nil {
-			if ev.Test == "TestPass" && ev.Action == "pass" {
-				sawPass = true
+		switch ev.Action {
+		case "pass", "fail", "skip", "timeout":
+			if want[ev.Test] != ev.Action {
+				t.Fatalf("unexpected or repeated verdict: %+v", ev)
 			}
-			if ev.Test == "TestHung" && ev.Action == "run" {
-				sawHungRun = true
-			}
+			delete(want, ev.Test)
 		}
 	}
-	if !sawPass || !sawHungRun {
-		t.Fatalf("expected TestPass pass (%v) and TestHung run (%v) in events", sawPass, sawHungRun)
+	if len(want) > 0 {
+		t.Fatalf("missing verdicts: %v", want)
+	}
+	for _, line := range []string{"--- FAIL: TestHung (timeout)", "--- FAIL: TestFailAfter (", "test TestPassAfter: pass", "FAIL\tfixture"} {
+		if !strings.Contains(stderr, line) {
+			t.Errorf("stderr missing %q:\n%s", line, stderr)
+		}
 	}
 }
 
