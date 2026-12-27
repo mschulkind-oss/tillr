@@ -14,7 +14,8 @@ func TestBudgetDeclarationsPlanAndRunTheirOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := filepath.Join(root, "tools", "gate", "checks")
+	sourceTools := filepath.Join(root, "tools")
+	source := filepath.Join(sourceTools, "gate", "checks")
 	// Runs must use a fixture Git repository and its own store, never the owner's
 	// common Git directory. Copy the programs beside their declarations.
 	root = gitRepo(t)
@@ -83,12 +84,11 @@ func TestBudgetDeclarationsPlanAndRunTheirOwnDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	absTillr, err := filepath.Abs(filepath.Join("..", "tillr"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(absTillr, filepath.Join(root, "tools", "tillr")); err != nil {
-		t.Fatal(err)
+	// The copied tools/gate module uses local replacements for both modules.
+	for _, module := range []string{"tillr", "tillr-gate"} {
+		if err := os.Symlink(filepath.Join(sourceTools, module), filepath.Join(root, "tools", module)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	git(t, root, "add", ".")
 	git(t, root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "checks")
@@ -100,12 +100,16 @@ func TestBudgetDeclarationsPlanAndRunTheirOwnDirectory(t *testing.T) {
 	if len(checks) != 2 {
 		t.Fatalf("budget and its test not planned: %s", out)
 	}
+	wantReads := map[string][]any{
+		"gate-budget":      {"tools/gate/checks/", "tools/tillr-gate/", "tools/tillr/"},
+		"gate-budget-test": {"tools/gate/", "tools/tillr-gate/", "tools/tillr/"},
+	}
 	for _, check := range checks {
-		if check["check_id"] == "gate-budget" {
-			if !reflect.DeepEqual(check["reads"], []any{"tools/gate/checks/"}) {
-				t.Fatalf("gate-budget reads beyond its directory: %v", check)
-			}
+		id, _ := check["check_id"].(string)
+		if reads, ok := wantReads[id]; !ok || !reflect.DeepEqual(check["reads"], reads) {
+			t.Fatalf("unexpected budget check read scope: %v", check)
 		}
+		delete(wantReads, id)
 	}
 	planPath := filepath.Join(scratch(t, "budget-plan"), "plan.json")
 	if err := os.WriteFile(planPath, out, 0o644); err != nil {
