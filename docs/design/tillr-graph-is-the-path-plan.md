@@ -249,7 +249,7 @@ First of the five parts of the dispatcher cutover in [Section 13](./tillr-graph-
 
 ### Task gp9h: Run take-in, gate run, and land attempt nodes from the drain
 
-Second part of the dispatcher cutover ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27, with wiring and candidate-mapping details added answering `conflict-run-item-tillr-graph-is-the-path-gp9h-a1-n2`; the owner may overturn both). Items reach it only through a switch that is off by default.
+Second part of the dispatcher cutover ([`D-GP32`](./tillr-graph-is-the-path.md#D-GP32), designer's decision, 2026-12-27; wiring and candidate-mapping details added answering `conflict-run-item-tillr-graph-is-the-path-gp9h-a1-n2`, and promoted to `tricky` answering `conflict-run-item-tillr-graph-is-the-path-gp9h-a4-n2-restart` and `conflict-run-item-tillr-graph-is-the-path-gp9h-a6-n2` after repeated `build` runs hit `OBSTACLE: seat` across this tightly coupled wiring and `TestFogCommandNodes` proof boundary; the owner may overturn these designer decisions). Items reach it only through a switch that is off by default.
 
 **How a command node maps to its `Candidate` (lane, worktree, base, and head):**
 - `Candidate` ([`internal/judgesettle/candidate.go`](../../tools/tillr-drain/internal/judgesettle/candidate.go), aliased in [`drain/judgesettle_bridge.go`](../../tools/tillr-drain/drain/judgesettle_bridge.go)) has **no `Branch` field**. The worktree is already checked out on its lane branch (`LaneBranch(l.cfg.LaneRoot, lane)` in [`internal/stager/stage.go`](../../tools/tillr-drain/internal/stager/stage.go)), and `Steps.Gate`, `Steps.Land`, and `completeItem` consume `Candidate` directly.
@@ -295,7 +295,7 @@ Put shared pure helpers (`ManagedKinds`, `CommandKinds`, `RunID`, `HasActiveMana
 - Respect `TestArchitecture`, run `just format`, and run `just pack-sync`.
 
 - **After:** gp9g
-- **Seat:** build
+- **Seat:** tricky
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/fogdispatch/... ./internal/graphwire/... && go -C tools/tillr-drain test ./drain -run '^TestFogCommandNodes$|^TestTakeInGateLandNodes$'`
 - **Criteria:**
