@@ -77,7 +77,7 @@ func heldCandidateFixtureInLaneSeed(t *testing.T, lane string, seedCandidate boo
 
 func examineHeldCandidate(t *testing.T, l *Loop) {
 	t.Helper()
-	examineHeldPlan(t, l, mustPlan(t, l)[0])
+	examineHeldItem(t, l, "item-a")
 }
 
 // examineHeldItem is examineHeldCandidate for the named item. Admission also plans the
@@ -107,8 +107,7 @@ func examineHeldPlan(t *testing.T, l *Loop, p plannedApplication) {
 func TestHeldCandidateOffersReleasedLaneInSamePlan(t *testing.T) {
 	_, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	plans := mustPlan(t, l)
-	if got := plans[1].decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
+	if got := planEntryFor(t, l, "item-b").decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
 		t.Fatalf("held candidate still occupies ready sibling's lane: %+v", got)
 	}
 	if got := runGit(t, l.cfg.Root, "rev-parse", "refs/tillr/runs/"+c.RunID+"^{commit}"); got != c.HeadSHA {
@@ -119,7 +118,7 @@ func TestHeldCandidateOffersReleasedLaneInSamePlan(t *testing.T) {
 func TestHeldCandidateRetriesPinnedHeadOnDifferentLane(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	sibling := mustPlan(t, l)[1]
+	sibling := planEntryFor(t, l, "item-b")
 	ok, _, err := l.applyPlan(context.Background(), sibling, c.BaseSHA, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("take old lane: %v/%v", ok, err)
@@ -135,7 +134,7 @@ func TestHeldCandidateRetriesPinnedHeadOnDifferentLane(t *testing.T) {
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
 	steps := &heldHeadSteps{}
 	l.cfg.Steps = steps
-	p := mustPlan(t, l)[0]
+	p := planEntryFor(t, l, c.ItemID)
 	if p.decision.Action != ActionJudge || p.decision.LaneID != "lane-2" {
 		t.Fatalf("retry did not choose a free lane: %+v", p.decision)
 	}

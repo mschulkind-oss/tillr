@@ -1195,10 +1195,9 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		}
 		checkReads = merged
 	}
-	narrowReds, _ := graphpolicy.SplitNarrowChecks(holdable, checkReads)
-	intersecting := intersectingRedPaths(narrowReds, checkReads, changedPaths)
+	intersecting := intersectingRedPaths(holdable, checkReads, changedPaths)
 	isNonBlockingRepair := IsHeavyRepairItem(candidate.ItemID) || (!IsTrunkFixer(candidate.ItemID) && l.isTrunkRepairCandidate(ctx, candidate.ItemID))
-	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair || len(narrowReds) == 0 {
+	if (len(intersecting) == 0 && len(changedPaths) > 0) || isNonBlockingRepair {
 		if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, reading.Red); err != nil {
 			return "", false, err
 		}
@@ -1215,7 +1214,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
 	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
-	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, narrowReds, intersecting, result, false)
+	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, holdable, intersecting, result, false)
 	if err != nil {
 		return "", false, err
 	}

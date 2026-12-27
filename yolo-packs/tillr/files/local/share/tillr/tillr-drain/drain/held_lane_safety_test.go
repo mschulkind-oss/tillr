@@ -151,7 +151,7 @@ func TestHeldCandidateUnreadablePinKeepsLane(t *testing.T) {
 	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != c.HeadSHA {
 		t.Fatalf("unreadable pin reset lane: %s", got)
 	}
-	if got := mustPlan(t, l)[1].decision; got.Reason != ReasonNoLane {
+	if got := planEntryFor(t, l, "item-b").decision; got.Reason != ReasonNoLane {
 		t.Fatalf("unreadable pin freed capacity: %+v", got)
 	}
 	s := openFixture(t, f.storePath)
@@ -208,7 +208,7 @@ func TestIdleHeldCandidateFromOlderLoopReleasesBeforePlanning(t *testing.T) {
 	if err := l.releaseIdleHeldCandidates(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustPlan(t, l)[1].decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
+	if got := planEntryFor(t, l, "item-b").decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
 		t.Fatalf("same pass cannot offer released lane: %+v", got)
 	}
 	s := openFixture(t, f.storePath)
@@ -318,7 +318,7 @@ func TestHeldCandidateReleasesLaneDespiteForeignENAMETOOLONGHistoryRun(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustPlan(t, l)[1].decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
+	if got := planEntryFor(t, l, "item-b").decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
 		t.Fatalf("released lane not offered to waiting item: %+v", got)
 	}
 }
@@ -503,7 +503,7 @@ func TestHeldCandidateIgnoresUnfinishedResumeOfEndedItem(t *testing.T) {
 				}
 				return
 			}
-			if got := mustPlan(t, l)[1].decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
+			if got := planEntryFor(t, l, "item-b").decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
 				t.Fatalf("released lane not offered to waiting item: %+v", got)
 			}
 		})
@@ -602,7 +602,7 @@ func TestHeldCandidateIgnoresPausedRunOfEndedItem(t *testing.T) {
 				}
 				return
 			}
-			if got := mustPlan(t, l)[1].decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
+			if got := planEntryFor(t, l, "item-b").decision; got.Action != ActionDispatch || got.LaneID != c.LaneID {
 				t.Fatalf("released lane not offered to waiting item: %+v", got)
 			}
 		})

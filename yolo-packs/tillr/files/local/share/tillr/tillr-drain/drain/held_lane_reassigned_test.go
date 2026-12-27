@@ -17,7 +17,7 @@ import (
 func TestReassignedHeldCandidateReleasesItsSecondLane(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	sibling := mustPlan(t, l)[1]
+	sibling := planEntryFor(t, l, "item-b")
 	ok, _, err := l.applyPlan(context.Background(), sibling, c.BaseSHA, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("take old lane: %v/%v", ok, err)
@@ -33,7 +33,7 @@ func TestReassignedHeldCandidateReleasesItsSecondLane(t *testing.T) {
 	}
 	clearFault()
 	l.cfg.Lanes = []string{"lane-1", "lane-2"}
-	p := mustPlan(t, l)[0]
+	p := planEntryFor(t, l, c.ItemID)
 	if p.decision.Action != ActionJudge || p.decision.LaneID != "lane-2" {
 		t.Fatalf("retry did not choose the free lane: %+v", p.decision)
 	}
@@ -187,7 +187,7 @@ func strandedLaneFixture(t *testing.T, pin bool) (refusalLoopFixture, *Loop, Can
 	t.Helper()
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	sibling := mustPlan(t, l)[1]
+	sibling := planEntryFor(t, l, "item-b")
 	ok, _, err := l.applyPlan(context.Background(), sibling, c.BaseSHA, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("take old lane: %v/%v", ok, err)
@@ -210,7 +210,7 @@ func strandedLaneFixture(t *testing.T, pin bool) (refusalLoopFixture, *Loop, Can
 		}
 		return ClearItemFault(tx, c.ItemID, faults[c.ItemID].Seq, l.cfg.Now())
 	})
-	if p := mustPlan(t, l)[0]; p.decision.Action != ActionJudge || p.decision.LaneID != "lane-2" {
+	if p := planEntryFor(t, l, c.ItemID); p.decision.Action != ActionJudge || p.decision.LaneID != "lane-2" {
 		t.Fatalf("retry did not choose lane-2: %+v", p.decision)
 	}
 	return f, l, c, sha
@@ -235,7 +235,7 @@ func TestPinnedCandidateStagesOverALandedCopy(t *testing.T) {
 // is released for another lane: the loop does not stop on that lane's condition.
 func TestPinnedCandidateRefusedByItsLaneLeavesTheLoopRunning(t *testing.T) {
 	f, l, c, sha := strandedLaneFixture(t, false)
-	p := mustPlan(t, l)[0]
+	p := planEntryFor(t, l, c.ItemID)
 	ok, work, err := l.applyPlan(context.Background(), p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("claim examination: %v/%v", ok, err)

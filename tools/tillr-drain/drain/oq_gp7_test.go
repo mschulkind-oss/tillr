@@ -39,6 +39,22 @@ func oqgp7Fixture(t *testing.T, items ...string) (refusalLoopFixture, *Loop) {
 	return f, l
 }
 
+func seedCandidateDispatchForTest(t *testing.T, f refusalLoopFixture, l *Loop, cand Candidate, base string) {
+	t.Helper()
+	seedRunRecordFiles(t, f.root, l.laneDirPath(cand.LaneID), cand.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE item_criteria SET state='done' WHERE item_id=?`, cand.ItemID); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, cand.RunID, pendingWork{
+			Decision: Decision{ItemID: cand.ItemID, LaneID: cand.LaneID, RunRequest: &run.Request{
+				RunID: cand.RunID, ItemID: cand.ItemID, LaneID: cand.LaneID, Backend: "fixture",
+			}},
+			BaseSHA: base,
+		}, l.cfg.Now())
+	})
+}
+
 func TestOQGP7OpenFixerDoesNotHoldOrdinaryItemsAndBriefNotifiesWorker(t *testing.T) {
 	ctx := context.Background()
 	f, l := oqgp7Fixture(t, "item-doc", "item-blocked")
@@ -334,6 +350,7 @@ func TestOQGP7IntersectingCandidateWaitsForFixerWithPaths(t *testing.T) {
 				},
 			}
 			l.cfg.Steps = steps
+			seedCandidateDispatchForTest(t, f, l, cand, base)
 
 			var result LoopResult
 			_, landed, err := l.verify(ctx, &cand, &result, nil)

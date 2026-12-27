@@ -48,7 +48,7 @@ func TestInterruptedHeldReleaseFinishesFromIntentAfterHoldCleared(t *testing.T) 
 func TestOperatorExamineReclaimsReleasedCandidateWithoutOldLane(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	sibling := mustPlan(t, l)[1]
+	sibling := planEntryFor(t, l, "item-b")
 	ok, _, err := l.applyPlan(context.Background(), sibling, c.BaseSHA, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("take original lane: %v/%v", ok, err)
@@ -77,7 +77,7 @@ func TestOperatorExamineReclaimsReleasedCandidateWithoutOldLane(t *testing.T) {
 func TestSetAsideReleasedCandidateLeavesSiblingLeaseAndCheckoutAlone(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	p := mustPlan(t, l)[1]
+	p := planEntryFor(t, l, "item-b")
 	ok, _, err := l.applyPlan(context.Background(), p, c.BaseSHA, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("claim sibling: %v/%v", ok, err)

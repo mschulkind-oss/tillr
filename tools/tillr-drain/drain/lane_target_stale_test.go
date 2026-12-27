@@ -132,7 +132,7 @@ func TestARecordedCandidateOutsideItsLaneTargetIsHeldNotFatal(t *testing.T) {
 	if steps.lands != 0 || steps.gates != 0 {
 		t.Fatalf("a candidate outside its lane's target was judged: %+v", steps)
 	}
-	if d := mustPlan(t, l)[0].decision; d.Reason != ReasonCandidateMismatch {
+	if d := planEntryFor(t, l, "item-a").decision; d.Reason != ReasonCandidateMismatch {
 		t.Fatalf("the misplaced candidate was not held as a mismatch: %+v", d)
 	}
 }

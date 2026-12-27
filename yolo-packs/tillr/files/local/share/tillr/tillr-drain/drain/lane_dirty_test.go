@@ -54,7 +54,7 @@ func TestAbandonClearsTheUntrackedFilesItPreserved(t *testing.T) {
 func TestPinnedCandidateOnALaneWithUncommittedFilesLeavesTheLoopRunning(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
 	examineHeldCandidate(t, l)
-	sibling := mustPlan(t, l)[1]
+	sibling := planEntryFor(t, l, "item-b")
 	if ok, _, err := l.applyPlan(context.Background(), sibling, c.BaseSHA, l.cfg.Now()); err != nil || !ok {
 		t.Fatalf("take old lane: %v/%v", ok, err)
 	}
@@ -71,7 +71,7 @@ func TestPinnedCandidateOnALaneWithUncommittedFilesLeavesTheLoopRunning(t *testi
 		}
 		return ClearItemFault(tx, c.ItemID, faults[c.ItemID].Seq, l.cfg.Now())
 	})
-	p := mustPlan(t, l)[0]
+	p := planEntryFor(t, l, c.ItemID)
 	if p.decision.Action != ActionJudge || p.decision.LaneID != "lane-2" {
 		t.Fatalf("fixture: retry did not choose lane-2: %+v", p.decision)
 	}

@@ -104,6 +104,7 @@ func TestKeptCandidateFixerAttachedAfterGateVerdict(t *testing.T) {
 			BaseSHA:  sha,
 			HeadSHA:  head,
 		}
+		seedCandidateDispatchForTest(t, f, l, cand, sha)
 		if _, _, err := l.verify(ctx, &cand, &LoopResult{}, nil); err != nil {
 			t.Fatalf("verify(%s): %v\nreport:\n%s", itemID, err, reportBuf.String())
 		}
