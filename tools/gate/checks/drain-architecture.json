@@ -2,7 +2,6 @@
   "id": "drain-architecture",
   "label": "tools/tillr-drain passes TestArchitecture",
   "command": [
-    "git",
     "go",
     "-C",
     "tools/tillr-drain",

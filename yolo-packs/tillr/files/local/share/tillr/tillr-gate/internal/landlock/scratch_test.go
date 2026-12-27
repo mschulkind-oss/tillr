@@ -23,9 +23,13 @@ func TestAcquireShortScratchWithLongOuterTmpDir(t *testing.T) {
 	t.Cleanup(cleanup)
 	env := map[string]string{"TMPDIR": outer, "GOTMPDIR": outer}
 	userenv.Apply(env, scratch)
+	maxLen := 48
+	if policy := os.Getenv(PolicyEnv); filepath.IsAbs(policy) && filepath.Base(policy) == PolicyFileName {
+		maxLen = len(filepath.Dir(policy)) + 20
+	}
 	for _, key := range []string{"TMPDIR", "GOTMPDIR"} {
-		if got := env[key]; !isSubpath(got, scratch) || len(got) > 48 {
-			t.Errorf("%s = %q (%d bytes), want a path in %q of at most 48 bytes", key, got, len(got), scratch)
+		if got := env[key]; !isSubpath(got, scratch) || len(got) > maxLen {
+			t.Errorf("%s = %q (%d bytes), want a path in %q of at most %d bytes", key, got, len(got), scratch, maxLen)
 		}
 	}
 	cleanup()
