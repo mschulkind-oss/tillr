@@ -198,6 +198,7 @@ func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pa
 	cachedAnchorTS := entry.anchorTS
 	cachedAnchorKind := entry.anchorKind
 	cachedFile := entry.file
+	cachedDataVersion := entry.dataVersion
 	cachedMaxRunRowID := entry.maxRunRowID
 	cachedHasRunRowID := entry.hasRunRowID
 	entry.mu.Unlock()
@@ -205,8 +206,10 @@ func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pa
 	if !hasSnapshot || !metaOK {
 		return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, file, metaOK
 	}
-	// Fast path 1: store did not move at all.
-	if eventHead == cachedHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
+	// Fast path 1: store did not move at all. A commit that appended no event (a direct SQL
+	// UPDATE or a quota_pauses row) moves data_version without moving the event head, so
+	// it must also match before the cached snapshot is served.
+	if eventHead == cachedHead && dataVersion == cachedDataVersion && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
 		return cachedSnap, true, dataVersion, eventHead, file, metaOK
 	}
 	// Fast path 2: only telemetry events were appended (runs/items/refusals/faults/quota_pauses untouched).

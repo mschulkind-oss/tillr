@@ -225,9 +225,9 @@ const (
 // SQLite otherwise prefers the general kind/seq index, scanning clean checks.
 // A pre-migration store falls back to the same query without the optional index.
 func readDirtyBoundaryChecks(r *store.Reader, since int64) ([]event.Event, error) {
-	rows, err := r.Query(dirtyBoundarySelect+dirtyBoundaryIndexHint+dirtyBoundaryWhere, since)
+	rows, err := r.Query(dirtyBoundarySelect+dirtyBoundaryIndexHint+dirtyBoundaryPredicate+` AND seq > ? ORDER BY seq`, since)
 	if err != nil && strings.Contains(err.Error(), "no such index: events_boundary_dirty") {
-		rows, err = r.Query(dirtyBoundarySelect+dirtyBoundaryWhere, since)
+		rows, err = r.Query(dirtyBoundarySelect+dirtyBoundaryPredicate+` AND seq > ? ORDER BY seq`, since)
 	}
 	if err != nil {
 		return nil, err
