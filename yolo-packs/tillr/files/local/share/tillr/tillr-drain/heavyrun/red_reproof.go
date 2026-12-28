@@ -65,18 +65,24 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 		return plan, err
 	}
 	seen := map[string]bool{}
+	incompleteParents := map[string]bool{}
 	for _, check := range plan.Unresolved {
 		if !fixer.IsNamedGoTestSelector(check.CheckID) {
 			continue
 		}
 		plan.NamedRecovery = true
+		if check.ParentCheckID != "" && strings.Contains(check.Detail, "Go test inventory incomplete:") {
+			incompleteParents[check.ParentCheckID] = true
+		}
 		if seen[check.CheckID] {
 			continue
 		}
 		seen[check.CheckID] = true
 		prior := wm.Checks[check.CheckID]
 		if RedCheckProved(ctx, root, tip, check.CarriedRedFrom, check, prior) {
-			plan.CloseNamedParents = plan.CloseNamedParents || check.ParentCheckID != ""
+			if check.ParentCheckID != "" && !incompleteParents[check.ParentCheckID] {
+				plan.CloseNamedParents = true
+			}
 			continue
 		}
 		base := check.CarriedRedFrom
@@ -112,6 +118,24 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 		}
 	}
 	if plan.NamedRecovery {
+		if len(plan.Selectors) == 0 && !plan.CloseNamedParents && len(incompleteParents) > 0 && tip != run.TipSHA {
+			// All known named selectors are proved green, but the prior inventory
+			// was incomplete so presumptive parent closure is blocked. Fall through
+			// to one targeted discovery proof of the incomplete parent suite(s).
+			plan.NamedRecovery = false
+			attempts, err := readRedReproofAttempts(dir)
+			if err != nil {
+				return plan, err
+			}
+			for parent := range incompleteParents {
+				if !slices.Contains(attempts[tip], parent) {
+					plan.Only = append(plan.Only, parent)
+				}
+			}
+			slices.Sort(plan.Only)
+			plan.Only = slices.Compact(plan.Only)
+			return plan, nil
+		}
 		slices.Sort(plan.Selectors)
 		return plan, nil
 	}

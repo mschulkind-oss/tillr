@@ -96,3 +96,49 @@ func TestJudgeRedReproofSplitsFailingGoSuiteIntoNamedSelectors(t *testing.T) {
 		t.Fatalf("PlanRedReproof.Selectors = %v, want [%s]", plan.Selectors, namedSel)
 	}
 }
+
+func TestPlanRedReproofEscapesIncompleteInventoryDeadlockOnceNamedSelectorsPass(t *testing.T) {
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, base); err != nil {
+		t.Fatalf("update-ref green: %v", err)
+	}
+	redTip := commitFileInHeavyRepo(t, root, "a.txt", "red\n", "red tip")
+	proofDir, err := HeavyDirectory(ctx, root)
+	if err != nil {
+		t.Fatalf("HeavyDirectory: %v", err)
+	}
+	if err := os.MkdirAll(proofDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	const namedSel = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestExactFailure"
+	if err := PublishHeavy(proofDir, HeavyRun{
+		BaseSHA: base,
+		TipSHA:  redTip,
+		Result:  "red",
+		Checks: []HeavyCheck{{
+			CheckID:       namedSel,
+			ParentCheckID: "go-test-tillr-drain",
+			Result:        "fail",
+			Detail:        "Go test inventory incomplete: missing test evidence",
+		}},
+	}); err != nil {
+		t.Fatalf("PublishHeavy: %v", err)
+	}
+	nextTip := commitFileInHeavyRepo(t, root, "b.txt", "fixed\n", "next tip")
+	// Record the named selector as green at nextTip.
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) { return nil, nil })
+	if err := runner.RecordCheckProof(ctx, nextTip, []HeavyCheck{{CheckID: namedSel, Result: "pass"}}); err != nil {
+		t.Fatalf("RecordCheckProof: %v", err)
+	}
+	plan, err := PlanRedReproof(ctx, root, proofDir, "", nextTip)
+	if err != nil {
+		t.Fatalf("PlanRedReproof: %v", err)
+	}
+	if plan.NamedRecovery {
+		t.Fatalf("PlanRedReproof.NamedRecovery = true, want false so incomplete parent can re-prove (plan=%+v)", plan)
+	}
+	if len(plan.Only) != 1 || plan.Only[0] != "go-test-tillr-drain" {
+		t.Fatalf("PlanRedReproof.Only = %v, want [go-test-tillr-drain]", plan.Only)
+	}
+}
