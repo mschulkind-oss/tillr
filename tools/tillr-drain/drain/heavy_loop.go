@@ -1058,6 +1058,7 @@ func (l *Loop) recordTypedWatermarkProofAndDerive(ctx context.Context, commit st
 
 func (l *Loop) reportWatermarkDerivedGreen(ctx context.Context, commit, derived string) {
 	if derived != "" {
+		l.clearHeavyFaultForCanonicalGreen(ctx, derived)
 		if l.cfg.Store != "" {
 			trunkSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 			if err := appendJudgment(ctx, l.cfg.Store, HeavyProgressKind, "trunk", "main", HeavyProgressFact{
@@ -1073,6 +1074,23 @@ func (l *Loop) reportWatermarkDerivedGreen(ctx context.Context, commit, derived 
 				AtMS:  l.nowTimeUTC().UnixMilli(),
 			})
 		}
+	}
+}
+
+// clearHeavyFaultForCanonicalGreen closes an open runner fault only after the canonical
+// watermark says the current trunk tip is green. This also covers a green assembled by
+// named-selector settlement, which has no ordinary full-run completion to close the fault.
+func (l *Loop) clearHeavyFaultForCanonicalGreen(ctx context.Context, affectedTip string) {
+	if l.cfg.Store == "" || affectedTip == "" || !l.heavyFaultOpen(ctx) {
+		return
+	}
+	health, err := heavy.ReadTrunkHealth(ctx, l.cfg.Root, l.cfg.Store, l.trunkRef())
+	if err != nil || !health.Green || health.TipSHA != affectedTip || health.GreenSHA != affectedTip {
+		return
+	}
+	if err := appendJudgment(ctx, l.cfg.Store, alarms.HeavyFaultClearedKind, "trunk", "main",
+		map[string]string{"tip_sha": affectedTip, "reason": "canonical trunk health is green"}, l.nowTimeUTC()); err != nil {
+		l.reportf("loop: recording cleared heavy fault at %s: %v\\n", shortSHA(affectedTip), err)
 	}
 }
 

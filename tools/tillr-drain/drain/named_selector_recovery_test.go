@@ -49,6 +49,10 @@ func TestLoopNamedSelectorRecoveryKeepsLandingAndClosesOnTheLastPass(t *testing.
 	l.gatePolicy.HeavyCadence.IntervalMinutes = 60
 	var laterCadence atomic.Bool
 	clock := time.Now().UTC()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(?, 'drain.heavy-fault', 'commit', 'old-tip', '{"tip_sha":"old-tip","detail":"seeded old fault"}')`, clock.Add(-48*time.Hour).UnixMilli())
+		return err
+	})
 	l.cfg.Now = func() time.Time {
 		if laterCadence.Load() {
 			return clock.Add(2 * time.Hour)
@@ -208,6 +212,13 @@ func TestLast(t *testing.T) {}
 	status, err := heavy.ReadStatusForBranch(ctx, f.root, f.storePath, TrunkRef)
 	if err != nil || status.Result != "green" {
 		t.Fatalf("green status = %+v, %v", status, err)
+	}
+	var cleared int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.heavy-fault-cleared'`).Scan(&cleared)
+	})
+	if cleared != 1 {
+		t.Fatalf("heavy fault clear events = %d, want one after named-selector closure", cleared)
 	}
 	regression := commitHeavyReproofPath(t, f.root, "regression.txt", "bad\n")
 	laterCadence.Store(true)

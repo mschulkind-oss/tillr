@@ -165,18 +165,14 @@ func unstampedView(t *testing.T) string {
 	return unstampedViewBin
 }
 
-// stampedView is a view that carries a build identity: the checkout's VCS stamp
-// when go builds with VCS info, or a launcher-digest executable name when the
-// test harness forces -buildvcs=false (for example under tillr-gate --landlock).
+// stampedView gives the executable a launcher digest identity. This remains
+// available when Go omits VCS metadata for the nested module or under -buildvcs=false.
 func stampedView(t *testing.T) string {
 	t.Helper()
 	bin := builtViewBinary(t)
-	if strings.Contains(os.Getenv("GOFLAGS"), "-buildvcs=false") {
-		stamped := filepath.Join(t.TempDir(), "tillr-view-"+strings.Repeat("a", 64))
-		copyExecutable(t, bin, stamped)
-		return stamped
-	}
-	return bin
+	stamped := filepath.Join(t.TempDir(), "tillr-view-"+strings.Repeat("a", 64))
+	copyExecutable(t, bin, stamped)
+	return stamped
 }
 
 // copyExecutable copies an executable.
