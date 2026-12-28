@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +167,85 @@ func TestFileBestEffortRepairsStampsGeneratedTrunkRepair(t *testing.T) {
 	}
 	if !trunkRepair {
 		t.Fatalf("%s trunk_repair = false, want true", itemID)
+	}
+}
+
+func TestHeavyRepairBaseIDKeepsLongScopeKeysDistinct(t *testing.T) {
+	t.Parallel()
+	const boilerplate = "go-sig:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:"
+	keyA := boilerplate + "panic: shared failure prefix for drain scope A"
+	keyB := boilerplate + "panic: shared failure prefix for drain scope B"
+	if shared := strings.Index(keyA, "A"); shared < 70 {
+		t.Fatalf("test keys share only %d leading chars; want a 70+ char shared prefix", shared)
+	}
+	baseA, baseB := HeavyRepairBaseID(keyA), HeavyRepairBaseID(keyB)
+	if baseA == baseB {
+		t.Fatalf("distinct scope keys share base id %q", baseA)
+	}
+	for _, base := range []string{baseA, baseB} {
+		if len(base) > 64 {
+			t.Fatalf("base id %q has %d chars, want <= 64", base, len(base))
+		}
+	}
+	if got := HeavyRepairBaseID("check:heavy-a"); got != "heavy-repair-check-heavy-a" {
+		t.Fatalf("short key base id = %q, want heavy-repair-check-heavy-a", got)
+	}
+}
+
+func TestFileBestEffortRepairsOpenRepairDoesNotSuppressDistinctSignature(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	const pkgPrefix = "panic: drain failure with a shared long prefix, distinct tail "
+	file := func(check, detail string) {
+		t.Helper()
+		err := FileBestEffortRepairs(ctx, RepairInput{
+			StorePath: storePath,
+			TipSHA:    "1234567890abcdef",
+			Checks: []heavy.HeavyCheck{{
+				CheckID: "go-test:tools/tillr-drain:./drain:" + check,
+				Detail:  detail,
+			}},
+			Now: time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC),
+			FinishedFunc: func(d definition.Definition, state string) bool {
+				return d.IsFinished(state)
+			},
+		})
+		if err != nil {
+			t.Fatalf("FileBestEffortRepairs(%s): %v", check, err)
+		}
+	}
+	countRepairs := func() int {
+		t.Helper()
+		rs, err := store.OpenRead(ctx, storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rs.Close()
+		var n int
+		if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&n)
+		}); err != nil {
+			t.Fatalf("count filed heavy repairs: %v", err)
+		}
+		return n
+	}
+
+	file("TestSigA", pkgPrefix+"A")
+	if n := countRepairs(); n != 1 {
+		t.Fatalf("after signature A: %d heavy repairs, want 1", n)
+	}
+	file("TestSigA", pkgPrefix+"A")
+	if n := countRepairs(); n != 1 {
+		t.Fatalf("repeat of signature A: %d heavy repairs, want 1 (deduplicated)", n)
+	}
+	file("TestSigB", pkgPrefix+"B")
+	if n := countRepairs(); n != 2 {
+		t.Fatalf("distinct signature B: %d heavy repairs, want 2", n)
 	}
 }

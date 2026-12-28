@@ -2,6 +2,8 @@ package heavycadence
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -58,7 +60,9 @@ func HeavyRepairBaseID(key string) string {
 		slug = "check"
 	}
 	if len(slug) > 48 {
-		slug = strings.TrimRight(slug[:48], "-")
+		// Hash the raw key so distinct scope keys sharing a long prefix never share a base id.
+		sum := sha256.Sum256([]byte(strings.TrimSpace(key)))
+		slug = strings.TrimRight(slug[:35], "-") + "-" + hex.EncodeToString(sum[:])[:12]
 	}
 	return drainmodel.HeavyRepairPrefix + slug
 }
