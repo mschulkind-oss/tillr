@@ -39,6 +39,15 @@ test('land rejects invalid offers', (t) => {
   refuses(() => land('call', () => { throw new Error('journal unknown'); }), /journal unknown/);
 });
 
+test('a landing answer left by a prior session does not block a new land offer', (t) => {
+  const { put, state, land, offer, base, change } = landFixture(t);
+  const commit = change();
+  state({});
+  put('landing-answer.json', JSON.stringify({ call_id: 'old', kind: 'refused', text: 'stale' }));
+  assert.equal(land('new').park, true);
+  assert.deepEqual(JSON.parse(readFileSync(offer)), { call_id: 'new', commit, base, transcript: '/actual/session.jsonl' });
+});
+
 test('land ignores old report-only refusals but honors content refusals', (t) => {
   const { land, offer, state, change, refuses, base } = landFixture(t);
   const commit = change();

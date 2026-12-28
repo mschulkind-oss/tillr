@@ -104,7 +104,8 @@ function prepareObstacle(
 	const open = state?.open?.find((entry: { call_id: string }) => entry.call_id !== callId && !answered(entry.call_id));
 	if (open) throw new Error(`Another ending call is open: ${open.call_id}.`);
 	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return { result: park };
-	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
+	// A staged answer whose call is neither open nor answered in this session is left over from a
+	// prior session. An answer for a call still open here is refused by the open-call check above.
 
 	const obstacle = validateObstacleArgs(args);
 	if (obstacle.kind === "trunk") {
