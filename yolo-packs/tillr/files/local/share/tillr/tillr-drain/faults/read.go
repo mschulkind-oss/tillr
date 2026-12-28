@@ -51,6 +51,14 @@ type Hold struct {
 // Read also reads historical boundary convictions. An old store needs no new
 // write before a restart can hold the convicted item or show its evidence.
 func Read(r *store.Reader) (map[string]Hold, error) {
+	if r == nil {
+		return map[string]Hold{}, nil
+	}
+	if projected, current, err := readProjected(r, nil, nil, false); err != nil {
+		return nil, err
+	} else if current {
+		return projected, nil
+	}
 	return readCached(r)
 }
 
@@ -59,6 +67,11 @@ func Read(r *store.Reader) (map[string]Hold, error) {
 func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, error) {
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return map[string]Hold{}, nil
+	}
+	if projected, current, err := readProjected(r, itemIDs, runIDs, true); err != nil {
+		return nil, err
+	} else if current {
+		return projected, nil
 	}
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
@@ -94,6 +107,106 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, e
 		}
 	}
 	return resolved, nil
+}
+
+// readProjected answers faults from the incrementally maintained active_item_faults projection.
+// The projection hook advances with events in the same write transaction, so this is current for
+// writable readers as well as read-only readers and never folds completed history. A store written
+// by a process that did not link the projection can be temporarily behind; in that case current is
+// false and callers retain the event-log fallback.
+func readProjected(r *store.Reader, itemIDs, runIDs []string, scoped bool) (map[string]Hold, bool, error) {
+	// The legacy event path batches object IDs below SQLite's variable limit. Keep that
+	// behavior by declining the projection path for an unusually large scope.
+	if scoped && len(itemIDs)+len(runIDs) > 800 {
+		return nil, false, nil
+	}
+	var eventHead, projectedHead int64
+	if err := r.QueryRow(`SELECT
+  COALESCE((SELECT MAX(seq) FROM events), 0),
+  COALESCE(CAST((SELECT value FROM meta WHERE key = 'projection_head_seq') AS INTEGER), 0)`).
+		Scan(&eventHead, &projectedHead); err != nil {
+		return nil, false, err
+	}
+	if projectedHead != eventHead {
+		return nil, false, nil
+	}
+
+	query := `SELECT f.item_id, f.reason, f.seq, f.run_id, f.lane_id, f.head_sha, f.detail,
+  e.ts, e.kind, e.payload
+FROM active_item_faults f
+JOIN events e ON e.seq = f.seq`
+	args := []any{}
+	if scoped {
+		clauses := make([]string, 0, 2)
+		if len(itemIDs) > 0 {
+			clauses = append(clauses, `f.item_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",")+`)`)
+			for _, id := range itemIDs {
+				args = append(args, id)
+			}
+		}
+		if len(runIDs) > 0 {
+			clauses = append(clauses, `f.run_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(runIDs)), ",")+`)`)
+			for _, id := range runIDs {
+				args = append(args, id)
+			}
+		}
+		query += ` WHERE ` + strings.Join(clauses, " OR ")
+	}
+	rows, err := r.Query(query, args...)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table: active_item_faults") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer rows.Close()
+
+	byItem := map[string]map[string]Hold{}
+	for rows.Next() {
+		var itemID, reason, runID, laneID, headSHA, detail, kind, payload string
+		var seq, ts int64
+		if err := rows.Scan(&itemID, &reason, &seq, &runID, &laneID, &headSHA, &detail, &ts, &kind, &payload); err != nil {
+			return nil, false, err
+		}
+		var hold Hold
+		switch kind {
+		case HeldKind:
+			if err := json.Unmarshal([]byte(payload), &hold); err != nil {
+				return nil, false, err
+			}
+		case "boundary.check":
+			var check struct {
+				Runs []Hold `json:"runs"`
+			}
+			if err := json.Unmarshal([]byte(payload), &check); err != nil {
+				return nil, false, err
+			}
+			found := false
+			for _, candidate := range check.Runs {
+				if candidate.ItemID == itemID && (runID == "" || candidate.RunID == runID) {
+					hold, found = candidate, true
+					break
+				}
+			}
+			if !found {
+				return nil, false, fmt.Errorf("faults: active projection event %d no longer contains %s/%s", seq, itemID, reason)
+			}
+			hold.ItemID, hold.RunID, hold.LaneID, hold.HeadSHA = itemID, runID, laneID, headSHA
+			hold.Reason, hold.Detail = reason, detail
+		default:
+			return nil, false, fmt.Errorf("faults: active projection event %d has kind %q", seq, kind)
+		}
+		hold.Seq = seq
+		hold.AtMS = ts
+		if byItem[itemID] == nil {
+			byItem[itemID] = map[string]Hold{}
+		}
+		byItem[itemID][reason] = hold
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return Resolve(byItem), true, nil
 }
 
 const (

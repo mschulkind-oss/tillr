@@ -7,13 +7,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
 
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+func init() {
+	for _, kind := range []string{HeldKind, ClearedKind, "boundary.check"} {
+		_ = event.Register(kind, "faults-test")
+	}
+}
 
 func TestReadForItems(t *testing.T) {
 	ctx := context.Background()
@@ -253,8 +262,110 @@ func TestReadItemFaultsCachingAndInvalidation(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("after store replacement Read = %+v, want empty", got)
 	}
-	if defaultFaultCache.fullRebuilds.Load() != 2 {
-		t.Fatalf("fullRebuilds after store replacement = %d, want 2", defaultFaultCache.fullRebuilds.Load())
+	if defaultFaultCache.fullRebuilds.Load() != 1 {
+		t.Fatalf("fullRebuilds after store replacement = %d, want 1 (new store read came from its current projection)", defaultFaultCache.fullRebuilds.Load())
+	}
+}
+
+func TestReadItemFaultsUsesCurrentProjection(t *testing.T) {
+	defaultFaultCache.reset()
+	ctx := context.Background()
+	st, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	append := func(kind, itemID string, payload Hold) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				At: time.UnixMilli(int64(len(raw))), Kind: kind, ObjectType: "item",
+				ObjectID: &itemID, Payload: raw,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A realistic long history with only a small active set is the shape that made every
+	// drain tick re-read and re-decode completed fault events.
+	for i := range 500 {
+		id := fmt.Sprintf("item-%04d", i)
+		append(HeldKind, id, Hold{
+			ItemID: id, RunID: "run-" + id, LaneID: "lane-1", HeadSHA: "abc123",
+			WorkerHeadSHA: "def456", Reason: "settle-failed", Detail: "realistic diagnostic detail",
+			ClearKind: "check-and-commit", ClearChecks: "go-test", ClearCommit: "abc123",
+		})
+		if i >= 25 {
+			append(ClearedKind, id, Hold{Reason: "settle-failed"})
+		}
+	}
+
+	assertParity := func(stage string) {
+		t.Helper()
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			want, err := readUncached(tx.Reader())
+			if err != nil {
+				return err
+			}
+			beforeReads := store.EventLogReads()
+			got, err := Read(tx.Reader())
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s projected Read differs from full fold\ngot:  %+v\nwant: %+v", stage, got, want)
+			}
+			if n := store.EventLogReads() - beforeReads; n != 0 {
+				t.Fatalf("%s Read made %d event-log queries through queryEvents, want 0", stage, n)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertParity("unchanged")
+	assertParity("repeat unchanged")
+	append(HeldKind, "item-new", Hold{ItemID: "item-new", RunID: "run-new", Reason: "stage-failed", Detail: "new"})
+	assertParity("new hold")
+	boundaryPayload, err := json.Marshal(map[string]any{
+		"clean": false,
+		"runs":  []Hold{{ItemID: "item-boundary", RunID: "run-boundary", LaneID: "lane-2"}},
+		"first_violation": map[string]string{
+			"kind": "path", "target": "/outside", "detail": "wrote outside target",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		id := "run-boundary"
+		_, err := tx.Append(event.Event{At: time.UnixMilli(3), Kind: "boundary.check", ObjectType: "run", ObjectID: &id, Payload: boundaryPayload})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertParity("boundary conviction")
+	append(ClearedKind, "item-0000", Hold{Reason: "settle-failed"})
+	assertParity("clear")
+	append(HeldKind, "item-0001", Hold{ItemID: "item-0001", RunID: "run-1-new", Reason: "stage-failed", Detail: "superseding reason"})
+	assertParity("new reason")
+
+	if got := defaultFaultCache.fullRebuilds.Load(); got != 0 {
+		t.Fatalf("projected reads performed %d full fault folds, want 0", got)
 	}
 }
 
@@ -330,6 +441,75 @@ func BenchmarkReadItemFaultsCached(b *testing.B) {
 	for b.Loop() {
 		if err := ro.ReadTx(ctx, func(r *store.Reader) error {
 			_, err := Read(r)
+			return err
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func setupProjectedFaultBenchmarkStore(b *testing.B) *store.Store {
+	b.Helper()
+	ctx := context.Background()
+	st, err := store.InitFixture(ctx, filepath.Join(b.TempDir(), "state.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { st.Close() })
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT NOT NULL)`)
+		if err != nil {
+			return err
+		}
+		for i := range 1000 {
+			id := fmt.Sprintf("item-%04d", i)
+			hold := Hold{ItemID: id, RunID: "run-" + id, Reason: "settle-failed", Detail: "benchmark fault payload with realistic diagnostic detail"}
+			raw, err := json.Marshal(hold)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{At: time.UnixMilli(1), Kind: HeldKind, ObjectType: "item", ObjectID: &id, Payload: raw}); err != nil {
+				return err
+			}
+			if i >= 10 {
+				clear, err := json.Marshal(Hold{Reason: "settle-failed"})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Append(event.Event{At: time.UnixMilli(2), Kind: ClearedKind, ObjectType: "item", ObjectID: &id, Payload: clear}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	return st
+}
+
+func BenchmarkReadItemFaultsFullFold2000(b *testing.B) {
+	st := setupProjectedFaultBenchmarkStore(b)
+	ctx := context.Background()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := readUncached(tx.Reader())
+			return err
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkReadItemFaultsProjected(b *testing.B) {
+	defaultFaultCache.reset()
+	st := setupProjectedFaultBenchmarkStore(b)
+	ctx := context.Background()
+	b.ResetTimer()
+	for b.Loop() {
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := Read(tx.Reader())
 			return err
 		}); err != nil {
 			b.Fatal(err)
