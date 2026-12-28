@@ -6623,7 +6623,7 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	seenReason := map[string]bool{}
 	for _, p := range plans {
 		d := p.decision
-		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] {
+		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] || slotIdleParked(d.Reason) {
 			continue
 		}
 		readyItems = append(readyItems, d.ItemID)
@@ -6644,6 +6644,18 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 		WaitingOnDisk: idle && activeSlots > 0 && slotIdleDiskWait(reasons),
 	}, at)
 	return err
+}
+
+func slotIdleParked(reason string) bool {
+	switch holdrules.BaseReason(reason) {
+	case ReasonIntakeSourcePaused, ReasonHeldBehindMilestoneCutoff,
+		ReasonBlocked, ReasonNotReady, ReasonOwnerOnlyOwed, ReasonConflictOwner, ReasonConflictWhale,
+		ReasonQuestionOpen, ReasonQuestionBlocked, ReasonQuestionBlockedExternal,
+		ReasonConditionWait, ReasonConditionWaitProbed:
+		return true
+	default:
+		return false
+	}
 }
 
 func slotIdleDiskWait(reasons []string) bool {

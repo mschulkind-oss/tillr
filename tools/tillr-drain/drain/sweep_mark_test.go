@@ -293,6 +293,9 @@ func TestSweepMarksIgnoreActorNoiseButKeepPlannerQuotaWake(t *testing.T) {
 	gcMark := l.actors.GCSweep
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id,closure_state) VALUES('fixture','weekly',1,'rejected',?,'refused-window','closed')`, now.Add(time.Hour).UnixMilli()); err != nil {
+			return err
+		}
 		for _, ev := range []struct{ kind, objectType string }{
 			{quotaUpdatedKind, "backend"},
 			{"whale.duty.decided", "whale-duty"},

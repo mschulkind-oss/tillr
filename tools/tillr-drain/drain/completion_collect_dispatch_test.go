@@ -444,7 +444,7 @@ func TestGCIdleFallbackChecksGreenRef(t *testing.T) {
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
 	runGit(t, f.root, "update-ref", "-d", GreenRef)
 
-	head, _, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, -1)
+	head, _, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, -1, nil, l.cfg.Now().UTC())
 	if err != nil {
 		t.Fatalf("read idle fingerprint: %v", err)
 	}

@@ -211,3 +211,37 @@ func TestObserveSlotIdleDiskWaitFollowsActiveWorkerAndOtherReasons(t *testing.T)
 		}
 	}
 }
+
+func TestObserveSlotIdleClearsWhenOnlyScopedOrParkedItemsRemain(t *testing.T) {
+	f, l := passFixture(t, "item-ready")
+	ctx := t.Context()
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+	at := l.cfg.Now().UTC()
+	reasons := []string{
+		ReasonIntakeSourcePaused,                  // explicit dispatch scope
+		ReasonIntakeSourcePaused + ": sync-plan",  // roadmap focus uses the same hold
+		ReasonHeldBehindMilestoneCutoff + " v0.9", // beyond the admitted milestone
+		ReasonBlocked, ReasonConflictOwner, ReasonQuestionOpen, ReasonConditionWait,
+	}
+	for _, reason := range reasons {
+		t.Run(reason, func(t *testing.T) {
+			plan := plannedApplication{decision: Decision{ItemID: "item-ready", Action: ActionHold, Position: "queued", Reason: ReasonNoLane}}
+			if err := l.observeSlotIdle(ctx, []plannedApplication{plan}, at); err != nil {
+				t.Fatal(err)
+			}
+			if got := latestSlotIdleSample(t, ctx, f.storePath).Kind; got != SlotIdleKind {
+				t.Fatalf("capacity stall sample = %q, want %q", got, SlotIdleKind)
+			}
+			// A hold must not keep the old alarm timer alive even if the decision
+			// still carries the queued position of a previously runnable item.
+			plan.decision.Reason = reason
+			if err := l.observeSlotIdle(ctx, []plannedApplication{plan}, at.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if got := latestSlotIdleSample(t, ctx, f.storePath).Kind; got != SlotIdleClearedKind {
+				t.Fatalf("only %q remains; sample = %q, want %q", reason, got, SlotIdleClearedKind)
+			}
+			at = at.Add(time.Minute)
+		})
+	}
+}

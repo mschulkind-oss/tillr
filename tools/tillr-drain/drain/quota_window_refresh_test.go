@@ -351,3 +351,59 @@ func TestExplicitProbeQuotaDecidesReopen(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleSkipsSteadyQuotaProbesAndWakesOnAvailabilityChange(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx := t.Context()
+	l.cfg.ExitWhenDrained = false
+	at := l.cfg.Now().UTC()
+	l.cfg.Now = func() time.Time { return at }
+	q := newBackendWindowQuotaFixture(t, f, l.cfg.Now)
+	backend := l.cfg.Policy.Backends["fixture"]
+	backend.Quota, backend.Reserve = []string{q.command}, 0.2
+	l.cfg.Policy.Backends["fixture"] = backend
+	probe := func(fraction float64) {
+		t.Helper()
+		q.set(t, fraction)
+		before := maxEventSeq(t, f)
+		if err := l.refreshQuotasForced(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := quotaUpdatedSince(t, f, before); got != 1 {
+			t.Fatalf("quota events after probe at fraction %g = %d, want 1", fraction, got)
+		}
+	}
+	capture := func() {
+		t.Helper()
+		l.setIdleState(l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, at))
+		if l.idleState == nil {
+			t.Fatal("could not capture idle state")
+		}
+	}
+	probe(0.1)
+	for i, tc := range []struct {
+		fraction float64
+		wantSkip bool
+	}{
+		{0.2, true}, {0.95, false}, {0.9, true}, {0.1, false},
+	} {
+		capture()
+		at = at.Add(QuotaProbeInterval + time.Second)
+		probe(tc.fraction)
+		checkPass := func() {
+			if skip, reason := l.idleUnchangedReason(ctx, at); skip != tc.wantSkip || (!tc.wantSkip && reason != "actionable-event:"+quotaUpdatedKind) {
+				t.Errorf("fraction %g: pass skip = %v (%s), want %v with a named quota veto on change", tc.fraction, skip, reason, tc.wantSkip)
+			}
+		}
+		// Exercise each path as the first reader after a steady quota write.
+		if i == 0 {
+			checkPass()
+		}
+		if skip := l.idleFallbackUnchanged(ctx, false); skip != tc.wantSkip {
+			t.Errorf("fraction %g: fallback skip = %v, want %v", tc.fraction, skip, tc.wantSkip)
+		}
+		if i != 0 {
+			checkPass()
+		}
+	}
+}

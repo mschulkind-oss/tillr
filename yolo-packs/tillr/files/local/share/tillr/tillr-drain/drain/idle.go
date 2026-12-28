@@ -48,6 +48,7 @@ type idlePlanState struct {
 	outsideWorkPending bool
 	nextExpiry         time.Time
 	backendWait        bool
+	backendQuota       idleBackendQuota
 }
 
 func isIdleTelemetryEvent(kind, objectType string) bool {
@@ -81,7 +82,9 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 	case originreconcile.CandidateKind:
 		// A candidate is advice about an open item and changes nothing in the plan.
 		return objectType == "item"
-	case "watch.alert.opened", "watch.alert.resolved":
+	case "watch.alert.opened", "watch.alert.resolved", "watch.alert.escalated", "watch.alert.reopened",
+		"watch.alert.settled", "watch.alert.acknowledged", "watch.alert.investigated":
+		// The idle planner checks the eligible triage episodes separately.
 		return objectType == "alert"
 	case dutysched.EventDutyDecided, dutysched.EventDutyDelivered, whaleEscalationKind:
 		// Whale duty records are advisory and dispatch nothing; they must not
@@ -432,22 +435,48 @@ func (l *Loop) closeIdleReader() {
 	}
 }
 
-func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
+type idleBackendQuota struct {
+	windows map[string]time.Time
+	shut    []map[string]bool // one per policy, which may have different reserves
+}
+
+func (l *Loop) readIdleBackendQuota(r *store.Reader, at time.Time) (idleBackendQuota, error) {
+	windows, err := readBackendWindows(r, at)
+	if err != nil {
+		return idleBackendQuota{}, err
+	}
+	policies, _ := l.allPolicies()
+	quota := idleBackendQuota{windows: windows, shut: make([]map[string]bool, 0, len(policies))}
+	for _, p := range policies {
+		shut, err := readQuotaOnlyShut(r, at, p)
+		if err != nil {
+			return idleBackendQuota{}, err
+		}
+		quota.shut = append(quota.shut, shut)
+	}
+	return quota, nil
+}
+
+func (q idleBackendQuota) equal(other idleBackendQuota) bool {
+	return maps.Equal(q.windows, other.windows) && slices.EqualFunc(q.shut, other.shut, maps.Equal)
+}
+
+func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64, idle *idlePlanState, at time.Time) (
 	latestSeq int64,
-	nonTelemetryEvent bool,
+	actionableKind string,
 	states []idleStateCount,
 	leasedLanes int,
 	runCount int,
 	maxFinishedAt int64,
 	hasDesignDocs bool,
-	windows map[string]time.Time,
+	quota idleBackendQuota,
 	closed map[string]bool,
 	rollingWatermark string,
 	rollingLastRunAt time.Time,
 	err error,
 ) {
 	if l.cfg.Store == "" {
-		return 0, false, nil, 0, 0, 0, false, nil, nil, "", time.Time{}, errors.New("store: a store path is required")
+		return 0, "", nil, 0, 0, 0, false, idleBackendQuota{}, nil, "", time.Time{}, errors.New("store: a store path is required")
 	}
 	l.idleWait.fpMu.Lock()
 	defer l.idleWait.fpMu.Unlock()
@@ -464,7 +493,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	if l.idleWait.fpReader == nil {
 		s, openErr := store.OpenRead(ctx, l.cfg.Store)
 		if openErr != nil {
-			return 0, false, nil, 0, 0, 0, false, nil, nil, "", time.Time{}, openErr
+			return 0, "", nil, 0, 0, 0, false, idleBackendQuota{}, nil, "", time.Time{}, openErr
 		}
 		l.idleWait.fpReader = s
 		l.idleWait.fpStorePath = l.cfg.Store
@@ -491,6 +520,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			latestSeq = head
 		} else {
 			latestSeq = afterSeq
+			var quotaUpdated bool
 			rows, qErr := r.Query(`SELECT seq, kind, COALESCE(object_type, '') FROM events WHERE seq > ? ORDER BY seq`, afterSeq)
 			if qErr != nil {
 				return qErr
@@ -503,8 +533,10 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 					return scanErr
 				}
 				latestSeq = seq
-				if !isIdleTelemetryEvent(kind, objType) {
-					nonTelemetryEvent = true
+				if kind == quotaUpdatedKind && objType == "backend" {
+					quotaUpdated = true
+				} else if !isIdleTelemetryEvent(kind, objType) && actionableKind == "" {
+					actionableKind = kind
 				}
 			}
 			if closeErr := rows.Close(); closeErr != nil {
@@ -513,7 +545,18 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			if rowsErr := rows.Err(); rowsErr != nil {
 				return rowsErr
 			}
-			if nonTelemetryEvent {
+			// Keep quota events on the general frontier, but the idle planner
+			// only needs to wake when a probe changes admission or a retry window.
+			if quotaUpdated && actionableKind == "" {
+				quota, qErr = l.readIdleBackendQuota(r, at)
+				if qErr != nil {
+					return qErr
+				}
+				if !quota.equal(idle.backendQuota) {
+					actionableKind = quotaUpdatedKind
+				}
+			}
+			if actionableKind != "" {
 				l.idleWait.fpHasDataVersion = false
 				return nil
 			}
@@ -528,7 +571,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			if qErr = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE design_doc <> '')`).Scan(&hasDesignDocs); qErr != nil {
 				return qErr
 			}
-			windows, qErr = readBackendWindows(r, l.cfg.Now().UTC())
+			quota, qErr = l.readIdleBackendQuota(r, at)
 			if qErr != nil {
 				return qErr
 			}
@@ -559,7 +602,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 		l.idleWait.fpStorePath = ""
 		l.idleWait.fpHasDataVersion = false
 	}
-	return latestSeq, nonTelemetryEvent, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err
+	return latestSeq, actionableKind, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, quota, closed, rollingWatermark, rollingLastRunAt, err
 }
 
 func (l *Loop) readIdleRefs(ctx context.Context) (trunkSHA, greenSHA string, ok bool) {
@@ -714,7 +757,7 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 	if l.hasStageFaults() {
 		return nil, "stage-faults"
 	}
-	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
+	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, quota, closed, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1, nil, at)
 	if err != nil {
 		return nil, "idle-store-fingerprint: " + err.Error()
 	}
@@ -766,12 +809,12 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 	if err != nil {
 		return nil, "outside-work-triage: " + err.Error()
 	}
-	backendReset, backendWait := eligibleBackendIdleReset(policies, windows, closed, at)
+	backendReset, backendWait := eligibleBackendIdleReset(policies, quota.windows, closed, at)
 	var nextExpiry time.Time
 	if backendWait {
 		nextExpiry = backendReset
 	} else {
-		for _, exp := range windows {
+		for _, exp := range quota.windows {
 			if exp.After(at) && (nextExpiry.IsZero() || exp.Before(nextExpiry)) {
 				nextExpiry = exp
 			}
@@ -831,6 +874,7 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 		outsideWorkPending: outsideWorkPending,
 		nextExpiry:         nextExpiry,
 		backendWait:        backendWait && sawBackendHold,
+		backendQuota:       quota,
 	}, ""
 }
 
@@ -989,12 +1033,12 @@ func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, str
 	l.idleWait.snapMu.RLock()
 	eventSeq := idle.eventSeq
 	l.idleWait.snapMu.RUnlock()
-	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
+	latestSeq, actionableKind, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq, idle, at)
 	if err != nil {
 		return false, "idle-store-fingerprint: " + err.Error()
 	}
-	if nonTelemetry {
-		return false, "actionable-event"
+	if actionableKind != "" {
+		return false, "actionable-event:" + actionableKind
 	}
 	if leasedLanes != idle.leasedLanes {
 		return false, "leased-lanes-changed"
@@ -1101,8 +1145,8 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 	if latestActionable == eventSeq {
 		return true
 	}
-	latestSeq, nonTelemetry, states, curLeased, curRuns, curMaxFin, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
-	if err != nil || nonTelemetry {
+	latestSeq, actionableKind, states, curLeased, curRuns, curMaxFin, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq, snap, at)
+	if err != nil || actionableKind != "" {
 		return false
 	}
 	if curLeased != leasedLanes || curRuns != runCount || curMaxFin != maxFinishedAt {

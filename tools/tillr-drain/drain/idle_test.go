@@ -723,6 +723,18 @@ func TestIdleUnchangedIgnoresTelemetryAndWakesOnTrunkOrDocsChange(t *testing.T) 
 		t.Fatal("idleUnchanged returned false when only telemetry event was appended")
 	}
 
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, kind := range []string{"watch.alert.escalated", "watch.alert.reopened", "watch.alert.settled", "watch.alert.acknowledged", "watch.alert.investigated"} {
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (?,?,'alert','advisory-alert','{}')`, l.cfg.Now().UnixMilli(), kind); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if skip, reason := l.idleUnchangedReason(ctx, l.cfg.Now().UTC()); !skip {
+		t.Fatalf("advisory alert lifecycle events vetoed idle skip: %s", reason)
+	}
+
 	// Any trunk tip change in trunkCache must wake the idle loop.
 	l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: "def", Valid: true})
 	if l.idleUnchanged(ctx, l.cfg.Now().UTC()) {

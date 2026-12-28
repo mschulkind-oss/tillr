@@ -1,7 +1,7 @@
 # Rule 8 (docs/design/unattended-drain.md Section 6.8): alert when a worker slot
 # stays free while a ready item waits for 2 minutes.
 #
-# Silence intentional waits: only dispatch-scope pauses and backend quota windows,
+# Silence samples listing only scope, milestone, dependency, owner or quota holds,
 # or a disk-budget wait the drain reports as intentional while a worker is active.
 # When that disk-wait flag flips, the drain clears and replaces the idle sample,
 # so a disk stall with no active workers starts a fresh timer.
@@ -16,7 +16,7 @@ events = ["drain.slot-idle", "drain.slot-idle-cleared"]
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
-after = 'event.kind == "drain.slot-idle" and not (event.waiting_on_disk == true) and not all_match(event.reasons, "^(backend-window|intake-source-paused(: .+)?)$")'
+after = 'event.kind == "drain.slot-idle" and not (event.waiting_on_disk == true) and not all_match(event.reasons, "^(backend-window|intake-source-paused(: .+)?|held behind milestone cutoff .+|blocked|not-ready|owner-only-owed|conflict-(owner|whale)|question-(open|blocked|blocked-external)|condition-wait(-probed)?(: .+)?)$")'
 match = 'event.kind == "drain.slot-idle-cleared"'
 threshold_duration = "2m"
 window = "24h"
