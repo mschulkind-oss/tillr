@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
@@ -519,28 +520,7 @@ func (l *Loop) releaseRecoveredInfrastructureRepeatFaults(ctx context.Context) e
 			return err
 		}
 		for _, c := range current {
-			f := c.Fault
-			extra := map[string]any{
-				autoClearField:      infrastructureRepeatAutoClearKind,
-				"effective_run_id":  f.RunID,
-				"effective_lane_id": f.LaneID,
-				"backend":           c.Failure.Backend,
-				"node":              c.Failure.Node,
-				"cause":             c.Failure.Cause,
-				"words":             c.Failure.Words,
-				"recovery_kind":     c.Recovery.Kind,
-				"recovery_seq":      c.Recovery.Seq,
-			}
-			if c.Failure.Collision {
-				extra["session_collision"] = true
-			}
-			if c.Recovery.Kind == "backend-probe" {
-				extra["inputs_digest"] = c.Recovery.Probe.InputsDigest
-			}
-			if err := clearItemFaultWith(tx, f, at, "drain", extra); err != nil {
-				return err
-			}
-			if err := l.releaseInactiveExaminationTx(tx, c.Work, at); err != nil {
+			if err := l.clearInfrastructureRepeatTx(tx, c, at); err != nil {
 				return err
 			}
 			cleared = append(cleared, c)
@@ -556,14 +536,43 @@ func (l *Loop) releaseRecoveredInfrastructureRepeatFaults(ctx context.Context) e
 	return err
 }
 
+func (l *Loop) clearInfrastructureRepeatTx(tx *store.Tx, c infraRecoveredClear, at time.Time) error {
+	f := c.Fault
+	extra := map[string]any{
+		autoClearField:      infrastructureRepeatAutoClearKind,
+		"effective_run_id":  f.RunID,
+		"effective_lane_id": f.LaneID,
+		"backend":           c.Failure.Backend,
+		"node":              c.Failure.Node,
+		"cause":             c.Failure.Cause,
+		"words":             c.Failure.Words,
+		"recovery_kind":     c.Recovery.Kind,
+		"recovery_seq":      c.Recovery.Seq,
+	}
+	if c.Failure.Collision {
+		extra["session_collision"] = true
+	}
+	if c.Recovery.Kind == "backend-probe" {
+		extra["inputs_digest"] = c.Recovery.Probe.InputsDigest
+	}
+	if err := clearItemFaultWith(tx, f, at, "drain", extra); err != nil {
+		return err
+	}
+	return l.releaseInactiveExaminationTx(tx, c.Work, at)
+}
+
 // recoveredInfrastructureClears lists the active infrastructure-repeat faults that may clear now.
 // Faults with an explicit item clearing fact stay with clearLandedItemFaults.
 func (l *Loop) recoveredInfrastructureClears(r *store.Reader) ([]infraRecoveredClear, error) {
+	return l.recoveredInfrastructureClearsWithClosed(r, nil)
+}
+
+func (l *Loop) recoveredInfrastructureClearsWithClosed(r *store.Reader, preloadedClosed map[string]backendOutcome) ([]infraRecoveredClear, error) {
 	faults, err := ReadItemFaults(r)
 	if err != nil {
 		return nil, err
 	}
-	var open map[string]backendOutcome
+	open := preloadedClosed
 	var works map[string]*pendingWork
 	loaded := false
 	var out []infraRecoveredClear
@@ -591,11 +600,13 @@ func (l *Loop) recoveredInfrastructureClears(r *store.Reader) ([]infraRecoveredC
 		}
 		if !loaded {
 			loaded = true
-			closed, err := readInfrastructureClosedFrom(r, nil)
-			if err != nil {
-				return nil, err
+			if open == nil {
+				closed, err := readInfrastructureClosedFrom(r, nil)
+				if err != nil {
+					return nil, err
+				}
+				open = closed
 			}
-			open = closed
 			works, err = readPending(r)
 			if err != nil {
 				return nil, err
@@ -714,11 +725,11 @@ func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, 
 	if err != nil {
 		return infraRecoveryEvidence{}, false, err
 	}
-	defer outcomes.Close()
 	for outcomes.Next() {
 		var seq int64
 		var raw []byte
 		if err := outcomes.Scan(&seq, &raw); err != nil {
+			outcomes.Close()
 			return infraRecoveryEvidence{}, false, err
 		}
 		var o struct {
@@ -726,6 +737,7 @@ func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, 
 			Class       policy.AttemptClass `json:"class"`
 		}
 		if err := json.Unmarshal(raw, &o); err != nil {
+			outcomes.Close()
 			return infraRecoveryEvidence{}, false, err
 		}
 		if o.Class == policy.AttemptInfrastructure || o.Class == policy.AttemptInterrupted {
@@ -734,9 +746,83 @@ func infraRecovery(r *store.Reader, f ItemFault, failure infrastructureFailure, 
 		if o.TerminalSeq != 0 && o.TerminalSeq <= afterSeq {
 			continue
 		}
+		outcomes.Close()
 		return infraRecoveryEvidence{Kind: "backend-outcome", Seq: seq}, true, nil
 	}
-	return infraRecoveryEvidence{}, false, outcomes.Err()
+	err = outcomes.Err()
+	outcomes.Close()
+	if err != nil {
+		return infraRecoveryEvidence{}, false, err
+	}
+	// Classify unsaved run.finish events on the same snapshot so recovery agrees with
+	// ReadInfrastructureClosedFrom when a clean finish arrives after RecordBackendOutcomes.
+	if seq, ok, err := unsavedInfraRecoverySeq(r, failure.Backend, afterSeq); err != nil || ok {
+		if err != nil {
+			return infraRecoveryEvidence{}, false, err
+		}
+		return infraRecoveryEvidence{Kind: "backend-outcome", Seq: seq}, true, nil
+	}
+	return infraRecoveryEvidence{}, false, nil
+}
+
+func maxSavedBackendOutcomeSeq(r *store.Reader) (int64, error) {
+	var maxSavedSeq int64
+	if err := r.QueryRow(`SELECT COALESCE(MAX(terminal_seq), 0) FROM backend_outcomes`).Scan(&maxSavedSeq); err != nil {
+		if strings.Contains(err.Error(), "no such table: backend_outcomes") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return maxSavedSeq, nil
+}
+
+// unsavedInfraRecoverySeq classifies unsaved run.finish events after max(maxSavedSeq, afterSeq)
+// using the same rules as ReadInfrastructureClosedFrom and returns the newest qualifying
+// non-infrastructure, non-interrupted, non-closing finish sequence on backend.
+func unsavedInfraRecoverySeq(r *store.Reader, backend string, afterSeq int64) (int64, bool, error) {
+	maxSavedSeq, err := maxSavedBackendOutcomeSeq(r)
+	if err != nil {
+		return 0, false, err
+	}
+	queryAfter := maxSavedSeq
+	if afterSeq > queryAfter {
+		queryAfter = afterSeq
+	}
+	unsaved, unsavedCount, err := policy.QueryBackendOutcomes(r, queryAfter)
+	if err != nil || unsavedCount == 0 {
+		return 0, false, err
+	}
+	hasBackend := false
+	for _, o := range unsaved {
+		if !o.Saved && o.Rec.Backend == backend {
+			hasBackend = true
+			break
+		}
+	}
+	if !hasBackend {
+		return 0, false, nil
+	}
+	offeredList, err := policy.QueryOfferedSeqs(r, queryAfter)
+	if err != nil {
+		return 0, false, err
+	}
+	offered := make(map[int64]bool, len(offeredList))
+	for _, seq := range offeredList {
+		offered[seq] = true
+	}
+	if err := internalplanner.ClassifyUnsavedBackendOutcomes(r, unsaved, offered, nil); err != nil {
+		return 0, false, err
+	}
+	for _, o := range unsaved {
+		if o.Saved || o.Rec.Backend != backend || o.Seq <= afterSeq {
+			continue
+		}
+		if o.Closes || o.Class == policy.AttemptInfrastructure || o.Class == policy.AttemptInterrupted {
+			continue
+		}
+		return o.Seq, true, nil
+	}
+	return 0, false, nil
 }
 
 // infraPriorClears reports whether an earlier matching automatic clear exists for this fault's
@@ -826,10 +912,50 @@ func latestItemBackendNonInfraSeq(r *store.Reader, itemID, backend string, befor
    AND json_extract(e.payload, '$.item_id') = ?
    AND json_extract(e.payload, '$.backend') = ?`,
 		run.FinishKind, beforeSeq, policy.AttemptInfrastructure, policy.AttemptInterrupted, itemID, backend).Scan(&seq)
-	if err != nil && strings.Contains(err.Error(), "no such table: backend_outcomes") {
-		return 0, nil
+	if err != nil && !strings.Contains(err.Error(), "no such table: backend_outcomes") {
+		return 0, err
 	}
-	return seq, err
+	maxSavedSeq, err := maxSavedBackendOutcomeSeq(r)
+	if err != nil || maxSavedSeq >= beforeSeq-1 {
+		return seq, err
+	}
+	unsaved, unsavedCount, err := policy.QueryBackendOutcomes(r, maxSavedSeq)
+	if err != nil || unsavedCount == 0 {
+		return seq, err
+	}
+	hasMatch := false
+	for _, o := range unsaved {
+		if !o.Saved && o.Seq < beforeSeq && o.Rec.ItemID == itemID && o.Rec.Backend == backend {
+			hasMatch = true
+			break
+		}
+	}
+	if !hasMatch {
+		return seq, nil
+	}
+	offeredList, err := policy.QueryOfferedSeqs(r, maxSavedSeq)
+	if err != nil {
+		return 0, err
+	}
+	offered := make(map[int64]bool, len(offeredList))
+	for _, s := range offeredList {
+		offered[s] = true
+	}
+	if err := internalplanner.ClassifyUnsavedBackendOutcomes(r, unsaved, offered, nil); err != nil {
+		return 0, err
+	}
+	for _, o := range unsaved {
+		if o.Saved || o.Seq >= beforeSeq || o.Rec.ItemID != itemID || o.Rec.Backend != backend {
+			continue
+		}
+		if o.Closes || o.Class == policy.AttemptInfrastructure || o.Class == policy.AttemptInterrupted {
+			continue
+		}
+		if o.Seq > seq {
+			seq = o.Seq
+		}
+	}
+	return seq, nil
 }
 
 // infraRecoveryQualifies applies the D-OD21 guards to one passing probe. A changed-inputs probe is an

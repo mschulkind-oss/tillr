@@ -1006,11 +1006,11 @@ as long as each continuation changes that work; see the
 
 An **infrastructure failure** means the harness could not produce a judgable answer: it
 failed to start, refused before running, or died without a report. The latest terminal run
-on a backend closes that backend only in this class; a later run ending in any other
-non-interrupted class reopens it. The loop records the class once, in `backend_outcomes`
-and a `drain.backend-outcome` event. An external SIGTERM or SIGINT, a run the loop
-interrupted itself, a refusal with a stated reset time, and a resumed session that is gone
-do not close a backend.
+on a backend closes that backend only in this class; a later run ending in a
+non-infrastructure, non-interrupted class reopens it. The loop records the class once, in
+`backend_outcomes` and a `drain.backend-outcome` event. An external SIGTERM or SIGINT, a run
+the loop interrupted itself, a refusal with a stated reset time, a missing worktree, and a
+resumed session that is gone neither close nor reopen a backend.
 
 An infrastructure failure holds the item as `backend-closed`, naming the backend in
 `deferred_by`. Recovery admits the work only on its original backend. A repeat of the same

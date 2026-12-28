@@ -54,7 +54,7 @@ func ResolveInfrastructureClosed(r *store.Reader, outcomes []BackendOutcome, pro
 	closed := map[string]BackendOutcome{}
 	sequences := map[string]int64{}
 	for _, o := range outcomes {
-		if o.Class == AttemptInterrupted {
+		if o.Class == AttemptInterrupted || (o.Class == AttemptInfrastructure && !o.Closes) {
 			continue
 		}
 		name := o.Rec.Backend
@@ -185,6 +185,17 @@ func probeBackendProvenance(ctx context.Context, path, root, backend string, arg
 	}
 	if prov.now != nil {
 		at = prov.now().UTC()
+	}
+	if recordOutcomes != nil && prov.ExpectClosingSeq != 0 {
+		// Classify and save any run.finish appended while the smoke check ran so
+		// closingOutcome sees interrupted and non-closing infrastructure endings as saved
+		// instead of treating them as unsaved non-closing rows that discard the probe.
+		if err := recordOutcomes(ctx, path); err != nil {
+			if p.EvidencePath != "" {
+				_ = os.Remove(p.EvidencePath)
+			}
+			return err
+		}
 	}
 	superseded := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {

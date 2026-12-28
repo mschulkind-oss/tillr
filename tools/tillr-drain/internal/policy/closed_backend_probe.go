@@ -339,8 +339,9 @@ func readPriorReopen(r *store.Reader, backend string, before int64) (*priorReope
 	var closes bool
 	err := r.QueryRow(`SELECT e.seq, COALESCE(json_extract(e.payload,'$.run_id'),''), COALESCE(o.closes,0)
 		FROM events e LEFT JOIN backend_outcomes o ON o.terminal_seq=e.seq
-		WHERE e.kind=? AND json_extract(e.payload,'$.backend')=? AND e.seq<? AND COALESCE(o.class,'')<>?
-		ORDER BY e.seq DESC LIMIT 1`, run.FinishKind, backend, before, string(AttemptInterrupted)).Scan(&seq, &runID, &closes)
+		WHERE e.kind=? AND json_extract(e.payload,'$.backend')=? AND e.seq<?
+		  AND NOT (COALESCE(o.closes,0)=0 AND COALESCE(o.class,'') IN (?, ?))
+		ORDER BY e.seq DESC LIMIT 1`, run.FinishKind, backend, before, string(AttemptInterrupted), string(AttemptInfrastructure)).Scan(&seq, &runID, &closes)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !closes {
 		return nil, nil
 	}

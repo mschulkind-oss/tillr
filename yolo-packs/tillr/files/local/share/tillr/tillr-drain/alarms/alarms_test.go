@@ -189,13 +189,23 @@ func TestInfrastructureAndReadHoldsScopedToOpenItems(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Backend "gamma": closed, then superseded by a later non-interrupted run.finish -> no alarm.
+	// Backend "gamma": closed, then superseded by a later non-infrastructure run.finish -> no alarm.
 	if _, err := db.Exec(`INSERT INTO events (seq, ts, kind, object_type, object_id, payload) VALUES
 		(5, 1004, 'run.finish', 'run', 'run-gamma-1', '{"backend":"gamma","run_id":"run-gamma-1","state":"failed","exit_code":1}'),
 		(6, 1005, 'run.finish', 'run', 'run-gamma-2', '{"backend":"gamma","run_id":"run-gamma-2","state":"finished","exit_code":0}')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO backend_outcomes (terminal_seq, class, closes) VALUES (5, 'infrastructure', 1), (6, 'ok', 0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Backend "delta": closed, then followed by a non-closing infrastructure outcome -> alarm stays active.
+	if _, err := db.Exec(`INSERT INTO events (seq, ts, kind, object_type, object_id, payload) VALUES
+		(7, 1006, 'run.finish', 'run', 'run-delta-1', '{"backend":"delta","run_id":"run-delta-1","state":"failed","exit_code":1}'),
+		(8, 1007, 'run.finish', 'run', 'run-delta-2', '{"backend":"delta","run_id":"run-delta-2","state":"exited","exit_code":1}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO backend_outcomes (terminal_seq, class, closes) VALUES (7, 'infrastructure', 1), (8, 'infrastructure', 0)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,8 +230,8 @@ func TestInfrastructureAndReadHoldsScopedToOpenItems(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(stored.infra) != 1 || stored.infra[0].Backend != "alpha" || stored.infra[0].Cause != "alpha outage" {
-			t.Fatalf("infra alarms = %+v, want only alpha", stored.infra)
+		if len(stored.infra) != 2 || stored.infra[0].Backend != "alpha" || stored.infra[0].Cause != "alpha outage" || stored.infra[1].Backend != "delta" {
+			t.Fatalf("infra alarms = %+v, want alpha and delta", stored.infra)
 		}
 		if len(stored.holds) != 1 || stored.holds[0].Item != "item-open" {
 			t.Fatalf("stored holds = %+v, want only item-open", stored.holds)

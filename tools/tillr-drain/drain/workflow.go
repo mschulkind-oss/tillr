@@ -1338,7 +1338,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if rec.EndCause == run.EndRepeatingCall && !offered {
 			return true, l.restartRepeatingNode(ctx, d, base, rec)
 		}
-		if ClassifyAttempt(rec, log) == AttemptInterrupted {
+		if !offered && ClassifyAttempt(rec, log) == AttemptInterrupted {
 			return true, l.restartInterruptedNode(ctx, d, base, rec)
 		}
 		if !offered {
@@ -1355,7 +1355,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				return true, l.recordWorkflowRestart(ctx, d, base, rec, "fresh", "", true)
 			}
 		}
-		if ClassifyAttempt(rec, log) == AttemptRefused {
+		if !offered && ClassifyAttempt(rec, log) == AttemptRefused {
 			stop, err := l.holdAdapterRefusal(ctx, d.LaneID, *d.RunRequest, rec, log)
 			if err != nil {
 				return true, err
@@ -1365,7 +1365,10 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			return true, l.markExamined(ctx, d)
 		}
-		class := classifyDecisionAttempt(d, rec, log)
+		class := AttemptAnswered
+		if !offered {
+			class = classifyDecisionAttempt(d, rec, log)
+		}
 		if class == AttemptInfrastructure {
 			diagnostic, diagErr := runOutputTail(RunDir(l.cfg.Root, rec.RunID))
 			if diagErr != nil {

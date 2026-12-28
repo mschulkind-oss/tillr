@@ -152,13 +152,14 @@ func WriteProbeEvidence(root, backend string, at time.Time, out []byte) (string,
 }
 
 // closingOutcome finds the run.finish that currently closes the backend: its latest
-// ending is a closing one and no successful probe followed it.
+// non-interrupted, non-exempted ending is a closing one and no successful probe followed it.
 func closingOutcome(tx *store.Tx, backend string) (seq int64, runID string, err error) {
 	var closes bool
 	err = tx.QueryRow(`SELECT e.seq, COALESCE(json_extract(e.payload,'$.run_id'),''), COALESCE(o.closes,0)
 		FROM events e LEFT JOIN backend_outcomes o ON o.terminal_seq=e.seq
 		WHERE e.kind=? AND json_extract(e.payload,'$.backend')=?
-		ORDER BY e.seq DESC LIMIT 1`, run.FinishKind, backend).Scan(&seq, &runID, &closes)
+		  AND NOT (o.terminal_seq IS NOT NULL AND o.closes=0 AND o.class IN (?, ?))
+		ORDER BY e.seq DESC LIMIT 1`, run.FinishKind, backend, string(AttemptInterrupted), string(AttemptInfrastructure)).Scan(&seq, &runID, &closes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", nil
 	}

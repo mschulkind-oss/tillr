@@ -4525,7 +4525,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("release_recovered_infrastructure_repeat", func() error { return l.releaseRecoveredInfrastructureRepeatFaults(ctx) }); err != nil {
 		return "", err
 	}
-	if err := l.timePassPhase("retry_item_fault_admissions", func() error { return l.retryItemFaultAdmissions(ctx) }); err != nil {
+	if err := l.timePassPhase("retry_item_fault_admissions", func() error { return l.retryItemFaultAdmissionsAfterRecovery(ctx) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("unrelated_failure_stop", func() error { return l.fileUnrelatedFailureStop(ctx) }); err != nil {

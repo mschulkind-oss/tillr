@@ -1433,10 +1433,24 @@ func runWithGitFacts(g *gitFacts, gather func() (bool, error), write func() erro
 // admission shipped needs no migration. An infrastructure repeat waits while its recorded backend
 // reads closed. A fault that cannot be admitted is reported and the others still run.
 func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
+	return l.retryItemFaultAdmissionsWith(ctx, false, nil)
+}
+
+// retryItemFaultAdmissionsAfterRecovery runs the per-pass admission step in passMode, closing
+// the window where a passing probe or non-infrastructure run.finish arrives between
+// releaseRecoveredInfrastructureRepeatFaults and admission: any infrastructure-repeat fault that
+// qualifies for automatic recovery inside the admission write transaction clears instead of
+// filing a spurious investigation.
+func (l *Loop) retryItemFaultAdmissionsAfterRecovery(ctx context.Context) error {
+	return l.retryItemFaultAdmissionsWith(ctx, true, RecordBackendOutcomes)
+}
+
+func (l *Loop) retryItemFaultAdmissionsWith(ctx context.Context, checkRecovery bool, recordOutcomes func(context.Context, string) error) error {
 	if l.cfg.Store == "" {
 		return nil
 	}
 	var pending []ItemFault
+	hasInfraRepeat := false
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		faults, err := ReadItemFaults(r)
 		if err != nil {
@@ -1463,6 +1477,7 @@ func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 				if _, isClosed := closed[failure.Backend]; admission.PassWaits(f.Reason, failure.Backend, isClosed) {
 					continue
 				}
+				hasInfraRepeat = true
 			}
 			pending = append(pending, f)
 		}
@@ -1473,19 +1488,74 @@ func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 	if len(pending) == 0 {
 		return nil
 	}
+	if checkRecovery && hasInfraRepeat && recordOutcomes != nil {
+		if err := recordOutcomes(ctx, l.cfg.Store); err != nil {
+			return err
+		}
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	return l.writeTx(ctx, s, func(tx *store.Tx) error {
+	at := l.cfg.Now().UTC()
+	var cleared []infraRecoveredClear
+	err = l.writeTx(ctx, s, func(tx *store.Tx) error {
+		cleared = cleared[:0]
+		var closed map[string]backendOutcome
+		closedLoaded := false
+		var recoverable map[string]infraRecoveredClear
+		recoverableLoaded := false
 		for _, f := range pending {
+			if f.Reason == ReasonInfrastructureRepeat {
+				failure, err := readRecordedInfrastructureFailure(tx.Reader(), f.ItemID, "$.run_id", f.RunID)
+				if err != nil {
+					l.reportf("item %s: unreadable infrastructure-failure record for run %s; skipping admission this pass: %v\n", f.ItemID, f.RunID, err)
+					continue
+				}
+				if !closedLoaded {
+					closedLoaded = true
+					if closed, err = readInfrastructureClosedFrom(tx.Reader(), nil); err != nil {
+						return err
+					}
+				}
+				if _, isClosed := closed[failure.Backend]; admission.PassWaits(f.Reason, failure.Backend, isClosed) {
+					continue
+				}
+				if checkRecovery {
+					if !recoverableLoaded {
+						recoverableLoaded = true
+						candidates, err := l.recoveredInfrastructureClearsWithClosed(tx.Reader(), closed)
+						if err != nil {
+							return err
+						}
+						recoverable = make(map[string]infraRecoveredClear, len(candidates))
+						for _, c := range candidates {
+							recoverable[c.Fault.ItemID] = c
+						}
+					}
+					if c, ok := recoverable[f.ItemID]; ok {
+						if err := l.clearInfrastructureRepeatTx(tx, c, at); err != nil {
+							return err
+						}
+						cleared = append(cleared, c)
+						continue
+					}
+				}
+			}
 			if err := l.admitPendingFaultTx(tx, f); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err == nil {
+		for _, c := range cleared {
+			l.reportf("loop: cleared %s hold on %s: backend %s recovered (%s)\n",
+				ReasonInfrastructureRepeat, c.Fault.ItemID, c.Failure.Backend, c.Recovery.Kind)
+		}
+	}
+	return err
 }
 
 // admitPendingFaultTx admits one held fault on the per-pass step inside its own savepoint. A

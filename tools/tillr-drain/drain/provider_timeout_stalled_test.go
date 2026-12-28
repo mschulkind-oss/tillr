@@ -511,3 +511,443 @@ func TestProviderTimeoutClosesBackendForResumedDeskAndEvaluatorRuns(t *testing.T
 		t.Fatal("AnsweredByAnotherRule = false for normal-exit evaluator; want true")
 	}
 }
+
+// A non-closing infrastructure outcome (such as a missing resumed session) must neither reopen
+// an already-closed backend nor let retryItemFaultAdmissionsAfterRecovery file an investigation
+// while the backend awaits probing.
+func TestNonClosingInfrastructureOutcomeDoesNotReopenClosedBackend(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	f, l := passFixture(t, "item-a")
+	admissionLoop(t, f, l)
+	ctx := context.Background()
+	d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+
+	failed := providerTimeoutRecord("run-timeout-close", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, failed) })
+	if held, err := l.recordInfrastructureFailure(ctx, d, failed, ""); err != nil || !held {
+		t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+	}
+	if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+		t.Fatalf("RecordBackendOutcomes: %v", err)
+	}
+
+	// An unsaved non-closing infrastructure run (missing resumed session) must keep the backend closed.
+	missingSession := run.Record{
+		RunID: "run-missing-session", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+		State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+		StderrTail: "No session found matching 'dead-session-id'",
+		StartedAt:  "2026-12-28T00:00:00Z", FinishedAt: "2026-12-28T00:00:05Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, missingSession) })
+
+	assertClosed := func(stage string) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			closed, err := readInfrastructureClosedFrom(r, nil)
+			if err != nil {
+				return err
+			}
+			if _, ok := closed["fixture"]; !ok {
+				t.Fatalf("%s: readInfrastructureClosedFrom reopened fixture on non-closing infrastructure outcome", stage)
+			}
+			outcomes, err := internalplanner.ReadBackendOutcomes(r)
+			if err != nil {
+				return err
+			}
+			probes, err := policy.QueryBackendProbes(r, 0)
+			if err != nil {
+				return err
+			}
+			resolved, err := policy.ResolveInfrastructureClosed(r, outcomes, probes, nil)
+			if err != nil {
+				return err
+			}
+			if _, ok := resolved["fixture"]; !ok {
+				t.Fatalf("%s: ResolveInfrastructureClosed reopened fixture on non-closing infrastructure outcome", stage)
+			}
+			return nil
+		})
+	}
+
+	assertClosed("unsaved missing-session")
+	if err := l.retryItemFaultAdmissionsAfterRecovery(ctx); err != nil {
+		t.Fatalf("retryItemFaultAdmissionsAfterRecovery (unsaved): %v", err)
+	}
+	if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+		t.Fatalf("investigation count (unsaved) = %d, want 0 while backend remains closed", n)
+	}
+
+	// Saving the non-closing infrastructure outcome must also leave the backend closed.
+	if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+		t.Fatalf("RecordBackendOutcomes (saved): %v", err)
+	}
+	assertClosed("saved missing-session")
+	if err := l.retryItemFaultAdmissionsAfterRecovery(ctx); err != nil {
+		t.Fatalf("retryItemFaultAdmissionsAfterRecovery (saved): %v", err)
+	}
+	if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+		t.Fatalf("investigation count (saved) = %d, want 0 while backend remains closed", n)
+	}
+
+	// Once a passing probe arrives, automatic recovery clears the hold cleanly.
+	appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+		Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-1",
+	})
+	if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+		t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+	if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+		t.Fatalf("investigation count after probe recovery = %d, want 0", n)
+	}
+}
+
+// An automatic closed-backend probe with ExpectClosingSeq must not be discarded when an
+// interrupted or non-closing infrastructure run finishes after the closing outcome (including
+// while the probe subprocess is running).
+func TestAutomaticProbeSurvivesConcurrentInterruptedAndNonClosingInfraFinishes(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	ctx := context.Background()
+
+	setupClosed := func(t *testing.T) (refusalLoopFixture, *Loop, Decision, int64) {
+		t.Helper()
+		f, l := passFixture(t, "item-a")
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+		failed := providerTimeoutRecord("run-timeout-probe", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, failed) })
+		if held, err := l.recordInfrastructureFailure(ctx, d, failed, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+		}
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+		var closingSeq int64
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT seq FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, run.FinishKind, failed.RunID).Scan(&closingSeq)
+		})
+		return f, l, d, closingSeq
+	}
+
+	t.Run("saved interrupted and non-closing infrastructure endings after closure", func(t *testing.T) {
+		f, l, d, closingSeq := setupClosed(t)
+		interrupted := run.Record{
+			RunID: "run-sigterm", ItemID: "item-b", LaneID: "lane-2", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(143), EndCause: run.EndSignal, Signal: "SIGTERM",
+			StartedAt: "2026-12-28T00:00:00Z", FinishedAt: "2026-12-28T00:00:05Z",
+		}
+		missingSession := run.Record{
+			RunID: "run-missing", ItemID: "item-c", LaneID: "lane-3", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+			StderrTail: "No session found matching 'gone-1'",
+			StartedAt:  "2026-12-28T00:00:05Z", FinishedAt: "2026-12-28T00:00:10Z",
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, interrupted); err != nil {
+				return err
+			}
+			return applyTerminal(tx, missingSession)
+		})
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+
+		prov := policy.ProbeProvenance{
+			Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome,
+			InputsDigest: "digest-survives", ExpectClosingSeq: closingSeq,
+		}
+		if err := policy.ProbeBackendProvenance(ctx, f.storePath, f.root, "fixture", []string{"/bin/true"}, prov, RecordBackendOutcomes); err != nil {
+			t.Fatalf("ProbeBackendProvenance: %v", err)
+		}
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+	})
+
+	t.Run("unsaved non-closing infrastructure finish arriving during subprocess", func(t *testing.T) {
+		f, l, d, closingSeq := setupClosed(t)
+		calls := 0
+		recordDuringProbe := func(ctx context.Context, path string) error {
+			calls++
+			if calls == 2 {
+				missingSession := run.Record{
+					RunID: "run-during-probe", ItemID: "item-d", LaneID: "lane-4", Backend: "fixture", Route: "model",
+					State: run.StateExited, ExitCode: code(1), EndCause: run.EndNormalExit,
+					StderrTail: "No session found matching 'gone-2'",
+					StartedAt:  "2026-12-28T00:00:05Z", FinishedAt: "2026-12-28T00:00:10Z",
+				}
+				fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, missingSession) })
+			}
+			return RecordBackendOutcomes(ctx, path)
+		}
+		prov := policy.ProbeProvenance{
+			Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome,
+			InputsDigest: "digest-during", ExpectClosingSeq: closingSeq,
+		}
+		if err := policy.ProbeBackendProvenance(ctx, f.storePath, f.root, "fixture", []string{"/bin/true"}, prov, recordDuringProbe); err != nil {
+			t.Fatalf("ProbeBackendProvenance: %v", err)
+		}
+		if calls < 2 {
+			t.Fatalf("recordOutcomes calls = %d, want >= 2 (before and after subprocess)", calls)
+		}
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+	})
+}
+
+// A workflow node that already submitted a valid landing offer (offered == true) must not be
+// held as infrastructure-repeat when its process later exits with a provider timeout.
+func TestOfferedProviderTimeoutDoesNotRaiseInfrastructureRepeatHold(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	d := p.decision
+	d.Seat = "build"
+	runGit(t, l.laneTarget(d.LaneID), "reset", "--hard", base)
+	rec := providerTimeoutRecord(d.RunRequest.RunID, d.ItemID, d.LaneID, "fixture", timeoutMsg)
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+	result := &LoopResult{}
+	if _, err := l.settleNode(ctx, d, rec, "", base, result, true); err != nil {
+		t.Fatalf("settleNode(offered=true): %v", err)
+	}
+	if result.InfraFailures != 0 {
+		t.Fatalf("InfraFailures = %d, want 0 for offered run", result.InfraFailures)
+	}
+	assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+}
+
+// retryItemFaultAdmissionsAfterRecovery closes the race where a passing probe or unsaved
+// non-infrastructure run.finish reopens the backend after releaseRecoveredInfrastructureRepeatFaults
+// already ran on the same pass: the fault clears automatically instead of filing an investigation.
+func TestRetryItemFaultAdmissionsAfterRecoveryClosesProbeAndOutcomeRace(t *testing.T) {
+	const timeoutMsg = "Provider stream timed out: no data for 60000ms (streamIdleTimeoutMs)"
+	ctx := context.Background()
+
+	setupHeldClosed := func(t *testing.T) (refusalLoopFixture, *Loop, Decision) {
+		t.Helper()
+		f, l := passFixture(t, "item-a")
+		admissionLoop(t, f, l)
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+		failed := providerTimeoutRecord("run-timeout-race", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, failed) })
+		if held, err := l.recordInfrastructureFailure(ctx, d, failed, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+		}
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+		// Phase 1 sees the backend closed and leaves the fault held.
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+		return f, l, d
+	}
+
+	t.Run("passing probe arrives before admission phase", func(t *testing.T) {
+		f, l, d := setupHeldClosed(t)
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-race",
+		})
+		if err := l.retryItemFaultAdmissionsAfterRecovery(ctx); err != nil {
+			t.Fatalf("retryItemFaultAdmissionsAfterRecovery: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+		if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+			t.Fatalf("investigation count = %d, want 0 when passing probe arrived before admission", n)
+		}
+	})
+
+	t.Run("unsaved non-infrastructure run finishes before admission phase", func(t *testing.T) {
+		f, l, d := setupHeldClosed(t)
+		okRec := run.Record{
+			RunID: "run-ok-race", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+			StartedAt: "2026-12-28T00:00:00Z", FinishedAt: "2026-12-28T00:01:00Z",
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, okRec) })
+		if err := l.retryItemFaultAdmissionsAfterRecovery(ctx); err != nil {
+			t.Fatalf("retryItemFaultAdmissionsAfterRecovery: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+		if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+			t.Fatalf("investigation count = %d, want 0 when clean run arrived before admission", n)
+		}
+	})
+
+	t.Run("unsaved clean run arrives after RecordBackendOutcomes before admission writeTx (stale probe)", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		admissionLoop(t, f, l)
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+
+		// Prior closure on fixture, followed by item-a's timeout, then a stale probe for the
+		// prior closure arriving before the fault is recorded: availability reads open while
+		// infraRecovery refuses the stale probe.
+		priorFailed := providerTimeoutRecord("run-prior-close", "item-prev", "lane-0", "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, priorFailed) })
+		var priorSeq int64
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT seq FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, run.FinishKind, priorFailed.RunID).Scan(&priorSeq)
+		})
+		failed := providerTimeoutRecord("run-timeout-after-record", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, failed) })
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome,
+			InputsDigest: "digest-stale", ClosingOutcomeSeq: priorSeq,
+		})
+		if held, err := l.recordInfrastructureFailure(ctx, d, failed, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+		}
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+		okRec := run.Record{
+			RunID: "run-ok-after-record", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+			StartedAt: "2026-12-28T00:00:00Z", FinishedAt: "2026-12-28T00:01:00Z",
+		}
+		calls := 0
+		recordThenInsertFinish := func(ctx context.Context, path string) error {
+			calls++
+			if err := RecordBackendOutcomes(ctx, path); err != nil {
+				return err
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, okRec) })
+			return nil
+		}
+		if err := l.retryItemFaultAdmissionsWith(ctx, true, recordThenInsertFinish); err != nil {
+			t.Fatalf("retryItemFaultAdmissionsWith: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("recordOutcomes calls = %d, want 1", calls)
+		}
+		var savedCount int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM backend_outcomes o JOIN events e ON e.seq=o.terminal_seq WHERE e.object_id=?`, okRec.RunID).Scan(&savedCount)
+		})
+		if savedCount != 0 {
+			t.Fatalf("backend_outcomes rows for %s = %d, want 0 (unsaved during admission tx)", okRec.RunID, savedCount)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+		if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+			t.Fatalf("investigation count = %d, want 0 when clean run arrived after RecordBackendOutcomes", n)
+		}
+	})
+
+	t.Run("unsaved clean run arrives after RecordBackendOutcomes before admission writeTx (adapter fault)", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		admissionLoop(t, f, l)
+		d := Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{Node: "work"}}
+		adapterFault := run.Record{
+			RunID: "run-adapter-after-record", ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(1), EndCause: run.EndAdapterFault, AdapterFault: "adapter rejected call",
+			StartedAt: "2026-12-28T00:00:00Z", FinishedAt: "2026-12-28T00:00:05Z",
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, adapterFault) })
+		if held, err := l.recordInfrastructureFailure(ctx, d, adapterFault, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure = (%v, %v), want held", held, err)
+		}
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+		// A closing-outcome probe reopens availability without qualifying for adapter-fault recovery.
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-adapter",
+		})
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults: %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+		okRec := run.Record{
+			RunID: "run-ok-adapter-race", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+			StartedAt: "2026-12-28T00:00:10Z", FinishedAt: "2026-12-28T00:01:00Z",
+		}
+		calls := 0
+		recordThenInsertFinish := func(ctx context.Context, path string) error {
+			calls++
+			if err := RecordBackendOutcomes(ctx, path); err != nil {
+				return err
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, okRec) })
+			return nil
+		}
+		if err := l.retryItemFaultAdmissionsWith(ctx, true, recordThenInsertFinish); err != nil {
+			t.Fatalf("retryItemFaultAdmissionsWith: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("recordOutcomes calls = %d, want 1", calls)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+		if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 0 {
+			t.Fatalf("investigation count = %d, want 0 when clean run arrived after RecordBackendOutcomes", n)
+		}
+	})
+
+	t.Run("returning fault still admits when unsaved clean run arrives after RecordBackendOutcomes", func(t *testing.T) {
+		f, l, d := setupHeldClosed(t)
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-first",
+		})
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults (first): %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, false)
+
+		// Repeat identical timeout with no intervening item progress -> returning == true.
+		repeat := providerTimeoutRecord("run-timeout-repeat", d.ItemID, d.LaneID, "fixture", timeoutMsg)
+		fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, repeat) })
+		if held, err := l.recordInfrastructureFailure(ctx, d, repeat, ""); err != nil || !held {
+			t.Fatalf("recordInfrastructureFailure (repeat) = (%v, %v), want held", held, err)
+		}
+		if err := RecordBackendOutcomes(ctx, f.storePath); err != nil {
+			t.Fatalf("RecordBackendOutcomes: %v", err)
+		}
+		appendBackendProbe(t, f, "fixture", policy.BackendProbePayload{
+			Success: true, Actor: policy.ProbeActorDrain, Trigger: policy.ProbeTriggerClosingOutcome, InputsDigest: "digest-first",
+		})
+		if err := l.releaseRecoveredInfrastructureRepeatFaults(ctx); err != nil {
+			t.Fatalf("releaseRecoveredInfrastructureRepeatFaults (repeat): %v", err)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+
+		okRec := run.Record{
+			RunID: "run-ok-returning-race", ItemID: "item-other", LaneID: "lane-2", Backend: "fixture", Route: "model",
+			State: run.StateExited, ExitCode: code(0), EndCause: run.EndNormalExit,
+			StartedAt: "2026-12-28T00:02:00Z", FinishedAt: "2026-12-28T00:03:00Z",
+		}
+		calls := 0
+		recordThenInsertFinish := func(ctx context.Context, path string) error {
+			calls++
+			if err := RecordBackendOutcomes(ctx, path); err != nil {
+				return err
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, okRec) })
+			return nil
+		}
+		if err := l.retryItemFaultAdmissionsWith(ctx, true, recordThenInsertFinish); err != nil {
+			t.Fatalf("retryItemFaultAdmissionsWith: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("recordOutcomes calls = %d, want 1", calls)
+		}
+		assertInfrastructureRepeatHeld(t, f, d.ItemID, true)
+		if n := investigationCount(t, f, "drain-hold:infrastructure-repeat"); n != 1 {
+			t.Fatalf("investigation count = %d, want 1 for returning fault on open backend", n)
+		}
+	})
+}

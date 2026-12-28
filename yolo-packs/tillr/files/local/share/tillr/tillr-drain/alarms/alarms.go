@@ -296,7 +296,7 @@ func infrastructure(r *store.Reader) ([]Alarm, error) {
 		if !superseded {
 			var one int
 			err := r.QueryRow(`SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
-  WHERE e.kind='run.finish' AND e.seq>? AND o.class<>'interrupted'
+  WHERE e.kind='run.finish' AND e.seq>? AND o.closes=0 AND o.class NOT IN ('interrupted', 'infrastructure')
     AND json_extract(e.payload,'$.backend')=?
   ORDER BY e.seq ASC LIMIT 1`, c.seq, name).Scan(&one)
 			if err == nil {

@@ -143,7 +143,7 @@ func ReadInfrastructureClosedFrom(r *store.Reader, byRun map[string]*PendingWork
 				if prev, seen := candidates[o.Rec.Backend]; !seen || o.Seq > prev.Seq {
 					candidates[o.Rec.Backend] = o
 				}
-			} else if o.Class != policy.AttemptInterrupted {
+			} else if o.Class != policy.AttemptInterrupted && o.Class != policy.AttemptInfrastructure {
 				if o.Seq > latestNonCloseSeq[o.Rec.Backend] {
 					latestNonCloseSeq[o.Rec.Backend] = o.Seq
 				}
@@ -189,7 +189,7 @@ func ReadInfrastructureClosedFrom(r *store.Reader, byRun map[string]*PendingWork
 		if !superseded {
 			var one int
 			err := r.QueryRow(`SELECT 1 FROM events e JOIN backend_outcomes o ON o.terminal_seq=e.seq
-  WHERE e.kind='run.finish' AND e.seq>? AND o.class<>'interrupted'
+  WHERE e.kind='run.finish' AND e.seq>? AND o.closes=0 AND o.class NOT IN ('interrupted', 'infrastructure')
     AND json_extract(e.payload,'$.backend')=?
   ORDER BY e.seq ASC LIMIT 1`, cand.Seq, backend).Scan(&one)
 			if err == nil {

@@ -4576,7 +4576,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "split-call design run refused by backend quota")}
 		}
 	}
-	class := ClassifyAttempt(record, log)
+	class := AttemptAnswered
 	if !offered {
 		class = classifyDecisionAttempt(decision, record, log)
 	}
