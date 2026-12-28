@@ -10,11 +10,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// admissionLoop points a fixture loop at a root that holds tillr-drain's source, so routine
-// faults are admitted to an investigation item rather than left unlinked.
+// admissionLoop points a fixture loop at a tillr source repo, where direct drain-hold
+// investigations are authorized by D-OD8.
 func admissionLoop(t *testing.T, f refusalLoopFixture, l *Loop) {
 	t.Helper()
 	root := t.TempDir()
+	module := filepath.Join(root, "tools", "tillr", "go.mod")
+	if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(module, []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(root, "tools", "tillr-drain"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -188,17 +195,19 @@ func itemSeat(t *testing.T, f refusalLoopFixture, id string) string {
 	return seat
 }
 
-func TestAdmissionRoutesNonDrainSourceToMechanic(t *testing.T) {
+func TestAdmissionDoesNotFileForConsumerRepo(t *testing.T) {
 	f, l := passFixture(t, "item-m")
-	// The root holds no tillr-drain source, so the investigation goes to the mechanic seat.
+	// The root has no tillr source, so a direct drain-hold is escalated without a local item.
 	l.cfg.Root = t.TempDir()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: "item-m", RunID: "run-m", LaneID: "lane-1", Reason: ReasonStageFailed, Detail: "boom"})
 		return err
 	})
-	inv := investigationOf(t, f, "item-m")
-	if seat := itemSeat(t, f, inv); seat != "mechanic" {
-		t.Fatalf("investigation %s seat %q, want mechanic", inv, seat)
+	if fault, ok := activeFault(t, f, "item-m"); !ok || fault.ClearKind == "item" {
+		t.Fatalf("consumer fault = %+v (%v), want visible and unlinked", fault, ok)
+	}
+	if n := investigationCount(t, f, "drain-hold:"); n != 0 {
+		t.Fatalf("consumer investigations = %d, want 0", n)
 	}
 }
 

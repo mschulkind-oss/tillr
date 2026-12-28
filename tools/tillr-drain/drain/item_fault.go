@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -195,6 +196,13 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 		}
 	}
 	if l.admitsAt(f, pass) {
+		if (l.cfg.Root == "" || !invariants.IsTillrSourceRepo(l.cfg.Root)) && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) {
+			seq, err := l.escalateConsumerHoldFaultTx(tx, f)
+			if err != nil {
+				return 0, err
+			}
+			return seq, nil
+		}
 		seq, err := l.admitItemFaultTx(tx, f, faults)
 		if err == nil {
 			if err := stepAdmission(res.To, f, true); err != nil {
@@ -211,6 +219,42 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
 	}
 	return l.writeItemFaultRowsTx(tx, f)
+}
+
+// escalateConsumerHoldFaultTx keeps a direct drain-hold fault open in a consumer repository
+// and records one durable operator escalation instead of filing an unbuildable tillr-code item.
+func (l *Loop) escalateConsumerHoldFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
+	seq, err := l.writeItemFaultRowsTx(tx, f)
+	if err != nil {
+		return 0, err
+	}
+	objectID := fmt.Sprintf("consumer-item-fault:%s:%s:%s", f.ItemID, f.Reason, f.RunID)
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='invariant' AND object_id=?`, invariants.AlertKind, objectID).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if exists > 0 {
+		return seq, nil
+	}
+	payload, err := json.Marshal(invariants.AlertPayload{
+		Kind:     "consumer-item-fault",
+		Subject:  f.ItemID,
+		Observed: fmt.Sprintf("item %s is held for %s: %s; consumer repositories do not file drain-hold code items (D-OD8)", f.ItemID, f.Reason, f.Detail),
+		Remedy:   fmt.Sprintf("inspect `tillr drain why %s --store %s` in the operator session and report any tillr-side fault upstream", f.ItemID, l.cfg.Store),
+	})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Append(event.Event{
+		Kind:       invariants.AlertKind,
+		ObjectType: "invariant",
+		ObjectID:   &objectID,
+		Payload:    payload,
+		At:         l.cfg.Now().UTC(),
+	}); err != nil {
+		return 0, err
+	}
+	return seq, nil
 }
 
 // sameFault reports whether two item faults are the same fault. The admission link, the

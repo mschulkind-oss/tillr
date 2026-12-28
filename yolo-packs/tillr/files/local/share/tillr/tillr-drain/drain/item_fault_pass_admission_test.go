@@ -3,10 +3,14 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -125,6 +129,65 @@ func investigationCount(t *testing.T, f refusalLoopFixture, prefix string) (n in
 		return r.QueryRow(`SELECT count(*) FROM request_words WHERE dedup_key LIKE ?`, prefix+"%").Scan(&n)
 	})
 	return n
+}
+
+// TestConsumerRepoFaultAdmissionEscalatesWithoutFilingCode checks D-OD8 for a consumer repo:
+// fault admission stays visible, does not file a drain-hold item or edge, and emits one alert.
+func TestConsumerRepoFaultAdmissionEscalatesWithoutFilingCode(t *testing.T) {
+	f, l := passFixture(t, "item-consumer")
+	raiseUnlinked(t, f, l, ItemFault{ItemID: "item-consumer", RunID: "run-consumer", LaneID: "lane-1", Reason: "stale-base", Detail: "base moved"})
+
+	passStep(t, l)
+	passStep(t, l)
+
+	if got, ok := faultOf(t, f, "item-consumer"); !ok || got.Reason != "stale-base" || got.ClearKind == "item" {
+		t.Fatalf("consumer fault = %+v (%v), want visible and unlinked", got, ok)
+	}
+	if got := investigationCount(t, f, "drain-hold:"); got != 0 {
+		t.Fatalf("consumer drain-hold investigations = %d, want 0", got)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var edges, alerts int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id='item-consumer' AND kind='blocked_by'`).Scan(&edges); err != nil {
+			return err
+		}
+		if edges != 0 {
+			t.Fatalf("consumer blocked_by edges = %d, want 0", edges)
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='invariant' AND object_id LIKE 'consumer-item-fault:%'`, invariants.AlertKind).Scan(&alerts); err != nil {
+			return err
+		}
+		if alerts != 1 {
+			t.Fatalf("consumer fault escalation alerts = %d, want 1", alerts)
+		}
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='invariant' AND object_id LIKE 'consumer-item-fault:%'`, invariants.AlertKind).Scan(&raw); err != nil {
+			return err
+		}
+		var alert invariants.AlertPayload
+		if err := json.Unmarshal(raw, &alert); err != nil {
+			return err
+		}
+		if alert.Subject != "item-consumer" || !strings.Contains(alert.Observed, "stale-base") {
+			t.Fatalf("consumer fault escalation = %+v, want the original fault", alert)
+		}
+		return nil
+	})
+}
+
+// TestTillrSourceRepoFaultAdmissionStillFiles confirms the source-repo D-OD8 exception.
+func TestTillrSourceRepoFaultAdmissionStillFiles(t *testing.T) {
+	f, l := passFixture(t, "item-source")
+	module := filepath.Join(f.root, "tools", "tillr", "go.mod")
+	if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(module, []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raiseUnlinked(t, f, l, ItemFault{ItemID: "item-source", RunID: "run-source", LaneID: "lane-1", Reason: "stale-base", Detail: "base moved"})
+	passStep(t, l)
+	assertAdmittedTo(t, f, "item-source", "stale-base")
 }
 
 // TestPassAdmitsEveryFaultReason raises each named reason unlinked and shows the per-pass step

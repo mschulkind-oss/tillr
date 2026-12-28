@@ -312,9 +312,7 @@ func TestFailedStagingCanMoveToAnotherLane(t *testing.T) {
 
 func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
-	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-drain"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	admissionLoop(t, f, l)
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonStageFailed, "broken worktree"); err != nil {
 		t.Fatal(err)
 	}
@@ -347,9 +345,7 @@ func TestRoutineHoldEscalatesToDeduplicatedDefectItem(t *testing.T) {
 
 func TestRoutineHoldDefectDedupScopedByRootCause(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d")
-	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-drain"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	admissionLoop(t, f, l)
 	hold := func(id, detail string) {
 		t.Helper()
 		if err := l.holdItemFault(context.Background(), Candidate{ItemID: id, RunID: "run-" + id + "1", LaneID: "lane-" + id}, ReasonSettleFailed, detail); err != nil {
@@ -389,7 +385,7 @@ func TestRoutineHoldDefectDedupScopedByRootCause(t *testing.T) {
 	})
 }
 
-func TestRoutineHoldDoesNotEscalateInConsumerRepo(t *testing.T) {
+func TestRoutineHoldEscalatesInConsumerRepoWithoutFilingCode(t *testing.T) {
 	f, l := passFixture(t, "item-a")
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, "outside-work seat error"); err != nil {
 		t.Fatal(err)
@@ -400,25 +396,18 @@ func TestRoutineHoldDoesNotEscalateInConsumerRepo(t *testing.T) {
 			return err
 		}
 		fa, ok := faults["item-a"]
-		if !ok {
-			t.Fatalf("expected active item fault for item-a")
+		if !ok || fa.ClearKind == "item" {
+			t.Fatalf("consumer repo fault = %+v (%v), want visible and unlinked", fa, ok)
 		}
-		if fa.ClearKind != "item" || fa.ClearItem == "" {
-			t.Fatalf("consumer repo fault = %+v, want an admitted investigation item", fa)
-		}
-		var seat string
-		if err := r.QueryRow(`SELECT COALESCE(seat, '') FROM items WHERE item_id = ?`, fa.ClearItem).Scan(&seat); err != nil {
+		var items, alerts int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE title LIKE 'Fix drain %'`).Scan(&items); err != nil {
 			return err
 		}
-		if seat != item.SeatMechanic {
-			t.Fatalf("consumer repo investigation %q seat = %q, want mechanic", fa.ClearItem, seat)
-		}
-		var count int
-		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE title LIKE 'Fix drain %'`).Scan(&count); err != nil {
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.invariant-alert' AND object_id LIKE 'consumer-item-fault:%'`).Scan(&alerts); err != nil {
 			return err
 		}
-		if count != 1 {
-			t.Fatalf("consumer repo filed %d Fix drain item(s), want only the routed investigation", count)
+		if items != 0 || alerts != 1 {
+			t.Fatalf("consumer Fix drain items=%d alerts=%d, want 0/1", items, alerts)
 		}
 		return nil
 	})
