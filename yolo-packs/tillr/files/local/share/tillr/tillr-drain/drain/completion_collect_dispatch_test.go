@@ -449,6 +449,10 @@ func TestGCIdleFallbackChecksGreenRef(t *testing.T) {
 		t.Fatalf("read idle fingerprint: %v", err)
 	}
 	policies, _ := l.allPolicies()
+	policyFingerprints, err := idlePolicyFingerprints(policies)
+	if err != nil {
+		t.Fatalf("fingerprint policies: %v", err)
+	}
 	l.setIdleState(&idlePlanState{
 		eventSeq:      head,
 		itemStates:    states,
@@ -457,7 +461,7 @@ func TestGCIdleFallbackChecksGreenRef(t *testing.T) {
 		maxFinishedAt: maxFinishedAt,
 		trunkSHA:      tip,
 		lanes:         append([]string(nil), l.lanes()...),
-		policies:      policies,
+		policies:      policyFingerprints,
 		held:          l.heldReasonsSnapshot(),
 	})
 	if !l.gcIdleFallbackUnchanged(ctx) {

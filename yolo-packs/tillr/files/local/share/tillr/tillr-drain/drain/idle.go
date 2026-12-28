@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/originreconcile"
 	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/tlog"
 )
 
 type idleStateCount struct {
@@ -30,20 +32,22 @@ type idleStateCount struct {
 // planDefinition scans so its own reads leave WAL checkpoints a reader-free
 // moment.
 type idlePlanState struct {
-	eventSeq      int64 // guarded by idleWait.snapMu once shared with fallback actors
-	itemStates    []idleStateCount
-	leasedLanes   int
-	runCount      int
-	maxFinishedAt int64
-	trunkSHA      string
-	greenSHA      string
-	greenProof    string
-	docsGen       int64
-	lanes         []string
-	policies      []*Policy
-	held          map[string]string
-	nextExpiry    time.Time
-	backendWait   bool
+	eventSeq           int64 // guarded by idleWait.snapMu once shared with fallback actors
+	itemStates         []idleStateCount
+	leasedLanes        int
+	runCount           int
+	maxFinishedAt      int64
+	trunkSHA           string
+	greenSHA           string
+	greenProof         string
+	docsGen            int64
+	lanes              []string
+	policies           []string
+	held               map[string]string
+	triagePending      string
+	outsideWorkPending bool
+	nextExpiry         time.Time
+	backendWait        bool
 }
 
 func isIdleTelemetryEvent(kind, objectType string) bool {
@@ -663,18 +667,58 @@ func (l *Loop) trunkMovedSinceSync(ctx context.Context) bool {
 	return ok && trunkSHA != synced
 }
 
+func idlePolicyFingerprints(policies []*Policy) ([]string, error) {
+	out := make([]string, len(policies))
+	for i, p := range policies {
+		if p == nil {
+			continue
+		}
+		body, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = p.Ref + "\x00" + p.Profile + "\x00" + p.Root + "\x00" + string(body)
+	}
+	return out, nil
+}
+
 // captureIdleState records the store a nothing-dispatchable pass read. The infrastructure
 // streak is not a gate: it stays above zero after an ended infrastructure-class run, and
 // with no active run, stage fault or dispatchable work a full pass would only repeat the
 // same answer. Stage-fault backoff (stageFaultBackoffReadyLocked) still paces those faults.
 func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.Time) *idlePlanState {
-	if l.cfg.Store == "" || l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
-		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.heavyInFlight() || l.hasStageFaults() {
-		return nil
+	state, reason := l.captureIdleStateReason(ctx, holds, at)
+	if state == nil {
+		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "idle.capture.nil", tlog.Str("reason", reason))
+	}
+	return state
+}
+
+func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at time.Time) (*idlePlanState, string) {
+	if l.cfg.Store == "" {
+		return nil, "store-empty"
+	}
+	if l.cfg.ExitWhenDrained {
+		return nil, "exit-when-drained"
+	}
+	if l.commentsSettings() != nil {
+		return nil, "open-comments-settings"
+	}
+	if l.activeCount() > 0 {
+		return nil, "active-workers"
+	}
+	if l.activeTriageCount() > 0 {
+		return nil, "active-triage"
+	}
+	if l.heavyInFlight() {
+		return nil, "heavy-in-flight"
+	}
+	if l.hasStageFaults() {
+		return nil, "stage-faults"
 	}
 	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, closed, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
 	if err != nil {
-		return nil
+		return nil, "idle-store-fingerprint: " + err.Error()
 	}
 	// The pass's holds answer the store its plan read. A hold, lease or run that
 	// changed after that read and before this one would otherwise be absorbed
@@ -686,29 +730,44 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	l.mu.Unlock()
 	current := idleStoreRows{states: states, leasedLanes: leasedLanes, runCount: runCount, maxFinishedAt: maxFinishedAt}
 	docsGen := l.actors.DocsGen.Load()
-	if planned != nil && (planDocsGen != docsGen || !planned.equal(current)) {
-		return nil
+	if planned != nil && planDocsGen != docsGen {
+		return nil, "plan-docs-generation-changed"
+	}
+	if planned != nil && !planned.equal(current) {
+		return nil, "plan-store-rows-changed"
 	}
 	if !l.actorsActive() && hasDesignDocs {
 		// Without the sync actor's filesystem watcher, a test or caller may edit
 		// a design document on disk between passes without moving trunk or store.
-		return nil
+		return nil, "standalone-design-docs"
 	}
 
 	trunkSHA, greenSHA, ok := l.readIdleRefs(ctx)
 	if !ok {
-		return nil
+		return nil, "refs-unavailable"
 	}
 	greenProof, ok := l.readIdleGreenProof(ctx)
 	if !ok {
-		return nil
+		return nil, "green-proof-unavailable"
 	}
 	synced := l.syncedTrunkSHA()
 	if !l.nonLanding && l.cfg.Root != "" && synced != "" && trunkSHA != synced {
-		return nil
+		return nil, "trunk-not-synced"
 	}
 
 	policies, _ := l.allPolicies()
+	policyFingerprints, err := idlePolicyFingerprints(policies)
+	if err != nil {
+		return nil, "policy-fingerprint: " + err.Error()
+	}
+	triagePending, err := l.idleEligibleTriageFingerprint(ctx)
+	if err != nil {
+		return nil, "eligible-triage: " + err.Error()
+	}
+	outsideWorkPending, err := l.cachedPendingOutsideWorkTriage(ctx)
+	if err != nil {
+		return nil, "outside-work-triage: " + err.Error()
+	}
 	backendReset, backendWait := eligibleBackendIdleReset(policies, windows, closed, at)
 	var nextExpiry time.Time
 	if backendWait {
@@ -743,10 +802,14 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	}
 	if !l.nonLanding && l.gatePolicy.LandingStrategy != "after-merge" && trunkSHA != "" {
 		if step, ok := l.cfg.Steps.(RollingStep); ok && step.RollingConfigured() && rollingWatermark != trunkSHA {
-			if rollingLastRunAt.IsZero() {
-				return nil
-			}
 			rollingAt := rollingLastRunAt.Add(RollingEvery)
+			// A first run is owned by the trunk-proof actor, and an overdue forced
+			// check was considered by the pass immediately before this snapshot.
+			// In either case, cache a future deadline rather than returning nil (or
+			// an expired deadline) and forcing a full planner pass every 15 seconds.
+			if rollingLastRunAt.IsZero() || !rollingAt.After(at) {
+				rollingAt = at.Add(RollingEvery)
+			}
 			if nextExpiry.IsZero() || rollingAt.Before(nextExpiry) {
 				nextExpiry = rollingAt
 			}
@@ -754,21 +817,23 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	}
 
 	return &idlePlanState{
-		eventSeq:      head,
-		itemStates:    states,
-		leasedLanes:   leasedLanes,
-		runCount:      runCount,
-		maxFinishedAt: maxFinishedAt,
-		trunkSHA:      trunkSHA,
-		greenSHA:      greenSHA,
-		greenProof:    greenProof,
-		docsGen:       docsGen,
-		lanes:         slices.Clone(l.lanes()),
-		policies:      policies,
-		held:          l.heldReasonsSnapshot(),
-		nextExpiry:    nextExpiry,
-		backendWait:   backendWait && sawBackendHold,
-	}
+		eventSeq:           head,
+		itemStates:         states,
+		leasedLanes:        leasedLanes,
+		runCount:           runCount,
+		maxFinishedAt:      maxFinishedAt,
+		trunkSHA:           trunkSHA,
+		greenSHA:           greenSHA,
+		greenProof:         greenProof,
+		docsGen:            docsGen,
+		lanes:              slices.Clone(l.lanes()),
+		policies:           policyFingerprints,
+		held:               l.heldReasonsSnapshot(),
+		triagePending:      triagePending,
+		outsideWorkPending: outsideWorkPending,
+		nextExpiry:         nextExpiry,
+		backendWait:        backendWait && sawBackendHold,
+	}, ""
 }
 
 // eligibleBackendIdleReset answers when every backend every configured profile
@@ -834,60 +899,117 @@ func eligibleBackendIdleReset(policies []*Policy, windows map[string]time.Time, 
 }
 
 func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
+	unchanged, reason := l.idleUnchangedReason(ctx, at)
+	if !unchanged {
+		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "idle.unchanged.false", tlog.Str("reason", reason))
+	}
+	return unchanged
+}
+
+func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, string) {
 	idle := l.idleState
 	if idle == nil {
-		return false
+		return false, "idle-state-missing"
 	}
-	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
-		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() || l.heavyInFlight() ||
-		l.hasStageFaults() || l.completions.Len() > 0 {
-		return false
+	if l.cfg.ExitWhenDrained {
+		return false, "exit-when-drained"
+	}
+	if l.commentsSettings() != nil {
+		return false, "open-comments-settings"
+	}
+	if l.activeCount() > 0 {
+		return false, "active-workers"
+	}
+	if l.activeTriageCount() > 0 {
+		return false, "active-triage"
+	}
+	if l.hasSplitClosingWork() {
+		return false, "split-closing-work"
+	}
+	if l.heavyInFlight() {
+		return false, "heavy-in-flight"
+	}
+	if l.hasStageFaults() {
+		return false, "stage-faults"
+	}
+	if l.completions.Len() > 0 {
+		return false, "pending-completions"
 	}
 	if sup := originwatch.FromContext(ctx); sup != nil && sup.Due(at) {
-		return false
+		return false, "origin-sync-due"
 	}
 	if !idle.nextExpiry.IsZero() && !at.Before(idle.nextExpiry) {
-		return false
+		return false, "deadline-due"
 	}
 	policies, _ := l.allPolicies()
-	if !slices.Equal(policies, idle.policies) || !slices.Equal(l.lanes(), idle.lanes) {
-		return false
+	policyFingerprints, err := idlePolicyFingerprints(policies)
+	if err != nil {
+		return false, "policy-fingerprint: " + err.Error()
+	}
+	if !slices.Equal(policyFingerprints, idle.policies) {
+		return false, "policy-changed"
+	}
+	if !slices.Equal(l.lanes(), idle.lanes) {
+		return false, "lanes-changed"
 	}
 	if !maps.Equal(l.heldReasonsSnapshot(), idle.held) {
-		return false
+		return false, "held-reasons-changed"
 	}
 	if l.actors.DocsGen.Load() != idle.docsGen {
-		return false
+		return false, "docs-generation-changed"
 	}
-	if trunkSHA, greenSHA, ok := l.readIdleRefs(ctx); !ok || trunkSHA != idle.trunkSHA || greenSHA != idle.greenSHA {
-		return false
+	if trunkSHA, greenSHA, ok := l.readIdleRefs(ctx); !ok {
+		return false, "refs-unavailable"
+	} else if trunkSHA != idle.trunkSHA {
+		return false, "trunk-changed"
+	} else if greenSHA != idle.greenSHA {
+		return false, "green-changed"
 	}
-	if greenProof, ok := l.readIdleGreenProof(ctx); !ok || greenProof != idle.greenProof {
-		return false
+	if greenProof, ok := l.readIdleGreenProof(ctx); !ok {
+		return false, "green-proof-unavailable"
+	} else if greenProof != idle.greenProof {
+		return false, "green-proof-changed"
 	}
 	l.idleWait.snapMu.RLock()
 	eventSeq := idle.eventSeq
 	l.idleWait.snapMu.RUnlock()
 	latestSeq, nonTelemetry, states, leasedLanes, runCount, maxFinishedAt, _, _, _, _, _, err := l.readIdleStoreFingerprint(ctx, eventSeq)
-	if err != nil || nonTelemetry {
-		return false
+	if err != nil {
+		return false, "idle-store-fingerprint: " + err.Error()
 	}
-	if leasedLanes != idle.leasedLanes || runCount != idle.runCount || maxFinishedAt != idle.maxFinishedAt {
-		return false
+	if nonTelemetry {
+		return false, "actionable-event"
+	}
+	if leasedLanes != idle.leasedLanes {
+		return false, "leased-lanes-changed"
+	}
+	if runCount != idle.runCount {
+		return false, "run-count-changed"
+	}
+	if maxFinishedAt != idle.maxFinishedAt {
+		return false, "latest-run-finish-changed"
 	}
 	if !slices.Equal(states, idle.itemStates) {
-		return false
+		return false, "item-states-changed"
 	}
-	if l.hasTriageSeat() && l.hasEligibleTriageEpisodes(ctx) {
-		return false
+	triagePending, err := l.idleEligibleTriageFingerprint(ctx)
+	if err != nil {
+		return false, "eligible-triage: " + err.Error()
 	}
-	if ok, _ := l.cachedPendingOutsideWorkTriage(ctx); ok {
-		return false
+	if triagePending != idle.triagePending {
+		return false, "eligible-triage-changed"
+	}
+	outsideWorkPending, err := l.cachedPendingOutsideWorkTriage(ctx)
+	if err != nil {
+		return false, "outside-work-triage: " + err.Error()
+	}
+	if outsideWorkPending != idle.outsideWorkPending {
+		return false, "outside-work-triage-changed"
 	}
 	if latestSeq > eventSeq {
 		l.advanceIdleEventSeq(idle, latestSeq)
 	}
-	return true
+	return true, ""
 }
 
 // A slower fingerprint read must not rewind another reader's progress or

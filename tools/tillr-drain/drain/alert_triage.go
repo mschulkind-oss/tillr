@@ -631,6 +631,39 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+func (l *Loop) idleEligibleTriageFingerprint(ctx context.Context) (string, error) {
+	if l.cfg.Store == "" || !l.hasTriageSeat() {
+		return "", nil
+	}
+	ruleIDs := l.triageRuleIDs(ctx)
+	if len(ruleIDs) == 0 {
+		return "", nil
+	}
+	var eligible []watch.EligibleTriageEpisode
+	var err error
+	if watch.HasSidecar(l.cfg.Store) {
+		err = watch.ReadSidecarOrStore(ctx, l.cfg.Store, nil, func(q watch.StateQuerier) error {
+			eligible, err = watch.ReadEligibleTriageEpisodes(q, ruleIDs)
+			return err
+		})
+	} else {
+		s, openErr := store.OpenRead(ctx, l.cfg.Store)
+		if openErr != nil {
+			return "", openErr
+		}
+		defer s.Close()
+		err = s.ReadTx(ctx, func(rd *store.Reader) error {
+			eligible, err = watch.ReadEligibleTriageEpisodes(rd, ruleIDs)
+			return err
+		})
+	}
+	if err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(eligible)
+	return string(body), err
+}
+
 func (l *Loop) hasEligibleTriageEpisodes(ctx context.Context) bool {
 	if l.cfg.Store == "" {
 		return false
