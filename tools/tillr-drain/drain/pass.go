@@ -1249,6 +1249,8 @@ type plannedApplication struct {
 	expressAheadChecked bool
 	expressAheadHeld    map[string]heldExpressItem
 	start               *plannedStart
+
+	outsideDispatchScope bool
 }
 
 // A fresh lane's base belongs to the decision, not the transaction that claims it.
@@ -1758,6 +1760,10 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 			questions = l.lastGoodSource()
 		}
 	}
+	var admittedByDispatchScope map[string]bool
+	tick.ObserveDispatchScope = func(admitted map[string]bool) {
+		admittedByDispatchScope = admitted
+	}
 	// Record idleWait.planRows inside the planner's first read snapshot (which reads
 	// the items table), rather than in a separate transaction afterward; otherwise a
 	// concurrent item.add committed between the planner's read and recordPlanStoreRows
@@ -2008,8 +2014,9 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		_, hasFault := folds.faults[d.ItemID]
 		*plans = append(*plans, plannedApplication{
 			decision: d, work: work, hasItemFault: hasFault, version: version, parentRunID: parent, start: start,
-			plannedWaits:  plannedWaits,
-			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
+			plannedWaits:         plannedWaits,
+			outsideDispatchScope: admittedByDispatchScope != nil && !admittedByDispatchScope[d.ItemID],
+			definitionSHA:        declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			dispatchDeclined: declinedByID[d.ItemID], cutoffSnapshot: cutoffSnapshot,
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
@@ -6623,7 +6630,7 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	seenReason := map[string]bool{}
 	for _, p := range plans {
 		d := p.decision
-		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] || slotIdleParked(d.Reason) {
+		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] || p.outsideDispatchScope || !holdrules.WaitsForWorkerSlot(d.Reason) {
 			continue
 		}
 		readyItems = append(readyItems, d.ItemID)
@@ -6644,18 +6651,6 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 		WaitingOnDisk: idle && activeSlots > 0 && slotIdleDiskWait(reasons),
 	}, at)
 	return err
-}
-
-func slotIdleParked(reason string) bool {
-	switch holdrules.BaseReason(reason) {
-	case ReasonIntakeSourcePaused, ReasonHeldBehindMilestoneCutoff,
-		ReasonBlocked, ReasonNotReady, ReasonOwnerOnlyOwed, ReasonConflictOwner, ReasonConflictWhale,
-		ReasonQuestionOpen, ReasonQuestionBlocked, ReasonQuestionBlockedExternal,
-		ReasonConditionWait, ReasonConditionWaitProbed:
-		return true
-	default:
-		return false
-	}
 }
 
 func slotIdleDiskWait(reasons []string) bool {

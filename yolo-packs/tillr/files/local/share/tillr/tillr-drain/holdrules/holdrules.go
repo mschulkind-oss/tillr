@@ -473,6 +473,23 @@ func For(reason string) Rule {
 	return rule
 }
 
+// WaitsForWorkerSlot reports whether a hold can count toward an idle-worker
+// sample. The caller separately checks queue position and dispatch admission.
+func WaitsForWorkerSlot(reason string) bool {
+	key, ok := resolve(reason)
+	if !ok {
+		return false
+	}
+	switch key {
+	case "stale-base", "backend-window":
+		// Base recovery and quota windows can prevent otherwise ready items from
+		// starting; watch still treats a quota-only window as intentional.
+		return true
+	default:
+		return Rules[key].HandlerID == "drain:scheduleCapacity"
+	}
+}
+
 // BaseReason maps a recorded reason, detail included, to the exact Rules key it resolves
 // to through the same lookup as For. An unrecognized non-empty reason is returned trimmed,
 // and an empty or blank reason is "".

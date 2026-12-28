@@ -353,7 +353,7 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 				return
 			}
 			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
-			actionSeq, actionErr := l.actionableEventHead(actorCtx)
+			actionSeq, actionErr := l.actorEventHead(actorCtx, docsSyncRelevantEvent)
 			if l.isRestartReplaced() {
 				return
 			}
@@ -399,7 +399,9 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 				l.updateDocsWatcherDirs(actorCtx, watcher)
 			}
 			if beforeErr == nil {
-				if changed, err := l.hasNonTelemetryEventAfter(actorCtx, beforeSeq); err == nil && changed {
+				if changed, err := l.hasEventAfterMatching(actorCtx, beforeSeq, func(kind, objectType string) bool {
+					return !isIdleTelemetryEvent(kind, objectType) && !isBackendQuotaUpdate(kind, objectType)
+				}); err == nil && changed {
 					l.actors.DocsGen.Add(1)
 					l.signalPassWake()
 				}
@@ -417,15 +419,27 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 	}
 }
 
+// Backend quota readings affect dispatch admission, not document sync.
+func isBackendQuotaUpdate(kind, objectType string) bool {
+	return kind == quotaUpdatedKind && objectType == "backend"
+}
+
+func docsSyncRelevantEvent(kind, objectType, phase string) bool {
+	if kind == "drain.heavy-progress" {
+		return phase == "ended"
+	}
+	return !isActionableFrontierAdvisory(kind, objectType) && !isBackendQuotaUpdate(kind, objectType)
+}
+
 // syncWakeUnchanged reports whether a non-docs sync wake repeats the last sync
-// against the same actionable store head and trunk tip. It answers false until a
+// against the same docs-relevant store head and trunk tip. It answers false until a
 // sync has recorded its inputs, so the first wake always runs.
 func (l *Loop) syncWakeUnchanged(ctx context.Context) bool {
 	recorded := l.actors.SyncInputsSnapshot()
 	if !recorded.Known {
 		return false
 	}
-	head, err := l.actionableEventHead(ctx)
+	head, err := l.actorEventHead(ctx, docsSyncRelevantEvent)
 	if err != nil || head != recorded.ActionSeq {
 		return false
 	}
@@ -517,7 +531,7 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 			return err
 		}
 	}
-	if actionSeq, err := l.actionableEventHead(ctx); err == nil {
+	if actionSeq, err := l.actorEventHead(ctx, docsSyncRelevantEvent); err == nil {
 		l.actors.SetSyncInputs(bgactors.SyncInputs{Known: true, ActionSeq: actionSeq, Trunk: l.syncedTrunkSHA()})
 	}
 	return nil

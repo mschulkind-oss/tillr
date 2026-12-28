@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -242,6 +244,70 @@ func TestObserveSlotIdleClearsWhenOnlyScopedOrParkedItemsRemain(t *testing.T) {
 				t.Fatalf("only %q remains; sample = %q, want %q", reason, got, SlotIdleClearedKind)
 			}
 			at = at.Add(time.Minute)
+		})
+	}
+}
+
+func TestObserveSlotIdleIgnoresNonCapacityHoldsAndOutOfScopeItems(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outside bool
+		reasons []string
+	}{
+		{"parked in scope", false, []string{ReasonBlocked, ReasonConflictOwner, ReasonRetryCircuitBreaker, ReasonObstacleTooling, ReasonObstacleTrunk, ReasonRunUnjudged, ReasonDefinitionSyncFailed, ReasonSettleFailed, ReasonCommandFault, ReasonIcebox}},
+		{"outside scope despite capacity holds", true, []string{ReasonStaleBase, ReasonNoLane, ReasonObstacleTooling, ReasonRunUnjudged, ReasonRetryCircuitBreaker, ReasonSettleFailed, ReasonDefinitionSyncFailed, ReasonIcebox}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f, l := passFixture(t, "parked", "other")
+			l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5"}
+			at := l.cfg.Now().UTC()
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET intake_source = ?, state = ? WHERE item_id = 'parked'`, definition.IntakeSourceRequest, StateBlocked); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET intake_source = ? WHERE item_id = 'other'`, definition.IntakeSourceSyncDesign)
+				return err
+			})
+			if _, err := runtimeconfig.Set(ctx, f.storePath, runtimeconfig.DispatchIntakeSources, []string{definition.IntakeSourceRequest}, "whale", at, false); err != nil {
+				t.Fatal(err)
+			}
+			byID := map[string]plannedApplication{}
+			for _, plan := range mustPlan(t, l) {
+				if plan.decision.Action != ActionHold {
+					t.Fatalf("expected no runnable items, got %+v", plan.decision)
+				}
+				byID[plan.decision.ItemID] = plan
+			}
+			if len(byID) != 2 {
+				t.Fatalf("expected two held plans, got %v", byID)
+			}
+			// Start a timer for an in-scope capacity stall, then make sure each
+			// later hold clears it instead of keeping a false alert alive.
+			stall := byID["parked"]
+			stall.decision.Position, stall.decision.Reason = "queued", ReasonNoLane
+			for _, reason := range tc.reasons {
+				if err := l.observeSlotIdle(ctx, []plannedApplication{stall}, at); err != nil {
+					t.Fatal(err)
+				}
+				if sample := latestSlotIdleSample(t, ctx, f.storePath); sample.Kind != SlotIdleKind {
+					t.Fatalf("in-scope capacity stall: %s, want %s", sample.Kind, SlotIdleKind)
+				}
+				plan := byID["parked"]
+				if tc.outside {
+					plan = byID["other"]
+				}
+				// The planner may report an existing fault or continuation hold
+				// instead of the scope hold. Keep its scope, vary the reported hold.
+				plan.decision.Position, plan.decision.Reason = "queued", reason
+				if err := l.observeSlotIdle(ctx, []plannedApplication{byID["parked"], plan}, at.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				if sample := latestSlotIdleSample(t, ctx, f.storePath); sample.Kind != SlotIdleClearedKind {
+					t.Errorf("hold %q: %s %s, want %s", reason, sample.Kind, sample.Payload, SlotIdleClearedKind)
+				}
+				at = at.Add(time.Minute)
+			}
 		})
 	}
 }

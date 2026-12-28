@@ -1166,6 +1166,9 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		}
 		admittedByDispatchScope = computeDispatchScopeAdmitted(def, items, states, dispatchScopeActive, dispatchScopeSet, ExpandDispatchRoadmapSet(dispatchRoadmaps, dispatchRoadmapLinks), dispatchUnpausedSet, dispatchRules, edges, splitParts, followups)
 	}
+	if tick.ObserveDispatchScope != nil {
+		tick.ObserveDispatchScope(admittedByDispatchScope)
+	}
 	var conditionConfigs map[string]settings.Condition
 	if len(conditionWaits) > 0 && root != "" {
 		if cfg, cfgErr := settings.Read(root); cfgErr == nil {

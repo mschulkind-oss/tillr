@@ -806,6 +806,9 @@ func TestSyncActorIgnoresConcurrentIdleTelemetryEvents(t *testing.T) {
 		if gotBump != wantBump {
 			t.Fatalf("DocsGen bumped = %v (before=%d after=%d), want %v", gotBump, beforeDocsGen, l.actors.DocsGen.Load(), wantBump)
 		}
+		if ev.Kind == quotaUpdatedKind && !l.syncWakeUnchanged(ctx) {
+			t.Fatal("backend quota poll changed the sync actor's store frontier")
+		}
 		if gotUnchanged := l.idleUnchanged(ctx, now); gotUnchanged == wantBump {
 			t.Fatalf("idleUnchanged = %v, want %v", gotUnchanged, !wantBump)
 		}
@@ -847,6 +850,16 @@ func TestSyncActorIgnoresConcurrentIdleTelemetryEvents(t *testing.T) {
 			Kind:       ReadFaceTimingKind,
 			ObjectType: "read_face",
 			ObjectID:   &fid,
+			Payload:    []byte(`{}`),
+		}, false)
+	})
+
+	t.Run("backend quota poll does not bump DocsGen", func(t *testing.T) {
+		id := "fixture"
+		runCase(t, event.Event{
+			Kind:       quotaUpdatedKind,
+			ObjectType: "backend",
+			ObjectID:   &id,
 			Payload:    []byte(`{}`),
 		}, false)
 	})

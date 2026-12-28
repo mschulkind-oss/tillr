@@ -158,6 +158,9 @@ type Pass struct {
 	PassSubphase func(string) `json:"-"`
 	// ObserveQueue records claim and idle facts from the same snapshot as the items.
 	ObserveQueue func(*store.Reader, map[string]item.WaitingOn) error `json:"-"`
+	// ObserveDispatchScope receives admission from the planner snapshot, independent
+	// of the hold reasons the planner reports. A nil map means no scope is active.
+	ObserveDispatchScope func(admitted map[string]bool) `json:"-"`
 	// CheckQueuedPlan verifies the final decisions for queued items with an unused lane.
 	CheckQueuedPlan func([]string, []record.Envelope) error `json:"-"`
 	// Comments is the repository's shared settings, not a caller-supplied pass field.

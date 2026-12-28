@@ -98,7 +98,7 @@ func isIdleTelemetryEvent(kind, objectType string) bool {
 // hasNonTelemetryEventAfter reports whether any non-telemetry event was
 // appended after afterSeq. Background actors use it instead of comparing raw
 // head sequence numbers so concurrent idle telemetry (such as loop.pass or
-// process.cpu) does not bump DocsGen/GCGen or spuriously wake an idle loop.
+// process.cpu) does not bump GCGen or spuriously wake an idle loop.
 func (l *Loop) hasNonTelemetryEventAfter(ctx context.Context, afterSeq int64) (bool, error) {
 	return l.hasEventAfterMatching(ctx, afterSeq, func(kind, objType string) bool {
 		return !isIdleTelemetryEvent(kind, objType)
@@ -533,7 +533,7 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64, idl
 					return scanErr
 				}
 				latestSeq = seq
-				if kind == quotaUpdatedKind && objType == "backend" {
+				if isBackendQuotaUpdate(kind, objType) {
 					quotaUpdated = true
 				} else if !isIdleTelemetryEvent(kind, objType) && actionableKind == "" {
 					actionableKind = kind
