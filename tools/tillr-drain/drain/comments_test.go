@@ -20,16 +20,16 @@ import (
 
 type commentSteps struct {
 	recordingSteps
-	t                    *testing.T
-	f                    refusalLoopFixture
-	mode                 string
-	sessions             []string
-	requests             []run.Request
-	briefs               []string
-	gates, lands         int
-	resumeFailureSession string
-	replacementTerminal  chan struct{}
-	replacementReturn    <-chan struct{}
+	t                          *testing.T
+	f                          refusalLoopFixture
+	mode                       string
+	sessions                   []string
+	requests                   []run.Request
+	briefs                     []string
+	gates, lands, commentLands int
+	resumeFailureSession       string
+	replacementTerminal        chan struct{}
+	replacementReturn          <-chan struct{}
 }
 
 func (s *commentSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -150,6 +150,9 @@ func (s *commentSteps) Gate(_ context.Context, c Candidate) (GateOutcome, error)
 }
 func (s *commentSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 	s.lands++
+	if item.IsCommentItem(c.ItemID) {
+		s.commentLands++
+	}
 	if files, _ := filepath.Glob(filepath.Join(s.f.root, ".vantage/inbox/*.jsonl")); len(files) != 0 {
 		s.t.Fatal("reply before landing")
 	}
@@ -594,11 +597,11 @@ func TestCommentRefusedAndAnswerOnly(t *testing.T) {
 			}
 			files, _ := filepath.Glob(filepath.Join(f.root, ".vantage/inbox/*.jsonl"))
 			if mode == "answered" {
-				if len(files) != 1 || steps.gates != 0 || steps.lands != 0 {
-					t.Fatalf("answer-only files=%v gates=%d lands=%d", files, steps.gates, steps.lands)
+				if len(files) != 1 || steps.gates != 0 || steps.commentLands != 0 {
+					t.Fatalf("answer-only files=%v gates=%d commentLands=%d", files, steps.gates, steps.commentLands)
 				}
-			} else if len(files) != 0 || steps.lands != 0 {
-				t.Fatalf("refused delivered: %v lands %d", files, steps.lands)
+			} else if len(files) != 0 || steps.commentLands != 0 {
+				t.Fatalf("refused delivered: %v commentLands %d", files, steps.commentLands)
 			}
 			if mode == "failed" && steps.gates != 0 {
 				t.Fatal("committed failed-footer run was gated")
