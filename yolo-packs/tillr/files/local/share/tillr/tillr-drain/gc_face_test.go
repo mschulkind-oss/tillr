@@ -117,7 +117,7 @@ func TestGCFaceUsageAndExecution(t *testing.T) {
 	}
 
 	code, out, errOut = captureDispatch(t, "gc", "--root", root, "--retain-age", "7d")
-	if code != record.ExitOK || !strings.Contains(out, "pruned 0 lane dir(s), 1 loop run dir(s)") {
+	if code != record.ExitOK || !strings.Contains(out, "pruned 0 lane dir(s), 0 terminal artifact(s), 1 loop run dir(s)") {
 		t.Fatalf("gc run = (%d, %q, %q)", code, out, errOut)
 	}
 	if _, err := os.Stat(runDir); !os.IsNotExist(err) {
