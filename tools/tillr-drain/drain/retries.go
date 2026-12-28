@@ -540,7 +540,8 @@ runLoaded:
 		return Retry{}, err
 	}
 	recovery := runrecovery.InvestigationFault(triage.Reason)
-	recoveringFault := recovery != "" && triage.RunID == retrySupersedesRunID
+	// The breaker holds the generation, not just the run that tripped it.
+	recoveringFault := recovery != "" && (triage.RunID == retrySupersedesRunID || triage.Reason == ReasonRetryCircuitBreaker)
 	if recoveringFault && triage.ClearKind == "item" {
 		recovery = runrecovery.StateInvestigating
 	} else if !recoveringFault && breakers[req.ItemID].Tripped {

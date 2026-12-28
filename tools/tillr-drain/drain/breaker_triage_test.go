@@ -63,16 +63,34 @@ func TestStageBreakerBriefsKeepSavedRequestWordsAtEOF(t *testing.T) {
 }
 
 func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
+	t.Run("check named by refusal step", func(t *testing.T) {
+		testBreakerRetryWithBriefStartsFreshWorkerSession(t, run.MechanicFinding{Check: RefusalVerifyNotDone})
+	})
+	t.Run("criterion from prose judge refusal", func(t *testing.T) {
+		testBreakerRetryWithBriefStartsFreshWorkerSession(t, run.MechanicFinding{Criterion: "c2"})
+	})
+}
+
+func testBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T, finding run.MechanicFinding) {
+	t.Helper()
+	finding.Problem = "validation missing"
+	finding.Paths = []string{"tools/item-a/result.txt"}
 	f, l, base := gitLeanCharterFixture(t, "work-then-judge@v1.json")
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Policy.Seats[item.SeatMechanic] = "fixture"
 	const diagnosis = "Keep the rejected commit and finish the validation."
 	steps := &breakerRetrySteps{
-		workThenJudgeNormalFailSteps: &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1},
-		diagnosis:                    diagnosis,
+		workThenJudgeNormalFailSteps: &workThenJudgeNormalFailSteps{gitLeanSteps: base, rejectAttempts: 1,
+			rejectionReport: "# Judge Review\n\nVerdict: CHANGES REQUESTED\n\nFinding 1: c2 needs more validation.\nRESULT: failed\n",
+		},
+		finding:   finding,
+		diagnosis: diagnosis,
 	}
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state,claim_class) VALUES('item-a','c2','validate result','not-done','verification-only')`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`UPDATE items SET workflow='work-then-judge@v1' WHERE item_id='item-a'`)
 		return err
 	})
@@ -91,6 +109,20 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 	if len(steps.runs) != 2 || steps.runs[0].NodeID != "work" || steps.runs[1].NodeID != "judge" {
 		t.Fatalf("runs before the breaker = %+v, want work then judge", steps.runs)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, RefusalKind, steps.runs[1].RunID).Scan(&raw); err != nil {
+			return err
+		}
+		var refusal refusalPayload
+		if err := json.Unmarshal(raw, &refusal); err != nil {
+			return err
+		}
+		if refusal.Step != RefusalVerifyNotDone || len(refusal.UnmetCriteria) != 0 || len(refusal.FailingChecks) != 0 {
+			t.Fatalf("expected prose-only judge refusal, got %s", raw)
+		}
+		return nil
+	})
 	work := steps.runs[0]
 	priorSession, err := ReadSessionID(RunDir(f.root, work.RunID))
 	if err != nil || priorSession == "" {
@@ -124,12 +156,13 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 	if !strings.Contains(steps.workBriefs[1], diagnosis) {
 		t.Fatalf("retry brief omitted the mechanic's diagnosis:\n%s", steps.workBriefs[1])
 	}
-	var reviewed string
+	var reviewed, recordedDiagnosis string
 	fixtureRead(t, f, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT json_extract(payload,'$.retry.binding.head_sha') FROM events WHERE kind=? AND object_id='item-a'`, internalplanner.BreakerTriageKind).Scan(&reviewed)
+		return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.retry.binding.head_sha'), ''), json_extract(payload,'$.diagnosis')
+			FROM events WHERE kind=? AND object_id='item-a'`, internalplanner.BreakerTriageKind).Scan(&reviewed, &recordedDiagnosis)
 	})
 	if reviewed == "" || steps.firstHead != reviewed || reviewed == runGit(t, f.root, "rev-parse", TrunkRef) {
-		t.Fatalf("retry started on %s, want reviewed non-trunk commit %s", steps.firstHead, reviewed)
+		t.Fatalf("retry started on %s, want reviewed non-trunk commit %s (mechanic: %s)", steps.firstHead, reviewed, recordedDiagnosis)
 	}
 	restarted, err := NewLoop(l.cfg)
 	if err != nil {
@@ -171,6 +204,7 @@ func TestBreakerRetryWithBriefStartsFreshWorkerSession(t *testing.T) {
 type breakerRetrySteps struct {
 	*workThenJudgeNormalFailSteps
 	diagnosis string
+	finding   run.MechanicFinding
 }
 
 func (s *breakerRetrySteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -184,7 +218,7 @@ func (s *breakerRetrySteps) Run(ctx context.Context, req run.Request) (run.Recor
 		StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z",
 		StatedEnding: &run.StatedEnding{
 			Cause: "pass", Source: run.MechanicFinishSource,
-			Evidence: mustJSON(run.MechanicVerdict{Verdict: string(runrecovery.StateRetryWithBrief), Diagnosis: s.diagnosis, Findings: []run.MechanicFinding{{Check: RefusalVerifyNotDone, Problem: "validation missing", Paths: []string{"tools/item-a/result.txt"}}}}),
+			Evidence: mustJSON(run.MechanicVerdict{Verdict: string(runrecovery.StateRetryWithBrief), Diagnosis: s.diagnosis, Findings: []run.MechanicFinding{s.finding}}),
 		},
 	}
 	fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })

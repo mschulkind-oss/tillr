@@ -188,7 +188,9 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 		summary = rec.StatedEnding.Evidence
 	}
 	v, err := run.DecodeMechanicVerdict(summary)
-	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
+	// A trailing provider failure can exit 1 after finish_node has recorded the verdict.
+	// Exit 2 is a check refusal even when a finish record is present.
+	if err != nil || rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 0 && *rec.ExitCode != 1) {
 		return l.settleInfraInvalidTriage(ctx, d, rec, at)
 	}
 	route := func(verdict string, mayAmend, fileBug bool) (runrecovery.State, error) {
@@ -244,7 +246,11 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 				if d.BreakerBinding != nil {
 					reason = d.BreakerBinding.Mismatch(binding)
 					if reason == "" {
-						if seq := internalplanner.MatchBreakerFinding(v.Findings, refusals); seq != 0 {
+						seq, err := internalplanner.MatchBreakerFinding(tx.Reader(), d.ItemID, v.Findings, refusals)
+						if err != nil {
+							return err
+						}
+						if seq != 0 {
 							retry = &internalplanner.BreakerRetry{Binding: *d.BreakerBinding, Findings: v.Findings, RefusalSeq: seq}
 						} else {
 							reason = "no valid structured findings match a refusal in this breaker generation"

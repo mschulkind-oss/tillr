@@ -579,6 +579,9 @@ func TestDesignRetryClearsRetryCircuitBreakerOnRaisedConflict(t *testing.T) {
 				if held := decisionFor(t, l, "item-a"); held.decision.Action != ActionHold || !strings.HasPrefix(held.decision.Reason, "retry-circuit-breaker:") || !strings.Contains(held.decision.Reason, "ping-pong") {
 					t.Fatalf("fixture: pre-retry decision = %+v, want hold with retry-circuit-breaker ping-pong reason", held.decision)
 				}
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					return appendEffectOn(tx, itemFaultKind, "item", "item-a", ItemFault{ItemID: "item-a", RunID: "run-item-a-pp3-review", Reason: ReasonRetryCircuitBreaker}, l.cfg.Now())
+				})
 			}
 
 			_, err := retryDesignRun(t, f, l, design)
@@ -591,6 +594,13 @@ func TestDesignRetryClearsRetryCircuitBreakerOnRaisedConflict(t *testing.T) {
 			if err != nil {
 				t.Fatalf("explicit retry of a breaker-held raised conflict was refused: %v", err)
 			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err == nil && faults["item-a"].Reason != "" {
+					t.Fatalf("design retry left the breaker fault active: %+v", faults["item-a"])
+				}
+				return err
+			})
 			if c, _ := conflictOf(t, f, "item-a"); c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" {
 				t.Fatalf("conflict after retry = %+v, want raised/design", c)
 			}
@@ -704,5 +714,38 @@ func TestTokenBreakerOnRaisedConflictNamesTokenCeilingAndRetryDispatchesDesign(t
 	}
 	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionDispatch || d.BlockConflict == nil {
 		t.Fatalf("decision after retry = %+v, want the conflict's design dispatch", d)
+	}
+}
+
+func TestAuthorizeRetryOfFailedMechanicClearsDesignCircuitBreaker(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	design := endDesignRun(t, f, l, RefusalNoOp)
+	const mechanic = "run-item-a-a5"
+	at := l.cfg.Now().Add(time.Minute)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE runs SET usage_tokens=? WHERE run_id=?`, runhistory.DefaultCircuitBreakerMaxTokens+1, design); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,seat,node,state,exit_code,started_at,finished_at) VALUES(?,'item-a','lane-1','fixture','mechanic','breaker-triage',?,1,?,?)`, mechanic, run.StateExited, at.UnixMilli(), at.UnixMilli()); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, itemFaultKind, "item", "item-a", ItemFault{ItemID: "item-a", RunID: design, LaneID: "lane-1", Reason: ReasonRetryCircuitBreaker}, at)
+	})
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || !strings.HasPrefix(d.Reason, ReasonRetryCircuitBreaker) || d.SupersedesRunID != design {
+		t.Fatalf("expected breaker hold on design run before retry, got %+v", d)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{ItemID: "item-a", RunID: mechanic, By: "whale", Why: "start a fresh attempt", At: at.Add(time.Second), ResetAttempts: true})
+		return err
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err == nil && faults["item-a"].Reason != "" {
+			t.Fatalf("retry left the breaker fault active: %+v", faults["item-a"])
+		}
+		return err
+	})
+	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionDispatch || d.BlockConflict == nil || d.WorkflowRef() != "conflict-answer@v1" || d.BreakerTriage {
+		t.Fatalf("expected the next conflict design attempt, got %+v", d)
 	}
 }

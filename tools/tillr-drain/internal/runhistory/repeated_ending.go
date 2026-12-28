@@ -64,6 +64,8 @@ type BreakerRefusal struct {
 	Restart     bool     `json:"restart"`
 	Criteria    []string `json:"unmet_criteria"`
 	Checks      []string `json:"failing_checks"`
+
+	JudgeOrReview bool `json:"-"`
 }
 
 // CircuitBreakerAttempt is one terminal run attempt of an item, in chronological order.
@@ -818,9 +820,13 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 		}
 		progress := nm.outcome == "passed" && strings.ToLower(strings.TrimSpace(nm.nodeID)) == "check" &&
 			strings.EqualFold(strings.TrimSpace(seat), "review")
+		runRefusals := refusals[rr.runID]
+		for i := range runRefusals {
+			runRefusals[i].JudgeOrReview = isJudge || isReview
+		}
 		byItem[rr.itemID] = append(byItem[rr.itemID], CircuitBreakerAttempt{
 			RunID:             rr.runID,
-			Refusals:          refusals[rr.runID],
+			Refusals:          runRefusals,
 			Attempt:           attemptNum,
 			Seat:              seat,
 			StartedAt:         rr.startedAt,

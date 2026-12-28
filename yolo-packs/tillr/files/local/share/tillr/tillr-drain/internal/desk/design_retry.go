@@ -192,7 +192,7 @@ func AuthorizeDesignRetry(ctx context.Context, tx *store.Tx, req runhistory.Retr
 			return nil, drainmodel.Usagef("%v. %s", err, NoRetryCommand("the owner moves: tillr item reopen puts the item back first"))
 		}
 	}
-	if clearableFault {
+	if clearableFault || fault.Reason == drainmodel.ReasonRetryCircuitBreaker {
 		if err := runhistory.ClearItemFaultByTx(tx, fault, at, req.By); err != nil {
 			return nil, drainmodel.Internalf("clearing %s fault for %q: %v", fault.Reason, req.ItemID, err)
 		}

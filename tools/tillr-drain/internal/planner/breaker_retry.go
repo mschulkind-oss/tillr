@@ -71,23 +71,39 @@ func ReadBreakerBinding(r *store.Reader, id string) (BreakerBinding, []runhistor
 	return binding, state.Refusals, nil
 }
 
-func MatchBreakerFinding(findings []run.MechanicFinding, refusals []runhistory.BreakerRefusal) int64 {
+func MatchBreakerFinding(r *store.Reader, id string, findings []run.MechanicFinding, refusals []runhistory.BreakerRefusal) (int64, error) {
 	for _, finding := range findings {
 		if !finding.Valid() {
-			return 0
+			return 0, nil
 		}
 	}
 	var match int64
 	for _, refusal := range refusals {
+		if refusal.Seq <= match {
+			continue
+		}
+		unstructured := len(refusal.Criteria) == 0 && len(refusal.Checks) == 0
 		for _, finding := range findings {
-			if ((finding.Criterion != "" && slices.Contains(refusal.Criteria, finding.Criterion)) ||
-				(finding.Check != "" && (slices.Contains(refusal.Checks, finding.Check) ||
-					(len(refusal.Criteria) == 0 && len(refusal.Checks) == 0 && finding.Check == refusal.Step)))) && refusal.Seq > match {
+			if (finding.Criterion != "" && slices.Contains(refusal.Criteria, finding.Criterion)) ||
+				(finding.Check != "" && (slices.Contains(refusal.Checks, finding.Check) || (unstructured && finding.Check == refusal.Step))) {
 				match = refusal.Seq
+				break
+			}
+			// A prose judge refusal names no structured criterion. Allow the mechanic
+			// to identify one from the item, but never override a structured refusal.
+			if unstructured && refusal.Step == runhistory.RefusalVerifyNotDone && refusal.JudgeOrReview && finding.Criterion != "" {
+				var declared bool
+				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM item_criteria WHERE item_id = ? AND criterion_id = ?)`, id, finding.Criterion).Scan(&declared); err != nil {
+					return 0, err
+				}
+				if declared {
+					match = refusal.Seq
+					break
+				}
 			}
 		}
 	}
-	return match
+	return match, nil
 }
 
 func (b BreakerBinding) Mismatch(current BreakerBinding) string {
@@ -131,7 +147,14 @@ func CheckBreakerRetry(r *store.Reader, id, mechanicRunID string, expected *Brea
 		return reason, nil
 	}
 	i := slices.IndexFunc(refusals, func(f runhistory.BreakerRefusal) bool { return f.Seq == t.Retry.RefusalSeq })
-	if i < 0 || MatchBreakerFinding(t.Retry.Findings, refusals[i:i+1]) == 0 {
+	if i < 0 {
+		return "matched refusal is no longer in the breaker generation", nil
+	}
+	match, err := MatchBreakerFinding(r, id, t.Retry.Findings, refusals[i:i+1])
+	if err != nil {
+		return "", err
+	}
+	if match == 0 {
 		return "matched refusal is no longer in the breaker generation", nil
 	}
 	var spent bool

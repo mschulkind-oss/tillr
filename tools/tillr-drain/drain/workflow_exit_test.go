@@ -342,6 +342,31 @@ func TestBreakerMechanicInfraInvalidEndingDoesNotSpendAllowance(t *testing.T) {
 	}
 }
 
+func TestBreakerMechanicSettlementHonorsValidEndingAfterExitOne(t *testing.T) {
+	const verdict = `{"verdict":"escalate_whale","diagnosis":"the tree needs a whale"}`
+	for _, tc := range []struct {
+		name    string
+		code    int
+		summary string
+		valid   bool
+	}{
+		{"valid exit one", 1, verdict, true},
+		{"missing exit one", 1, "", false},
+		{"invalid exit one", 1, `{"verdict":"unknown"}`, false},
+		{"refused by check with valid ending", 2, verdict, false},
+		{"other exit with valid ending", 3, verdict, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixture(t, "")
+			settleMechanic(t, l, mechanicEnv("build-1"), "run-mechanic", tc.code, tc.summary)
+			valid, invalid := breakerLedgerState(t, f, "item-a")
+			if valid != tc.valid || (valid && len(invalid) != 0) || (!valid && len(invalid) != 1) {
+				t.Fatalf("valid=%v invalid=%+v; want valid=%v and an invalid entry only if not valid", valid, invalid, tc.valid)
+			}
+		})
+	}
+}
+
 // TestBreakerMechanicStopsRearmingAfterThreeInfraInvalidEndings covers the limit of D-MC12: after
 // three endings without a verdict the mechanic is never re-armed, even under a new environment.
 func TestBreakerMechanicStopsRearmingAfterThreeInfraInvalidEndings(t *testing.T) {
