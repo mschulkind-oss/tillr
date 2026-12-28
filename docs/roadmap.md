@@ -1050,6 +1050,12 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 
 10. **Stop mirroring test files into `yolo-packs/tillr/files/` and evaluate `install.kind = "source"` pack builds.** Exclude `*_test.go` and test-only fixtures from `just pack-sync` and `tools/tillr/packsync` (cutting `yolo-packs/tillr/files/local/share/tillr/` by more than half from 5,922 files) to eliminate `yolo host` render stalls on pack updates, and evaluate switching `yolo-packs/tillr` from `[[files]]` + wrapper launchers to `yolo-jail`'s `install.kind = "source"` (`build` + `produces`) or `prebuilt` binaries.
 
+11. **Add a coalesced `post_land` projection hook on `main`.** Add an optional, non-blocking, debounced or commit-cadenced `post_land` hook that runs against the main checkout after landings so derived projections (snapshots, indexes, exports, renders, site builds) stay synced with `HEAD` without blocking parallel lane merges.
+
+12. **Promote declared `heavy_cadence` outputs atomically on green proof.** Allow `heavy_cadence` checks to declare optional output paths to promote atomically into the main checkout or a shared artifact root when the ephemeral gate worktree proof passes.
+
+13. **Expose a standard `TILLR_ARTIFACT_STORE` env var for non-git lane artifacts.** Export a flat, content-addressed artifact root (`TILLR_ARTIFACT_STORE`) to worker lanes and experiments keyed by `(item_id, run_id, commit_sha)` so non-git outputs survive worktree cleanup and can be indexed uniformly alongside `TILLR_OUTPUTS_DIR`.
+
 ### External ticket waits
 
 1. **Wait on an external ticket and resume when it resolves.** Depends on the outbound filing work (`etb5`) in the [external ticket bridge](design/external-ticket-bridge.md) and on [outside-condition holds](design/tillr-outside-condition-holds.md); confirm whether the resume is automatic and file a gap item if not. Source: `TILLR-413-experiment-charter-multi-charter-or-lightweight-drains`.
