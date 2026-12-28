@@ -142,3 +142,57 @@ func TestPlanRedReproofEscapesIncompleteInventoryDeadlockOnceNamedSelectorsPass(
 		t.Fatalf("PlanRedReproof.Only = %v, want [go-test-tillr-drain]", plan.Only)
 	}
 }
+
+func TestJudgeRedReproofDropsSupersededChildrenOfRejudgedParent(t *testing.T) {
+	ctx := context.Background()
+	root, base := heavyRepo(t)
+	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, base); err != nil {
+		t.Fatalf("update-ref green: %v", err)
+	}
+	redTip := commitFileInHeavyRepo(t, root, "a.txt", "red\n", "red tip")
+	proofDir, err := HeavyDirectory(ctx, root)
+	if err != nil {
+		t.Fatalf("HeavyDirectory: %v", err)
+	}
+	if err := os.MkdirAll(proofDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	const staleChild = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestStaleChild"
+	const freshChild = "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestFreshChild"
+	if err := PublishHeavy(proofDir, HeavyRun{
+		BaseSHA: base,
+		TipSHA:  redTip,
+		Result:  "red",
+		Checks: []HeavyCheck{{
+			CheckID:       staleChild,
+			ParentCheckID: "go-test-tillr-drain",
+			Result:        "fail",
+			Detail:        "Go test inventory incomplete: stale",
+		}},
+	}); err != nil {
+		t.Fatalf("PublishHeavy: %v", err)
+	}
+	nextTip := commitFileInHeavyRepo(t, root, "b.txt", "next\n", "next tip")
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "go-test-tillr-drain", Result: "fail", Detail: "fresh failure"}}, nil
+	})
+	runner.SplitGoSuite = func(_ context.Context, _ string, id string, check HeavyCheck) []HeavyCheck {
+		return []HeavyCheck{{
+			CheckID:       freshChild,
+			ParentCheckID: id,
+			Result:        "fail",
+			Detail:        "complete inventory",
+		}}
+	}
+	if err := runner.RecordCheckProof(ctx, nextTip, []HeavyCheck{{CheckID: staleChild, Result: "pass"}}); err != nil {
+		t.Fatalf("RecordCheckProof: %v", err)
+	}
+	runner.OnlyRedChecks = []string{"go-test-tillr-drain"}
+	attempt, err := runner.RunAttempt(ctx, nextTip)
+	if err != nil {
+		t.Fatalf("RunAttempt: %v", err)
+	}
+	if len(attempt.Runs) != 1 || len(attempt.Runs[0].Checks) != 1 || attempt.Runs[0].Checks[0].CheckID != freshChild || attempt.Runs[0].Checks[0].Detail != "complete inventory" {
+		t.Fatalf("Runs = %+v, want only fresh child [%s] without superseded stale child", attempt.Runs, freshChild)
+	}
+}

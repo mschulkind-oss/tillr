@@ -387,7 +387,7 @@ func (r HeavyRunner) judgeRedReproof(ctx context.Context, proofDir string, run H
 		return run, err
 	}
 	for _, check := range unresolved {
-		if !judged[check.CheckID] {
+		if !judged[check.CheckID] && !judged[check.ParentCheckID] {
 			run.Checks = append(run.Checks, check)
 			red = true
 		}
