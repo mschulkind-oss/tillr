@@ -679,6 +679,20 @@ runLoaded:
 			}
 			releaseBlocked = true
 		} else if c, ok := conflicts[req.ItemID]; ok {
+			if c.Status == "awaiting" && c.WaitingOn == "design" && c.RunID != req.RunID && c.DesignRunID != req.RunID {
+				answered, err := settledLeftUndoneByRun(tx.Reader(), req.ItemID, req.RunID)
+				if err != nil {
+					return Retry{}, readFailure(err)
+				}
+				if answered {
+					c.Text += "\n\n" + req.By + " released the earlier design wait by retrying left-undone answer run " + req.RunID + " (tillr drain retry): " + req.Why
+					c.Status, c.WaitingOn, c.Mover = "closed", "worker", ""
+					if err := item.RecordConflict(tx, c, at); err != nil {
+						return Retry{}, Internalf("closing answered left-undone conflict %q for %q: %v", c.ConflictID, req.ItemID, err)
+					}
+					releaseBlocked = true
+				}
+			}
 			gateRepeat := strings.HasPrefix(c.Text, fmt.Sprintf("%s run %s ended (refused at %s)", IdenticalRepeatPrefix, req.RunID, RefusalGate))
 			if gateRepeat && c.Status == "raised" && c.WaitingOn == "design" && c.RunID == req.RunID && c.ConflictID != "" &&
 				c.DesignRunID == "" && c.ObstacleKind == "" && c.TriageVersion == "" && !breakers[req.ItemID].Tripped && retryOwnsBlockedWait {
@@ -730,6 +744,41 @@ runLoaded:
 		}
 	}
 	return retry, nil
+}
+
+// settledLeftUndoneByRun reports whether runID supplied a complete, accepted answer to the
+// item's left-undone evidence. Pending, owner-routed, or differently attributed evidence
+// cannot release an unrelated design wait.
+func settledLeftUndoneByRun(r *store.Reader, itemID, runID string) (bool, error) {
+	var latest string
+	if err := r.QueryRow(
+		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
+		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+	).Scan(&latest); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if latest != runID {
+		return false, nil
+	}
+	entries, err := item.LeftUndoneEntries(r, itemID)
+	if err != nil {
+		return false, err
+	}
+	if len(entries) == 0 {
+		return false, nil
+	}
+	matched := false
+	for _, entry := range entries {
+		if entry.DesignRunID != runID || (entry.Status != item.LeftUndoneStatusStands && entry.Status != item.LeftUndoneStatusRejected) {
+			return false, nil
+		}
+		matched = true
+	}
+	return matched, nil
 }
 
 // staleOwnerConflict answers the item's raised conflict when the item is blocked on the

@@ -63,6 +63,84 @@ func designRetries(t *testing.T, f refusalLoopFixture) []Retry {
 	return out
 }
 
+// A settled left-undone answer on the latest design run resolves an earlier gate conflict;
+// without the recorded answer evidence, retrying that run must leave the design hold intact.
+func TestRetryLatestLeftUndoneDesignRunClearsEarlierGateConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answer  bool
+		invalid bool
+	}{
+		{name: "settled answer clears hold", answer: true},
+		{name: "missing answer stays held"},
+		{name: "invalid answer stays held", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := designConflictFixture(t)
+			at := l.cfg.Now()
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				for _, runID := range []string{"run-item-a-a7-n1", "run-item-a-a9"} {
+					rec := run.Record{RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+					if err := applyTerminal(tx, rec); err != nil {
+						return err
+					}
+				}
+				if err := appendEffect(tx, GateVerdictKind, "run-item-a-a7-n1", map[string]string{"result": "fail"}, at); err != nil {
+					return err
+				}
+				conflicts, err := item.ReadConflicts(tx.Reader())
+				if err != nil {
+					return err
+				}
+				c := conflicts["item-a"]
+				c.RunID, c.DesignRunID, c.Status, c.WaitingOn = "run-item-a-a7-n1", "", "awaiting", "design"
+				if err := item.RecordConflict(tx, c, at); err != nil {
+					return err
+				}
+				entryID := "left-undone-item-a-a7-n1"
+				if _, err := tx.Exec(`INSERT INTO request_left_undone (entry_id, item_id, run_id, head_sha, seq, quote, criterion_id, reason, evidence, status, created_at) VALUES (?, 'item-a', 'run-item-a-a7-n1', 'candidate-a7', 1, '', 'c1', ?, 'candidate needs design review', 'pending', ?)`, entryID, item.LeftUndoneReasonTreeDoesNotEstablish, at.Format(time.RFC3339Nano)); err != nil {
+					return err
+				}
+				if tc.answer {
+					_, err := item.AnswerLeftUndone(context.Background(), tx, item.LeftUndoneAnswerInput{
+						ItemID: "item-a", DesignRunID: "run-item-a-a9",
+						Answers: []item.LeftUndoneEntryAnswer{{EntryID: entryID, Status: item.LeftUndoneStatusRejected, Note: "the entry is not accepted"}}, At: at.Add(time.Second),
+					})
+					return err
+				}
+				if tc.invalid {
+					_, err := tx.Exec(`UPDATE request_left_undone SET status='invalid', design_run_id='run-item-a-a9' WHERE entry_id=?`, entryID)
+					return err
+				}
+				return nil
+			})
+
+			if _, err := retryDesignRunAck(t, f, l, "run-item-a-a7-n1", RetryAckGateFailed); err == nil || !strings.Contains(err.Error(), "not item \"item-a\"'s latest finished run") {
+				t.Fatalf("retrying the earlier gate-failed build run = %v, want latest-run refusal", err)
+			}
+			retry, err := retryDesignRun(t, f, l, "run-item-a-a9")
+			if err != nil {
+				t.Fatalf("retry latest design run: %v", err)
+			}
+			c, _ := conflictOf(t, f, "item-a")
+			if tc.answer {
+				if c.Status != "closed" || c.WaitingOn != "worker" {
+					t.Fatalf("settled left-undone evidence did not close earlier gate conflict: %+v", c)
+				}
+				var state string
+				fixtureRead(t, f, func(r *store.Reader) error {
+					return r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state)
+				})
+				if state != "ready" && state != "in-queue" {
+					t.Fatalf("item did not progress after retry %s: state=%q", retry.RetryID, state)
+				}
+			} else if c.Status != "awaiting" || c.WaitingOn != "design" {
+				t.Fatalf("missing left-undone answer released design hold: %+v", c)
+			}
+		})
+	}
+}
+
 // On 2026-11-17 eight items held as conflict-owner, each naming a design run that ended
 // without answering, and no command could raise the conflict again: `drain retry` only
 // supersedes a run with a new attempt of the same work. Naming the item and the design run
