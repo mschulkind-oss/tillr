@@ -70,6 +70,14 @@ type GCCollectionMark struct {
 	Valid      bool
 }
 
+// LandingSweepMark is the input frontier of a scan that found no pending gated work.
+// The landing coordinator owns it; pending candidates are never cached here.
+type LandingSweepMark struct {
+	Trunk, Green string
+	Seq          int64
+	Valid        bool
+}
+
 // LandingCallSweepMark records the inputs that last reconciled pending landing
 // calls: the newest landing decision, latest completed heavy proof, and trunk tip.
 // Guarded by LandingCallMu.
@@ -179,6 +187,7 @@ type State struct {
 	GCCollection     GCCollectionMark
 	GCLaneWrites     atomic.Uint64
 	LandingCallSweep LandingCallSweepMark
+	LandingScans     atomic.Int64
 	// FallbackReplanUnixNano marks the last full plan triggered by a fallback timer.
 	// It bounds suppression when notifications or frontier snapshots are incomplete.
 	FallbackReplanUnixNano atomic.Int64

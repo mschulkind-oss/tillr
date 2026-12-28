@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
@@ -246,6 +247,7 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 		if wait <= 0 {
 			wait = DefaultFallbackPollInterval
 		}
+		var empty bgactors.LandingSweepMark
 		gateland.RunLoopWithSource(
 			coordCtx,
 			wait,
@@ -257,10 +259,22 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 				return ch
 			},
 			func(fromFallback bool) {
-				l.scanAndLand(coordCtx, result)
+				mark, _ := l.landingSweepInputs(coordCtx, bgactors.LandingSweepMark{})
+				if l.scanAndLand(coordCtx, result) {
+					empty = mark
+				} else {
+					empty = bgactors.LandingSweepMark{}
+				}
 			},
 			func(fromFallback bool) bool {
-				return !l.idleFallbackUnchanged(coordCtx, true)
+				if !empty.Valid {
+					return true
+				}
+				mark, unchanged := l.landingSweepInputs(coordCtx, empty)
+				if unchanged {
+					empty = mark
+				}
+				return !unchanged
 			},
 		)
 	}()
@@ -271,32 +285,79 @@ func (l *Loop) startLandCoordinator(ctx context.Context, result *LoopResult) fun
 	}
 }
 
+// landingSweepInputs checks only events appended since the last empty scan (or
+// unchanged wake). Gate state is event-backed: telemetry and quota probes cannot
+// create a gated candidate. A ref move always invalidates the empty mark.
+func (l *Loop) landingSweepInputs(ctx context.Context, prev bgactors.LandingSweepMark) (bgactors.LandingSweepMark, bool) {
+	trunk, green, ok := l.readLiveIdleRefs(ctx)
+	mark := bgactors.LandingSweepMark{Trunk: trunk, Green: green}
+	if !ok || l.cfg.Store == "" {
+		return mark, false
+	}
+	unchanged := false
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		head, err := r.EventHeadSeq()
+		if err != nil {
+			return err
+		}
+		mark.Seq = head
+		if !prev.Valid || prev.Trunk != trunk || prev.Green != green || head < prev.Seq {
+			return nil
+		}
+		if head > prev.Seq {
+			rows, err := r.Query(`SELECT kind, COALESCE(object_type,'') FROM events WHERE seq > ? ORDER BY seq`, prev.Seq)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var kind, objectType string
+				if err := rows.Scan(&kind, &objectType); err != nil {
+					return err
+				}
+				if !isActionableFrontierAdvisory(kind, objectType) && !isBackendQuotaUpdate(kind, objectType) {
+					return nil
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		unchanged = true
+		return nil
+	})
+	mark.Valid = err == nil
+	return mark, mark.Valid && unchanged
+}
+
 // scanAndLand drains all currently landable candidates serially in FIFO order
-// on the single landing coordinator goroutine (Section 5.6).
-func (l *Loop) scanAndLand(ctx context.Context, result *LoopResult) {
+// on the single landing coordinator goroutine (Section 5.6). It returns true
+// only if the last successful scan found no unresolved gated work.
+func (l *Loop) scanAndLand(ctx context.Context, result *LoopResult) bool {
 	if ctx.Err() != nil || l.nonLanding || l.ownerMigrationItem != "" {
-		return
+		return false
 	}
 	if stopped, err := l.stopRequested(ctx); stopped || err != nil {
-		return
+		return false
 	}
 	for ctx.Err() == nil {
-		candidates, err := l.findLandableCandidates(ctx)
+		l.actors.LandingScans.Add(1)
+		candidates, pending, err := l.findLandableCandidates(ctx)
 		if err != nil || len(candidates) == 0 {
-			return
+			return err == nil && !pending
 		}
 		progressed := false
 		for _, c := range candidates {
 			if ctx.Err() != nil {
-				return
+				return false
 			}
 			if stopped, err := l.stopRequested(ctx); stopped || err != nil {
-				return
+				return false
 			}
 			l.mu.Lock()
 			if ctx.Err() != nil {
 				l.mu.Unlock()
-				return
+				return false
 			}
 			if l.active[c.RunID] || l.activeBrackets[c.RunID] || l.examiningRuns[c.RunID] || l.gateLand.HasRun(c.RunID) {
 				l.mu.Unlock()
@@ -311,23 +372,34 @@ func (l *Loop) scanAndLand(ctx context.Context, result *LoopResult) {
 			}
 		}
 		if !progressed {
-			return
+			return false
 		}
 	}
+	return false
 }
 
-func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandidate, error) {
+func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandidate, bool, error) {
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer s.Close()
 
 	var found []gateland.LandCandidate
+	var pending bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		works, err := readPending(r)
 		if err != nil {
 			return err
+		}
+		for _, work := range works {
+			if work.Gated && !work.Done {
+				pending = true
+				break
+			}
+		}
+		if !pending {
+			return nil
 		}
 		faults, err := ReadItemFaults(r)
 		if err != nil {
@@ -389,10 +461,10 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	gateland.SortLandCandidates(found)
-	return found, nil
+	return found, pending, nil
 }
 
 // claimCandidateLand claims exclusive landing ownership of (itemID, runID) by a

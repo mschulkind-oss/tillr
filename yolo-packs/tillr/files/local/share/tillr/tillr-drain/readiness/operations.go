@@ -76,7 +76,7 @@ func DispositionCacheStatus(r *store.Reader, now time.Time) (string, *int64, err
 	if ageMS != nil && *ageMS > int64(5*time.Minute/time.Millisecond) {
 		return "stale", ageMS, nil
 	}
-	current, err := QueueDispositionCurrent(r, p.InputSeq)
+	current, err := QueueDispositionCurrent(r, max(p.InputSeq, p.CheckedThroughSeq))
 	if err != nil {
 		return "missing", ageMS, err
 	}

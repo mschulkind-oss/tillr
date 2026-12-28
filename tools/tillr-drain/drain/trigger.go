@@ -678,8 +678,15 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			if now.IsZero() {
 				now = l.cfg.Now().UTC()
 			}
-			unchanged := l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx))
-			if unchanged && !l.triggerDeadlineDue(ctx, leases, now, wait) && !l.fallbackReplanDue(now) {
+			idleUnchanged := l.idleTriggerUnchanged(ctx)
+			unchanged := idleUnchanged || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx))
+			due := unchanged && l.triggerDeadlineDue(ctx, leases, now, wait)
+			if idleUnchanged && !due {
+				if err := l.revalidateIdleQueueDisposition(ctx, l.cfg.Now().UTC()); err != nil {
+					return "", err
+				}
+			}
+			if unchanged && !due && !l.fallbackReplanDue(now) {
 				// This wait is still inside the prior pass. Keep reporting liveness
 				// without returning just to run another scheduling pass.
 				if !l.lastLoopPassAt.IsZero() || now.Sub(waitStarted) >= loopPassInterval {

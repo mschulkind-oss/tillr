@@ -15,10 +15,13 @@ import (
 // QueueDisposition is a full planner pass, bound to the store revision it read.
 // A missing item entry is unknown, never implicitly runnable.
 type QueueDisposition struct {
-	InputSeq int64                           `json:"input_seq"`
-	ReadAtMS int64                           `json:"read_at_ms,omitempty"`
-	Complete bool                            `json:"complete"`
-	Items    map[string]QueueDispositionItem `json:"items"`
+	InputSeq int64 `json:"input_seq"`
+	// CheckedThroughSeq is the event frontier revalidated by an unchanged idle loop.
+	// InputSeq remains the revision that produced the plan.
+	CheckedThroughSeq int64                           `json:"checked_through_seq,omitempty"`
+	ReadAtMS          int64                           `json:"read_at_ms,omitempty"`
+	Complete          bool                            `json:"complete"`
+	Items             map[string]QueueDispositionItem `json:"items"`
 }
 
 type QueueDispositionItem struct {
@@ -104,7 +107,7 @@ func ReadQueueDispositionAt(r *store.Reader, ids []string, now time.Time) (Queue
 	if !p.Complete {
 		return QueueSummary{}, nil, 0, nil
 	}
-	current, err := QueueDispositionCurrent(r, p.InputSeq)
+	current, err := QueueDispositionCurrent(r, max(p.InputSeq, p.CheckedThroughSeq))
 	if err != nil {
 		return QueueSummary{}, nil, 0, err
 	}

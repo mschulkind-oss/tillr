@@ -369,3 +369,147 @@ func TestPublishQueueDispositionThousandItemsFastestOfTwenty(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWaitForTriggerRevalidatesUnchangedIdleQueueDisposition(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l.cfg.NoNotify = true
+	l.cfg.ExitWhenDrained = false
+	l.cfg.StorePollInterval = DefaultFallbackPollInterval
+	clock := l.cfg.Now().UTC()
+	l.cfg.Now = func() time.Time { return clock }
+	started := clock
+	d := Decision{ItemID: "item-a", Action: ActionHold, Reason: ReasonBlocked}
+	seq, err := l.readEventHeadSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.publishQueueDisposition(ctx, queueDispositionFromDecisions([]Decision{d}, seq, clock)); err != nil {
+		t.Fatal(err)
+	}
+	l.setIdleState(l.captureIdleState(ctx, []Decision{d}, clock))
+	if !l.idleTriggerUnchanged(ctx) {
+		t.Fatal("fixture did not reach unchanged idle")
+	}
+	reads := 0
+	hook := func() { reads++ }
+	readPassPlansReadStarted.Store(&hook)
+	defer readPassPlansReadStarted.Store(nil)
+	l.triggerTimer = func(delay time.Duration) (<-chan time.Time, func()) {
+		if clock.Sub(started) >= 11*time.Minute {
+			cancel()
+			return nil, func() {}
+		}
+		clock = clock.Add(delay)
+		if clock.Sub(started)%(3*time.Minute) == 0 {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (?,?,'backend','fixture','{}')`, clock.UnixMilli(), quotaUpdatedKind)
+				return err
+			})
+		}
+		tick := make(chan time.Time, 1)
+		tick <- clock
+		return tick, func() {}
+	}
+	for ctx.Err() == nil {
+		if _, err := l.waitForTrigger(ctx, nil, clock, &LoopResult{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 0 {
+		t.Fatalf("unchanged idle wait ran %d planner reads over %s", reads, clock.Sub(started))
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		status, _, err := readiness.DispositionCacheStatus(r, clock)
+		if status != "current" {
+			t.Errorf("11-minute idle disposition status = %s, want current", status)
+		}
+		summary, inputSeq, age, readErr := readiness.ReadQueueDispositionAt(r, []string{"item-a"}, clock)
+		if inputSeq == nil || *inputSeq != seq || age != 0 || summary.Held != 1 {
+			t.Errorf("11-minute idle disposition = %+v, seq %v, age %s; want original held plan at seq %d", summary, inputSeq, age, seq)
+		}
+		stoppedStatus, _, stoppedErr := readiness.DispositionCacheStatus(r, clock.Add(5*time.Minute+time.Second))
+		if stoppedStatus != "stale" {
+			t.Errorf("disposition after idle heartbeat stops = %s, want stale", stoppedStatus)
+		}
+		return errors.Join(err, readErr, stoppedErr)
+	})
+}
+
+func TestWaitForTriggerWakesOnChangedIdleDispositionInputs(t *testing.T) {
+	for _, input := range []string{"store", "docs", "trunk", "green", "quota", "deadline"} {
+		t.Run(input, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			ctx := t.Context()
+			l.cfg.NoNotify = true
+			l.cfg.ExitWhenDrained = false
+			at := l.cfg.Now().UTC()
+			l.cfg.Now = func() time.Time { return at }
+			d := Decision{ItemID: "item-a", Action: ActionHold, Reason: ReasonBlocked}
+			var change func()
+			switch input {
+			case "store":
+				change = func() {
+					fixtureWrite(t, f, func(tx *store.Tx) error {
+						_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1,'item.update','item','item-a','{}')`)
+						return err
+					})
+				}
+			case "docs":
+				change = func() { l.actors.DocsGen.Add(1) }
+			case "trunk":
+				change = func() { runGit(t, f.root, "commit", "--allow-empty", "-m", "advance trunk") }
+			case "green":
+				change = func() { runGit(t, f.root, "update-ref", GreenRef, "HEAD") }
+			case "quota":
+				q := newBackendWindowQuotaFixture(t, f, l.cfg.Now)
+				backend := l.cfg.Policy.Backends["fixture"]
+				backend.Quota, backend.Reserve = []string{q.command}, 0.2
+				l.cfg.Policy.Backends["fixture"] = backend
+				probe := func(fraction float64) {
+					q.set(t, fraction)
+					if err := l.refreshQuotasForced(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				probe(0.1)
+				change = func() { probe(0.95) }
+			case "deadline":
+				due := at.Add(time.Second)
+				dueMS := due.UnixMilli()
+				d.Reason, d.DueAt = ReasonNotDue, &dueMS
+				change = func() { at = due }
+			}
+			seq, err := l.readEventHeadSeq(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.publishQueueDisposition(ctx, queueDispositionFromDecisions([]Decision{d}, seq, at)); err != nil {
+				t.Fatal(err)
+			}
+			l.setIdleState(l.captureIdleState(ctx, []Decision{d}, at))
+			if !l.idleTriggerUnchanged(ctx) {
+				t.Fatal("fixture did not reach unchanged idle")
+			}
+			armed := false
+			l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+				if armed {
+					t.Fatal("changed input did not release the idle wait")
+				}
+				armed = true
+				change()
+				tick := make(chan time.Time, 1)
+				if input == "deadline" {
+					tick <- at
+				} else {
+					l.actors.SignalPass()
+				}
+				return tick, func() {}
+			}
+			if stop, err := l.waitForTrigger(ctx, nil, at, &LoopResult{}); stop != "" || err != nil || !armed {
+				t.Fatalf("changed input did not wake for replanning: stop=%q err=%v", stop, err)
+			}
+		})
+	}
+}

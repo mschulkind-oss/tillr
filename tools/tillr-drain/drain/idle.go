@@ -32,7 +32,8 @@ type idleStateCount struct {
 // planDefinition scans so its own reads leave WAL checkpoints a reader-free
 // moment.
 type idlePlanState struct {
-	eventSeq           int64 // guarded by idleWait.snapMu once shared with fallback actors
+	disposition        idleDispositionMark // only the foreground wait loop reads or writes this
+	eventSeq           int64               // guarded by idleWait.snapMu once shared with fallback actors
 	itemStates         []idleStateCount
 	leasedLanes        int
 	runCount           int

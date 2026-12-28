@@ -180,7 +180,7 @@ func TestLandCoordinatorFIFOOrder(t *testing.T) {
 		return nil
 	})
 
-	ready, err := l.findLandableCandidates(context.Background())
+	ready, _, err := l.findLandableCandidates(context.Background())
 	if err != nil {
 		t.Fatalf("findLandableCandidates: %v", err)
 	}
@@ -407,4 +407,60 @@ func TestGateAndLandWakeSignals(t *testing.T) {
 	if !drainChan(l.gateLand.Land.Wake) {
 		t.Fatal("signalLandWake did not signal landWake")
 	}
+}
+
+func TestLandCoordinatorSkipsUnchangedEmptyScans(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	armed := make(chan struct{})
+	ticks := make(chan time.Time)
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	defer cancel()
+	l.gateLand.Land.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		select {
+		case armed <- struct{}{}:
+		case <-ctx.Done():
+		}
+		return ticks, func() {}
+	}
+	stop := l.startLandCoordinator(ctx, &LoopResult{})
+	defer func() { cancel(); stop() }()
+	await := func(want int64) {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-ctx.Done():
+			t.Fatal("landing coordinator did not rearm")
+		}
+		if got := l.actors.LandingScans.Load(); got != want {
+			t.Fatalf("landing candidate scans = %d, want %d", got, want)
+		}
+	}
+	appendEvent := func(kind, objectType string) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1,?,?, 'item-a','{}')`, kind, objectType)
+			return err
+		})
+	}
+	await(1)
+	select {
+	case ticks <- time.Now():
+	case <-ctx.Done():
+		t.Fatal("landing coordinator did not accept a fallback tick")
+	}
+	await(1)
+	for _, ev := range []struct{ kind, objectType string }{{LoopPassKind, "session"}, {quotaUpdatedKind, "backend"}} {
+		appendEvent(ev.kind, ev.objectType)
+		l.signalLandWake()
+		await(1)
+	}
+	appendEvent("item.update", "item")
+	l.signalLandWake()
+	await(2)
+	runGit(t, f.root, "update-ref", GreenRef, "HEAD")
+	l.signalLandWake()
+	await(3)
+	runGit(t, f.root, "commit", "--allow-empty", "-m", "advance trunk")
+	l.signalLandWake()
+	await(4)
 }
