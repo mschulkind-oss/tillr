@@ -13,7 +13,17 @@ import (
 )
 
 func HeavyStatusLine(status gatespans.HeavyStatus) string {
-	return fmt.Sprintf("green=%s proved_age=%s landings_since=%d heavy=%s unavailable=%s failing=%s disabled=%d", boundary.ShortSHA(status.GreenCommit), heavy.ProofAge(status, time.Now()), status.LandingsSince, status.Result, strings.Join(HeavyIDs(status.UnavailableChecks), ","), strings.Join(HeavyIDs(status.FailingChecks), ","), status.DisabledCount)
+	return fmt.Sprintf("green=%s proved_age=%s %s", boundary.ShortSHA(status.GreenCommit), heavy.ProofAge(status, time.Now()), heavyStatusFacts(status))
+}
+
+// HeavyStatusProofKey is the status line without the proof age. The age advances with the
+// clock, so a log deduplicated on the rendered line would repeat an unchanged proof each tick.
+func HeavyStatusProofKey(status gatespans.HeavyStatus) string {
+	return fmt.Sprintf("green=%s %s", boundary.ShortSHA(status.GreenCommit), heavyStatusFacts(status))
+}
+
+func heavyStatusFacts(status gatespans.HeavyStatus) string {
+	return fmt.Sprintf("landings_since=%d heavy=%s unavailable=%s failing=%s disabled=%d", status.LandingsSince, status.Result, strings.Join(HeavyIDs(status.UnavailableChecks), ","), strings.Join(HeavyIDs(status.FailingChecks), ","), status.DisabledCount)
 }
 
 func HeavyIDs(checks []gatespans.HeavyCheck) []string {

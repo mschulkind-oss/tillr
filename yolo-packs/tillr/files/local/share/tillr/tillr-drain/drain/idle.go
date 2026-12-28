@@ -899,11 +899,32 @@ func eligibleBackendIdleReset(policies []*Policy, windows map[string]time.Time, 
 }
 
 func (l *Loop) idleUnchanged(ctx context.Context, at time.Time) bool {
+	return l.idleUnchangedIn(ctx, at, "idle")
+}
+
+// idleUnchangedIn is idleUnchanged for a named caller. A veto is reported once per
+// (phase, reason) change, and a successful skip clears it so the next veto logs again.
+func (l *Loop) idleUnchangedIn(ctx context.Context, at time.Time, phase string) bool {
 	unchanged, reason := l.idleUnchangedReason(ctx, at)
 	if !unchanged {
 		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "idle.unchanged.false", tlog.Str("reason", reason))
+		l.reportIdleSkipVeto(phase, reason)
+		return false
 	}
-	return unchanged
+	l.idleWait.vetoMu.Lock()
+	l.idleWait.vetoPhase, l.idleWait.vetoReason = "", ""
+	l.idleWait.vetoMu.Unlock()
+	return true
+}
+
+func (l *Loop) reportIdleSkipVeto(phase, reason string) {
+	l.idleWait.vetoMu.Lock()
+	changed := l.idleWait.vetoPhase != phase || l.idleWait.vetoReason != reason
+	l.idleWait.vetoPhase, l.idleWait.vetoReason = phase, reason
+	l.idleWait.vetoMu.Unlock()
+	if changed {
+		l.reportf("loop: idle skip vetoed (%s): %s\n", phase, reason)
+	}
 }
 
 func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, string) {

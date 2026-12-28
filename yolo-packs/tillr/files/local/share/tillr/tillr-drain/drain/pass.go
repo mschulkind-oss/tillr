@@ -4510,7 +4510,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
 			return "", err
 		}
-		if drained == 0 && l.idleUnchanged(ctx, l.cfg.Now().UTC()) {
+		if drained == 0 && l.idleUnchangedIn(ctx, l.cfg.Now().UTC(), "pass") {
 			return l.waitForTrigger(ctx, nil, l.cfg.Now().UTC(), result)
 		}
 		l.setIdleState(nil)

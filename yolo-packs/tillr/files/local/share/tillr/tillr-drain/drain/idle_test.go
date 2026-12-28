@@ -129,8 +129,9 @@ func TestDefaultWaitReportsFiveHoldsOnceAcrossTenIdlePasses(t *testing.T) {
 		return err
 	})
 	pass()
-	if strings.Count(report.String(), "\n") != 2 {
-		t.Fatalf("changed hold did not produce a fresh summary: %q", report.String())
+	// The idle-skip veto line may also log here; only the hold summary is counted.
+	if n := strings.Count(report.String(), "planned nothing dispatchable"); n != 2 {
+		t.Fatalf("changed hold produced %d summaries, want 2: %q", n, report.String())
 	}
 }
 

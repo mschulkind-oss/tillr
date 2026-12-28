@@ -217,7 +217,8 @@ JOIN events e ON e.seq = f.seq`
 
 const (
 	dirtyBoundarySelect    = `SELECT seq, ts, kind, COALESCE(object_type, ''), object_id, revision, payload FROM events`
-	dirtyBoundaryWhere     = ` WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0 AND seq > ? ORDER BY seq`
+	dirtyBoundaryPredicate = ` WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0`
+	dirtyBoundaryWhere     = dirtyBoundaryPredicate + ` AND seq > ? ORDER BY seq`
 	dirtyBoundaryIndexHint = ` INDEXED BY events_boundary_dirty`
 )
 

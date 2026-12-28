@@ -756,6 +756,9 @@ type Loop struct {
 		snapMu               sync.RWMutex
 		snap                 *idlePlanState
 		lastPresenceSweepAt  time.Time
+		vetoMu               sync.Mutex
+		vetoPhase            string
+		vetoReason           string
 
 		fpMu             sync.Mutex
 		fpReader         *store.Store
