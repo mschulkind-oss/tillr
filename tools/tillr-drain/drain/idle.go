@@ -690,6 +690,7 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	state, reason := l.captureIdleStateReason(ctx, holds, at)
 	if state == nil {
 		tlog.Event(ctx, tlog.DrainPlan, tlog.Debug, "idle.capture.nil", tlog.Str("reason", reason))
+		l.reportIdleSkipVeto("capture", reason)
 	}
 	return state
 }
