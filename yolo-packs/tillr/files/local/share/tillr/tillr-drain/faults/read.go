@@ -68,6 +68,12 @@ func ReadForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, e
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return map[string]Hold{}, nil
 	}
+	return readScopedHolds(r, itemIDs, runIDs)
+}
+
+// readScopedHoldsUncached answers the scoped holds from the projection, or from the scoped
+// event log when the projection is behind the event head.
+func readScopedHoldsUncached(r *store.Reader, itemIDs, runIDs []string) (map[string]Hold, error) {
 	if projected, current, err := readProjected(r, itemIDs, runIDs, true); err != nil {
 		return nil, err
 	} else if current {
