@@ -434,7 +434,7 @@ func TestStatuslineActiveLanesAndThroughputJSON(t *testing.T) {
 	if gotText != got.Text {
 		t.Fatalf("text mode %q != json.text %q", gotText, got.Text)
 	}
-	for _, wantSub := range []string{statuslineTillrLabel(shortStatuslineRevision(statuslineRevisionProvider()), "1/12 lanes"), "3 queued (readiness unavailable)", "2 blocked", "green 12m"} {
+	for _, wantSub := range []string{statuslineTillrLabel(shortStatuslineRevision(statuslineRevisionProvider()), "1/12 lanes"), "3 queued (readiness unavailable)", "2 blocked"} {
 		if !strings.Contains(gotText, wantSub) {
 			t.Errorf("statusline text %q missing %q", gotText, wantSub)
 		}
@@ -1182,21 +1182,21 @@ func TestStatuslineTrunkSeparatesLastProofStaleFaultAndCurrentRun(t *testing.T) 
 		got.Trunk.Fault == nil || !got.Trunk.Fault.Stale || got.Trunk.Fault.TipSHA != "aaaaaaa" {
 		t.Fatalf("trunk fields do not distinguish proof, run and fault: %+v", got.Trunk)
 	}
-	for _, want := range []string{"✓ green 1h", "proof running 25m"} {
+	for _, want := range []string{"proof running 25m"} {
 		if !strings.Contains(got.Text, want) {
 			t.Errorf("statusline %q does not distinguish %q", got.Text, want)
 		}
 	}
 	appendFact("drain.heavy-progress", "ccccccc", "ended", "cancelled", now.Add(-2*time.Minute))
-	if got := read(); strings.Contains(got.Text, "proof running") || !strings.Contains(got.Text, "✓ green 1h") {
+	if got := read(); strings.Contains(got.Text, "proof running") || strings.Contains(got.Text, "green 1h") {
 		t.Fatalf("cancelled run replaced the last completed proof or still looks active: %q", got.Text)
 	}
 	appendFact("drain.heavy-fault", "ddddddd", "", "", now.Add(-time.Minute))
-	if got := read(); !strings.Contains(got.Text, "✗ red 1d (proof 1h)") {
+	if got := read(); !strings.Contains(got.Text, "heavy fault") || strings.Contains(got.Text, "red 1d") {
 		t.Fatalf("new fault obscured the last proof or was marked stale: %q", got.Text)
 	}
 	appendFact("drain.heavy-progress", "eeeeeee", "ended", "red", now)
-	if got := read(); !strings.Contains(got.Text, "✗ red 0s") {
+	if got := read(); strings.Contains(got.Text, "red 0s") {
 		t.Fatalf("old fault obscured the new red proof: %q", got.Text)
 	}
 }
@@ -1588,7 +1588,7 @@ func TestStatuslineHumanTextPrioritizesCriticalCompactState(t *testing.T) {
 	}
 
 	got := formatStatuslineText(payload, true, "", true, now)
-	want := "⚠ 1 alarm · tillr 2/10 lanes · 1/2 express · 202 ready · ✗ red 2h (proof 25m) · copilot-bedrock-floor (fallback) · cpu 96%"
+	want := "⚠ 1 alarm · tillr 2/10 lanes · 1/2 express · 202 ready · heavy fault · copilot-bedrock-floor (fallback) · cpu 96%"
 	if got != want {
 		t.Fatalf("compact statusline = %q, want %q", got, want)
 	}

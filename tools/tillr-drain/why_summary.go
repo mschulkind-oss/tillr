@@ -60,6 +60,18 @@ func whySummaryFace(ctx context.Context, path, root, nowArg string, all, asJSON 
 	if status, err := heavy.ReadStatus(ctx, root, path); err == nil {
 		answer.RedEvidence = status.RedEvidence
 	}
+	health, err := heavy.ReadTrunkHealth(ctx, root, path, "")
+	if err != nil {
+		return fail(err)
+	}
+	answer.Trunk = &whyview.WhyTrunk{State: "unproved"}
+	if health.Green {
+		answer.Trunk.State = "green"
+	} else if age, observed := health.RedAge(now); observed {
+		answer.Trunk.State = "red"
+		ms := age.Milliseconds()
+		answer.Trunk.RedAgeMS = &ms
+	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -83,6 +95,13 @@ func printWhyCachedSummary(w io.Writer, answer whyview.WhyCachedSummary) {
 	ordinary, express := answer.Capacity.Ordinary, answer.Capacity.Express
 	fmt.Fprintf(w, "capacity: ordinary %s | express %s | %s | active alarms: %d\n",
 		whyPoolLine(ordinary), whyPoolLine(express), loop, len(answer.Alarms))
+	if answer.Trunk != nil {
+		if answer.Trunk.State == "red" && answer.Trunk.RedAgeMS != nil {
+			fmt.Fprintf(w, "trunk: ✗ red %s\n", whySummaryDuration(answer.Trunk.RedAgeMS))
+		} else {
+			fmt.Fprintf(w, "trunk: %s\n", answer.Trunk.State)
+		}
+	}
 	for _, evidence := range answer.RedEvidence {
 		fmt.Fprintf(w, "trunk evidence: %s: %s\n", evidence.State, evidence.CheckID)
 	}

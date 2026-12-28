@@ -13,6 +13,21 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+func TestTrunkHealthRedAge(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	h := TrunkHealth{TipSHA: "tip", RedSinceAt: now.Add(-2 * time.Hour)}
+	if age, ok := h.RedAge(now); !ok || age != 2*time.Hour {
+		t.Fatalf("RedAge = %v, %t", age, ok)
+	}
+	if age, ok := h.RedAge(now.Add(-time.Hour)); !ok || age != time.Hour {
+		t.Fatalf("future timestamp RedAge = %v, %t", age, ok)
+	}
+	h.Green = true
+	if age, ok := h.RedAge(now); ok || age != 0 {
+		t.Fatalf("green RedAge = %v, %t", age, ok)
+	}
+}
+
 func TestAdvanceWatermarkTransitionsAndCarryForward(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(10 * time.Minute)

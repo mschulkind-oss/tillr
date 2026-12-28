@@ -200,14 +200,14 @@ func TestLast(t *testing.T) {}
 		t.Fatalf("before the last pass: green=%s, full calls=%d", green, fullCalls.Load())
 	}
 	close(releaseLast)
-	waitFor("presumptive green", func() bool { green, _ := heavy.Green(ctx, f.root); return green == lastTip })
+	waitFor("ordinary green", func() bool { green, _ := heavy.Green(ctx, f.root); return green == lastTip })
 	wm, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
-	if err != nil || !wm.Checks[recoverySuite].Presumptive || wm.Checks[recoverySuite].Status != "green" || wm.Checks[recoverySuite].GreenCommit != lastTip || fullCalls.Load() != 0 || firstCalls.Load() != 1 {
+	if err != nil || wm.Checks[recoverySuite].Status != "green" || wm.Checks[recoverySuite].GreenCommit != lastTip || fullCalls.Load() != 0 || firstCalls.Load() != 1 {
 		t.Fatalf("at closure: parent=%+v, full calls=%d, first calls=%d, err=%v", wm.Checks[recoverySuite], fullCalls.Load(), firstCalls.Load(), err)
 	}
 	status, err := heavy.ReadStatusForBranch(ctx, f.root, f.storePath, TrunkRef)
 	if err != nil || status.Result != "green" {
-		t.Fatalf("presumptive green status = %+v, %v", status, err)
+		t.Fatalf("green status = %+v, %v", status, err)
 	}
 	regression := commitHeavyReproofPath(t, f.root, "regression.txt", "bad\n")
 	laterCadence.Store(true)
@@ -217,7 +217,7 @@ func TestLast(t *testing.T) {}
 	})
 	waitFor("red parent watermark", func() bool {
 		wm, err := heavy.ReadCheckWatermarks(ctx, f.root, dir, "", nil)
-		return err == nil && wm.Checks[recoverySuite].Status == "red" && !wm.Checks[recoverySuite].Presumptive
+		return err == nil && wm.Checks[recoverySuite].Status == "red"
 	})
 	if fullCalls.Load() != 1 {
 		t.Fatalf("periodic suite calls = %d, want one", fullCalls.Load())

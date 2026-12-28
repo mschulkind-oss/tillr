@@ -22,6 +22,7 @@ import (
 )
 
 type WhyCachedSummary struct {
+	Trunk          *WhyTrunk                `json:"trunk,omitempty"`
 	RedEvidence    []heavy.RedCheckEvidence `json:"red_evidence,omitempty"`
 	Capacity       WhyCapacity              `json:"capacity"`
 	LoopLive       *bool                    `json:"loop_live"`
@@ -34,6 +35,11 @@ type WhyCachedSummary struct {
 	Maintenance    WhyMaintenanceSummary    `json:"maintenance"`
 	DominantFault  *WhyFaultCause           `json:"dominant_fault"`
 	HighLeaseEpoch WhyHighLeaseEpoch        `json:"high_lease_epoch"`
+}
+
+type WhyTrunk struct {
+	State    string `json:"state"`
+	RedAgeMS *int64 `json:"red_age_ms,omitempty"`
 }
 
 // HighLeaseEpochThreshold flags a high cumulative lease epoch, regardless of current lane activity.

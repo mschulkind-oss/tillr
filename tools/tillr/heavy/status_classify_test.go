@@ -130,7 +130,7 @@ func TestReadStatusReportsLiveRunningProofOnlyWhileLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Result != "unknown" || status.Detail != "cleanup not acknowledged; checkout retained" {
+	if status.Result != "unjudged" || status.Detail != "cleanup not acknowledged; checkout retained" {
 		t.Fatalf("unlocked status = %+v, want prior unknown fault", status)
 	}
 
@@ -142,8 +142,8 @@ func TestReadStatusReportsLiveRunningProofOnlyWhileLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Result != "running" || status.Detail != "proving "+tip[:12] {
-		t.Fatalf("locked status = %+v, want running proving %s", status, tip[:12])
+	if status.Result != "unjudged" || status.Detail != "proving "+tip[:12] {
+		t.Fatalf("locked status = %+v, want unproved trunk with running diagnostic %s", status, tip[:12])
 	}
 }
 
@@ -196,6 +196,7 @@ func TestReadStatusClearsRunFailureSupersededByGreenWatermark(t *testing.T) {
 	}
 	wmRaw, err := json.Marshal(CheckWatermarks{
 		Version: CheckWatermarksVersion,
+		Trunk:   Trunk{TipSHA: green, GreenSHA: green, Green: true},
 		Checks: map[string]CheckWatermark{
 			"go-heavy": {CheckID: "go-heavy", Status: "green", GreenCommit: green, LastJudgedCommit: green},
 		},

@@ -479,7 +479,7 @@ func TestRecordCheckProofClosesNamedSelectorParentWatermark(t *testing.T) {
 			if tc.wantGreen {
 				wantStatus, wantRef = "green", tip
 			}
-			if got := wm.Checks[parent]; got.Status != wantStatus || got.GreenCommit != wantRef || got.Presumptive != tc.wantGreen {
+			if got := wm.Checks[parent]; got.Status != wantStatus || got.GreenCommit != wantRef {
 				t.Fatalf("parent = %+v, want %s with green commit %s", got, wantStatus, wantRef)
 			}
 			if got := heavyGit(t, root, "rev-parse", heavy.GreenRef); got != wantRef {

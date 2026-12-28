@@ -276,7 +276,7 @@ func CheckDue(ctx context.Context, root, storePath string, policy testbudgets.He
 		wm, _ := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, nil)
 		if slices.ContainsFunc(run.Checks, func(check heavy.HeavyCheck) bool {
 			parent := wm.Checks[check.ParentCheckID]
-			return parent.Presumptive && parent.GreenCommit == tip
+			return parent.Status == "green" && parent.GreenCommit == tip
 		}) {
 			return false, NamedRecoverySettled
 		}

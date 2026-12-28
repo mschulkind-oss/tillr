@@ -122,7 +122,7 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 	if plan.NamedRecovery {
 		if len(plan.Selectors) == 0 && !plan.CloseNamedParents && len(incompleteParents) > 0 && tip != run.TipSHA {
 			// All known named selectors are proved green, but the prior inventory
-			// was incomplete so presumptive parent closure is blocked. Fall through
+			// was incomplete so parent closure is blocked. Fall through
 			// to one targeted discovery proof of the incomplete parent suite(s).
 			plan.NamedRecovery = false
 			attempts, err := readRedReproofAttempts(dir)
@@ -288,7 +288,7 @@ func UnresolvedRedCheck(ctx context.Context, check heavy.HeavyCheck) bool {
 func ReceiptRedCheckProved(ctx context.Context, root, tip, redTip string, check HeavyCheck, checks map[string]heavy.CheckWatermark) bool {
 	if check.ParentCheckID != "" {
 		parent := checks[check.ParentCheckID]
-		if !parent.Presumptive {
+		if parent.Status != "green" || parent.GreenCommit == "" {
 			return false
 		}
 		// The parent is already closed. A later tree is cadence work, not a

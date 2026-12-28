@@ -164,6 +164,8 @@ type statuslineStarvation struct {
 }
 
 type statuslineTrunk struct {
+	State      string                `json:"state"`
+	RedAgeMS   *int64                `json:"red_age_ms,omitempty"`
 	LastProof  *statuslineProof      `json:"last_proof,omitempty"`
 	CurrentRun *statuslineProof      `json:"current_run,omitempty"`
 	Fault      *statuslineHeavyFault `json:"fault,omitempty"`
@@ -543,6 +545,25 @@ func readStatusline(ctx context.Context, storePath, loopDir, laneRoot, policyRoo
 	})
 	if err != nil {
 		return statuslinePayload{}, err
+	}
+	if policyRoot != "" {
+		if _, gitErr := heavy.GitOutput(ctx, policyRoot, "rev-parse", "--git-common-dir"); gitErr == nil {
+			health, healthErr := heavy.ReadTrunkHealth(ctx, policyRoot, storePath, "")
+			if healthErr != nil {
+				return statuslinePayload{}, healthErr
+			}
+			if out.Trunk == nil {
+				out.Trunk = &statuslineTrunk{}
+			}
+			out.Trunk.State = "unproved"
+			if health.Green {
+				out.Trunk.State = "green"
+			} else if age, observed := health.RedAge(now); observed {
+				out.Trunk.State = "red"
+				ms := age.Milliseconds()
+				out.Trunk.RedAgeMS = &ms
+			}
+		}
 	}
 
 	if loopActive && noLiveWork && out.Queued+out.Blocked > 0 {
@@ -938,22 +959,21 @@ func formatStatuslineText(p statuslinePayload, loopActive bool, stopReason strin
 		parts = append(parts, starved)
 	}
 	if p.Trunk != nil {
-		age := func(ms int64) string { return formatCompactAge(now.Sub(time.UnixMilli(ms))) }
-		if fault := p.Trunk.Fault; fault != nil && !fault.Stale {
-			line := fmt.Sprintf("✗ red %s", age(fault.SinceMS))
-			if proof := p.Trunk.LastProof; proof != nil {
-				line += " (proof " + age(proof.SinceMS) + ")"
+		switch p.Trunk.State {
+		case "green":
+			parts = append(parts, "✓ green")
+		case "red":
+			if p.Trunk.RedAgeMS != nil {
+				parts = append(parts, "✗ red "+formatCompactAge(time.Duration(*p.Trunk.RedAgeMS)*time.Millisecond))
 			}
-			parts = append(parts, line)
-		} else if proof := p.Trunk.LastProof; proof != nil {
-			glyph := "✓"
-			if proof.Outcome == "red" {
-				glyph = "✗"
-			}
-			parts = append(parts, fmt.Sprintf("%s %s %s", glyph, proof.Outcome, age(proof.SinceMS)))
+		case "unproved":
+			parts = append(parts, "trunk unproved")
 		}
 		if run := p.Trunk.CurrentRun; run != nil {
-			parts = append(parts, fmt.Sprintf("proof running %s", age(run.SinceMS)))
+			parts = append(parts, fmt.Sprintf("proof running %s", formatCompactAge(now.Sub(time.UnixMilli(run.SinceMS)))))
+		}
+		if p.Trunk.Fault != nil && !p.Trunk.Fault.Stale {
+			parts = append(parts, "heavy fault")
 		}
 	}
 	if seg := formatStatuslineProfile(p.Profile); seg != "" {

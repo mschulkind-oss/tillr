@@ -28,7 +28,6 @@ const (
 type CheckWatermark struct {
 	CheckID          string    `json:"check_id"`
 	Status           string    `json:"status"`
-	Presumptive      bool      `json:"presumptive,omitempty"`
 	GreenCommit      string    `json:"green_commit,omitempty"`
 	GreenTreeSHA     string    `json:"green_tree_sha,omitempty"`
 	ProvedAt         time.Time `json:"proved_at,omitempty"`
@@ -49,6 +48,94 @@ type CheckWatermarks struct {
 	Version   int                       `json:"version"`
 	UpdatedAt time.Time                 `json:"updated_at"`
 	Checks    map[string]CheckWatermark `json:"checks"`
+	Trunk     Trunk                     `json:"trunk,omitempty"`
+}
+
+// Trunk is the canonical current-tip verdict stored with per-check watermarks.
+type Trunk struct {
+	TipSHA        string    `json:"tip_sha,omitempty"`
+	GreenSHA      string    `json:"green_sha,omitempty"`
+	Green         bool      `json:"green"`
+	RedSinceAt    time.Time `json:"red_since_at,omitempty"`
+	FailingChecks []string  `json:"failing_checks,omitempty"`
+}
+
+// TrunkHealth is the resolved projection of the persisted trunk verdict and current tip.
+type TrunkHealth struct {
+	TipSHA        string
+	GreenSHA      string
+	Green         bool
+	RedSinceAt    time.Time
+	FailingChecks []string
+}
+
+// RedAge reports the observed age of this tip's red episode.
+func (h TrunkHealth) RedAge(now time.Time) (time.Duration, bool) {
+	if h.Green || h.TipSHA == "" || h.RedSinceAt.IsZero() {
+		return 0, false
+	}
+	age := now.Sub(h.RedSinceAt)
+	if age < 0 {
+		age = 0
+	}
+	return age, true
+}
+
+// ReadTrunkHealth reads the canonical watermark snapshot and resolves the configured trunk tip.
+// A moved or unproved tip is unknown rather than red; malformed persisted state is an error.
+func ReadTrunkHealth(ctx context.Context, root, storePath, trunkBranch string) (TrunkHealth, error) {
+	ref := trunkBranch
+	if ref == "" {
+		cfg, err := settings.Read(root)
+		if err != nil {
+			return TrunkHealth{}, err
+		}
+		ref = cfg.TrunkRef()
+	} else if !strings.HasPrefix(ref, "refs/") {
+		ref = "refs/heads/" + ref
+	}
+	tip, tipErr := GitOutput(ctx, root, "rev-parse", ref+"^{commit}")
+	if tipErr != nil {
+		tip = ""
+	}
+	dir, err := Directory(ctx, root)
+	if err != nil {
+		return TrunkHealth{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, CheckWatermarksFile))
+	if os.IsNotExist(err) {
+		return TrunkHealth{TipSHA: tip}, nil
+	}
+	if err != nil {
+		return TrunkHealth{}, err
+	}
+	var snapshot CheckWatermarks
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return TrunkHealth{}, fmt.Errorf("corrupt %s: %w", CheckWatermarksFile, err)
+	}
+	if snapshot.Version != CheckWatermarksVersion || snapshot.Checks == nil {
+		return TrunkHealth{}, fmt.Errorf("invalid %s: version=%d", CheckWatermarksFile, snapshot.Version)
+	}
+	if storePath != "" {
+		if err := translateWatermarkSHAs(ctx, storePath, &snapshot); err != nil {
+			return TrunkHealth{}, err
+		}
+	}
+	t := snapshot.Trunk
+	emptyTrunk := t.TipSHA == "" && t.GreenSHA == "" && !t.Green && t.RedSinceAt.IsZero() && len(t.FailingChecks) == 0
+	if !emptyTrunk && (t.TipSHA == "" || t.GreenSHA == "" && t.Green || t.Green && !t.RedSinceAt.IsZero() || t.Green && len(t.FailingChecks) != 0) {
+		return TrunkHealth{}, fmt.Errorf("invalid trunk record in %s", CheckWatermarksFile)
+	}
+	if !t.RedSinceAt.IsZero() && t.RedSinceAt.Location() != time.UTC {
+		return TrunkHealth{}, fmt.Errorf("invalid trunk red_since_at in %s", CheckWatermarksFile)
+	}
+	if !slices.IsSorted(t.FailingChecks) {
+		return TrunkHealth{}, fmt.Errorf("unsorted trunk failing_checks in %s", CheckWatermarksFile)
+	}
+	if tip == "" || t.TipSHA != tip {
+		return TrunkHealth{TipSHA: tip, GreenSHA: t.GreenSHA}, nil
+	}
+	return TrunkHealth{TipSHA: tip, GreenSHA: t.GreenSHA, Green: t.Green, RedSinceAt: t.RedSinceAt, FailingChecks: slices.Clone(t.FailingChecks)}, nil
 }
 
 // WatermarkVerdict describes one check outcome passed to AdvanceWatermark.
@@ -536,6 +623,16 @@ func translateWatermarkSHAs(ctx context.Context, storePath string, wm *CheckWate
 	}
 	defer s.Close()
 	return s.ReadTx(ctx, func(r *store.Reader) error {
+		if wm.Trunk.TipSHA != "" {
+			if wm.Trunk.TipSHA, err = RewriteResolve(r, wm.Trunk.TipSHA); err != nil {
+				return err
+			}
+		}
+		if wm.Trunk.GreenSHA != "" {
+			if wm.Trunk.GreenSHA, err = RewriteResolve(r, wm.Trunk.GreenSHA); err != nil {
+				return err
+			}
+		}
 		for id, c := range wm.Checks {
 			var err error
 			if c.GreenCommit != "" {

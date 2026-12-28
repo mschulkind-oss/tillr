@@ -55,6 +55,8 @@ type (
 	CheckWatermark         = heavy.CheckWatermark
 	CheckWatermarkSummary  = heavy.CheckWatermarkSummary
 	CheckWatermarks        = heavy.CheckWatermarks
+	Trunk                  = heavy.Trunk
+	TrunkHealth            = heavy.TrunkHealth
 	DefaultHandlers        = heavy.DefaultHandlers
 	DisabledTest           = heavy.DisabledTest
 	EvaluateGreenRefInput  = heavy.EvaluateGreenRefInput
@@ -98,6 +100,7 @@ var (
 	LatestRewrite                       = heavy.LatestRewrite
 	ProofAge                            = heavy.ProofAge
 	ReadActiveHeavyDeclarations         = heavy.ReadActiveHeavyDeclarations
+	ReadTrunkHealth                     = heavy.ReadTrunkHealth
 	ReadActiveHeavyDeclarationsAtCommit = heavy.ReadActiveHeavyDeclarationsAtCommit
 	ReadCheckTiers                      = heavy.ReadCheckTiers
 	ReadCheckWatermarks                 = heavy.ReadCheckWatermarks

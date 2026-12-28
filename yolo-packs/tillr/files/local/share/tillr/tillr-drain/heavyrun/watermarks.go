@@ -101,6 +101,9 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 	}
 
 	if needPublish {
+		if err := settleTrunkRecord(ctx, root, "", tip, &wm, now()); err != nil {
+			return nil, err
+		}
 		wm.UpdatedAt = now().UTC()
 		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, wm); err != nil {
 			return nil, err
@@ -158,6 +161,9 @@ func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
 		FailingUnits:  check.FailingUnits,
 	}, now)
 	ws.Watermarks.Checks[check.CheckID] = next
+	if err := settleTrunkRecord(ctx, ws.Root, ws.Trunk, ws.TipSHA, &ws.Watermarks, now); err != nil {
+		return err
+	}
 	ws.Watermarks.UpdatedAt = now.UTC()
 	if err := PublishHeavyJSON(ws.Dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
 		return err
@@ -309,6 +315,9 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 		updated = updated || closed
 	}
 	if updated {
+		if err := settleTrunkRecord(ctx, r.Root, r.Trunk, ws.TipSHA, &ws.Watermarks, now); err != nil {
+			return "", err
+		}
 		ws.Watermarks.UpdatedAt = now.UTC()
 		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
 			return "", err
@@ -320,8 +329,62 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 	return DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
 }
 
+// settleTrunkRecord updates the current-tip color from complete required-check coverage.
+func settleTrunkRecord(ctx context.Context, root, trunkRef, tip string, wm *heavy.CheckWatermarks, now time.Time) error {
+	if tip == "" || wm == nil {
+		return nil
+	}
+	if trunkRef == "" {
+		var err error
+		trunkRef, err = ConfiguredTrunkRef(root)
+		if err != nil {
+			return err
+		}
+	}
+	if !strings.HasPrefix(trunkRef, "refs/") {
+		trunkRef = "refs/heads/" + trunkRef
+	}
+	current, err := heavy.GitOutput(ctx, root, "rev-parse", trunkRef+"^{commit}")
+	if err != nil {
+		return err
+	}
+	if current != tip {
+		return nil
+	}
+	decls, err := heavy.ReadActiveHeavyDeclarationsAtCommit(ctx, root, tip)
+	if err != nil {
+		return err
+	}
+	failing := []string{}
+	allGreen := len(decls) > 0
+	for id := range decls {
+		check, ok := wm.Checks[id]
+		if ok && check.Status == "red" && check.LastJudgedCommit == tip {
+			failing = append(failing, id)
+		}
+		if !ok || check.Status != "green" || check.GreenCommit != tip {
+			allGreen = false
+		}
+	}
+	slices.Sort(failing)
+	prior := wm.Trunk
+	next := heavy.Trunk{TipSHA: tip, GreenSHA: prior.GreenSHA}
+	if allGreen {
+		next.Green = true
+		next.GreenSHA = tip
+	} else if len(failing) > 0 {
+		next.RedSinceAt = now.UTC()
+		if prior.TipSHA == tip && !prior.RedSinceAt.IsZero() {
+			next.RedSinceAt = prior.RedSinceAt
+		}
+		next.FailingChecks = failing
+	}
+	wm.Trunk = next
+	return nil
+}
+
 // closeNamedSelectorParents uses the complete red receipt, not just the selectors
-// in this call. Keep that receipt unchanged: a presumed pass is not a suite run.
+// in this call. Keep that receipt unchanged; selector closure is ordinary validated proof.
 func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, run HeavyRun, now time.Time) (bool, error) {
 	if run.TipSHA == "" || run.Result != "red" && run.Result != "unknown" || ws.TipTreeSHA == "" {
 		return false, nil
@@ -386,13 +449,12 @@ func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, run Hea
 		}) {
 			continue
 		}
-		if prior.Presumptive {
+		if prior.Status == "green" && prior.GreenCommit == ws.TipSHA {
 			continue
 		}
 		closed := heavy.AdvanceWatermark(prior, ws.TipSHA, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
 			CheckID: parent, Outcome: checkresult.Pass, Reads: decl.Reads, Remember: decl.Remember,
 		}, now)
-		closed.Presumptive = true
 		ws.Watermarks.Checks[parent] = closed
 		updated = true
 	}

@@ -1,4 +1,6 @@
 Green
+GitOutput
+ReadTrunkHealth
 HeavyStatus
 MilestoneCutoff
 ProofAge

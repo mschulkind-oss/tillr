@@ -157,7 +157,6 @@ type CheckWatermarkSummary struct {
 	CheckID             string    `json:"check_id"`
 	Tier                string    `json:"tier,omitempty"`
 	Status              string    `json:"status"`
-	Presumptive         bool      `json:"presumptive,omitempty"`
 	GreenCommit         string    `json:"green_commit,omitempty"`
 	LandingsSince       int       `json:"landings_since"`
 	RedSinceAt          time.Time `json:"red_since_at,omitempty"`
@@ -610,7 +609,6 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 					CheckID:             c.CheckID,
 					Tier:                tier,
 					Status:              c.Status,
-					Presumptive:         c.Presumptive,
 					GreenCommit:         c.GreenCommit,
 					LandingsSince:       landingsSince,
 					RedSinceAt:          c.RedSinceAt,
@@ -661,6 +659,17 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		tiers = nil
 	}
 	status.projectRedEvidence(ctx, root, run.TipSHA, tiers, proofChecks)
+	health, err := ReadTrunkHealth(ctx, root, storePath, trunkRef)
+	if err != nil {
+		return status, err
+	}
+	if health.Green {
+		status.Result = "green"
+	} else if _, observed := health.RedAge(time.Now()); observed {
+		status.Result = "red"
+	} else {
+		status.Result = "unjudged"
+	}
 	return status, nil
 }
 
@@ -740,7 +749,7 @@ func (s *HeavyStatus) projectRedEvidence(ctx context.Context, root, runTip strin
 			}
 			parent := checks[check.ParentCheckID]
 			if NamedSelectorProofCovers(ctx, root, s.TipCommit, currentTree, judged, wm) ||
-				(parent.Presumptive && NamedSelectorProofCovers(ctx, root, s.TipCommit, parent.GreenTreeSHA, judged, parent)) {
+				(parent.Status == "green" && parent.GreenCommit != "" && NamedSelectorProofCovers(ctx, root, s.TipCommit, parent.GreenTreeSHA, judged, parent)) {
 				closed = true
 				state = "historical-red"
 			}

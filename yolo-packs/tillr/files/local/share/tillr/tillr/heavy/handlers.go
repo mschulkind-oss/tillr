@@ -224,7 +224,6 @@ func (DefaultHandlers) ApplyWatermarkPass(_ context.Context, in AdvanceWatermark
 	next := watermarkWithVerdictMetadata(in)
 	now := time.Unix(0, in.NowUnixNano).UTC()
 	next.Status = "green"
-	next.Presumptive = false
 	next.GreenCommit = in.Tip
 	next.GreenTreeSHA = in.TipTree
 	next.ProvedAt = now
@@ -243,7 +242,6 @@ func (DefaultHandlers) ApplyWatermarkFail(_ context.Context, in AdvanceWatermark
 	next := watermarkWithVerdictMetadata(in)
 	now := time.Unix(0, in.NowUnixNano).UTC()
 	next.Status = "red"
-	next.Presumptive = false
 	next.LastJudgedCommit = in.Tip
 	if in.Prior.Status != "red" || in.Prior.RedSinceCommit == "" {
 		next.RedSinceCommit = in.Tip
@@ -279,7 +277,6 @@ func (DefaultHandlers) KeepPriorWatermark(_ context.Context, in AdvanceWatermark
 func (DefaultHandlers) ApplyWatermarkUnknown(_ context.Context, in AdvanceWatermarkInput) (AdvanceWatermarkOutput, error) {
 	next := watermarkWithVerdictMetadata(in)
 	next.Status = "unknown"
-	next.Presumptive = false
 	next.LastJudgedCommit = in.Tip
 	next.ObservedReads = nil
 	next.EffectiveReads = EffectiveCheckReads("unknown", next.Reads, nil)
