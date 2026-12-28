@@ -4,7 +4,6 @@ package conflictcache
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,18 +17,13 @@ const maxStores = 64
 
 var defaultCache = &cache{entries: map[string]*entry{}}
 
-type fileStamp struct {
-	dbSize, dbMod, walSize, walMod int64
-	dbExists, walExists            bool
-}
-
 type entry struct {
-	mu             sync.Mutex
-	valid          bool
-	head, anchorTS int64
-	anchorKind     string
-	stamp          fileStamp
-	conflicts      map[string]item.Conflict
+	mu           sync.Mutex
+	valid        bool
+	eventHead    int64
+	conflictHead int64
+	file         os.FileInfo
+	conflicts    map[string]item.Conflict
 }
 
 type cache struct {
@@ -70,7 +64,7 @@ func Read(r *store.Reader) (map[string]item.Conflict, error) {
 	if err != nil {
 		return nil, err
 	}
-	return maps.Clone(v.(map[string]item.Conflict)), nil
+	return cloneConflicts(v.(map[string]item.Conflict)), nil
 }
 
 type readOnlyProbeKey struct{}
@@ -92,40 +86,50 @@ func readCrossTx(r *store.Reader) (map[string]item.Conflict, error) {
 	if path == "" {
 		return item.ReadConflicts(r)
 	}
-	head, err := r.EventHeadSeq()
+	eventHead, err := r.EventHeadSeq()
 	if err != nil {
 		return item.ReadConflicts(r)
 	}
-	stamp := storeStamp(path)
+	conflictHead, err := latestConflictHead(r)
+	if err != nil {
+		return nil, err
+	}
+	file, fileErr := os.Stat(path)
 	e := defaultCache.entryFor(path)
 	e.mu.Lock()
-	valid, cachedHead := e.valid, e.head
-	anchorTS, anchorKind, cachedStamp := e.anchorTS, e.anchorKind, e.stamp
-	cached := e.conflicts
+	valid, cachedConflictHead := e.valid, e.conflictHead
+	cachedFile, cached := e.file, e.conflicts
 	e.mu.Unlock()
 
-	if valid && head == cachedHead && stamp == cachedStamp {
-		return maps.Clone(cached), nil
+	if valid && conflictHead == cachedConflictHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
+		e.mu.Lock()
+		if e.valid && e.conflictHead == conflictHead {
+			e.eventHead = eventHead
+			e.file = file
+		}
+		entryConflicts := cloneConflicts(e.conflicts)
+		e.mu.Unlock()
+		return entryConflicts, nil
 	}
-	if valid && head > cachedHead && sameAnchor(r, cachedHead, anchorTS, anchorKind) {
-		delta, err := r.EventsOfKind(cachedHead, item.ConflictKind)
+	if valid && conflictHead > cachedConflictHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
+		delta, err := r.EventsOfKind(cachedConflictHead, item.ConflictKind)
 		if err != nil {
 			return nil, err
 		}
-		conflicts := maps.Clone(cached)
+		conflicts := cloneConflicts(cached)
 		if err := fold(conflicts, delta); err != nil {
 			return nil, err
 		}
-		publish(e, head, stamp, conflicts, r)
-		return conflicts, nil
+		publish(e, eventHead, conflictHead, file, conflicts)
+		return cloneConflicts(conflicts), nil
 	}
 
 	conflicts, err := item.ReadConflicts(r)
 	if err != nil {
 		return nil, err
 	}
-	publish(e, head, stamp, conflicts, r)
-	return conflicts, nil
+	publish(e, eventHead, conflictHead, file, conflicts)
+	return cloneConflicts(conflicts), nil
 }
 
 func fold(conflicts map[string]item.Conflict, events []event.Event) error {
@@ -142,43 +146,37 @@ func fold(conflicts map[string]item.Conflict, events []event.Event) error {
 	return nil
 }
 
-func publish(e *entry, head int64, stamp fileStamp, conflicts map[string]item.Conflict, r *store.Reader) {
-	ts, kind, ok := anchor(r, head)
+func publish(e *entry, eventHead, conflictHead int64, file os.FileInfo, conflicts map[string]item.Conflict) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.valid && e.head > head {
+	if e.valid && e.file != nil && os.SameFile(e.file, file) && e.conflictHead > conflictHead {
 		return
 	}
-	e.valid, e.head, e.stamp, e.conflicts = true, head, stamp, conflicts
-	if ok {
-		e.anchorTS, e.anchorKind = ts, kind
-	}
+	e.valid = true
+	e.eventHead = eventHead
+	e.conflictHead = conflictHead
+	e.file = file
+	e.conflicts = cloneConflicts(conflicts)
 }
 
-func storeStamp(path string) fileStamp {
-	var s fileStamp
-	if info, err := os.Stat(path); err == nil {
-		s.dbExists, s.dbSize, s.dbMod = true, info.Size(), info.ModTime().UnixNano()
+func latestConflictHead(r *store.Reader) (int64, error) {
+	var head int64
+	if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind = ?`, item.ConflictKind).Scan(&head); err != nil {
+		return 0, err
 	}
-	if info, err := os.Stat(path + "-wal"); err == nil {
-		s.walExists, s.walSize, s.walMod = true, info.Size(), info.ModTime().UnixNano()
-	}
-	return s
+	return head, nil
 }
 
-func anchor(r *store.Reader, seq int64) (int64, string, bool) {
-	if seq == 0 {
-		return 0, "", true
+func cloneConflicts(in map[string]item.Conflict) map[string]item.Conflict {
+	out := make(map[string]item.Conflict, len(in))
+	for itemID, c := range in {
+		c.BlockedCriteria = append([]string(nil), c.BlockedCriteria...)
+		c.CitedDecisionIDs = append([]string(nil), c.CitedDecisionIDs...)
+		c.UnverifiedDecisions = append([]string(nil), c.UnverifiedDecisions...)
+		if c.CitedDecisions != nil {
+			c.CitedDecisions = append([]item.CitedDecision(nil), c.CitedDecisions...)
+		}
+		out[itemID] = c
 	}
-	var ts int64
-	var kind string
-	if err := r.QueryRow(`SELECT ts, kind FROM events WHERE seq = ?`, seq).Scan(&ts, &kind); err != nil {
-		return 0, "", false
-	}
-	return ts, kind, true
-}
-
-func sameAnchor(r *store.Reader, seq, ts int64, kind string) bool {
-	gotTS, gotKind, ok := anchor(r, seq)
-	return ok && gotTS == ts && gotKind == kind
+	return out
 }

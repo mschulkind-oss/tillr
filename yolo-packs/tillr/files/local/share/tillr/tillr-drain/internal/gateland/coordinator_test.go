@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcache"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -163,6 +165,61 @@ func TestRunLoopWakeAndTimer(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestRunLoopWithSourceConflictCacheUnchangedIdleTicks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','A','in-queue',1)`); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{ConflictID: "c-a", ItemID: "item-a", RunID: "run-a", Text: "conflict", WaitingOn: "design", Status: "raised"}, time.Unix(1, 0))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r0, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r0.ReadTx(ctx, func(rd *store.Reader) error { _, err := conflictcache.Read(rd); return err }); err != nil {
+		r0.Close()
+		t.Fatal(err)
+	}
+	r0.Close()
+
+	wake := make(chan struct{})
+	var scans atomic.Int64
+	before := store.EventRowsRead()
+	go RunLoopWithSource(ctx, time.Millisecond, nil, func() <-chan struct{} { return wake }, func(bool) {
+		r, err := store.OpenRead(ctx, path)
+		if err != nil {
+			t.Error(err)
+			cancel()
+			return
+		}
+		defer r.Close()
+		if err := r.ReadTx(ctx, func(rd *store.Reader) error {
+			_, err := conflictcache.Read(rd)
+			return err
+		}); err != nil {
+			t.Error(err)
+			cancel()
+		}
+		if scans.Add(1) >= 3 {
+			cancel()
+		}
+	})
+	<-ctx.Done()
+	if got := store.EventRowsRead() - before; got != 0 {
+		t.Fatalf("unchanged RunLoopWithSource ticks read %d conflict event rows", got)
+	}
 }
 
 func TestRunLoopWithSourceGatesUnchangedWakes(t *testing.T) {

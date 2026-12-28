@@ -64,6 +64,10 @@ func TestConflictCacheParityZeroRowsUnchangedAndDeltaOnly(t *testing.T) {
 	if uncached := read(false); !reflect.DeepEqual(warm, uncached) {
 		t.Fatalf("warm projection differs from uncached read")
 	}
+	now := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, now, now); err != nil {
+		t.Fatal(err)
+	}
 	before := store.EventRowsRead()
 	if again := read(true); !reflect.DeepEqual(warm, again) {
 		t.Fatal("unchanged warm projection changed")
