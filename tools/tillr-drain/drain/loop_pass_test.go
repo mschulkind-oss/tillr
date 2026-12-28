@@ -6,12 +6,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/watch"
 )
 
 func readLoopPassEvents(t *testing.T, storePath string) []event.Event {
@@ -382,5 +384,86 @@ func TestLoopPassRealWallTimeAndWaitForTrigger(t *testing.T) {
 	}
 	if fact.PhasesMS["wait_for_trigger"] < 20 {
 		t.Fatalf("phases_ms[wait_for_trigger] = %d, want >= 20 (phases: %+v)", fact.PhasesMS["wait_for_trigger"], fact.PhasesMS)
+	}
+}
+
+func TestWaitForTriggerIdleLoopPassKeepsWatchQuiet(t *testing.T) {
+	f, l := passFixture(t, "held-loop-pass")
+	l.cfg.NoNotify = true
+	l.cfg.ExitWhenDrained = false
+	l.cfg.StorePollInterval = time.Minute
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	base := l.cfg.Now()
+	var elapsed atomic.Int64
+	l.cfg.Now = func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+	l.setIdleState(l.captureIdleState(ctx, nil, base))
+	if l.idleState == nil {
+		t.Fatal("could not capture idle state")
+	}
+	l.recordLoopPass(ctx, nil)
+
+	rules, err := watch.LoadRules("../../tillr-watch/rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected []watch.Rule
+	for _, rule := range rules {
+		if rule.ID == "drain-loop-no-pass" {
+			selected = append(selected, rule)
+		}
+	}
+	if len(selected) != 1 {
+		t.Fatal("missing drain-loop-no-pass rule")
+	}
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := watch.Evaluator{Store: s, Rules: selected, Clock: l.cfg.Now}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	ticks := make(chan time.Time)
+	armed := make(chan struct{}, 1)
+	l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+		armed <- struct{}{}
+		return ticks, func() {}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.waitForTrigger(ctx, nil, base, &LoopResult{})
+		done <- err
+	}()
+	defer func() { cancel(); <-done }()
+	awaitTimer := func() {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("idle wait did not rearm without running a pass")
+		}
+	}
+	awaitTimer()
+	for minute := 1; minute <= 15; minute++ {
+		elapsed.Store(int64(time.Duration(minute) * time.Minute))
+		select {
+		case ticks <- l.cfg.Now():
+		case <-time.After(5 * time.Second):
+			t.Fatal("idle wait stopped receiving ticks")
+		}
+		awaitTimer()
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "operator-session")
+		if err != nil || len(notices) != 0 {
+			t.Fatalf("watch at idle minute %d: notices=%+v, err=%v", minute, notices, err)
+		}
+	}
+	if got := len(readLoopPassEvents(t, f.storePath)); got != 16 {
+		t.Fatalf("loop pass samples = %d, want one per idle minute plus startup", got)
 	}
 }

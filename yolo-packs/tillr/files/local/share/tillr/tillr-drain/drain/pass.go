@@ -6630,8 +6630,23 @@ func (l *Loop) observeSlotIdle(ctx context.Context, plans []plannedApplication, 
 	seenReason := map[string]bool{}
 	for _, p := range plans {
 		d := p.decision
-		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] || p.outsideDispatchScope || !holdrules.WaitsForWorkerSlot(d.Reason) {
+		if d.Action != ActionHold || d.Position != "queued" || expressByID[d.ItemID] || p.outsideDispatchScope || p.dispatchDeclined || !holdrules.WaitsForWorkerSlot(d.Reason) {
 			continue
+		}
+		if d.Reason == ReasonNoLane && d.BlockConflict != nil {
+			lane := d.LaneID
+			if lane == "" && l.cfg.ItemWorktrees {
+				lane = d.ItemID
+			}
+			// A conflict answer can be allowed to run but still be pinned to a
+			// refused checkout. An additional worker cannot make that lane usable.
+			l.laneMu.Lock()
+			c := l.laneConditions[lane]
+			dirty := c != nil && c.out && c.reason == ReasonLaneUncommittedWork
+			l.laneMu.Unlock()
+			if dirty {
+				continue
+			}
 		}
 		readyItems = append(readyItems, d.ItemID)
 		if d.Reason != "" && !seenReason[d.Reason] {

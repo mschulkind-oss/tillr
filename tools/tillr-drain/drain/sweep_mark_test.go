@@ -3,11 +3,17 @@ package drain
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -415,5 +421,100 @@ func TestTrunkProofStepSkipsUnchangedAndReusesConflictCache(t *testing.T) {
 		if strings.HasPrefix(stmt.SQL, "select payload from events where kind = ? order by seq") {
 			t.Fatalf("trunk housekeeping reran a full conflict fold: executions=%d rows=%d", stmt.Executions, stmt.Rows)
 		}
+	}
+}
+
+func TestGCActorSkipsWorktreeCollectionAcrossIdleFallbackAndQuotaUpdates(t *testing.T) {
+	f, l := passFixture(t, "gc-idle")
+	ctx := t.Context()
+	l.cfg.ItemWorktrees = true
+	base := l.cfg.Now()
+	var elapsed atomic.Int64
+	l.cfg.Now = func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+
+	retained := filepath.Join(drainmodel.LoopDir(f.root), "run-aging-into-retention")
+	if err := os.MkdirAll(retained, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mtime := base.Add(-dirgc.DefaultRetainAge + dirgc.DefaultPeriodicInterval/2)
+	if err := os.Chtimes(retained, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+
+	var scans atomic.Int64
+	hook := func() { scans.Add(1) }
+	collectIdleWorktreesScanHook.Store(&hook)
+	defer collectIdleWorktreesScanHook.Store(nil)
+
+	tick := make(chan time.Time)
+	armed := make(chan struct{}, 1)
+	l.actors.GC.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		armed <- struct{}{}
+		return tick, func() {}
+	}
+	awaitTimer := func() {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("GC actor did not arm its timer")
+		}
+	}
+	stop := l.startGCActor(ctx, &LoopResult{})
+	defer stop()
+	awaitTimer()
+	if scans.Load() == 0 {
+		t.Fatal("startup did not collect worktrees")
+	}
+	advance := func(d time.Duration) {
+		t.Helper()
+		elapsed.Add(int64(d))
+		select {
+		case tick <- l.cfg.Now():
+		case <-time.After(5 * time.Second):
+			t.Fatal("GC actor did not take its tick")
+		}
+		awaitTimer()
+	}
+	// Allow any startup events to settle before checking the steady state.
+	advance(time.Second)
+	steady := scans.Load()
+	appendEvent := func(kind, objectType, id string) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: objectType, ObjectID: &id, At: l.cfg.Now(), Payload: []byte(`{}`)})
+			return err
+		})
+	}
+	appendEvent(quotaUpdatedKind, "backend", "fixture")
+	advance(time.Second)
+	if got := scans.Load(); got != steady {
+		t.Errorf("quota-only tick ran %d extra collections", got-steady)
+	}
+	advance(5*time.Minute + 5*time.Second)
+	if got := scans.Load(); got != steady {
+		t.Errorf("unchanged idle fallback ran %d extra collections", got-steady)
+	}
+	if _, err := os.Stat(retained); err != nil {
+		t.Fatalf("unexpired run directory was not retained: %v", err)
+	}
+	advance(dirgc.DefaultPeriodicInterval)
+	if _, err := os.Stat(retained); !os.IsNotExist(err) {
+		t.Errorf("expired run directory survived hourly retention: %v", err)
+	}
+	if got := scans.Load(); got != steady {
+		t.Errorf("hourly directory retention ran %d extra item-worktree collections", got-steady)
+	}
+	before := scans.Load()
+	appendEvent("item.update", "item", "gc-idle")
+	advance(time.Second)
+	if got := scans.Load(); got <= before {
+		t.Error("item update did not trigger worktree collection")
+	}
+	before = scans.Load()
+	l.noteLaneWrite("gc-idle")
+	advance(time.Second)
+	if got := scans.Load(); got <= before {
+		t.Error("local lane write did not trigger worktree collection")
 	}
 }

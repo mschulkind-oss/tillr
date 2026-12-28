@@ -183,6 +183,11 @@ type idleWorktreeCandidate struct {
 // scratch under disk pressure. Queued work without a named wait keeps its checkout,
 // as do live or interrupted nodes; any remaining overshoot is reported.
 func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudget.Snapshot, collectErr error) {
+	var retry bool
+	return l.collectIdleWorktreesTrackingRetry(ctx, &retry)
+}
+
+func (l *Loop) collectIdleWorktreesTrackingRetry(ctx context.Context, retry *bool) (snapshot worktreebudget.Snapshot, collectErr error) {
 	started := time.Now()
 	defer func() {
 		tlog.Event(ctx, tlog.DrainCustody, tlog.Debug, "worktree.collect.result", tlog.Str("result", map[bool]string{true: "error", false: "ok"}[collectErr != nil]), tlog.DurMS("dur_ms", time.Since(started)), tlog.Int64("disk_budget_bytes", snapshot.DiskBudgetBytes))
@@ -280,6 +285,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 	l.laneMu.Lock()
 	for laneID, condition := range l.laneConditions {
 		if condition.reason == ReasonLaneChildren {
+			*retry = true
 			inUse[laneID] = true
 		}
 	}
@@ -287,7 +293,12 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 
 	var idleMeta map[string]idleWorktreeCandidate
 	var poolScratchMeta []idleWorktreeCandidate
-	hasLiveProcess := l.liveChildProcessChecker()
+	checkLiveProcess := l.liveChildProcessChecker()
+	hasLiveProcess := func(path string) bool {
+		live := checkLiveProcess(path)
+		*retry = *retry || live
+		return live
+	}
 
 	// Scan directories and live child processes before opening the read snapshot so
 	// checkpoint cycles never wait on filesystem or process walks. The store scan
@@ -743,6 +754,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (snapshot worktreebudge
 				return false
 			}
 			if !l.collectOneIdleWorktreeWithChecker(ctx, c, hasLiveProcess) {
+				*retry = true
 				return false
 			}
 			if c.hasWorktree {
@@ -1706,7 +1718,7 @@ func (l *Loop) gcSweepMarkBefore(ctx context.Context, prev bgactors.GCSweepMark,
 	if !ok {
 		return bgactors.GCSweepMark{}, false
 	}
-	mark := bgactors.GCSweepMark{Trunk: trunk, Green: green, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}
+	mark := bgactors.GCSweepMark{LaneWrites: l.actors.GCLaneWrites.Load(), Trunk: trunk, Green: green, StartedAt: l.cfg.Now(), CollectedWorktree: collectWorktrees, Valid: true}
 	if dv, ok := l.currentIdleDataVersion(ctx); ok {
 		mark.DataVersion = dv
 		mark.HasDataVersion = true
@@ -1724,7 +1736,7 @@ func (l *Loop) gcSweepMarkBefore(ctx context.Context, prev bgactors.GCSweepMark,
 }
 
 func gcSweepUnchanged(prev, now bgactors.GCSweepMark, collectWorktrees bool, maxAge time.Duration) bool {
-	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
+	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green || prev.LaneWrites != now.LaneWrites || now.StartedAt.Sub(prev.StartedAt) >= maxAge {
 		return false
 	}
 	if collectWorktrees && !prev.CollectedWorktree {
@@ -1806,7 +1818,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	}
 	if !l.nonLanding {
 		if collectWorktrees {
-			l.runWorktreeCollection(ctx)
+			l.runGCWorktreeCollection(ctx, mark)
 			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
 		}
 	}
@@ -1819,25 +1831,55 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	return nil
 }
 
+// runGCWorktreeCollection keeps the age-driven directory retention pass
+// independent of the item-worktree collector, which is eligibility/budget driven.
+func (l *Loop) runGCWorktreeCollection(ctx context.Context, sweep bgactors.GCSweepMark) {
+	lanes, runs := l.inFlightLanesAndRuns()
+	var mark bgactors.GCCollectionMark
+	if l.cfg.ItemWorktrees && sweep.Valid && len(lanes) == 0 && len(runs) == 0 {
+		fingerprint, ok := worktreebudget.LaneRootFingerprint(l.cfg.LaneRoot, l.postLandingSettings().Pool.PreservePaths)
+		_, budget := l.effectiveWorktreeBounds()
+		mark = bgactors.GCCollectionMark{
+			Trunk: sweep.Trunk, Green: sweep.Green, Seq: sweep.Seq,
+			LaneRoot: fingerprint, LaneWrites: sweep.LaneWrites, DiskBudget: budget, Valid: ok,
+		}
+	}
+	if !mark.Valid || mark != l.actors.GCCollection {
+		if l.sweepWorktreeCollection(ctx) {
+			mark.Valid = false
+		}
+		l.actors.GCCollection = mark
+	}
+	l.runPeriodicDirGC(ctx)
+}
+
 // runWorktreeCollection reclaims ended item lanes and enforces worktree bounds
-// without a time limit or count cap. Callers run this off the dispatch path
-// (in the background GC actor, or after dispatch in inline mode).
+// after dispatch in inline mode.
 func (l *Loop) runWorktreeCollection(ctx context.Context) {
+	l.sweepWorktreeCollection(ctx)
+	l.runPeriodicDirGC(ctx)
+}
+
+// sweepWorktreeCollection reports whether a later fallback must retry an
+// incomplete collection, even if its durable inputs have not changed.
+func (l *Loop) sweepWorktreeCollection(ctx context.Context) (retry bool) {
 	if l.nonLanding {
-		return
+		return false
 	}
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		l.reportf("loop: ended-item lane cleanup failed: %v\n", err)
+		retry = true
 	}
 	if l.cfg.ItemWorktrees {
-		if snap, err := l.collectIdleWorktrees(ctx); err == nil {
+		if snap, err := l.collectIdleWorktreesTrackingRetry(ctx, &retry); err == nil {
 			l.actors.SetCachedWorktreeSnapshot(snap)
 		} else {
 			l.reportf("loop: idle worktree collection failed: %v\n", err)
+			retry = true
 		}
 	}
 	l.sweepCompletedLaneScratch(ctx)
-	l.runPeriodicDirGC(ctx)
+	return retry
 }
 
 func (l *Loop) inFlightLanesAndRuns() (map[string]bool, map[string]bool) {

@@ -202,7 +202,7 @@ func trunkSweepRelevantEvent(kind, objectType, phase string) bool {
 // item, and worktree inputs. Global backend state and actor-local telemetry do
 // not change collection eligibility.
 func gcSweepRelevantEvent(kind, objectType, phase string) bool {
-	if !trunkSweepRelevantEvent(kind, objectType, phase) {
+	if isBackendQuotaUpdate(kind, objectType) || !trunkSweepRelevantEvent(kind, objectType, phase) {
 		return false
 	}
 	switch objectType {

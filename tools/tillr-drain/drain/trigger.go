@@ -504,7 +504,8 @@ func (l *Loop) triggerDeadlineDue(ctx context.Context, leases []LaneLease, at ti
 
 func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.Time, result *LoopResult) (stop string, err error) {
 	started := time.Now()
-	l.actors.FallbackReplanUnixNano.Store(l.cfg.Now().UTC().UnixNano())
+	waitStarted := l.cfg.Now().UTC()
+	l.actors.FallbackReplanUnixNano.Store(waitStarted.UnixNano())
 	wakeReason := "unknown"
 	ctx, span := tlog.Start(ctx, tlog.DrainWake, tlog.Info, "wait_for_trigger", tlog.Int("lease_count", len(leases)))
 	defer func() {
@@ -531,14 +532,17 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 		}
 	}
 	wait := l.triggerWaitDuration(ctx, leases, at)
-	var timerC <-chan time.Time
-	var stopTimer func()
-	if l.triggerTimer != nil {
-		timerC, stopTimer = l.triggerTimer(wait)
-	} else {
-		timer := time.NewTimer(wait)
-		timerC, stopTimer = timer.C, func() { timer.Stop() }
+	armTimer := func() (<-chan time.Time, func()) {
+		// A configured store poll must not stretch idle liveness telemetry
+		// past the watch rule's five-minute no-pass threshold.
+		delay := min(wait, loopPassInterval)
+		if l.triggerTimer != nil {
+			return l.triggerTimer(delay)
+		}
+		timer := time.NewTimer(delay)
+		return timer.C, func() { timer.Stop() }
 	}
+	timerC, stopTimer := armTimer()
 	defer func() { stopTimer() }()
 
 	var notifyWake <-chan struct{}
@@ -676,14 +680,14 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 			unchanged := l.idleTriggerUnchanged(ctx) || (len(leases) > 0 && l.leasedTriggerUnchanged(ctx))
 			if unchanged && !l.triggerDeadlineDue(ctx, leases, now, wait) && !l.fallbackReplanDue(now) {
+				// This wait is still inside the prior pass. Keep reporting liveness
+				// without returning just to run another scheduling pass.
+				if !l.lastLoopPassAt.IsZero() || now.Sub(waitStarted) >= loopPassInterval {
+					l.recordLoopPass(ctx, nil)
+				}
 				stopTimer()
 				wait = l.triggerWaitDuration(ctx, leases, l.cfg.Now().UTC())
-				if l.triggerTimer != nil {
-					timerC, stopTimer = l.triggerTimer(wait)
-				} else {
-					timer := time.NewTimer(wait)
-					timerC, stopTimer = timer.C, func() { timer.Stop() }
-				}
+				timerC, stopTimer = armTimer()
 				continue
 			}
 			l.actors.FallbackReplanUnixNano.Store(now.UnixNano())

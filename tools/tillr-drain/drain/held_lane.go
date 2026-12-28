@@ -590,10 +590,6 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		faults, err = ReadItemFaults(r)
-		if err != nil {
-			return err
-		}
 		busy, err = readLanes(r, l.cfg.Now())
 		if err != nil {
 			return err
@@ -601,6 +597,12 @@ func (l *Loop) releaseIdleHeldCandidates(ctx context.Context) error {
 		for id, w := range works {
 			if w.Done || w.LaneReleased || w.Candidate == nil {
 				continue
+			}
+			if faults == nil {
+				faults, err = ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
 			}
 			if w.Decision.RunRequest != nil {
 				var runState string

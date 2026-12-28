@@ -52,8 +52,22 @@ type GCSweepMark struct {
 	DataVersion       int64
 	HasDataVersion    bool
 	StartedAt         time.Time
+	LaneWrites        uint64
 	CollectedWorktree bool
 	Valid             bool
+}
+
+// GCCollectionMark tracks the inputs to a completed worktree collection. Unlike
+// lease maintenance, collection does not need a fallback sweep just for age.
+// Guarded by GCMu.
+type GCCollectionMark struct {
+	Trunk      string
+	Green      string
+	Seq        int64
+	LaneRoot   uint64
+	LaneWrites uint64
+	DiskBudget int64
+	Valid      bool
 }
 
 // LandingCallSweepMark records the inputs that last reconciled pending landing
@@ -162,6 +176,8 @@ type State struct {
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep       SweepMark
 	GCSweep          GCSweepMark
+	GCCollection     GCCollectionMark
+	GCLaneWrites     atomic.Uint64
 	LandingCallSweep LandingCallSweepMark
 	// FallbackReplanUnixNano marks the last full plan triggered by a fallback timer.
 	// It bounds suppression when notifications or frontier snapshots are incomplete.

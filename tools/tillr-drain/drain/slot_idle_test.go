@@ -11,6 +11,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -309,5 +310,67 @@ func TestObserveSlotIdleIgnoresNonCapacityHoldsAndOutOfScopeItems(t *testing.T) 
 				at = at.Add(time.Minute)
 			}
 		})
+	}
+}
+
+func TestObserveSlotIdleIgnoresDeclinedConflictAnswer(t *testing.T) {
+	f, l := passFixture(t, "item-conflict-answer")
+	ctx := t.Context()
+	at := l.cfg.Now()
+	plan := plannedApplication{decision: Decision{
+		ItemID: "item-conflict-answer", Action: ActionHold, Position: "queued", Reason: ReasonNoLane,
+	}}
+	if err := l.observeSlotIdle(ctx, []plannedApplication{plan}, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestSlotIdleSample(t, ctx, f.storePath).Kind; got != SlotIdleKind {
+		t.Fatalf("genuine no-lane stall recorded %s, want %s", got, SlotIdleKind)
+	}
+
+	// Conflict-answer admission bypasses dispatch scope, but a dirty lane can
+	// decline the launch (lane-holds-uncommitted-work). The next decision still
+	// says no-lane even though an available worker cannot run the item.
+	plan.dispatchDeclined = true
+	if err := l.observeSlotIdle(ctx, []plannedApplication{plan}, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestSlotIdleSample(t, ctx, f.storePath).Kind; got != SlotIdleClearedKind {
+		t.Fatalf("declined no-lane stall recorded %s, want %s", got, SlotIdleClearedKind)
+	}
+}
+
+func TestObserveSlotIdleIgnoresConflictAnswerPinnedToDirtyItemLane(t *testing.T) {
+	const id = "item-conflict-answer"
+	f, l := passFixture(t, id)
+	ctx := t.Context()
+	at := l.cfg.Now()
+	l.cfg.ItemWorktrees = true
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}}
+	genuine := plannedApplication{decision: Decision{ItemID: id, Action: ActionHold, Position: "queued", Reason: ReasonNoLane}}
+	if err := l.observeSlotIdle(ctx, []plannedApplication{genuine}, at); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateBlocked, id); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID: "dirty-lane-conflict", ItemID: id, RunID: "run-conflict",
+			Status: "raised", WaitingOn: "design", Text: "needs design answer",
+		}, at)
+	})
+	if err := l.takeLaneOutOfRotation(ctx, asLaneRefusal(laneRefusalf(id, ReasonLaneUncommittedWork, "clean the worktree", "dirty worktree"))); err != nil {
+		t.Fatal(err)
+	}
+	plan := decisionFor(t, l, id)
+	if d := plan.decision; d.BlockConflict == nil || d.Action != ActionHold || d.Reason != ReasonNoLane || d.Position != "queued" {
+		t.Fatalf("expected conflict-answer queued no-lane hold; got %+v", d)
+	}
+	if err := l.observeSlotIdle(ctx, []plannedApplication{plan}, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := latestSlotIdleSample(t, ctx, f.storePath).Kind; got != SlotIdleClearedKind {
+		t.Fatalf("dirty pinned lane recorded %s, want %s", got, SlotIdleClearedKind)
 	}
 }

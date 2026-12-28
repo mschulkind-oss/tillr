@@ -237,7 +237,7 @@ func (c *Cache) MeasureAt(now time.Time, laneRoot string, inUse map[string]bool,
 		}
 	}
 	key := filepath.Clean(laneRoot)
-	fp, fpOK := laneRootFingerprint(key, preservePaths)
+	fp, fpOK := LaneRootFingerprint(key, preservePaths)
 	if fpOK {
 		c.mu.Lock()
 		entry, ok := c.items[key]
@@ -374,11 +374,11 @@ func indexedLaneFingerprint(laneRoot string, laneIDs, preservePaths []string) (u
 	return h.Sum64(), true
 }
 
-// laneRootFingerprint computes a shallow directory fingerprint of laneRoot
+// LaneRootFingerprint computes a shallow directory fingerprint of laneRoot
 // without descending into worktree file trees. It hashes top-level lane dirs,
 // their worktree/scratch/durable/nodes entry names and timestamps, and
 // preservePaths.
-func laneRootFingerprint(laneRoot string, preservePaths []string) (uint64, bool) {
+func LaneRootFingerprint(laneRoot string, preservePaths []string) (uint64, bool) {
 	h := fnv.New64a()
 	var buf [8]byte
 	writeInt64 := func(v int64) {

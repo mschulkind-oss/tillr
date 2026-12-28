@@ -206,6 +206,9 @@ func conflictDecision(p *planner, row itemRow, c item.Conflict) Decision {
 			p.RecordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
 			hold()
+			if d.Reason == ReasonNoLane && origin != nil && p.Tick.OutLanes[origin.Decision.LaneID] {
+				d.LaneID = origin.Decision.LaneID
+			}
 		}
 	}
 	identifyDecision(&d)

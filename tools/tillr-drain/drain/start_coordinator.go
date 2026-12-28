@@ -375,6 +375,7 @@ func (l *Loop) bumpLaneEpoch(lane string) {
 		l.laneChanges = map[string]int{}
 	}
 	l.laneChanges[lane]++
+	l.actors.GCLaneWrites.Add(1)
 }
 
 // idleLaneEpochs excludes local staging writers; callers additionally exclude
