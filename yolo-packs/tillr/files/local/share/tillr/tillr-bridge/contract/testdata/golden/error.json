@@ -1,4 +1,0 @@
-{
-  "code": "cursor_expired",
-  "message": "cursor 1:100 has expired; run list to reconcile"
-}

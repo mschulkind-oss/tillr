@@ -688,3 +688,117 @@ func TestIncrementalDiffSync(t *testing.T) {
 	}
 	assertUntouched(destReadme, destKeep, destLoopMain, destLoopReadme, destWf, destStatemap, destSkill)
 }
+
+func TestIsMirrorExcluded(t *testing.T) {
+	excluded := []string{
+		"foo_test.go",
+		"sub/bar_test.go",
+		"testdata/x.txt",
+		"a/testdata/b.json",
+		"__pycache__/x.pyc",
+		"a.pyc",
+	}
+	for _, rel := range excluded {
+		if !IsMirrorExcluded(rel) {
+			t.Errorf("IsMirrorExcluded(%q) = false, want true", rel)
+		}
+	}
+	included := []string{
+		"foo.go",
+		"test_helper.go",
+		"README.md",
+		"testdata_notes.md",
+		"internal/testinputs/siblings.txt",
+		"internal/testfixture/prose-witness.txt",
+	}
+	for _, rel := range included {
+		if IsMirrorExcluded(rel) {
+			t.Errorf("IsMirrorExcluded(%q) = true, want false", rel)
+		}
+	}
+}
+
+func TestMirrorExcludesTestsAndPrunesStaleTestFiles(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	writeFile := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Canonical sources across module, loop adapter, and statemap.
+	writeFile("tools/tillr/go.mod", "module example.com/tillr\n")
+	writeFile("tools/tillr/keep.go", "package tillr\n")
+	writeFile("tools/tillr/keep_test.go", "package tillr\n")
+	writeFile("tools/tillr/testdata/fixture.json", "{}\n")
+	writeFile("tools/tillr/internal/testinputs/siblings.txt", "keep\n")
+	writeFile("tools/tillr-loop/main.go", "package main\n")
+	writeFile("tools/tillr-loop/main_test.go", "package main\n")
+	writeFile("tools/tillr-loop/sub/testdata/case.txt", "x\n")
+	writeFile("tools/statemap/go.mod", "module example.com/statemap\n")
+	writeFile("tools/statemap/main_test.go", "package main\n")
+	writeFile("tools/statemap/export/testdata/a.sm", "state a {}\n")
+
+	// Pre-populate stale test files at destinations to verify pruning.
+	writeFile(MirrorRoot+"/tillr/stale_test.go", "package tillr\n")
+	writeFile(MirrorRoot+"/tillr/testdata/stale.txt", "stale\n")
+	writeFile(MirrorRoot+"/tillr-loop/stale_test.go", "package main\n")
+	writeFile(StatemapMirrorRoot+"/stale_test.go", "package main\n")
+	writeFile(MirrorRoot+"/statemap/stale_test.go", "package main\n")
+
+	runGit("add", "tools")
+
+	var out, errBuf bytes.Buffer
+	if code := Main([]string{"--sync", repo, "tillr", LoopModule, StatemapModule}, &out, &errBuf); code != 0 {
+		t.Fatalf("Main(--sync) = %d, stderr = %s", code, errBuf.String())
+	}
+
+	mustExist := []string{
+		MirrorRoot + "/tillr/go.mod",
+		MirrorRoot + "/tillr/keep.go",
+		MirrorRoot + "/tillr/internal/testinputs/siblings.txt",
+		MirrorRoot + "/tillr-loop/main.go",
+		StatemapMirrorRoot + "/go.mod",
+		MirrorRoot + "/statemap/go.mod",
+	}
+	for _, rel := range mustExist {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("expected mirrored file %s: %v", rel, err)
+		}
+	}
+
+	mustNotExist := []string{
+		MirrorRoot + "/tillr/keep_test.go",
+		MirrorRoot + "/tillr/stale_test.go",
+		MirrorRoot + "/tillr/testdata/fixture.json",
+		MirrorRoot + "/tillr/testdata/stale.txt",
+		MirrorRoot + "/tillr-loop/main_test.go",
+		MirrorRoot + "/tillr-loop/stale_test.go",
+		MirrorRoot + "/tillr-loop/sub/testdata/case.txt",
+		StatemapMirrorRoot + "/main_test.go",
+		StatemapMirrorRoot + "/stale_test.go",
+		StatemapMirrorRoot + "/export/testdata/a.sm",
+		MirrorRoot + "/statemap/main_test.go",
+		MirrorRoot + "/statemap/stale_test.go",
+		MirrorRoot + "/statemap/export/testdata/a.sm",
+	}
+	for _, rel := range mustNotExist {
+		if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Errorf("expected excluded/pruned file %s to be absent, got err=%v", rel, err)
+		}
+	}
+}

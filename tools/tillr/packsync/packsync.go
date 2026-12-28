@@ -156,7 +156,7 @@ func prewarmCommittable(root string, modules []string) {
 			continue
 		}
 		m, wanted := perMod[mod]
-		if !wanted || BuildOutputRe.MatchString(rel) {
+		if !wanted || packmirror.IsMirrorExcluded(rel) {
 			continue
 		}
 		m[rel] = filepath.Join(root, "tools", mod, filepath.FromSlash(rel))
@@ -209,7 +209,7 @@ func listCommittable(root, module string) (map[string]string, error) {
 			continue
 		}
 		rel := strings.TrimPrefix(string(entry), prefix)
-		if BuildOutputRe.MatchString(rel) {
+		if packmirror.IsMirrorExcluded(rel) {
 			continue
 		}
 		found[rel] = filepath.Join(root, "tools", module, filepath.FromSlash(rel))
@@ -1160,12 +1160,13 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 	return nil
 }
 
-// packProgramDeclaration is the subset of a pack.json `program` contribution that CaseProgramDeclarations checks.
+// packProgramDeclaration is the subset of a pack.json `program` or `files` contribution that CheckProgramDeclarations checks.
 type packProgramDeclaration struct {
 	Kind  string `json:"kind"`
 	Bin   string `json:"bin"`
 	Via   string `json:"via"`
 	From  string `json:"from"`
+	Into  string `json:"into"`
 	Build string `json:"build"`
 	Run   string `json:"run"`
 }
@@ -1200,8 +1201,23 @@ func CheckProgramDeclarations(manifest []byte, expected map[string]string) error
 	if err := json.Unmarshal([]byte(strings.Join(lines, "\n")), &doc); err != nil {
 		return fmt.Errorf("pack.json does not parse: %w", err)
 	}
+	stagedSourceRoots := make(map[string]bool, len(Modules)+3)
+	stagedSourceRoots["files/local/share/tillr"] = true
+	for _, m := range Modules {
+		stagedSourceRoots["files/local/share/tillr/"+m] = true
+	}
+	stagedSourceRoots["files/local/share/tillr/"+packmirror.LoopModule] = true
+	stagedSourceRoots["files/local/share/tillr/"+packmirror.StatemapModule] = true
+
 	seen := make(map[string]bool, len(expected))
 	for _, c := range doc.Contributes {
+		if c.Kind == "files" {
+			from := strings.TrimSuffix(filepath.ToSlash(c.From), "/")
+			if stagedSourceRoots[from] {
+				return fmt.Errorf("pack.json files entry %q stages Go source into %q; stage only runtime assets (docs, workflows, examples, READMEs)", c.From, c.Into)
+			}
+			continue
+		}
 		if c.Kind != "program" {
 			continue
 		}
