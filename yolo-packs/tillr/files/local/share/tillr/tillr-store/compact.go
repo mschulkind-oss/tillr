@@ -265,17 +265,18 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 	}
 	defer db.Close()
 
+	if opt.DryRun {
+		if err := populateCompactInventory(ctx, db, opt.StorePath, cutoffMs, &rep); err != nil {
+			return rep, err
+		}
+		return rep, nil
+	}
+
 	var maxSeq int64
 	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&maxSeq); err != nil {
 		return rep, fmt.Errorf("compact: reading event head seq: %w", err)
 	}
 	rep.EventHeadSeq = maxSeq
-
-	if opt.DryRun {
-		if err := populateCompactInventory(ctx, db, opt.StorePath, maxSeq, cutoffMs, &rep); err != nil {
-			return rep, err
-		}
-	}
 
 	if maxSeq == 0 {
 		return rep, nil
@@ -288,10 +289,6 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 		return rep, fmt.Errorf("compact: counting eligible events: %w", err)
 	}
 	rep.EligibleCount = eligibleCount
-
-	if opt.DryRun {
-		return rep, nil
-	}
 
 	if eligibleCount > 0 && throughSeq > 0 {
 		archivePath, archivedSeqs, err := archiveEligibleEvents(ctx, db, opt.ArchiveDir, maxSeq, throughSeq, cutoffMs, now)
@@ -347,32 +344,48 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 	return rep, nil
 }
 
-func populateCompactInventory(ctx context.Context, db *sql.DB, storePath string, maxSeq, cutoffMs int64, rep *compactReport) error {
+func populateCompactInventory(ctx context.Context, db *sql.DB, storePath string, cutoffMs int64, rep *compactReport) error {
 	rep.Cutoff = rep.CutoffAt.UTC().Format(time.RFC3339Nano)
 	rep.DBBytes, rep.WALBytes = storeFileSizes(storePath)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("compact: starting read-only inventory tx: %w", err)
+	}
+	defer tx.Rollback()
+
 	for _, pragma := range []struct {
 		name   string
 		target *int64
 	}{
 		{"page_size", &rep.PageSize}, {"page_count", &rep.PageCount}, {"freelist_count", &rep.FreelistCount},
 	} {
-		if err := db.QueryRowContext(ctx, `PRAGMA `+pragma.name).Scan(pragma.target); err != nil {
+		if err := tx.QueryRowContext(ctx, `PRAGMA `+pragma.name).Scan(pragma.target); err != nil {
 			return fmt.Errorf("compact: reading %s: %w", pragma.name, err)
 		}
 	}
 	rep.FreelistBytes = rep.FreelistCount * rep.PageSize
+
+	var maxSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&maxSeq); err != nil {
+		return fmt.Errorf("compact: reading event head seq: %w", err)
+	}
+	rep.EventHeadSeq = maxSeq
+	if maxSeq == 0 {
+		return nil
+	}
+
 	whereClause, args := compactEligibilitySQL(maxSeq, cutoffMs)
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events`).Scan(&rep.TotalEvents); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events`).Scan(&rep.TotalEvents); err != nil {
 		return fmt.Errorf("compact: counting events: %w", err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM events WHERE ts <= ?`, cutoffMs).Scan(&rep.CutoffSeq); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM events WHERE ts <= ?`, cutoffMs).Scan(&rep.CutoffSeq); err != nil {
 		return fmt.Errorf("compact: reading cutoff seq: %w", err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)),0) FROM events e WHERE `+whereClause, args...).Scan(&rep.EligibleCount, &rep.EligiblePayloadBytes); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)),0) FROM events e WHERE `+whereClause, args...).Scan(&rep.EligibleCount, &rep.EligiblePayloadBytes); err != nil {
 		return fmt.Errorf("compact: measuring eligible events: %w", err)
 	}
 	retainedQuery := `SELECT
-		COALESCE(SUM(CASE WHEN ` + `e.ts >= ? THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN e.ts >= ? THEN 1 ELSE 0 END),0),
 		COALESCE(SUM(CASE WHEN e.seq = ? AND e.ts < ? THEN 1 ELSE 0 END),0),
 		COALESCE(SUM(CASE WHEN e.ts < ? AND e.seq < ? AND EXISTS (SELECT 1 FROM items i WHERE i.item_id=e.object_id AND i.state NOT IN ('landed','closed','superseded','resolved-elsewhere')) THEN 1 ELSE 0 END),0),
 		COALESCE(SUM(CASE WHEN e.ts < ? AND e.seq < ? AND NOT EXISTS (SELECT 1 FROM items i WHERE i.item_id=e.object_id AND i.state NOT IN ('landed','closed','superseded','resolved-elsewhere')) AND NOT (` + whereClause + `) THEN 1 ELSE 0 END),0),
@@ -381,7 +394,7 @@ func populateCompactInventory(ctx context.Context, db *sql.DB, storePath string,
 	retainedArgs := []any{cutoffMs, maxSeq, cutoffMs, cutoffMs, maxSeq, cutoffMs, maxSeq}
 	retainedArgs = append(retainedArgs, args...)
 	retainedArgs = append(retainedArgs, args...)
-	if err := db.QueryRowContext(ctx, retainedQuery, retainedArgs...).Scan(&rep.RetainedReasons.NewerThanCutoff, &rep.RetainedReasons.HeadAnchor, &rep.RetainedReasons.ActiveItem, &rep.RetainedReasons.NotEligible, &rep.RetainedPayloadBytes); err != nil {
+	if err := tx.QueryRowContext(ctx, retainedQuery, retainedArgs...).Scan(&rep.RetainedReasons.NewerThanCutoff, &rep.RetainedReasons.HeadAnchor, &rep.RetainedReasons.ActiveItem, &rep.RetainedReasons.NotEligible, &rep.RetainedPayloadBytes); err != nil {
 		return fmt.Errorf("compact: measuring retained events: %w", err)
 	}
 	rep.EligibleEvents = rep.EligibleCount

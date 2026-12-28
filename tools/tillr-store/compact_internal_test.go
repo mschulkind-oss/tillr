@@ -103,3 +103,58 @@ func TestCompactTelemetryDBIdempotentWithFixedNow(t *testing.T) {
 		t.Fatalf("expected zero counts on idempotent second compactTelemetryDB run, got %+v", rep2)
 	}
 }
+
+func TestCompactDryRunSnapshotReconcilesUnderConcurrentWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range []string{
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA busy_timeout=5000`,
+		`CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, object_id TEXT, payload TEXT)`,
+		`CREATE TABLE items (item_id TEXT PRIMARY KEY, state TEXT)`,
+		`INSERT INTO items VALUES ('open', 'in-queue')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+	fixed := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	cutoff := fixed.Add(-14 * 24 * time.Hour).UnixMilli()
+	for i := 0; i < 20; i++ {
+		if _, err := db.Exec(`INSERT INTO events(ts,kind,object_id,payload) VALUES(?,?,?,?)`, cutoff-1000, "drain.pass", "", `{"eligible":true}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ctx.Err() == nil; i++ {
+			_, _ = db.Exec(`INSERT INTO events(ts,kind,object_id,payload) VALUES(?,?,?,?)`, cutoff+int64(i)+1, "drain.pass", "", `{"live":true}`)
+		}
+	}()
+
+	for i := 0; i < 15; i++ {
+		rep, err := compactStore(context.Background(), compactOptions{StorePath: path, RetainDays: 14, DryRun: true, Now: fixed})
+		if err != nil {
+			cancel()
+			<-done
+			t.Fatalf("dry-run iteration %d: %v", i, err)
+		}
+		reasons := rep.RetainedReasons.NewerThanCutoff + rep.RetainedReasons.HeadAnchor + rep.RetainedReasons.ActiveItem + rep.RetainedReasons.NotEligible
+		if rep.TotalEvents != rep.EligibleEvents+rep.RetainedEvents || reasons != rep.RetainedEvents {
+			cancel()
+			<-done
+			t.Fatalf("iteration %d failed atomic snapshot reconciliation: total=%d eligible=%d retained=%d reasons=%d (%+v)",
+				i, rep.TotalEvents, rep.EligibleEvents, rep.RetainedEvents, reasons, rep.RetainedReasons)
+		}
+	}
+	cancel()
+	<-done
+}
