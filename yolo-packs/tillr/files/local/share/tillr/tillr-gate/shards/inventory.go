@@ -59,7 +59,7 @@ func endInventory(f *os.File) {
 	}
 }
 
-func writeShardInventory(f *os.File, pkg string, index int, names []string, events []TestEvent, err error) {
+func writeShardInventory(f *os.File, pkg string, index int, names []string, events []TestEvent, err error, cachedPass bool) {
 	if f == nil {
 		return
 	}
@@ -117,8 +117,15 @@ func writeShardInventory(f *os.File, pkg string, index int, names []string, even
 			}
 		}
 	}
-	if err == nil || (se != nil && strings.Contains(se.Message, "invalid test report")) {
-		// In particular, an aggregate shared-cache hit has no per-test evidence.
+	if err == nil && cachedPass {
+		// A verified cache hit proves every assigned test in this shard passed.
+		for name, outcome := range state {
+			if outcome == inventoryOutcomeUnexecuted {
+				state[name] = inventoryOutcomePass
+			}
+		}
+	} else if err == nil || (se != nil && strings.Contains(se.Message, "invalid test report")) {
+		// An uncached shard without per-test evidence remains unknown (incomplete).
 		for name, outcome := range state {
 			if outcome == inventoryOutcomeUnexecuted {
 				state[name] = inventoryOutcomeUnknown

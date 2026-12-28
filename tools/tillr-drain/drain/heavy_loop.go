@@ -2473,10 +2473,16 @@ func (l *Loop) recordExactSelectorVerdict(ctx context.Context, commit string, ch
 	if err != nil {
 		return err
 	}
+	parentCheckID := check.ParentCheckID
+	if parentCheckID == "" {
+		if ids := gatespans.GoSuiteProofIDs(check.CheckID); len(ids) > 0 {
+			parentCheckID = ids[0]
+		}
+	}
 	tlog.Event(ctx, tlog.DrainHeavy, tlog.Info, "heavy.selector.settled",
 		tlog.Str("tip", commit),
 		tlog.Str("selector", check.CheckID),
-		tlog.Str("parent_check_id", check.ParentCheckID),
+		tlog.Str("parent_check_id", parentCheckID),
 		tlog.Str("result", check.Result),
 		tlog.Str("derived_green", derived),
 		tlog.Bool("green_advanced", derived != ""),

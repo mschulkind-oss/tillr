@@ -73,3 +73,42 @@ func TestENeverStarted(*testing.T) {}
 		})
 	}
 }
+
+func TestWriteShardInventoryCachedPassVsUncachedUnknown(t *testing.T) {
+	dir := requireTempDir(t)
+	cachedPath := filepath.Join(dir, "cached.jsonl")
+	cf := openInventory(cachedPath)
+	writeShardInventory(cf, "example.com/pkg", 0, []string{"TestA", "TestB"}, []TestEvent{{Action: goTestActionPass, Package: "example.com/pkg"}}, nil, true)
+	endInventory(cf)
+
+	uncachedPath := filepath.Join(dir, "uncached.jsonl")
+	uf := openInventory(uncachedPath)
+	writeShardInventory(uf, "example.com/pkg", 0, []string{"TestA", "TestB"}, []TestEvent{{Action: goTestActionPass, Package: "example.com/pkg"}}, nil, false)
+	endInventory(uf)
+
+	readOutcomes := func(path string) map[string]string {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var r InventoryRecord
+		if err := json.NewDecoder(f).Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, test := range r.Tests {
+			got[test.Name] = test.Outcome
+		}
+		return got
+	}
+	wantCached := map[string]string{"TestA": "pass", "TestB": "pass"}
+	if got := readOutcomes(cachedPath); !maps.Equal(wantCached, got) {
+		t.Fatalf("cached hit outcomes = %v, want %v", got, wantCached)
+	}
+	wantUncached := map[string]string{"TestA": "unknown", "TestB": "unknown"}
+	if got := readOutcomes(uncachedPath); !maps.Equal(wantUncached, got) {
+		t.Fatalf("uncached missing-event outcomes = %v, want %v", got, wantUncached)
+	}
+}

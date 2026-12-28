@@ -1192,7 +1192,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	var fold failureFold
 	for res := range resCh {
 		job := jobs[res.jobIndex]
-		writeShardInventory(inventory, job.pkg, job.index, job.names, res.events, res.err)
+		writeShardInventory(inventory, job.pkg, job.index, job.names, res.events, res.err, false)
 		bin := job.binary
 		remainingByBinary[bin]--
 		if remainingByBinary[bin] == 0 {

@@ -1016,7 +1016,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 
 	for res := range resCh {
 		job := jobs[res.jobIndex]
-		writeShardInventory(inventory, job.ip, job.shardIdx, job.names, res.events, res.err)
+		writeShardInventory(inventory, job.ip, job.shardIdx, job.names, res.events, res.err, res.err == nil && res.groupCache == "hit")
 		remainingByPkg[res.ip]--
 		if remainingByPkg[res.ip] == 0 {
 			if dir := pkgLinkCacheDirs[res.ip]; dir != "" {
