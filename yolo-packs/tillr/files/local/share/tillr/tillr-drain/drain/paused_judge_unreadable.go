@@ -96,36 +96,6 @@ func reopenPausedJudgeUnreadableSnapshot(r *store.Reader, s *pendingHistoryState
 
 type pausedJudgeEligibleReadOnceKey struct{}
 
-type pausedJudgeFileStat struct {
-	exists  bool
-	size    int64
-	modNano int64
-}
-
-type pausedJudgeFileStamp struct {
-	db  pausedJudgeFileStat
-	wal pausedJudgeFileStat
-}
-
-func statPausedJudgeFile(path string) pausedJudgeFileStat {
-	info, err := os.Stat(path)
-	if err != nil {
-		return pausedJudgeFileStat{}
-	}
-	return pausedJudgeFileStat{
-		exists:  true,
-		size:    info.Size(),
-		modNano: info.ModTime().UnixNano(),
-	}
-}
-
-func statPausedJudgeStoreFiles(path string) pausedJudgeFileStamp {
-	return pausedJudgeFileStamp{
-		db:  statPausedJudgeFile(path),
-		wal: statPausedJudgeFile(path + "-wal"),
-	}
-}
-
 type pausedJudgeEligibleSnapshot struct {
 	eligible    map[string]pausedJudgeHoldInfo
 	eligibleIDs []string
@@ -138,7 +108,7 @@ type pausedJudgeEligibleCacheEntry struct {
 	anchorSeq   int64
 	anchorTS    int64
 	anchorKind  string
-	fileStamp   pausedJudgeFileStamp
+	file        os.FileInfo
 	maxRunRowID int64
 	hasRunRowID bool
 	snap        pausedJudgeEligibleSnapshot
@@ -214,34 +184,33 @@ func onlyTelemetryEventsSince(r *store.Reader, sinceSeq int64) (bool, error) {
 	return ok, err
 }
 
-func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pausedJudgeEligibleCacheEntry) (pausedJudgeEligibleSnapshot, bool, int64, int64, pausedJudgeFileStamp, bool) {
+func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pausedJudgeEligibleCacheEntry) (pausedJudgeEligibleSnapshot, bool, int64, int64, os.FileInfo, bool) {
 	dataVersion, dvErr := r.DataVersion()
 	eventHead, ehErr := r.EventHeadSeq()
-	fileStamp := statPausedJudgeStoreFiles(storePath)
+	file, fileErr := os.Stat(storePath)
 	metaOK := dvErr == nil && ehErr == nil
 
 	entry.mu.Lock()
 	hasSnapshot := entry.hasSnapshot
 	cachedSnap := entry.snap
-	cachedDV := entry.dataVersion
 	cachedHead := entry.eventHead
 	cachedAnchorSeq := entry.anchorSeq
 	cachedAnchorTS := entry.anchorTS
 	cachedAnchorKind := entry.anchorKind
-	cachedStamp := entry.fileStamp
+	cachedFile := entry.file
 	cachedMaxRunRowID := entry.maxRunRowID
 	cachedHasRunRowID := entry.hasRunRowID
 	entry.mu.Unlock()
 
 	if !hasSnapshot || !metaOK {
-		return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, fileStamp, metaOK
+		return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, file, metaOK
 	}
 	// Fast path 1: store did not move at all.
-	if dataVersion == cachedDV && eventHead == cachedHead && fileStamp == cachedStamp {
-		return cachedSnap, true, dataVersion, eventHead, fileStamp, metaOK
+	if eventHead == cachedHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
+		return cachedSnap, true, dataVersion, eventHead, file, metaOK
 	}
 	// Fast path 2: only telemetry events were appended (runs/items/refusals/faults/quota_pauses untouched).
-	if eventHead > cachedHead && cachedHasRunRowID && samePausedJudgeEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
+	if eventHead > cachedHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) && cachedHasRunRowID && samePausedJudgeEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
 		if maxRunRowID, ok := readPausedJudgeMaxRunRowID(r); ok && maxRunRowID == cachedMaxRunRowID {
 			if onlyTelem, err := onlyTelemetryEventsSince(r, cachedHead); err == nil && onlyTelem {
 				anchorTS, anchorKind, anchorOK := readPausedJudgeEventAnchor(r, eventHead)
@@ -249,7 +218,7 @@ func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pa
 				if entry.hasSnapshot && eventHead >= entry.eventHead {
 					entry.dataVersion = dataVersion
 					entry.eventHead = eventHead
-					entry.fileStamp = fileStamp
+					entry.file = file
 					if anchorOK {
 						entry.anchorSeq = eventHead
 						entry.anchorTS = anchorTS
@@ -257,11 +226,11 @@ func tryPausedJudgeEligibleCacheHit(r *store.Reader, storePath string, entry *pa
 					}
 				}
 				entry.mu.Unlock()
-				return cachedSnap, true, dataVersion, eventHead, fileStamp, metaOK
+				return cachedSnap, true, dataVersion, eventHead, file, metaOK
 			}
 		}
 	}
-	return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, fileStamp, metaOK
+	return pausedJudgeEligibleSnapshot{}, false, dataVersion, eventHead, file, metaOK
 }
 
 func loadPausedJudgeEligibleCached(r *store.Reader, scopeItemIDs []string) (pausedJudgeEligibleSnapshot, error) {
@@ -292,7 +261,7 @@ func loadPausedJudgeEligibleCached(r *store.Reader, scopeItemIDs []string) (paus
 			}
 		}
 		entry := pausedJudgeEligibleCacheFor(storePath)
-		snap, hit, dataVersion, eventHead, fileStamp, metaOK := tryPausedJudgeEligibleCacheHit(r, storePath, entry)
+		snap, hit, dataVersion, eventHead, file, metaOK := tryPausedJudgeEligibleCacheHit(r, storePath, entry)
 		if hit {
 			return snap, nil
 		}
@@ -308,7 +277,7 @@ func loadPausedJudgeEligibleCached(r *store.Reader, scopeItemIDs []string) (paus
 			entry.hasSnapshot = true
 			entry.dataVersion = dataVersion
 			entry.eventHead = eventHead
-			entry.fileStamp = fileStamp
+			entry.file = file
 			entry.maxRunRowID = maxRunRowID
 			entry.hasRunRowID = hasRunRowID
 			if anchorOK {

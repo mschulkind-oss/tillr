@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -523,5 +524,106 @@ func TestLandedReadersIgnoreEarlyLandings(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReadCrossTxCacheFrontierAndStoreReplacement(t *testing.T) {
+	defaultObstacleCache.reset()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "obstacles-cache.db")
+	st, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	appendEvent := func(kind, objectID string, payload any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (1, ?, 'item', ?, ?)`, kind, objectID, string(raw))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent(HeldKind, "item-a", Hold{ItemID: "item-a", RunID: "run-a", Kind: "owner", Reason: "blocked", Fields: map[string]string{"BLOCKER": "blocked"}})
+
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	readAll := func() (map[string]Hold, map[string]string) {
+		t.Helper()
+		var active map[string]Hold
+		var released map[string]string
+		if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			active, released, err = Read(r)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return active, released
+	}
+	active, _ := readAll()
+	if _, ok := active["item-a"]; !ok {
+		t.Fatalf("cold Read missing hold: %+v", active)
+	}
+	if defaultObstacleCache.fullRebuilds.Load() != 1 {
+		t.Fatalf("full rebuilds = %d, want 1", defaultObstacleCache.fullRebuilds.Load())
+	}
+
+	appendEvent("drain.checkpoint-not-restarted", "drain-a", map[string]any{"checkpoint": 1})
+	appendEvent("drain.quota-updated", "drain-a", map[string]any{"quota": 1})
+	if _, err := os.Stat(storePath + "-wal"); err == nil {
+		now := time.Now()
+		if err := os.Chtimes(storePath+"-wal", now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, _ = readAll()
+	if _, ok := active["item-a"]; !ok {
+		t.Fatalf("unrelated events/WAL touch lost hold: %+v", active)
+	}
+	if defaultObstacleCache.hits.Load() != 1 || defaultObstacleCache.fullRebuilds.Load() != 1 {
+		t.Fatalf("unrelated cache counters = hits:%d inc:%d full:%d", defaultObstacleCache.hits.Load(), defaultObstacleCache.incremental.Load(), defaultObstacleCache.fullRebuilds.Load())
+	}
+
+	appendEvent(ClearedKind, "item-a", ClearPayload{ItemID: "item-a", RunID: "run-a"})
+	active, released := readAll()
+	if _, ok := active["item-a"]; ok || released["item-a"] != "run-a" {
+		t.Fatalf("cleared Read = active:%+v released:%+v", active, released)
+	}
+	if defaultObstacleCache.incremental.Load() != 1 {
+		t.Fatalf("incremental rebuilds = %d, want 1", defaultObstacleCache.incremental.Load())
+	}
+
+	ro.Close()
+	st.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(storePath + suffix)
+	}
+	st2, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	ro2, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro2.Close()
+	if err := ro2.ReadTx(ctx, func(r *store.Reader) error {
+		active, _, err = Read(r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("store replacement Read = %+v, want empty", active)
 	}
 }

@@ -14,26 +14,14 @@ import (
 
 const maxFaultCacheStores = 64
 
-type faultFileStamp struct {
-	dbExists  bool
-	dbSize    int64
-	dbModNS   int64
-	walExists bool
-	walSize   int64
-	walModNS  int64
-}
-
 type faultCacheEntry struct {
-	mu          sync.Mutex
-	valid       bool
-	dataVersion int64
-	eventHead   int64
-	anchorSeq   int64
-	anchorTS    int64
-	anchorKind  string
-	fileStamp   faultFileStamp
-	byItem      map[string]map[string]Hold
-	resolved    map[string]Hold
+	mu           sync.Mutex
+	valid        bool
+	file         os.FileInfo
+	frontier     faultFrontier
+	heldFrontier int64
+	byItem       map[string]map[string]Hold
+	resolved     map[string]Hold
 }
 
 type faultReadCache struct {
@@ -87,21 +75,6 @@ func isReadOnlyReader(r *store.Reader) bool {
 		})
 	}
 	return calls == 1
-}
-
-func statFaultStoreFiles(storePath string) faultFileStamp {
-	var st faultFileStamp
-	if info, err := os.Stat(storePath); err == nil {
-		st.dbExists = true
-		st.dbSize = info.Size()
-		st.dbModNS = info.ModTime().UnixNano()
-	}
-	if info, err := os.Stat(storePath + "-wal"); err == nil {
-		st.walExists = true
-		st.walSize = info.Size()
-		st.walModNS = info.ModTime().UnixNano()
-	}
-	return st
 }
 
 func readFaultEventAnchor(r *store.Reader, seq int64) (ts int64, kind string, ok bool) {
@@ -163,119 +136,86 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, error) {
 	if storePath == "" {
 		return readUncached(r)
 	}
-	dataVersion, dvErr := r.DataVersion()
-	eventHead, ehErr := r.EventHeadSeq()
-	if dvErr != nil || ehErr != nil {
+	file, err := os.Stat(storePath)
+	if err != nil {
 		return readUncached(r)
 	}
-	fileStamp := statFaultStoreFiles(storePath)
+	frontier, err := readFaultFrontier(r)
+	if err != nil {
+		return nil, err
+	}
 	entry := defaultFaultCache.entryFor(storePath)
 
 	entry.mu.Lock()
 	valid := entry.valid
-	cachedDV := entry.dataVersion
-	cachedHead := entry.eventHead
-	cachedAnchorSeq := entry.anchorSeq
-	cachedAnchorTS := entry.anchorTS
-	cachedAnchorKind := entry.anchorKind
-	cachedStamp := entry.fileStamp
+	cachedFile := entry.file
+	cachedFrontier := entry.frontier
+	cachedHeldFrontier := entry.heldFrontier
+	cachedByItem := entry.byItem
 	cachedResolved := entry.resolved
 	entry.mu.Unlock()
 
-	if valid {
-		// Fast path 1: store has not changed at all.
-		if dataVersion == cachedDV && eventHead == cachedHead && fileStamp == cachedStamp {
+	if valid && cachedFile != nil && os.SameFile(cachedFile, file) && cachedFrontier == frontier {
+		heldFrontier, err := readHeldItemFrontier(r, cachedResolved)
+		if err == nil && heldFrontier == cachedHeldFrontier {
 			defaultFaultCache.hits.Add(1)
-			return cachedResolved, nil
-		}
-		// Fast path 2: store advanced via appends; fold only fault/cleared/dirty-boundary delta events.
-		if eventHead > cachedHead && sameFaultEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
-			delta, err := r.EventsOfKind(cachedHead, HeldKind, ClearedKind)
-			if err != nil {
-				return nil, err
-			}
-			dirtyEvents, err := readDirtyBoundaryChecks(r, cachedHead)
-			if err != nil && err != sql.ErrNoRows {
-				return nil, err
-			}
-			if len(dirtyEvents) > 0 {
-				delta = append(delta, dirtyEvents...)
-				sort.Slice(delta, func(i, j int) bool { return delta[i].Seq < delta[j].Seq })
-			}
-			anchorTS, anchorKind, anchorOK := readFaultEventAnchor(r, eventHead)
-			if len(delta) == 0 {
-				defaultFaultCache.hits.Add(1)
-				entry.mu.Lock()
-				if entry.valid && eventHead >= entry.eventHead {
-					entry.dataVersion = dataVersion
-					entry.eventHead = eventHead
-					entry.fileStamp = fileStamp
-					if anchorOK {
-						entry.anchorSeq = eventHead
-						entry.anchorTS = anchorTS
-						entry.anchorKind = anchorKind
-					}
-				}
-				entry.mu.Unlock()
-				return cachedResolved, nil
-			}
-			entry.mu.Lock()
-			var nextByItem map[string]map[string]Hold
-			canExtend := entry.valid && entry.eventHead == cachedHead
-			if canExtend {
-				nextByItem = cloneByItem(entry.byItem)
-			}
-			entry.mu.Unlock()
-			if canExtend {
-				if err := Fold(r, cachedHead, nextByItem, delta); err != nil {
-					return nil, err
-				}
-				resolved := Resolve(nextByItem)
-				defaultFaultCache.incremental.Add(1)
-				entry.mu.Lock()
-				if !entry.valid || eventHead >= entry.eventHead {
-					entry.valid = true
-					entry.dataVersion = dataVersion
-					entry.eventHead = eventHead
-					entry.fileStamp = fileStamp
-					entry.byItem = nextByItem
-					entry.resolved = resolved
-					if anchorOK {
-						entry.anchorSeq = eventHead
-						entry.anchorTS = anchorTS
-						entry.anchorKind = anchorKind
-					}
-				}
-				entry.mu.Unlock()
-				return resolved, nil
-			}
+			return maps.Clone(cachedResolved), nil
 		}
 	}
 
-	// Cold or reset path: full fold from seq 0.
+	if valid && cachedFile != nil && os.SameFile(cachedFile, file) && frontier.seq > cachedFrontier.seq {
+		delta, err := r.EventsOfKind(cachedFrontier.seq, HeldKind, ClearedKind)
+		if err != nil {
+			return nil, err
+		}
+		dirtyEvents, err := readDirtyBoundaryChecks(r, cachedFrontier.seq)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+		if len(dirtyEvents) > 0 {
+			delta = append(delta, dirtyEvents...)
+			sort.Slice(delta, func(i, j int) bool { return delta[i].Seq < delta[j].Seq })
+		}
+		if len(delta) > 0 {
+			nextByItem := cloneByItem(cachedByItem)
+			if err := Fold(r, cachedFrontier.seq, nextByItem, delta); err != nil {
+				return nil, err
+			}
+			resolved := Resolve(nextByItem)
+			newHeldFrontier, err := readHeldItemFrontier(r, resolved)
+			if err != nil {
+				return nil, err
+			}
+			defaultFaultCache.incremental.Add(1)
+			entry.mu.Lock()
+			entry.valid = true
+			entry.file = file
+			entry.frontier = frontier
+			entry.heldFrontier = newHeldFrontier
+			entry.byItem = nextByItem
+			entry.resolved = resolved
+			entry.mu.Unlock()
+			return maps.Clone(resolved), nil
+		}
+	}
+
 	byItem := map[string]map[string]Hold{}
 	if err := Fold(r, 0, byItem, nil); err != nil {
 		return nil, err
 	}
 	resolved := Resolve(byItem)
-	anchorTS, anchorKind, anchorOK := readFaultEventAnchor(r, eventHead)
+	heldFrontier, err := readHeldItemFrontier(r, resolved)
+	if err != nil {
+		return nil, err
+	}
 	defaultFaultCache.fullRebuilds.Add(1)
 	entry.mu.Lock()
 	entry.valid = true
-	entry.dataVersion = dataVersion
-	entry.eventHead = eventHead
-	entry.fileStamp = fileStamp
+	entry.file = file
+	entry.frontier = frontier
+	entry.heldFrontier = heldFrontier
 	entry.byItem = byItem
 	entry.resolved = resolved
-	if anchorOK {
-		entry.anchorSeq = eventHead
-		entry.anchorTS = anchorTS
-		entry.anchorKind = anchorKind
-	} else {
-		entry.anchorSeq = 0
-		entry.anchorTS = 0
-		entry.anchorKind = ""
-	}
 	entry.mu.Unlock()
-	return resolved, nil
+	return maps.Clone(resolved), nil
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -19,34 +20,42 @@ var obstacleReadKinds = []string{
 	"drain.started",
 }
 
-type obstacleFileStamp struct {
-	dbExists  bool
-	dbSize    int64
-	dbModNS   int64
-	walExists bool
-	walSize   int64
-	walModNS  int64
+type obstacleFrontier struct {
+	seq      int64
+	ts       int64
+	kind     string
+	objectID string
 }
 
-// obstacleCacheEntry is the folded obstacle projection at eventHead. It is replaced
-// after a rewind or store replacement and extended only by an append-only event tail.
+// obstacleCacheEntry is the folded obstacle projection at the newest relevant frontier.
+// WAL and data-version changes do not invalidate it; replacing the DB file does.
 type obstacleCacheEntry struct {
-	mu         sync.Mutex
-	valid      bool
-	eventHead  int64
-	anchorTS   int64
-	anchorKind string
-	fileStamp  obstacleFileStamp
-	active     map[string]Hold
-	released   map[string]string
+	mu       sync.Mutex
+	valid    bool
+	file     os.FileInfo
+	frontier obstacleFrontier
+	active   map[string]Hold
+	released map[string]string
 }
 
 type obstacleReadCache struct {
-	mu      sync.Mutex
-	entries map[string]*obstacleCacheEntry
+	mu           sync.Mutex
+	entries      map[string]*obstacleCacheEntry
+	hits         atomic.Int64
+	incremental  atomic.Int64
+	fullRebuilds atomic.Int64
 }
 
 var defaultObstacleCache = &obstacleReadCache{entries: map[string]*obstacleCacheEntry{}}
+
+func (c *obstacleReadCache) reset() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
+	c.hits.Store(0)
+	c.incremental.Store(0)
+	c.fullRebuilds.Store(0)
+}
 
 func (c *obstacleReadCache) entryFor(storePath string) *obstacleCacheEntry {
 	if abs, err := filepath.Abs(storePath); err == nil {
@@ -83,19 +92,24 @@ func obstacleReadOnly(r *store.Reader) bool {
 	return calls == 1
 }
 
-func obstacleStoreStamp(path string) obstacleFileStamp {
-	var st obstacleFileStamp
-	if info, err := os.Stat(path); err == nil {
-		st.dbExists = true
-		st.dbSize = info.Size()
-		st.dbModNS = info.ModTime().UnixNano()
+func readObstacleFrontier(r *store.Reader) (obstacleFrontier, error) {
+	var seq int64
+	for _, kind := range obstacleReadKinds {
+		var kindSeq int64
+		if err := r.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events WHERE kind = ?`, kind).Scan(&kindSeq); err != nil {
+			return obstacleFrontier{}, err
+		}
+		seq = max(seq, kindSeq)
 	}
-	if info, err := os.Stat(path + "-wal"); err == nil {
-		st.walExists = true
-		st.walSize = info.Size()
-		st.walModNS = info.ModTime().UnixNano()
+	if seq <= 0 {
+		return obstacleFrontier{}, nil
 	}
-	return st
+	var f obstacleFrontier
+	if err := r.QueryRow(`SELECT seq, ts, kind, COALESCE(object_id, '') FROM events WHERE seq = ?`, seq).
+		Scan(&f.seq, &f.ts, &f.kind, &f.objectID); err != nil {
+		return obstacleFrontier{}, err
+	}
+	return f, nil
 }
 
 func obstacleAnchor(r *store.Reader, seq int64) (int64, string, bool) {
@@ -158,25 +172,30 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, map[string]string, err
 	if path == "" {
 		return readUncachedObstacles(r)
 	}
-	head, err := r.EventHeadSeq()
+	file, err := os.Stat(path)
 	if err != nil {
 		return readUncachedObstacles(r)
 	}
-	stamp := obstacleStoreStamp(path)
+	frontier, err := readObstacleFrontier(r)
+	if err != nil {
+		return nil, nil, err
+	}
 	entry := defaultObstacleCache.entryFor(path)
 
 	entry.mu.Lock()
-	valid, cachedHead := entry.valid, entry.eventHead
-	anchorTS, anchorKind, cachedStamp := entry.anchorTS, entry.anchorKind, entry.fileStamp
+	valid := entry.valid
+	cachedFile := entry.file
+	cachedFrontier := entry.frontier
 	cachedActive, cachedReleased := entry.active, entry.released
 	entry.mu.Unlock()
 
-	if valid && head == cachedHead && stamp == cachedStamp {
+	if valid && cachedFile != nil && os.SameFile(cachedFile, file) && cachedFrontier == frontier {
 		active, released := cloneObstacleState(cachedActive, cachedReleased)
+		defaultObstacleCache.hits.Add(1)
 		return active, released, nil
 	}
-	if valid && head > cachedHead && sameObstacleAnchor(r, cachedHead, anchorTS, anchorKind) {
-		delta, err := r.EventsOfKind(cachedHead, obstacleReadKinds...)
+	if valid && cachedFile != nil && os.SameFile(cachedFile, file) && frontier.seq > cachedFrontier.seq {
+		delta, err := r.EventsOfKind(cachedFrontier.seq, obstacleReadKinds...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -185,19 +204,14 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, map[string]string, err
 		if err != nil {
 			return nil, nil, err
 		}
-		newTS, newKind, anchorOK := obstacleAnchor(r, head)
 		entry.mu.Lock()
-		if !entry.valid || head >= entry.eventHead {
-			entry.valid = true
-			entry.eventHead = head
-			entry.fileStamp = stamp
-			entry.active = active
-			entry.released = released
-			if anchorOK {
-				entry.anchorTS, entry.anchorKind = newTS, newKind
-			}
-		}
+		entry.valid = true
+		entry.file = file
+		entry.frontier = frontier
+		entry.active = active
+		entry.released = released
 		entry.mu.Unlock()
+		defaultObstacleCache.incremental.Add(1)
 		return active, released, nil
 	}
 
@@ -205,16 +219,13 @@ func readCrossTxCached(r *store.Reader) (map[string]Hold, map[string]string, err
 	if err != nil {
 		return nil, nil, err
 	}
-	anchorTS, anchorKind, anchorOK := obstacleAnchor(r, head)
 	entry.mu.Lock()
 	entry.valid = true
-	entry.eventHead = head
-	entry.fileStamp = stamp
+	entry.file = file
+	entry.frontier = frontier
 	entry.active = active
 	entry.released = released
-	if anchorOK {
-		entry.anchorTS, entry.anchorKind = anchorTS, anchorKind
-	}
 	entry.mu.Unlock()
+	defaultObstacleCache.fullRebuilds.Add(1)
 	return active, released, nil
 }

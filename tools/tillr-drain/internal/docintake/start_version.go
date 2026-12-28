@@ -71,36 +71,6 @@ var ContentVersionFullScans atomic.Int64
 
 type contentVersionsReadOnceKey struct{}
 
-type fileStatStamp struct {
-	exists  bool
-	size    int64
-	modNano int64
-}
-
-type storeFileStamp struct {
-	db  fileStatStamp
-	wal fileStatStamp
-}
-
-func statOneFile(path string) fileStatStamp {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fileStatStamp{}
-	}
-	return fileStatStamp{
-		exists:  true,
-		size:    info.Size(),
-		modNano: info.ModTime().UnixNano(),
-	}
-}
-
-func statStoreFiles(path string) storeFileStamp {
-	return storeFileStamp{
-		db:  statOneFile(path),
-		wal: statOneFile(path + "-wal"),
-	}
-}
-
 type contentTableStats struct {
 	itemCount        int64
 	maxItemUpdatedAt int64
@@ -117,7 +87,7 @@ type contentVersionsCacheEntry struct {
 	anchorSeq   int64
 	anchorTS    int64
 	anchorKind  string
-	fileStamp   storeFileStamp
+	file        os.FileInfo
 	stats       contentTableStats
 	hasStats    bool
 	versions    map[string]string // lightweight itemID -> sha256 hex only; never retains raw JSON blobs
@@ -284,27 +254,28 @@ func loadAllItemContentVersionsCached(r *store.Reader, schema VersionSchema) (ma
 
 	dataVersion, dvErr := r.DataVersion()
 	eventHead, ehErr := r.EventHeadSeq()
-	fileStamp := statStoreFiles(storePath)
+	file, fileErr := os.Stat(storePath)
 
 	entry.mu.Lock()
 	cached := entry.versions
-	cachedDV := entry.dataVersion
 	cachedHead := entry.eventHead
 	cachedAnchorSeq := entry.anchorSeq
 	cachedAnchorTS := entry.anchorTS
 	cachedAnchorKind := entry.anchorKind
-	cachedStamp := entry.fileStamp
+	cachedFile := entry.file
 	cachedStats := entry.stats
 	cachedHasStats := entry.hasStats
 	entry.mu.Unlock()
 
 	if cached != nil && dvErr == nil && ehErr == nil {
 		// Fast path 1: store did not move at all.
-		if dataVersion == cachedDV && eventHead == cachedHead && fileStamp == cachedStamp {
-			return cached, nil
+		if eventHead == cachedHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) {
+			if stats, ok := readContentTableStats(r); ok && stats == cachedStats {
+				return maps.Clone(cached), nil
+			}
 		}
 		// Fast path 2: new events were appended; verify no item content/criteria/edges/conflict changed.
-		if eventHead > cachedHead && cachedHasStats && sameEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
+		if eventHead > cachedHead && cachedFile != nil && fileErr == nil && os.SameFile(cachedFile, file) && cachedHasStats && sameEventAnchor(r, cachedAnchorSeq, cachedAnchorTS, cachedAnchorKind) {
 			if stats, ok := readContentTableStats(r); ok && stats == cachedStats {
 				if hasDelta, err := hasItemContentDeltaEvents(r, cachedHead); err == nil && !hasDelta {
 					anchorTS, anchorKind, anchorOK := readEventAnchor(r, eventHead)
@@ -312,7 +283,7 @@ func loadAllItemContentVersionsCached(r *store.Reader, schema VersionSchema) (ma
 					if entry.versions != nil && eventHead >= entry.eventHead {
 						entry.dataVersion = dataVersion
 						entry.eventHead = eventHead
-						entry.fileStamp = fileStamp
+						entry.file = file
 						if anchorOK {
 							entry.anchorSeq = eventHead
 							entry.anchorTS = anchorTS
@@ -337,7 +308,7 @@ func loadAllItemContentVersionsCached(r *store.Reader, schema VersionSchema) (ma
 		entry.versions = versions
 		entry.dataVersion = dataVersion
 		entry.eventHead = eventHead
-		entry.fileStamp = fileStamp
+		entry.file = file
 		entry.stats = stats
 		entry.hasStats = hasStats
 		if anchorOK {

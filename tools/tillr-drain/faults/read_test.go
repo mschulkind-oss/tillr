@@ -178,14 +178,23 @@ func TestReadItemFaultsCachingAndInvalidation(t *testing.T) {
 			defaultFaultCache.hits.Load(), defaultFaultCache.incremental.Load(), defaultFaultCache.fullRebuilds.Load())
 	}
 
-	// 3. Appending an unrelated event advances MAX(seq) without re-parsing faults.
+	// 3. Appending unrelated events and mutating/touching the WAL never re-fold faults.
 	appendEvent("drain.loop-pass", "loop", "loop-1", map[string]any{"pass": 1})
+	appendEvent("drain.checkpoint-not-restarted", "drain", "drain-1", map[string]any{"checkpoint": 1})
+	appendEvent("drain.quota-updated", "drain", "drain-1", map[string]any{"quota": 1})
+	walPath := s.Path() + "-wal"
+	if _, err := os.Stat(walPath); err == nil {
+		now := time.Now()
+		if err := os.Chtimes(walPath, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got = readAll()
 	if len(got) != 1 || got["item-1"].Detail != "initial" {
 		t.Fatalf("after unrelated event Read = %+v, want item-1", got)
 	}
 	if defaultFaultCache.hits.Load() != 2 || defaultFaultCache.fullRebuilds.Load() != 1 || defaultFaultCache.incremental.Load() != 0 {
-		t.Fatalf("counters after unrelated event = hits:%d inc:%d full:%d, want 2/0/1",
+		t.Fatalf("counters after unrelated events/WAL touch = hits:%d inc:%d full:%d, want 2/0/1",
 			defaultFaultCache.hits.Load(), defaultFaultCache.incremental.Load(), defaultFaultCache.fullRebuilds.Load())
 	}
 
