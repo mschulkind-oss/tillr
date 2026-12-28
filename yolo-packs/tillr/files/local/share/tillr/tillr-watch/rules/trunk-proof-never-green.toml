@@ -1,31 +1,26 @@
-# Cold-start never-green visibility: when a repository has no refs/tillr/green
-# yet, trunk-proof-lag (lag_behind) stays quiet because there is no follower
-# ref to measure lag from. Alert immediately when a rolling proof check fails
-# or a rolling proof ends red while refs/tillr/green is unset, naming the
-# failing check(s), failure summary, and active fixer ID (if any).
+# Report the current trunk verdict from the canonical check-watermark snapshot.
+# A missing or moved tip remains unproved; historical runner events are not proof.
 [[rule]]
 id = "trunk-proof-never-green"
 scope = "charter:git-lean"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.heavy-progress"]
-projections = ["git_refs:refs/tillr/green"]
+projections = ["check_watermarks:refs/heads/main"]
 
 [rule.when]
-group_by = "global"
+group_by = "check_id"
 pattern = "predicate_match"
-match = 'git.ref("refs/tillr/green") == "" and event.kind == "drain.heavy-progress" and ((event.phase == "progress" and event.outcome == "fail") or (event.phase == "ended" and event.outcome == "red"))'
-clear_when = 'git.ref("refs/tillr/green") != "" or (event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "green")'
+match = 'check.id == "trunk" and check.status == "red"'
 
 [rule.guidance]
-summary = "Cold-start trunk proof has no refs/tillr/green yet and failed on {{event.tip_sha}} (check: {{event.check_id}}, failing: {{event.failing_checks}}, summary: {{event.failure_summary}}, fixer: {{event.fixer_id}})."
+summary = "The current trunk tip is {{check.status}} in the canonical check-watermark record."
 check = [
-  "Inspect the failing check(s) ({{event.check_id}} / {{event.failing_checks}}) on {{event.tip_sha}} and active fixer {{event.fixer_id}}.",
-  "Check .git/tillr-gate/heavy.json, .tillr/items/.rolling/logs/{{event.tip_sha}}, and tillr drain why.",
+  "Inspect .git/tillr-gate/check-watermarks.json and the current trunk tip.",
+  "Check .git/tillr-gate/heavy.json and tillr drain why for current runner state.",
 ]
 do = [
-  "Ensure a scoped fixer-main-* item is filed and advancing for the failing check(s) so refs/tillr/green can be established.",
+  "Resolve the missing or red proof so the current trunk tip receives a canonical green verdict.",
 ]
 
 [rule.delivery]

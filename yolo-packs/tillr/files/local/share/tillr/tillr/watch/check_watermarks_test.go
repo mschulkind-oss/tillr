@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,6 +99,50 @@ func checkMarksJSON(now time.Time, commits []string) string {
 "go-a":{"check_id":"go-a","status":"red","red_since_commit":"` + commits[0] + `","red_since_at":"` + ago(45*time.Minute) + `","effective_reads":["tools/a"],"fixer_item":"fixer-main-abc"},
 "go-b":{"check_id":"go-b","status":"green","green_commit":"` + commits[0] + `","effective_reads":["tools/b"]},
 "go-w":{"check_id":"go-w","status":"red","red_since_commit":"` + commits[0] + `","red_since_at":"` + ago(10*time.Minute) + `","effective_reads":["."]}}}`
+}
+
+func TestParseCheckWatermarksCanonicalTrunkVerdict(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	root, commits := checkMarksRepo(t, now)
+	cache := &gitCache{}
+	parse := func(body, tip string) (checkWatermarksFact, error) {
+		t.Helper()
+		writeWatermarks(t, root, body)
+		return cache.parseCheckWatermarks(context.Background(), root, filepath.Join(root, ".git", "tillr-gate", checkWatermarksFile), tip, nil, nil)
+	}
+	base := `{"version":1,"checks":{},"trunk":%s}`
+	green, err := parse(fmt.Sprintf(base, `{"tip_sha":"`+commits[3]+`","green_sha":"`+commits[3]+`","green":true}`), commits[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark, _ := green.mark("trunk"); mark.status != "green" {
+		t.Fatalf("current tip verdict = %q, want green", mark.status)
+	}
+	redSince := now.Add(-42 * time.Minute).Format(time.RFC3339)
+	red, err := parse(fmt.Sprintf(base, `{"tip_sha":"`+commits[3]+`","green_sha":"`+commits[0]+`","green":false,"red_since_at":"`+redSince+`"}`), commits[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark, _ := red.mark("trunk"); mark.status != "red" || mark.redMinutes(now) != 42 {
+		t.Fatalf("current tip red verdict = %+v, want red for 42m", mark)
+	}
+	moved, err := parse(fmt.Sprintf(base, `{"tip_sha":"`+commits[0]+`","green_sha":"`+commits[0]+`","green":true}`), commits[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark, _ := moved.mark("trunk"); mark.status != "unproved" {
+		t.Fatalf("moved-tip verdict = %q, want unproved", mark.status)
+	}
+	missing, err := parse(`{"version":1,"checks":{}}`, commits[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mark, _ := missing.mark("trunk"); mark.status != "unproved" {
+		t.Fatalf("missing trunk record verdict = %q, want unproved", mark.status)
+	}
+	if _, err := parse(`{"version":1,"checks":[`, commits[3]); err == nil {
+		t.Fatal("corrupt watermark file parsed successfully")
+	}
 }
 
 func TestCheckWatermarksLaggingChecksPlaceholder(t *testing.T) {

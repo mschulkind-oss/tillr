@@ -57,6 +57,9 @@ func (p gitRuleFacts) forSubject(_ string) (lookup func(projectionOperand) any, 
 		if op.name == "git.ref" {
 			return p.git.refs[op.ref].value
 		}
+		if strings.HasPrefix(op.name, "trunk.") {
+			return p.git.trunkValues()[op.name]
+		}
 		if p.extra != nil {
 			return p.extra[op.name]
 		}

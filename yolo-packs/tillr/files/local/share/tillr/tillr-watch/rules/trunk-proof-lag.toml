@@ -27,7 +27,7 @@ pattern = "lag_behind"
 leader = "refs/heads/main"
 follower = "refs/tillr/green"
 threshold_duration = "95m"
-reopen_when = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red"'
+reopen_when = 'event.kind == "drain.heavy-progress" and event.phase == "ended" and event.outcome == "red" and not trunk.green'
 
 [rule.guidance]
 summary = "The trunk has been unproved for {{elapsed}} ({{count}} commits ahead of the last green proof, {{follower_short}}..{{leader_short}}). Lagging checks: {{lagging_checks}}."

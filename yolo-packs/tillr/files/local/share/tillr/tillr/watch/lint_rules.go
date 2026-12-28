@@ -1107,6 +1107,12 @@ func lintRuleExpr(whenMap map[string]any, key string, required bool, groupBy str
 			} else if groupBy != "check_id" || !readsCheckWatermarks(reads.Projections) {
 				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: %s requires group_by = \"check_id\" and check_watermarks:<ref> in reads.projections", key, op.name))
 			}
+		case strings.HasPrefix(op.name, "trunk."):
+			if !slices.Contains(validTrunkOperands, op.name) {
+				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: unknown trunk operand %s", key, op.name))
+			} else if !readsCheckWatermarks(reads.Projections) {
+				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: %s requires check_watermarks:<ref> in reads.projections", key, op.name))
+			}
 		case strings.HasPrefix(op.name, "charter."):
 			switch op.name {
 			case "charter.name", "charter.ready", "charter.blocked", "charter.closed", "charter.states", "charter.finished":

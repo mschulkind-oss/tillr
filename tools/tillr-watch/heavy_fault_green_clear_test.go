@@ -78,13 +78,24 @@ func TestDrainHeavyFaultClearsOnGreenLiveTipProof(t *testing.T) {
 		}
 		return p
 	}
+	// A current-tip fault remains open when a delayed green arrives for an older tip.
+	now = now.Add(time.Minute)
+	appendEvent("drain.heavy-fault", tipB, map[string]string{"tip_sha": tipB, "detail": "current tip fault"})
+	if got := openSubjects(); len(got) != 2 {
+		t.Fatalf("want old and current-tip episodes open, got %v", got)
+	}
+	appendEvent("drain.heavy-progress", tipA, progress("ended", "green", tipA, tipB))
+	if got := openSubjects(); len(got) != 2 {
+		t.Fatalf("delayed old-tip green must not clear current-tip fault, got %v", got)
+	}
+
 	// Red, mismatched trunk, and missing trunk_sha must not clear.
 	now = now.Add(time.Minute)
 	appendEvent("drain.heavy-progress", tipB, progress("ended", "red", tipB, tipB))
 	appendEvent("drain.heavy-progress", tipB, progress("ended", "green", tipB, tipA))
 	appendEvent("drain.heavy-progress", tipB, progress("ended", "green", tipB, ""))
-	if got := openSubjects(); len(got) != 1 {
-		t.Fatalf("red or mismatched proofs cleared the episode: %v", got)
+	if got := openSubjects(); len(got) != 2 {
+		t.Fatalf("red or mismatched proofs cleared an episode: %v", got)
 	}
 
 	// A green ended proof of the live trunk tip clears it.

@@ -830,12 +830,26 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 	tree := gitAt(now, "", "mktree")
 	tip := gitAt(now, "tip", "commit-tree", tree)
 	gitAt(now, "", "update-ref", "refs/heads/main", tip)
-
-	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
-	if err != nil {
-		t.Fatal(err)
+	writeTrunkWatermark := func(tipSHA, greenSHA string, green bool) {
+		t.Helper()
+		trunk := map[string]any{"tip_sha": tipSHA, "green_sha": greenSHA, "green": green}
+		if !green {
+			trunk["red_since_at"] = now.UTC().Format(time.RFC3339)
+		}
+		body, err := json.Marshal(map[string]any{"version": 1, "checks": map[string]any{}, "trunk": trunk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, ".git", "tillr-gate"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".git", "tillr-gate", "check-watermarks.json"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Cleanup(func() { s.Close() })
+	writeTrunkWatermark(tip, tip, true)
+
+	s := gitLeanStore(t)
 
 	e := watch.Evaluator{
 		Store: s,
@@ -872,8 +886,8 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 		t.Fatalf("initial pending = (%+v, %v), want empty", notices, err)
 	}
 
-	// 2. Cold-start check failure while refs/tillr/green is unset opens a foreground alert
-	// naming the check, failure summary, and active fixer ID (none).
+	// 2. The canonical current-tip red verdict opens the foreground alert.
+	writeTrunkWatermark(tip, "", false)
 	appendProgress(now.Add(time.Minute), wire.HeavyProgressFact{
 		TipSHA:         tip,
 		Phase:          "progress",
@@ -891,7 +905,7 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 		t.Fatalf("notices after cold-start check fail = (%+v, %v)", notices, err)
 	}
 	summary := notices[0].Bundle.Guidance.Summary
-	for _, want := range []string{tip, "lint-ci", "unused import in main.go", "none"} {
+	for _, want := range []string{"red", "canonical check-watermark"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary %q missing %q", summary, want)
 		}
@@ -915,7 +929,8 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 		t.Fatalf("open alerts after ended red = (%+v, %v), want 1", st.Alerts, err)
 	}
 
-	// 4. Setting refs/tillr/green and ending green clears the cold-start alert.
+	// 4. A canonical green verdict clears the alert; the green ref alone is not authoritative.
+	writeTrunkWatermark(tip, tip, true)
 	gitAt(now.Add(time.Minute), "", "update-ref", "refs/tillr/green", tip)
 	appendProgress(now.Add(time.Minute), wire.HeavyProgressFact{
 		TipSHA:  tip,
@@ -931,9 +946,10 @@ func TestTrunkProofNeverGreenRule(t *testing.T) {
 		t.Fatalf("open alerts after green = (%+v, %v), want 0", st.Alerts, err)
 	}
 
-	// 5. Once refs/tillr/green is set, a subsequent red check does not trigger trunk-proof-never-green.
+	// 5. A subsequent tip without a matching canonical verdict remains unproved.
 	tip2 := gitAt(now.Add(2*time.Minute), "tip2", "commit-tree", tree, "-p", tip)
 	gitAt(now.Add(2*time.Minute), "", "update-ref", "refs/heads/main", tip2)
+	writeTrunkWatermark(tip, tip, true)
 	appendProgress(now.Add(2*time.Minute), wire.HeavyProgressFact{
 		TipSHA:         tip2,
 		Phase:          "progress",

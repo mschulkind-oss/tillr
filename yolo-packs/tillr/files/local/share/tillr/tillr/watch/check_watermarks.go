@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -48,7 +49,7 @@ func (m checkMark) overlapping() int64 { return int64(len(m.matching)) }
 // the file does not exist, which is an empty ledger and not a fault.
 type checkWatermarksFact struct {
 	recorded bool
-	checks   []checkMark // sorted by id
+	checks   []checkMark // sorted by id; includes the canonical trunk verdict as id "trunk"
 }
 
 func (f checkWatermarksFact) mark(id string) (checkMark, bool) {
@@ -97,7 +98,7 @@ func (c *gitCache) readCheckWatermarks(ctx context.Context, root, commonDir, ref
 	path := filepath.Join(commonDir, "tillr-gate", checkWatermarksFile)
 	st, err := os.Stat(path)
 	if os.IsNotExist(err) {
-		return checkWatermarksFact{}, nil
+		return checkWatermarksFact{checks: []checkMark{{id: "trunk", status: "unproved"}}}, nil
 	}
 	if err != nil {
 		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", err}
@@ -120,22 +121,33 @@ func (c *gitCache) parseCheckWatermarks(ctx context.Context, root, path, refOID 
 	if err != nil {
 		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", err}
 	}
-	var payload struct {
-		Checks map[string]struct {
-			CheckID        string    `json:"check_id"`
-			Status         string    `json:"status"`
-			GreenCommit    string    `json:"green_commit"`
-			RedSinceCommit string    `json:"red_since_commit"`
-			RedSinceAt     time.Time `json:"red_since_at"`
-			EffectiveReads []string  `json:"effective_reads"`
-			FixerItem      string    `json:"fixer_item"`
-		} `json:"checks"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(&payload); err != nil {
+	var payload heavy.CheckWatermarks
+	if err := json.Unmarshal(raw, &payload); err != nil {
 		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", err}
 	}
+	if payload.Version != heavy.CheckWatermarksVersion || payload.Checks == nil {
+		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", fmt.Errorf("invalid version or checks map")}
+	}
 	fact := checkWatermarksFact{recorded: true}
+	t := payload.Trunk
+	emptyTrunk := t.TipSHA == "" && t.GreenSHA == "" && !t.Green && t.RedSinceAt.IsZero() && len(t.FailingChecks) == 0
+	if !emptyTrunk && (t.TipSHA == "" || t.GreenSHA == "" && t.Green || t.Green && !t.RedSinceAt.IsZero() || t.Green && len(t.FailingChecks) != 0) {
+		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", fmt.Errorf("invalid trunk record")}
+	}
+	if !t.RedSinceAt.IsZero() && t.RedSinceAt.Location() != time.UTC || !slices.IsSorted(t.FailingChecks) {
+		return checkWatermarksFact{}, unreadableProjection{"check_watermarks", fmt.Errorf("invalid trunk record ordering or timestamp")}
+	}
+	trunkStatus := "unproved"
+	redSinceAt := time.Time{}
+	if t.TipSHA != "" && t.TipSHA == refOID {
+		if t.Green {
+			trunkStatus = "green"
+		} else {
+			trunkStatus = "red"
+			redSinceAt = t.RedSinceAt
+		}
+	}
+	fact.checks = append(fact.checks, checkMark{id: "trunk", status: trunkStatus, redSinceAt: redSinceAt})
 	ids := make([]string, 0, len(payload.Checks))
 	for key := range payload.Checks {
 		ids = append(ids, key)
@@ -255,7 +267,7 @@ func (f checkWatermarksFact) allMatching() []string {
 func formatLaggingChecks(f checkWatermarksFact, now time.Time) string {
 	var parts []string
 	for _, m := range f.checks {
-		if m.status == "green" && m.overlapping() == 0 {
+		if m.id == "trunk" || m.status == "green" && m.overlapping() == 0 {
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("%s (status %s, red %sm, %s overlapping landings)", m.id, m.status,
@@ -301,6 +313,20 @@ func (m checkMark) lookup(now time.Time) func(projectionOperand) any {
 }
 
 var validCheckOperands = []string{"check.id", "check.status", "check.red_minutes", "check.overlapping_landings", "check.fixer_item"}
+var validTrunkOperands = []string{"trunk.status", "trunk.green", "trunk.red", "trunk.unproved"}
+
+func trunkValues(f checkWatermarksFact) map[string]any {
+	m, ok := f.mark("trunk")
+	if !ok {
+		m.status = "unproved"
+	}
+	return map[string]any{
+		"trunk.status":   m.status,
+		"trunk.green":    m.status == "green",
+		"trunk.red":      m.status == "red",
+		"trunk.unproved": m.status == "unproved",
+	}
+}
 
 // filterCheckMarksToLandings keeps only commits the store recorded as landed,
 // so overlapping_landings counts landings and not direct pushes. A store

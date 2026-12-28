@@ -799,6 +799,9 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 		case "git.ref":
 			return p.git.refs[op.ref].value
 		default:
+			if strings.HasPrefix(op.name, "trunk.") {
+				return p.git.trunkValues()[op.name]
+			}
 			return p.charter[op.name]
 		}
 		if !column.Valid {

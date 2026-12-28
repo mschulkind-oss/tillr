@@ -443,6 +443,18 @@ type gitSnapshot struct {
 	checkMarks  map[string]projectionFact[checkWatermarksFact]
 }
 
+func (g gitSnapshot) trunkValues() map[string]any {
+	refs := make([]string, 0, len(g.checkMarks))
+	for ref := range g.checkMarks {
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	if len(refs) == 0 || g.checkMarks[refs[0]].err != nil {
+		return trunkValues(checkWatermarksFact{})
+	}
+	return trunkValues(g.checkMarks[refs[0]].value)
+}
+
 func (r Rule) gitRefs() []string {
 	var refs []string
 	bareGitRefs := false
@@ -768,6 +780,7 @@ type lagCondition struct {
 	count                  int64
 	elapsed                time.Duration
 	leaderOID, followerOID string
+	trunkStatus            string
 	reopenEvent            *observation
 	// laggingChecks is the {{lagging_checks}} text; empty unless the rule reads check_watermarks.
 	laggingChecks string
@@ -789,12 +802,15 @@ func deriveLag(r Rule, g gitSnapshot, now time.Time) (*condition, error) {
 			return nil, marks.err
 		}
 		lag.laggingChecks = formatLaggingChecks(marks.value, now)
+		if trunk, ok := marks.value.mark("trunk"); ok {
+			lag.trunkStatus = trunk.status
+		}
 	}
 	return &condition{lag: lag}, nil
 }
 
 func (l lagCondition) fires(w When) bool {
-	if l.count == 0 {
+	if l.count == 0 || l.trunkStatus == "green" {
 		return false
 	}
 	commits := w.ThresholdCommits != 0 && l.count >= w.ThresholdCommits

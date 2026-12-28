@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,25 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
+
+func writeCanonicalTrunkVerdict(t *testing.T, root string, green bool, at time.Time) {
+	t.Helper()
+	tip := gitIn(t, root, "rev-parse", "refs/heads/main")
+	trunk := map[string]any{"tip_sha": tip, "green_sha": tip, "green": green}
+	if !green {
+		trunk["red_since_at"] = at.UTC().Format(time.RFC3339)
+	}
+	body, err := json.Marshal(map[string]any{"version": 1, "checks": map[string]any{}, "trunk": trunk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".git", "tillr-gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "tillr-gate", "check-watermarks.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestTrunkRedNoRepairRule(t *testing.T) {
 	const ruleID = "trunk-red-no-repair"
@@ -35,11 +55,9 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 	openEvaluator := func(t *testing.T, t0 time.Time) (*store.Store, *watch.Evaluator, *time.Time) {
 		t.Helper()
 		ctx := context.Background()
-		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { s.Close() })
+		root := emptyGitRoot(t)
+		writeCanonicalTrunkVerdict(t, root, false, t0)
+		s := gitLeanStore(t)
 		// tillr-item owns this column; the watch-only test schema does not carry it.
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`ALTER TABLE items ADD COLUMN trunk_repair INTEGER NOT NULL DEFAULT 0`)
@@ -50,6 +68,7 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 		now := t0
 		e := &watch.Evaluator{
 			Store: s,
+			Root:  root,
 			Rules: []watch.Rule{rule},
 			Clock: func() time.Time { return now },
 		}
@@ -143,8 +162,8 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if nonWatchEventCount != 2 || itemCount != 0 {
-			t.Fatalf("expected no autonomous remedies (nonWatchEvents=2 items=0), got nonWatchEvents=%d items=%d", nonWatchEventCount, itemCount)
+		if nonWatchEventCount != 3 || itemCount != 0 {
+			t.Fatalf("expected no autonomous remedies (nonWatchEvents=3 items=0), got nonWatchEvents=%d items=%d", nonWatchEventCount, itemCount)
 		}
 	})
 
@@ -301,7 +320,7 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 			"phase": "ended", "outcome": "cancelled", "tip_sha": "red3",
 		})
 		// Reload the evaluator with the same store as on watcher restart.
-		e = &watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return *now }}
+		e = &watch.Evaluator{Store: s, Root: e.Root, Rules: []watch.Rule{rule}, Clock: func() time.Time { return *now }}
 		notices = pendingAt(t, e, now, t0.Add(14*time.Minute))
 		if len(notices) != 1 || notices[0].AlertID != alertID {
 			t.Fatalf("filing, failed revert or cancelled proof changed the existing notice: %+v", notices)
@@ -328,6 +347,7 @@ func TestTrunkRedNoRepairRule(t *testing.T) {
 		if notices := pendingAt(t, e, now, t1.Add(10*time.Minute)); len(notices) != 1 {
 			t.Fatalf("expected 1 notice at 10m, got %+v", notices)
 		}
+		writeCanonicalTrunkVerdict(t, e.Root, true, t1.Add(11*time.Minute))
 		appendEvent(t, s, "drain.heavy-progress", "commit", "green6", t1.Add(11*time.Minute), map[string]any{
 			"phase":   "ended",
 			"outcome": "green",

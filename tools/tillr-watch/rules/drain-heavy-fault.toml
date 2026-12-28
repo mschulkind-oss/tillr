@@ -1,6 +1,5 @@
-# The 2026-11-21 request called for notice when a heavy runner attempt faults
-# before producing a verdict. Read drain.heavy-fault events from the last hour,
-# grouped by tip commit. A green ended proof of the live trunk tip clears every open tip episode.
+# Read recent runner faults grouped by tip. Only a green ending for the live trunk
+# tip clears episodes; a delayed proof whose tip differs from trunk_sha cannot.
 [[rule]]
 id = "drain-heavy-fault"
 scope = "core"
