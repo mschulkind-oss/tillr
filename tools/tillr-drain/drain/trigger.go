@@ -404,7 +404,7 @@ func (l *Loop) signalAllCoordinatorFallbackWakes() {
 // the notification only reflected telemetry or another no-op reconciliation.
 // A real store/ref change makes idleUnchanged false and the next pass runs at once.
 func (l *Loop) idleTriggerUnchanged(ctx context.Context) bool {
-	return l.idleState != nil && l.idleUnchanged(ctx, l.cfg.Now().UTC())
+	return l.idleState != nil && l.idleUnchangedIn(ctx, l.cfg.Now().UTC(), "trigger")
 }
 
 // leasedTriggerUnchanged is the active-lease counterpart of idleTriggerUnchanged.

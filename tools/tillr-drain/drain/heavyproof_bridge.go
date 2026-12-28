@@ -32,6 +32,7 @@ const (
 func RevertItemID(sha string) string                  { return heavyproof.RevertItemID(sha) }
 func DisableItemID(tip string) string                 { return heavyproof.DisableItemID(tip) }
 func heavyStatusLine(s HeavyStatus) string            { return heavyproof.HeavyStatusLine(s) }
+func heavyStatusProofKey(s HeavyStatus) string        { return heavyproof.HeavyStatusProofKey(s) }
 func heavyIDs(c []HeavyCheck) []string                { return heavyproof.HeavyIDs(c) }
 func legacyLogTail(path string) string                { return heavyproof.LegacyLogTail(path) }
 func disabledByRun(run HeavyRun) []heavy.DisabledTest { return heavyproof.DisabledByRun(run) }

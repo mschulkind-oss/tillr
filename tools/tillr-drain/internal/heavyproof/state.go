@@ -46,7 +46,7 @@ type State struct {
 	RedSelectorReconciliations map[string]bool
 	// SuppressionLogged deduplicates heavy suppression messages by tip. Guarded by Mu.
 	SuppressionLogged map[string]bool
-	// LastStatus is the pass-owned status; cap zero still reports distance from green.
+	// LastStatus is the proof key (HeavyStatusProofKey) of the last status logged; cap zero still reports distance from green.
 	LastStatus string
 	// RevertTipPoll optionally shortens the revert gate's trunk poll interval (tests).
 	RevertTipPoll time.Duration

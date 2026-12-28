@@ -225,3 +225,146 @@ func TestReadForItemsScopedCacheCallerMutationDoesNotCorruptCache(t *testing.T) 
 		t.Fatalf("cache hit after warm caller mutation = %+v, want original hold", again)
 	}
 }
+
+func appendScopedEvent(t *testing.T, st *store.Store, e event.Event) {
+	t.Helper()
+	if err := event.Register(e.Kind, "faults-test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Append(e)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Telemetry and quota events never change a scoped answer, so appending them must keep
+// the entry: the read is a cache hit and makes no event-log query.
+func TestReadForItemsScopedCacheIgnoresUnrelatedEvents(t *testing.T) {
+	for _, kind := range []string{"drain.checkpoint-not-restarted", "drain.quota-updated"} {
+		t.Run(kind, func(t *testing.T) {
+			scopedFaultCache.reset()
+			ctx := context.Background()
+			st := initScopedCacheStore(t, ctx, filepath.Join(t.TempDir(), "state.db"))
+			defer st.Close()
+			appendScopedFaultEvent(t, st, HeldKind, "item-a", Hold{ItemID: "item-a", RunID: "run-a", Reason: "dirty-worktree", Detail: "held"})
+			ro, err := store.OpenRead(ctx, st.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ro.Close()
+
+			scope := []string{"item-a"}
+			first := readScopedFaults(t, ro, scope, nil)
+			appendScopedEvent(t, st, event.Event{At: time.UnixMilli(2), Kind: kind, ObjectType: "drain", Payload: json.RawMessage(`{}`)})
+
+			hitsBefore := scopedFaultCache.hits.Load()
+			eventLogsBefore := store.EventLogReads()
+			got := readScopedFaults(t, ro, scope, nil)
+			if !reflect.DeepEqual(got, first) {
+				t.Fatalf("ReadForItems after %s = %+v, want %+v", kind, got, first)
+			}
+			if n := scopedFaultCache.hits.Load() - hitsBefore; n != 1 {
+				t.Fatalf("ReadForItems after %s hits = %d, want 1 (no re-fold)", kind, n)
+			}
+			if n := store.EventLogReads() - eventLogsBefore; n != 0 {
+				t.Fatalf("ReadForItems after %s made %d event-log queries, want 0", kind, n)
+			}
+		})
+	}
+}
+
+// Every kind Fold reads must invalidate the entry at once: the next read is a miss and
+// shows the new fault state.
+func TestReadForItemsScopedCacheInvalidatesOnFaultFrontierKinds(t *testing.T) {
+	dirtyCheck := func(t *testing.T, st *store.Store) {
+		t.Helper()
+		raw := json.RawMessage(`{"clean":false,"runs":[{"item_id":"item-a","run_id":"run-a","lane_id":"lane-a","head_sha":"abc"}],"first_violation":{"kind":"tree","target":"x","detail":"dirty"}}`)
+		objectID := "boundary"
+		appendScopedEvent(t, st, event.Event{At: time.UnixMilli(2), Kind: "boundary.check", ObjectType: "boundary", ObjectID: &objectID, Payload: raw})
+	}
+	cases := []struct {
+		name    string
+		append  func(t *testing.T, st *store.Store)
+		wantHas bool
+	}{
+		{"hold", func(t *testing.T, st *store.Store) {
+			appendScopedFaultEvent(t, st, HeldKind, "item-a", Hold{ItemID: "item-a", RunID: "run-a", Reason: "stage-failed", Detail: "new hold"})
+		}, true},
+		{"clear", func(t *testing.T, st *store.Store) {
+			appendScopedFaultEvent(t, st, ClearedKind, "item-a", Hold{Reason: "dirty-worktree"})
+		}, false},
+		{"dirty boundary check", dirtyCheck, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scopedFaultCache.reset()
+			ctx := context.Background()
+			st := initScopedCacheStore(t, ctx, filepath.Join(t.TempDir(), "state.db"))
+			defer st.Close()
+			appendScopedFaultEvent(t, st, HeldKind, "item-a", Hold{ItemID: "item-a", RunID: "run-a", Reason: "dirty-worktree", Detail: "held"})
+			ro, err := store.OpenRead(ctx, st.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ro.Close()
+
+			scope := []string{"item-a"}
+			readScopedFaults(t, ro, scope, nil)
+			tc.append(t, st)
+
+			hitsBefore := scopedFaultCache.hits.Load()
+			got := readScopedFaults(t, ro, scope, nil)
+			if n := scopedFaultCache.hits.Load() - hitsBefore; n != 0 {
+				t.Fatalf("read after %s hit the stale entry %d times, want 0", tc.name, n)
+			}
+			_, has := got["item-a"]
+			if has != tc.wantHas {
+				t.Fatalf("read after %s has item-a = %v (%+v), want %v", tc.name, has, got, tc.wantHas)
+			}
+		})
+	}
+}
+
+// The projection evicts an item's holds when an item-named event arrives after the item is
+// terminal. That eviction is not a fault kind, so the cached hold must not survive it.
+func TestReadForItemsScopedCacheDropsHoldAfterItemTurnsTerminal(t *testing.T) {
+	scopedFaultCache.reset()
+	ctx := context.Background()
+	st := initScopedCacheStore(t, ctx, filepath.Join(t.TempDir(), "state.db"))
+	defer st.Close()
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id, state) VALUES ('item-a', 'open')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendScopedFaultEvent(t, st, HeldKind, "item-a", Hold{ItemID: "item-a", RunID: "run-a", Reason: "dirty-worktree", Detail: "held"})
+	ro, err := store.OpenRead(ctx, st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	scope := []string{"item-a"}
+	if got := readScopedFaults(t, ro, scope, nil); len(got) != 1 {
+		t.Fatalf("cold ReadForItems = %+v, want item-a", got)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = 'item-a'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	itemID := "item-a"
+	appendScopedEvent(t, st, event.Event{At: time.UnixMilli(2), Kind: "item.note", ObjectType: "item", ObjectID: &itemID, Payload: json.RawMessage(`{}`)})
+
+	hitsBefore := scopedFaultCache.hits.Load()
+	if got := readScopedFaults(t, ro, scope, nil); len(got) != 0 {
+		t.Fatalf("ReadForItems after item turned terminal = %+v, want empty", got)
+	}
+	if n := scopedFaultCache.hits.Load() - hitsBefore; n != 0 {
+		t.Fatalf("ReadForItems after item turned terminal hit the stale entry %d times, want 0", n)
+	}
+}

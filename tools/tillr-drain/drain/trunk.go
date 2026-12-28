@@ -2224,9 +2224,9 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 			return err
 		}
 		line := heavyStatusLine(status)
-		if line != l.heavyState.LastStatus {
+		if key := heavyStatusProofKey(status); key != l.heavyState.LastStatus {
 			l.reportf("loop: %s\n", line)
-			l.heavyState.LastStatus = line
+			l.heavyState.LastStatus = key
 		}
 		return l.startHeavy(ctx, mainSHA)
 	}
