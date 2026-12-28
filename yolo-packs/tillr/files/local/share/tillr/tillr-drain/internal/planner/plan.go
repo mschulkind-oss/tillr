@@ -6908,22 +6908,25 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 				end = len(itemIDs)
 			}
 			batch := itemIDs[start:end]
-			args := make([]any, len(batch))
-			for i, id := range batch {
-				args[i] = id
+			args := make([]any, 0, len(batch)+3)
+			args = append(args, run.StateExited, run.StateFailedToStart, run.StateTimedOut)
+			for _, id := range batch {
+				args = append(args, id)
 			}
 			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-			rows, err := r.Query(`SELECT run_id FROM runs WHERE item_id IN (`+placeholders+`)`, args...)
+			rows, err := r.Query(`SELECT run_id, state FROM runs WHERE state NOT IN (?,?,?) AND item_id IN (`+placeholders+`)`, args...)
 			if err != nil {
 				return nil, err
 			}
 			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
+				var id, state string
+				if err := rows.Scan(&id, &state); err != nil {
 					rows.Close()
 					return nil, err
 				}
-				add(id)
+				if !runhistory.TerminalRunStates[state] {
+					add(id)
+				}
 			}
 			if err := rows.Err(); err != nil {
 				rows.Close()
@@ -7029,7 +7032,8 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 		}
 	}
 	if dispatchOnly {
-		return out, nil
+		active, err := filterActiveRunIDs(r, out)
+		return active, err
 	}
 	lRows, err := r.Query(`SELECT run_id FROM lanes WHERE run_id IS NOT NULL AND run_id != ''`)
 	if err != nil && !strings.Contains(err.Error(), "no such table: lanes") {
@@ -7113,7 +7117,55 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 			wRows.Close()
 		}
 	}
+	out, err = filterActiveRunIDs(r, out)
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// filterActiveRunIDs removes terminal run rows discovered through dispatch or
+// judge event fallbacks, keeping the planner's input-decision frontier bounded.
+func filterActiveRunIDs(r *store.Reader, runIDs []string) ([]string, error) {
+	if r == nil || len(runIDs) == 0 {
+		return runIDs, nil
+	}
+	terminal := make(map[string]bool, len(runIDs))
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := min(start+chunk, len(runIDs))
+		batch := runIDs[start:end]
+		args := make([]any, 0, len(batch)+3)
+		args = append(args, run.StateExited, run.StateFailedToStart, run.StateTimedOut)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT run_id FROM runs WHERE state IN (?,?,?) AND run_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			terminal[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	active := make([]string, 0, len(runIDs))
+	for _, id := range runIDs {
+		if !terminal[id] {
+			active = append(active, id)
+		}
+	}
+	return active, nil
 }
 func readNodeAttemptMaxes(r *store.Reader) (map[string]int, error) {
 	rows, err := r.Query(`SELECT n.item_id, MAX(n.attempt) FROM node_runs n
