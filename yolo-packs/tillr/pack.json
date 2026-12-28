@@ -2,19 +2,80 @@
   "name": "tillr",
   "description": "The tillr toolset: the `tillr*` binaries (including the Flapboard ticket adapter) and `statemap` on PATH built by yolo from the Go source this pack ships, a dated snapshot of tillr's design documentation under ~/.local/share/tillr/docs, the seven-step loop skill, the whale attended-drain skill, the skill for reading the designs from another repository, the `statemap` authoring and CI-wiring skill, and the AutoQA design-review handoff.",
   "contributes": [
-    // The toolset's Go tree, delivered whole to ~/.local/share/tillr/<module>. It is a
-    // GENERATED copy of tools/tillr* in this repository, produced by
-    // `just pack-sync` and guarded against divergence by `just pack-sync-test`. The
-    // pack ships source and never a compiled artifact: each `program` below names the
-    // module it builds in this tree (`build`, run with the tree as its working directory)
-    // and the binary it runs (`run`, relative to the tree).
-    //
-    // The shared library module `tillr` is part of the tree because the twelve binaries
-    // resolve it through relative `replace` paths in their go.mod files.
+    // Runtime and documentation assets staged into ~/.local/share/tillr/.
+    // The Go module trees in files/local/share/tillr/<module> are NOT staged into the
+    // home directory: each `program` below builds directly from the pack source tree via
+    // `"via": "pack"` (`just pack-sync` keeps the mirror current, `just pack-sync-test`
+    // checks parity). Only docs, workflows, examples, and module READMEs are staged.
     {
       "kind": "files",
-      "from": "files/local/share/tillr",
-      "into": ".local/share/tillr"
+      "from": "files/local/share/tillr/docs",
+      "into": ".local/share/tillr/docs"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/workflows",
+      "into": ".local/share/tillr/workflows"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr/examples",
+      "into": ".local/share/tillr/tillr/examples"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr/definition/README.md",
+      "into": ".local/share/tillr/tillr/definition/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-loop/README.md",
+      "into": ".local/share/tillr/tillr-loop/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-store/README.md",
+      "into": ".local/share/tillr/tillr-store/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-item/README.md",
+      "into": ".local/share/tillr/tillr-item/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-run/README.md",
+      "into": ".local/share/tillr/tillr-run/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-drain/README.md",
+      "into": ".local/share/tillr/tillr-drain/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-gate/README.md",
+      "into": ".local/share/tillr/tillr-gate/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-land/README.md",
+      "into": ".local/share/tillr/tillr-land/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-view/README.md",
+      "into": ".local/share/tillr/tillr-view/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-cli/README.md",
+      "into": ".local/share/tillr/tillr-cli/README.md"
+    },
+    {
+      "kind": "files",
+      "from": "files/local/share/tillr/tillr-trace/README.md",
+      "into": ".local/share/tillr/tillr-trace/README.md"
     },
     // Pi interactive status widget, wired exclusively to `tillr-view statusline --json`
     // (never touching `.tillr/state.db` directly). Pi auto-loads ~/.pi/agent/extensions/*.ts.

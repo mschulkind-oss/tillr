@@ -45,6 +45,22 @@ const (
 // BuildOutputRe matches Python bytecode caches that are build outputs rather than source.
 var BuildOutputRe = regexp.MustCompile(`(?:^|/)__pycache__/|\.pyc$`)
 
+// IsMirrorExcluded reports whether a module-relative path is excluded from the
+// pack mirror (Python bytecode caches, Go test files, and testdata fixtures).
+func IsMirrorExcluded(rel string) bool {
+	p := strings.TrimPrefix(filepath.ToSlash(rel), "./")
+	if BuildOutputRe.MatchString(p) {
+		return true
+	}
+	if strings.HasSuffix(p, "_test.go") {
+		return true
+	}
+	if strings.HasPrefix(p, "testdata/") || strings.Contains(p, "/testdata/") {
+		return true
+	}
+	return false
+}
+
 var (
 	// LoopAdapter is the relative path to the standalone loop adapter executable.
 	LoopAdapter = filepath.Join(LoopModule, LoopModule)
@@ -437,7 +453,7 @@ func MirrorLoopAdapter(root string, stdout io.Writer) error {
 		return err
 	}
 
-	desired, _, err := loadDesiredFromLive(live, sourceRel+"/", false, nil)
+	desired, _, err := loadDesiredFromLive(live, sourceRel+"/", false, IsMirrorExcluded)
 	if err != nil {
 		return err
 	}
@@ -487,7 +503,9 @@ func MirrorModule(root, module string, stdout io.Writer) error {
 		}
 	}
 
-	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, preserve)
+	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, func(rel string) bool {
+		return IsMirrorExcluded(rel) || (preserve != nil && preserve(rel))
+	})
 	if err != nil {
 		return err
 	}
@@ -1048,7 +1066,7 @@ func MirrorStatemap(root string, stdout io.Writer) error {
 		return err
 	}
 
-	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, nil)
+	desired, rewritten, err := loadDesiredFromLive(live, sourceRel+"/", true, IsMirrorExcluded)
 	if err != nil {
 		return err
 	}

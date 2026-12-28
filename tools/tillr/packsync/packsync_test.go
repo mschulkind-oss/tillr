@@ -103,11 +103,32 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
 		"launcher source still declared":     strings.Replace(good, `"from": "files/local/share/tillr", "build"`, `"from": "programs/tillr-drain", "build"`, 1),
 		"run names the directory":            strings.Replace(good, `"run": ".bin/tillr-drain"`, `"run": "tillr-drain"`, 1),
 		"program missing":                    strings.Replace(good, `{"kind": "program", "bin": "tillr-view"`, `{"kind": "files", "bin": "tillr-view"`, 1),
+		"broad files entry stages go source": `{"contributes": [` + "\n" +
+			`  {"kind": "files", "from": "files/local/share/tillr", "into": ".local/share/tillr"},` + "\n" +
+			`  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},` + "\n" +
+			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}` + "\n]}",
+		"module files entry stages go source": `{"contributes": [` + "\n" +
+			`  {"kind": "files", "from": "files/local/share/tillr/tillr-drain", "into": ".local/share/tillr/tillr-drain"},` + "\n" +
+			`  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},` + "\n" +
+			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}` + "\n]}",
 	}
 	for name, manifest := range cases {
 		if err := CheckProgramDeclarations([]byte(manifest), expected); err == nil {
 			t.Errorf("%s: drifted manifest accepted", name)
 		}
+	}
+
+	goodWithNarrowFiles := `{"contributes": [
+  {"kind": "files", "from": "files/local/share/tillr/docs", "into": ".local/share/tillr/docs"},
+  {"kind": "files", "from": "files/local/share/tillr/workflows", "into": ".local/share/tillr/workflows"},
+  {"kind": "files", "from": "files/local/share/tillr/tillr/examples", "into": ".local/share/tillr/tillr/examples"},
+  {"kind": "files", "from": "files/local/share/tillr/tillr-drain/README.md", "into": ".local/share/tillr/tillr-drain/README.md"},
+  {"kind": "files", "from": "files/extensions/tillr-status.ts", "into": ".pi/agent/extensions/tillr-status.ts"},
+  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+]}`
+	if err := CheckProgramDeclarations([]byte(goodWithNarrowFiles), expected); err != nil {
+		t.Fatalf("narrow files declarations refused: %v", err)
 	}
 }
 
@@ -699,5 +720,66 @@ func TestCaseStatemap(t *testing.T) {
 	}
 	if err := CaseStatemap(repo, false, &out); err != nil {
 		t.Fatalf("CaseStatemap after skill re-sync failed: %v", err)
+	}
+}
+
+func TestCaseTreeMatchesSourceExcludesTestsAndFlagsStrayTestFiles(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	writeFile := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mod := range Modules {
+		writeFile("tools/"+mod+"/go.mod", "module example.com/"+mod+"\n")
+		writeFile("tools/"+mod+"/keep.go", "package main\n")
+		writeFile("tools/"+mod+"/keep_test.go", "package main\n")
+		writeFile("tools/"+mod+"/testdata/case.txt", "fixture\n")
+		writeFile("yolo-packs/tillr/files/local/share/tillr/"+mod+"/go.mod", "module example.com/"+mod+"\n")
+		writeFile("yolo-packs/tillr/files/local/share/tillr/"+mod+"/keep.go", "package main\n")
+	}
+	runGit("add", "tools")
+
+	var out bytes.Buffer
+	if err := CaseTreeMatchesSource(repo, false, &out); err != nil {
+		t.Fatalf("CaseTreeMatchesSource should ignore *_test.go and testdata/ in source: %v", err)
+	}
+
+	// Leaving a stray *_test.go in the pack copy must fail as extra drift.
+	strayTest := filepath.Join(repo, "yolo-packs", "tillr", "files", "local", "share", "tillr", Modules[0], "stray_test.go")
+	if err := os.WriteFile(strayTest, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CaseTreeMatchesSource(repo, false, &out); err == nil {
+		t.Fatalf("expected CaseTreeMatchesSource to reject stray *_test.go in pack copy")
+	}
+	if err := os.Remove(strayTest); err != nil {
+		t.Fatal(err)
+	}
+
+	// Leaving a stray testdata/ file in the pack copy must fail as extra drift.
+	strayFixture := filepath.Join(repo, "yolo-packs", "tillr", "files", "local", "share", "tillr", Modules[0], "testdata", "stray.txt")
+	if err := os.MkdirAll(filepath.Dir(strayFixture), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(strayFixture, []byte("stray\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CaseTreeMatchesSource(repo, false, &out); err == nil {
+		t.Fatalf("expected CaseTreeMatchesSource to reject stray testdata/ file in pack copy")
 	}
 }
