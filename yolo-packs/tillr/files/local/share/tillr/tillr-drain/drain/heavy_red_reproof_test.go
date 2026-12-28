@@ -89,6 +89,69 @@ func TestHeavyRedReproofOnOutOfBandCommit(t *testing.T) {
 	}
 }
 
+func TestHeavyRedReproofAfterMergeDirectPushKeepsAggregateUnresolved(t *testing.T) {
+	ctx := context.Background()
+	h := newRevertHarness(t, nil)
+	l, dir, red := seedHeavyRedReproof(t, h, false)
+	var calls []string
+	l.cfg.Steps = heavyTestSteps{judge: func(_ context.Context, work, only string) ([]HeavyCheck, error) {
+		calls = append(calls, only)
+		if raw, err := os.ReadFile(filepath.Join(work, "src", "status.txt")); err != nil || string(raw) != "fixed\n" {
+			return nil, fmt.Errorf("targeted checkout: got %q, err=%v", raw, err)
+		}
+		return []HeavyCheck{{CheckID: only, Result: "pass"}}, nil
+	}}
+	trigger := func(tip string) {
+		t.Helper()
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyState.WG.Wait()
+	}
+	assertSuppressed := func(tip string) {
+		t.Helper()
+		trigger(tip)
+		trigger(tip)
+		line := "loop: heavy proof suppressed for " + shortSHA(tip) + ": red-checks-unproved (unresolved=test-fast)"
+		if got := strings.Count(h.report.String(), line); got != 1 {
+			t.Fatalf("suppression logged %d times for %s, want 1:\n%s", got, tip, h.report)
+		}
+		if got := heavyGit(t, h.root, "rev-parse", heavy.GreenRef); got != h.base || len(calls) != 0 {
+			t.Fatalf("suppressed tip: green=%s, calls=%v", got, calls)
+		}
+	}
+	// A direct push after the red aggregate receipt, outside test-fast's src/ scope,
+	// leaves the aggregate unresolved.
+	assertSuppressed(red)
+	outOfScope := commitHeavyReproofPath(t, h.root, "docs/note.txt", "unrelated\n")
+	assertSuppressed(outOfScope)
+	// A targeted receipt for an unrelated selector keeps the unjudged aggregate in the
+	// red receipt, as judgeRedReproof does for unresolved checks it did not run.
+	unrelatedTip := commitHeavyReproofPath(t, h.root, "docs/other.txt", "unrelated\n")
+	unrelated := HeavyRun{TipSHA: unrelatedTip, BaseSHA: h.base, Result: "red", TargetedChecks: []string{"already-green"}, Checks: []HeavyCheck{
+		{CheckID: "already-green", Result: "pass"},
+		{CheckID: "test-fast", Result: "fail", CarriedRedFrom: red},
+	}}
+	if err := heavyrun.PublishHeavy(dir, unrelated); err != nil {
+		t.Fatal(err)
+	}
+	l.recordHeavyCadenceRun(ctx, unrelated)
+	assertSuppressed(unrelatedTip)
+	// A direct push inside test-fast's read scope proves it on matching green evidence.
+	tip := commitHeavyReproofPath(t, h.root, "src/status.txt", "fixed\n")
+	trigger(tip)
+	trigger(tip)
+	if !slices.Equal(calls, []string{"test-fast"}) {
+		t.Fatalf("heavy calls=%v, want [test-fast]; report:\n%s", calls, h.report)
+	}
+	if got := heavyGit(t, h.root, "rev-parse", heavy.GreenRef); got != tip {
+		t.Fatalf("green ref=%s, want %s; report:\n%s", got, tip, h.report)
+	}
+	if run := readHeavyReproofReceipt(t, dir); run.Result != "green" || run.TipSHA != tip || !slices.Equal(run.TargetedChecks, []string{"test-fast"}) {
+		t.Fatalf("targeted receipt=%+v", run)
+	}
+}
+
 func TestHeavyRedReproofDoesNotRepeatFaultedCheckAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	h := newRevertHarness(t, nil)
