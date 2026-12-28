@@ -60,17 +60,19 @@ func whySummaryFace(ctx context.Context, path, root, nowArg string, all, asJSON 
 	if status, err := heavy.ReadStatus(ctx, root, path); err == nil {
 		answer.RedEvidence = status.RedEvidence
 	}
-	health, err := heavy.ReadTrunkHealth(ctx, root, path, "")
-	if err != nil {
-		return fail(err)
-	}
-	answer.Trunk = &whyview.WhyTrunk{State: "unproved"}
-	if health.Green {
-		answer.Trunk.State = "green"
-	} else if age, observed := health.RedAge(now); observed {
-		answer.Trunk.State = "red"
-		ms := age.Milliseconds()
-		answer.Trunk.RedAgeMS = &ms
+	if _, dirErr := heavy.Directory(ctx, root); dirErr == nil {
+		health, err := heavy.ReadTrunkHealth(ctx, root, path, "")
+		if err != nil {
+			return fail(err)
+		}
+		answer.Trunk = &whyview.WhyTrunk{State: "unproved"}
+		if health.Green {
+			answer.Trunk.State = "green"
+		} else if age, observed := health.RedAge(now); observed {
+			answer.Trunk.State = "red"
+			ms := age.Milliseconds()
+			answer.Trunk.RedAgeMS = &ms
+		}
 	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
