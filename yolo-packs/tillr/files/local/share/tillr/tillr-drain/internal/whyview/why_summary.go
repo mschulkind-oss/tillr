@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
@@ -179,16 +180,18 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 
 	// A staged run reserves capacity but isn't running yet. A lease without a live
 	// run also reserves its lane; matching by lane avoids counting both at handoff.
+	// A candidate gate runs under its own run id and is examining while that run's
+	// latest examination event is a claim, not a release.
 	rows, err := r.Query(`WITH active AS MATERIALIZED (
 		SELECT run_id, item_id, lane_id, seat, state, started_at FROM runs
 		WHERE state IN ('staged','running','stopping')
 	)
 	SELECT COALESCE(a.item_id, ''), COALESCE(a.lane_id, ''), COALESCE(NULLIF(a.seat, ''), i.seat, ''),
-		a.state, a.started_at, COALESCE(i.express, 0)
+		a.state, `+examinationOpenSQL("a.run_id")+`, a.started_at, COALESCE(i.express, 0)
 	FROM active a LEFT JOIN items i ON i.item_id = a.item_id
 	UNION ALL
 	SELECT COALESCE(prior.item_id, ''), l.lane_id, COALESCE(NULLIF(prior.seat, ''), i.seat, ''),
-		CASE WHEN l.retention_state = 'examining' THEN 'examining' ELSE l.state END, 0, COALESCE(i.express, 0)
+		l.state, CASE WHEN l.retention_state = 'examining' OR `+examinationOpenSQL("l.run_id")+` = 1 THEN 1 ELSE 0 END, 0, COALESCE(i.express, 0)
 	FROM lanes l LEFT JOIN runs prior ON prior.run_id = l.run_id
 	LEFT JOIN items i ON i.item_id = COALESCE(prior.item_id, l.lane_id)
 	WHERE l.state = 'leased' AND (l.leased_until IS NULL OR l.leased_until > ?)
@@ -201,8 +204,8 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 	for rows.Next() {
 		var id, lane, seat, state string
 		var started int64
-		var express bool
-		if err := rows.Scan(&id, &lane, &seat, &state, &started, &express); err != nil {
+		var examining, express bool
+		if err := rows.Scan(&id, &lane, &seat, &state, &examining, &started, &express); err != nil {
 			return err
 		}
 		if seat != item.SeatMechanic && !desk.DocumentDesk(lane) && lane != drainmodel.CodeAuditLane {
@@ -210,11 +213,11 @@ func (out *WhyCachedSummary) readCapacity(r *store.Reader, path string, now, pre
 			if express || drainmodel.IsExpressLane(lane) {
 				pool = &out.Capacity.Express
 			}
-			switch state {
-			case "running", "stopping":
-				pool.Workers++
-			case "examining":
+			switch {
+			case examining:
 				pool.Examining++
+			case state == "running" || state == "stopping":
+				pool.Workers++
 			default:
 				pool.Reserved++
 			}
@@ -406,4 +409,16 @@ func readHighLeaseEpoch(r *store.Reader) (WhyHighLeaseEpoch, error) {
 	var out WhyHighLeaseEpoch
 	err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(lease_epoch), 0) FROM lanes WHERE lease_epoch >= ?`, HighLeaseEpochThreshold).Scan(&out.Lanes, &out.MaxEpoch)
 	return out, err
+}
+
+// examinationOpenSQL is 1 when the run named by runColumn has an open examination:
+// its latest examination event is a claim, or an owner handoff with a non-null owner.
+// A release is a released event or an owner handoff to NULL. Runs without examination
+// events are not examining.
+func examinationOpenSQL(runColumn string) string {
+	return `COALESCE((SELECT CASE WHEN e.kind = '` + procguard.ExaminationClaimedKind + `'
+		OR (e.kind = '` + procguard.ExaminationOwnerKind + `' AND e.payload NOT IN ('null', '')) THEN 1 ELSE 0 END
+		FROM events e WHERE e.object_type = 'run' AND e.object_id = ` + runColumn + `
+		AND e.kind IN ('` + procguard.ExaminationClaimedKind + `', '` + procguard.ExaminationOwnerKind + `', '` + procguard.ExaminationReleasedKind + `')
+		ORDER BY e.seq DESC LIMIT 1), 0)`
 }
