@@ -629,7 +629,7 @@ func makeConsumerRepoFixture(t *testing.T, f refusalLoopFixture) {
 	runGit(t, f.root, "rm", "tools/tillr/go.mod")
 	runGit(t, f.root, "commit", "-qm", "model consumer repository")
 	entries, err := os.ReadDir(f.laneRoot)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {

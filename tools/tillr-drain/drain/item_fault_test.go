@@ -387,6 +387,7 @@ func TestRoutineHoldDefectDedupScopedByRootCause(t *testing.T) {
 
 func TestRoutineHoldEscalatesInConsumerRepoWithoutFilingCode(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	makeConsumerRepoFixture(t, f)
 	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: "run-a1", LaneID: "lane-1"}, ReasonSettleFailed, "outside-work seat error"); err != nil {
 		t.Fatal(err)
 	}

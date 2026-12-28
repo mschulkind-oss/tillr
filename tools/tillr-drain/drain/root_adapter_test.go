@@ -3,6 +3,7 @@ package drain_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -119,6 +120,16 @@ printf 'RESULT: done\n'
 `))
 	if err := os.Chmod(installedAdapter, 0o755); err != nil {
 		t.Fatal(err)
+	}
+
+	// The consumer repository carries no tools/ tree: model it by removing the template's source marker.
+	_, gitCfg := getLoopRepoTemplate(t)
+	for _, args := range [][]string{{"rm", "-rq", "tools"}, {"commit", "-qm", "model consumer repository"}} {
+		cmd := exec.Command("git", append([]string{"-C", f.root}, args...)...)
+		cmd.Env = append(gitEnv(), "GIT_CONFIG_GLOBAL="+gitCfg)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
 	}
 
 	// Confirm the consumer repository has no tools/ directory.

@@ -333,6 +333,7 @@ func TestToolingDefectConsumerRepoNeverFilesTillrLandGateDefect(t *testing.T) {
 			}
 			return nil
 		})
+		makeConsumerRepoFixture(t, f)
 		if err := l.fileUnrelatedFailureStop(ctx); err != nil {
 			t.Fatalf("fileUnrelatedFailureStop: %v", err)
 		}

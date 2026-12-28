@@ -286,6 +286,7 @@ func TestInvariantIdleLaneSkipsItemNotYetOfferedLane(t *testing.T) {
 		_, err := tx.Exec(`INSERT OR IGNORE INTO lanes (lane_id, state) VALUES ('lane-1', 'idle')`)
 		return err
 	})
+	makeConsumerRepoFixture(t, cf)
 	cl.mu.Lock()
 	cl.stageLaunch.MarkOffered("item-b")
 	cl.mu.Unlock()
