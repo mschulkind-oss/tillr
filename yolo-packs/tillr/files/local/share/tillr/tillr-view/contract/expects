@@ -45,12 +45,14 @@ symbol faults Hold
 symbol faults Read
 symbol faults ReadForItems
 symbol heavy Green
+symbol heavy GitOutput
 symbol heavy HeavyStatus
 symbol heavy MilestoneCutoff
 symbol heavy ProofAge
 symbol heavy ReadCutoff
 symbol heavy ReadCutoffFromReader
 symbol heavy ReadStatus
+symbol heavy ReadTrunkHealth
 symbol heavy CutoffState
 symbol heavy UnprovedLine
 symbol hostedci Read
