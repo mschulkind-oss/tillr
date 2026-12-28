@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
-	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/statedending"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -46,7 +45,7 @@ func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResu
 		}
 		if step == RefusalGate {
 			// Policy row 9: the graph returns the refusal to the producer (shadow projection).
-			_ = graphwire.Writer{Path: l.cfg.Store}.RecordGateRefusal(ctx, candidate.ItemID, candidate.RunID, candidate.RefusalDetail, candidate.TrunkMoved)
+			_ = l.graphWriter().RecordGateRefusal(ctx, candidate.ItemID, candidate.RunID, candidate.RefusalDetail, candidate.TrunkMoved)
 		}
 	}
 	l.mu.Lock()

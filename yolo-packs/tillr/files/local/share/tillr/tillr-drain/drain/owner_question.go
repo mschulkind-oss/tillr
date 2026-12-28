@@ -14,7 +14,6 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
-	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/heavyproof"
 	"github.com/mschulkind-oss/tillr-drain/internal/stager"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -585,7 +584,7 @@ func (l *Loop) settleOwnerQuestionCut(ctx context.Context, d Decision, request r
 // the item graph (rows 13, 23 to 25). The graph is a projection of the loop, so a
 // refusal is dropped and never fails it.
 func (l *Loop) recordEarlyCutGraph(ctx context.Context, itemID, runID, outcome, evidence string) {
-	w := graphwire.Writer{Path: l.cfg.Store}
+	w := l.graphWriter()
 	switch outcome {
 	case "landed":
 		_ = w.EarlyLanded(ctx, itemID, runID)
@@ -957,7 +956,7 @@ func (l *Loop) queueAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequ
 	}
 	req.Paths = paths
 	if l.cfg.Store != "" {
-		_ = graphwire.Writer{Path: l.cfg.Store}.ScheduleDesignAnswerCut(ctx, req.ItemID, req.DesignRunID, paths)
+		_ = l.graphWriter().ScheduleDesignAnswerCut(ctx, req.ItemID, req.DesignRunID, paths)
 	}
 	if l.actors.EnqueueEarlyCut(req) {
 		go l.runAsyncEarlyCutLoop(ctx, req)

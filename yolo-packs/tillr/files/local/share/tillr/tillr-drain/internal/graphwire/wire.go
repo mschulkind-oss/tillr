@@ -45,7 +45,15 @@ func Policy(extra ...string) graphstore.Policy {
 }
 
 // Writer writes one drain store's item graphs.
-type Writer struct{ Path string }
+// Writer applies graph changes to the store at Path. When Foreign is set, every policy
+// evaluation is answered by that graph-policy hook instead of the native rule table.
+type Writer struct {
+	Path    string
+	Foreign func(context.Context, []byte) ([]byte, error)
+	// Report receives the waits and the fault of every policy evaluation, so no caller
+	// can drop them. Nil reports nothing.
+	Report func(itemID string, waits []graphpolicy.Wait, err error)
+}
 
 func (w Writer) open(ctx context.Context, extra ...string) (*graphstore.SQLite, error) {
 	return graphstore.OpenSQLite(ctx, w.Path, Policy(extra...))
@@ -348,11 +356,22 @@ func ReadHeads(n graphstore.Node) (start, end string, recorded bool) {
 // transformation to the store's writer. It returns the waits the function derived.
 // A refused transformation changes nothing and is returned as the error.
 func (w Writer) Apply(ctx context.Context, itemID string, f graphpolicy.Facts) ([]graphpolicy.Wait, error) {
+	waits, err := w.evaluate(ctx, itemID, f)
+	if w.Report != nil {
+		w.Report(itemID, waits, err)
+	}
+	return waits, err
+}
+
+func (w Writer) evaluate(ctx context.Context, itemID string, f graphpolicy.Facts) ([]graphpolicy.Wait, error) {
 	gs, err := w.open(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer gs.Close()
+	if w.Foreign != nil {
+		return applyForeign(ctx, gs, itemID, w.Foreign, f)
+	}
 	return apply(ctx, gs, itemID, f)
 }
 

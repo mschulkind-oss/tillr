@@ -1922,7 +1922,7 @@ func loopFace(args []string) int {
 			return fail(err)
 		}
 	}
-	hooks, nonLanding, defName, err := storeHooks(context.Background(), *path)
+	hooks, graphPolicyFixtures, nonLanding, defName, err := storeHooks(context.Background(), *path)
 	if err != nil {
 		return failStartup(err)
 	}
@@ -2137,6 +2137,7 @@ func loopFace(args []string) int {
 		CharterDir:   resolvedCharter.CharterDir,
 	}
 	steps.ConfigureHooks(hooks, configuredSteps)
+	steps.GraphPolicyFixtures = graphPolicyFixtures
 	var explicitLanes *int
 	if explicitLimit {
 		n := agentLimit
@@ -2414,22 +2415,22 @@ func loopCheckVersion(ctx context.Context, path string) (int, error) {
 
 // storeHooks reads the declaration without migrating or creating a store. The
 // reader and its transaction are closed before any hook process is started.
-func storeHooks(ctx context.Context, path string) (*definition.Hooks, bool, string, error) {
+func storeHooks(ctx context.Context, path string) (*definition.Hooks, []definition.GraphPolicyFixture, bool, string, error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return nil, false, "", nil // An absent store uses the embedded, hook-free definition.
+		return nil, nil, false, "", nil // An absent store uses the embedded, hook-free definition.
 	} else if err != nil {
-		return nil, false, "", openFailure(err)
+		return nil, nil, false, "", openFailure(err)
 	}
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
-		return nil, false, "", openFailure(err)
+		return nil, nil, false, "", openFailure(err)
 	}
 	defer s.Close()
 	declaration, err := definition.ForStore(ctx, s)
 	if err != nil {
-		return nil, false, "", drain.Usagef("store definition: %v", err)
+		return nil, nil, false, "", drain.Usagef("store definition: %v", err)
 	}
-	return declaration.Parsed.Hooks, declaration.Parsed.Completes != "landing", declaration.Name, nil
+	return declaration.Parsed.Hooks, declaration.Parsed.GraphPolicyFixtures, declaration.Parsed.Completes != "landing", declaration.Name, nil
 }
 
 // resolveStoreBuiltinBriefTemplate returns the materialized built-in brief template

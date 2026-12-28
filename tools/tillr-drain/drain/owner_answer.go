@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
-	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
@@ -244,7 +243,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 // the owner question ends `answered` with the answer text, and the take-in the answer
 // triggered ends clean or in conflict, which leaves the objector's resume (row 13).
 func (l *Loop) recordOwnerAnswerGraph(ctx context.Context, itemID, answer string, merged bool, conflicts []string) {
-	w := graphwire.Writer{Path: l.cfg.Store}
+	w := l.graphWriter()
 	if w.OwnerQuestionAnswered(ctx, itemID, "", answer) != nil {
 		return
 	}

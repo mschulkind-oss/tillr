@@ -70,9 +70,10 @@ func init() {
 // that invented those records would be a second, silent implementation of two utilities.
 // The named program reads the candidate on its argv and answers with its exit code.
 type ProcessSteps struct {
-	hooks        *definition.Hooks
-	hookCommands map[string][]string
-	nonLanding   bool
+	GraphPolicyFixtures []definition.GraphPolicyFixture
+	hooks               *definition.Hooks
+	hookCommands        map[string][]string
+	nonLanding          bool
 	// RunBin is the `tillr-run` binary the run step executes: `run exec`.
 	RunBin string
 	// HeavyGateBin is the declaration judge used after a landing (default tillr-gate).

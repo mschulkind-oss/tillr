@@ -125,6 +125,7 @@ func lintCharterObservability(c charterData, rulesDir string, rulesDirExists boo
 func hookContractFlags() map[string][]string {
 	candidate := []string{"--item", "--lane", "--run", "--worktree", "--base", "--head", "--root"}
 	return map[string][]string{
+		"graph-policy":     {},
 		"gate":             slices.Clone(candidate),
 		"land":             append(slices.Clone(candidate), "--observed-trunk", "--base-ref", "--message-from"),
 		"verdict":          append(slices.Clone(candidate), "--store", "--verdict"),

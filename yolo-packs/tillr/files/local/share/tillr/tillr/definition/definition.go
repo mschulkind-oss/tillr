@@ -187,11 +187,19 @@ type Definition struct {
 	// DocumentPaths are repository-relative glob patterns for prose a person
 	// reads and no program builds or runs. A landing whose every changed path
 	// matches one is a documents-only landing.
-	DocumentPaths []string       `json:"document_paths,omitempty"`
-	IntakeSources []string       `json:"intake_sources,omitempty"`
-	Hooks         *Hooks         `json:"hooks"`
-	Observability *Observability `json:"observability,omitempty"`
-	GraphPolicy   *GraphPolicy   `json:"graph_policy,omitempty"`
+	DocumentPaths       []string             `json:"document_paths,omitempty"`
+	IntakeSources       []string             `json:"intake_sources,omitempty"`
+	GraphPolicyFixtures []GraphPolicyFixture `json:"graph_policy_fixtures,omitempty"`
+	Hooks               *Hooks               `json:"hooks"`
+	Observability       *Observability       `json:"observability,omitempty"`
+	GraphPolicy         *GraphPolicy         `json:"graph_policy,omitempty"`
+}
+
+// GraphPolicyFixture checks a foreign policy against an exact request and response.
+type GraphPolicyFixture struct {
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+	Want  json.RawMessage `json:"want"`
 }
 
 // GraphPolicy is the charter's optional policy for reshaping a running
@@ -460,6 +468,10 @@ func Read(r io.Reader) (Definition, error) {
 // checkJSONKeys uses the struct tags as the key vocabulary. The standard JSON
 // decoder alone is insufficient: it accepts case-insensitive field spellings.
 func checkJSONKeys(raw json.RawMessage, shape reflect.Type, key string) error {
+	// Fixture payloads have their own closed wire schema, checked by the drain.
+	if shape == reflect.TypeFor[json.RawMessage]() {
+		return nil
+	}
 	if shape.Kind() == reflect.Pointer {
 		shape = shape.Elem()
 	}
@@ -727,6 +739,25 @@ func (d Definition) Validate() error {
 		}
 		if gp.AllowAppendAfterFinished && !d.hasReopenTransition() {
 			return fmt.Errorf("graph_policy.allow_append_after_finished: requires a transition from a finished state back to ready")
+		}
+	}
+	hasGraphPolicy := d.Hooks != nil && slices.Contains(d.Hooks.Names, "graph-policy")
+	if hasGraphPolicy && len(d.GraphPolicyFixtures) == 0 {
+		return fmt.Errorf("graph-policy: graph_policy_fixtures must be nonempty")
+	}
+	if !hasGraphPolicy && len(d.GraphPolicyFixtures) != 0 {
+		return fmt.Errorf("graph_policy_fixtures: requires graph-policy hook")
+	}
+	seenFixtures := map[string]bool{}
+	for _, fixture := range d.GraphPolicyFixtures {
+		if strings.TrimSpace(fixture.Name) == "" || seenFixtures[fixture.Name] {
+			return fmt.Errorf("graph-policy: fixture name %q must be nonblank and unique", fixture.Name)
+		}
+		seenFixtures[fixture.Name] = true
+		for label, value := range map[string]json.RawMessage{"input": fixture.Input, "want": fixture.Want} {
+			if !json.Valid(value) || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return fmt.Errorf("graph-policy fixture %q: %s must be present non-null JSON", fixture.Name, label)
+			}
 		}
 	}
 	if d.Hooks == nil {

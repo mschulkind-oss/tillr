@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
+	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -111,7 +114,7 @@ func (s *ProcessSteps) isHookCommand(program string) bool {
 }
 
 // checkHooks runs outside all store transactions, as part of CheckPrograms, not
-// as a candidate judgment. Describe is the only call made to the hook program.
+// as a candidate judgment. Foreign graph-policy fixtures run after describe.
 func (s *ProcessSteps) checkHooks(ctx context.Context) error {
 	if s.hooks == nil {
 		return nil
@@ -157,6 +160,9 @@ func (s *ProcessSteps) checkHooks(ctx context.Context) error {
 		}
 		// The state face's flags are pinned by tillr-item/contract/faces/state.json and
 		// tested there; the loop reads the contract, never the binary's help text.
+	}
+	if slices.Contains(s.hooks.Names, "graph-policy") {
+		return s.checkGraphPolicyFixtures(ctx)
 	}
 	return nil
 }
@@ -510,4 +516,94 @@ func (l *Loop) lookupItemHookMeta(ctx context.Context, itemID string) (title, st
 		return r.QueryRow(`SELECT COALESCE(title, ''), COALESCE(state, '') FROM items WHERE item_id = ?`, itemID).Scan(&title, &state)
 	})
 	return title, state
+}
+
+func (s *ProcessSteps) checkGraphPolicyFixtures(ctx context.Context) error {
+	if len(s.GraphPolicyFixtures) == 0 {
+		return Usagef("graph-policy: graph_policy_fixtures must be nonempty")
+	}
+	names := map[string]bool{}
+	for _, fixture := range s.GraphPolicyFixtures {
+		fault := func(err error) error { return Usagef("graph-policy fixture %q: %v", fixture.Name, err) }
+		if strings.TrimSpace(fixture.Name) == "" || names[fixture.Name] {
+			return Usagef("graph-policy fixture %q: name must be nonblank and unique", fixture.Name)
+		}
+		names[fixture.Name] = true
+		input, err := graphpolicy.DecodeForeignRequest(fixture.Input)
+		if err != nil {
+			return fault(err)
+		}
+		if _, err := graphpolicy.DecodeForeignResponse(fixture.Want); err != nil {
+			return fault(err)
+		}
+		var answers [2][]byte
+		for i := range answers {
+			argv := append(append([]string{}, s.hooks.Argv...), "graph-policy")
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Dir = s.Root
+			childSpec(s.baseEnv(), s.LaneRoot).Apply(cmd)
+			cmd.Stdin = bytes.NewReader(fixture.Input)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			answers[i], err = cmd.Output()
+			if err != nil {
+				return Usagef("graph-policy fixture %q: invocation %d failed: %v: %s", fixture.Name, i+1, err, strings.TrimSpace(stderr.String()))
+			}
+			response, err := graphpolicy.DecodeForeignResponse(answers[i])
+			if err != nil {
+				return fault(err)
+			}
+			if refusal := graphwire.CheckForeign(input.Graph, response.Transformation.Request()); refusal != nil {
+				return Usagef("graph-policy fixture %q: store refusal: %v", fixture.Name, refusal)
+			}
+		}
+		if !foreignJSONEqual(answers[0], answers[1]) {
+			return Usagef("graph-policy fixture %q: unequal answers from two fresh processes (nondeterministic)", fixture.Name)
+		}
+		if !foreignJSONEqual(answers[0], fixture.Want) {
+			return Usagef("graph-policy fixture %q: answer differs from want", fixture.Name)
+		}
+	}
+	return nil
+}
+
+// foreignJSONEqual compares two answers as decoded typed responses. Object key order
+// and whitespace vanish in the decode; array order stays significant; an omitted optional
+// field equals its zero value because the typed encoding omits exactly those fields.
+func foreignJSONEqual(a, b []byte) bool {
+	ra, err := graphpolicy.DecodeForeignResponse(a)
+	if err != nil {
+		return false
+	}
+	rb, err := graphpolicy.DecodeForeignResponse(b)
+	if err != nil {
+		return false
+	}
+	ja, err := json.Marshal(ra)
+	if err != nil {
+		return false
+	}
+	jb, err := json.Marshal(rb)
+	return err == nil && bytes.Equal(ja, jb)
+}
+
+// GraphPolicyInvoke runs the definition's graph-policy hook for one item graph. It is
+// nil unless the definition declares the hook, so the native policy stays the default.
+func (s *ProcessSteps) GraphPolicyInvoke() func(context.Context, []byte) ([]byte, error) {
+	if s == nil || s.hooks == nil || !slices.Contains(s.hooks.Names, "graph-policy") {
+		return nil
+	}
+	return func(ctx context.Context, stdin []byte) ([]byte, error) {
+		argv := append(append([]string{}, s.hooks.Argv...), "graph-policy")
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = s.Root
+		childSpec(s.baseEnv(), s.LaneRoot).Apply(cmd)
+		cmd.Stdin = bytes.NewReader(stdin)
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+			return out, fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+		}
+		return out, err
+	}
 }

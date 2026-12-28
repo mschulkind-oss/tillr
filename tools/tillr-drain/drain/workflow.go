@@ -305,7 +305,7 @@ func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) erro
 // refusal is not a drain failure: it is dropped here and the graph keeps its revision.
 func (l *Loop) recordGraphEnding(ctx context.Context, d Decision, runID string, kind graphstore.Kind, ending graphstore.Ending) {
 	stage := d.Workflow.Stages[d.NodeIndex]
-	w := graphwire.Writer{Path: l.cfg.Store}
+	w := l.graphWriter()
 	s := graphwire.Stage{ItemID: d.ItemID, Attempt: d.Attempt, StageID: stage.ID, RunID: runID, Kind: kind, Seat: stage.Seat, Write: stage.Access == "write"}
 	if _, err := w.ReadGraph(ctx, d.ItemID); errors.Is(err, graphstore.ErrNoSuchItem) {
 		_, _ = w.ImportLegacyRuns(ctx, d.ItemID, runID)
@@ -313,6 +313,37 @@ func (l *Loop) recordGraphEnding(ctx context.Context, d Decision, runID string, 
 	if err := w.Record(ctx, s, ending); err == nil {
 		_, _ = w.Apply(ctx, d.ItemID, graphpolicy.Facts{})
 	}
+}
+
+// graphWriter is the graph writer for every policy-evaluation path. It carries the
+// declared foreign hook, if any, so no path falls back to the native table silently.
+func (l *Loop) graphWriter() graphwire.Writer {
+	return graphwire.Writer{Path: l.cfg.Store, Foreign: l.graphPolicyInvoke(), Report: l.reportGraphPolicy}
+}
+
+// reportGraphPolicy surfaces a foreign policy's waits and any fault (mover tooling).
+// The native policy stays silent, as it always has.
+func (l *Loop) reportGraphPolicy(itemID string, waits []graphpolicy.Wait, err error) {
+	if l.graphPolicyInvoke() == nil || l.cfg.Report == nil {
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(l.cfg.Report, "graph-policy fault on %s (mover tooling): %v\n", itemID, err)
+		return
+	}
+	for _, w := range waits {
+		fmt.Fprintf(l.cfg.Report, "graph-policy wait on %s: reason=%s mover=%s node=%s\n", itemID, w.Reason, w.Mover, w.Node)
+	}
+}
+
+// graphPolicyInvoke returns the declared foreign policy invoker, or nil for the native policy.
+func (l *Loop) graphPolicyInvoke() func(context.Context, []byte) ([]byte, error) {
+	if p, ok := l.cfg.Steps.(interface {
+		GraphPolicyInvoke() func(context.Context, []byte) ([]byte, error)
+	}); ok {
+		return p.GraphPolicyInvoke()
+	}
+	return nil
 }
 
 // forgetNodeSession ends the node's durable conversation on its exact route. A
