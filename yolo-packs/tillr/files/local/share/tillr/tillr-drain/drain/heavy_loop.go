@@ -351,16 +351,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				return nil
 			}
 			if plan.NamedRecovery {
-				tlog.Event(ctx, tlog.DrainHeavy, tlog.Info, "heavy.dispatch",
-					tlog.Str("purpose", "named-recovery"),
-					tlog.Str("tip", tip),
-					tlog.Str("reason", reason),
-					tlog.Int("selector_count", len(plan.Selectors)),
-					tlog.Str("selectors", strings.Join(plan.Selectors, ",")),
-					tlog.Bool("close_named_parents", plan.CloseNamedParents),
-					tlog.Str("only_red_checks", ""),
-				)
-				l.startNamedSelectorRecovery(ctx, tip, plan)
+				l.startNamedSelectorRecovery(ctx, tip, plan, reason)
 				return nil
 			}
 		}
@@ -2333,7 +2324,7 @@ type requiredHeavyStep interface {
 
 // startNamedSelectorRecovery claims an exact-selector plan without holding the
 // proof or landing locks while its tests run.
-func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan heavyrun.RedReproof) {
+func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan heavyrun.RedReproof, reason string) {
 	unresolved := plan.Selectors
 	if len(unresolved) == 0 && !plan.CloseNamedParents {
 		return
@@ -2358,6 +2349,16 @@ func (l *Loop) startNamedSelectorRecovery(ctx context.Context, tip string, plan 
 	l.heavyState.Running = true
 	l.heavyState.WG.Add(1)
 	l.heavyState.Mu.Unlock()
+
+	tlog.Event(ctx, tlog.DrainHeavy, tlog.Info, "heavy.dispatch",
+		tlog.Str("purpose", "named-recovery"),
+		tlog.Str("tip", tip),
+		tlog.Str("reason", reason),
+		tlog.Int("selector_count", len(unresolved)),
+		tlog.Str("selectors", strings.Join(unresolved, ",")),
+		tlog.Bool("close_named_parents", plan.CloseNamedParents),
+		tlog.Str("only_red_checks", ""),
+	)
 
 	if loopCtx := l.getLoopCtx(); loopCtx != nil {
 		ctx = loopCtx
