@@ -2157,7 +2157,8 @@
         "TestDrainTrunkFixerProvedQueuedRule",
         "TestGitLeanCharterLintRejectsUnknownCharterOperand",
         "TestShippedRulesEvaluateCleanOnEmptyGitLeanStore",
-        "TestShippedRulesLintCleanAgainstGitLeanCharter"
+        "TestShippedRulesLintCleanAgainstGitLeanCharter",
+        "TestTrunkProofNeverGreenRule"
       ],
       "config/tillr/gate-policy.json": [
         "TestConditionUnprobedOpenRule",
