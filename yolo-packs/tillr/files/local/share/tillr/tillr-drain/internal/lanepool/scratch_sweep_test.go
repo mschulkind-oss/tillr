@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -115,6 +116,22 @@ func TestSweepLaneScratchForStoreAcrossLanesAndItems(t *testing.T) {
 	itemOld1 := makeDir(".tillr/items/item-a/scratch/run-done-1", 512, now.Add(-6*time.Hour), "landing-offer.json", `{"ok":true}`)
 	itemOld2 := makeDir(".tillr/items/item-a/nodes/build/scratch/run-done-2", 512, now.Add(-3*time.Hour), "", "")
 	itemNewest := makeDir(".tillr/items/item-a/scratch/run-done-3", 512, now.Add(-30*time.Minute), "", "")
+	proofScratch := makeDir(".tillr/items/item-a/scratch/run-proof", 512, now.Add(-12*time.Hour), "proof.json", `{"passed":true}`)
+	proofPath := filepath.Join(proofScratch, "proof.json")
+	s, err = store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs)
+			VALUES('run-proof','item-a','item-a','test','finished',1,2,?)`,
+			`[{"kind":"proof","ref":`+strconv.Quote(proofPath)+`}]`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
 
 	// Simulate a transient removal failure on poolOld2 via RemoveEndedDirHook.
 	prevHook := RemoveEndedDirHook
@@ -142,21 +159,21 @@ func TestSweepLaneScratchForStoreAcrossLanesAndItems(t *testing.T) {
 		t.Fatalf("SweepLaneScratchForStore: %v", err)
 	}
 
-	if len(rep.Pruned) != 3 {
-		t.Fatalf("Pruned = %+v, want 3 (itemOld1, poolOld1, itemOld2)", rep.Pruned)
+	if len(rep.Pruned) != 1 {
+		t.Fatalf("Pruned = %+v, want only poolOld1; live item-a scratch must stay untouched", rep.Pruned)
 	}
 	if len(rep.Errors) != 1 {
 		t.Fatalf("Errors = %v, want 1 error for poolOld2", rep.Errors)
 	}
 
-	for _, gone := range []string{poolOld1, itemOld1, itemOld2} {
+	for _, gone := range []string{poolOld1} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be swept, stat err=%v", gone, err)
 		}
 	}
 	for _, kept := range []string{
 		leasedScratch, runningScratch, roScratch, memActiveScratch, liveProcScratch,
-		poolNewest, itemNewest, poolOld2,
+		poolNewest, itemOld1, itemOld2, itemNewest, poolOld2, proofScratch,
 	} {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("expected %s to remain: %v", kept, err)
@@ -167,7 +184,7 @@ func TestSweepLaneScratchForStoreAcrossLanesAndItems(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".tillr", "loop", "run-pool-1", "eval.output")); err != nil {
 		t.Errorf("expected eval.output preserved for run-pool-1: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".tillr", "loop", "run-done-1", "landing-offer.json")); err != nil {
-		t.Errorf("expected landing-offer.json preserved for run-done-1: %v", err)
+	if _, err := os.Stat(filepath.Join(itemOld1, "landing-offer.json")); err != nil {
+		t.Errorf("live item-a landing-offer.json changed: %v", err)
 	}
 }

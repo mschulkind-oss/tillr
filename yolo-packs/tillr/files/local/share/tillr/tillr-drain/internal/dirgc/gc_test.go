@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,154 @@ func setDirTimes(t *testing.T, dir string, mt time.Time) {
 func dirExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+func TestRunPrunesExpiredTerminalItemArtifactsAndIsIdempotent(t *testing.T) {
+	root, storePath, _ := initTestRepo(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-10 * 24 * time.Hour)
+	itemsRoot := filepath.Join(root, ".tillr", "items")
+
+	writeOld := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Repeat("artifact\n", 32)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldDir := func(path string) {
+		t.Helper()
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	terminalLog := filepath.Join(itemsRoot, "item-terminal", "run-old.log")
+	terminalScratch := filepath.Join(itemsRoot, "item-terminal", "scratch", "run-old", "stdout.txt")
+	terminalOutputs := filepath.Join(itemsRoot, "item-terminal", "outputs", "bundle.bin")
+	terminalNodeLog := filepath.Join(itemsRoot, "item-terminal", "nodes", "build", "run-node.log")
+	proofArtifact := filepath.Join(itemsRoot, "item-terminal", "scratch", "run-proof", "proof.json")
+	liveLog := filepath.Join(itemsRoot, "item-live", "run-live.log")
+	liveScratch := filepath.Join(itemsRoot, "item-live", "scratch", "run-live-old", "stdout.txt")
+	for _, path := range []string{terminalLog, terminalScratch, terminalOutputs, terminalNodeLog, proofArtifact, liveLog, liveScratch} {
+		writeOld(path)
+	}
+	protectedBefore, err := os.ReadFile(proofArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protectedInfoBefore, err := os.Stat(proofArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveBefore, err := os.ReadFile(liveLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveInfoBefore, err := os.Stat(liveLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveScratchBefore, err := os.ReadFile(liveScratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveScratchInfoBefore, err := os.Stat(liveScratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{
+		filepath.Dir(terminalScratch),
+		filepath.Dir(terminalOutputs),
+		filepath.Dir(proofArtifact),
+		filepath.Dir(terminalNodeLog),
+		filepath.Join(itemsRoot, "item-terminal", "scratch"),
+		filepath.Join(itemsRoot, "item-terminal", "nodes", "build"),
+		filepath.Join(itemsRoot, "item-terminal", "nodes"),
+		filepath.Join(itemsRoot, "item-terminal"),
+		filepath.Dir(liveScratch),
+		filepath.Join(itemsRoot, "item-live", "scratch"),
+		filepath.Join(itemsRoot, "item-live"),
+	} {
+		oldDir(dir)
+	}
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,kind,updated_at) VALUES
+			('item-terminal','terminal','in-queue','',1),
+			('item-live','live','in-queue','',1)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-terminal'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs)
+			VALUES('run-proof','item-terminal','item-terminal','test','finished',1,2,?)`,
+			`[{"kind":"proof","ref":`+strconv.Quote(proofArtifact)+`}]`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	opts := Options{
+		Root: root, Store: storePath, LaneRoot: itemsRoot, Now: now,
+		RetainAge: 7 * 24 * time.Hour, RetainAgeSet: true,
+		MaxItemsPerPass: 10, SkipKnownItemWorktrees: true,
+	}
+	rep, err := Run(ctx, noPendingCheckouts, opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rep.Errors) != 0 {
+		t.Fatalf("Run errors: %v", rep.Errors)
+	}
+	if len(rep.PrunedArtifacts) != 4 {
+		t.Fatalf("PrunedArtifacts = %+v, skipped=%+v want four expired terminal artifacts", rep.PrunedArtifacts, rep.Skipped)
+	}
+	for _, path := range []string{terminalLog, filepath.Dir(terminalScratch), filepath.Dir(terminalOutputs), terminalNodeLog} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("expired artifact %s remains: %v", path, err)
+		}
+	}
+	for _, check := range []struct {
+		path string
+		body []byte
+		info os.FileInfo
+	}{{proofArtifact, protectedBefore, protectedInfoBefore}, {liveLog, liveBefore, liveInfoBefore}, {liveScratch, liveScratchBefore, liveScratchInfoBefore}} {
+		body, err := os.ReadFile(check.path)
+		if err != nil {
+			t.Errorf("protected artifact %s changed: %v", check.path, err)
+			continue
+		}
+		info, err := os.Stat(check.path)
+		if err != nil {
+			t.Errorf("stat protected artifact %s: %v", check.path, err)
+			continue
+		}
+		if string(body) != string(check.body) || !info.ModTime().Equal(check.info.ModTime()) || info.Mode() != check.info.Mode() {
+			t.Errorf("protected artifact %s was mutated", check.path)
+		}
+	}
+
+	second, err := Run(ctx, noPendingCheckouts, opts)
+	if err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	if len(second.Errors) != 0 || len(second.PrunedArtifacts) != 0 {
+		t.Fatalf("second Run = pruned %+v errors %v, want zero mutations and errors", second.PrunedArtifacts, second.Errors)
+	}
 }
 
 func TestRunStagesWorktreeRemovalBeforeAsyncDeleteCompletes(t *testing.T) {
@@ -1077,8 +1226,8 @@ func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) 
 	if err != nil {
 		t.Fatalf("dry-run Run: %v", err)
 	}
-	if len(dryRep.PrunedScratch) != 4 {
-		t.Fatalf("dry-run PrunedScratch = %+v, want 4", dryRep.PrunedScratch)
+	if len(dryRep.PrunedScratch) != 2 {
+		t.Fatalf("dry-run PrunedScratch = %+v, want 2 pool-lane entries; active item-a scratch is protected", dryRep.PrunedScratch)
 	}
 	for _, p := range []string{poolOld1, poolOld2, expiredAge, largeOlder} {
 		if !dirExists(p) {
@@ -1103,22 +1252,22 @@ func TestRunSweepsLaneScratchInBothLanesAndItemsWithRetentionCaps(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(rep.PrunedScratch) != 4 {
-		t.Fatalf("PrunedScratch = %+v, want 4", rep.PrunedScratch)
+	if len(rep.PrunedScratch) != 2 {
+		t.Fatalf("PrunedScratch = %+v, want 2 pool-lane entries; active item-a scratch is protected", rep.PrunedScratch)
 	}
-	for _, gone := range []string{poolOld1, poolOld2, expiredAge, largeOlder} {
+	for _, gone := range []string{poolOld1, poolOld2} {
 		if dirExists(gone) {
 			t.Errorf("expected scratch %s to be swept", gone)
 		}
 	}
-	for _, kept := range []string{poolKeep1, poolKeep2, activeRunning, activeMem} {
+	for _, kept := range []string{poolKeep1, poolKeep2, activeRunning, activeMem, expiredAge, largeOlder} {
 		if !dirExists(kept) {
 			t.Errorf("expected scratch %s to be preserved", kept)
 		}
 	}
 
 	// Drain-reader files from swept scratch must be preserved in .tillr/loop/<runID>/.
-	for _, runID := range []string{"run-pool-1", "run-expired"} {
+	for _, runID := range []string{"run-pool-1"} {
 		preserved := filepath.Join(root, ".tillr", "loop", runID, "landing-offer.json")
 		if _, err := os.Stat(preserved); err != nil {
 			t.Errorf("expected preserved landing-offer.json for %s at %s: %v", runID, preserved, err)

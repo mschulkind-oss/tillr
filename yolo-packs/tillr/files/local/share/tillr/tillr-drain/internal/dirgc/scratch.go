@@ -41,6 +41,8 @@ type ScratchSweepOptions struct {
 	Root              string
 	LaneRoot          string
 	ActiveRuns        map[string]bool
+	ProtectedLanes    map[string]bool
+	ProtectedPaths    map[string]bool
 	RetainAge         time.Duration
 	MaxRunsPerLane    int
 	MaxRunsPerLaneSet bool
@@ -213,6 +215,10 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 				continue
 			}
 			if len(opts.Lanes) > 0 && !opts.Lanes[laneName] {
+				continue
+			}
+			if opts.ProtectedLanes[laneName] {
+				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, Path: filepath.Join(laneRoot, laneName), Reason: "active-item"})
 				continue
 			}
 			laneDir := filepath.Join(laneRoot, laneName)
@@ -403,6 +409,10 @@ func scanLaneScratchSubdirs(ctx context.Context, laneDir, laneName string, opts 
 			}
 			if opts.ActiveRuns[runID] {
 				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "active-run"})
+				continue
+			}
+			if artifactPathProtected(fullPath, opts.ProtectedPaths) {
+				rep.Skipped = append(rep.Skipped, ScratchSweepEntry{Lane: laneName, RunID: runID, Path: fullPath, Reason: "proof-referenced"})
 				continue
 			}
 			live := opts.HasLiveProcess != nil && opts.HasLiveProcess(fullPath)

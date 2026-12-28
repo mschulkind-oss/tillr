@@ -150,9 +150,10 @@ func gcFace(args []string) int {
 	if rep.DryRun {
 		verb = "would prune"
 	}
-	fmt.Printf("gc: %s %d lane dir(s), %d loop run dir(s), %d detached slot(s) (%s); kept %d loop run(s), skipped %d",
+	fmt.Printf("gc: %s %d lane dir(s), %d terminal artifact(s), %d loop run dir(s), %d detached slot(s) (%s); kept %d loop run(s), skipped %d",
 		verb,
 		len(rep.PrunedLanes),
+		len(rep.PrunedArtifacts),
 		len(rep.PrunedLoopRuns),
 		len(rep.PrunedDetachedSlots),
 		worktreebudget.FormatBytes(rep.FreedBytes),
@@ -165,6 +166,9 @@ func gcFace(args []string) int {
 	fmt.Println()
 	for _, e := range rep.PrunedLanes {
 		fmt.Printf("  %s lane %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
+	}
+	for _, e := range rep.PrunedArtifacts {
+		fmt.Printf("  %s artifact %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))
 	}
 	for _, e := range rep.PrunedLoopRuns {
 		fmt.Printf("  %s loop-run %s (%s, %s)\n", verb, e.Name, e.Reason, worktreebudget.FormatBytes(e.Bytes))

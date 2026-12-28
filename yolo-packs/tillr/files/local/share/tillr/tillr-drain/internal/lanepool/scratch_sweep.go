@@ -58,24 +58,45 @@ func SweepLaneScratchForStore(ctx context.Context, storePath string, opts Scratc
 			activeRuns[k] = true
 		}
 	}
+	protectedLanes := make(map[string]bool, len(opts.ProtectedLanes))
+	for lane, protected := range opts.ProtectedLanes {
+		if protected {
+			protectedLanes[lane] = true
+		}
+	}
 	if strings.TrimSpace(storePath) != "" {
-		storeActive, err := readActiveScratchRuns(ctx, storePath)
+		storeActive, storeProtectedLanes, err := readActiveScratchRuns(ctx, storePath)
 		if err != nil {
 			return ScratchSweepReport{}, err
 		}
 		for id := range storeActive {
 			activeRuns[id] = true
 		}
+		for lane := range storeProtectedLanes {
+			protectedLanes[lane] = true
+		}
+		protected, err := dirgc.ReadProofArtifactRefs(ctx, storePath)
+		if err != nil {
+			return ScratchSweepReport{}, err
+		}
+		if opts.ProtectedPaths == nil && len(protected) > 0 {
+			opts.ProtectedPaths = map[string]bool{}
+		}
+		for path := range protected {
+			opts.ProtectedPaths[path] = true
+		}
 	}
 	opts.ActiveRuns = activeRuns
+	opts.ProtectedLanes = protectedLanes
 	return SweepLaneScratch(ctx, opts)
 }
 
-func readActiveScratchRuns(ctx context.Context, storePath string) (map[string]bool, error) {
+func readActiveScratchRuns(ctx context.Context, storePath string) (map[string]bool, map[string]bool, error) {
 	active := map[string]bool{}
+	protectedLanes := map[string]bool{}
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
-		return nil, fmt.Errorf("lanepool: opening store %s: %w", storePath, err)
+		return nil, nil, fmt.Errorf("lanepool: opening store %s: %w", storePath, err)
 	}
 	defer s.Close()
 
@@ -95,6 +116,8 @@ func readActiveScratchRuns(ctx context.Context, storePath string) (map[string]bo
 				switch state {
 				case "landed", "closed", "superseded", "resolved-elsewhere", "done", "canceled", "cancelled":
 					terminalItems[itemID] = true
+				default:
+					protectedLanes[itemID] = true
 				}
 			}
 			if err := rows.Err(); err != nil {
@@ -185,9 +208,9 @@ func readActiveScratchRuns(ctx context.Context, storePath string) (map[string]bo
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return active, nil
+	return active, protectedLanes, nil
 }
 
 func tableExists(r *store.Reader, name string) bool {

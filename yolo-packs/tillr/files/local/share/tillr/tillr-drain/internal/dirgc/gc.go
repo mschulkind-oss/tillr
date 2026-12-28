@@ -119,6 +119,7 @@ type Report struct {
 	CutoffAt               time.Time `json:"cutoff_at"`
 	PrunedLanes            []Entry   `json:"pruned_lanes,omitempty"`
 	PrunedWorktrees        []Entry   `json:"pruned_worktrees,omitempty"`
+	PrunedArtifacts        []Entry   `json:"pruned_artifacts,omitempty"`
 	PrunedScratch          []Entry   `json:"pruned_scratch,omitempty"`
 	PrunedLoopRuns         []Entry   `json:"pruned_loop_runs,omitempty"`
 	PrunedCache            []Entry   `json:"pruned_cache,omitempty"`
@@ -177,6 +178,7 @@ type storeSnapshot struct {
 	activeLanes        map[string]bool
 	activeRuns         map[string]bool
 	runItem            map[string]string
+	proofArtifactRefs  map[string]bool
 }
 
 // PendingCheckoutReader returns item lanes whose pending work still needs its checkout.
@@ -363,6 +365,8 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		Root:              root,
 		LaneRoot:          opts.LaneRoot,
 		ActiveRuns:        snap.activeRuns,
+		ProtectedLanes:    snap.activeItems,
+		ProtectedPaths:    snap.proofArtifactRefs,
 		HasLiveProcess:    opts.HasLiveProcess,
 		RetainAge:         retainAge,
 		MaxRunsPerLane:    opts.MaxLaneScratchRuns,
@@ -594,6 +598,7 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		activeLanes:        map[string]bool{},
 		activeRuns:         map[string]bool{},
 		runItem:            map[string]string{},
+		proofArtifactRefs:  map[string]bool{},
 	}
 	for k, v := range extraActiveLanes {
 		if v {
@@ -755,19 +760,27 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		seenRuns := map[string]bool{}
 		// Runs
 		if hasTable(r, "runs") {
-			rows, err := rowsForLane(`SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, '') FROM runs`, ` WHERE lane_id = ?1 OR item_id = ?1`)
+			selectRuns := `SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, ''), '[]' FROM runs`
+			if hasColumn(r, "runs", "artifact_refs") {
+				selectRuns = `SELECT run_id, COALESCE(item_id, ''), COALESCE(lane_id, ''), state, COALESCE(finished_at, ''), COALESCE(artifact_refs, '[]') FROM runs`
+			}
+			rows, err := rowsForLane(selectRuns, ` WHERE lane_id = ?1 OR item_id = ?1`)
 			if err != nil {
 				return fmt.Errorf("dirgc: querying runs: %w", err)
 			}
 			for rows.Next() {
-				var runID, itemID, laneID, state, finishedAt string
-				if err := rows.Scan(&runID, &itemID, &laneID, &state, &finishedAt); err != nil {
+				var runID, itemID, laneID, state, finishedAt, artifactRefs string
+				if err := rows.Scan(&runID, &itemID, &laneID, &state, &finishedAt, &artifactRefs); err != nil {
 					rows.Close()
 					return err
 				}
 				seenRuns[runID] = true
 				if itemID != "" {
 					snap.runItem[runID] = itemID
+				}
+				if err := addProofArtifactRefs(snap.proofArtifactRefs, artifactRefs); err != nil {
+					rows.Close()
+					return fmt.Errorf("dirgc: decoding artifact refs for %s: %w", runID, err)
 				}
 				// A terminal item will not resume a historical paused or interrupted run.
 				if !isRunTerminal(state, finishedAt) && !(snap.terminalItems[itemID] != "" && (state == "paused" || state == "interrupted")) {
@@ -834,6 +847,29 @@ func readStoreSnapshot(ctx context.Context, pending PendingCheckoutReader, store
 		unsettledItems := map[string]bool{}
 
 		// Live or interrupted node runs protect non-terminal lanes and runs.
+		if hasTable(r, "events") && hasColumn(r, "events", "payload") {
+			rows, err := r.Query(`SELECT payload FROM events WHERE kind IN ('item.verdict', 'gate.verdict', 'drain.gate-verdict')`)
+			if err != nil {
+				return fmt.Errorf("dirgc: querying proof events: %w", err)
+			}
+			for rows.Next() {
+				var payload []byte
+				if err := rows.Scan(&payload); err != nil {
+					rows.Close()
+					return err
+				}
+				if err := addProofPayloadRefs(snap.proofArtifactRefs, payload); err != nil {
+					rows.Close()
+					return fmt.Errorf("dirgc: decoding proof event: %w", err)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+
 		if hasTable(r, "node_runs") {
 			rows, err := rowsForLane(`SELECT COALESCE(item_id, ''), COALESCE(run_id, ''), COALESCE(outcome, '') FROM node_runs`, ` WHERE item_id = ?`)
 			if err != nil {
@@ -1063,7 +1099,7 @@ func gcLaneRoot(
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "pool-lane"})
 			continue
 		}
-		if snap.activeLanes[name] || (opts.SkipKnownItemWorktrees && (snap.activeItems[name] || snap.terminalItems[name] != "")) {
+		if snap.activeLanes[name] || (opts.SkipKnownItemWorktrees && snap.activeItems[name]) {
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "active-lane"})
 			continue
 		}
@@ -1075,6 +1111,12 @@ func gcLaneRoot(
 
 		modTime := dirLatestModTime(fullPath)
 		wtPath := filepath.Join(fullPath, "worktree")
+		if opts.SkipKnownItemWorktrees && snap.terminalItems[name] != "" {
+			if err := pruneTerminalItemArtifacts(ctx, pending, laneRoot, name, cutoff, snap, opts, rep, prunedTotal, withinBudget); err != nil {
+				return false, err
+			}
+			continue
+		}
 
 		budgetReclaim := overWorktreeBudget && (snap.budgetReclaimItems[name] || budgetDesk)
 		if snap.activeItems[name] || budgetReclaim {
@@ -1341,8 +1383,11 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 	if err != nil {
 		return "", err
 	}
-	if fresh.activeLanes[entry.Name] || (opts.SkipKnownItemWorktrees && (fresh.activeItems[entry.Name] || fresh.terminalItems[entry.Name] != "")) {
+	if fresh.activeLanes[entry.Name] || (opts.SkipKnownItemWorktrees && fresh.activeItems[entry.Name]) {
 		return "active-lane", nil
+	}
+	if artifactPathProtected(entry.Path, fresh.proofArtifactRefs) {
+		return "proof-referenced", nil
 	}
 	budgetReclaim := entry.Reason == "disk-budget-idle-worktree" && (fresh.budgetReclaimItems[entry.Name] || strings.HasPrefix(entry.Name, "desk-"))
 	if fresh.heldItems[entry.Name] && !budgetReclaim {
