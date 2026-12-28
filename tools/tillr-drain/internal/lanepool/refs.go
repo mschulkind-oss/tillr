@@ -716,6 +716,11 @@ func PlanRefSweepWithWorktrees(ctx context.Context, r *store.Reader, refs []RefD
 				ref.Remove = true
 				ref.Reason = "run has a recorded landing"
 			case states[run.item] == "" || docintake.FinishedState(declared.Parsed, states[run.item]):
+				// A never-landed head stays reachable until trunk contains it.
+				if states[run.item] != "" && !contained[ref.Ref] {
+					ref.Reason = "item finished; unlanded head stays reachable"
+					break
+				}
 				ref.Remove = true
 				ref.Reason = "item finished or removed"
 			case !examined[id]:
