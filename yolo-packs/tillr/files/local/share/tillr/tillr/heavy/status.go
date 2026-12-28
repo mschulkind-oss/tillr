@@ -667,8 +667,6 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 		status.Result = "green"
 	} else if _, observed := health.RedAge(time.Now()); observed {
 		status.Result = "red"
-	} else {
-		status.Result = "unjudged"
 	}
 	return status, nil
 }
