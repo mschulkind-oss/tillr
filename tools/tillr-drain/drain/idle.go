@@ -702,9 +702,6 @@ func (l *Loop) captureIdleStateReason(ctx context.Context, holds []Decision, at 
 	if l.cfg.ExitWhenDrained {
 		return nil, "exit-when-drained"
 	}
-	if l.commentsSettings() != nil {
-		return nil, "open-comments-settings"
-	}
 	if l.activeCount() > 0 {
 		return nil, "active-workers"
 	}
@@ -936,9 +933,6 @@ func (l *Loop) idleUnchangedReason(ctx context.Context, at time.Time) (bool, str
 	if l.cfg.ExitWhenDrained {
 		return false, "exit-when-drained"
 	}
-	if l.commentsSettings() != nil {
-		return false, "open-comments-settings"
-	}
 	if l.activeCount() > 0 {
 		return false, "active-workers"
 	}
@@ -1066,7 +1060,7 @@ func (l *Loop) idleFallbackUnchanged(ctx context.Context, checkRefs bool) bool {
 	if !l.idleWait.active.Load() {
 		return false
 	}
-	if l.cfg.ExitWhenDrained || l.commentsSettings() != nil ||
+	if l.cfg.ExitWhenDrained ||
 		l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() ||
 		l.heavyInFlight() || l.hasStageFaults() ||
 		l.completions.Len() > 0 {

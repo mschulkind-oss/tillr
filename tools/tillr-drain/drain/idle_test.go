@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -1273,5 +1274,57 @@ func TestSyncIdleFallbackUnchangedReturnsFalseWhenTrunkUnsynced(t *testing.T) {
 	l.setIdleState(l.captureIdleState(ctx, nil, l.cfg.Now()))
 	if !l.syncIdleFallbackUnchanged(ctx) {
 		t.Fatalf("syncIdleFallbackUnchanged returned false after syncedSHA caught up to %s", moved)
+	}
+}
+
+func TestIdleStateCapturedWithCommentsSettings(t *testing.T) {
+	// Drain no longer polls Vantage HTTP on passes (comments arrive as durable
+	// store events), so a non-nil [comments] block in .tillr.toml — whether
+	// VantageURL is empty or configured — must not veto idle skip.
+	for _, tc := range []struct {
+		name     string
+		comments *settings.Comments
+	}{
+		{
+			name: "unconfigured-vantage",
+			comments: &settings.Comments{
+				Paths:        []string{"docs/design"},
+				QuietSeconds: 60,
+				PollSeconds:  15,
+				MaxRunning:   2,
+			},
+		},
+		{
+			name: "configured-vantage",
+			comments: &settings.Comments{
+				VantageURL:   "https://vantage.example.test",
+				Repo:         "fixture",
+				Paths:        []string{"docs/design"},
+				QuietSeconds: 60,
+				PollSeconds:  15,
+				MaxRunning:   2,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, l := passFixture(t, "held-comments")
+			l.cfg.ExitWhenDrained = false
+			l.cfg.Comments = tc.comments
+			l.actors.Ensure()
+
+			ctx := context.Background()
+			now := l.cfg.Now().UTC()
+			snap := l.captureIdleState(ctx, []Decision{{Action: ActionHold, Reason: ReasonBlocked}}, now)
+			if snap == nil {
+				t.Fatalf("expected non-nil idle snapshot with comments settings %+v", tc.comments)
+			}
+			l.setIdleState(snap)
+			if !l.idleUnchanged(ctx, now.Add(15*time.Second)) {
+				t.Fatalf("expected idleUnchanged=true with comments settings %+v", tc.comments)
+			}
+			if !l.idleFallbackUnchanged(ctx, false) {
+				t.Fatalf("expected idleFallbackUnchanged=true with comments settings %+v", tc.comments)
+			}
+		})
 	}
 }
