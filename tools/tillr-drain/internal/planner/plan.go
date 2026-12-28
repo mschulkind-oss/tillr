@@ -1228,7 +1228,11 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 			return storelog.ReadFailure(err)
 		}
 		if len(openRunIDs) > 0 {
-			if err := readInputDecisionsForRuns(r, openRunIDs, inputDecisions, inputDecisionsLoaded); err != nil {
+			activeDecisionRunIDs, err := filterActiveRunIDs(r, openRunIDs)
+			if err != nil {
+				return err
+			}
+			if err := readInputDecisionsForRuns(r, activeDecisionRunIDs, inputDecisions, inputDecisionsLoaded); err != nil {
 				return err
 			}
 		}
@@ -7114,6 +7118,51 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 		}
 	}
 	return out, nil
+}
+
+// filterActiveRunIDs removes terminal runs from a candidate run-ID list so
+// readInputDecisionsForRuns only batch-preloads active runs; terminal runs still
+// fall back lazily in planner.inputDecision when explicitly requested.
+func filterActiveRunIDs(r *store.Reader, runIDs []string) ([]string, error) {
+	if r == nil || len(runIDs) == 0 {
+		return nil, nil
+	}
+	terminal := make(map[string]bool, len(runIDs))
+	const chunk = 400
+	for start := 0; start < len(runIDs); start += chunk {
+		end := min(start+chunk, len(runIDs))
+		batch := runIDs[start:end]
+		args := make([]any, 0, len(batch)+3)
+		args = append(args, run.StateExited, run.StateFailedToStart, run.StateTimedOut)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT run_id FROM runs WHERE state IN (?,?,?) AND run_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, storelog.ReadFailure(err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, storelog.ReadFailure(err)
+			}
+			terminal[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, storelog.ReadFailure(err)
+		}
+		rows.Close()
+	}
+	active := make([]string, 0, len(runIDs))
+	for _, id := range runIDs {
+		if id != "" && !terminal[id] {
+			active = append(active, id)
+		}
+	}
+	return active, nil
 }
 func readNodeAttemptMaxes(r *store.Reader) (map[string]int, error) {
 	rows, err := r.Query(`SELECT n.item_id, MAX(n.attempt) FROM node_runs n
