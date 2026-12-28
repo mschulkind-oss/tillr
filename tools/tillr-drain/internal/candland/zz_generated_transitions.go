@@ -338,6 +338,7 @@ type SettleSplitExtendInput struct {
 	MissingOutput       bool
 	InvalidExtension    bool
 	OwnerDecision       bool
+	OperatorHold        bool
 	MissingReplaces     bool
 	Superseded          bool
 	RepeatSameRefusal   bool
@@ -408,6 +409,7 @@ type Handlers interface {
 	SplitCheckBlocked(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitCheckUnexpectedOutcome(ctx context.Context, in SettleSplitCheckInput) (bool, error)
 	SplitExtendNoTerminalRecord(ctx context.Context, in SettleSplitExtendInput) (bool, error)
+	SplitExtendOperatorHold(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRunFailed(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendRepeatRefusal(ctx context.Context, in SettleSplitExtendInput) (bool, error)
 	SplitExtendCircuitBreaker(ctx context.Context, in SettleSplitExtendInput) (bool, error)
@@ -859,6 +861,15 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 					return TransitionResult{}, err
 				}
 				return TransitionResult{From: state, Event: event, To: StateSplitHeld, Guard: "SplitExtendNoTerminalRecord", Effect: "HoldSplitExtendLoopRetry", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.SplitExtendOperatorHold(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.HoldSplitExtendOperator(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateSplitHeld, Guard: "SplitExtendOperatorHold", Effect: "HoldSplitExtendOperator", Actor: "operator", Output: out}, nil
 			}
 			if ok, err := h.SplitExtendRunFailed(ctx, in); err != nil {
 				return TransitionResult{}, err

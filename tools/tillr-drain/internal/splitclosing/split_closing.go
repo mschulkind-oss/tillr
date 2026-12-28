@@ -560,7 +560,7 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	}
 	fmt.Fprintf(&b, "\n## Method\nJudge every parent criterion against the trunk (evaluated_head=%s, evaluated_tree=%s) and the landed parts' commits.\n", head, tree)
 	fmt.Fprintf(&b, "Pass requires every criterion done; each not-done entry must include non-empty findings.\n\n")
-	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s) using named tests (the specific package and targeted `-run` pattern) that cover the parent criteria. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran, and state each command and its result in that criterion's reason.\n\n", head)
+	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s) using named tests (the specific package and targeted `-run` pattern) that cover the parent criteria. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran, and state each command and its result in that criterion's reason. If a parent criterion cites a whole-package command blocked by `tillr-shim (go/whole-suite)`, a landed gate-check receipt covering that package may satisfy it; cite the receipt in the verdict evidence.\n\n", head)
 	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n\n", evalOut)
 	fmt.Fprintf(&b, "## Stop conditions\nDo not edit the repository, commit, or write the store. If a criterion cannot be settled without an owner decision, mark it blocked with waiting_on.waiter = \"owner\".\n")
 	if len(words) > 0 && wordsSuffix != nil {
@@ -598,7 +598,7 @@ const extensionSchemaContract = `
 - A SplitExtension adds at least one new required part. A new part with takes "nothing" must omit paths and shared_files. Only takes "named" lists repo-relative paths, and it must list at least one.
 - coverage is optional and replaces only the criteria it names. Each named criterion either assigns one whole-criterion owner (an active required part or closing_check: true) or quotes and assigns every clause in order to active required parts.
 - Never remove or modify an existing part.
-- Instead of adding work, you may emit exactly: outcome "superseded", reason, superseded_criteria, evidence. This shape is mutually exclusive with parts, coverage, replaces, and owner_decision.
+- Instead of adding work, emit exactly one outcome: the superseded shape with reason, superseded_criteria, and evidence; or an operator hold using operator_hold: true with reason/summary or owner_decision: true with reason/summary. Each outcome is mutually exclusive with parts, coverage, and replaces.
 - outcome must be exactly "superseded". reason must be non-empty. superseded_criteria must be a unique non-empty list naming every criterion from the recorded closing-check findings and only valid parent criterion IDs.
 - evidence must be unique typed pointers: commit:<7-to-40-hex-sha>, item:<id>, or doc:<clean-repo-relative-path>. Include at least one landed commit or landed item outside the parent and its own parts. Prefer commit evidence because it survives a store rebuild. Every pointer must resolve on trunk; doc pointers alone cannot prove a landed superseding decision.
 `
@@ -640,6 +640,7 @@ func FormatExtensionBrief(parent, runID, target, outPath, seats string, words []
 	fmt.Fprintf(&b, "\n## Method\nReview the closing-check findings against the parent's criteria, existing split statement, and landed part commits.\n")
 	fmt.Fprintf(&b, "For new work, write a SplitExtension JSON object matching this schema:\n```json\n{\n  \"parts\": [\n    {\n      \"label\": \"new-part-label\",\n      \"title\": \"Short title\",\n      \"share\": \"What this new part implements\",\n      \"leaves\": {},\n      \"criteria\": [\"Criterion text for this part\"],\n      \"follows\": [],\n      \"required\": true\n    }\n  ],\n  \"coverage\": {}\n}\n```\n\n")
 	fmt.Fprintf(&b, "When every recorded unmet criterion is superseded, write this mutually exclusive shape instead:\n```json\n{\n  \"outcome\": \"superseded\",\n  \"reason\": \"Why the cited landed decisions supersede every listed criterion\",\n  \"superseded_criteria\": [\"c1\"],\n  \"evidence\": [\"commit:<landed-sha>\"]\n}\n```\n\n")
+	fmt.Fprintf(&b, "If a policy contradiction cannot be resolved by adding valid follow-up work, emit this mutually exclusive operator-hold outcome and preserve your diagnosis in reason and summary:\n```json\n{\n  \"operator_hold\": true,\n  \"reason\": \"Why this policy contradiction cannot be resolved by a split extension\",\n  \"summary\": \"The operator action needed\"\n}\n```\nYou may instead use `owner_decision: true` with `reason` and/or `summary` for the same operator hold. Do not omit the output file or retry a policy contradiction as malformed JSON. If a parent criterion cites a whole-package command blocked by `tillr-shim (go/whole-suite)`, a landed gate-check receipt covering that package may satisfy it; cite the receipt rather than creating duplicate work.\n\n")
 	fmt.Fprintf(&b, "## Verification commands\nNone required; verify the selected JSON shape, every recorded finding criterion, all cited landed evidence, and preservation of existing parts.\n\n")
 	fmt.Fprintf(&b, "## Report shape\nWrite the selected JSON object to %s, then report RESULT: done.\n\n", outPath)
 	fmt.Fprintf(&b, "## Stop conditions\nDo not edit the repository, commit, or write the store.\n")
@@ -829,7 +830,35 @@ func checkExtensionJSONKeys(raw []byte) error {
 
 type ownerDecisionOutput struct {
 	OwnerDecision bool   `json:"owner_decision"`
-	Question      string `json:"question"`
+	Question      string `json:"question,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+}
+
+func (o ownerDecisionOutput) detail() string {
+	var details []string
+	for _, part := range []string{o.Reason, o.Summary, o.Question} {
+		if value := strings.TrimSpace(part); value != "" {
+			details = append(details, value)
+		}
+	}
+	return strings.Join(details, "; ")
+}
+
+type operatorHoldOutput struct {
+	OperatorHold bool   `json:"operator_hold"`
+	Reason       string `json:"reason"`
+	Summary      string `json:"summary,omitempty"`
+}
+
+func (o operatorHoldOutput) detail() string {
+	var details []string
+	for _, part := range []string{o.Reason, o.Summary} {
+		if value := strings.TrimSpace(part); value != "" {
+			details = append(details, value)
+		}
+	}
+	return strings.Join(details, "; ")
 }
 
 type supersededOutcomeOutput struct {
@@ -840,9 +869,10 @@ type supersededOutcomeOutput struct {
 }
 
 type extensionOutput struct {
-	Extension  *item.SplitExtension
-	Owner      *ownerDecisionOutput
-	Superseded *supersededOutcomeOutput
+	Extension    *item.SplitExtension
+	Owner        *ownerDecisionOutput
+	OperatorHold *operatorHoldOutput
+	Superseded   *supersededOutcomeOutput
 }
 
 var commitEvidencePattern = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
@@ -888,6 +918,19 @@ func parseExtensionOutput(raw []byte) (extensionOutput, error) {
 		sup.Evidence = uniqueTrimmed(sup.Evidence)
 		return extensionOutput{Superseded: &sup}, nil
 	}
+	if _, hasHold := top["operator_hold"]; hasHold {
+		var hold operatorHoldOutput
+		if err := decode(&hold, "operator_hold"); err != nil {
+			return extensionOutput{}, err
+		}
+		if !hold.OperatorHold {
+			return extensionOutput{}, fmt.Errorf("invalid operator_hold: operator_hold must be true")
+		}
+		if hold.detail() == "" {
+			return extensionOutput{}, fmt.Errorf("invalid operator_hold: reason or summary must not be empty")
+		}
+		return extensionOutput{OperatorHold: &hold}, nil
+	}
 	if _, hasOD := top["owner_decision"]; hasOD {
 		var od ownerDecisionOutput
 		if err := decode(&od, "owner_decision"); err != nil {
@@ -896,8 +939,8 @@ func parseExtensionOutput(raw []byte) (extensionOutput, error) {
 		if !od.OwnerDecision {
 			return extensionOutput{}, fmt.Errorf("invalid owner_decision: owner_decision must be true")
 		}
-		if strings.TrimSpace(od.Question) == "" {
-			return extensionOutput{}, fmt.Errorf("invalid owner_decision: question must not be empty")
+		if od.detail() == "" {
+			return extensionOutput{}, fmt.Errorf("invalid owner_decision: reason, summary, or question must not be empty")
 		}
 		return extensionOutput{Owner: &od}, nil
 	}
@@ -2041,18 +2084,22 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 	}
 	od := out.Owner
 	ext := item.SplitExtension{}
+	if out.OperatorHold != nil {
+		if len(defectiveParts) > 0 {
+			reason := `outcome "operator_hold" is only valid on split-closing-extend, not defective-part repair`
+			return stepHold(candland.SettleSplitExtendInput{InvalidExtension: true, RepeatSameRefusal: repeatReason(reason)}, reason, "")
+		}
+		return stepHold(candland.SettleSplitExtendInput{OperatorHold: true}, out.OperatorHold.detail(), "")
+	}
 	if out.Extension != nil {
 		ext = *out.Extension
 	}
 	if od != nil {
-		reason := "owner_decision is only valid when repairing a defective required part"
+		reason := od.detail()
 		if len(defectiveParts) > 0 {
-			reason = strings.TrimSpace(od.Question)
+			return stepHold(candland.SettleSplitExtendInput{OwnerDecision: true}, reason, "")
 		}
-		return stepHold(candland.SettleSplitExtendInput{
-			OwnerDecision:     true,
-			RepeatSameRefusal: repeatReason(reason),
-		}, reason, "")
+		return stepHold(candland.SettleSplitExtendInput{OperatorHold: true}, reason, "")
 	}
 	if len(defectiveParts) > 0 && len(ext.Replaces) == 0 {
 		reason := "defective-part repair must specify replaces naming the defective part label(s)"

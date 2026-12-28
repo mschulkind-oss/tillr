@@ -156,6 +156,32 @@ func TestSettleExtendRefusalPerCurrentRun(t *testing.T) {
 	}
 }
 
+func TestParseOperatorHoldExtensionOutput(t *testing.T) {
+	for _, raw := range []string{
+		`{"operator_hold":true,"reason":"policy contradiction","summary":"operator must resolve it"}`,
+		`{"owner_decision":true,"reason":"policy contradiction","summary":"operator must resolve it"}`,
+	} {
+		out, err := parseExtensionOutput([]byte(raw))
+		if err != nil {
+			t.Fatalf("parse operator hold %s: %v", raw, err)
+		}
+		if out.Extension != nil || out.Superseded != nil || (out.OperatorHold == nil && out.Owner == nil) {
+			t.Fatalf("operator hold parsed as another outcome: %+v", out)
+		}
+	}
+	for _, raw := range []string{
+		`{"operator_hold":true}`,
+		`{"operator_hold":false,"reason":"policy contradiction"}`,
+		`{"owner_decision":true}`,
+		`{"owner_decision":false,"reason":"policy contradiction"}`,
+		`{not json`,
+	} {
+		if _, err := parseExtensionOutput([]byte(raw)); err == nil {
+			t.Fatalf("accepted incomplete or invalid extension outcome: %s", raw)
+		}
+	}
+}
+
 func TestParseSupersededExtensionOutput(t *testing.T) {
 	valid := `{"outcome":"superseded","reason":"newer landed contract replaced c6","superseded_criteria":["c6"],"evidence":["commit:abcdef0","doc:docs/contract.md"]}`
 	out, err := parseExtensionOutput([]byte(valid))
@@ -181,7 +207,7 @@ func TestFormatExtensionBriefCarriesRefusalHistory(t *testing.T) {
 	}
 	brief := FormatExtensionBrief("parent", "run", "/root", "/out.json", "seats", nil, nil, nil, nil, nil,
 		&FindingPayload{RunID: "check", TrunkSHA: "abc", Findings: []FindingEntry{{CriterionID: "c1", Reason: "gap"}}}, reasons)
-	for _, want := range []string{"- r4\n", "- r5\n", "- r6\n", "- r2\n", "- r7\n", "### Schema Contract"} {
+	for _, want := range []string{"- r4\n", "- r5\n", "- r6\n", "- r2\n", "- r7\n", "### Schema Contract", "operator_hold", "tillr-shim (go/whole-suite)", "landed gate-check receipt"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("brief missing %q:\n%s", want, brief)
 		}
@@ -353,7 +379,7 @@ func TestClosingCheckVerdictCarriesCommandResultsInReason(t *testing.T) {
 	brief := FormatClosingBrief("parent", "closing-run", "/root", "abc", "def", "/out.json", "seats", nil, nil,
 		[]Criterion{{ID: "c1", Text: "First criterion", ClaimClass: "verification", Hash: item.CriterionHash("First criterion")}},
 		&item.SplitStatement{}, nil)
-	if strings.Contains(brief, "record your own command") || !strings.Contains(brief, "state each command and its result in that criterion's reason") {
+	if strings.Contains(brief, "record your own command") || !strings.Contains(brief, "state each command and its result in that criterion's reason") || !strings.Contains(brief, "tillr-shim (go/whole-suite)") || !strings.Contains(brief, "landed gate-check receipt") {
 		t.Fatalf("closing brief does not place command results in the verdict reason:\n%s", brief)
 	}
 	const verdict = `{"evaluated_head":"abc","evaluated_tree":"def","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"` +

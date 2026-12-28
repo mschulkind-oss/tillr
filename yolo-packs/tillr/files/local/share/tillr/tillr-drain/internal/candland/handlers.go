@@ -216,6 +216,10 @@ func (DefaultHandlers) SplitExtendNoTerminalRecord(_ context.Context, in SettleS
 	return in.NoTerminalRecord, nil
 }
 
+func (DefaultHandlers) SplitExtendOperatorHold(_ context.Context, in SettleSplitExtendInput) (bool, error) {
+	return !in.NoTerminalRecord && !in.RunFailed && !in.MissingOutput && in.OperatorHold, nil
+}
+
 func (DefaultHandlers) SplitExtendRunFailed(_ context.Context, in SettleSplitExtendInput) (bool, error) {
 	return !in.NoTerminalRecord && (in.RunFailed || in.MissingOutput), nil
 }

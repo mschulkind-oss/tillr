@@ -757,6 +757,58 @@ func testSplitClosingAfterExtension(t *testing.T, secondFinding bool) {
 	}
 }
 
+func TestSplitClosingExtendOperatorHoldOutcome(t *testing.T) {
+	for name, output := range map[string]string{
+		"operator_hold":  `{"operator_hold":true,"reason":"whole-suite shim blocks c8","summary":"Use the landed package gate receipt instead"}`,
+		"owner_decision": `{"owner_decision":true,"reason":"whole-suite shim blocks c8","summary":"Use the landed package gate receipt instead"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, l, steps, parent, parts := splitClosingFixture(t)
+			ctx := context.Background()
+			landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\\n", 101)
+			landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\\n", 102)
+			steps.onReview = func(_ run.Request, _ string, evalOut string) error {
+				head := runGit(t, f.root, "rev-parse", TrunkRef)
+				tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+				writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "fail", map[string]item.JudgeEntry{
+					"c6": {Verdict: item.VerdictNotDone, Reason: "whole-suite command blocked by tillr-shim (go/whole-suite)", Evidence: []string{"cmd:whole-suite"}, Findings: item.VerdictFindings{{Kind: "gap", Case: "c6", Paths: []string{"file:go.mod"}}}},
+				})
+				return nil
+			}
+			designCalls := 0
+			steps.onDesign = func(_ run.Request, _, outputPath string) error {
+				designCalls++
+				if err := os.WriteFile(outputPath, []byte(output), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return nil
+			}
+			if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+				t.Fatalf("closing check: worked=%v err=%v", worked, err)
+			}
+			if _, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil {
+				t.Fatalf("extension settlement: %v", err)
+			}
+			st := readSplitClosingState(t, l, parent)
+			if designCalls != 1 {
+				t.Fatalf("operator hold retried the design seat %d times", designCalls)
+			}
+			if st.Started != nil || st.Refused != nil || st.Held == nil {
+				t.Fatalf("operator hold must settle directly without refusal: %+v", st)
+			}
+			why := parentWhyRow(t, ctx, l, f.storePath, parent)
+			for _, want := range []string{"whole-suite shim blocks c8", "Use the landed package gate receipt instead"} {
+				if !strings.Contains(why.Why, want) {
+					t.Errorf("hold reason missing %q: %+v", want, why)
+				}
+			}
+			if why.State != StateBlocked || why.Class != "needs you" {
+				t.Fatalf("operator hold did not block for operator: %+v", why)
+			}
+		})
+	}
+}
+
 func TestSplitClosingExtensionRefusalAndMissingOutput(t *testing.T) {
 	assertRefusalHold := func(t *testing.T, extension, reason string) {
 		f, l, steps, parent, parts := splitClosingFixture(t)
