@@ -116,12 +116,20 @@ func TestPlanRedReproofEscapesIncompleteInventoryDeadlockOnceNamedSelectorsPass(
 		BaseSHA: base,
 		TipSHA:  redTip,
 		Result:  "red",
-		Checks: []HeavyCheck{{
-			CheckID:       namedSel,
-			ParentCheckID: "go-test-tillr-drain",
-			Result:        "fail",
-			Detail:        "Go test inventory incomplete: missing test evidence",
-		}},
+		Checks: []HeavyCheck{
+			{
+				CheckID:       namedSel,
+				ParentCheckID: "go-test-tillr-drain",
+				Result:        "fail",
+				Detail:        "complete inventory on earlier entry",
+			},
+			{
+				CheckID:       namedSel,
+				ParentCheckID: "go-test-tillr-drain",
+				Result:        "fail",
+				Detail:        "Go test inventory incomplete: missing test evidence",
+			},
+		},
 	}); err != nil {
 		t.Fatalf("PublishHeavy: %v", err)
 	}

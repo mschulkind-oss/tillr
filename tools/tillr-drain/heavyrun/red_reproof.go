@@ -64,16 +64,18 @@ func PlanRedReproof(ctx context.Context, root, dir, storePath, tip string) (RedR
 	if err != nil {
 		return plan, err
 	}
-	seen := map[string]bool{}
 	incompleteParents := map[string]bool{}
+	for _, check := range plan.Unresolved {
+		if check.ParentCheckID != "" && strings.Contains(check.Detail, "Go test inventory incomplete:") {
+			incompleteParents[check.ParentCheckID] = true
+		}
+	}
+	seen := map[string]bool{}
 	for _, check := range plan.Unresolved {
 		if !fixer.IsNamedGoTestSelector(check.CheckID) {
 			continue
 		}
 		plan.NamedRecovery = true
-		if check.ParentCheckID != "" && strings.Contains(check.Detail, "Go test inventory incomplete:") {
-			incompleteParents[check.ParentCheckID] = true
-		}
 		if seen[check.CheckID] {
 			continue
 		}
