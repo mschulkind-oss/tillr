@@ -551,8 +551,8 @@ func TestWaitForTriggerWakesAtOnceForDueOriginSyncOnlyWhenNoLandingActive(t *tes
 	o.l.mu.Lock()
 	o.l.gateLand.Land.Active = true
 	o.l.mu.Unlock()
-	if got := captureTriggerWait(t, o.l, ctx, o.now); got != time.Hour {
-		t.Fatalf("due origin sync during landing waited %v, want StorePollInterval (no hot loop)", got)
+	if got := captureTriggerWait(t, o.l, ctx, o.now); got != loopPassInterval {
+		t.Fatalf("due origin sync during landing waited %v, want loopPassInterval %v (liveness cap, no hot loop)", got, loopPassInterval)
 	}
 }
 
