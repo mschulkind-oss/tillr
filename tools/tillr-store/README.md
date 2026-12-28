@@ -89,6 +89,25 @@ observed separately from the database transaction, so this is not an atomic snap
 of a changing repository. A file that disappears or becomes unreadable during the
 walk is an error, not silently omitted.
 
+## Read-only compaction inventory
+
+`compact --dry-run` keeps its existing report fields and adds a read-only retention
+inventory. JSON includes `event_head_seq`, `cutoff_at` (and RFC3339 `cutoff`),
+`cutoff_seq`, `total_events`, `eligible_count` (and `eligible_events`), `retained_events`, and `retained_breakdown` (`newer_than_cutoff`,
+`head_anchor`, `active_item`, `not_eligible`). It also reports logical
+`eligible_payload_bytes` and `retained_payload_bytes`, plus `db_bytes`, `wal_bytes`,
+`page_size`, `page_count`, `freelist_count`, and `freelist_bytes`. The text report shows
+the same measures. Retained buckets assign each retained event one primary reason;
+counts reconcile exactly.
+
+Payload byte counts are logical SQLite payload lengths, not space recoverable from the
+filesystem. `freelist_bytes` is SQLite free-page capacity (`freelist_count * page_size`);
+`db_bytes` and `wal_bytes` are the apparent lengths of the database and WAL files. A WAL
+checkpoint can move committed content from the WAL into `state.db`, but does not generally
+shrink the main file. Deleting rows or checkpointing alone is not a promise of smaller
+`db_bytes`; reclaiming space from that file requires `VACUUM`. Dry-run performs no
+checkpoint, row deletion, archive write, or `VACUUM`.
+
 ## State invariants
 
 - **`init` creates the whole schema.** It creates every utility's tables and registered

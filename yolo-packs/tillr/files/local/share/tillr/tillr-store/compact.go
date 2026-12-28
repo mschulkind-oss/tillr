@@ -56,23 +56,44 @@ var housekeepingEventKinds = []string{
 
 // compactReport describes the outcome of a tillr-store compact run.
 type compactReport struct {
-	Action         string                  `json:"action"`
-	DryRun         bool                    `json:"dry_run"`
-	TelemetryOnly  bool                    `json:"telemetry_only,omitempty"`
-	RetainDays     int                     `json:"retain_days"`
-	CutoffAt       *time.Time              `json:"cutoff_at,omitempty"`
-	EventHeadSeq   int64                   `json:"event_head_seq"`
-	EligibleCount  int64                   `json:"eligible_count"`
-	ArchivedCount  int64                   `json:"archived_count"`
-	DeletedCount   int64                   `json:"deleted_count"`
-	ArchivePath    string                  `json:"archive_path,omitempty"`
-	BeforeBytes    int64                   `json:"before_bytes"`
-	AfterBytes     int64                   `json:"after_bytes"`
-	BeforeWALBytes int64                   `json:"before_wal_bytes"`
-	AfterWALBytes  int64                   `json:"after_wal_bytes"`
-	VacuumMode     string                  `json:"vacuum_mode,omitempty"`
-	CheckpointBusy bool                    `json:"checkpoint_busy,omitempty"`
-	Telemetry      *telemetryCompactReport `json:"telemetry,omitempty"`
+	Action               string                   `json:"action"`
+	DryRun               bool                     `json:"dry_run"`
+	TelemetryOnly        bool                     `json:"telemetry_only,omitempty"`
+	RetainDays           int                      `json:"retain_days"`
+	CutoffAt             *time.Time               `json:"cutoff_at,omitempty"`
+	EventHeadSeq         int64                    `json:"event_head_seq"`
+	EligibleCount        int64                    `json:"eligible_count"`
+	ArchivedCount        int64                    `json:"archived_count"`
+	DeletedCount         int64                    `json:"deleted_count"`
+	ArchivePath          string                   `json:"archive_path,omitempty"`
+	BeforeBytes          int64                    `json:"before_bytes"`
+	AfterBytes           int64                    `json:"after_bytes"`
+	BeforeWALBytes       int64                    `json:"before_wal_bytes"`
+	AfterWALBytes        int64                    `json:"after_wal_bytes"`
+	VacuumMode           string                   `json:"vacuum_mode,omitempty"`
+	CheckpointBusy       bool                     `json:"checkpoint_busy,omitempty"`
+	Telemetry            *telemetryCompactReport  `json:"telemetry,omitempty"`
+	Cutoff               string                   `json:"cutoff,omitempty"`
+	CutoffSeq            int64                    `json:"cutoff_seq,omitempty"`
+	TotalEvents          int64                    `json:"total_events,omitempty"`
+	EligibleEvents       int64                    `json:"eligible_events,omitempty"`
+	RetainedEvents       int64                    `json:"retained_events,omitempty"`
+	RetainedReasons      compactRetainedBreakdown `json:"retained_breakdown,omitempty"`
+	EligiblePayloadBytes int64                    `json:"eligible_payload_bytes,omitempty"`
+	RetainedPayloadBytes int64                    `json:"retained_payload_bytes,omitempty"`
+	DBBytes              int64                    `json:"db_bytes,omitempty"`
+	WALBytes             int64                    `json:"wal_bytes,omitempty"`
+	PageSize             int64                    `json:"page_size,omitempty"`
+	PageCount            int64                    `json:"page_count,omitempty"`
+	FreelistCount        int64                    `json:"freelist_count,omitempty"`
+	FreelistBytes        int64                    `json:"freelist_bytes,omitempty"`
+}
+
+type compactRetainedBreakdown struct {
+	NewerThanCutoff int64 `json:"newer_than_cutoff"`
+	HeadAnchor      int64 `json:"head_anchor"`
+	ActiveItem      int64 `json:"active_item"`
+	NotEligible     int64 `json:"not_eligible"`
 }
 
 type telemetryCompactReport struct {
@@ -250,6 +271,12 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 	}
 	rep.EventHeadSeq = maxSeq
 
+	if opt.DryRun {
+		if err := populateCompactInventory(ctx, db, opt.StorePath, maxSeq, cutoffMs, &rep); err != nil {
+			return rep, err
+		}
+	}
+
 	if maxSeq == 0 {
 		return rep, nil
 	}
@@ -318,6 +345,48 @@ func compactStore(ctx context.Context, opt compactOptions) (compactReport, error
 	rep.AfterBytes = afterBytes
 	rep.AfterWALBytes = afterWALBytes
 	return rep, nil
+}
+
+func populateCompactInventory(ctx context.Context, db *sql.DB, storePath string, maxSeq, cutoffMs int64, rep *compactReport) error {
+	rep.Cutoff = rep.CutoffAt.UTC().Format(time.RFC3339Nano)
+	rep.DBBytes, rep.WALBytes = storeFileSizes(storePath)
+	for _, pragma := range []struct {
+		name   string
+		target *int64
+	}{
+		{"page_size", &rep.PageSize}, {"page_count", &rep.PageCount}, {"freelist_count", &rep.FreelistCount},
+	} {
+		if err := db.QueryRowContext(ctx, `PRAGMA `+pragma.name).Scan(pragma.target); err != nil {
+			return fmt.Errorf("compact: reading %s: %w", pragma.name, err)
+		}
+	}
+	rep.FreelistBytes = rep.FreelistCount * rep.PageSize
+	whereClause, args := compactEligibilitySQL(maxSeq, cutoffMs)
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM events`).Scan(&rep.TotalEvents); err != nil {
+		return fmt.Errorf("compact: counting events: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM events WHERE ts <= ?`, cutoffMs).Scan(&rep.CutoffSeq); err != nil {
+		return fmt.Errorf("compact: reading cutoff seq: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)),0) FROM events e WHERE `+whereClause, args...).Scan(&rep.EligibleCount, &rep.EligiblePayloadBytes); err != nil {
+		return fmt.Errorf("compact: measuring eligible events: %w", err)
+	}
+	retainedQuery := `SELECT
+		COALESCE(SUM(CASE WHEN ` + `e.ts >= ? THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN e.seq = ? AND e.ts < ? THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN e.ts < ? AND e.seq < ? AND EXISTS (SELECT 1 FROM items i WHERE i.item_id=e.object_id AND i.state NOT IN ('landed','closed','superseded','resolved-elsewhere')) THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN e.ts < ? AND e.seq < ? AND NOT EXISTS (SELECT 1 FROM items i WHERE i.item_id=e.object_id AND i.state NOT IN ('landed','closed','superseded','resolved-elsewhere')) AND NOT (` + whereClause + `) THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN NOT (` + whereClause + `) THEN LENGTH(e.payload) ELSE 0 END),0)
+		FROM events e`
+	retainedArgs := []any{cutoffMs, maxSeq, cutoffMs, cutoffMs, maxSeq, cutoffMs, maxSeq}
+	retainedArgs = append(retainedArgs, args...)
+	retainedArgs = append(retainedArgs, args...)
+	if err := db.QueryRowContext(ctx, retainedQuery, retainedArgs...).Scan(&rep.RetainedReasons.NewerThanCutoff, &rep.RetainedReasons.HeadAnchor, &rep.RetainedReasons.ActiveItem, &rep.RetainedReasons.NotEligible, &rep.RetainedPayloadBytes); err != nil {
+		return fmt.Errorf("compact: measuring retained events: %w", err)
+	}
+	rep.EligibleEvents = rep.EligibleCount
+	rep.RetainedEvents = rep.TotalEvents - rep.EligibleCount
+	return nil
 }
 
 func openCompactDB(path string, readOnly bool) (*sql.DB, error) {
@@ -702,6 +771,12 @@ func printCompactReport(rep compactReport) {
 		}
 		fmt.Printf("  db_bytes: before=%d after=%d (wal: before=%d after=%d)\n",
 			rep.BeforeBytes, rep.AfterBytes, rep.BeforeWALBytes, rep.AfterWALBytes)
+		if rep.DryRun {
+			fmt.Printf("  inventory: total_events=%d eligible_events=%d retained_events=%d cutoff=%s cutoff_seq=%d\n", rep.TotalEvents, rep.EligibleEvents, rep.RetainedEvents, rep.Cutoff, rep.CutoffSeq)
+			fmt.Printf("  payload_bytes: eligible=%d retained=%d (logical; not recoverable disk bytes)\n", rep.EligiblePayloadBytes, rep.RetainedPayloadBytes)
+			fmt.Printf("  storage: db_bytes=%d wal_bytes=%d page_size=%d page_count=%d freelist_count=%d freelist_bytes=%d\n", rep.DBBytes, rep.WALBytes, rep.PageSize, rep.PageCount, rep.FreelistCount, rep.FreelistBytes)
+			fmt.Printf("  retained_breakdown: newer_than_cutoff=%d head_anchor=%d active_item=%d not_eligible=%d\n", rep.RetainedReasons.NewerThanCutoff, rep.RetainedReasons.HeadAnchor, rep.RetainedReasons.ActiveItem, rep.RetainedReasons.NotEligible)
+		}
 		if rep.VacuumMode != "" {
 			fmt.Printf("  maintenance: vacuum=%s checkpoint_busy=%t\n", rep.VacuumMode, rep.CheckpointBusy)
 		}

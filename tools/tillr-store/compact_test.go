@@ -22,23 +22,42 @@ type compactEnvelope struct {
 }
 
 type compactPayload struct {
-	Action         string                   `json:"action"`
-	DryRun         bool                     `json:"dry_run"`
-	TelemetryOnly  bool                     `json:"telemetry_only"`
-	RetainDays     int                      `json:"retain_days"`
-	CutoffAt       *time.Time               `json:"cutoff_at"`
-	EventHeadSeq   int64                    `json:"event_head_seq"`
-	EligibleCount  int64                    `json:"eligible_count"`
-	ArchivedCount  int64                    `json:"archived_count"`
-	DeletedCount   int64                    `json:"deleted_count"`
-	ArchivePath    string                   `json:"archive_path"`
-	BeforeBytes    int64                    `json:"before_bytes"`
-	AfterBytes     int64                    `json:"after_bytes"`
-	BeforeWALBytes int64                    `json:"before_wal_bytes"`
-	AfterWALBytes  int64                    `json:"after_wal_bytes"`
-	VacuumMode     string                   `json:"vacuum_mode"`
-	CheckpointBusy bool                     `json:"checkpoint_busy"`
-	Telemetry      *telemetryCompactPayload `json:"telemetry"`
+	Action            string                   `json:"action"`
+	DryRun            bool                     `json:"dry_run"`
+	TelemetryOnly     bool                     `json:"telemetry_only"`
+	RetainDays        int                      `json:"retain_days"`
+	CutoffAt          *time.Time               `json:"cutoff_at"`
+	EventHeadSeq      int64                    `json:"event_head_seq"`
+	EligibleCount     int64                    `json:"eligible_count"`
+	ArchivedCount     int64                    `json:"archived_count"`
+	DeletedCount      int64                    `json:"deleted_count"`
+	ArchivePath       string                   `json:"archive_path"`
+	BeforeBytes       int64                    `json:"before_bytes"`
+	AfterBytes        int64                    `json:"after_bytes"`
+	BeforeWALBytes    int64                    `json:"before_wal_bytes"`
+	AfterWALBytes     int64                    `json:"after_wal_bytes"`
+	VacuumMode        string                   `json:"vacuum_mode"`
+	CheckpointBusy    bool                     `json:"checkpoint_busy"`
+	Telemetry         *telemetryCompactPayload `json:"telemetry"`
+	Cutoff            string                   `json:"cutoff"`
+	CutoffSeq         int64                    `json:"cutoff_seq"`
+	TotalEvents       int64                    `json:"total_events"`
+	EligibleEvents    int64                    `json:"eligible_events"`
+	RetainedEvents    int64                    `json:"retained_events"`
+	RetainedBreakdown struct {
+		Newer  int64 `json:"newer_than_cutoff"`
+		Head   int64 `json:"head_anchor"`
+		Active int64 `json:"active_item"`
+		Other  int64 `json:"not_eligible"`
+	} `json:"retained_breakdown"`
+	EligiblePayloadBytes int64 `json:"eligible_payload_bytes"`
+	RetainedPayloadBytes int64 `json:"retained_payload_bytes"`
+	DBBytes              int64 `json:"db_bytes"`
+	WALBytes             int64 `json:"wal_bytes"`
+	PageSize             int64 `json:"page_size"`
+	PageCount            int64 `json:"page_count"`
+	FreelistCount        int64 `json:"freelist_count"`
+	FreelistBytes        int64 `json:"freelist_bytes"`
 }
 
 type telemetryCompactPayload struct {
@@ -382,9 +401,12 @@ func TestCompactDryRunReportsWithoutModifyingDBOrWritingArchives(t *testing.T) {
 	insertTestEvent(t, db, oldMs, "drain.pass", nil, nil, `{}`)
 	insertTestEvent(t, db, oldMs, "item.add", strPtr("item"), strPtr("item-open"), `{}`)
 	insertTestEvent(t, db, recentMs, "drain.heartbeat", nil, nil, `{}`)
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
+	walPath := dbPath + "-wal"
+	walBefore, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatalf("expected WAL-backed fixture: %v", err)
 	}
+	walBeforeBytes := walBefore.Size()
 
 	archiveDir := filepath.Join(t.TempDir(), "should-not-exist")
 	code, out := run(t, "compact", "--store", dbPath, "--retain-days", "14", "--archive-dir", archiveDir, "--dry-run", "--json")
@@ -403,6 +425,13 @@ func TestCompactDryRunReportsWithoutModifyingDBOrWritingArchives(t *testing.T) {
 	if p.EligibleCount != 2 {
 		t.Fatalf("eligible_count = %d, want 2", p.EligibleCount)
 	}
+	retainedSum := p.RetainedBreakdown.Newer + p.RetainedBreakdown.Head + p.RetainedBreakdown.Active + p.RetainedBreakdown.Other
+	if p.TotalEvents != p.EligibleEvents+p.RetainedEvents || p.EligibleEvents != p.EligibleCount || retainedSum != p.RetainedEvents {
+		t.Fatalf("inventory does not reconcile: total=%d eligible=%d retained=%d breakdown=%d", p.TotalEvents, p.EligibleCount, p.RetainedEvents, retainedSum)
+	}
+	if p.TotalEvents != 4 || p.RetainedBreakdown.Active != 1 || p.RetainedBreakdown.Newer != 1 || p.DBBytes == 0 || p.PageSize == 0 || p.FreelistBytes != p.FreelistCount*p.PageSize {
+		t.Fatalf("unexpected retention inventory: %+v", p)
+	}
 	if p.ArchivedCount != 0 || p.DeletedCount != 0 {
 		t.Fatalf("dry-run should archive/delete 0, got archived=%d deleted=%d", p.ArchivedCount, p.DeletedCount)
 	}
@@ -413,10 +442,19 @@ func TestCompactDryRunReportsWithoutModifyingDBOrWritingArchives(t *testing.T) {
 		t.Fatalf("dry-run must not create archive dir %s: err=%v", archiveDir, err)
 	}
 
-	db2 := openRawSQLite(t, dbPath)
-	got := remainingSeqs(t, db2)
+	walAfter, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatalf("dry-run removed WAL: %v", err)
+	}
+	if walAfter.Size() != walBeforeBytes {
+		t.Fatalf("dry-run changed WAL size (possible checkpoint): before=%d after=%d", walBeforeBytes, walAfter.Size())
+	}
+	got := remainingSeqs(t, db)
 	if len(got) != 4 {
 		t.Fatalf("dry-run modified events table: got %d rows, want 4", len(got))
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -481,7 +519,7 @@ func TestCompactTextOutputAndUsageErrors(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("compact text summary exited %d: %s", code, out)
 	}
-	if !strings.Contains(string(out), "compact (dry-run):") {
+	if !strings.Contains(string(out), "compact (dry-run):") || !strings.Contains(string(out), "inventory: total_events=") || !strings.Contains(string(out), "payload_bytes: eligible=") || !strings.Contains(string(out), "storage: db_bytes=") {
 		t.Fatalf("unexpected text summary:\n%s", out)
 	}
 }
