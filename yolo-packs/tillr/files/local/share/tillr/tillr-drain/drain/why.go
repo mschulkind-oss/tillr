@@ -29,6 +29,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -47,6 +48,13 @@ import (
 
 func Why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource) (WhyAnswer, error) {
 	return why(r, tick, policy, questions, "")
+}
+
+func consumerFaultEscalated(r *store.Reader, fault ItemFault) (bool, error) {
+	objectID := fmt.Sprintf("consumer-item-fault:%s:%s:%s", fault.ItemID, fault.Reason, fault.RunID)
+	var count int
+	err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_type='invariant' AND object_id=?`, invariants.AlertKind, objectID).Scan(&count)
+	return count > 0, err
 }
 
 // WhyDocPrereqInputs holds the store state needed to compute document-sharing
@@ -2202,6 +2210,13 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				Document: it.DesignDoc,
 				Waits:    waits,
 			})
+		}
+		if fault, held := itemFaults[it.ItemID]; held && d.Action == ActionHold && d.Reason == fault.Reason {
+			if escalated, err := consumerFaultEscalated(r, fault); err != nil {
+				return answer, err
+			} else if escalated {
+				row.Mover = "operator; inspect the consumer escalation: consumer repositories do not file drain-hold code items (D-OD8)"
+			}
 		}
 		answer.Rows = append(answer.Rows, row)
 	}

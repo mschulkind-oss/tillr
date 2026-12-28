@@ -84,9 +84,7 @@ func TestDispatchAlertTriageSkipsSeatTriageAndEscalatesShippedRulesInConsumerRep
 
 	l := setupTriageLoop(t, f, steps, rules)
 	// Remove tools/tillr/go.mod so f.root is a consumer repository.
-	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	makeConsumerRepoFixture(t, f)
 	if invariants.IsTillrSourceRepo(f.root) {
 		t.Fatal("expected consumer repo fixture")
 	}
@@ -174,9 +172,7 @@ func TestDispatchAlertTriageDispatchesRepoOwnedRuleInConsumerRepo(t *testing.T) 
 	}
 
 	l := setupTriageLoop(t, f, steps, rules)
-	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	makeConsumerRepoFixture(t, f)
 
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s1", triageTestBaseNow.Add(time.Second))
 
@@ -216,9 +212,7 @@ func TestDispatchAlertTriageGivesConsumerSlowGateRuleASeatPath(t *testing.T) {
 	}
 
 	l := setupTriageLoop(t, f, steps, rules)
-	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	makeConsumerRepoFixture(t, f)
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "go-test", triageTestBaseNow.Add(time.Second))
 
 	l.dispatchAlertTriage(ctx)
@@ -237,9 +231,7 @@ func TestRecoverStaleTriageClaimsClearsClaimWithoutFilingInConsumerRepo(t *testi
 	rules[0].Scope = "*"
 
 	l := setupTriageLoop(t, f, &triageSteps{}, rules)
-	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	makeConsumerRepoFixture(t, f)
 
 	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, "s-stale", triageTestBaseNow.Add(time.Second))
 
@@ -353,9 +345,7 @@ func testSubjectItemRuleEscalation(t *testing.T, ruleID string) {
 	}
 
 	l := setupTriageLoop(t, f, steps, rules)
-	if err := os.Remove(filepath.Join(f.root, "tools", "tillr", "go.mod")); err != nil {
-		t.Fatal(err)
-	}
+	makeConsumerRepoFixture(t, f)
 	if invariants.IsTillrSourceRepo(f.root) {
 		t.Fatal("expected consumer repo fixture")
 	}

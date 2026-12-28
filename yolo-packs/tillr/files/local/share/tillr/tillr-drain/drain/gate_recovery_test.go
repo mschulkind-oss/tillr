@@ -914,6 +914,7 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 	ctx := context.Background()
 	_, digestV1, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
 	f, l, _ := workflowLoopFixture(t, "")
+	makeConsumerRepoFixture(t, f)
 	l.cfg.ChildEnv = gateEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
@@ -999,9 +1000,10 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 			movers = append(movers, m)
 		}
 		rows.Close()
-		// The admitted fault is held by the drain, and its investigation item is what it waits on.
-		if len(movers) != 1 || movers[0] != "drain" || flt.ClearKind != "item" || flt.ClearItem == "" {
-			t.Fatalf("active holds movers = %+v, fault = %+v, want an admitted drain hold", movers, flt)
+		// Consumer repositories escalate this source-code fault to the operator rather
+		// than filing an investigation item they cannot build.
+		if len(movers) != 1 || movers[0] != "operator" || flt.ClearKind == "item" || flt.ClearItem != "" {
+			t.Fatalf("active holds movers = %+v, fault = %+v, want a consumer escalation", movers, flt)
 		}
 		answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), StorePath: f.storePath}, l.cfg.Policy, nil)
 		if err != nil {
@@ -1011,7 +1013,7 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 		for _, row := range answer.Rows {
 			if row.ItemID == candID {
 				foundRow = true
-				for _, want := range []string{"drain", "deduplicated defect item for the installed gate fault"} {
+				for _, want := range []string{"operator", "consumer repositories do not file drain-hold code items"} {
 					if !strings.Contains(row.Mover, want) {
 						t.Fatalf("why mover %q missing %q", row.Mover, want)
 					}
@@ -1065,6 +1067,9 @@ func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testin
 	_, _, gateEnv2 := installFakeTillrGateEnv(t, "#!/bin/sh\n# repaired-installed-v2\nexit 0\n")
 	l.cfg.ChildEnv = gateEnv2
 	gateHealthy = true
+	if err := l.releaseAdvancedGateDigestFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
 	res2 := &LoopResult{}
 	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
 		t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)
@@ -1107,6 +1112,7 @@ func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t 
 	ctx := context.Background()
 	_, _, gateEnv := installFakeTillrGateEnv(t, "#!/bin/sh\n# same-installed-v1\nexit 0\n")
 	f, l, _ := workflowLoopFixture(t, "")
+	makeConsumerRepoFixture(t, f)
 	l.cfg.ChildEnv = gateEnv
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
@@ -1167,6 +1173,9 @@ func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t 
 		return err
 	})
 
+	if err := l.releaseAdvancedGateDigestFaults(ctx); err != nil {
+		t.Fatal(err)
+	}
 	res2 := &LoopResult{}
 	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
 		t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)

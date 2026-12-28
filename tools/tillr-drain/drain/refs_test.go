@@ -238,8 +238,11 @@ func TestDrainRetiresSetAsideResetBaseAfterClosure(t *testing.T) {
 	if refExists(t, p.f, ref+"-set-aside-base") {
 		t.Fatal("closed set-aside item's reset pointer remains after drain")
 	}
-	if refExists(t, p.f, ref) {
-		t.Fatal("closed set-aside item's run pin remains after drain")
+	if got := runGit(t, p.f.root, "rev-parse", ref); got != p.head {
+		t.Fatalf("closed set-aside item's unlanded run pin = %s, want retained %s", got, p.head)
+	}
+	if err := exec.Command("git", "-C", p.f.root, "merge-base", "--is-ancestor", p.head, TrunkRef).Run(); err == nil {
+		t.Fatalf("retained set-aside head %s is already on trunk", p.head)
 	}
 }
 

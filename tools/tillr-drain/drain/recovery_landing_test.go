@@ -130,14 +130,18 @@ func TestExamineLandsRealFixtureWithTheLoopsRecords(t *testing.T) {
 		refs := strings.Fields(runGit(t, p.f.root, "for-each-ref", "--format=%(refname)", "refs/tillr"))
 		for _, ref := range refs {
 			if ref != GreenRef && ref != "refs/tillr/held/item-a" && ref != "refs/tillr/recovery/operator" &&
-				!strings.HasPrefix(ref, "refs/tillr/trunk-history/") {
+				ref != pinRef("earlier-attempt") && !strings.HasPrefix(ref, "refs/tillr/trunk-history/") {
 				t.Fatalf("drained queue left an obsolete ref: %s (all: %v)", ref, refs)
 			}
 		}
-		for _, ref := range []string{pinRef("earlier-attempt"), pinRef(p.runID)} {
-			if refExists(t, p.f, ref) {
-				t.Fatalf("finished item run pin %s was not swept after landing", ref)
-			}
+		if got := runGit(t, p.f.root, "rev-parse", pinRef("earlier-attempt")); got != p.head {
+			t.Fatalf("unlanded earlier attempt pin = %s, want retained %s", got, p.head)
+		}
+		if err := exec.Command("git", "-C", p.f.root, "merge-base", "--is-ancestor", p.head, TrunkRef).Run(); err == nil {
+			t.Fatalf("retained earlier attempt head %s is already on trunk", p.head)
+		}
+		if refExists(t, p.f, pinRef(p.runID)) {
+			t.Fatalf("landed run pin %s was not swept after landing", pinRef(p.runID))
 		}
 		if got := runGit(t, p.f.root, "rev-parse", "refs/tillr/held/item-a"); got != p.head {
 			t.Fatal("held ref changed")

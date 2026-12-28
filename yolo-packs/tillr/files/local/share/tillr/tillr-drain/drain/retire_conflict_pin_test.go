@@ -79,8 +79,13 @@ func TestAConflictFixCarryingTheLoopsRetirementIsNotTheWorkersEdit(t *testing.T)
 		t.Fatalf("missing pinned run ref during repair: %q (%v)", rawPin, err)
 	}
 	worktree := filepath.Join(f.laneRoot, "lane-1", "worktree")
-	if out, err := exec.Command("git", "-C", worktree, "rev-parse", "--verify", "--quiet", "refs/tillr/runs/"+stage.specs[0].RunID).CombinedOutput(); err == nil {
-		t.Fatalf("finished item's run pin was not swept after landing: %s", out)
+	pin := "refs/tillr/runs/" + stage.specs[0].RunID
+	got, err := exec.Command("git", "-C", worktree, "rev-parse", "--verify", "--quiet", pin).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(got)) != strings.TrimSpace(string(rawPin)) {
+		t.Fatalf("unlanded candidate pin = %q (%v), want retained %q", got, err, strings.TrimSpace(string(rawPin)))
+	}
+	if err := exec.Command("git", "-C", f.root, "merge-base", "--is-ancestor", strings.TrimSpace(string(rawPin)), "main").Run(); err == nil {
+		t.Fatalf("retained candidate %s is already on trunk", strings.TrimSpace(string(rawPin)))
 	}
 }
 

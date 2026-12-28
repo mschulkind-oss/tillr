@@ -135,6 +135,7 @@ func investigationCount(t *testing.T, f refusalLoopFixture, prefix string) (n in
 // fault admission stays visible, does not file a drain-hold item or edge, and emits one alert.
 func TestConsumerRepoFaultAdmissionEscalatesWithoutFilingCode(t *testing.T) {
 	f, l := passFixture(t, "item-consumer")
+	makeConsumerRepoFixture(t, f)
 	raiseUnlinked(t, f, l, ItemFault{ItemID: "item-consumer", RunID: "run-consumer", LaneID: "lane-1", Reason: "stale-base", Detail: "base moved"})
 
 	passStep(t, l)

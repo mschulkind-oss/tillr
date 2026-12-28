@@ -141,7 +141,16 @@ func getLoopRepoTemplate(t *testing.T) (string, string) {
 			loopRepoTemplateErr = err
 			return
 		}
-		if err := runGitTpl("add", "base.txt"); err != nil {
+		tillrModule := filepath.Join(repo, "tools", "tillr", "go.mod")
+		if err := os.MkdirAll(filepath.Dir(tillrModule), 0o755); err != nil {
+			loopRepoTemplateErr = err
+			return
+		}
+		if err := os.WriteFile(tillrModule, []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
+			loopRepoTemplateErr = err
+			return
+		}
+		if err := runGitTpl("add", "base.txt", "tools/tillr/go.mod"); err != nil {
 			loopRepoTemplateErr = err
 			return
 		}

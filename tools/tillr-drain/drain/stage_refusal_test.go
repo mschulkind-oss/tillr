@@ -624,6 +624,27 @@ type refusalLoopFixture struct {
 	items     []string
 }
 
+func makeConsumerRepoFixture(t *testing.T, f refusalLoopFixture) {
+	t.Helper()
+	runGit(t, f.root, "rm", "tools/tillr/go.mod")
+	runGit(t, f.root, "commit", "-qm", "model consumer repository")
+	entries, err := os.ReadDir(f.laneRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		worktree := filepath.Join(f.laneRoot, entry.Name(), WorktreeDir)
+		if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
+			runGit(t, worktree, "rm", "-f", "tools/tillr/go.mod")
+			runGit(t, worktree, "commit", "-qm", "model consumer repository")
+			runGit(t, worktree, "reset", "--hard", TrunkRef)
+		}
+	}
+}
+
 func newRefusalLoopFixture(t *testing.T, ids ...string) refusalLoopFixture {
 	t.Helper()
 	return newRefusalLoopFixtureWithLanes(t, len(ids), ids...)
@@ -676,6 +697,12 @@ func newRefusalLoopFixtureWithLanes(t *testing.T, laneCount int, ids ...string) 
 		}
 		if err := copyTemplateFile(filepath.Join(root, "config", "tillr", "workflows", "single-worker@v1.json"), filepath.Join(wtPath, "config", "tillr", "workflows", "single-worker@v1.json"), 0o644); err != nil {
 			t.Fatalf("copying worktree single-worker workflow failed: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(wtPath, "tools", "tillr"), 0o755); err != nil {
+			t.Fatalf("creating worktree source marker dir failed: %v", err)
+		}
+		if err := copyTemplateFile(filepath.Join(root, "tools", "tillr", "go.mod"), filepath.Join(wtPath, "tools", "tillr", "go.mod"), 0o644); err != nil {
+			t.Fatalf("copying worktree source marker failed: %v", err)
 		}
 		wtName := lane + "-" + WorktreeDir
 		wtMeta := filepath.Join(root, ".git", "worktrees", wtName)
@@ -772,6 +799,15 @@ func getRefusalTemplate(t testing.TB) string {
 			return
 		}
 		if err := os.WriteFile(filepath.Join(repo, "base.txt"), []byte("base\n"), 0o644); err != nil {
+			refusalTemplateErr = err
+			return
+		}
+		tillrModule := filepath.Join(repo, "tools", "tillr", "go.mod")
+		if err := os.MkdirAll(filepath.Dir(tillrModule), 0o755); err != nil {
+			refusalTemplateErr = err
+			return
+		}
+		if err := os.WriteFile(tillrModule, []byte("module github.com/mschulkind-oss/tillr\n"), 0o644); err != nil {
 			refusalTemplateErr = err
 			return
 		}
