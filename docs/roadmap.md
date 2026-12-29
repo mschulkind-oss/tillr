@@ -121,6 +121,14 @@ Every other milestone starts from a clone that can build and run its tests.
 
 2. **Spill detached heavy-proof checkouts out of `/tmp` tmpfs when space is tight.** Check `statfs` free space or repo size in `detachedpool`, spill heavy-proof worktrees out of `/tmp/tillr-ephemeral` to disk-backed `.tillr/` storage when `/tmp` is constrained, and clean up stale ephemeral directories on startup. *(high priority)*
 
+3. **Fix P0 concurrency data races and runtime panics from the 2026-12-29 static analysis.** Eliminate unsynchronized map/slice races and unchecked bounds panics across `tillr-drain`, `tillr-view`, and `tillr-run` (`bgactors.CachedTrunk`, `stale_base.go`, `alert_triage.go`, `loop.go`, `designer_compaction.go`, `ciwatch/watcher.go`, `control_room_metrics.go`, `perfhttp.go`, `stop_at_gap.go` busy-spin) ([P0 critical bugs](research/full-repo-static-analysis-2026-12-29.md#2-p0-critical-bugs)). *(high priority)*
+
+4. **Fix P0 gate soundness, false-green, and live-session bugs from the 2026-12-29 static analysis.** Fix `goaffected` dotfile trimming (`strings.TrimLeft` -> `TrimPrefix`), `shards.RunCached` cancelled-shard exit-0 bug, `contradictedDisabled` false-green verdicts, `NamedSelectorProofCovers` parent check bypass, `tillr-run` `call-blocks` premature termination, `TMPDIR` clobbering, and `tillr-drain` premature heavy-repair closure ([P0 critical bugs](research/full-repo-static-analysis-2026-12-29.md#2-p0-critical-bugs)). *(high priority)*
+
+5. **Fix P0 store, item, bridge, and bundle-packaging bugs from the 2026-12-29 static analysis.** Fix `tillr-item` `updated_at` type corruption, synthetic `event_seq`, `Export`/`Import` and `EditItem` cascade regressions, `tillr/store` `schemaDigest`/`readNarrow`/`writeTx` rollback bugs, `tillr-bridge` outbox/triage dead-lettering, `tillr-trace tick`, and `tillr-roll`/`tillr-loop`/pack missing-binary gaps ([P0 critical bugs](research/full-repo-static-analysis-2026-12-29.md#2-p0-critical-bugs)). *(high priority)*
+
+6. **Burn down P1/P2 reliability hazards and missing wiring from the 2026-12-29 static analysis.** Address SQLite lock/WAL-pinning subprocesses, unbounded telemetry/cache growth, process-group teardown/deadlocks, watch sidecar blindness, `.sm` spec drift, and unwired CLI/policy flags ([P1 reliability hazards](research/full-repo-static-analysis-2026-12-29.md#3-p1-high-bugs-and-reliability-hazards), [P2 and missing work](research/full-repo-static-analysis-2026-12-29.md#4-p2-medium-bugs-and-missing-or-incomplete-work)).
+
 #### Reliability campaign cases (Milestone 1)
 
 | Work Item | Impact & Priority | Owning Area / Design | Concrete Remaining Scope & Closeout Bar | Campaign cases |
