@@ -1432,6 +1432,59 @@ printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath
 			t.Fatalf("fault = (%q, %q), want (%q, %q)", faultReason, detail, drain.ReasonCompleteItemDeclined, "VERDICT: FAIL: evaluator declined")
 		}
 	})
+
+	t.Run("read-only-non-landing-decline-without-no-commit", func(t *testing.T) {
+		f, steps, stager, hash := setupEvalFixture(t, `echo '{"complete":false,"reason":"VERDICT: FAIL: evaluator declined"}'`, "true")
+		f.policy.Seats["verify"] = "judge-backend"
+		writeFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-ro-hook@v1.json"), `{"name":"eval-ro-hook","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"judge","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"work","to_node":"judge"}],"exit":{"requires_nodes":["work","judge"],"evaluator_slot":"judge"}}`)
+		s, err := store.Open(context.Background(), f.store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET workflow='eval-ro-hook@v1' WHERE item_id='finding'`)
+			return err
+		})
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		evalScript := fmt.Sprintf(`set -eu
+brief=%q"/${TILLR_RUN_ID}/brief.md"
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
+cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["request:words"]}]}
+EOF
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "nodes"), filepath.Join(f.root, ".tillr/loop"))
+		jb := f.policy.Backends["judge-backend"]
+		jb.Adapter = stub(t, "judge-eval-hook-decline", strings.ReplaceAll(evalScript, "__HASH__", hash))
+		f.policy.Backends["judge-backend"] = jb
+
+		result, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+		if err != nil {
+			t.Fatalf("loop: %+v %v", result, err)
+		}
+		if result.Dispatched != 2 || result.Rejected != 0 || result.RefusedSteps[drain.RefusalNoOp] != 0 {
+			t.Fatalf("expected 2 dispatches (work + judge) and 0 RefusalNoOp, got %+v", result)
+		}
+		sr, err := store.OpenRead(context.Background(), f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var faultReason, detail string
+		err = sr.ReadTx(context.Background(), func(r *store.Reader) error {
+			return r.QueryRow(`SELECT json_extract(payload,'$.reason'), json_extract(payload,'$.detail') FROM events WHERE kind='drain.item-fault' AND json_extract(payload,'$.item_id')='finding' ORDER BY seq DESC LIMIT 1`).Scan(&faultReason, &detail)
+		})
+		sr.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if faultReason != drain.ReasonCompleteItemDeclined || detail != "VERDICT: FAIL: evaluator declined" {
+			t.Fatalf("fault = (%q, %q), want (%q, %q)", faultReason, detail, drain.ReasonCompleteItemDeclined, "VERDICT: FAIL: evaluator declined")
+		}
+	})
 }
 
 func TestHookCompletionReadOnlyNoCommitDeclineHoldsImmediately(t *testing.T) {

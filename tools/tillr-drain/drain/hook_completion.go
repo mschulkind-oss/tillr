@@ -327,8 +327,11 @@ func (l *Loop) checkHookGroupReadOnlyBoundary(ctx context.Context, d Decision, n
 	return true, laneOutcome{err: l.markExamined(ctx, d)}
 }
 
-func isReadOnlyNoCommitStage(d Decision) bool {
-	if d.Workflow == nil || workflowCandidatePolicy(d.Workflow) != "no_commit" {
+func (l *Loop) isReadOnlyHookStage(d Decision) bool {
+	if d.Workflow == nil {
+		return false
+	}
+	if !l.nonLanding && workflowCandidatePolicy(d.Workflow) != "no_commit" {
 		return false
 	}
 	if d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "read_only" {
@@ -339,7 +342,7 @@ func isReadOnlyNoCommitStage(d Decision) bool {
 
 func (l *Loop) declineHook(ctx context.Context, d Decision, result *LoopResult, detail string) laneOutcome {
 	c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
-	if isReadOnlyNoCommitStage(d) {
+	if l.isReadOnlyHookStage(d) {
 		if strings.TrimSpace(detail) == "" {
 			detail = "complete-item returned complete: false"
 		}
@@ -385,7 +388,7 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 			return l.settleHookWithEvaluator(ctx, d, slot, artifactDir, declared, hookSteps, result)
 		}
 	}
-	if hookSteps, ok := l.cfg.Steps.(evaluatorCompletionSteps); ok && isReadOnlyNoCommitStage(d) {
+	if hookSteps, ok := l.cfg.Steps.(evaluatorCompletionSteps); ok && l.isReadOnlyHookStage(d) {
 		answer, done, err := hookSteps.RunCompleteItemHook(ctx, d.ItemID, d.RunRequest.RunID, artifactDir, declared)
 		if err != nil {
 			var fault *completionFault
