@@ -117,7 +117,7 @@ Every other milestone starts from a clone that can build and run its tests.
 
 ### Additional reliability and consumer work
 
-1. **Bound `.tillr/` directory growth.** Enforce hard size bounds and retention cleanup across `.tillr/` artifacts beyond largest-first idle worktree eviction so multi-gigabyte directories cannot accumulate in consumer repositories.
+1. **Bound `.tillr/` directory growth.** Enforce hard size bounds and retention cleanup across `.tillr/` artifacts (including `.tillr/items/.pool-lanes/slot-*/target`, old `.tillr/items/<id>/scratch`, `.tillr/items/.caches`, and store artifacts) beyond largest-first idle worktree eviction so multi-gigabyte directories cannot accumulate in consumer repositories. *(high priority)*
 
 2. **Spill detached heavy-proof checkouts out of `/tmp` tmpfs when space is tight.** Check `statfs` free space or repo size in `detachedpool`, spill heavy-proof worktrees out of `/tmp/tillr-ephemeral` to disk-backed `.tillr/` storage when `/tmp` is constrained, and clean up stale ephemeral directories on startup. *(high priority)*
 
@@ -1048,13 +1048,15 @@ Preserve provider-reported cost rather than replacing it with an estimate.
 
 9. **Stop 15s `tillr-item sync` tight retry loops on already-landed items.** Skip or self-reconcile items that already hold a current landing receipt instead of emitting `drain.sync-refused` every 15s without backoff.
 
-10. **Stop mirroring test files into `yolo-packs/tillr/files/` and evaluate `install.kind = "source"` pack builds.** Exclude `*_test.go` and test-only fixtures from `just pack-sync` and `tools/tillr/packsync` (cutting `yolo-packs/tillr/files/local/share/tillr/` by more than half from 5,922 files) to eliminate `yolo host` render stalls on pack updates, and evaluate switching `yolo-packs/tillr` from `[[files]]` + wrapper launchers to `yolo-jail`'s `install.kind = "source"` (`build` + `produces`) or `prebuilt` binaries.
+10. **Add a coalesced `post_land` projection hook on `main`.** Add an optional, non-blocking, debounced or commit-cadenced `post_land` hook that runs against the main checkout after landings so derived projections (snapshots, indexes, exports, renders, site builds) stay synced with `HEAD` without blocking parallel lane merges.
 
-11. **Add a coalesced `post_land` projection hook on `main`.** Add an optional, non-blocking, debounced or commit-cadenced `post_land` hook that runs against the main checkout after landings so derived projections (snapshots, indexes, exports, renders, site builds) stay synced with `HEAD` without blocking parallel lane merges.
+11. **Promote declared `heavy_cadence` outputs atomically on green proof.** Allow `heavy_cadence` checks to declare optional output paths to promote atomically into the main checkout or a shared artifact root when the ephemeral gate worktree proof passes.
 
-12. **Promote declared `heavy_cadence` outputs atomically on green proof.** Allow `heavy_cadence` checks to declare optional output paths to promote atomically into the main checkout or a shared artifact root when the ephemeral gate worktree proof passes.
+12. **Expose a standard `TILLR_ARTIFACT_STORE` env var for non-git lane artifacts.** Export a flat, content-addressed artifact root (`TILLR_ARTIFACT_STORE`) to worker lanes and experiments keyed by `(item_id, run_id, commit_sha)` so non-git outputs survive worktree cleanup and can be indexed uniformly alongside `TILLR_OUTPUTS_DIR`.
 
-13. **Expose a standard `TILLR_ARTIFACT_STORE` env var for non-git lane artifacts.** Export a flat, content-addressed artifact root (`TILLR_ARTIFACT_STORE`) to worker lanes and experiments keyed by `(item_id, run_id, commit_sha)` so non-git outputs survive worktree cleanup and can be indexed uniformly alongside `TILLR_OUTPUTS_DIR`.
+13. **Support durable repo stage-ledger reconciliation and cross-repo composable subcharters.** Pair repo-owned flat-JSON stage ledgers with declarative inbound reconciliation and outbound `after-completion` / `post_land` ledger updates (so `.tillr/state.db` stays ephemeral while multi-stage asset pipelines like `coded -> rendered -> judged -> published` remain durable), and build pack-resolved composable charter fragments (`fragment: true` / `composes`, extending [composable charters](design/composable-charters-and-bug-lifecycle.md)) so workspaces like `blender` and `ironworks` can share reusable subcharters (e.g. `render-and-index`, `visual-judge`).
+
+14. **Make `tillr item request`, `tillr store init`, and non-landing `.tillr.toml` loading charter-aware.** Support an optional `default_workflow` (or seat-keyed default map) in charter `definition.json` so `tillr item request` and charter stores select the charter's workflow instead of silently falling back to `single-worker@v1` in `tools/tillr-item/internal/cli/request.go` (and refuse/warn loudly on `completes: "hook"` charters without one), tailor `tillr store init --charter <name>`'s stderr `next:` hint in `tools/tillr-store/main.go` to the initialized charter instead of printing `tillr-item sync` / `tillr-item idea`, and allow non-landing charters run inside a Git repository whose `.tillr.toml` configures `[push]`/`[roll]` to coexist cleanly without `settings.ReadWithoutLanding` hard-failing.
 
 ### External ticket waits
 
