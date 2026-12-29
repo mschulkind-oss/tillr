@@ -183,6 +183,94 @@ type statuslineHeavyFault struct {
 	Stale   bool   `json:"stale"`
 }
 
+const statuslineCacheTTLMS = 30_000
+
+type statuslineCacheSnapshot struct {
+	UpdatedAtMS  int64             `json:"updated_at_ms"`
+	StateMtimeMS int64             `json:"state_mtime_ms"`
+	WALMtimeMS   int64             `json:"wal_mtime_ms"`
+	MaxLanes     int               `json:"max_lanes"`
+	Payload      statuslinePayload `json:"payload"`
+}
+
+func statuslineStoreMtimesMS(storePath string) (stateMtimeMS, walMtimeMS int64) {
+	if fi, err := os.Stat(storePath); err == nil {
+		stateMtimeMS = fi.ModTime().UnixMilli()
+	}
+	if fi, err := os.Stat(storePath + "-wal"); err == nil {
+		walMtimeMS = fi.ModTime().UnixMilli()
+	}
+	return stateMtimeMS, walMtimeMS
+}
+
+func statuslineCachePath(storePath string) string {
+	return filepath.Join(filepath.Dir(storePath), "statusline.json")
+}
+
+func readCachedStatusline(storePath string, now time.Time, laneLimit int) (statuslinePayload, bool) {
+	raw, err := os.ReadFile(statuslineCachePath(storePath))
+	if err != nil {
+		return statuslinePayload{}, false
+	}
+	var snap statuslineCacheSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return statuslinePayload{}, false
+	}
+	ageMS := now.UnixMilli() - snap.UpdatedAtMS
+	if ageMS > statuslineCacheTTLMS || ageMS < -5_000 {
+		return statuslinePayload{}, false
+	}
+	if snap.MaxLanes < laneLimit {
+		return statuslinePayload{}, false
+	}
+	if snap.Payload.Revision != shortStatuslineRevision(statuslineRevisionProvider()) {
+		return statuslinePayload{}, false
+	}
+	stateMtimeMS, walMtimeMS := statuslineStoreMtimesMS(storePath)
+	if stateMtimeMS == 0 || snap.StateMtimeMS != stateMtimeMS || snap.WALMtimeMS != walMtimeMS {
+		return statuslinePayload{}, false
+	}
+	if laneLimit == 0 {
+		snap.Payload.Lanes = nil
+	} else if len(snap.Payload.Lanes) > laneLimit {
+		snap.Payload.Lanes = snap.Payload.Lanes[:laneLimit]
+	}
+	return snap.Payload, true
+}
+
+func writeCachedStatusline(storePath string, now time.Time, laneLimit int, payload statuslinePayload) {
+	dir := filepath.Dir(storePath)
+	stateMtimeMS, walMtimeMS := statuslineStoreMtimesMS(storePath)
+	snap := statuslineCacheSnapshot{
+		UpdatedAtMS:  now.UnixMilli(),
+		StateMtimeMS: stateMtimeMS,
+		WALMtimeMS:   walMtimeMS,
+		MaxLanes:     laneLimit,
+		Payload:      payload,
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".statusline-*.json.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, statuslineCachePath(storePath)); err != nil {
+		_ = os.Remove(tmpPath)
+	}
+}
+
 // statuslineFace is the `tillr-view statusline` CLI face.
 func statuslineFace(args []string, out io.Writer) int {
 	fs := newFlagSet("statusline")
@@ -196,6 +284,7 @@ func statuslineFace(args []string, out io.Writer) int {
 	laneRoot := fs.String("lane-root", "", "where the lane directories live (default: <store dir>/items, or <store dir>/lanes if it exists)")
 	root := fs.String("root", "", "repository whose accepted policy is in use (default: derived from --store or --cwd)")
 	nowFlag := fs.String("now", "", "the observation clock, RFC 3339 (default: now)")
+	fresh := fs.Bool("fresh", false, "bypass the cached statusline.json snapshot and query the store directly")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		if code == helpExit {
 			return record.ExitOK
@@ -245,9 +334,20 @@ func statuslineFace(args []string, out io.Writer) int {
 		laneLimit = *maxLanes
 	}
 
-	payload, err := readStatusline(context.Background(), resolvedStore, *loopDir, *laneRoot, policyRoot, now, laneLimit)
-	if err != nil {
-		return exitFor(err)
+	var payload statuslinePayload
+	cached := false
+	if !*fresh && *nowFlag == "" {
+		payload, cached = readCachedStatusline(resolvedStore, now, laneLimit)
+	}
+	if !cached {
+		var err error
+		payload, err = readStatusline(context.Background(), resolvedStore, *loopDir, *laneRoot, policyRoot, now, laneLimit)
+		if err != nil {
+			return exitFor(err)
+		}
+		if *nowFlag == "" {
+			writeCachedStatusline(resolvedStore, now, laneLimit, payload)
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(out)

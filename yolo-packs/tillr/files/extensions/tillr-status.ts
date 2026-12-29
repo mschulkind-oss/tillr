@@ -9,8 +9,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
@@ -28,6 +28,7 @@ export const LONG_GATE_AFTER_MS = 300_000;
 export const EXEC_TIMEOUT_MS = 5_000;
 export const SLOW_PROBE_MAX_FAILURES = 2;
 export const SLOW_PROBE_MAX_AGE_MS = 90_000;
+export const STATUSLINE_CACHE_TTL_MS = 30_000;
 export const FAILURE_BACKOFF_CAP_MS = 30_000;
 export const MAX_VISIBLE_LANES = 6;
 /** Explicit warning shown whenever no live loop owns the store, even while worker runs remain. */
@@ -331,7 +332,43 @@ export function parseStatuslineOutput(stdout: string): TillrStatuslinePayload | 
 }
 
 /**
+ * Read `<store_dir>/statusline.json` if it is fresh and its recorded `state.db` / `state.db-wal`
+ * mtimes still match the files on disk. Returns null on miss/mismatch.
+ */
+export function readFreshStatuslineCache(
+	storePath: string,
+	nowMs = Date.now(),
+): TillrStatuslinePayload | null {
+	try {
+		const dir = dirname(storePath);
+		const raw = readFileSync(join(dir, "statusline.json"), "utf8");
+		const snap = JSON.parse(raw) as {
+			updated_at_ms?: number;
+			state_mtime_ms?: number;
+			wal_mtime_ms?: number;
+			payload?: unknown;
+		};
+		if (typeof snap?.updated_at_ms !== "number") return null;
+		const ageMs = nowMs - snap.updated_at_ms;
+		if (ageMs > STATUSLINE_CACHE_TTL_MS || ageMs < -5_000) return null;
+		const stateMtimeMs = Math.trunc(statSync(storePath).mtimeMs);
+		let walMtimeMs = 0;
+		try {
+			walMtimeMs = Math.trunc(statSync(`${storePath}-wal`).mtimeMs);
+		} catch {
+			walMtimeMs = 0;
+		}
+		if (stateMtimeMs !== Math.trunc(snap.state_mtime_ms ?? 0)) return null;
+		if (walMtimeMs !== Math.trunc(snap.wal_mtime_ms ?? 0)) return null;
+		return parseStatuslineOutput(JSON.stringify(snap.payload));
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Invoke `tillr-view statusline --store <storePath> --json` asynchronously.
+ * Checks `<store_dir>/statusline.json` first for sub-millisecond reads when fresh.
  * Never accesses `.tillr/state.db` directly.
  *
  * External contract: exported for the external `agy-tillr-status.mjs`
@@ -342,6 +379,10 @@ export function fetchStatusline(
 	cwd: string,
 	timeoutMs = EXEC_TIMEOUT_MS,
 ): Promise<FetchStatuslineResult> {
+	const cached = readFreshStatuslineCache(storePath);
+	if (cached) {
+		return Promise.resolve({ payload: cached });
+	}
 	return new Promise((resolve) => {
 		execFile(
 			"tillr-view",
@@ -402,6 +443,9 @@ function styleSegment(
 		return fg("success", trimmed);
 	}
 	if (trimmed.startsWith("gate age ") || /^\d+ gating$/.test(trimmed)) {
+		return fg("warning", trimmed);
+	}
+	if (trimmed === "slow" || trimmed === "stale" || trimmed.startsWith("stalled ") || trimmed.startsWith("slow (")) {
 		return fg("warning", trimmed);
 	}
 	if (trimmed.startsWith("starved:") || trimmed === "congested") {
@@ -566,7 +610,7 @@ export function formatStatuslineWidget(
 	const oldestGateMs = gateAgeMs === undefined ? undefined : gateAgeMs + sinceReceivedMs;
 
 	const priority = (segment: string): number => {
-		if (segment.startsWith("⚠") || segment === "stale") return 0;
+		if (segment.startsWith("⚠") || segment === "stale" || segment === "slow" || segment.startsWith("stalled ")) return 0;
 		if (/^tillr(?:@[0-9a-f]+)? /i.test(segment) || segment.startsWith("keeper dead") || segment.startsWith("starved:")) return 1;
 		if (/^\d+\/\d+ express$|^\d+ express$/.test(segment)) return 2;
 		if (/^(?:\d+ )?(?:ready|queued|blocked)$| held\)/.test(segment)) return 3;
@@ -593,7 +637,13 @@ export function formatStatuslineWidget(
 	if (loopStopped && !rawSegments.some((part) => part.includes("LOOP STOPPED"))) {
 		rawSegments.unshift(LOOP_STOPPED_SEGMENT);
 	}
-	if (pollHealth?.status === "slow_probe") rawSegments.push("stale");
+	if (pollHealth?.status === "slow_probe") {
+		if (pollHealth.lastSuccessAgeMs != null && pollHealth.lastSuccessAgeMs >= SLOW_PROBE_MAX_AGE_MS) {
+			rawSegments.push(`stalled ${formatCompactElapsed(pollHealth.lastSuccessAgeMs)}`);
+		} else {
+			rawSegments.push("slow");
+		}
+	}
 	const segments = rawSegments
 		.sort((a, b) => priority(a) - priority(b))
 		.map((part) => styleSegment(part, fg, loopStopped))
@@ -748,7 +798,14 @@ export function registerTillrStatus(
 	};
 
 	const renderLines = (width: number, theme?: ThemeLike): string[] => {
-		if (!enabled || !latestPayload) return [];
+		if (!enabled) return [];
+		if (!latestPayload) {
+			if (mode === "polling" && consecutiveFailures > 0 && lastPollError) {
+				const fg = (color: string, text: string) => (theme ? theme.fg(color, text) : text);
+				return [truncateToWidth(`${fg("accent", "tillr")}${fg("dim", " · ")}${fg("warning", "slow (probe timed out)")}`, width)];
+			}
+			return [];
+		}
 		const defaultLines = formatStatuslineWidget(
 			latestPayload,
 			width,
@@ -777,7 +834,8 @@ export function registerTillrStatus(
 	};
 
 	const renderWidget = (ctx: ExtensionContext) => {
-		if (disposed || !enabled || !ctx.hasUI || !latestPayload) {
+		const hasDegradedStatus = mode === "polling" && consecutiveFailures > 0 && Boolean(lastPollError);
+		if (disposed || !enabled || !ctx.hasUI || (!latestPayload && !hasDegradedStatus)) {
 			unmountWidget(ctx);
 			return;
 		}
@@ -879,20 +937,9 @@ export function registerTillrStatus(
 				consecutiveFailures++;
 				lastPollError = res.error ?? "tillr-view not found";
 				nextAllowedPollAtMs = now() + FAILURE_BACKOFF_CAP_MS;
-			} else if (
-				latestPayload &&
-				lastSuccessAtMs != null &&
-				now() - lastSuccessAtMs < SLOW_PROBE_MAX_AGE_MS
-			) {
-				consecutiveFailures++;
-				lastPollError = res.error ?? "poll failed";
-				const backoffMs = Math.min(
-					FAILURE_BACKOFF_CAP_MS,
-					intervalMs * 2 ** consecutiveFailures,
-				);
-				nextAllowedPollAtMs = now() + backoffMs;
 			} else {
-				latestPayload = null;
+				// Never discard latestPayload on slow/timed-out probes while the store exists:
+				// keep showing the last known footer with a `slow` / `stalled` badge.
 				consecutiveFailures++;
 				lastPollError = res.error ?? "poll failed";
 				const backoffMs = Math.min(
