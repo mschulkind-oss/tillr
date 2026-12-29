@@ -33,12 +33,12 @@ func (l *Loop) nodeBaseOnCandidate(ctx context.Context, target, itemBase, head, 
 }
 
 func (l *Loop) prunePreservedWork(ctx context.Context) error {
-	return l.prunePreservedRepositories(ctx, "", 0)
+	return l.prunePreservedRepositories(ctx, "", 0, nil)
 }
 
 // Discovery only selects repositories. The sweep rechecks each ref under the
 // repository lock and store writer, just as it does for the main repository.
-func (l *Loop) prunePreservedRepositories(ctx context.Context, skip string, mode refSweepMode) error {
+func (l *Loop) prunePreservedRepositories(ctx context.Context, skip string, mode refSweepMode, busy *bool) error {
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -77,7 +77,7 @@ func (l *Loop) prunePreservedRepositories(ctx context.Context, skip string, mode
 	}
 	var sweepErr error
 	for _, repo := range due {
-		refs, err := sweepRefs(ctx, RefSweepRequest{Root: repo, Store: l.cfg.Store, At: l.cfg.Now(), GitEnv: l.cfg.ChildEnv}, mode|sweepPreservedOnly)
+		refs, err := sweepRefsTrackingBusy(ctx, RefSweepRequest{Root: repo, Store: l.cfg.Store, At: l.cfg.Now(), GitEnv: l.cfg.ChildEnv}, mode|sweepPreservedOnly, busy)
 		if err != nil {
 			sweepErr = errors.Join(sweepErr, fmt.Errorf("%s: %w", repo, err))
 			continue

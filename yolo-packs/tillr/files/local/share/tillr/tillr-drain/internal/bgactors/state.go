@@ -85,6 +85,15 @@ type GCCollectionMark struct {
 	Valid      bool
 }
 
+// GCRefPruneMark records the idle store and Git inputs to a successful prune.
+// Guarded by GCMu.
+type GCRefPruneMark struct {
+	Trunk, Green, Refs, Worktrees string
+	Seq                           int64
+	LaneWrites                    uint64
+	Valid                         bool
+}
+
 // ClosedProbeOutcomes tracks which run endings the probe actor has recorded.
 // A probe calls the recorder again around its subprocess, and backends can probe concurrently.
 type ClosedProbeOutcomes struct {
@@ -213,6 +222,7 @@ type State struct {
 	// TrunkSweep and GCSweep mark the last completed housekeeping sweeps.
 	TrunkSweep       SweepMark
 	GCSweep          GCSweepMark
+	GCRefPrune       GCRefPruneMark
 	GCCollection     GCCollectionMark
 	GCLaneWrites     atomic.Uint64
 	LandingCallSweep LandingCallSweepMark

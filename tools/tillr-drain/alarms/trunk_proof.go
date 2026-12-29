@@ -61,7 +61,7 @@ func trunkProofAlarms(r *store.Reader) ([]Alarm, error) {
 		revertMachineryAlarm,
 		rollingUnknownAlarm,
 		rollingRedUnfiledAlarm,
-		heavyFaultAlarm,
+		ReadHeavyFault,
 		bumpLandingsAlarm,
 		trunkReplayUnknownAlarm,
 	} {
@@ -182,7 +182,8 @@ func rollingRedUnfiledAlarm(r *store.Reader) (*Alarm, error) {
 	}, nil
 }
 
-func heavyFaultAlarm(r *store.Reader) (*Alarm, error) {
+// ReadHeavyFault reads only the fault that controls heavy-proof admission.
+func ReadHeavyFault(r *store.Reader) (*Alarm, error) {
 	var faultSeq, at int64
 	var tip, detail string
 	err := r.QueryRow(`SELECT seq, ts,

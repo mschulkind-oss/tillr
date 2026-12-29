@@ -1819,7 +1819,7 @@ func (l *Loop) runGCStepMode(ctx context.Context, result *LoopResult, generation
 	if !l.nonLanding {
 		if collectWorktrees {
 			l.runGCWorktreeCollection(ctx, mark)
-			l.reportRefSweepFailure(l.pruneRunRefs(ctx))
+			l.pruneGCRefs(ctx, mark)
 		}
 	}
 	l.recoverStaleTriageClaims(ctx)
@@ -2074,14 +2074,12 @@ func (l *Loop) runPeriodicDirGCWithSweep(ctx context.Context, sweep bgactors.GCS
 	mark := bgactors.DirGCMark{DiskBudget: diskBudgetBytes, LaneWrites: l.actors.GCLaneWrites.Load(),
 		LastSweep: now, NextSweep: now.Add(dirgc.DefaultPeriodicInterval)}
 	if idle {
-		seq := sweep.Seq
-		var err error
 		if !sweep.Valid {
-			seq, err = l.readEventHeadSeq(ctx)
+			sweep, _ = l.gcSweepMarkBefore(ctx, bgactors.GCSweepMark{}, true)
 		}
 		fingerprint, ok := dirgc.PeriodicFingerprint(l.cfg.Root, l.cfg.LaneRoot, loopDir)
 		mark.Trunk, mark.Green = sweep.Trunk, sweep.Green
-		mark.Seq, mark.Fingerprint, mark.Valid = seq, fingerprint, err == nil && ok
+		mark.Seq, mark.Fingerprint, mark.Valid = sweep.Seq, fingerprint, sweep.Valid && ok
 	}
 	if mark.Valid && prev.Valid && mark.Seq == prev.Seq && mark.Fingerprint == prev.Fingerprint &&
 		mark.Trunk == prev.Trunk && mark.Green == prev.Green && mark.LaneWrites == prev.LaneWrites &&

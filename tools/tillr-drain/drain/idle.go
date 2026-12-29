@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/dutysched"
 	"github.com/mschulkind-oss/tillr-drain/internal/originreconcile"
 	"github.com/mschulkind-oss/tillr-drain/internal/originwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/telemetrydb"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/tlog"
 )
@@ -184,27 +185,41 @@ func (l *Loop) hasEventAfterMatching(ctx context.Context, afterSeq int64, match 
 	return found, err
 }
 
+// actorFrontierAdvisory excludes noise without changing planner quota or triage wakes.
+func actorFrontierAdvisory(kind, objectType string) bool {
+	return isActionableFrontierAdvisory(kind, objectType) || isBackendQuotaUpdate(kind, objectType) ||
+		telemetrydb.IsTier2Kind(kind) || strings.HasPrefix(kind, "watch.alert.") ||
+		kind == "perf.pressure.breach" || kind == "drain.heartbeat" || kind == "run.heartbeat"
+}
+
 // trunkSweepRelevantEvent reports whether an event can change trunk
 // housekeeping, proof, or landing-call reconciliation inputs. Quota polling and
 // duty/checkpoint telemetry are actor-local noise; quota updates remain
 // actionable for the planner by the separate isIdleTelemetryEvent predicate.
 func trunkSweepRelevantEvent(kind, objectType, phase string) bool {
 	switch kind {
+	case HeavyFaultKind:
+		// An open fault can owe a cadence-free retry even if the refs match.
+		return true
 	case quotaUpdatedKind, CheckpointNotRestartedKind, dutysched.EventDutyDecided:
 		return false
 	}
 	if kind == "drain.heavy-progress" {
 		return phase == "ended"
 	}
-	return !isActionableFrontierAdvisory(kind, objectType)
+	return !actorFrontierAdvisory(kind, objectType)
 }
 
 // gcSweepRelevantEvent keeps GC and worktree collection keyed to lane, run,
 // item, and worktree inputs. Global backend state and actor-local telemetry do
 // not change collection eligibility.
 func gcSweepRelevantEvent(kind, objectType, phase string) bool {
-	if isBackendQuotaUpdate(kind, objectType) || !trunkSweepRelevantEvent(kind, objectType, phase) {
+	if !trunkSweepRelevantEvent(kind, objectType, phase) {
 		return false
+	}
+	switch kind {
+	case "land.landing", "drain.heavy-progress":
+		return true
 	}
 	switch objectType {
 	case "item", "lane", "run", "worktree":

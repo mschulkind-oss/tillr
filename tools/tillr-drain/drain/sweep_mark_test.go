@@ -314,6 +314,8 @@ func TestSweepMarksIgnoreActorNoiseButKeepPlannerQuotaWake(t *testing.T) {
 		return nil
 	})
 
+	appendIdleActorNoise(t, f)
+
 	if isIdleTelemetryEvent(quotaUpdatedKind, "backend") {
 		t.Fatal("quota updates became global idle telemetry; planner/admission would miss quota changes")
 	}
@@ -516,5 +518,138 @@ func TestGCActorSkipsWorktreeCollectionAcrossIdleFallbackAndQuotaUpdates(t *test
 	advance(time.Second)
 	if got := scans.Load(); got <= before {
 		t.Error("local lane write did not trigger worktree collection")
+	}
+}
+
+func appendIdleActorNoise(t *testing.T, f refusalLoopFixture) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, ev := range []struct{ kind, objectType string }{
+			{LoopPassKind, "session"}, {quotaUpdatedKind, "backend"},
+			{"watch.alert.opened", "alert"}, {"perf.pressure.breach", "session"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999,?,?,'idle-noise','{}')`, ev.kind, ev.objectType); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func TestRecheckLaneChildrenIgnoresIdleActorNoise(t *testing.T) {
+	f, l := passFixture(t, "idle-children")
+	now := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return now }
+	if err := l.recheckLaneChildren(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := l.actors.LaneChildren.CheckedAt
+	if before.IsZero() {
+		t.Fatal("initial idle child scan did not record its mark")
+	}
+	appendIdleActorNoise(t, f)
+	now = now.Add(time.Minute)
+	if err := l.recheckLaneChildren(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if l.actors.LaneChildren.CheckedAt != before {
+		t.Fatal("idle advisories reopened the lane-child scan")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999,'run.allocate','lane','slot-1','{}')`)
+		return err
+	})
+	if err := l.recheckLaneChildren(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if l.actors.LaneChildren.CheckedAt != now.UTC() {
+		t.Fatal("lane event did not wake the lane-child scan")
+	}
+}
+
+func TestPeriodicDirGCIgnoresIdleActorNoise(t *testing.T) {
+	f, l := passFixture(t, "idle-dirgc")
+	now := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return now }
+	l.runPeriodicDirGC(t.Context())
+	before := l.actors.DirGC.LastSweep
+	appendIdleActorNoise(t, f)
+	now = now.Add(time.Minute)
+	l.runPeriodicDirGC(t.Context())
+	if l.actors.DirGC.LastSweep != before {
+		t.Fatal("idle advisories reopened directory retention")
+	}
+}
+
+func TestGCStepModeSkipsRefPruneAcrossIdleFallback(t *testing.T) {
+	f, l := passFixture(t, "idle-ref-prune")
+	now := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return now }
+	if err := l.runGCStep(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	appendIdleActorNoise(t, f)
+	now = now.Add(gcSweepFallbackInterval)
+	reads := 0
+	readPreserved := ReadPreservedWork
+	ReadPreservedWork = func(r *store.Reader) ([]PreservedWork, error) {
+		reads++
+		return readPreserved(r)
+	}
+	t.Cleanup(func() { ReadPreservedWork = readPreserved })
+	if err := l.runGCStep(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 0 {
+		t.Fatalf("unchanged idle fallback replayed ref history %d times", reads)
+	}
+	runGit(t, f.root, "update-ref", "refs/tillr/runs/changed-without-event", "HEAD")
+	now = now.Add(gcSweepFallbackInterval)
+	if err := l.runGCStep(t.Context(), &LoopResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if reads == 0 {
+		t.Fatal("an out-of-band ref change did not reopen pruning")
+	}
+}
+
+func TestTrunkProofStepSkipsIdleHeavyAdmissionAtGreen(t *testing.T) {
+	f, l := passFixture(t, "idle-heavy-proof")
+	l.gatePolicy.LandingStrategy = "after-merge"
+	l.cfg.Steps = heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+		return nil, fmt.Errorf("unexpected proof of an already-green tip")
+	}}
+	runGit(t, f.root, "update-ref", GreenRef, "HEAD")
+	if err := l.runTrunkProofStep(t.Context(), &LoopResult{}, true); err != nil {
+		t.Fatal(err)
+	}
+	appendIdleActorNoise(t, f)
+	capture := store.StartQueryPressureCapture()
+	err := l.runTrunkProofStep(t.Context(), &LoopResult{}, false)
+	pressure := capture.Stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range pressure.Statements {
+		if strings.Contains(stmt.SQL, "FROM events WHERE kind='drain.heavy-fault'") {
+			t.Fatalf("unchanged green tip reopened heavy admission history: %s", stmt.SQL)
+		}
+	}
+}
+
+func TestHeavyFaultOpenDoesNotReadUnrelatedAlarms(t *testing.T) {
+	f, l := passFixture(t, "idle-unproved")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999,?,'commit','test-tip','{}')`, HeavyFaultKind)
+		return err
+	})
+	capture := store.StartQueryPressureCapture()
+	open := l.heavyFaultOpen(t.Context())
+	pressure := capture.Stop()
+	if !open {
+		t.Fatal("heavy fault did not open")
+	}
+	if pressure.Queries > 3 {
+		t.Fatalf("heavy admission issued %d queries to read one alarm", pressure.Queries)
 	}
 }

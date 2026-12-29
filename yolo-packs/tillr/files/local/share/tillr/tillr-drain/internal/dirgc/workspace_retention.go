@@ -2,6 +2,7 @@ package dirgc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -345,6 +346,44 @@ func linkedWorktreeGitdir(dir, commonDir string) (string, bool) {
 	return target, true
 }
 
+// walkOwnedDurableWorktrees applies the same discovery scope to retention and its fingerprint.
+func walkOwnedDurableWorktrees(ctx context.Context, root, repoRoot, commonDir string, visit func(path, gitdir string) error) error {
+	var collect func(string, bool) error
+	collect = func(dir string, allowGroup bool) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", dir, err)
+		}
+		var walkErr error
+		for _, ent := range entries {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(walkErr, err)
+			}
+			name := ent.Name()
+			if strings.HasPrefix(name, ".") || !ent.IsDir() {
+				continue
+			}
+			path := filepath.Join(dir, name)
+			if path == repoRoot || strings.HasPrefix(path, filepath.Join(repoRoot, ".tillr")) {
+				continue
+			}
+			if gitdir, owned := linkedWorktreeGitdir(path, commonDir); owned {
+				walkErr = errors.Join(walkErr, visit(path, gitdir))
+			} else if allowGroup {
+				// Grouping directories without their own .git may hold worktrees one level down.
+				if _, err := os.Lstat(filepath.Join(path, ".git")); os.IsNotExist(err) {
+					walkErr = errors.Join(walkErr, collect(path, false))
+				}
+			}
+		}
+		return walkErr
+	}
+	return collect(root, true)
+}
+
 // SweepStaleDurableWorktrees prunes stale, clean, unlocked linked worktrees of
 // the current repository under the configured durable roots.
 func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOptions) (DurableWorktreeSweepReport, error) {
@@ -412,43 +451,6 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 		rep.Skipped = append(rep.Skipped, Entry{Kind: "durable-worktree", Name: filepath.Base(path), Path: path, Reason: reason})
 	}
 
-	var collect func(scanRoot, dir string, depth int)
-	collect = func(scanRoot, dir string, depth int) {
-		if ctx.Err() != nil {
-			return
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			rep.Errors = append(rep.Errors, fmt.Sprintf("reading %s: %v", dir, err))
-			return
-		}
-		for _, ent := range entries {
-			name := ent.Name()
-			if strings.HasPrefix(name, ".") || ent.Type()&os.ModeSymlink != 0 || !ent.IsDir() {
-				continue
-			}
-			full := filepath.Join(dir, name)
-			if full == repoRoot || strings.HasPrefix(full, filepath.Join(repoRoot, ".tillr")) {
-				continue
-			}
-			gitdir, owned := linkedWorktreeGitdir(full, commonDir)
-			if !owned {
-				if depth > 1 {
-					continue
-				}
-				// Grouping directories without their own .git may hold worktrees one level down.
-				if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil && os.IsNotExist(err) {
-					collect(scanRoot, full, depth+1)
-				}
-				continue
-			}
-			var modTime time.Time
-			if fi, err := os.Lstat(full); err == nil {
-				modTime = fi.ModTime().UTC()
-			}
-			found = append(found, wtCandidate{path: full, root: scanRoot, gitdir: gitdir, modTime: modTime, bytes: dirBytes(full)})
-		}
-	}
 	if !opts.DryRun {
 		for _, root := range roots {
 			if opts.AsyncRemove != nil {
@@ -463,7 +465,16 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			continue
 		}
-		collect(root, root, 1)
+		if err := walkOwnedDurableWorktrees(ctx, root, repoRoot, commonDir, func(path, gitdir string) error {
+			var modTime time.Time
+			if fi, err := os.Lstat(path); err == nil {
+				modTime = fi.ModTime().UTC()
+			}
+			found = append(found, wtCandidate{path: path, root: root, gitdir: gitdir, modTime: modTime, bytes: dirBytes(path)})
+			return nil
+		}); err != nil && ctx.Err() == nil {
+			rep.Errors = append(rep.Errors, err.Error())
+		}
 	}
 
 	var toPrune []wtCandidate

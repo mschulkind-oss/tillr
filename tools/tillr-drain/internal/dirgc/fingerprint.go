@@ -1,12 +1,15 @@
 package dirgc
 
 import (
+	"context"
 	"encoding/binary"
 	"hash/fnv"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
+	"github.com/mschulkind-oss/tillr/heavy"
 )
 
 // PeriodicFingerprint observes the shallow inputs to the drain's periodic
@@ -53,9 +56,32 @@ func PeriodicFingerprint(root, laneRoot, loopDir string) (uint64, bool) {
 			return 0, false
 		}
 	}
-	for _, root := range DefaultDurableWorktreeRoots(root) {
-		if !scan(root, func(string) bool { return true }) {
+	if roots := DefaultDurableWorktreeRoots(root); len(roots) != 0 {
+		repoRoot, err := filepath.Abs(root)
+		_, commonDir, ok := heavy.GitLayoutFast(repoRoot)
+		if err != nil || !ok {
 			return 0, false
+		}
+		for _, scanRoot := range roots {
+			if err := walkOwnedDurableWorktrees(context.Background(), scanRoot, repoRoot, commonDir, func(path, gitdir string) error {
+				info, err := os.Lstat(path)
+				if err != nil {
+					return err
+				}
+				_, _ = h.Write([]byte(path))
+				add(uint64(info.ModTime().UnixNano()))
+				// A Git worktree unlock does not update the checkout's mtime.
+				if _, err := os.Lstat(filepath.Join(gitdir, "locked")); err == nil {
+					add(1)
+				} else if os.IsNotExist(err) {
+					add(0)
+				} else {
+					return err
+				}
+				return nil
+			}); err != nil {
+				return 0, false
+			}
 		}
 	}
 	return h.Sum64(), true

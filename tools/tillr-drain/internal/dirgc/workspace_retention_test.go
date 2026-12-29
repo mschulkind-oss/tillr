@@ -383,3 +383,42 @@ func TestSweepStaleDurableWorktreesFailsClosedWithoutForceDelete(t *testing.T) {
 		t.Errorf("pruned = %+v, want none", rep.Pruned)
 	}
 }
+
+func TestPeriodicFingerprintTracksOnlyOwnedDurableWorktrees(t *testing.T) {
+	root, _, env := initTestRepo(t)
+	durable := t.TempDir()
+	t.Setenv("YOLO_DURABLE_DIR", durable)
+	group := filepath.Join(durable, "worktrees", "group")
+	if err := os.MkdirAll(group, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loopDir := filepath.Join(root, ".tillr", "loop")
+	fingerprint := func() uint64 {
+		t.Helper()
+		fp, ok := PeriodicFingerprint(root, "", loopDir)
+		if !ok {
+			t.Fatal("could not fingerprint retention inputs")
+		}
+		return fp
+	}
+	before := fingerprint()
+	for _, dir := range []string{filepath.Join(group, "unrelated"), filepath.Join(loopDir, "profiles", "capture")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".tillr", "state.db-wal"), []byte("new WAL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := fingerprint(); got != before {
+		t.Fatal("unrelated worktree, profiling, or WAL activity invalidated retention")
+	}
+	cmd := exec.Command("git", "-C", root, "worktree", "add", "--detach", filepath.Join(group, "owned"), "HEAD")
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
+	}
+	if got := fingerprint(); got == before {
+		t.Fatal("an owned worktree did not invalidate retention")
+	}
+}

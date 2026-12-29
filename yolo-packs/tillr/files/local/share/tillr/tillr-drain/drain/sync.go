@@ -352,41 +352,40 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			if actorCtx.Err() != nil {
 				return
 			}
-			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
-			actionSeq, actionErr := l.actorEventHead(actorCtx, docsSyncRelevantEvent)
 			if l.isRestartReplaced() {
 				return
 			}
-			// An idle fallback returns early only when nothing changed and no quota
-			// pool is due for a probe (D-RQR3). Explicit document wakes must still
-			// run because a filesystem change need not have reached the store yet.
-			if fromFallback && l.syncIdleFallbackUnchanged(actorCtx) && !l.quotaPoolDue(actorCtx) {
-				return
+			// Capture before quota admission so concurrent writes during the wake are
+			// not absorbed into the frontier used to notify the scheduling pass.
+			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
+			due := l.quotaPoolDue(actorCtx)
+			// Explicit docs wakes need no store event. The fallback also retries
+			// an unavailable question index, even if the sync frontier is unchanged.
+			unchanged := false
+			if !l.actors.DocsDirty.Load() {
+				if fromFallback {
+					unchanged = l.syncIdleFallbackUnchanged(actorCtx)
+				} else {
+					unchanged = l.syncWakeUnchanged(actorCtx)
+				}
 			}
-			// A docs-originated wake (DocsDirty) always runs. Any other explicit
-			// wake that changed no store, trunk, or question-index input is a
-			// duplicate and returns here.
-			if !fromFallback && !l.actors.DocsDirty.Load() && !l.quotaPoolDue(actorCtx) && l.syncWakeUnchanged(actorCtx) {
+			if unchanged && !due {
 				return
 			}
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
-			if due := l.quotaPoolDue(actorCtx); due && !l.actors.DocsDirty.Load() && l.actors.SyncInputsSnapshot().Known && l.syncWakeUnchanged(actorCtx) {
-				if fromFallback && !l.syncIdleFallbackUnchanged(actorCtx) {
-					// A missed notification or question-index recovery is not a quota-only wake.
-				} else {
-					beforeQuotaSeq := beforeSeq
-					if err := l.refreshQuotas(actorCtx); err != nil {
-						l.reportActorError(actorCtx, "sync", err)
-						return
-					}
-					if beforeQuotaSeq >= 0 && l.quotaUpdatedAfter(actorCtx, beforeQuotaSeq) {
-						l.signalPassWake()
-					}
+			if due && unchanged && l.actors.SyncInputsSnapshot().Known {
+				if err := l.refreshQuotas(actorCtx); err != nil {
+					l.reportActorError(actorCtx, "sync", err)
 					return
 				}
+				if beforeErr == nil && l.quotaUpdatedAfter(actorCtx, beforeSeq) {
+					l.signalPassWake()
+				}
+				return
 			}
+			actionSeq, actionErr := l.actorEventHead(actorCtx, docsSyncRelevantEvent)
 			l.actors.DocsDirty.Store(false)
 			if err := l.runSyncStep(actorCtx, result, false); err != nil {
 				l.reportActorError(actorCtx, "sync", err)
@@ -400,7 +399,7 @@ func (l *Loop) startSyncActor(ctx context.Context, result *LoopResult) func() {
 			}
 			if beforeErr == nil {
 				if changed, err := l.hasEventAfterMatching(actorCtx, beforeSeq, func(kind, objectType string) bool {
-					return !isIdleTelemetryEvent(kind, objectType) && !isBackendQuotaUpdate(kind, objectType)
+					return !actorFrontierAdvisory(kind, objectType)
 				}); err == nil && changed {
 					l.actors.DocsGen.Add(1)
 					l.signalPassWake()
@@ -428,7 +427,7 @@ func docsSyncRelevantEvent(kind, objectType, phase string) bool {
 	if kind == "drain.heavy-progress" {
 		return phase == "ended"
 	}
-	return !isActionableFrontierAdvisory(kind, objectType) && !isBackendQuotaUpdate(kind, objectType)
+	return !actorFrontierAdvisory(kind, objectType)
 }
 
 // syncWakeUnchanged reports whether a non-docs sync wake repeats the last sync
@@ -448,17 +447,25 @@ func (l *Loop) syncWakeUnchanged(ctx context.Context) bool {
 	if !ok {
 		return false
 	}
-	return recorded.Trunk != "" && recorded.Trunk == trunk
+	return l.nonLanding || recorded.Trunk != "" && recorded.Trunk == trunk
 }
 
 func (l *Loop) syncIdleFallbackUnchanged(ctx context.Context) bool {
-	if !l.idleFallbackUnchanged(ctx, true) {
+	if l.actors.DocsDirty.Load() || !l.idleWait.active.Load() {
 		return false
 	}
 	if len(l.cfg.QuestionsCmd) > 0 && l.lastGoodQuestions() == nil {
 		// The first successful question index can change a questions-unknown
 		// hold without changing a document, store row, or ref. Keep retrying
 		// the sync actor until that external input becomes available.
+		return false
+	}
+	// Planner quota and triage events can invalidate its idle snapshot without
+	// changing a completed document sync. Use the sync actor's own frontier.
+	if l.actors.SyncInputsSnapshot().Known {
+		return l.syncWakeUnchanged(ctx)
+	}
+	if !l.idleFallbackUnchanged(ctx, true) {
 		return false
 	}
 	if l.nonLanding {

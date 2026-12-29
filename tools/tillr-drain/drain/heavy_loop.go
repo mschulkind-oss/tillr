@@ -264,23 +264,16 @@ func (l *Loop) heavyFaultOpen(ctx context.Context) bool {
 	if l == nil || l.cfg.Store == "" {
 		return false
 	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
+	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return false
 	}
 	defer s.Close()
-	open := false
+	var open bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		got, err := alarms.Read(r, l.nowTimeUTC(), nil)
-		if err != nil {
-			return err
-		}
-		for _, a := range got {
-			if a.Kind == alarms.HeavyFault {
-				open = true
-			}
-		}
-		return nil
+		fault, err := alarms.ReadHeavyFault(r)
+		open = fault != nil
+		return err
 	})
 	return err == nil && open
 }
@@ -307,6 +300,19 @@ func namedRecoveryOwnsHeavyAdmission(reason string) bool {
 	return reason == heavycadence.NamedRecoveryRequired || reason == heavycadence.NamedRecoverySettled
 }
 
+// A detached proof may already be running (or awaiting assimilation) after restart.
+func (l *Loop) detachedHeavyPending(ctx context.Context) bool {
+	dir, err := heavy.Directory(ctx, l.cfg.Root)
+	if err != nil {
+		return false
+	}
+	if _, done := heavyrun.ReadHeavyProofDone(dir); done {
+		return true
+	}
+	face, ok := heavyrun.ReadHeavyProofFace(dir)
+	return ok && heavyrun.HeavyProofRunning(face)
+}
+
 // startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
 // The shared flock excludes replacement loops; this mutex coalesces local triggers.
 // A pending loop restart holds back new trunk proofs until the restart is answered
@@ -323,17 +329,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		return Usagef("after-merge needs a heavy judge; the configured steps have none")
 	}
 	procSteps, isProc := l.cfg.Steps.(*ProcessSteps)
-	alreadyRunningDetached := false
-	if isProc {
-		if dir, dirErr := heavy.Directory(ctx, l.cfg.Root); dirErr == nil {
-			if _, done := heavyrun.ReadHeavyProofDone(dir); done {
-				alreadyRunningDetached = true
-			} else if face, ok := heavyrun.ReadHeavyProofFace(dir); ok && heavyrun.HeavyProofRunning(face) {
-				alreadyRunningDetached = true
-			}
-		}
-	}
-	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
+	alreadyRunningDetached := isProc && l.detachedHeavyPending(ctx)
 	faultRetry := false
 	deferredRetry := false
 	var onlyRedChecks []string
@@ -374,6 +370,8 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}
 		}
 	}
+	// Only a proof that can start needs to read exclusive checkout ownership.
+	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
 	l.heavyState.Mu.Lock()
 	if tip != "" {
 		l.heavyState.Wanted = tip
@@ -1928,7 +1926,7 @@ func (l *Loop) trunkSweepMarkBefore(ctx context.Context, prev bgactors.SweepMark
 // trunkSweepUnchanged reports whether the trunk actor inputs recorded in prev
 // still match. Timer polling is handled separately and must not reopen the
 // broad housekeeping sweep merely because the last sweep is old.
-func (l *Loop) trunkSweepUnchanged(prev, now bgactors.SweepMark, _ time.Duration) bool {
+func (l *Loop) trunkSweepUnchanged(prev, now bgactors.SweepMark) bool {
 	if !prev.Valid || !now.Valid || prev.Trunk != now.Trunk || prev.Green != now.Green {
 		return false
 	}
@@ -1943,7 +1941,7 @@ func (l *Loop) trunkProofShouldScan(ctx context.Context) bool {
 	prev := l.actors.TrunkSweep
 	l.actors.TrunkMu.Unlock()
 	mark, ok := l.trunkSweepMarkBefore(ctx, prev)
-	return !ok || !l.trunkSweepUnchanged(prev, mark, DefaultFallbackPollInterval)
+	return !ok || !l.trunkSweepUnchanged(prev, mark)
 }
 
 func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startup bool) error {
@@ -1951,14 +1949,7 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 	defer l.actors.TrunkMu.Unlock()
 
 	mark, markOK := l.trunkSweepMarkBefore(ctx, l.actors.TrunkSweep)
-	if startup {
-		if err := l.reconcileLandingCallsForced(ctx); err != nil {
-			return err
-		}
-	} else if err := l.reconcileLandingCalls(ctx); err != nil {
-		return err
-	}
-	if !startup && markOK && l.trunkSweepUnchanged(l.actors.TrunkSweep, mark, DefaultFallbackPollInterval) {
+	if !startup && markOK && l.trunkSweepUnchanged(l.actors.TrunkSweep, mark) {
 		// Timer polling still retries checkout-hold recovery and due heavy work, but
 		// unchanged refs and store inputs must not reopen the broad housekeeping sweep.
 		if !l.nonLanding {
@@ -1970,11 +1961,16 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 				return err
 			}
 			l.maybeRecoverClearedPushHold(ctx)
-			if err := l.maybeRolling(ctx, mark.Trunk, false, result); err != nil {
-				return err
-			}
+			return l.pollUnchangedTrunkProof(ctx, mark, result)
 		}
 		return nil
+	}
+	if startup {
+		if err := l.reconcileLandingCallsForced(ctx); err != nil {
+			return err
+		}
+	} else if err := l.reconcileLandingCalls(ctx); err != nil {
+		return err
 	}
 	l.actors.TrunkProof.Runs.Add(1)
 	if !l.nonLanding {
@@ -2128,6 +2124,24 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		l.actors.TrunkSweep = mark
 	}
 	return nil
+}
+
+func (l *Loop) pollUnchangedTrunkProof(ctx context.Context, mark bgactors.SweepMark, result *LoopResult) error {
+	if l.gatePolicy.LandingStrategy != "after-merge" {
+		return l.maybeRolling(ctx, mark.Trunk, false, result)
+	}
+	_, processSteps := l.cfg.Steps.(*ProcessSteps)
+	if l.heavyInFlight() || processSteps && l.detachedHeavyPending(ctx) {
+		return l.maybeRolling(ctx, mark.Trunk, false, result)
+	}
+	if mark.Trunk != "" && mark.Trunk == mark.Green {
+		// Cadence cannot create a new proof at green. Still handle an abandoned
+		// cleanup marker, which can appear or become recoverable without a store write.
+		return l.recoverStaleHeavyCleanup(ctx)
+	}
+	// The cadence timer can make an unproved tip due without a store event.
+	// Status projection is for changed inputs and active proofs, not timer polls.
+	return l.startHeavy(ctx, mark.Trunk)
 }
 
 func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -78,5 +79,49 @@ func TestDocsWatcherProjectionSkipsUnchangedStoreAndAddsNewBodyRef(t *testing.T)
 	}
 	if !watcher.dirs["docs/design"] && !watcher.dirs[l.cfg.Root+"/docs/design"] {
 		t.Fatalf("watcher dirs missing new body_ref directory: %#v", watcher.dirs)
+	}
+}
+
+func TestSyncActorFallbackIgnoresIdleActorNoise(t *testing.T) {
+	f, l := passFixture(t, "idle-sync-noise")
+	l.cfg.ExitWhenDrained = false
+	ctx := t.Context()
+	tick := make(chan time.Time, 1)
+	armed := make(chan struct{}, 1)
+	l.actors.Sync.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		armed <- struct{}{}
+		return tick, func() {}
+	}
+	awaitTimer := func() {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("sync actor did not arm its timer")
+		}
+	}
+	stop := l.startSyncActor(ctx, &LoopResult{})
+	defer stop()
+	awaitTimer()
+	l.actors.SetCachedTrunk(bgactors.TrunkCache{Tip: l.syncedTrunkSHA(), Valid: true})
+	l.setIdleState(l.captureIdleState(ctx, nil, l.cfg.Now()))
+	if !l.syncIdleFallbackUnchanged(ctx) {
+		t.Fatal("fixture did not settle into the sync idle state")
+	}
+	before := l.actors.Sync.Runs.Load()
+	appendIdleActorNoise(t, f)
+	tick <- l.cfg.Now()
+	awaitTimer()
+	if got := l.actors.Sync.Runs.Load(); got != before {
+		t.Fatalf("idle actor noise ran a full sync (runs %d -> %d)", before, got)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(99999,'item.update','item','idle-sync-noise','{}')`)
+		return err
+	})
+	tick <- l.cfg.Now()
+	awaitTimer()
+	if got := l.actors.Sync.Runs.Load(); got != before+1 {
+		t.Fatalf("item update did not run sync (runs %d -> %d)", before, got)
 	}
 }

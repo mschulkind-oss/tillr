@@ -139,7 +139,7 @@ func (l *Loop) recheckLaneChildren(ctx context.Context) error {
 		return err
 	}
 	at := l.cfg.Now().UTC()
-	seq, headErr := l.readEventHeadSeq(ctx)
+	seq, headErr := l.actorEventHead(ctx, gcSweepRelevantEvent)
 	lanes, runs := l.inFlightLanesAndRuns()
 	idle := len(lanes) == 0 && len(runs) == 0 && len(l.heldChildrenLanes()) == 0
 	mark := &l.actors.LaneChildren
