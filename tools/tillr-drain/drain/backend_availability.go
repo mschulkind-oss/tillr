@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -17,6 +19,7 @@ func (l *Loop) startClosedProbeActor(ctx context.Context) func() {
 	l.actors.Ensure()
 	l.mu.Lock()
 	l.actors.ClosedProbe.Active = true
+	timerFn := l.actors.ClosedProbe.Timer
 	l.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -34,8 +37,18 @@ func (l *Loop) startClosedProbeActor(ctx context.Context) func() {
 			l.reportActorError(actorCtx, "closed-backend-probe", err)
 			return
 		}
+		var outcomes bgactors.ClosedProbeOutcomes
+		record := func(ctx context.Context, path string) error {
+			outcomes.Mu.Lock()
+			defer outcomes.Mu.Unlock()
+			head, err := internalplanner.RecordBackendOutcomesAfter(ctx, path, outcomes.Seq)
+			if err == nil {
+				outcomes.Seq = head
+			}
+			return err
+		}
 		cfg := policy.ClosedProbeConfig{LoopSession: session, LoopDigest: l.build.Digest, Store: l.cfg.Store, Root: l.cfg.Root, Policy: l.currentPolicy, Now: l.cfg.Now,
-			RecordOutcomes: RecordBackendOutcomes, ReadClosed: func(r *store.Reader) (map[string]backendOutcome, error) { return readInfrastructureClosedFrom(r, nil) },
+			RecordOutcomes: record, ReadClosed: func(r *store.Reader) (map[string]backendOutcome, error) { return readInfrastructureClosedFrom(r, nil) },
 			Reportf: l.reportf}
 		for {
 			if actorCtx.Err() != nil || l.isRestartReplaced() {
@@ -49,8 +62,12 @@ func (l *Loop) startClosedProbeActor(ctx context.Context) func() {
 			var timer <-chan time.Time
 			stop := func() {}
 			if next > 0 {
-				t := time.NewTimer(next)
-				timer, stop = t.C, func() { t.Stop() }
+				if timerFn != nil {
+					timer, stop = timerFn(next)
+				} else {
+					t := time.NewTimer(next)
+					timer, stop = t.C, func() { t.Stop() }
+				}
 			}
 			select {
 			case <-actorCtx.Done():

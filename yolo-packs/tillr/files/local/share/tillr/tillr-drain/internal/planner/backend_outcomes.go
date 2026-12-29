@@ -205,6 +205,27 @@ func RecordBackendOutcomes(ctx context.Context, path string) error {
 	return policy.RecordBackendOutcomesWith(ctx, path, ReadBackendOutcomes, infrastructureDetailFn)
 }
 
+// RecordBackendOutcomesAfter records the actor's unseen endings and returns the
+// frontier of the snapshot it read, not the head after its writes.
+func RecordBackendOutcomesAfter(ctx context.Context, path string, after int64) (int64, error) {
+	var head int64
+	err := policy.RecordBackendOutcomesWith(ctx, path, func(r *store.Reader) ([]policy.BackendOutcome, error) {
+		var err error
+		head, err = r.EventHeadSeq()
+		if err != nil || (after > 0 && head == after) {
+			return nil, err
+		}
+		if after == 0 || head < after {
+			return ReadBackendOutcomes(r)
+		}
+		out, _, _, err := policy.ReadBackendOutcomesAfter(r, after, func(r *store.Reader, out []policy.BackendOutcome, offered map[int64]bool) error {
+			return ClassifyUnsavedBackendOutcomes(r, out, offered, nil)
+		})
+		return out, err
+	}, infrastructureDetailFn)
+	return head, err
+}
+
 // IsMissingWorktreeFailure reports whether a run ended because its worktree was
 // missing or collected out from under it. That is a loop/worktree condition, not
 // evidence that the backend is broken.

@@ -75,11 +75,19 @@ func ReadBackendOutcomesWith(r *store.Reader, classify func(*store.Reader, []Bac
 	if store.HoldsWrite() {
 		BackendOutcomesUnderWrite.Add(1)
 	}
-	out, unsaved, err := QueryBackendOutcomes(r, 0)
+	return ReadBackendOutcomesAfter(r, 0, classify)
+}
+
+// ReadBackendOutcomesAfter classifies endings beyond a previously recorded frontier.
+func ReadBackendOutcomesAfter(r *store.Reader, after int64, classify func(*store.Reader, []BackendOutcome, map[int64]bool) error) ([]BackendOutcome, int, map[int64]bool, error) {
+	out, unsaved, err := QueryBackendOutcomes(r, after)
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	offeredList, err := QueryOfferedSeqs(r, 0)
+	if len(out) == 0 && after > 0 {
+		return out, unsaved, nil, nil
+	}
+	offeredList, err := QueryOfferedSeqs(r, after)
 	if err != nil {
 		return nil, 0, nil, err
 	}

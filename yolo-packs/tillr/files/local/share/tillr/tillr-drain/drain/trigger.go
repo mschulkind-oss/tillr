@@ -180,6 +180,7 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				l.signalExamineWake()
 				l.signalGateWake()
 				l.signalLandWake()
+				l.actors.SignalClosedProbe()
 				l.signalSyncWake()
 				l.signalTrunkProofWake()
 				l.signalGCWake()
@@ -222,6 +223,14 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				l.signalTrunkProofWake()
 				l.signalGCWake()
 				signalWake(tn.wake)
+			case notify.TopicBackendChanged:
+				l.actors.SignalClosedProbe()
+				signalWake(tn.wake)
+			case notify.TopicQueueChanged:
+				if frame.ItemID != "" {
+					l.signalLandWake()
+				}
+				signalWake(tn.wake)
 			case notify.TopicDocsChanged:
 				l.actors.SignalDocsSync()
 			case notify.TopicWhaleDuty:
@@ -240,6 +249,7 @@ func (l *Loop) runTriggerNotifyLoop(ctx context.Context, initialSub *notify.Subs
 				l.signalExamineWake()
 				l.signalGateWake()
 				l.signalLandWake()
+				l.actors.SignalClosedProbe()
 				l.signalSyncWake()
 				l.signalTrunkProofWake()
 				l.signalGCWake()

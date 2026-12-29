@@ -70,12 +70,21 @@ type GCCollectionMark struct {
 	Valid      bool
 }
 
-// LandingSweepMark is the input frontier of a scan that found no pending gated work.
-// The landing coordinator owns it; pending candidates are never cached here.
+// ClosedProbeOutcomes tracks which run endings the probe actor has recorded.
+// A probe calls the recorder again around its subprocess, and backends can probe concurrently.
+type ClosedProbeOutcomes struct {
+	Mu  sync.Mutex
+	Seq int64
+}
+
+// LandingSweepMark is the input frontier of a scan with no landable candidates.
+// The landing coordinator owns it.
 type LandingSweepMark struct {
-	Trunk, Green string
-	Seq          int64
-	Valid        bool
+	Trunk, Green, LostTrunk string
+	Seq                     int64
+	Valid                   bool
+	// Recheck blocker predicates that can clear without an event or ref change.
+	Blockers []func(context.Context) bool
 }
 
 // LandingCallSweepMark records the inputs that last reconciled pending landing

@@ -180,7 +180,8 @@ func TestLandCoordinatorFIFOOrder(t *testing.T) {
 		return nil
 	})
 
-	ready, _, err := l.findLandableCandidates(context.Background())
+	landable, err := l.findLandableCandidates(context.Background())
+	ready := landable.found
 	if err != nil {
 		t.Fatalf("findLandableCandidates: %v", err)
 	}
@@ -410,7 +411,42 @@ func TestGateAndLandWakeSignals(t *testing.T) {
 }
 
 func TestLandCoordinatorSkipsUnchangedEmptyScans(t *testing.T) {
+	for _, faulted := range []bool{false, true} {
+		name := "empty"
+		if faulted {
+			name = "faulted gated candidate"
+		}
+		t.Run(name, func(t *testing.T) { testLandCoordinatorSkipsUnchangedEmptyScans(t, faulted) })
+	}
+}
+
+func testLandCoordinatorSkipsUnchangedEmptyScans(t *testing.T, faulted bool) {
 	f, l := passFixture(t, "item-a")
+	var fault ItemFault
+	if faulted {
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		c := Candidate{ItemID: "item-a", RunID: "run-a", LaneID: "lane-a", BaseSHA: base, HeadSHA: base}
+		work := pendingWork{Decision: Decision{Action: ActionDispatch, ItemID: c.ItemID, LaneID: c.LaneID,
+			RunRequest: &run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}}, BaseSHA: base, Candidate: &c}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			now := l.cfg.Now()
+			if err := appendEffect(tx, dispatchStartedKind, c.RunID, work, now); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, candidateGatedKind, c.RunID, c, now); err != nil {
+				return err
+			}
+			if err := l.holdItemFaultTx(tx, c, "test-fault", "waiting for fault clear"); err != nil {
+				return err
+			}
+			faults, err := ReadItemFaults(tx.Reader())
+			fault = faults[c.ItemID]
+			return err
+		})
+		if scan, err := l.findLandableCandidates(t.Context()); err != nil || !scan.pending || len(scan.found) != 0 || fault.ItemID == "" {
+			t.Fatalf("fixture: found=%v pending=%v fault=%+v err=%v", scan.found, scan.pending, fault, err)
+		}
+	}
 	armed := make(chan struct{})
 	ticks := make(chan time.Time)
 	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
@@ -449,7 +485,12 @@ func TestLandCoordinatorSkipsUnchangedEmptyScans(t *testing.T) {
 		t.Fatal("landing coordinator did not accept a fallback tick")
 	}
 	await(1)
-	for _, ev := range []struct{ kind, objectType string }{{LoopPassKind, "session"}, {quotaUpdatedKind, "backend"}} {
+	for _, ev := range []struct{ kind, objectType string }{
+		{LoopPassKind, "session"}, {quotaUpdatedKind, "backend"},
+		{"drain.backend-probe", "run"}, {"drain.backend-outcome", "run"}, {"backend.changed", "backend"},
+		{"watch.alert.opened", "alert"}, {"perf.pressure.breach", "session"}, {"drain.heartbeat", "session"},
+		{FastGateTimingKind, "run"}, {"drain.ci-probe-ok", "session"}, {"drain.live-env-error", "session"},
+	} {
 		appendEvent(ev.kind, ev.objectType)
 		l.signalLandWake()
 		await(1)
@@ -463,4 +504,39 @@ func TestLandCoordinatorSkipsUnchangedEmptyScans(t *testing.T) {
 	runGit(t, f.root, "commit", "--allow-empty", "-m", "advance trunk")
 	l.signalLandWake()
 	await(4)
+	if faulted {
+		// A trunk history observation may write without appending an event.
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO trunk_history(id, observed_tip, lost_tip) VALUES(1, ?, ?) ON CONFLICT(id) DO UPDATE SET lost_tip=excluded.lost_tip`, "observed", "lost")
+			return err
+		})
+		l.signalLandWake()
+		await(5)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE trunk_history SET lost_tip='' WHERE id=1`)
+			return err
+		})
+		l.signalLandWake()
+		await(6)
+		l.mu.Lock()
+		l.examiningRuns[fault.RunID] = true
+		l.mu.Unlock()
+		fixtureWrite(t, f, func(tx *store.Tx) error { return clearItemFault(tx, fault, l.cfg.Now()) })
+		l.signalLandWake()
+		await(7)
+		l.signalLandWake()
+		await(7)
+		l.mu.Lock()
+		delete(l.examiningRuns, fault.RunID)
+		l.mu.Unlock()
+		l.signalLandWake()
+		select {
+		case <-armed:
+		case <-ctx.Done():
+			t.Fatal("in-memory blocker release did not wake landing coordinator")
+		}
+		if got := l.actors.LandingScans.Load(); got <= 7 {
+			t.Fatalf("in-memory blocker release did not invalidate the empty scan: scans=%d", got)
+		}
+	}
 }
