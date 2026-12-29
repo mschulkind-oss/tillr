@@ -27,11 +27,11 @@ func TestStatuslineCacheHitInvalidationAndFreshBypass(t *testing.T) {
 
 	now := time.Now().UTC()
 	want := statuslinePayload{
-		Text:         "tillr stopped · 1 queued",
-		Queued:       1,
-		TargetLanes:  10,
-		LoopActive:   false,
-		Lanes:        []statuslineLane{{Lane: "l1", ItemID: "i1", Title: "one", State: "running"}, {Lane: "l2", ItemID: "i2", Title: "two", State: "running"}},
+		Text:        "tillr stopped · 1 queued",
+		Queued:      1,
+		TargetLanes: 10,
+		LoopActive:  false,
+		Lanes:       []statuslineLane{{Lane: "l1", ItemID: "i1", Title: "one", State: "running"}, {Lane: "l2", ItemID: "i2", Title: "two", State: "running"}},
 	}
 	writeCachedStatusline(storePath, now, 12, want)
 
