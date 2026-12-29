@@ -201,8 +201,8 @@
       "kind": "program",
       "bin": "statemap",
       "via": "pack",
-      "from": "files/local/share/tillr",
-      "build": "go -C statemap build -trimpath -ldflags='-s -w' -o ../.bin/statemap ./cmd/statemap",
+      "from": "files/local/share/tillr/statemap",
+      "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap",
       "run": ".bin/statemap"
     },
     // The loop's composition skill: how the eight binaries compose across the seven

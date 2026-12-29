@@ -1171,6 +1171,14 @@ type packProgramDeclaration struct {
 	Run   string `json:"run"`
 }
 
+// ExpectedProgramFrom returns the pack-relative `from` directory yolo builds one program from.
+func ExpectedProgramFrom(module string) string {
+	if module == packmirror.StatemapModule {
+		return "files/local/share/tillr/" + packmirror.StatemapModule
+	}
+	return "files/local/share/tillr"
+}
+
 // ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
 func ExpectedProgramBuild(bin, module string) string {
 	if bin == "tillr-bridge-flapboard" {
@@ -1180,7 +1188,7 @@ func ExpectedProgramBuild(bin, module string) string {
 		return fmt.Sprintf("go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
 	}
 	if module == packmirror.StatemapModule {
-		return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s ./cmd/%s", module, bin, module)
+		return fmt.Sprintf("go build -trimpath -ldflags='-s -w' -o .bin/%s ./cmd/%s", bin, module)
 	}
 	return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
 }
@@ -1229,8 +1237,8 @@ func CheckProgramDeclarations(manifest []byte, expected map[string]string) error
 			return fmt.Errorf("pack.json declares program %q more than once", c.Bin)
 		}
 		seen[c.Bin] = true
-		if c.Via != "pack" || c.From != "files/local/share/tillr" {
-			return fmt.Errorf("program %s must be via \"pack\" from \"files/local/share/tillr\", got via %q from %q", c.Bin, c.Via, c.From)
+		if wantFrom := ExpectedProgramFrom(module); c.Via != "pack" || c.From != wantFrom {
+			return fmt.Errorf("program %s must be via \"pack\" from %q, got via %q from %q", c.Bin, wantFrom, c.Via, c.From)
 		}
 		if want := ExpectedProgramBuild(c.Bin, module); c.Build != want {
 			return fmt.Errorf("program %s build is %q, want %q", c.Bin, c.Build, want)

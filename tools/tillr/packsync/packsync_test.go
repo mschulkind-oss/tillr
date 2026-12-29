@@ -86,11 +86,12 @@ func TestCaseProgramDeclarations(t *testing.T) {
 }
 
 func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
-	expected := map[string]string{"tillr-drain": "tillr-drain", "tillr-view": "tillr-view"}
+	expected := map[string]string{"tillr-drain": "tillr-drain", "tillr-view": "tillr-view", "statemap": "statemap"}
 	const good = `{"contributes": [
   // a comment line is ignored
   {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
-  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"},
+  {"kind": "program", "bin": "statemap", "via": "pack", "from": "files/local/share/tillr/statemap", "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap", "run": ".bin/statemap"}
 ]}`
 	if err := CheckProgramDeclarations([]byte(good), expected); err != nil {
 		t.Fatalf("well-formed declarations refused: %v", err)
@@ -101,16 +102,19 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
 		"tillr-view without build revision":  strings.Replace(good, `-ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\"`, `-ldflags='-s -w'`, 1),
 		"tillr-view without observatory tag": strings.Replace(good, "-tags observatory ", "", 1),
 		"launcher source still declared":     strings.Replace(good, `"from": "files/local/share/tillr", "build"`, `"from": "programs/tillr-drain", "build"`, 1),
+		"statemap broad from":                strings.Replace(good, `"from": "files/local/share/tillr/statemap"`, `"from": "files/local/share/tillr"`, 1),
 		"run names the directory":            strings.Replace(good, `"run": ".bin/tillr-drain"`, `"run": "tillr-drain"`, 1),
 		"program missing":                    strings.Replace(good, `{"kind": "program", "bin": "tillr-view"`, `{"kind": "files", "bin": "tillr-view"`, 1),
 		"broad files entry stages go source": `{"contributes": [` + "\n" +
 			`  {"kind": "files", "from": "files/local/share/tillr", "into": ".local/share/tillr"},` + "\n" +
 			`  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},` + "\n" +
-			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}` + "\n]}",
+			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"},` + "\n" +
+			`  {"kind": "program", "bin": "statemap", "via": "pack", "from": "files/local/share/tillr/statemap", "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap", "run": ".bin/statemap"}` + "\n]}",
 		"module files entry stages go source": `{"contributes": [` + "\n" +
 			`  {"kind": "files", "from": "files/local/share/tillr/tillr-drain", "into": ".local/share/tillr/tillr-drain"},` + "\n" +
 			`  {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},` + "\n" +
-			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}` + "\n]}",
+			`  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"},` + "\n" +
+			`  {"kind": "program", "bin": "statemap", "via": "pack", "from": "files/local/share/tillr/statemap", "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap", "run": ".bin/statemap"}` + "\n]}",
 	}
 	for name, manifest := range cases {
 		if err := CheckProgramDeclarations([]byte(manifest), expected); err == nil {
@@ -125,7 +129,8 @@ func TestCheckProgramDeclarationsRefusesDrift(t *testing.T) {
   {"kind": "files", "from": "files/local/share/tillr/tillr-drain/README.md", "into": ".local/share/tillr/tillr-drain/README.md"},
   {"kind": "files", "from": "files/extensions/tillr-status.ts", "into": ".pi/agent/extensions/tillr-status.ts"},
   {"kind": "program", "bin": "tillr-drain", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .", "run": ".bin/tillr-drain"},
-  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"}
+  {"kind": "program", "bin": "tillr-view", "via": "pack", "from": "files/local/share/tillr", "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .", "run": ".bin/tillr-view"},
+  {"kind": "program", "bin": "statemap", "via": "pack", "from": "files/local/share/tillr/statemap", "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap", "run": ".bin/statemap"}
 ]}`
 	if err := CheckProgramDeclarations([]byte(goodWithNarrowFiles), expected); err != nil {
 		t.Fatalf("narrow files declarations refused: %v", err)
