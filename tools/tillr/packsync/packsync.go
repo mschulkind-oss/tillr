@@ -1160,15 +1160,23 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 	return nil
 }
 
+// packBuildCache is the subset of a pack.json `build_caches` entry that CheckProgramDeclarations checks.
+type packBuildCache struct {
+	Key         string   `json:"key"`
+	RestoreKeys []string `json:"restore_keys"`
+	Paths       []string `json:"paths"`
+}
+
 // packProgramDeclaration is the subset of a pack.json `program` or `files` contribution that CheckProgramDeclarations checks.
 type packProgramDeclaration struct {
-	Kind  string `json:"kind"`
-	Bin   string `json:"bin"`
-	Via   string `json:"via"`
-	From  string `json:"from"`
-	Into  string `json:"into"`
-	Build string `json:"build"`
-	Run   string `json:"run"`
+	Kind        string           `json:"kind"`
+	Bin         string           `json:"bin"`
+	Via         string           `json:"via"`
+	From        string           `json:"from"`
+	Into        string           `json:"into"`
+	Build       string           `json:"build"`
+	BuildCaches []packBuildCache `json:"build_caches"`
+	Run         string           `json:"run"`
 }
 
 // ExpectedProgramFrom returns the pack-relative `from` directory yolo builds one program from.
@@ -1181,16 +1189,56 @@ func ExpectedProgramFrom(module string) string {
 
 // ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
 func ExpectedProgramBuild(bin, module string) string {
+	const goCachePrefix = `GOCACHE="$PWD/.gocache" `
 	if bin == "tillr-bridge-flapboard" {
-		return "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
+		return goCachePrefix + "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
 	}
 	if module == "tillr-view" {
-		return fmt.Sprintf("go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
+		return fmt.Sprintf(goCachePrefix+"go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
 	}
 	if module == packmirror.StatemapModule {
-		return fmt.Sprintf("go build -trimpath -ldflags='-s -w' -o .bin/%s ./cmd/%s", bin, module)
+		return fmt.Sprintf(goCachePrefix+"go build -trimpath -ldflags='-s -w' -o .bin/%s ./cmd/%s", bin, module)
 	}
-	return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
+	return fmt.Sprintf(goCachePrefix+"go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
+}
+
+// ExpectedProgramBuildCaches returns the `build_caches` declaration for one tillr pack program.
+func ExpectedProgramBuildCaches(module string) []packBuildCache {
+	sumPath := module + "/go.sum"
+	if module == packmirror.StatemapModule {
+		sumPath = "go.sum"
+	}
+	return []packBuildCache{
+		{
+			Key:         fmt.Sprintf(`v1-{{ .Platform }}-{{ checksum %q }}`, sumPath),
+			RestoreKeys: []string{"v1-{{ .Platform }}-"},
+			Paths:       []string{".gocache"},
+		},
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalBuildCaches(a, b []packBuildCache) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Key != b[i].Key || !equalStrings(a[i].RestoreKeys, b[i].RestoreKeys) || !equalStrings(a[i].Paths, b[i].Paths) {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckProgramDeclarations checks the `program` contributions of the tillr pack's manifest text: one per
@@ -1242,6 +1290,9 @@ func CheckProgramDeclarations(manifest []byte, expected map[string]string) error
 		}
 		if want := ExpectedProgramBuild(c.Bin, module); c.Build != want {
 			return fmt.Errorf("program %s build is %q, want %q", c.Bin, c.Build, want)
+		}
+		if want := ExpectedProgramBuildCaches(module); !equalBuildCaches(c.BuildCaches, want) {
+			return fmt.Errorf("program %s build_caches is %+v, want %+v", c.Bin, c.BuildCaches, want)
 		}
 		if want := ".bin/" + c.Bin; c.Run != want {
 			return fmt.Errorf("program %s run is %q, want %q", c.Bin, c.Run, want)

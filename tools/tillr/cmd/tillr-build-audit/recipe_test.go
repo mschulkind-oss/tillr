@@ -64,7 +64,7 @@ func TestTillrBuildRecordsTelemetryAndBuildsInParallel(t *testing.T) {
 func TestPackBuildCommandsUseTrimpath(t *testing.T) {
 	found := 0
 	for _, line := range strings.Split(repoFile(t, "yolo-packs/tillr/pack.json"), "\n") {
-		if !strings.Contains(line, `"build": "go `) {
+		if !strings.Contains(line, `"build":`) || !strings.Contains(line, "go ") {
 			continue
 		}
 		found++
