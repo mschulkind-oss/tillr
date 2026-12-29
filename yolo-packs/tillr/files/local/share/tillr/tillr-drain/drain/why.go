@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr/handaction"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -2535,6 +2537,40 @@ func activeRestartBlockers(r *store.Reader, root, storePath string, loop *liveLo
 	return blockers, nil
 }
 
+// sameExecutable returns false on unreadable images so the caller can fall
+// back to the installed timestamp.
+func sameExecutable(running, installed string, installedInfo os.FileInfo) bool {
+	image, err := os.Stat(running)
+	if err != nil {
+		return false
+	}
+	if os.SameFile(image, installedInfo) {
+		return true
+	}
+	if image.Size() != installedInfo.Size() {
+		return false
+	}
+	digest := func(path string) (sum [sha256.Size]byte, err error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return sum, err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return sum, err
+		}
+		h.Sum(sum[:0])
+		return sum, nil
+	}
+	a, err := digest(running)
+	if err != nil {
+		return false
+	}
+	b, err := digest(installed)
+	return err == nil && a == b
+}
+
 func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSession, works map[string]*pendingWork) (*alarms.Alarm, string, error) {
 	if loop == nil {
 		return nil, "", nil
@@ -2548,8 +2584,7 @@ func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSessi
 	if err != nil || !installed.ModTime().After(started) {
 		return nil, "", nil
 	}
-	image, err := os.Stat(fmt.Sprintf("/proc/%d/exe", loop.Owner.PID))
-	if err != nil || os.SameFile(image, installed) {
+	if sameExecutable(fmt.Sprintf("/proc/%d/exe", loop.Owner.PID), "/proc/self/exe", installed) {
 		return nil, "", nil // A changed timestamp alone does not make the running build stale.
 	}
 	if dead, err := ownerDead(&loop.Owner, here); err != nil || dead {

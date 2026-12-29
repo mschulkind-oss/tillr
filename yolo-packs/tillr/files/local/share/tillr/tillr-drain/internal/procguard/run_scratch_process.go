@@ -72,7 +72,7 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 	if snap == nil || p.StorePath == "" {
 		return
 	}
-	if snap.hasRunScratchScan && at.Sub(snap.lastRunScratchAt) < processCPUInterval {
+	if !snap.lastRunScratchProbe.IsZero() && at.Sub(snap.lastRunScratchProbe) < processCPUInterval {
 		return
 	}
 	info, err := os.Stat(p.StorePath)
@@ -85,10 +85,28 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 		inFlight = p.InFlightRunIDs()
 	}
 
-	seededState, seededNow, liveRunIDs, liveExecIDs, endedRuns, ok := loadRunScratchSnapshot(ctx, p.StorePath, p.LaneRoot, !snap.runScratchSeeded, inFlight, at)
+	s, err := store.OpenRead(ctx, p.StorePath)
+	if err != nil {
+		return
+	}
+	seq, headErr := s.EventHeadSeq()
+	busy := len(inFlight) != 0
+	const idleRediscovery = 5 * time.Minute
+	if headErr == nil && snap.hasRunScratchScan && !busy && !snap.runScratchWasBusy &&
+		len(snap.activeScratchRuns) == 0 && seq == snap.runScratchSeq &&
+		(snap.runScratchGraceEnds.IsZero() || at.Before(snap.runScratchGraceEnds)) && at.Sub(snap.lastRunScratchAt) < idleRediscovery {
+		s.Close()
+		snap.lastRunScratchProbe = at
+		return
+	}
+	seededState, seededNow, liveRunIDs, liveExecIDs, endedRuns, nextGrace, ok := loadRunScratchSnapshot(ctx, s, p.LaneRoot, !snap.runScratchSeeded, inFlight, at)
+	s.Close()
 	if !ok {
 		return
 	}
+	snap.runScratchSeq = seq
+	snap.runScratchWasBusy = busy || headErr != nil
+	snap.runScratchGraceEnds = nextGrace
 	if seededNow {
 		snap.activeScratchRuns = seededState
 		snap.runScratchSeeded = true
@@ -98,7 +116,7 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 	}
 
 	if len(endedRuns) == 0 && len(snap.activeScratchRuns) == 0 {
-		snap.lastRunScratchAt = at
+		snap.lastRunScratchAt, snap.lastRunScratchProbe = at, at
 		snap.hasRunScratchScan = true
 		return
 	}
@@ -116,19 +134,19 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 
 	toEmit := buildRunScratchTransitions(sessionID, endedRuns, snap.activeScratchRuns, matchedByRun)
 	if len(toEmit) == 0 {
-		snap.lastRunScratchAt = at
+		snap.lastRunScratchAt, snap.lastRunScratchProbe = at, at
 		snap.hasRunScratchScan = true
 		return
 	}
 
-	s, err := store.Open(ctx, p.StorePath, !initialized, p.SessionOptions...)
+	w, err := store.Open(ctx, p.StorePath, !initialized, p.SessionOptions...)
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {
 			p.Reportf("loop: run scratch process was not recorded: %v\n", err)
 		}
 		return
 	}
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+	err = w.WriteTx(ctx, func(tx *store.Tx) error {
 		tx.SuppressNotify()
 		for i := range toEmit {
 			fact := toEmit[i]
@@ -149,7 +167,7 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 		}
 		return nil
 	})
-	if closeErr := s.Close(); err == nil {
+	if closeErr := w.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
@@ -171,23 +189,18 @@ func recordRunScratchProcessesIfDue(ctx context.Context, p CPUTrackerParams, sna
 			delete(snap.activeScratchRuns, fact.RunID)
 		}
 	}
-	snap.lastRunScratchAt = at
+	snap.lastRunScratchAt, snap.lastRunScratchProbe = at, at
 	snap.hasRunScratchScan = true
 }
 
 func loadRunScratchSnapshot(
 	ctx context.Context,
-	storePath, laneRoot string,
+	s *store.Store,
+	laneRoot string,
 	needSeed bool,
 	inFlight map[string]bool,
 	at time.Time,
-) (seededState map[string]scratchRunState, seededNow bool, liveRunIDs, liveExecIDs map[string]bool, endedRuns []endedScratchRun, ok bool) {
-	s, err := store.OpenRead(ctx, storePath)
-	if err != nil {
-		return nil, false, nil, nil, nil, false
-	}
-	defer s.Close()
-
+) (seededState map[string]scratchRunState, seededNow bool, liveRunIDs, liveExecIDs map[string]bool, endedRuns []endedScratchRun, nextGrace time.Time, ok bool) {
 	liveRunIDs = make(map[string]bool, len(inFlight))
 	for id := range inFlight {
 		if id != "" {
@@ -197,7 +210,7 @@ func loadRunScratchSnapshot(
 	liveExecIDs = map[string]bool{}
 	cutoffMS := at.Add(-runScratchGrace).UnixMilli()
 
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
 		if needSeed {
 			seededState = seedActiveScratchRunsFromReader(r)
 			seededNow = true
@@ -250,6 +263,13 @@ func loadRunScratchSnapshot(
 			}
 		}
 
+		var nextFinished int64
+		if err := r.QueryRow(`SELECT COALESCE(MIN(finished_at), 0) FROM runs WHERE finished_at > ?`, cutoffMS).Scan(&nextFinished); err != nil {
+			return err
+		}
+		if nextFinished > 0 {
+			nextGrace = time.UnixMilli(nextFinished).Add(runScratchGrace)
+		}
 		runRows, qErr := r.Query(`SELECT run_id, COALESCE(item_id, ''), lane_id, COALESCE(artifact_refs, '[]') FROM runs WHERE finished_at > 0 AND finished_at <= ?`, cutoffMS)
 		if qErr != nil {
 			return qErr
@@ -279,9 +299,9 @@ func loadRunScratchSnapshot(
 		return runRows.Err()
 	})
 	if err != nil {
-		return nil, false, nil, nil, nil, false
+		return nil, false, nil, nil, nil, time.Time{}, false
 	}
-	return seededState, seededNow, liveRunIDs, liveExecIDs, endedRuns, true
+	return seededState, seededNow, liveRunIDs, liveExecIDs, endedRuns, nextGrace, true
 }
 
 func seedActiveScratchRunsFromReader(r *store.Reader) map[string]scratchRunState {

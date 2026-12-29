@@ -217,7 +217,7 @@ func pruneTerminalItemArtifacts(
 	if snap.terminalItems[laneID] == "" || snap.activeLanes[laneID] || snap.activeItems[laneID] {
 		return nil
 	}
-	candidates, err := terminalArtifactCandidates(laneDir, laneID, cutoff)
+	candidates, err := terminalArtifactCandidates(laneDir, laneID, cutoff, opts.Now, &rep.NextExpiry)
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
@@ -297,7 +297,7 @@ func pruneTerminalItemArtifacts(
 	return nil
 }
 
-func terminalArtifactCandidates(laneDir, laneID string, cutoff time.Time) ([]terminalArtifactCandidate, error) {
+func terminalArtifactCandidates(laneDir, laneID string, cutoff, now time.Time, nextExpiry *time.Time) ([]terminalArtifactCandidate, error) {
 	var out []terminalArtifactCandidate
 	add := func(path string) error {
 		info, err := os.Lstat(path)
@@ -307,7 +307,11 @@ func terminalArtifactCandidates(laneDir, laneID string, cutoff time.Time) ([]ter
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || info.ModTime().UTC().After(cutoff) {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if info.ModTime().After(cutoff) {
+			noteNextExpiry(nextExpiry, now.Add(info.ModTime().Sub(cutoff)))
 			return nil
 		}
 		rel, err := filepath.Rel(laneDir, path)

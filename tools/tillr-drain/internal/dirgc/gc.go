@@ -35,8 +35,8 @@ const (
 	// DefaultMaxLoopBytes is the default total byte cap on retained terminal
 	// .tillr/loop/run-* directories (512 MiB).
 	DefaultMaxLoopBytes int64 = 512 << 20
-	// DefaultPeriodicInterval is how often the background drain GC actor runs
-	// a bounded .tillr/ retention pass.
+	// DefaultPeriodicInterval bounds retries of incomplete periodic retention
+	// passes and sets the sweep cadence while there is in-flight work.
 	DefaultPeriodicInterval = time.Hour
 	// DefaultPeriodicMaxItems bounds how many directories a single periodic
 	// background GC pass will unlink so large backlogs drain incrementally.
@@ -112,6 +112,7 @@ type Entry struct {
 
 // Report summarizes one retention/GC pass.
 type Report struct {
+	NextExpiry             time.Time `json:"-"`
 	DryRun                 bool      `json:"dry_run"`
 	RetainAge              string    `json:"retain_age"`
 	MaxLoopRuns            int       `json:"max_loop_runs"`
@@ -133,6 +134,12 @@ type Report struct {
 	DeferredCount          int       `json:"deferred_count,omitempty"`
 	FreedBytes             int64     `json:"freed_bytes"`
 	Errors                 []string  `json:"errors,omitempty"`
+}
+
+func noteNextExpiry(next *time.Time, candidate time.Time) {
+	if !candidate.IsZero() && (next.IsZero() || candidate.Before(*next)) {
+		*next = candidate
+	}
 }
 
 // ParseDuration parses a Go duration string (e.g. "168h", "30m", "0") or a
@@ -236,6 +243,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	cutoff := now.Add(-retainAge)
 
 	opts.Store = storePath
+	opts.Now = now
 	snap, err := readStoreSnapshot(ctx, pending, storePath, opts.ActiveLanes, opts.ActiveRuns, "")
 	if err != nil {
 		return Report{}, err
@@ -279,9 +287,13 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		}
 		return usageByRoot, total, nil
 	}
-	usageByRoot, laneBytes, err := measureLaneRoots()
-	if err != nil {
-		return rep, err
+	var usageByRoot map[string]map[string]worktreebudget.ItemUsage
+	var laneBytes int64
+	if opts.WorktreeDiskBudgetBytes > 0 {
+		usageByRoot, laneBytes, err = measureLaneRoots()
+		if err != nil {
+			return rep, err
+		}
 	}
 	overWorktreeBudget := opts.WorktreeDiskBudgetBytes > 0 && laneBytes > opts.WorktreeDiskBudgetBytes
 	var budgetCandidates []budgetWorktreeCandidate
@@ -402,6 +414,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		}
 		rep.FreedBytes += scratchRep.FreedBytes
 		rep.DeferredCount += scratchRep.DeferredCount
+		noteNextExpiry(&rep.NextExpiry, scratchRep.nextExpiry)
 		rep.Errors = append(rep.Errors, scratchRep.Errors...)
 	}
 
@@ -533,6 +546,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 			rep.Skipped = append(rep.Skipped, rollRep.Skipped...)
 			rep.FreedBytes += rollRep.FreedBytes
 			rep.DeferredCount += rollRep.DeferredCount
+			noteNextExpiry(&rep.NextExpiry, rollRep.nextExpiry)
 			rep.Errors = append(rep.Errors, rollRep.Errors...)
 		}
 	}
@@ -575,6 +589,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 			rep.Skipped = append(rep.Skipped, wtRep.Skipped...)
 			rep.FreedBytes += wtRep.FreedBytes
 			rep.DeferredCount += wtRep.DeferredCount
+			noteNextExpiry(&rep.NextExpiry, wtRep.nextExpiry)
 			rep.Errors = append(rep.Errors, wtRep.Errors...)
 		}
 	}
@@ -1179,6 +1194,7 @@ func gcLaneRoot(
 		}
 
 		if modTime.After(cutoff) {
+			noteNextExpiry(&rep.NextExpiry, opts.Now.Add(modTime.Sub(cutoff)))
 			rep.Skipped = append(rep.Skipped, Entry{Kind: "lane", Name: name, Path: fullPath, Reason: "within-retention", ModTime: modTime})
 			// Even while the terminal lane directory stays within retention, reclaim its
 			// clean worktree checkout immediately so worktrees do not accumulate.
@@ -1604,6 +1620,9 @@ func gcLoopRuns(
 	var kept []runCandidate
 	for i, c := range terminalRuns {
 		expiredByAge := !c.modTime.After(cutoff)
+		if !expiredByAge {
+			noteNextExpiry(&rep.NextExpiry, opts.Now.Add(c.modTime.Sub(cutoff)))
+		}
 		expiredByCount := maxLoopRuns > 0 && i >= maxLoopRuns
 		if !expiredByAge && !expiredByCount {
 			kept = append(kept, c)

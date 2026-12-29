@@ -1,9 +1,11 @@
 package procguard
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -90,19 +92,17 @@ type ProcessCPUSnapshot struct {
 	lastTmpSweepAt      time.Time
 	hasTmpSweepBaseline bool
 	lastRunScratchAt    time.Time
+	lastRunScratchProbe time.Time
 	hasRunScratchScan   bool
 	runScratchSeeded    bool
+	runScratchSeq       int64
+	runScratchGraceEnds time.Time
+	runScratchWasBusy   bool
 	activeScratchRuns   map[string]scratchRunState
 }
 
 func (s *ProcessCPUSnapshot) cloneForSampling() ProcessCPUSnapshot {
 	cp := *s
-	if s.ticks != nil {
-		cp.ticks = make(map[procIdentity]uint64, len(s.ticks))
-		for k, v := range s.ticks {
-			cp.ticks[k] = v
-		}
-	}
 	if s.activeScratchRuns != nil {
 		cp.activeScratchRuns = make(map[string]scratchRunState, len(s.activeScratchRuns))
 		for k, v := range s.activeScratchRuns {
@@ -377,13 +377,14 @@ func readProcessCPUSamples(procRoot string, selfPID int) ([]procSample, bool) {
 	}
 
 	var watchSamples, viewSamples []procSample
+	var cmdlineBuf [4096]byte
 	for _, entry := range entries {
 		name := entry.Name()
 		pid, err := strconv.Atoi(name)
 		if err != nil || pid <= 0 || strconv.Itoa(pid) != name || pid == selfPID {
 			continue
 		}
-		cmdline, err := os.ReadFile(filepath.Join(procRoot, name, "cmdline"))
+		cmdline, err := readCPUCmdline(filepath.Join(procRoot, name, "cmdline"), cmdlineBuf[:])
 		if err != nil || len(cmdline) == 0 {
 			continue
 		}
@@ -436,23 +437,38 @@ func readProcStat(path string) (state string, ticks uint64, startTime uint64, ok
 	return fields[0], utime + stime, start, true
 }
 
+// readCPUCmdline reuses the buffer for ordinary argv without truncating
+// unusually long command lines.
+func readCPUCmdline(path string, buf []byte) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	n, err := io.ReadFull(f, buf)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return buf[:n], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	tail, err := io.ReadAll(f)
+	return append(buf[:n], tail...), err
+}
+
 func classifyMonitoredCmdline(raw []byte) (string, bool) {
-	trimmed := strings.TrimRight(string(raw), "\x00")
-	if trimmed == "" {
+	arg0, rest, ok := bytes.Cut(raw, []byte{0})
+	if !ok {
 		return "", false
 	}
-	argv := strings.Split(trimmed, "\x00")
-	if len(argv) < 2 {
-		return "", false
-	}
+	arg1, rest, _ := bytes.Cut(rest, []byte{0})
+	arg2, _, _ := bytes.Cut(rest, []byte{0})
 	switch {
-	case matchesTillrBinary(argv[0], "tillr-watch") && argv[1] == "wait":
+	case string(arg1) == "wait" && matchesTillrBinary(string(arg0), "tillr-watch"),
+		string(arg1) == "watch" && string(arg2) == "wait" && matchesTillrBinary(string(arg0), "tillr"):
 		return ProcessRoleWatchWait, true
-	case len(argv) >= 3 && matchesTillrBinary(argv[0], "tillr") && argv[1] == "watch" && argv[2] == "wait":
-		return ProcessRoleWatchWait, true
-	case matchesTillrBinary(argv[0], "tillr-view") && argv[1] == "serve":
-		return ProcessRoleViewServe, true
-	case len(argv) >= 3 && matchesTillrBinary(argv[0], "tillr") && argv[1] == "view" && argv[2] == "serve":
+	case string(arg1) == "serve" && matchesTillrBinary(string(arg0), "tillr-view"),
+		string(arg1) == "view" && string(arg2) == "serve" && matchesTillrBinary(string(arg0), "tillr"):
 		return ProcessRoleViewServe, true
 	default:
 		return "", false

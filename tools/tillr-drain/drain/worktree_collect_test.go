@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -2235,5 +2236,76 @@ func TestWorktreeCollectKeepsOvershootUntilInvalidatedOrExpired(t *testing.T) {
 	}
 	if _, err := os.Stat(tree); !os.IsNotExist(err) {
 		t.Fatalf("unlocked tree was not collected: %v", err)
+	}
+}
+
+func TestPeriodicDirGCSkipsUnchangedUntilRetentionDue(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	now := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return now }
+	orphan := filepath.Join(f.laneRoot, "orphan")
+	if err := os.MkdirAll(orphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mtime := now.Add(-dirgc.DefaultRetainAge + 2*time.Hour)
+	if err := os.Chtimes(orphan, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	l.runPeriodicDirGC(ctx)
+	if strings.Contains(reports.String(), "failed") {
+		t.Fatalf("initial sweep failed: %s", reports)
+	}
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	renameItemState := func(from, to string) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec("ALTER TABLE items RENAME COLUMN " + from + " TO " + to)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renameItemState("state", "state_tripwire")
+	now = now.Add(time.Hour)
+	l.runPeriodicDirGC(ctx)
+	if strings.Contains(reports.String(), "failed") {
+		t.Fatalf("unchanged idle tick entered retention sweep: %s", reports)
+	}
+	renameItemState("state_tripwire", "state")
+	now = now.Add(time.Hour)
+	l.runPeriodicDirGC(ctx)
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("orphan not collected at retention deadline: %v", err)
+	}
+	newOrphan := filepath.Join(f.laneRoot, "new-orphan")
+	if err := os.MkdirAll(newOrphan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(newOrphan, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	l.runPeriodicDirGC(ctx)
+	if _, err := os.Stat(newOrphan); !os.IsNotExist(err) {
+		t.Fatalf("changed lane fingerprint did not trigger a sweep: %v", err)
+	}
+	reports.Reset()
+	l.runPeriodicDirGC(ctx) // Record the post-prune fingerprint.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		id := "item-a"
+		_, err := tx.Append(event.Event{Kind: "item.update", ObjectType: "item", ObjectID: &id, At: now, Payload: []byte(`{}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	renameItemState("state", "state_tripwire")
+	l.runPeriodicDirGC(ctx)
+	if !strings.Contains(reports.String(), "no such column: state") {
+		t.Fatalf("changed store did not trigger a sweep: %s", reports)
 	}
 }

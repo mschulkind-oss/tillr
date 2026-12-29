@@ -580,3 +580,37 @@ func TestRecheckLaneChildrenExitingRunFaceWithSurvivingChildStillHoldsOnChild(t 
 		t.Fatalf("lane refusal detail %q unexpectedly included exited run face PID %s", c.detail, facePID)
 	}
 }
+
+func TestRecheckLanesSkipsIdleChildrenHistory(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	if err := l.recheckLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Tripwire for the full historical reconciliation; the event frontier
+	// remains readable and unchanged.
+	s, err := store.Open(ctx, f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`ALTER TABLE runs RENAME TO runs_tripwire`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.recheckLanes(ctx); err != nil {
+		t.Fatalf("unchanged idle recheck read run history: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		id := "item-a"
+		_, err := tx.Append(event.Event{Kind: "item.update", ObjectType: "item", ObjectID: &id, At: l.cfg.Now(), Payload: []byte(`{}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.recheckLanes(ctx); err == nil || !strings.Contains(err.Error(), "no such table: runs") {
+		t.Fatalf("changed event head did not reconcile run history: %v", err)
+	}
+}

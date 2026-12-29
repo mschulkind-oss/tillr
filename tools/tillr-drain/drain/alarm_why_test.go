@@ -70,10 +70,21 @@ func TestWhyAlarmsWhenInstalledBuildIsNewerThanLiveLoop(t *testing.T) {
 	}
 	const alarm = "ALARM stale-loop-build"
 	loopStart := time.UnixMilli(started).UTC()
-	built := loopStart.Add(time.Second)
+	built := loopStart.Add(171 * time.Millisecond)
 	setBuildTime(built)
 	if out := why(); strings.Contains(out, alarm) {
 		t.Fatalf("why alarmed with the current loop image:\n%s", out)
+	}
+	identical := s.exe + ".identical"
+	if err := copyFileStreamForkSafe(s.exe, identical, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(identical, s.exe); err != nil {
+		t.Fatal(err)
+	}
+	setBuildTime(built)
+	if out := why(); strings.Contains(out, alarm) {
+		t.Fatalf("why alarmed with a byte-identical replacement image:\n%s", out)
 	}
 	s.replaceBinary(t)
 	setBuildTime(loopStart.Add(-time.Second))

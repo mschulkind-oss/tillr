@@ -1850,7 +1850,7 @@ func (l *Loop) runGCWorktreeCollection(ctx context.Context, sweep bgactors.GCSwe
 		}
 		l.actors.GCCollection = mark
 	}
-	l.runPeriodicDirGC(ctx)
+	l.runPeriodicDirGCWithSweep(ctx, sweep)
 }
 
 // runWorktreeCollection reclaims ended item lanes and enforces worktree bounds
@@ -2045,31 +2045,59 @@ func (l *Loop) recoverAbandonedDetachedSlots(ctx context.Context, trigger string
 	return rep, err
 }
 
-// runPeriodicDirGC runs a bounded .tillr/ retention pass at most once per
-// dirgc.DefaultPeriodicInterval, protecting all in-flight lanes and runs.
+// runPeriodicDirGC skips unchanged idle inputs until an age deadline, a retry,
+// or a fallback for changes below the shallow filesystem fingerprint.
 func (l *Loop) runPeriodicDirGC(ctx context.Context) {
+	l.runPeriodicDirGCWithSweep(ctx, bgactors.GCSweepMark{})
+}
+
+func (l *Loop) runPeriodicDirGCWithSweep(ctx context.Context, sweep bgactors.GCSweepMark) {
 	if l.nonLanding || l.cfg.Root == "" || l.cfg.Store == "" {
 		return
 	}
+	l.actors.DirGCMu.Lock()
+	defer l.actors.DirGCMu.Unlock()
 	now := l.cfg.Now().UTC()
-	if !l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
-		return
-	}
-	if _, err := l.recoverAbandonedDetachedSlots(ctx, "periodic"); err != nil && ctx.Err() == nil {
-		l.reportf("loop: detached-slot periodic recovery failed: %v\n", err)
+	prev := l.actors.DirGC
+	if l.actors.ShouldRunDirGC(now, dirgc.DefaultPeriodicInterval) {
+		if _, err := l.recoverAbandonedDetachedSlots(ctx, "periodic"); err != nil && ctx.Err() == nil {
+			l.reportf("loop: detached-slot periodic recovery failed: %v\n", err)
+		}
 	}
 	activeLanes, activeRuns := l.inFlightLanesAndRuns()
+	for _, lane := range l.heldChildrenLanes() {
+		activeLanes[lane] = true
+	}
+	_, diskBudgetBytes := l.effectiveWorktreeBounds()
+	loopDir := drainmodel.LoopDir(l.cfg.Root)
+	idle := len(activeLanes) == 0 && len(activeRuns) == 0
+	mark := bgactors.DirGCMark{DiskBudget: diskBudgetBytes, LaneWrites: l.actors.GCLaneWrites.Load(),
+		LastSweep: now, NextSweep: now.Add(dirgc.DefaultPeriodicInterval)}
+	if idle {
+		seq := sweep.Seq
+		var err error
+		if !sweep.Valid {
+			seq, err = l.readEventHeadSeq(ctx)
+		}
+		fingerprint, ok := dirgc.PeriodicFingerprint(l.cfg.Root, l.cfg.LaneRoot, loopDir)
+		mark.Trunk, mark.Green = sweep.Trunk, sweep.Green
+		mark.Seq, mark.Fingerprint, mark.Valid = seq, fingerprint, err == nil && ok
+	}
+	if mark.Valid && prev.Valid && mark.Seq == prev.Seq && mark.Fingerprint == prev.Fingerprint &&
+		mark.Trunk == prev.Trunk && mark.Green == prev.Green && mark.LaneWrites == prev.LaneWrites &&
+		mark.DiskBudget == prev.DiskBudget && now.Before(prev.NextSweep) {
+		return
+	}
+	if !mark.Valid && !prev.Valid && !prev.LastSweep.IsZero() && now.Before(prev.NextSweep) {
+		return
+	}
+	l.actors.DirGC = mark
 	if err := l.protectAttemptScratchRuns(ctx, activeRuns); err != nil {
 		if ctx.Err() == nil {
 			l.reportf("loop: reading periodic GC scratch retention runs failed: %v\n", err)
 		}
 		return
 	}
-	_, diskBudgetBytes := l.effectiveWorktreeBounds()
-	for _, lane := range l.heldChildrenLanes() {
-		activeLanes[lane] = true
-	}
-
 	var asyncRemove func(string, string)
 	if l.endedLanes.reaper != nil {
 		asyncRemove = func(root, _ string) { l.endedLanes.reaper.Notify(root) }
@@ -2078,7 +2106,7 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 		Root:                               l.cfg.Root,
 		Store:                              l.cfg.Store,
 		LaneRoot:                           l.cfg.LaneRoot,
-		LoopDir:                            drainmodel.LoopDir(l.cfg.Root),
+		LoopDir:                            loopDir,
 		MaxItemsPerPass:                    dirgc.DefaultPeriodicMaxItems,
 		WorktreeDiskBudgetBytes:            diskBudgetBytes,
 		SkipKnownItemWorktrees:             l.cfg.ItemWorktrees,
@@ -2094,6 +2122,14 @@ func (l *Loop) runPeriodicDirGC(ctx context.Context) {
 	if err != nil {
 		l.reportf("loop: periodic .tillr gc failed: %v\n", err)
 		return
+	}
+	if mark.Valid && rep.DeferredCount == 0 && len(rep.Errors) == 0 {
+		const deepChangeFallback = 24 * time.Hour
+		next := now.Add(deepChangeFallback)
+		if !rep.NextExpiry.IsZero() && rep.NextExpiry.Before(next) {
+			next = rep.NextExpiry
+		}
+		l.actors.DirGC.NextSweep = next
 	}
 	if len(rep.PrunedLanes) > 0 || len(rep.PrunedWorktrees) > 0 || len(rep.PrunedArtifacts) > 0 || len(rep.PrunedScratch) > 0 || len(rep.PrunedLoopRuns) > 0 || len(rep.PrunedRollDirs) > 0 || len(rep.PrunedDurableWorktrees) > 0 {
 		l.reportf("loop: .tillr gc pruned %d lane(s), %d worktree(s), %d terminal artifact(s), %d scratch dir(s), %d loop run(s), %d roll dir(s), %d durable worktree(s) (freed %s)\n",

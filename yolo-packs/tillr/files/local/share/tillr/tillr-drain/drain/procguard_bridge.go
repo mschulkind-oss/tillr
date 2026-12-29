@@ -241,7 +241,7 @@ func survivingOutcome(lane, runID, itemID string, res procguard.RetainSurvivingO
 	return laneOutcome{stop: stopLaneRetained}
 }
 
-func (l *Loop) recheckLaneChildren(ctx context.Context) error {
+func (l *Loop) scanLaneChildren(ctx context.Context) error {
 	return procguard.RecheckLaneChildren(ctx, l.cfg.Store, l.cfg.LaneRoot, procguard.LaneChildrenHooks{
 		LoadLaneConditions: l.loadLaneConditions, Lanes: l.lanes,
 		HeldChildrenLanes: l.heldChildrenLanes, ResolveRunLeftBy: l.resolveRunLeftBy,

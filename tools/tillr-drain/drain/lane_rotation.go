@@ -132,6 +132,31 @@ func (l *Loop) restoreLane(ctx context.Context, lane string) error {
 	return nil
 }
 
+func (l *Loop) recheckLaneChildren(ctx context.Context) error {
+	l.actors.LaneChildrenMu.Lock()
+	defer l.actors.LaneChildrenMu.Unlock()
+	if err := l.loadLaneConditions(ctx); err != nil {
+		return err
+	}
+	at := l.cfg.Now().UTC()
+	seq, headErr := l.readEventHeadSeq(ctx)
+	lanes, runs := l.inFlightLanesAndRuns()
+	idle := len(lanes) == 0 && len(runs) == 0 && len(l.heldChildrenLanes()) == 0
+	mark := &l.actors.LaneChildren
+	// A bounded rescan also catches late processes entering an idle checkout
+	// without a new run or release event.
+	const idleRediscovery = 5 * time.Minute
+	if idle && headErr == nil && mark.Seq == seq && !mark.CheckedAt.IsZero() && at.Sub(mark.CheckedAt) < idleRediscovery {
+		return nil
+	}
+	mark.CheckedAt = time.Time{}
+	err := l.scanLaneChildren(ctx)
+	if err == nil && idle && headErr == nil {
+		mark.Seq, mark.CheckedAt = seq, at
+	}
+	return err
+}
+
 // recheckLanes returns to rotation each lane whose fingerprint changed or whose slow
 // interval passed. The next staging on it is the re-check: a lane refused the same way goes
 // back out silently.

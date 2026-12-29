@@ -80,6 +80,7 @@ type ScratchSweepEntry struct {
 
 // ScratchSweepReport summarizes one per-lane scratch sweep pass.
 type ScratchSweepReport struct {
+	nextExpiry    time.Time
 	Pruned        []ScratchSweepEntry `json:"pruned,omitempty"`
 	Skipped       []ScratchSweepEntry `json:"skipped,omitempty"`
 	KeptCount     int                 `json:"kept_count"`
@@ -255,6 +256,9 @@ func SweepLaneScratch(ctx context.Context, opts ScratchSweepOptions) (ScratchSwe
 			if !cutoff.IsZero() && !c.modTime.After(cutoff) {
 				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "expired-age"})
 				continue
+			}
+			if !cutoff.IsZero() {
+				noteNextExpiry(&rep.nextExpiry, now.Add(c.modTime.Sub(cutoff)))
 			}
 			if maxRunsPerLane > 0 && keptInLane >= maxRunsPerLane {
 				toPrune = append(toPrune, markedCandidate{scratchCandidate: c, reason: "exceeds-lane-cap"})

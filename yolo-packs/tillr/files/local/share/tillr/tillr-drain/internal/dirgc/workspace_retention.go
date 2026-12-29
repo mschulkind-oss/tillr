@@ -48,6 +48,7 @@ type RollSweepOptions struct {
 
 // RollSweepReport summarizes one roll-directory sweep.
 type RollSweepReport struct {
+	nextExpiry    time.Time
 	Pruned        []Entry  `json:"pruned,omitempty"`
 	Skipped       []Entry  `json:"skipped,omitempty"`
 	KeptCount     int      `json:"kept_count"`
@@ -196,6 +197,9 @@ func SweepStaleRollDirs(ctx context.Context, opts RollSweepOptions) (RollSweepRe
 				toPrune = append(toPrune, c)
 				continue
 			}
+			if !cutoff.IsZero() {
+				noteNextExpiry(&rep.nextExpiry, modTime.Add(maxAge))
+			}
 			kept = append(kept, c)
 		}
 	}
@@ -275,6 +279,7 @@ type DurableWorktreeSweepOptions struct {
 
 // DurableWorktreeSweepReport summarizes one durable-worktree sweep.
 type DurableWorktreeSweepReport struct {
+	nextExpiry    time.Time
 	Pruned        []Entry  `json:"pruned,omitempty"`
 	Skipped       []Entry  `json:"skipped,omitempty"`
 	KeptCount     int      `json:"kept_count"`
@@ -486,6 +491,9 @@ func SweepStaleDurableWorktrees(ctx context.Context, opts DurableWorktreeSweepOp
 			continue
 		}
 		if cutoff.IsZero() || c.modTime.After(cutoff) {
+			if !cutoff.IsZero() {
+				noteNextExpiry(&rep.nextExpiry, c.modTime.Add(maxAge))
+			}
 			kept = append(kept, c)
 			continue
 		}

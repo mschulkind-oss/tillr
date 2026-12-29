@@ -14,6 +14,21 @@ import (
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
+type DirGCMark struct {
+	Trunk, Green    string
+	Seq, DiskBudget int64
+	LaneWrites      uint64
+	Fingerprint     uint64
+	NextSweep       time.Time
+	LastSweep       time.Time
+	Valid           bool
+}
+
+type LaneChildrenMark struct {
+	Seq       int64
+	CheckedAt time.Time
+}
+
 // Slot tracks one background actor's wake channel, active state, optional test
 // timer seam, and run counter.
 type Slot struct {
@@ -131,13 +146,18 @@ type State struct {
 	TrunkProof        Slot
 	GC                Slot
 	lastDirGCUnixNano atomic.Int64
-	CIWatch           Slot
-	LiveRun           Slot
-	ClosedProbe       Slot
-	BugClassAudit     Slot // compatibility slot; the unified whale-duty actor owns it.
-	CodeAudit         Slot
-	codeAuditRun      atomic.Value // string: run ID of the detached auditor, "" when idle
-	ReadFaceTiming    ReadFaceTimingState
+	DirGCMu           sync.Mutex
+	DirGC             DirGCMark // guarded by DirGCMu
+
+	LaneChildrenMu sync.Mutex
+	LaneChildren   LaneChildrenMark // guarded by LaneChildrenMu
+	CIWatch        Slot
+	LiveRun        Slot
+	ClosedProbe    Slot
+	BugClassAudit  Slot // compatibility slot; the unified whale-duty actor owns it.
+	CodeAudit      Slot
+	codeAuditRun   atomic.Value // string: run ID of the detached auditor, "" when idle
+	ReadFaceTiming ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
 	ciWatchCancel   context.CancelFunc
@@ -649,7 +669,7 @@ func (s *State) CachedVantageQuestions() *vantage.VantageQuestions {
 }
 
 // ShouldRunDirGC reports whether at least interval has elapsed since the last
-// periodic .tillr/ retention pass and, if so, claims the window atomically.
+// periodic detached-slot recovery and, if so, claims the window atomically.
 func (s *State) ShouldRunDirGC(now time.Time, interval time.Duration) bool {
 	if interval <= 0 {
 		return true

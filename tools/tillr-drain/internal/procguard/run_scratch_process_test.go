@@ -492,3 +492,36 @@ func TestRunScratchProcessStartupSeedingAndRestartClear(t *testing.T) {
 }
 
 func ptrString(s string) *string { return &s }
+
+func TestRecordProcessCPUIfDueSkipsIdleScratchDiscovery(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, proc := filepath.Join(dir, "state.db"), filepath.Join(dir, "proc")
+	s := openScratchTestStore(t, path)
+	at := time.Now().UTC()
+	const pid = 9001
+	writeFakeProcEntry(t, proc, pid, "S", 100, []string{"tillr-drain", "loop"}, nil)
+	var mu sync.Mutex
+	var snap *ProcessCPUSnapshot
+	p := CPUTrackerParams{Mu: &mu, Last: &snap, SelfPID: pid, ProcRoot: proc,
+		StorePath: path, At: at, SessionInfo: func() (string, bool) { return "sess-1", true }}
+	RecordProcessCPUIfDue(ctx, p)
+	if !snap.lastRunScratchAt.Equal(at) {
+		t.Fatal("initial scratch reconciliation did not run")
+	}
+	p.At = at.Add(processCPUInterval)
+	RecordProcessCPUIfDue(ctx, p)
+	if !snap.lastRunScratchAt.Equal(at) {
+		t.Fatal("unchanged idle heartbeat repeated scratch reconciliation")
+	}
+	if !snap.at.Equal(p.At) {
+		t.Fatal("idle heartbeat did not record self CPU")
+	}
+	insertScratchTestRun(t, s, "run-idle-new", "item", "lane", "exited", at, nil)
+	p.InFlightRunIDs = func() map[string]bool { return map[string]bool{"active": true} }
+	p.At = p.At.Add(processCPUInterval)
+	RecordProcessCPUIfDue(ctx, p)
+	if !snap.lastRunScratchAt.Equal(p.At) {
+		t.Fatal("active heartbeat did not reconcile scratch runs")
+	}
+}
