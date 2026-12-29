@@ -489,6 +489,12 @@ Eighth: these report what sections 3 and 4 repair.
   to gate on load-invariant CPU time / per-check `budget_ms` rather than raw `wall_ms` (which
   false-positives under concurrent lanes in consumer repos), and clarify consumer-repo triage
   routing when a core watch rule fires.
+- Replace wall-clock `over_budget_ms` (`DurationMS - BudgetMS`) and hard wall-clock `timeout_ms`
+  enforcement on `heavy`/`live` checks in [`tools/tillr-gate/run.go`](../tools/tillr-gate/run.go)
+  and [`tools/tillr-gate/checkdecl/checkdecl.go`](../tools/tillr-gate/checkdecl/checkdecl.go) with
+  load-invariant CPU-time (`cpu_time_ms` / `cpu_budget_ms`) and progress/liveness-based stall
+  detection so CPU contention under multi-lane drains does not record defect overruns or kill
+  working after-merge heavy proofs into `unknown` / `heavy-fault`. *(high priority)*
 - Fix `watch.alert.escalated` `remedy_command` in
   [`tools/tillr-drain/internal/alertroute/auto_item.go`](../tools/tillr-drain/internal/alertroute/auto_item.go)
   (currently suggests `tillr watch show <id>`, which fails with `unknown face "show"`) so it
