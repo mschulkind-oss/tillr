@@ -111,7 +111,7 @@ func EffectiveNodeRuns(r *store.Reader, itemID string, attempt int) ([]WorkflowN
 // returned session's attempt, or the attempt that one reused the node from, provided a run
 // of the node is recorded there. A session recorded without an attempt, or a reuse that
 // names an attempt where the node never ran, falls back to the latest earlier attempt in
-// which the node passed. Reusing an attempt with no run of the node would leave the node
+// which the node passed or was skipped. Reusing an attempt with no run of the node would leave the node
 // without an outcome, so the workflow would dispatch it again after the resumed writer,
 // and a first node's staging resets the lane to the base, away from the offered commit.
 // ok is false when no earlier attempt ran the node.
@@ -130,7 +130,7 @@ func ReturnedNodeSource(r *store.Reader, itemID string, from, before int, node s
 		}
 	}
 	var source int
-	err := r.QueryRow(`SELECT attempt FROM node_runs WHERE item_id=? AND node_id=? AND outcome='passed' AND attempt<? ORDER BY attempt DESC LIMIT 1`, itemID, node, before).Scan(&source)
+	err := r.QueryRow(`SELECT attempt FROM node_runs WHERE item_id=? AND node_id=? AND outcome IN ('passed', 'skipped') AND attempt<? ORDER BY attempt DESC LIMIT 1`, itemID, node, before).Scan(&source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}

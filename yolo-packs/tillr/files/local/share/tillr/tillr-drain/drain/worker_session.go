@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -566,7 +567,13 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 			// returned attempt). The resumed node is past it, so it is accounted for in
 			// this attempt rather than dispatched after the resumed writer, where its
 			// staging would reset the lane to the base and drop the writer's commit.
-			if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?, 'passed') ON CONFLICT(item_id,attempt,node_id) DO NOTHING`, d.ItemID, d.Attempt, id, workflowNodeRunID(d, i)); err != nil {
+			// Record skippable predecessors as skipped so downstream optional inputs do not
+			// look for node_artifacts from a synthetic passed run.
+			outcome := "passed"
+			if workflow.IsStageSkippable(d.Workflow, id) {
+				outcome = "skipped"
+			}
+			if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?,?) ON CONFLICT(item_id,attempt,node_id) DO NOTHING`, d.ItemID, d.Attempt, id, workflowNodeRunID(d, i), outcome); err != nil {
 				return err
 			}
 			continue

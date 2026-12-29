@@ -109,3 +109,103 @@ func TestResumedBuildNextNodeReadsOfferedCommitAfterCollection(t *testing.T) {
 		})
 	}
 }
+
+func TestReturnedNodeSourceSkippedPredecessorOptionalInput(t *testing.T) {
+	w := &Workflow{
+		Name:    "plan-work-verify",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "plan", Kind: "agent", Seat: "plan", Access: "read_only"},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+			{ID: "capture", Kind: "command", Skippable: true, Outputs: map[string]string{"captures": "dir"}},
+			{ID: "verify", Kind: "agent", Seat: "verify", Access: "read_only", OptionalInputs: map[string]bool{"captures": true}},
+		},
+		Edges: []WorkflowEdge{
+			{From: "plan", To: "work"},
+			{From: "work", To: "capture"},
+			{From: "capture", To: "verify", FromOutput: "captures", ToInput: "captures"},
+			{From: "work", To: "verify"},
+		},
+	}
+
+	for _, tc := range []struct {
+		name           string
+		captureAttempt int
+		sessionFrom    int
+		wantReused     bool
+	}{
+		{name: "earlier-attempt-skipped", captureAttempt: 1, sessionFrom: 0, wantReused: true},
+		{name: "never-ran-skippable-predecessor", captureAttempt: 0, sessionFrom: 1, wantReused: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newRefusalLoopFixture(t)
+			l, _ := newWorktreeCollectTestLoop(t, f)
+
+			itemID := "item-skipped-" + tc.name
+			const attempt = 2
+			verifyRun := "run-" + itemID + "-a2-n4"
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES
+ (?,1,'plan',?,'passed'),(?,1,'work',?,'passed'),(?,1,'verify',?,'evaluated-fail')`,
+					itemID, "run-"+itemID+"-a1-n1", itemID, "run-"+itemID+"-a1-n2", itemID, "run-"+itemID+"-a1-n4"); err != nil {
+					return err
+				}
+				if tc.captureAttempt > 0 {
+					if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,'capture',?,'skipped')`,
+						itemID, tc.captureAttempt, "run-"+itemID+"-a1-n3"); err != nil {
+						return err
+					}
+				}
+				d := Decision{
+					ItemID:     itemID,
+					Attempt:    attempt,
+					NodeIndex:  3,
+					Workflow:   w,
+					RunRequest: &run.Request{RunID: verifyRun, SessionTurn: true},
+					Returned: &ReturnedEnding{Cause: "verify-not-done", WorkerSession: &WorkerSession{
+						RunID: "run-" + itemID + "-a1-n4", NodeIndex: 3, Attempt: tc.sessionFrom, Workflow: w,
+					}},
+				}
+				return carryReturnedNodeInputs(tx, d)
+			})
+
+			s, err := store.OpenRead(ctx, f.storePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if tc.wantReused {
+				var sourceAttempt int
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					return r.QueryRow(`SELECT source_attempt FROM node_reused WHERE item_id=? AND attempt=? AND node_id='capture'`, itemID, attempt).Scan(&sourceAttempt)
+				}); err != nil {
+					t.Fatalf("expected node_reused row for capture: %v", err)
+				}
+				if sourceAttempt != 1 {
+					t.Fatalf("node_reused source_attempt = %d, want 1", sourceAttempt)
+				}
+			} else {
+				var outcome string
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					return r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id='capture'`, itemID, attempt).Scan(&outcome)
+				}); err != nil {
+					t.Fatalf("expected node_runs row for capture: %v", err)
+				}
+				if outcome != "skipped" {
+					t.Fatalf("capture outcome = %q, want skipped", outcome)
+				}
+			}
+
+			paths, err := l.nodeInputPaths(ctx, Decision{ItemID: itemID, Attempt: attempt, NodeIndex: 3, Workflow: w})
+			if err != nil {
+				t.Fatalf("nodeInputPaths: %v", err)
+			}
+			got := paths["captures"]
+			if len(got) != 1 || got[0] != (NodeInput{Producer: "capture", Skipped: true}) {
+				t.Fatalf("paths[captures] = %+v, want [{Producer:capture Skipped:true}]", got)
+			}
+		})
+	}
+}
