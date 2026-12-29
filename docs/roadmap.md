@@ -117,7 +117,7 @@ Every other milestone starts from a clone that can build and run its tests.
 
 ### Additional reliability and consumer work
 
-1. **Bound `.tillr/` directory growth.** Enforce hard size bounds and retention cleanup across `.tillr/` artifacts (including `.tillr/items` and store artifacts) beyond largest-first idle worktree eviction so multi-gigabyte directories cannot accumulate in consumer repositories. *(high priority)*
+1. **Bound `.tillr/` directory growth.** Enforce hard size bounds and retention cleanup across `.tillr/` artifacts (including `.tillr/items/.pool-lanes/slot-*/target`, old `.tillr/items/<id>/scratch`, `.tillr/items/.caches`, and store artifacts) beyond largest-first idle worktree eviction so multi-gigabyte directories cannot accumulate in consumer repositories. *(high priority)*
 
 2. **Spill detached heavy-proof checkouts out of `/tmp` tmpfs when space is tight.** Check `statfs` free space or repo size in `detachedpool`, spill heavy-proof worktrees out of `/tmp/tillr-ephemeral` to disk-backed `.tillr/` storage when `/tmp` is constrained, and clean up stale ephemeral directories on startup. *(high priority)*
 
