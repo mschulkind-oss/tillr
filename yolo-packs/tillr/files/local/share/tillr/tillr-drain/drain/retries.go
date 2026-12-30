@@ -408,6 +408,17 @@ runLoaded:
 		return Retry{}, readFailure(err)
 	}
 	triage := faults[req.ItemID]
+	if !orphanedSettled && (triage.Reason == "" || triage.RunID != req.RunID) {
+		_, byRun, err := readPendingHistoryForItems(tx.Reader(), []string{req.ItemID}, []string{req.RunID})
+		if err != nil {
+			return Retry{}, readFailure(err)
+		}
+		// A terminal worker record can still be under examination. A candidate
+		// or a recorded fault has a disposition and can already be retried.
+		if w := byRun[req.RunID]; w != nil && !w.Done && w.Candidate == nil && (w.Examining || w.Examiner != nil) {
+			return Retry{}, Usagef("run %q is still under examination; wait for its examination to settle before retrying", req.RunID)
+		}
+	}
 	var retryRouteOut holdlifecycle.AuthorizeRetryOutput
 	if triage.Reason != "" {
 		var released bool

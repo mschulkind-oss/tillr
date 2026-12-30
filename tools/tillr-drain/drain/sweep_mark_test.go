@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/dirgc"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -423,6 +425,100 @@ func TestTrunkProofStepSkipsUnchangedAndReusesConflictCache(t *testing.T) {
 		if strings.HasPrefix(stmt.SQL, "select payload from events where kind = ? order by seq") {
 			t.Fatalf("trunk housekeeping reran a full conflict fold: executions=%d rows=%d", stmt.Executions, stmt.Rows)
 		}
+	}
+}
+
+func TestGCActorReapsExaminationLeaseAfterOwnerDies(t *testing.T) {
+	ctx := t.Context()
+	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
+	d := work.Decision
+	runID := d.RunRequest.RunID
+	base := l.cfg.Now()
+	var elapsed atomic.Int64
+	l.cfg.Now = func() time.Time { return base.Add(time.Duration(elapsed.Load())) }
+
+	cmd := exec.CommandContext(ctx, "sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	owner, err := currentLoopOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.PID = cmd.Process.Pid
+	owner.Start, err = run.ProcessStart(owner.PID)
+	if err != nil || owner.Start == "" {
+		t.Fatalf("read examiner process start: %q, %v", owner.Start, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		stamp := base.Format(time.RFC3339)
+		if err := applyTerminal(tx, run.Record{RunID: runID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationClaimedKind, runID, owner, base); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state=?, retention_state=?, run_id=?, leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, run.LaneRetentionLeased, runID, d.LaneID)
+		return err
+	})
+
+	tick := make(chan time.Time)
+	armed := make(chan struct{}, 1)
+	l.actors.GC.Timer = func(time.Duration) (<-chan time.Time, func()) {
+		select {
+		case armed <- struct{}{}:
+		default:
+		}
+		return tick, func() {}
+	}
+	awaitTimer := func() {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("GC actor did not arm its timer")
+		}
+	}
+	stop := l.startGCActor(ctx, &LoopResult{})
+	defer stop()
+	awaitTimer()
+	if holder := laneHolder(t, f, d.LaneID); holder != runID {
+		t.Fatalf("startup sweep did not preserve live examiner's lease: %q", holder)
+	}
+
+	// The examiner dies after startup and writes no store event. Only the
+	// steady-state fallback may discover the death and release its lease.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	elapsed.Store(int64(gcSweepFallbackInterval))
+	select {
+	case tick <- l.cfg.Now():
+	case <-time.After(5 * time.Second):
+		t.Fatal("GC actor did not take its fallback tick")
+	}
+	awaitTimer()
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		w := works[d.ItemID]
+		if w == nil || w.Examining || w.Examiner != nil || w.Done {
+			t.Fatal("GC did not release the dead examination claim for settlement")
+		}
+		return nil
+	})
+	// Until settlement preserves the terminal result, the run keeps its lane.
+	// The scheduling pass must offer settlement on that lane, not hold on no-lane.
+	if holder := laneHolder(t, f, d.LaneID); holder != runID {
+		t.Fatalf("GC released lane before preserving the run: holder = %q", holder)
+	}
+	l.actors.Active.Store(true)
+	if got := planFor(t, l, d.ItemID); got.Action != ActionSettle || got.LaneID != d.LaneID || got.RunRequest == nil || got.RunRequest.RunID != runID {
+		t.Fatalf("plan action=%q reason=%q lane=%q, want settlement of %s on %s", got.Action, got.Reason, got.LaneID, runID, d.LaneID)
 	}
 }
 

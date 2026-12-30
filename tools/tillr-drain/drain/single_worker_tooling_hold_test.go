@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -100,4 +101,67 @@ func TestSingleWorkerToolingObjectionUnblockClearsHold(t *testing.T) {
 	if _, ok := activeObstacleHold(t, f, "item-a"); ok {
 		t.Fatal("tooling hold still active after clear")
 	}
+}
+
+func TestPreSettlementRetryDispatchesAfterToolingHold(t *testing.T) {
+	ctx := context.Background()
+	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
+	d := work.Decision
+	runID := d.RunRequest.RunID
+	at := l.cfg.Now()
+	stamp := at.Format(time.RFC3339)
+	ending := run.StatedEnding{Cause: "objection", NextActor: "tooling", Evidence: "gate binary missing", Source: "tool"}
+	rec := run.Record{RunID: runID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}, StatedEnding: &ending}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+	// Older stores can carry both the authorization row and an item-scoped retry
+	// marker. The marker resets attempt history without changing the latest finished run.
+	id := seedActiveRetryWithoutClearingFault(t, f, d.ItemID, runID, at)
+	var authorizedSeq int64
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return tx.QueryRow(`INSERT INTO events(ts,kind,object_type,object_id,payload)
+			VALUES(?,?,'item',?,?) RETURNING seq`, at.UnixMilli(), RetryKind, d.ItemID,
+			`{"supersedes_run_id":"`+runID+`"}`).Scan(&authorizedSeq)
+	})
+	outcome := l.settle(ctx, d, rec, "", work.BaseSHA, "tick", at, &LoopResult{}, &PassTiming{}, nil, false)
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
+	}
+	if hold, ok := activeObstacleHold(t, f, d.ItemID); !ok || hold.ReasonCode() != ReasonObstacleTooling || hold.RunID != runID || hold.Seq <= authorizedSeq {
+		t.Fatalf("want a tooling hold for %s after authorization seq %d, got %+v", runID, authorizedSeq, hold)
+	}
+	got := planFor(t, l, d.ItemID)
+	if got.Action != ActionRetry || got.RetryID != id || got.SupersedesRunID != runID {
+		t.Fatalf("plan action=%q reason=%q retry=%q supersedes=%q, want the existing authorization dispatched", got.Action, got.Reason, got.RetryID, got.SupersedesRunID)
+	}
+}
+
+func TestAuthorizeRetryRefusesRunAwaitingExaminationSettlement(t *testing.T) {
+	ctx := context.Background()
+	f, l, work := obstacleFixture(t, &obstacleSteps{}, "item-a")
+	d := work.Decision
+	runID := d.RunRequest.RunID
+	at := l.cfg.Now()
+	stamp := at.Format(time.RFC3339)
+	owner := deadOwner(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := applyTerminal(tx, run.Record{RunID: runID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+			return err
+		}
+		return appendEffect(tx, examinationClaimedKind, runID, owner, at)
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(ctx, tx, RetryRequest{StorePath: f.storePath, ItemID: d.ItemID, RunID: runID, By: "operator", Why: "retry failed tooling", At: at})
+		if err == nil || !strings.Contains(err.Error(), "wait for its examination to settle") {
+			t.Fatalf("AuthorizeRetry error = %v, want examination settlement refusal", err)
+		}
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM retries WHERE item_id = ?)`, d.ItemID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			t.Fatal("refused retry wrote an authorization")
+		}
+		return nil
+	})
 }

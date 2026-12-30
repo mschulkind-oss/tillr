@@ -1903,6 +1903,12 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			}
 		}
 		obsHold, held := p.ObstacleHolds[item.ItemID]
+		if held && item.State == lifecycleFor(def, item.Kind).Ready {
+			// A retry names the held run, not the position of its settlement in the
+			// event log. Attempt history may have been reset while that run settled.
+			retry := p.retryFor(item.ItemID)
+			held = retry == nil || retry.SupersedesRunID != obsHold.RunID
+		}
 		faultDecision := func() Decision {
 			d := Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: fault.Reason, LaneID: fault.LaneID, From: "held", SupersedesRunID: fault.RunID}
 			breakerFault := fault.Reason == drainmodel.ReasonRetryCircuitBreaker
@@ -2346,7 +2352,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		} else if ownerOwed {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if held && !lc.IsFinished(item.State) && docintake.HoldEnabled(def, obsHold.ReasonCode()) && !(item.State == lc.Ready && retries[item.ItemID].SupersedesRunID == obsHold.RunID && p.Latest[item.ItemID] == obsHold.RunID) {
+		} else if held && !lc.IsFinished(item.State) && docintake.HoldEnabled(def, obsHold.ReasonCode()) {
 			if item.State == lc.Ready && len(p.conditionWaits[item.ItemID]) > 0 {
 				if p.isBlocked(item, edges[item.ItemID]) {
 					decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonBlocked, From: "held", Attempt: p.nextAttempt(item.ItemID)}
