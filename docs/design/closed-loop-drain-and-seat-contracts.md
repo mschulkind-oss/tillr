@@ -1,19 +1,17 @@
 ---
 title: "The drain closes every fault and sends work to a seat that can finish it"
-status: in-review
+status: accepted
 stage: DESIGN
-updated: 2026-12-29
-next: "Set the broken-work cap scope and pilot activation policy, then complete the plan seed."
+updated: 2026-12-30
+next: "Expand the companion implementation-plan seed against the current source tree and stage the isolated pilot."
 summary: "Check recovery across machines, bound task escalation, and measure both in an isolated rollout."
 ---
 
 # The drain closes every fault and sends work to a seat that can finish it
 
-**Status:** 2026-12-29. The target architecture is unbuilt as a whole; two rollout decisions remain open.
+**Status:** 2026-12-30. Accepted design; the target architecture is unbuilt as a whole.
 
 > **In short.** The [drain](../roadmap.md) should prove what happens after it hands off a fault and change course when a task exceeds its seat. Repeating the same brief or asking an operator to clear a hold does neither.
-
-**Needs your ruling:** [Cap scope](#OQ-CL1), [pilot activation](#OQ-CL2).
 
 **Reads with:** [Implementation-plan seed](closed-loop-drain-and-seat-contracts-plan.md) (build order and source seams), [statemap liveness](statemap-liveness.md) (local progress rules), and [escalation ladder](escalation-ladder.md) (existing owner authority and question delivery).
 
@@ -100,19 +98,19 @@ On that forced move the designer must `split`, spawn a `spike`, or `escalate-to-
 
 ### Only three conditions pull the cord
 
-An **Andon cord** is a signal that a structural failure needs attention and lower-priority intake must slow until it is resolved. It is not a label for every owner wait. Classify at the writer, before dispatch or status projection. The [cap scope](#OQ-CL1) determines which items contribute to the threshold.
+An **Andon cord** is a signal that a structural failure needs attention and lower-priority intake must slow until it is resolved. It is not a label for every owner wait. Classify at the writer, before dispatch or status projection. Count only currently admitted pilot items toward the broken-item stop cap; faulting updates the item's admitted state cleanly, while older parked backlog faults stay visible separately and do not trip the pilot cord.
 
 | Bucket | Condition | Effect |
 | :--- | :--- | :--- |
 | A: infrastructure or tooling | Provider timeout or quota closure, runner/resume crash, validator or schema failure, or SQLite lock. | Route provider failures through the existing backend-health ingress and tooling failures to the tooling recovery path. No item try, no cord, and no generic item fixer. Do not dispatch dependent work to the unhealthy backend; resume on health proof or use an eligible healthy backend. |
 | B: normal owner question | The designer needs an ordinary product, scope, or priority ruling (`OBSTACLE: owner-decision`). | Publish ranked `needs-owner`; keep unrelated dispatch moving. |
-| C: cord pull | The ladder is exhausted, self-healing failed or stalled, or the unresolved broken-item count reaches the hard work-in-progress cap (initial threshold: 3 distinct items in the chosen scope). | Publish ranked `needs-owner` with line-stop pressure. Pause new lower-priority dispatch; let in-flight lanes finish and admit repairs for the affected item. |
+| C: cord pull | The ladder is exhausted, self-healing failed or stalled, or the unresolved broken-item count among admitted pilot items reaches the hard work-in-progress cap (initial threshold: 3 distinct items). | Publish ranked `needs-owner` with line-stop pressure. Pause new lower-priority dispatch; let in-flight lanes finish and admit repairs for the affected item. |
 
 A Bucket A incident only becomes a Bucket C event if the recovery itself fails or stalls or another listed trigger is met. Count each unresolved broken item once, not every failed attempt, diagnostic, or normal owner wait. If several cords are active, dispatch must satisfy every active hold; show the threshold, affected items, rank and reason. Derive the pressure from committed evidence and retain it until the defect is proved fixed, split into admissible work, or explicitly closed; mere acknowledgment or disappearance from an alert list does not release it. The underlying failed operation can settle while pressure remains. Where owner action is required, ask for an actionable disposition (such as authorize a split, restore repair capacity, or close), never for a diagnosis or `clear_fault`.
 
 ### An owner wait requires publication and delivery
 
-Publish via the existing owner-question flow. The record names the blocked operation, episode, evidence, concrete choices and required owner action. The owner wait counts as an automatic exit only once its committed question resolves in the ranked waiting queue under an existing allowed reason and evidence pairing. For an active item or its dependents stalled on the owner, commit a notification obligation and deliver an immediate alert through the existing owner channel; nonblocking questions stay batched. Queue visibility alone does not prove notification. Deduplicate delivery and replay its obligation after restart. Compare the answer to the same episode before it advances work.
+Publish via the existing owner-question flow. The record names the blocked operation, episode, evidence, concrete choices and required owner action. The owner wait counts as an automatic exit only once its committed question resolves in the ranked waiting queue under an existing allowed reason and evidence pairing. For an active item or its dependents stalled on the owner, commit a notification obligation and deliver an immediate alert through the existing owner channel; nonblocking questions stay batched. Queue visibility alone does not prove notification. Deduplicate delivery and replay its obligation after restart. Compare the answer to the same episode before it advances work. How often the system consults the owner versus making a bounded default call is a **configurable consultation policy** *(coined here)* shaped by owner taste and project risk, rather than one hardcoded threshold across all repositories.
 
 If the publication guard fails, the question is missing, or a required delivery cannot be made, reconcile once through the production path. On failure record a typed failed operation, preserve any published question, alert the mechanic and keep the original dispatch protection; the failed handoff does not qualify as proof of an owner wait. A fault description or watch alert alone cannot make a question answerable. Check the production publisher, durable handoff, independent queue reader and notification consumer, and replay actual delivery for blocking questions.
 
@@ -126,9 +124,11 @@ Match mechanic findings and retry authorization to the current episode and evide
 
 Run repeatable A/B comparisons (paired control and treatment on the same case inputs) for spikes on/off, designer tool limits on/off, and the seat ladder versus the existing retry policy. Pin case inputs, base, policy and model versions, resource limits and evaluation rubric. Declare treatment differences and sample/repetition rules before running. Record all cases, including invalid outputs, timeouts, missing usage and nonconvergence. Compare tokens and cost, first-pass build rate, attempts and elapsed time to convergence, and independent quality judgments about scope, evidence and retained behavior. Collect **post-experiment agent surveys** after outcome recording: what was useful, awkward, or missing in the contract and tools? Keep survey judgments distinct from measured outcomes and blind quality reviewers to the experimental arm where possible. Apply the cold test before any replay outcomes are available.
 
+Include **human-in-the-loop escalation calibration** *(coined here)* directly in the benchmark suite: surface candidate owner questions and cord pulls produced by these processes to the owner as a human reviewer and record, for each surfaced item, whether the owner should actually have been asked, whether the system should have proceeded with a bounded default, or whether it should have asked earlier. Use those labeled human judgments as a first-class evaluation criterion to dial in the configurable consultation policy across owner tastes and project types.
+
 Clone Case 1 at the proposed `tricky` transition, the forced design split, and the spike decision with the corresponding candidate, base, amendments, and allowed context. Freeze the checkpoint inputs; reset stores and worktrees between arms. Observe what actually happens at each branch, including the resulting child work, without treating a historical outcome as the result of a new run. Separately replay refusal and authorization failures with deterministic inputs, not a live model. Use Case 2 to check the route from inherited format debt through the partial repair and parent outcome.
 
-Use an isolated top milestone for the pilot. Admit only explicitly named machinery, benchmark and replay items and their eligible attached work. Park the existing backlog without rewriting its rank or cutoff history. Ordinary express and generated intake bypasses cannot leak unrelated work into the pilot. Keep the admission boundary fixed during each comparison. Prove exclusion and reversal before a live pilot; the [activation ruling](#OQ-CL2) determines when dispatch starts. On rollback, stop new pilot admissions, preserve evidence and in-flight work, and restore the previous dispatch scope only through explicit activation. Broader intake is a later decision based on the evidence.
+Use an isolated top milestone for the pilot. Admit only explicitly named machinery, benchmark and replay items and their eligible attached work. Park the existing backlog without rewriting its rank or cutoff history. Ordinary express and generated intake bypasses cannot leak unrelated work into the pilot. Keep the admission boundary fixed during each comparison. Prove exclusion and reversal before a live pilot; once the verified build and explicit pilot admission list are rolled out, enable that verified list and begin live dispatch immediately. On rollback, stop new pilot admissions, preserve evidence and in-flight work, and restore the previous dispatch scope only through explicit activation. Broader intake is a later decision based on the evidence.
 
 ## Acceptance requires a red control, a durable replay and a visible result
 
@@ -140,43 +140,15 @@ Use an isolated top milestone for the pilot. Admit only explicitly named machine
 - A deterministic ladder replay proves the rung limits and rejects resending the unsliced brief. Only Bucket C pauses new lower-priority work; in-flight lanes and the necessary repairs still run. Verify cap counting and condition-based release. Verify both spike modes return reusable context and wake the designer on success or failure.
 - In an offline browser, open each diagram and the composition diagram, trace states in the diagram, zoom with the wheel and pan by dragging. Confirm that search, filtering and sparse observations still work without a server.
 - Stage enforcement: check structure and generated drift in the fast gate; check production bindings in the heavy gate. Enroll hold lifecycle, run recovery and heavy proof once their exits and replay witnesses are green; migrate the remaining routers one at a time, then reject newly discovered unenrolled routers. Keep storage graph writer parity; a permitted storage edge is not a guarantee of live scheduling.
-- Publish the paired benchmark results, per-case evidence and surveys, including failures and incomplete runs. Demonstrate that an unrelated express item and an unrelated generated repair stay parked while eligible pilot children can run.
+- Publish the paired benchmark results, per-case evidence, post-experiment agent surveys, and human-in-the-loop escalation calibration judgments (including false-positive asks, missed asks, failures, and incomplete runs). Demonstrate that an unrelated express item and an unrelated generated repair stay parked while eligible pilot children can run.
 
 **Alternatives rejected.** A global state machine would duplicate store facts. Generic fixer filing or operator clears hide a missing next move. Increasing the retry ceiling keeps spending against the same task. A live database-backed atlas ties a portable exporter to Tillr and risks exposing records by default.
 
 **Out of scope.** This does not finish the historical fixture-cost item, grant new owner authority, invent new owner hold reasons, change lane timeouts, automatically close user items, or release the existing backlog. Sizing and tool-limit experiments are not permission to switch production models or tool policies globally.
 
-## Open questions
-
-- 💬 **OQ-CL1: Whose broken work should count toward the pilot stop?**
-  <!-- vantage: question id=OQ-CL1 leaning="A (Pilot only): parked work should not stop the experiment." -->
-
-  An operator opens the pilot while older broken items remain parked. A broad fault count today mixes those items with new failures. If one new item breaks, the old failures may already put the total over the stop limit.
-
-  - **A (Pilot only):** Show the pilot count and stop only when it reaches the limit; older faults stay visible separately.
-  - **B (Whole drain):** Show the combined count and stop immediately if parked failures put it over the limit.
-
-  _Leaning:_ A (Pilot only): parked work should not stop the experiment.
-
-  **Answer:**
-  > _(empty; fill in when decided)_
-
-- 💬 **OQ-CL2: When should the isolated pilot start live dispatch?**
-  <!-- vantage: question id=OQ-CL2 leaning="A (Explicit start): let the owner inspect the admission boundary first." -->
-
-  An operator has a verified build and a list of admitted items. Today a rollout can leave the old queue configuration selected; verified code alone does not show which item would run first.
-
-  - **A (Explicit start):** Show the proposed admission list without dispatching until the owner starts the pilot.
-  - **B (Start at rollout):** Enable the verified list at rollout and show the first dispatch immediately.
-
-  _Leaning:_ A (Explicit start): let the owner inspect the admission boundary first.
-
-  **Answer:**
-  > _(empty; fill in when decided)_
-
 ## Decision Ledger
 
-Tier 1 prevents the failure structurally. Tier 2 detects it with a check or makes it visible where it occurs. The table records the settled target as of 2026-12-29; dashes mean the complete target has not been demonstrated.
+Tier 1 prevents the failure structurally. Tier 2 detects it with a check or makes it visible where it occurs. The table records the settled target as of 2026-12-30; dashes mean the complete target has not been demonstrated.
 
 | ID | Settled design | Where enforced | Built |
 | :--- | :--- | :--- | :--- |
@@ -197,3 +169,6 @@ Tier 1 prevents the failure structurally. Tier 2 detects it with a check or make
 | 15 | Tier 1: isolated top milestone; existing backlog stays parked. | [Replays](#replays-test-the-contract-before-the-backlog-is-admitted) | — |
 | 16 | Tier 1: generated repair binds exact check, provenance and coupled paths. | [Repair](#a-generated-repair-inherits-eligibility-and-the-exact-check-contract) | — |
 | 17 | Tier 1: typed refusal and fault evidence at the authoritative writer. | [Writer](#the-writer-decides-once-observers-cannot-invent-an-outcome) | — |
+| 18 | Tier 1: count only admitted pilot items toward the Bucket C broken-item cap; faulting updates admitted state cleanly while parked backlog faults stay visible separately. | [Buckets](#only-three-conditions-pull-the-cord) | — |
+| 19 | Tier 1: enable the verified pilot admission list and start live dispatch at rollout. | [Replays](#replays-test-the-contract-before-the-backlog-is-admitted) | — |
+| 20 | Tier 2: make owner-consultation appetite configurable per owner/project and calibrate it in benchmarks with human reviewer judgments on surfaced asks. | [Replays](#replays-test-the-contract-before-the-backlog-is-admitted) | — |

@@ -2,24 +2,22 @@
 title: "Build and test closed-loop recovery before opening the pilot queue"
 status: draft
 stage: DESIGN
-updated: 2026-12-29
+updated: 2026-12-30
 planning-actions: none
 depends-on:
   - closed-loop-drain-and-seat-contracts.md
-  - closed-loop-drain-and-seat-contracts.md#OQ-CL1
-  - closed-loop-drain-and-seat-contracts.md#OQ-CL2
 summary: "Seed for the composition checker, drain recovery, seat contracts, and isolated replay milestone."
 ---
 
 # Build and test closed-loop recovery before opening the pilot queue
 
-**Status:** 2026-12-29. This seed is not a dispatchable plan. The designer seeds it; the planner completes it against the tree only once the [design](closed-loop-drain-and-seat-contracts.md) is accepted and has no open questions. The design governs behavior; the tree governs current paths, APIs and reusable machinery.
+**Status:** 2026-12-30. The [design](closed-loop-drain-and-seat-contracts.md) is accepted with no open questions; this seed is ready for a planner to expand against the current source tree. The design governs behavior; the tree governs current paths, APIs and reusable machinery.
 
 ## Start with a clean baseline and a closed pilot boundary
 
 Recheck the source statemap set and the distribution mirrors separately. Run source checker tests and repository verification, including export drift and production consumer bindings, plus the pack sync check. The prior preflight found duplicate mirrored declarations and candidate-landing export drift. Establish a green baseline before C1; do not delete a mirror or disable drift verification to get there. Record the commands and results the planner actually observes.
 
-Prepare the isolated milestone before dispatching its first item. Inventory explicit admissions and show that unrelated ordinary, express and generated intake stays parked while attached qualifying repairs can enter. Test activation and rollback with a disposable store, including restart and in-flight work. Live activation waits on [the activation ruling](closed-loop-drain-and-seat-contracts.md#OQ-CL2). Keep existing roadmap items and ranks intact.
+Prepare the isolated milestone before dispatching its first item. Inventory explicit admissions and show that unrelated ordinary, express and generated intake stays parked while attached qualifying repairs can enter. Test activation and rollback with a disposable store, including restart and in-flight work. At rollout, enable the verified pilot admission list and start live dispatch immediately. Keep existing roadmap items and ranks intact.
 
 ## Keep the nine composition slices and serialize the shared writes
 
@@ -45,8 +43,8 @@ C4–C6 can prepare independently after C3. Serialize shared fault writer, pass-
 | :--- | :--- | :--- |
 | S1: effective brief, validated handoff and usage | C3 outcome contract | Map request/amendment rendering, workflow outputs, native runner and store usage writers. Use Case 1 replay inputs for request-item `LEFT-UNDONE`, designer answer, resume crash and stale retry authorization. Prove preservation, no duplicate consumption and actual usage or explicit unknown. Integrate stale authorization with C5. |
 | S2: contracts and child context | S1 and C3 | Map seat policy and task authoring, workflow child admission, and context artifact resolution. Exercise both spike modes, source provenance, reuse by slices, and matching designer wake on success and failure. |
-| S3: rung ledger and cord | S2, C4–C6 | Reuse the recorded attempt and dispatch-policy boundaries. Test all three buckets, rank pressure, and release. Cap accounting depends on [the cap-scope ruling](closed-loop-drain-and-seat-contracts.md#OQ-CL1). |
-| E1: paired benchmark and cold test | Versioned S2 contracts; treatment needs S3 | Freeze cases and evaluation before running. Test arm isolation and complete result collection, including timeouts, unknown usage, independent review and post-experiment surveys. Treat designer tool limits as a benchmark variable, not a production permission change. |
+| S3: rung ledger and cord | S2, C4–C6 | Reuse the recorded attempt and dispatch-policy boundaries. Test all three buckets, rank pressure, configurable consultation policy, and release. Count only admitted pilot items toward the Bucket C broken-item cap and update admitted state cleanly on fault while keeping parked backlog faults visible separately. |
+| E1: paired benchmark, cold test, and escalation calibration | Versioned S2 contracts; treatment needs S3 | Freeze cases and evaluation before running. Test arm isolation and complete result collection, including timeouts, unknown usage, independent review, post-experiment surveys, and human-in-the-loop escalation calibration (recording owner reviewer judgments on whether each surfaced question/escalation should have been asked). Treat designer tool limits as a benchmark variable, not a production permission change. |
 | E2: Case 1 checkpoint replays | E1, S1–S3, C5 | Clone the `tricky`, forced split and spike checkpoints into disposable stores and worktrees. Preserve base, candidate and effective spec; compare measured outcomes, and keep deterministic fault reproductions separate from live-model comparisons. |
 
 Within the isolated milestone, admit baseline and boundary work first, then the composed recovery substrate, seat and rung work, and finally the benchmark and replay items. The offline atlas can proceed after C1 and need not wait for runtime integration. Release the milestone only with verified routing and the per-case evidence packet, not just a summary. Do not admit the old backlog as part of that release.
