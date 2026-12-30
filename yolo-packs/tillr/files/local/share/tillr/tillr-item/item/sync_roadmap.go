@@ -283,6 +283,7 @@ func appendKeys(last string, n int) []string {
 type roadmapRankPlan struct {
 	ranks         map[string]string // active in-order roadmap item_id -> r-00010, r-00020, ...
 	governingFile map[string]string // roadmap-backed item_id -> governing roadmap file path
+	staleRanks    map[string]string // historical item_id -> former governing roadmap; nil for non-roadmap sync
 	orderedIDs    []string          // active in-order roadmap item IDs in interleaved top-to-bottom order
 }
 
@@ -332,12 +333,14 @@ func planRoadmapRanks(
 		}
 	}
 
+	scanned := map[string]bool{}
 	claimed := map[string]bool{}
 	var roadmaps [][][]string
 	for _, d := range sortedDocs {
 		if !isRoadmap(d.Path, in.Roadmaps) {
 			continue
 		}
+		scanned[d.Path] = true
 		var entries [][]string
 		roadmapSections(d, func(line int, text string, parked, excluded bool) {
 			if excluded {
@@ -427,6 +430,13 @@ func planRoadmapRanks(
 			}
 		})
 		roadmaps = append(roadmaps, entries)
+	}
+
+	out.staleRanks = map[string]string{}
+	for id, st := range held {
+		if scanned[st.roadmapFile] && out.governingFile[id] == "" {
+			out.staleRanks[id] = st.roadmapFile
+		}
 	}
 
 	seen := map[string]bool{}

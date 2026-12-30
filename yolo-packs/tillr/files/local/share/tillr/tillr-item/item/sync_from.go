@@ -21,7 +21,7 @@ const placeFromOrder = `SELECT item_id,rank,state,roadmap_file != '',
 // placeFrom reads the current order, not the plan's snapshot: earlier imports
 // may already have respaced it. Missing or unkeyed sources are historical marks,
 // not refusals. Terminal sources retain a key and are deliberately included.
-func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]bool) error {
+func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]bool, roadmap roadmapRankPlan) error {
 	rows, err := tx.Reader().Query(placeFromOrder, UpdateKind, from)
 	if err != nil {
 		return Internalf("reading source placement: %v", err)
@@ -66,6 +66,7 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 			pos = i + 1
 		}
 	}
+	pos = afterStaleRoadmapTie(target, from, rest, pos, allowed, roadmap)
 	if _, keys := scopedInsertionKeys(target, rest, pos, allowed, false, ""); keys != nil {
 		if len(keys) == 0 {
 			return Rejectionf("placement-gap-exhausted", id, "cannot place item %q without changing a roadmap rank", id)
@@ -76,4 +77,40 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]b
 	}
 	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from, allowed, "")
 	return err
+}
+
+// A new roadmap rank can tie older rows left behind by the same roadmap. If
+// there is no slot immediately after the source, place after its stale ties
+// only when the next interval needs no re-keying. Scoped sync still cannot
+// modify unread rows, and current roadmap ranks remain hard boundaries.
+func afterStaleRoadmapTie(target orderedItem, from string, rest []orderedItem, pos int, allowed map[string]bool, roadmap roadmapRankPlan) int {
+	if pos <= 0 || pos >= len(rest) || rest[pos-1].id != from ||
+		roadmap.ranks[from] == "" || rest[pos-1].rank != roadmap.ranks[from] || rest[pos].rank != rest[pos-1].rank {
+		return pos
+	}
+	file := roadmap.governingFile[from]
+	if file == "" {
+		return pos
+	}
+	end := pos
+	for end < len(rest) && rest[end].rank == rest[pos-1].rank {
+		if roadmap.staleRanks[rest[end].id] != file {
+			return pos
+		}
+		end++
+	}
+	if _, keys := scopedInsertionKeys(target, rest, pos, allowed, false, ""); keys == nil || len(keys) != 0 {
+		return pos
+	}
+	hi := ""
+	if end < len(rest) {
+		hi = rest[end].rank
+		if hi == "" {
+			return pos
+		}
+	}
+	if _, ok := betweenKeys(rest[pos-1].rank, hi); ok {
+		return end
+	}
+	return pos
 }

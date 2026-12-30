@@ -661,7 +661,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			}
 		}
 		if created[p.id] && places[p.id] != 0 && p.from != "" {
-			if err := placeFrom(tx, p.id, p.from, in.At, plan.allowed); err != nil {
+			if err := placeFrom(tx, p.id, p.from, in.At, plan.allowed, plan.roadmap); err != nil {
 				return SyncReport{}, err
 			}
 		}

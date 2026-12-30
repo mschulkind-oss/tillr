@@ -2,6 +2,7 @@ package item_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -232,5 +233,53 @@ func TestAnchoredNonRoadmapItemTracksTargetAcrossRoadmapReordersAndPark(t *testi
 	}
 	if got := column(t, s, `SELECT rank FROM items WHERE item_id='item-req-1'`); got != lastKey {
 		t.Fatalf("parked target changed anchored key: %q -> %q", lastKey, got)
+	}
+}
+
+func TestSyncCompanionAfterStaleRoadmapRankTie(t *testing.T) {
+	s := syncStore(t)
+	const roadmap = "docs/roadmap.md"
+	const staleTask = "item-tasks-reliability-roadmap-audit-p0-dispositions"
+	const source = "item-design-design-closed-loop-drain-and-seat-contracts"
+	const task = "item-closed-loop-0"
+	const design = "docs/design/closed-loop-drain-and-seat-contracts.md"
+	const companion = "docs/design/closed-loop-drain-and-seat-contracts-plan.md"
+	exec(t, s, `INSERT INTO items(item_id,title,state,rank,roadmap_file,updated_at) VALUES(?,?,'in-queue','r-00010',?,0)`, staleTask, staleTask, roadmap)
+	in := item.SyncInput{
+		At: syncAt, Roadmaps: []string{roadmap},
+		Index: companionIndex(map[string]string{design: "DESIGN", companion: "DECIDED"}),
+		Documents: []item.SyncDocument{
+			doc(roadmap, "# Roadmap\n\n## Proposed top milestone\n\n<a id=\"ms-closed-loop-drain-pilot\"></a>\n\n- [Closed-loop design](design/closed-loop-drain-and-seat-contracts.md) ([plan](design/closed-loop-drain-and-seat-contracts-plan.md))\n\n## Next milestone\n\n"+fromBlock("item-next", "")),
+			doc(design, companionDesign),
+			doc(companion, strings.Replace(companionPlanDoc("DECIDED", "## Tasks\n\n### Task 0: Prove admission\n\n- **ID:** `item-closed-loop-0`\n- **After:** none\n- **Criteria:**\n  - **c1:** Admission is checked.\n"), "  - foo.md", "  - closed-loop-drain-and-seat-contracts.md", 1)),
+		},
+	}
+	ctx := context.Background()
+	var dry, live item.SyncReport
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		dry, err = item.Sync(ctx, r, nil, in)
+		return err
+	}); err != nil {
+		t.Fatalf("dry-run sync: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		live, err = item.Sync(ctx, tx.Reader(), tx, in)
+		return err
+	}); err != nil {
+		t.Fatalf("live sync (dry run succeeded): %v", err)
+	}
+	assertFromOrder(t, s, source+","+staleTask+","+task+",item-next")
+	for _, id := range []string{source, staleTask} {
+		if got := column(t, s, `SELECT rank || '|' || roadmap_file FROM items WHERE item_id=?`, id); got != "r-00010|"+roadmap {
+			t.Fatalf("%s moved: %s", id, got)
+		}
+	}
+	for _, report := range []item.SyncReport{dry, live} {
+		want := item.SyncPlacement{ItemID: task, Place: 3, From: source}
+		if !slices.Contains(report.Placed, want) {
+			t.Fatalf("dry-run=%v: placements %+v missing %+v", report.DryRun, report.Placed, want)
+		}
 	}
 }

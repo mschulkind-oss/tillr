@@ -1899,7 +1899,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 			}
 		}
 		if desired.state != d.Blocked && InOrder(desired.state) && in.OriginItemID != "" && in.OriginItemID != id {
-			if err := placeFrom(tx, id, in.OriginItemID, in.At, nil); err != nil {
+			if err := placeFrom(tx, id, in.OriginItemID, in.At, nil, roadmapRankPlan{}); err != nil {
 				return SyncReport{}, err
 			}
 			places, err := OrderPlaces(tx.Reader())

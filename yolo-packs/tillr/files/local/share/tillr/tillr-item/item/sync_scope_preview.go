@@ -2,13 +2,15 @@ package item
 
 import "sort"
 
-// previewScopedRanks models the same rank allocation and placement order as the
-// writer, using insertionKeys for crowded gaps. Only partial previews need the
-// unread-item refusal; ordinary previews keep their existing position-only model.
-func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, siblings map[string]string) error {
+// previewScopedRanks checks source placement against the unread-item guard.
+// For a selected roadmap it also reports placements from the derived ranks,
+// including newly mirrored designs and their companion tasks.
+func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, siblings map[string]string) ([]SyncPlacement, error) {
 	if plan.allowed == nil {
-		return nil
+		return nil, nil
 	}
+	roadmapScoped := plan.roadmap.staleRanks != nil
+	placed := map[string]string{}
 	copied := map[string]string{}
 	for id, from := range siblings {
 		copied[id] = from
@@ -16,6 +18,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 	siblings = copied
 	all := map[string]orderedItem{}
 	created := map[string]bool{}
+	applied := map[string]bool{}
 	last := ""
 	missing := []string{}
 	parking := map[string]bool{}
@@ -27,24 +30,17 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		if v.rank > last {
 			last = v.rank
 		}
-		if len(plan.roadmap.ranks) == 0 && InOrder(v.state) && v.rank == "" && !parking[v.id] && plan.allowed[v.id] {
+		if !roadmapScoped && InOrder(v.state) && v.rank == "" && !parking[v.id] && plan.allowed[v.id] {
 			missing = append(missing, v.id)
 		}
 	}
-	if len(plan.roadmap.ranks) == 0 {
+	if !roadmapScoped {
 		keys := appendKeys(last, len(missing))
 		for i, id := range missing {
 			v := all[id]
 			v.rank = keys[i]
 			all[id] = v
 			last = keys[i]
-		}
-	} else {
-		for id, rr := range plan.roadmap.ranks {
-			if v, ok := all[id]; ok {
-				v.rank = rr
-				all[id] = v
-			}
 		}
 	}
 	needs := map[string]bool{}
@@ -69,14 +65,68 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 			rank := p.Rank
 			if rr := plan.roadmap.ranks[p.ItemID]; rr != "" {
 				rank = rr
-			} else if rank == "" && InOrder(p.State) {
+			} else if parking[p.ItemID] {
+				rank = ""
+			} else if !roadmapScoped && rank == "" && InOrder(p.State) {
 				rank = all[p.ItemID].rank
 				if rank == "" {
 					rank = appendRank[p.ItemID]
 				}
 			}
-			all[p.ItemID] = orderedItem{id: p.ItemID, rank: rank, state: p.State, roadmap: p.RoadmapFile != ""}
+			all[p.ItemID] = orderedItem{id: p.ItemID, rank: rank, state: p.State, roadmap: p.RoadmapFile != "" || plan.roadmap.governingFile[p.ItemID] != ""}
 			created[p.ItemID] = fw.created[p.ItemID]
+			applied[p.ItemID] = true
+		}
+	}
+	if roadmapScoped {
+		apply := func(tr designMirrorTransition) {
+			p := tr.payload
+			v := orderedItem{id: tr.id, state: tr.toState, rank: p.Rank, roadmap: p.RoadmapFile != ""}
+			if parking[tr.id] || p.State == "blocked" || tr.isPark {
+				v.rank = ""
+			} else if rr := plan.roadmap.ranks[tr.id]; rr != "" {
+				v.rank = rr
+			}
+			all[tr.id] = v
+			created[tr.id] = tr.isCreate
+			applied[tr.id] = true
+			needs[tr.id] = p.Rank == "" && InOrder(p.State) && p.State != "blocked"
+		}
+		for _, tr := range plan.designMirror.creates {
+			apply(tr)
+		}
+		for _, tr := range plan.designMirror.updates {
+			apply(tr)
+		}
+		for _, transitions := range [][]designMirrorTransition{plan.designMirror.resolves, plan.designMirror.closes} {
+			for _, tr := range transitions {
+				v := all[tr.id]
+				v.state = tr.toState
+				all[tr.id] = v
+			}
+		}
+		for id := range plan.roadmap.governingFile {
+			if v, ok := all[id]; ok {
+				v.roadmap = true
+				if !applied[id] {
+					if rr := plan.roadmap.ranks[id]; rr != "" {
+						v.rank = rr
+					} else if parking[id] {
+						v.rank = ""
+					}
+				}
+				all[id] = v
+			}
+		}
+		for _, id := range plan.roadmap.orderedIDs {
+			if created[id] || needs[id] {
+				placed[id] = ""
+			}
+		}
+		for _, p := range plan.placements {
+			if applied[p.id] && needs[p.id] && plan.roadmap.ranks[p.id] == "" {
+				placed[p.id] = ""
+			}
 		}
 	}
 	ordered := func(id, from string) []orderedItem {
@@ -85,7 +135,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 			if v.id == id {
 				continue
 			}
-			if !InOrder(v.state) && (v.rank == "" || (v.id != from && siblings[v.id] != from)) {
+			if from != "" && !InOrder(v.state) && (v.rank == "" || (v.id != from && siblings[v.id] != from)) {
 				continue
 			}
 			rest = append(rest, v)
@@ -143,10 +193,21 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 				pos = i + 1
 			}
 		}
+		pos = afterStaleRoadmapTie(all[p.id], p.from, rest, pos, plan.allowed, plan.roadmap)
 		if err := insert(p.id, p.from, rest, pos); err != nil {
-			return err
+			return nil, err
 		}
 		siblings[p.id] = p.from
+		placed[p.id] = p.from
 	}
-	return nil
+	if !roadmapScoped {
+		return nil, nil
+	}
+	places := map[string]int{}
+	for _, v := range ordered("", "") {
+		if InOrder(v.state) {
+			places[v.id] = len(places) + 1
+		}
+	}
+	return placementReport(places, placed), nil
 }
