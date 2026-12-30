@@ -5,6 +5,7 @@
 face status
 face statusline
 face events
+face statemap-snapshot
 face heavy-misses
 face waiting
 face alarms

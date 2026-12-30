@@ -158,6 +158,24 @@ Declaring the roles and triggers is optional for a spec with no `actor` stanza; 
 
 `statemap export --html [--root <dir>] [--overlay <file>] --out <file> [--check]` renders one self-contained HTML atlas of the canonical graph: a diagram per machine and a composition diagram. Every diagram offers fullscreen, wheel zoom, drag pan, search/filter, and reset view offline; state-path following and sparse-trace selection are available too. The canonical set is loaded through the shared `verify.LoadCanonical` path (configured specs and discovered specs under the configured `roots`, minus `exclude`). An optional `--overlay` is validated strictly against the graph digest before any output is written; a rejected overlay exits `1` and never replaces `--out`. Usage details live in [`tools/statemap/README.md`](../../tools/statemap/README.md).
 
+Use `tillr-view statemap-snapshot` to capture an overlay without starting a drain
+or web server. Pass an existing store and the same graph root to both commands:
+
+```bash
+tillr-view statemap-snapshot --help
+tillr-view statemap-snapshot --root . --store .tillr/state.db > snapshot.json
+statemap export --html --root . --overlay snapshot.json --out atlas.html
+```
+
+The snapshot reports the full item count and, for the default `git-lean` charter,
+counts by item state. It includes up to 20 items, sorted by most recently updated
+with ties broken by item ID. Each trace contains at most the 50 newest mapped
+`item.add` or `item.update` observations, shown in event sequence order. The
+sequence identifies the committed event; gaps do not imply transitions. The
+command omits observations before the latest charter declaration and reports
+only the total for custom charters. It emits no item text or raw event payloads.
+Regenerate the snapshot if the canonical graph changes.
+
 ### 3.2 `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]`
 
 Renders human-readable Markdown from `<spec>` using Go's stdlib `text/template`:

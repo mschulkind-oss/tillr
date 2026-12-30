@@ -17,8 +17,8 @@ import (
 // MaxOverlayBytes bounds the size of an overlay snapshot accepted by ParseOverlay.
 const MaxOverlayBytes = 8 << 20
 
-// overlayVersion is the only overlay wire version this exporter accepts.
-const overlayVersion = 1
+// OverlayVersion is the only overlay wire version this exporter accepts.
+const OverlayVersion = 1
 
 // graphSchema names the versioned canonical-graph digest document.
 const graphSchema = "statemap-graph/1"
@@ -192,7 +192,7 @@ func ParseOverlay(r io.Reader, machines []*spec.Machine) (*Overlay, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, fmt.Errorf("overlay: trailing data after snapshot")
 	}
-	if ov.Version != overlayVersion {
+	if ov.Version != OverlayVersion {
 		return nil, fmt.Errorf("overlay: unsupported version %d", ov.Version)
 	}
 	if want := GraphDigest(machines); ov.Digest != want {

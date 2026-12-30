@@ -41,6 +41,13 @@ func tillrViewSchema() discovery.Schema {
 				Example: "tillr-view events --store .tillr/state.db --limit 20",
 			},
 			{
+				Name:    "statemap-snapshot",
+				Group:   "History",
+				Short:   "Export read-only item observations for the statemap atlas",
+				Usage:   "tillr-view statemap-snapshot [--root DIR] --store PATH",
+				Example: "tillr-view statemap-snapshot --root . --store .tillr/state.db > snapshot.json",
+			},
+			{
 				Name:    "heavy-misses",
 				Group:   "History",
 				Short:   "List heavy-gate miss records from the store",

@@ -96,6 +96,8 @@ func run(args []string) int {
 			fmt.Print(statusText(p))
 			return code
 		}
+	case "statemap-snapshot":
+		return statemapSnapshotFace(rest, os.Stdout)
 	case "events":
 		env, code = eventsFace(rest)
 	case "heavy-misses":
@@ -510,7 +512,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "status, statusline, events, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart, efficiency or perf-log"
+const faceList = "status, statusline, events, statemap-snapshot, heavy-misses, waiting, alarms, alerts, audits, passes, lanes, running, run, trace, serve, restart, efficiency or perf-log"
 
 const rootHelp = `tillr-view: inspect a tillr board, its runs, and its event log.
 
@@ -532,6 +534,7 @@ Examples:
   tillr-view status --store .tillr/state.db --text
   tillr-view waiting --store .tillr/state.db
   tillr-view running --store .tillr/state.db --json
+  tillr-view statemap-snapshot --root . --store .tillr/state.db > snapshot.json
   tillr-view serve --store .tillr/state.db --root .
 
 Run ` + "`tillr-view <face> --help`" + ` for one face's flags, or read ` + "`tools/tillr-view/README.md`" + ` for reference.
