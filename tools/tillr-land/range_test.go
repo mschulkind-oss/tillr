@@ -34,7 +34,7 @@ func TestSeveralWorkerCommitsLandAsOneAndRemainReadable(t *testing.T) {
 			firstSHA := f.headSHA
 			firstDate := git(t, f.dir, "show", "-s", "--format=%aI", firstSHA)
 			git(t, f.dir, "checkout", "candidate")
-			for i, subject := range []string{"feat: first run continues", "docs: update references\n\nWorker body with trailing spaces  \n\n"} {
+			for i, subject := range []string{"feat: first run continues", "docs: update references\n\nWorker body with trailing spaces  \n\nCo-authored-by: other worker <other@example.invalid>\n"} {
 				write(t, filepath.Join(f.dir, "candidate.txt"), subject)
 				author := fixtureName
 				email := fixtureEmail
@@ -77,15 +77,9 @@ func TestSeveralWorkerCommitsLandAsOneAndRemainReadable(t *testing.T) {
 			if got := git(t, f.dir, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", landed); got != wantIdentity+"\n"+wantIdentity {
 				t.Fatalf("landing identity: %s", got)
 			}
-			wantMessage := "candidate\n\n- feat: first run continues\n- docs: update references\n"
+			wantMessage := commitMessage(t, f.dir, worker)
 			if got := commitMessage(t, f.dir, landed); got != wantMessage {
 				t.Fatalf("message: %q != %q", got, wantMessage)
-			}
-			if got := git(t, f.dir, "show", "-s", "--format=%s", landed); got != "candidate" {
-				t.Fatalf("landed subject: %q != %q", got, "candidate")
-			}
-			if strings.Contains(commitMessage(t, f.dir, landed), "retire landed document block") {
-				t.Fatalf("landed message included loop maintenance commit: %q", commitMessage(t, f.dir, landed))
 			}
 			if date := git(t, f.dir, "show", "-s", "--format=%aI", landed); date != firstDate {
 				t.Fatalf("author date %s != %s", date, firstDate)
@@ -112,7 +106,7 @@ func TestSeveralWorkerCommitsLandAsOneAndRemainReadable(t *testing.T) {
 	}
 }
 
-func TestMultiCommitBuildWithBodyKeepsFirstSubjectAndListsOtherStepSubjects(t *testing.T) {
+func TestMultiCommitLandingDoesNotReuseAnEarlierBodyWhenTheFinalCommitHasNone(t *testing.T) {
 	f := newFixture(t)
 	git(t, f.dir, "checkout", "candidate")
 	git(t, f.dir, "reset", "--hard", f.baseSHA)
@@ -141,10 +135,10 @@ func TestMultiCommitBuildWithBodyKeepsFirstSubjectAndListsOtherStepSubjects(t *t
 		t.Fatalf("pass exited %d: %s", code, out)
 	}
 	landed := f.trunk(t)
-	if got, want := git(t, f.dir, "show", "-s", "--format=%s", landed), "feat(tillr): add pass-inherited verdict contract"; got != want {
+	if got, want := git(t, f.dir, "show", "-s", "--format=%s", landed), "docs(tillr-drain): remove stale red-cap hold references"; got != want {
 		t.Fatalf("subject = %q, want %q", got, want)
 	}
-	wantMessage := "feat(tillr): add pass-inherited verdict contract\n\nBuild step details.\n\n- feat(tillr): remove red_cap landing cap\n- docs(tillr-drain): remove stale red-cap hold references\n"
+	wantMessage := "docs(tillr-drain): remove stale red-cap hold references\n"
 	if got := commitMessage(t, f.dir, landed); got != wantMessage {
 		t.Fatalf("message = %q, want %q", got, wantMessage)
 	}

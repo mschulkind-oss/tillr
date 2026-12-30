@@ -115,8 +115,7 @@ func (s Squash) Conflicted() bool { return len(s.Conflicts) > 0 }
 // `git merge-tree --write-tree --merge-base=<base>` is the three-way merge git's own
 // cherry-pick uses, on trees rather than on a checkout; `git commit-tree` writes the commit
 // with explicit GIT_AUTHOR_* and GIT_COMMITTER_* from LandingIdentity() and the candidate's
-// message: a one-commit range keeps its message unchanged, while a multi-commit range takes
-// the first commit's message and lists the remaining commits' subjects in the body. A commit
+// message: the head's full message, even when the lane has multiple commits. A commit
 // never names a queue item (ruling D-RS3 in docs/reference/tillr-queue-persistence.md),
 // because the item is private store state and the shared receipt is the item block's absence
 // from its document. The author date is the first commit's, so the change keeps the date it
@@ -149,10 +148,9 @@ func (t *Trunk) MessageSource(base, head, source string) (string, error) {
 	return "", Usagef("--message-from %s is not a commit in %s..%s", source, base, head)
 }
 
-// SquashWithMessage merges head's tree and builds the commit message and author date from
-// the commits in base..source: a single commit keeps its message and author date verbatim;
-// more than one commit uses the first commit's subject (and body, if any) and lists the
-// other commits' subjects in the body, with the first commit's author date.
+// SquashWithMessage merges head's tree but takes the full message from source. The author
+// date comes from the first candidate commit through source that is not on trunk, or from
+// source itself if that range is empty.
 // A merge that answers trunk's own tree is an Empty squash and writes no commit.
 func (t *Trunk) SquashWithMessage(base, trunk, head, source string, at time.Time) (Squash, error) {
 	if _, err := t.LandingIdentity(); err != nil {
@@ -283,10 +281,6 @@ func stampedCommitEnv(identity Identity, authorDate string, at time.Time) []stri
 	}
 }
 
-// squashMessageAndDate reads the commits in base..source that are not already reachable
-// from trunk in chronological order. A single commit keeps its message verbatim; multiple
-// commits keep the first commit's subject (and body, if any) and list the remaining
-// commits' subjects in the body.
 func (t *Trunk) squashMessageAndDate(base, trunk, source string) (string, string, error) {
 	revs, err := t.git("rev-list", "--reverse", base+".."+source, "^"+trunk)
 	if err != nil {
@@ -297,30 +291,18 @@ func (t *Trunk) squashMessageAndDate(base, trunk, source string) (string, string
 	if len(commits) > 0 {
 		first = commits[0]
 	}
-	raw, err := t.git("cat-file", "commit", first)
+	raw, err := t.git("cat-file", "commit", source)
 	if err != nil {
-		return "", "", Externalf("reading the message of %s in %s: %v", first, t.repo, err)
+		return "", "", Externalf("reading the message of %s in %s: %v", source, t.repo, err)
 	}
 	_, message, ok := strings.Cut(raw, "\n\n")
 	if !ok {
-		return "", "", Externalf("commit %s has no message boundary", first)
+		return "", "", Externalf("commit %s has no message boundary", source)
 	}
 	authorDate, err := t.git("log", "-1", "--format=%aI", first)
 	if err != nil {
 		return "", "", Externalf("reading the author date of %s in %s: %v", first, t.repo, err)
 	}
-	if len(commits) <= 1 {
-		return message, strings.TrimSpace(authorDate), nil
-	}
-	var bullets []string
-	for _, sha := range commits[1:] {
-		subj, err := t.git("log", "-1", "--format=%s", sha)
-		if err != nil {
-			return "", "", Externalf("reading the subject of %s in %s: %v", sha, t.repo, err)
-		}
-		bullets = append(bullets, "- "+strings.TrimSpace(subj))
-	}
-	message = strings.TrimRight(message, "\r\n") + "\n\n" + strings.Join(bullets, "\n") + "\n"
 	return message, strings.TrimSpace(authorDate), nil
 }
 

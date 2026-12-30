@@ -183,18 +183,18 @@ func TestSquashWritesOneCommitWithNoItemTrailerAndTheDeployedIdentity(t *testing
 	}
 }
 
-// TestSquashTitlesAMultiCommitChangeAfterTheFirstCommitAndListsTheRest: when an item's
-// change spans more than one commit, the squashed commit carries the first commit's subject
-// and lists the remaining commits' subjects in its body.
-func TestSquashTitlesAMultiCommitChangeAfterTheFirstCommitAndListsTheRest(t *testing.T) {
+func TestSquashUsesFinalAttemptMessage(t *testing.T) {
 	r := newRepo(t)
 	git(t, r.dir, "checkout", "candidate")
+	git(t, r.dir, "commit", "--amend", "-m", "WIP: Live work NOT done", "-m", "Live work NOT done in this commit.")
 	write(t, filepath.Join(r.dir, "second.txt"), "second\n")
 	git(t, r.dir, "add", "second.txt")
 	git(t, r.dir, "commit", "-m", "test(tillr): cover edge cases")
 	write(t, filepath.Join(r.dir, "third.txt"), "third\n")
 	git(t, r.dir, "add", "third.txt")
-	git(t, r.dir, "commit", "-m", "docs(tillr): note new behavior")
+	const subject = "fix(tillr): complete live work"
+	const body = "Live work completed. Live verification passed."
+	git(t, r.dir, "commit", "-m", subject, "-m", body)
 	head := git(t, r.dir, "rev-parse", "HEAD")
 	git(t, r.dir, "checkout", "main")
 
@@ -202,12 +202,8 @@ func TestSquashTitlesAMultiCommitChangeAfterTheFirstCommitAndListsTheRest(t *tes
 	if err != nil {
 		t.Fatalf("squashing: %v", err)
 	}
-	if got, want := git(t, r.dir, "log", "-1", "--format=%s", squash.Commit), "candidate"; got != want {
-		t.Fatalf("the squash subject is %q, want %q", got, want)
-	}
-	wantBody := "- test(tillr): cover edge cases\n- docs(tillr): note new behavior"
-	if got := git(t, r.dir, "log", "-1", "--format=%b", squash.Commit); got != wantBody {
-		t.Fatalf("the squash body is %q, want %q", got, wantBody)
+	if got, want := git(t, r.dir, "log", "-1", "--format=%B", squash.Commit), subject+"\n\n"+body; got != want {
+		t.Fatalf("squash message = %q, want %q", got, want)
 	}
 }
 
@@ -347,7 +343,9 @@ func TestSquashExcludesTrunkCommitsFromMessageAndAuthorDate(t *testing.T) {
 	git(t, dir, "checkout", "candidate")
 	write(t, filepath.Join(dir, "worker2.txt"), "follow-up\n")
 	git(t, dir, "add", "worker2.txt")
-	git(t, dir, "commit", "--date=2026-11-26T11:32:00-05:00", "-m", "test(drain): add follow-up assertion")
+	const finalSubject = "test(drain): add follow-up assertion"
+	const finalBody = "Final worker body."
+	git(t, dir, "commit", "--date=2026-11-26T11:32:00-05:00", "-m", finalSubject, "-m", finalBody)
 	head2 := git(t, dir, "rev-parse", "HEAD")
 	git(t, dir, "checkout", "main")
 
@@ -355,12 +353,11 @@ func TestSquashExcludesTrunkCommitsFromMessageAndAuthorDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("squashing multi-commit range: %v", err)
 	}
-	if got := git(t, dir, "log", "-1", "--format=%s", squash2.Commit); got != wantSubject {
-		t.Fatalf("multi-commit squash subject = %q, want %q", got, wantSubject)
+	if got := git(t, dir, "log", "-1", "--format=%s", squash2.Commit); got != finalSubject {
+		t.Fatalf("multi-commit squash subject = %q, want %q", got, finalSubject)
 	}
-	wantBody2 := "Worker body.\n\n- test(drain): add follow-up assertion"
-	if got := git(t, dir, "log", "-1", "--format=%b", squash2.Commit); got != wantBody2 {
-		t.Fatalf("multi-commit squash body = %q, want %q", got, wantBody2)
+	if got := git(t, dir, "log", "-1", "--format=%b", squash2.Commit); got != finalBody {
+		t.Fatalf("multi-commit squash body = %q, want %q", got, finalBody)
 	}
 	if got := git(t, dir, "log", "-1", "--format=%aI", squash2.Commit); got != wantDate {
 		t.Fatalf("multi-commit squash author date = %q, want %q", got, wantDate)
