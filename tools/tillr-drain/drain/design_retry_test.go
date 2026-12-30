@@ -717,7 +717,7 @@ func TestTokenBreakerOnRaisedConflictNamesTokenCeilingAndRetryDispatchesDesign(t
 	}
 }
 
-func TestAuthorizeRetryOfFailedMechanicClearsDesignCircuitBreaker(t *testing.T) {
+func TestAuthorizeRetryRequiresCurrentRunForDesignCircuitBreaker(t *testing.T) {
 	f, l := conflictAnswerFixture(t, true)
 	design := endDesignRun(t, f, l, RefusalNoOp)
 	const mechanic = "run-item-a-a5"
@@ -734,8 +734,25 @@ func TestAuthorizeRetryOfFailedMechanicClearsDesignCircuitBreaker(t *testing.T) 
 	if d := decisionFor(t, l, "item-a").decision; d.Action != ActionHold || !strings.HasPrefix(d.Reason, ReasonRetryCircuitBreaker) || d.SupersedesRunID != design {
 		t.Fatalf("expected breaker hold on design run before retry, got %+v", d)
 	}
+	if err := l.reconcileRecoveryEpisodes(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{ItemID: "item-a", RunID: mechanic, By: "whale", Why: "start a fresh attempt", At: at.Add(time.Second), ResetAttempts: true})
+		req := RetryRequest{ItemID: "item-a", RunID: mechanic, By: "whale", Why: "start a fresh attempt", At: at.Add(time.Second), ResetAttempts: true}
+		if _, err := AuthorizeRetry(t.Context(), tx, req); err == nil || !strings.Contains(err.Error(), "does not match the current breaker fault") {
+			t.Fatalf("retry on mechanic instead of refused run: %v", err)
+		}
+		req.RunID = design
+		if _, err := tx.Exec(`UPDATE recovery_episodes SET refused_run_id=? WHERE item_id=?`, mechanic, req.ItemID); err != nil {
+			return err
+		}
+		if _, err := AuthorizeRetry(t.Context(), tx, req); err == nil || !strings.Contains(err.Error(), "does not match the current breaker episode") {
+			t.Fatalf("retry with stale episode evidence: %v", err)
+		}
+		if _, err := tx.Exec(`UPDATE recovery_episodes SET refused_run_id=? WHERE item_id=?`, design, req.ItemID); err != nil {
+			return err
+		}
+		_, err := AuthorizeRetry(t.Context(), tx, req)
 		return err
 	})
 	fixtureRead(t, f, func(r *store.Reader) error {

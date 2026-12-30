@@ -4,7 +4,8 @@ machine run_recovery
     Derives one ended run's recovery disposition from durable planner and
     repeating-call facts. The router owns hold and fresh-attempt selection;
     runs, retries, breaker arithmetic, and the decision envelope remain the
-    authoritative facts.
+    authoritative facts. Provider timeouts and quota refusals route to backend
+    availability outside the item retry budget.
 
 actor drain    trigger=automatic
 actor operator trigger=manual
@@ -52,6 +53,12 @@ state repeating_call_held human_wait held role=fault
 state investigating role=operational
   rationale: The admitted investigation owns the fault hold until it settles.
 
+state breaker_repair_awaiting role=operational
+  rationale: The attached repair can run, but the parent still lacks retry authorization.
+
+state breaker_retry_exhausted terminal
+  rationale: End automatic recovery with a mechanic alert; the durable item fault stays held and no new generation is granted.
+
 state fresh_attempt terminal
   rationale: A fresh session may start outside this router call.
 
@@ -91,6 +98,12 @@ event admit_investigation
 
 event settle_investigation
   input { ItemID string, RunID string, InvestigationID string }
+
+event admit_breaker_repair
+
+event refuse_breaker_retry
+
+event settle_breaker_repair
 
 event self_heal
   input { Committed bool }
@@ -245,18 +258,20 @@ subsystem held_recovery
     actor  operator
 
 subsystem investigation_recovery
-  rationale: Admit run faults to the shared investigation transaction, then grant a fresh attempt when the investigation settles.
+  rationale: Admit link, unjudged and repeating-call faults to recovery. A breaker instead records an authorization refusal and may monitor an already attached diagnosed repair.
 
-  from escalate_whale on admit_investigation -> investigating
-    guard InvestigationCommitted
+  from escalate_whale on admit_breaker_repair -> breaker_repair_awaiting
     actor drain
-    admission committed
 
-  from escalate_whale on admit_investigation -> escalate_whale
-    guard InvestigationNotCommitted
+  from escalate_whale on refuse_breaker_retry -> breaker_retry_exhausted
     actor drain
-    admission failed
-    witness "admission_retried_next_pass"
+
+  from breaker_repair_awaiting on settle_breaker_repair -> breaker_retry_exhausted
+    actor drain
+
+  from breaker_repair_awaiting on recover -> generation_cleared
+    effect ClearHeldRecovery
+    actor operator
 
   from run_link_missing_held on admit_investigation -> investigating
     guard InvestigationCommitted

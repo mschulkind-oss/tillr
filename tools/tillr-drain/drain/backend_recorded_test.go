@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -253,4 +254,89 @@ func TestSavedBackendOutcomesSkipPayloadUnmarshal(t *testing.T) {
 	if got := backendOutcomeUnmarshals.Load() - unmarshalsBefore; got != 0 {
 		t.Fatalf("orphan saved read unmarshalled %d payloads, want 0", got)
 	}
+}
+
+func TestPilotProviderTimeouts(t *testing.T) {
+	f, l := passFixture(t, "item-a", "dependent")
+	planned := decisionFor(t, l, "dependent").decision
+	if planned.Action != ActionDispatch {
+		t.Fatalf("healthy initial backend did not allow dispatch: %+v", planned)
+	}
+	checkBudget := func(wantOutcomes int) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{"item-a"})
+			if err != nil {
+				return err
+			}
+			state := states["item-a"]
+			if state.TotalAttempts != 0 || state.FailedAttempts != 0 || state.Tripped || state.Reset != (runhistory.CircuitBreakerReset{}) {
+				t.Fatalf("provider endings changed item budget: %+v", state)
+			}
+			var outcomes, retries int
+			if err := r.QueryRow(`SELECT (SELECT count(*) FROM backend_outcomes WHERE closes=1), (SELECT count(*) FROM retries)`).Scan(&outcomes, &retries); err != nil {
+				return err
+			}
+			if outcomes != wantOutcomes || retries != 0 {
+				t.Fatalf("closing outcomes=%d, want %d; retries=%d, want 0", outcomes, wantOutcomes, retries)
+			}
+			return nil
+		})
+		if n := investigationCount(t, f, "drain-hold:"); n != 0 {
+			t.Fatalf("provider endings filed %d generic fixers", n)
+		}
+	}
+	checkBudget(0)
+	for i := 1; i <= 4; i++ {
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			rec := providerTimeoutRecord(fmt.Sprintf("run-item-a-a%d-n1", i), "item-a", "lane-1", "fixture", "gateway timeout")
+			// Stream silence records a provider timeout under a timed-out process state.
+			if i%2 == 0 {
+				rec.State, rec.EndCause, rec.ExitCode, rec.ProviderError = run.StateTimedOut, run.EndStreamSilence, nil, ""
+			}
+			return applyTerminal(tx, rec)
+		})
+	}
+	ending := providerTimeoutRecord("run-item-a-a4-n1", "item-a", "lane-1", "fixture", "gateway timeout")
+	ending.State, ending.EndCause, ending.ExitCode, ending.ProviderError = run.StateTimedOut, run.EndStreamSilence, nil, ""
+	if held, err := l.recordInfrastructureFailure(t.Context(), Decision{ItemID: "item-a", Seat: "build"}, ending, ""); err != nil || !held {
+		t.Fatalf("provider settlement: held=%v, err=%v", held, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{ItemID: "item-a", RunID: ending.RunID, By: "whale", Why: "test retry refusal", At: l.cfg.Now()})
+		if err == nil || !strings.Contains(err.Error(), "provider failure") {
+			t.Fatalf("provider retry unexpectedly authorized or refused for the wrong reason: %v", err)
+		}
+		return nil
+	})
+	for i := 0; i < 2; i++ {
+		if err := RecordBackendOutcomes(t.Context(), f.storePath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := decisionFor(t, l, "dependent").decision; d.Action != ActionHold || d.Reason != ReasonBackendClosed {
+		t.Fatalf("dependent dispatch after timeouts: %+v", d)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		shut, err := readDispatchShutFrom(tx.Reader(), l.cfg.Now(), l.currentPolicy(), planned, nil)
+		if err != nil {
+			return err
+		}
+		open, err := dispatchQuotaOpen(tx.Reader(), planned, shut, l.currentPolicy())
+		if err == nil && open {
+			t.Fatal("claim transaction accepted the stale dispatch to a closed backend")
+		}
+		return err
+	})
+	checkBudget(4)
+	if err := ProbeBackend(t.Context(), f.storePath, f.root, "fixture", []string{"/bin/true"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := decisionFor(t, l, "dependent").decision; d.Action != ActionDispatch {
+		t.Fatalf("passing probe did not release dependent dispatch: %+v", d)
+	}
+	if err := l.retryItemFaultAdmissionsAfterRecovery(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkBudget(4)
 }

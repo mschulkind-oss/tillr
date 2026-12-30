@@ -15,6 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
@@ -30,6 +32,7 @@ const (
 	ownerNotificationPendingKind = "drain.owner-notification-pending"
 	ownerNotificationFailedKind  = "drain.owner-notification-failed"
 	settlementSlot               = "settlement"
+	breakerRecoverySlot          = "breaker-recovery"
 )
 
 func init() {
@@ -71,6 +74,106 @@ func recoveryItemLifetime(r *store.Reader, id string) (generation, reopen int64,
 	return
 }
 
+// admitBreakerRecoveryTx records exhaustion once per refused run. A diagnosed
+// defect can run independently; neither attachment nor landing authorizes a retry.
+func (l *Loop) admitBreakerRecoveryTx(tx *store.Tx, f ItemFault) (int64, error) {
+	r := tx.Reader()
+	at := l.cfg.Now().UTC()
+	gen, _, err := recoveryItemLifetime(r, f.ItemID)
+	if err != nil {
+		return 0, err
+	}
+	id := episodeIdentity(f.ItemID, gen, f.RunID, breakerRecoverySlot)
+	var seq int64
+	err = r.QueryRow(`SELECT admission_seq FROM recovery_episodes WHERE episode_id=?`, id).Scan(&seq)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return seq, err
+	}
+	var child cutoffadmission.Subject
+	// Use a tooling refusal plus an existing attachment, or the repair named by
+	// the mechanic writer in this transaction. A child ID prefix proves neither.
+	proposed := ""
+	if f.ClearKind == "" {
+		proposed = f.ClearItem
+	}
+	err = r.QueryRow(`SELECT i.item_id,i.intake_source,i.repair_kind,i.express,i.rank
+ FROM events e JOIN items i ON i.item_id=json_extract(e.payload,'$.defect_item')
+ WHERE e.kind=? AND e.object_type='run' AND json_extract(e.payload,'$.item_id')=? AND json_extract(e.payload,'$.step')=?
+ AND ((?!='' AND i.item_id=?) OR (?='' AND EXISTS(SELECT 1 FROM item_edges
+ WHERE item_id=? AND blocked_by=i.item_id AND kind='blocked_by')))
+ ORDER BY e.seq DESC LIMIT 1`, RefusalKind, f.ItemID, RefusalToolingDefect, proposed, proposed, proposed, f.ItemID).
+		Scan(&child.ItemID, &child.IntakeSource, &child.RepairKind, &child.Express, &child.Rank)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	qualified := false
+	if child.ItemID != "" {
+		var cutoff heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+			return 0, err
+		}
+		// The attachment itself must not manufacture a cutoff credential via
+		// milestone dependency closure.
+		verdict := cutoffadmission.Decide(cutoff.Cutoff, child, false)
+		root, err := recoveryRoot(r, f.ItemID)
+		if err != nil {
+			return 0, err
+		}
+		cycle, err := recoveryCycle(r, child.ItemID, f.ItemID, root)
+		if err != nil {
+			return 0, err
+		}
+		qualified = !verdict.Held && child.IntakeSource == definition.IntakeSourceGenerated &&
+			cutoffadmission.ValidRepairKind(child.RepairKind) && root == f.ItemID && !cycle
+	}
+	event, input := runrecovery.EventRefuseBreakerRetry, any(runrecovery.RefuseBreakerRetryInput{})
+	if qualified {
+		event, input = runrecovery.EventAdmitBreakerRepair, runrecovery.AdmitBreakerRepairInput{}
+	}
+	route, err := runrecovery.Step(context.Background(), runrecovery.StateEscalateWhale, event, input, runrecovery.DefaultHandlers{})
+	if err != nil {
+		return 0, err
+	}
+	const requirement = "retry-authorization"
+	if f.ClearKind == "item" && f.ClearItem != child.ItemID {
+		// A legacy generic investigation is not authority or a diagnosed attachment.
+		if err := runhistory.RemoveFaultEdgeTx(tx, f); err != nil {
+			return 0, err
+		}
+	}
+	if route.To == runrecovery.StateBreakerRepairAwaiting {
+		f.ClearKind, f.ClearItem = "item", child.ItemID
+		seq, err = admitRecoveryEpisode(tx, f, at, func() (int64, error) { return l.writeItemFaultRowsTx(tx, f) })
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(`UPDATE recovery_episodes SET failed_requirement=?,reentry_evidence=? WHERE episode_id=?`, requirement, f.Detail, id); err != nil {
+			return 0, err
+		}
+	} else {
+		f.ClearKind, f.ClearItem = "none", ""
+		seq, err = l.writeItemFaultRowsTx(tx, f)
+		if err != nil {
+			return 0, err
+		}
+		outcome := "retry-exhausted"
+		if child.ItemID != "" {
+			outcome = "policy-refused"
+			if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND kind='blocked_by'`, f.ItemID, child.ItemID); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,admission_seq,outcome,failed_requirement,reentry_evidence,consumed_at,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,'failed',?,?,?,?,?,?,?)`, id, f.ItemID, f.ItemID, gen, f.RunID, breakerRecoverySlot, f.Reason, seq, outcome, requirement, f.Detail, at.UnixMilli(), at.UnixMilli(), at.UnixMilli()); err != nil {
+			return 0, err
+		}
+		if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, f.ItemID, outcome, at); err != nil {
+			return 0, err
+		}
+	}
+	return seq, episodeAlert(tx, "recovery-episode:"+id, f.ItemID, "mechanic-retry-exhausted", at)
+}
+
 func admitRecoveryEpisode(tx *store.Tx, f ItemFault, at time.Time, writeFault func() (int64, error)) (int64, error) {
 	r := tx.Reader()
 	root, err := recoveryRoot(r, f.ItemID)
@@ -102,6 +205,11 @@ func admitRecoveryEpisode(tx *store.Tx, f ItemFault, at time.Time, writeFault fu
 	slot := settlementSlot
 	if f.Reason == ReasonCommandFault {
 		slot = commandPreflightSlot
+	} else if f.Reason == ReasonRetryCircuitBreaker {
+		slot = breakerRecoverySlot
+	}
+	if slot == breakerRecoverySlot {
+		decision = f.RunID
 	}
 	id := episodeIdentity(f.ItemID, gen, decision, slot)
 	seq, err := writeFault()
@@ -113,7 +221,7 @@ func admitRecoveryEpisode(tx *store.Tx, f ItemFault, at time.Time, writeFault fu
 	if err != nil {
 		return 0, err
 	}
-	if slot == commandPreflightSlot {
+	if slot == commandPreflightSlot || slot == breakerRecoverySlot {
 		return seq, appendEpisodeEvent(tx, recoveryEpisodeKind, id, f.ItemID, "awaiting", at)
 	}
 	if err := retractRefusedRunClaim(tx, f, at); err != nil {
@@ -277,7 +385,12 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 		}
 		return err
 	}
-	if slot == commandPreflightSlot || strings.HasPrefix(slot, offeredCheckSlot) {
+	if slot == breakerRecoverySlot {
+		state, requirement = "failed", "retry-authorization"
+		if outcome == "retry-authorized" {
+			state, requirement = "settled", ""
+		}
+	} else if slot == commandPreflightSlot || strings.HasPrefix(slot, offeredCheckSlot) {
 		route, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateInvestigating, holdlifecycle.EventSettleTypedRecovery, holdlifecycle.SettleTypedRecoveryInput{Outcome: outcome}, holdlifecycle.DefaultHandlers{})
 		if err != nil {
 			return err
@@ -302,7 +415,7 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 	if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, itemID, outcome, at); err != nil {
 		return err
 	}
-	if state == "failed" {
+	if state == "failed" && slot != breakerRecoverySlot {
 		return episodeAlert(tx, "recovery-episode:"+id, itemID, outcome, at)
 	}
 	return nil
@@ -324,6 +437,15 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 		faults, err := ReadItemFaults(tx.Reader())
 		if err != nil {
 			return err
+		}
+		if !l.nonLanding {
+			for _, f := range faults {
+				if f.Reason == ReasonRetryCircuitBreaker {
+					if _, err := l.admitBreakerRecoveryTx(tx, f); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if err := reconcileLegacyRecovery(tx, faults, at); err != nil {
 			return err
@@ -349,6 +471,15 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 				return err
 			}
 			if outcome := classifyRecoveryEpisode(snap, at); outcome != "" {
+				if e.slot == breakerRecoverySlot {
+					if _, err := runrecovery.Step(ctx, runrecovery.StateBreakerRepairAwaiting, runrecovery.EventSettleBreakerRepair,
+						runrecovery.SettleBreakerRepairInput{}, runrecovery.DefaultHandlers{}); err != nil {
+						return err
+					}
+					if outcome == "landed" {
+						outcome = "retry-exhausted"
+					}
+				}
 				if outcome == "landed" && e.slot == commandPreflightSlot {
 					outcome = "command-repair-unproved"
 					_, d, _, ok, err := readStartedWorkForRun(tx.Reader(), e.runID)
@@ -373,7 +504,7 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 
 func awaitingRecoveryChildren(r *store.Reader) ([]recoveryEpisode, error) {
 	rows, err := r.Query(`SELECT episode_id,item_id,root_id,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,slot,refused_run_id
- FROM recovery_episodes WHERE state='awaiting' AND consumed_at=0 AND slot IN (?,?) AND owner_conflict_id='' ORDER BY admission_seq`, settlementSlot, commandPreflightSlot)
+ FROM recovery_episodes WHERE state='awaiting' AND consumed_at=0 AND slot IN (?,?,?) AND owner_conflict_id='' ORDER BY admission_seq`, settlementSlot, commandPreflightSlot, breakerRecoverySlot)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +522,9 @@ func awaitingRecoveryChildren(r *store.Reader) ([]recoveryEpisode, error) {
 
 func reconcileLegacyRecovery(tx *store.Tx, faults map[string]ItemFault, at time.Time) error {
 	for _, f := range faults {
+		if f.Reason == ReasonRetryCircuitBreaker {
+			continue
+		}
 		outcome := ""
 		if _, known := holdrules.Rules[holdrules.BaseReason(f.Reason)]; !known {
 			outcome = "contract-fault"

@@ -3,7 +3,8 @@
 Derives one ended run's recovery disposition from durable planner and
 repeating-call facts. The router owns hold and fresh-attempt selection;
 runs, retries, breaker arithmetic, and the decision envelope remain the
-authoritative facts.
+authoritative facts. Provider timeouts and quota refusals route to backend
+availability outside the item retry budget.
 
 ## State Diagram
 
@@ -56,8 +57,10 @@ stateDiagram-v2
     run_unjudged_held --> generation_cleared: recover (manual)
     repeating_call_held --> generation_cleared: recover (manual)
     investigating --> generation_cleared: recover (manual)
-    escalate_whale --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
-    escalate_whale --> escalate_whale: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
+    escalate_whale --> breaker_repair_awaiting: admit_breaker_repair (automatic)
+    escalate_whale --> breaker_retry_exhausted: refuse_breaker_retry (automatic)
+    breaker_repair_awaiting --> breaker_retry_exhausted: settle_breaker_repair (automatic)
+    breaker_repair_awaiting --> generation_cleared: recover (manual)
     run_link_missing_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
     run_link_missing_held --> run_link_missing_held: admit_investigation [InvestigationNotCommitted] / witness: admission_retried_next_pass / admission: failed (automatic)
     run_unjudged_held --> investigating: admit_investigation [InvestigationCommitted] / admission: committed (automatic)
@@ -71,6 +74,7 @@ stateDiagram-v2
     retry_with_brief --> [*]
     amend_or_split --> [*]
     file_defect_and_wait --> [*]
+    breaker_retry_exhausted --> [*]
     fresh_attempt --> [*]
     generation_cleared --> [*]
 ```
@@ -92,6 +96,8 @@ stateDiagram-v2
 | `run_unjudged_held` | human_wait, role=fault, held | whale | — | A non-interrupted ended run requires acknowledgement before retry. |
 | `repeating_call_held` | human_wait, role=fault, held | drain | — | The model exhausted the one fresh-session recovery attempt or already recovered in-session. |
 | `investigating` | role=operational | — | — | The admitted investigation owns the fault hold until it settles. |
+| `breaker_repair_awaiting` | role=operational | — | — | The attached repair can run, but the parent still lacks retry authorization. |
+| `breaker_retry_exhausted` | terminal | — | — | End automatic recovery with a mechanic alert; the durable item fault stays held and no new generation is granted. |
 | `fresh_attempt` | terminal | — | — | A fresh session may start outside this router call. |
 | `generation_cleared` | terminal | — | — | Normal planning or an explicit recovery may resume outside this router call. |
 
@@ -161,12 +167,14 @@ Every held state has an explicit release to a new generation.
 
 ### investigation_recovery
 
-Admit run faults to the shared investigation transaction, then grant a fresh attempt when the investigation settles.
+Admit link, unjudged and repeating-call faults to recovery. A breaker instead records an authorization refusal and may monitor an already attached diagnosed repair.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `escalate_whale` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
-| `escalate_whale` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `escalate_whale` | `drain`, automatic, admission `failed` | — |
+| `escalate_whale` | `admit_breaker_repair` | — | — | — | `breaker_repair_awaiting` | `drain`, automatic | — |
+| `escalate_whale` | `refuse_breaker_retry` | — | — | — | `breaker_retry_exhausted` | `drain`, automatic | — |
+| `breaker_repair_awaiting` | `settle_breaker_repair` | — | — | — | `breaker_retry_exhausted` | `drain`, automatic | — |
+| `breaker_repair_awaiting` | `recover(ItemID)` | — | — | `ClearHeldRecovery` -> `{Action, Reason}` | `generation_cleared` | `operator`, manual | — |
 | `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |
 | `run_link_missing_held` | `admit_investigation(Committed)` | `InvestigationNotCommitted` | `admission_retried_next_pass` | — | `run_link_missing_held` | `drain`, automatic, admission `failed` | — |
 | `run_unjudged_held` | `admit_investigation(Committed)` | `InvestigationCommitted` | — | — | `investigating` | `drain`, automatic, admission `committed` | — |

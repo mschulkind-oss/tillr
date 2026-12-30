@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -100,7 +101,9 @@ func due(r *store.Reader, q queryer, contains Containment) (map[string]string, [
 	var out []faults.Hold
 	states := map[string]string{}
 	for _, f := range held {
-		if f.ClearKind != "item" || f.ClearItem == "" {
+		// A breaker repair (including a legacy investigation) cannot release the
+		// parent without a retry authorization for the refused run.
+		if f.Reason == drainmodel.ReasonRetryCircuitBreaker || f.ClearKind != "item" || f.ClearItem == "" {
 			continue
 		}
 		if _, known := holdrules.Rules[holdrules.BaseReason(f.Reason)]; !known {

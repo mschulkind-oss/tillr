@@ -102,6 +102,11 @@ func ClassifyAttempt(rec run.Record, log string) AttemptClass {
 		}
 		return AttemptInfrastructure
 	}
+	// Stream silence is recorded as a timed-out process, but is provider
+	// evidence, not an unjudged worker wall timeout.
+	if rec.EndCause == run.EndStreamSilence {
+		return AttemptInfrastructure
+	}
 	switch rec.State {
 	case run.StateFailedToStart:
 		// There was no process: the CLI could not start (binary absent, auth expired),

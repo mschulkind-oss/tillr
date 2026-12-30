@@ -225,17 +225,25 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 	}); err != nil {
 		return laneOutcome{err: err}
 	}
+	var defect string
+	var defectRefusal refusalPayload
 	if !recorded && disposition == runrecovery.StateFileDefectAndWait {
-		defect, err := l.fileDefectItem(ctx, d.ItemID, obstacle)
+		defect, err = l.fileDefectItem(ctx, d.ItemID, obstacle)
 		if err != nil {
 			return laneOutcome{err: err}
 		}
-		if err := l.holdBehindDefect(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID}, defect, v.Command); err != nil {
-			return laneOutcome{err: err}
-		}
+		tip, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		defectRefusal = refusalPayload{Step: RefusalToolingDefect, ItemID: d.ItemID, LaneID: d.LaneID,
+			DefectItem: defect, Detail: "tooling defect: " + v.Command, BaseSHA: tip, TrunkBefore: tip}
+		defectRefusal.RefusalCauses = computeRefusalCauses(defectRefusal)
+		l.attachRepairedChecks(ctx, &defectRefusal)
 	}
 	if !recorded {
 		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			recorded, err := internalplanner.ValidBreakerTriageRecorded(tx.Reader(), d.ItemID)
+			if err != nil || recorded {
+				return err
+			}
 			var retry *internalplanner.BreakerRetry
 			if disposition == runrecovery.StateRetryWithBrief {
 				binding, refusals, err := internalplanner.ReadBreakerBinding(tx.Reader(), d.ItemID)
@@ -266,6 +274,14 @@ func (l *Loop) settleBreakerTriage(ctx context.Context, d Decision, rec run.Reco
 				}
 			}
 			switch disposition {
+			case runrecovery.StateFileDefectAndWait:
+				if err := appendEffectOn(tx, RefusalKind, "run", rec.RunID, defectRefusal, at); err != nil {
+					return err
+				}
+				if err := l.recordItemFaultTx(tx, ItemFault{ItemID: d.ItemID, RunID: d.SupersedesRunID, LaneID: d.LaneID,
+					Reason: ReasonRetryCircuitBreaker, Detail: v.Diagnosis, ClearItem: defect}); err != nil {
+					return err
+				}
 			case runrecovery.StateCloseObsolete:
 				_, err := item.Close(ctx, tx, d.ItemID, "obsolete at commit "+v.CommitSHA+": "+v.Diagnosis, item.SeatMechanic, at)
 				if _, rejected := item.RejectionOf(err); rejected {

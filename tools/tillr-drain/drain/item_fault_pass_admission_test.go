@@ -13,10 +13,14 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -714,4 +718,123 @@ func testPilotRecoveryCutoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPilotRecoveryOutcome(t, f, "item-a", "policy-refused")
+}
+
+func TestPilotRunRecovery(t *testing.T) {
+	for _, kind := range []string{"defect", ""} {
+		t.Run("repair-kind="+kind, func(t *testing.T) {
+			const parent, child, currentRun = "item-a", "defect-diagnosed", "run-current"
+			const roadmap = "docs/roadmap.md"
+			f, l := passFixture(t, parent, child)
+			at := l.cfg.Now()
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if err := heavy.ReplaceRoadmapMilestones(tx, []string{roadmap}, []heavy.RoadmapMilestone{
+					{RoadmapFile: roadmap, Position: 1, ID: "ms-one", Heading: "Milestone 1"},
+					{RoadmapFile: roadmap, Position: 2, ID: "ms-two", Heading: "Milestone 2"},
+					{RoadmapFile: roadmap, Position: 3, ID: "ms-three", Heading: "Milestone 3"},
+				}); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET roadmap_file=?, rank=CASE WHEN item_id='item-a' THEN 'r-00020' ELSE 'r-00030' END, roadmap_milestone=CASE WHEN item_id=? THEN 'Milestone 2' ELSE 'Milestone 3' END`, roadmap, parent); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET intake_source='generated',repair_kind=? WHERE item_id=?`, kind, child); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by,kind) VALUES (?,?,'blocked_by')`, parent, child); err != nil {
+					return err
+				}
+				if err := appendEffectOn(tx, internalplanner.BreakerTriageKind, "item", parent, internalplanner.BreakerTriage{RunID: "run-old-mechanic", Disposition: runrecovery.StateRetryWithBrief, Diagnosis: "older diagnosis, not a current authorization"}, at.Add(-time.Minute)); err != nil {
+					return err
+				}
+				if err := appendEffectOn(tx, RefusalKind, "run", "run-old-mechanic", refusalPayload{ItemID: parent, Step: RefusalToolingDefect, DefectItem: child}, at.Add(-time.Minute)); err != nil {
+					return err
+				}
+				return applyTerminal(tx, run.Record{RunID: currentRun, ItemID: parent, LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: code(0), StartedAt: at.Add(-time.Second).Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339)})
+			})
+			if _, _, err := SetCutoff(t.Context(), f.storePath, "ms-two"); err != nil {
+				t.Fatal(err)
+			}
+			fault := ItemFault{ItemID: parent, RunID: currentRun, Reason: ReasonRetryCircuitBreaker, Detail: "mechanic retry has no bound authorization"}
+			readBudget := func() runhistory.CircuitBreakerReset {
+				t.Helper()
+				var reset runhistory.CircuitBreakerReset
+				fixtureRead(t, f, func(r *store.Reader) error {
+					states, err := runhistory.ReadCircuitBreakerStatesForItems(r, []string{parent})
+					reset = states[parent].Reset
+					return err
+				})
+				return reset
+			}
+			before := readBudget()
+			for i := 0; i < 2; i++ {
+				l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+				fixtureWrite(t, f, func(tx *store.Tx) error { return l.recordItemFaultTx(tx, fault) })
+				// Observe admission before reconciliation: a nonqualifying child is refused immediately.
+				outcome, state, attached, requirement := "", "awaiting", child, "retry-authorization"
+				if kind == "" {
+					outcome, state, attached = "policy-refused", "failed", ""
+				}
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var gotOutcome, gotState, gotChild, gotRequirement string
+					if err := r.QueryRow(`SELECT outcome,state,child_id,failed_requirement FROM recovery_episodes WHERE item_id=?`, parent).Scan(&gotOutcome, &gotState, &gotChild, &gotRequirement); err != nil {
+						return err
+					}
+					if gotOutcome != outcome || gotState != state || gotChild != attached || gotRequirement != requirement {
+						t.Fatalf("episode = %q/%q/%q/%q", gotOutcome, gotState, gotChild, gotRequirement)
+					}
+					// This is also the admission check re-read in the claim transaction.
+					hold, err := heldBehindMilestoneCutoffByID(r, child)
+					if err != nil {
+						return err
+					}
+					if (hold == "") != (kind == "defect") {
+						t.Fatalf("cutoff claim check for %q: %q", child, hold)
+					}
+					var episodes, retries, alerts int
+					if err := r.QueryRow(`SELECT (SELECT count(*) FROM recovery_episodes), (SELECT count(*) FROM retries), (SELECT count(*) FROM events WHERE kind=? AND object_id LIKE 'recovery-episode:%')`, invariants.AlertKind).Scan(&episodes, &retries, &alerts); err != nil {
+						return err
+					}
+					if episodes != 1 || retries != 0 || alerts != 1 {
+						t.Fatalf("episodes=%d retries=%d alerts=%d", episodes, retries, alerts)
+					}
+					return nil
+				})
+				if d := decisionFor(t, l, child).decision; (d.Action == ActionDispatch) != (kind == "defect") {
+					t.Fatalf("child decision: %+v", d)
+				}
+				if d := decisionFor(t, l, parent).decision; d.Action != ActionHold {
+					t.Fatalf("parent retry was not refused: %+v", d)
+				}
+				if after := readBudget(); after != before {
+					t.Fatalf("generation advanced: %+v -> %+v", before, after)
+				}
+				_, l = passFixtureForExisting(t, f)
+				if err := l.retryItemFaultAdmissionsAfterRecovery(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind == "defect" {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, child)
+					return err
+				})
+				for i := 0; i < 2; i++ {
+					if err := l.reconcileRecoveryEpisodes(t.Context(), at); err != nil {
+						t.Fatal(err)
+					}
+					if err := l.clearLandedItemFaults(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				assertPilotRecoveryOutcome(t, f, parent, "closed")
+				if _, held := activeFault(t, f, parent); !held || readBudget() != before {
+					t.Fatal("repair closure manufactured a retry")
+				}
+			}
+			if n := investigationCount(t, f, "drain-hold:"); n != 0 {
+				t.Fatalf("created %d generic fixer(s)", n)
+			}
+		})
+	}
 }

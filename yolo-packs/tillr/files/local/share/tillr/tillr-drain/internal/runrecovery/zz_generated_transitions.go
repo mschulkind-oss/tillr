@@ -12,25 +12,27 @@ import (
 type State string
 
 const (
-	StateRunEnded           State = "run_ended"
-	StateRetryBreakerHeld   State = "retry_breaker_held"
-	StateMechanicTriaging   State = "mechanic_triaging"
-	StateEvidenceRerunning  State = "evidence_rerunning"
-	StateCloseObsolete      State = "close_obsolete"
-	StateRetryWithBrief     State = "retry_with_brief"
-	StateAmendOrSplit       State = "amend_or_split"
-	StateFileDefectAndWait  State = "file_defect_and_wait"
-	StateEscalateWhale      State = "escalate_whale"
-	StateRunLinkMissingHeld State = "run_link_missing_held"
-	StateRunUnjudgedHeld    State = "run_unjudged_held"
-	StateRepeatingCallHeld  State = "repeating_call_held"
-	StateInvestigating      State = "investigating"
-	StateFreshAttempt       State = "fresh_attempt"
-	StateGenerationCleared  State = "generation_cleared"
+	StateRunEnded              State = "run_ended"
+	StateRetryBreakerHeld      State = "retry_breaker_held"
+	StateMechanicTriaging      State = "mechanic_triaging"
+	StateEvidenceRerunning     State = "evidence_rerunning"
+	StateCloseObsolete         State = "close_obsolete"
+	StateRetryWithBrief        State = "retry_with_brief"
+	StateAmendOrSplit          State = "amend_or_split"
+	StateFileDefectAndWait     State = "file_defect_and_wait"
+	StateEscalateWhale         State = "escalate_whale"
+	StateRunLinkMissingHeld    State = "run_link_missing_held"
+	StateRunUnjudgedHeld       State = "run_unjudged_held"
+	StateRepeatingCallHeld     State = "repeating_call_held"
+	StateInvestigating         State = "investigating"
+	StateBreakerRepairAwaiting State = "breaker_repair_awaiting"
+	StateBreakerRetryExhausted State = "breaker_retry_exhausted"
+	StateFreshAttempt          State = "fresh_attempt"
+	StateGenerationCleared     State = "generation_cleared"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onInvestigating func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
+func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func() R, onMechanicTriaging func() R, onEvidenceRerunning func() R, onCloseObsolete func() R, onRetryWithBrief func() R, onAmendOrSplit func() R, onFileDefectAndWait func() R, onEscalateWhale func() R, onRunLinkMissingHeld func() R, onRunUnjudgedHeld func() R, onRepeatingCallHeld func() R, onInvestigating func() R, onBreakerRepairAwaiting func() R, onBreakerRetryExhausted func() R, onFreshAttempt func() R, onGenerationCleared func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateRunEnded:
@@ -98,6 +100,16 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onInvestigating(), nil
+	case StateBreakerRepairAwaiting:
+		if onBreakerRepairAwaiting == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onBreakerRepairAwaiting(), nil
+	case StateBreakerRetryExhausted:
+		if onBreakerRetryExhausted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onBreakerRetryExhausted(), nil
 	case StateFreshAttempt:
 		if onFreshAttempt == nil {
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
@@ -116,7 +128,7 @@ func MatchState[R any](value State, onRunEnded func() R, onRetryBreakerHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateInvestigating, StateFreshAttempt, StateGenerationCleared:
+	case StateRunEnded, StateRetryBreakerHeld, StateMechanicTriaging, StateEvidenceRerunning, StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateEscalateWhale, StateRunLinkMissingHeld, StateRunUnjudgedHeld, StateRepeatingCallHeld, StateInvestigating, StateBreakerRepairAwaiting, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared:
 		return true
 	default:
 		return false
@@ -126,7 +138,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateFreshAttempt, StateGenerationCleared:
+	case StateCloseObsolete, StateRetryWithBrief, StateAmendOrSplit, StateFileDefectAndWait, StateBreakerRetryExhausted, StateFreshAttempt, StateGenerationCleared:
 		return true
 	default:
 		return false
@@ -168,12 +180,15 @@ const (
 	EventSettleEvidence      Event = "settle_evidence"
 	EventAdmitInvestigation  Event = "admit_investigation"
 	EventSettleInvestigation Event = "settle_investigation"
+	EventAdmitBreakerRepair  Event = "admit_breaker_repair"
+	EventRefuseBreakerRetry  Event = "refuse_breaker_retry"
+	EventSettleBreakerRepair Event = "settle_breaker_repair"
 	EventSelfHeal            Event = "self_heal"
 	EventRecover             Event = "recover"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onSettleEvidence func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onSelfHeal func() R, onRecover func() R) (R, error) {
+func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun func() R, onEvaluateRepeating func() R, onSettleRepeating func() R, onTriageBreaker func() R, onSettleMechanic func() R, onSettleEvidence func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onAdmitBreakerRepair func() R, onRefuseBreakerRetry func() R, onSettleBreakerRepair func() R, onSelfHeal func() R, onRecover func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventEvaluateBreaker:
@@ -221,6 +236,21 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onSettleInvestigation(), nil
+	case EventAdmitBreakerRepair:
+		if onAdmitBreakerRepair == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onAdmitBreakerRepair(), nil
+	case EventRefuseBreakerRetry:
+		if onRefuseBreakerRetry == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onRefuseBreakerRetry(), nil
+	case EventSettleBreakerRepair:
+		if onSettleBreakerRepair == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleBreakerRepair(), nil
 	case EventSelfHeal:
 		if onSelfHeal == nil {
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
@@ -239,7 +269,7 @@ func MatchEvent[R any](value Event, onEvaluateBreaker func() R, onEvaluateRun fu
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventSettleEvidence, EventAdmitInvestigation, EventSettleInvestigation, EventSelfHeal, EventRecover:
+	case EventEvaluateBreaker, EventEvaluateRun, EventEvaluateRepeating, EventSettleRepeating, EventTriageBreaker, EventSettleMechanic, EventSettleEvidence, EventAdmitInvestigation, EventSettleInvestigation, EventAdmitBreakerRepair, EventRefuseBreakerRetry, EventSettleBreakerRepair, EventSelfHeal, EventRecover:
 		return true
 	default:
 		return false
@@ -343,6 +373,24 @@ type SettleInvestigationInput struct {
 }
 
 type SettleInvestigationOutput struct {
+}
+
+type AdmitBreakerRepairInput struct {
+}
+
+type AdmitBreakerRepairOutput struct {
+}
+
+type RefuseBreakerRetryInput struct {
+}
+
+type RefuseBreakerRetryOutput struct {
+}
+
+type SettleBreakerRepairInput struct {
+}
+
+type SettleBreakerRepairOutput struct {
 }
 
 type SelfHealInput struct {
@@ -594,6 +642,57 @@ func asSettleInvestigationInput(input any) (SettleInvestigationInput, error) {
 		return *v, nil
 	default:
 		return SettleInvestigationInput{}, fmt.Errorf("event %q expects SettleInvestigationInput, got %T", EventSettleInvestigation, input)
+	}
+}
+
+func asAdmitBreakerRepairInput(input any) (AdmitBreakerRepairInput, error) {
+	if input == nil {
+		return AdmitBreakerRepairInput{}, nil
+	}
+	switch v := input.(type) {
+	case AdmitBreakerRepairInput:
+		return v, nil
+	case *AdmitBreakerRepairInput:
+		if v == nil {
+			return AdmitBreakerRepairInput{}, nil
+		}
+		return *v, nil
+	default:
+		return AdmitBreakerRepairInput{}, fmt.Errorf("event %q expects AdmitBreakerRepairInput, got %T", EventAdmitBreakerRepair, input)
+	}
+}
+
+func asRefuseBreakerRetryInput(input any) (RefuseBreakerRetryInput, error) {
+	if input == nil {
+		return RefuseBreakerRetryInput{}, nil
+	}
+	switch v := input.(type) {
+	case RefuseBreakerRetryInput:
+		return v, nil
+	case *RefuseBreakerRetryInput:
+		if v == nil {
+			return RefuseBreakerRetryInput{}, nil
+		}
+		return *v, nil
+	default:
+		return RefuseBreakerRetryInput{}, fmt.Errorf("event %q expects RefuseBreakerRetryInput, got %T", EventRefuseBreakerRetry, input)
+	}
+}
+
+func asSettleBreakerRepairInput(input any) (SettleBreakerRepairInput, error) {
+	if input == nil {
+		return SettleBreakerRepairInput{}, nil
+	}
+	switch v := input.(type) {
+	case SettleBreakerRepairInput:
+		return v, nil
+	case *SettleBreakerRepairInput:
+		if v == nil {
+			return SettleBreakerRepairInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SettleBreakerRepairInput{}, fmt.Errorf("event %q expects SettleBreakerRepairInput, got %T", EventSettleBreakerRepair, input)
 	}
 }
 
@@ -915,21 +1014,16 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
-		case EventAdmitInvestigation:
-			in, err := asAdmitInvestigationInput(input)
-			if err != nil {
+		case EventAdmitBreakerRepair:
+			if _, err := asAdmitBreakerRepairInput(input); err != nil {
 				return TransitionResult{}, err
 			}
-			if ok, err := h.InvestigationCommitted(ctx, in); err != nil {
+			return TransitionResult{From: state, Event: event, To: StateBreakerRepairAwaiting, Guard: "", Effect: "", Actor: "drain"}, nil
+		case EventRefuseBreakerRetry:
+			if _, err := asRefuseBreakerRetryInput(input); err != nil {
 				return TransitionResult{}, err
-			} else if ok {
-				return TransitionResult{From: state, Event: event, To: StateInvestigating, Guard: "InvestigationCommitted", Effect: "", Actor: "drain"}, nil
 			}
-			if ok, err := h.InvestigationNotCommitted(ctx, in); err != nil {
-				return TransitionResult{}, err
-			} else if ok {
-				return TransitionResult{From: state, Event: event, To: StateEscalateWhale, Guard: "InvestigationNotCommitted", Effect: "", Actor: "drain"}, nil
-			}
+			return TransitionResult{From: state, Event: event, To: StateBreakerRetryExhausted, Guard: "", Effect: "", Actor: "drain"}, nil
 		}
 	case StateRunLinkMissingHeld:
 		switch event {
@@ -1057,6 +1151,24 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "GrantFreshAttempt", Actor: "drain", Output: out}, nil
+		}
+	case StateBreakerRepairAwaiting:
+		switch event {
+		case EventSettleBreakerRepair:
+			if _, err := asSettleBreakerRepairInput(input); err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateBreakerRetryExhausted, Guard: "", Effect: "", Actor: "drain"}, nil
+		case EventRecover:
+			in, err := asRecoverInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			out, err := h.ClearHeldRecovery(ctx, in)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			return TransitionResult{From: state, Event: event, To: StateGenerationCleared, Guard: "", Effect: "ClearHeldRecovery", Actor: "operator", Output: out}, nil
 		}
 	}
 	return TransitionResult{}, &UndeclaredTransitionError{State: state, Event: event}

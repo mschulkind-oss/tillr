@@ -176,7 +176,7 @@ func AnsweredByAnotherRule(rec run.Record, interrupted map[string]bool, byRun ma
 	// whereas a provider error or adapter fault is.
 	if decision.Workflow != nil && decision.NodeIndex >= 0 && decision.NodeIndex < len(decision.Workflow.Stages) {
 		if slot := flowgraph.EvaluatorSlot(decision.Workflow); slot != "" && decision.Workflow.Stages[decision.NodeIndex].ID == slot &&
-			rec.State == run.StateExited && rec.EndCause != run.EndProviderError && rec.EndCause != run.EndAdapterFault {
+			rec.State == run.StateExited && rec.EndCause != run.EndProviderError && rec.EndCause != run.EndAdapterFault && rec.EndCause != run.EndStreamSilence {
 			return true
 		}
 	}

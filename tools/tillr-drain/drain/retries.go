@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/desk"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
@@ -411,6 +412,9 @@ runLoaded:
 		return Retry{}, readFailure(err)
 	}
 	triage := faults[req.ItemID]
+	if triage.Reason == ReasonRetryCircuitBreaker && triage.RunID != req.RunID {
+		return Retry{}, Usagef("run %q does not match the current breaker fault (%q): authorize the refused run", req.RunID, triage.RunID)
+	}
 	if !orphanedSettled && (triage.Reason == "" || triage.RunID != req.RunID) {
 		_, byRun, err := readPendingHistoryForItems(tx.Reader(), []string{req.ItemID}, []string{req.RunID})
 		if err != nil {
@@ -473,7 +477,7 @@ runLoaded:
 	if err != nil {
 		return Retry{}, err
 	}
-	if triage.Reason != reasonVerifyTriage && staleConflict == nil && !circuitRetry {
+	if triage.Reason != reasonVerifyTriage && triage.Reason != ReasonRetryCircuitBreaker && staleConflict == nil && !circuitRetry {
 		if design, err := authorizeDesignRetry(ctx, tx, req, at); err != nil || design != nil {
 			if design == nil {
 				return Retry{}, err
@@ -485,12 +489,17 @@ runLoaded:
 	// finished run (retryFor), so an authorization naming an earlier one is recorded and
 	// then silently ignored. Refuse it here, naming the run the plan would accept.
 	var latest string
+	breakerHeld := triage.Reason == ReasonRetryCircuitBreaker
 	if err := tx.QueryRow(
 		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
+		  AND (NOT ? OR COALESCE(node,'') != ?)
 		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
-		req.ItemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
+		req.ItemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut, breakerHeld, internalplanner.BreakerTriageNode,
 	).Scan(&latest); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Retry{}, readFailure(err)
+	}
+	if breakerHeld && latest != req.RunID {
+		return Retry{}, Usagef("run %q is not the current refused worker run for %q (latest: %q); reconcile the breaker before retrying", req.RunID, req.ItemID, latest)
 	}
 	if latest != "" && latest != req.RunID {
 		return Retry{}, Usagef("run %q is not item %q's latest finished run, and a build retry supersedes the latest: %s", req.RunID, req.ItemID, latestRunCommand(tx.Reader(), req.ItemID))
@@ -510,6 +519,9 @@ runLoaded:
 	}
 	gateFailed := judged && gateResultFailed(result)
 	gatePassed := judged && gateResultPassed(result)
+	if !judged && (rec.EndCause == run.EndProviderError || rec.EndCause == run.EndStreamSilence) {
+		return Retry{}, Usagef("run %q ended on a provider failure; wait for backend recovery or an eligible backend rather than resetting the item generation", req.RunID)
+	}
 	class := ClassifyAttempt(rec, logTail(artifactRefs))
 	// The acknowledgment is validated against the store's own record before the row is
 	// written: an operator who acknowledges the wrong outcome learns here, where the face
@@ -556,7 +568,9 @@ runLoaded:
 	recovery := runrecovery.InvestigationFault(triage.Reason)
 	// The breaker holds the generation, not just the run that tripped it.
 	recoveringFault := recovery != "" && (triage.RunID == retrySupersedesRunID || triage.Reason == ReasonRetryCircuitBreaker)
-	if recoveringFault && triage.ClearKind == "item" {
+	if recoveringFault && triage.Reason == ReasonRetryCircuitBreaker && triage.ClearKind == "item" {
+		recovery = runrecovery.StateBreakerRepairAwaiting
+	} else if recoveringFault && triage.ClearKind == "item" {
 		recovery = runrecovery.StateInvestigating
 	} else if !recoveringFault && breakers[req.ItemID].Tripped {
 		recovery = runrecovery.StateEscalateWhale
@@ -566,9 +580,9 @@ runLoaded:
 	if recovery != "" {
 		_, err = runrecovery.Step(ctx, recovery, runrecovery.EventRecover,
 			runrecovery.RecoverInput{ItemID: req.ItemID},
-			heldRunRetryHandlers{tx: tx, req: req, retry: retry})
+			heldRunRetryHandlers{tx: tx, req: req, retry: retry, fault: triage})
 	} else {
-		err = recordBuildRetry(ctx, tx, req, retry)
+		err = recordBuildRetry(ctx, tx, req, retry, triage)
 	}
 	if err != nil {
 		return Retry{}, err
@@ -1054,13 +1068,46 @@ type heldRunRetryHandlers struct {
 	tx    *store.Tx
 	req   RetryRequest
 	retry Retry
+	fault ItemFault
 }
 
 func (h heldRunRetryHandlers) ClearHeldRecovery(ctx context.Context, _ runrecovery.RecoverInput) (runrecovery.RecoverOutput, error) {
-	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(ctx, h.tx, h.req, h.retry)
+	return runrecovery.RecoverOutput{Action: ActionRetry}, recordBuildRetry(ctx, h.tx, h.req, h.retry, h.fault)
 }
 
-func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry Retry) error {
+func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry Retry, fault ItemFault) error {
+	if fault.Reason == ReasonRetryCircuitBreaker {
+		// A retry row itself resets the breaker. Match the active fault's exact
+		// evidence and episode before writing it; a child result is not authority.
+		current, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		if current[req.ItemID] != fault || fault.RunID != req.RunID || fault.Seq == 0 {
+			return Usagef("breaker recovery evidence changed for %q; inspect the current hold before authorizing a retry", req.ItemID)
+		}
+		var episodeID, refusedRun, state string
+		var generationMatches bool
+		err = tx.QueryRow(`SELECT e.episode_id,e.refused_run_id,e.state,e.generation=i.generation
+ FROM recovery_episodes e JOIN items i USING(item_id)
+ WHERE e.item_id=? AND e.slot=? AND e.admission_seq=?`, req.ItemID, breakerRecoverySlot, fault.Seq).
+			Scan(&episodeID, &refusedRun, &state, &generationMatches)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Usagef("retry for %q has no reconciled breaker episode; wait for recovery reconciliation", req.ItemID)
+		}
+		if err != nil {
+			return readFailure(err)
+		}
+		if refusedRun != req.RunID || !generationMatches {
+			return Usagef("retry for %q does not match the current breaker episode", req.ItemID)
+		}
+		if state == "awaiting" {
+			if err := consumeRecoveryEpisode(tx, episodeID, req.ItemID, "retry-authorized", retry.RetryID, retry.RequestedAt); err != nil {
+				return err
+			}
+		}
+	}
+
 	var existingItemID, existingRunID string
 	rowErr := tx.QueryRow(
 		`SELECT item_id, supersedes_run_id FROM retries WHERE retry_id = ?`, retry.RetryID,

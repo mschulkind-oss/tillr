@@ -37,9 +37,19 @@
             "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
           },
           {
-            "from": "escalate_whale", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",
-            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).appendItemFaultAt",
-            "handoff": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitItemFaultTx"
+            "from": "breaker_repair_awaiting", "event": "recover", "to": "generation_cleared",
+            "caller": "github.com/mschulkind-oss/tillr-drain/drain.AuthorizeRetry",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.recordBuildRetry"
+          },
+          {
+            "from": "escalate_whale", "event": "admit_breaker_repair", "to": "breaker_repair_awaiting",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitBreakerRecoveryTx",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.admitRecoveryEpisode"
+          },
+          {
+            "from": "escalate_whale", "event": "refuse_breaker_retry", "to": "breaker_retry_exhausted",
+            "caller": "(*github.com/mschulkind-oss/tillr-drain/drain.Loop).admitBreakerRecoveryTx",
+            "handoff": "github.com/mschulkind-oss/tillr-drain/drain.episodeAlert"
           },
           {
             "from": "run_link_missing_held", "event": "admit_investigation", "to": "investigating", "guard": "InvestigationCommitted",

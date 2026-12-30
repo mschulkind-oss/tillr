@@ -57,6 +57,8 @@ func routeRunRecovery(event runrecovery.Event, input any) (runRecoveryDispositio
 		hold,       // run_unjudged_held
 		hold,       // repeating_call_held
 		unexpected, // investigating
+		unexpected, // breaker_repair_awaiting
+		unexpected, // breaker_retry_exhausted
 		func() string { return runhistory.RepeatActionFreshAttempt }, // fresh_attempt
 		func() string { return drainmodel.ActionRetry },              // generation_cleared
 	)

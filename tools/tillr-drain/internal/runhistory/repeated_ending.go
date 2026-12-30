@@ -727,7 +727,12 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 	for _, rr := range allRuns {
 		step := refusalStep[rr.runID]
 		failed := false
-		acquitted := quotaRefusedSeq[rr.runID] > finishSeq[rr.runID]
+		// A terminal provider failure alone is not an item try. A candidate
+		// verdict that was committed before the stream failed still speaks.
+		endCause := strings.TrimSpace(rr.endCause.String)
+		providerFailed := endCause == run.EndProviderError || endCause == run.EndStreamSilence
+		candidateRefused := gateFailed[rr.runID] || step == ReasonEvalFailed || step == RefusalVerifyNotDone
+		acquitted := quotaRefusedSeq[rr.runID] > finishSeq[rr.runID] || (providerFailed && !candidateRefused)
 		nm := nodeMeta[rr.runID]
 		runNodeID := strings.ToLower(strings.TrimSpace(rr.node.String))
 		nodeRunID := strings.ToLower(strings.TrimSpace(nm.nodeID))
@@ -796,8 +801,6 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			failed = true
 		case strings.TrimSpace(rr.endCause.String) == run.EndBudgetExhausted ||
 			strings.TrimSpace(rr.endCause.String) == run.EndTimeLimit ||
-			strings.TrimSpace(rr.endCause.String) == run.EndStreamSilence ||
-			strings.TrimSpace(rr.endCause.String) == run.EndProviderError ||
 			strings.TrimSpace(rr.endCause.String) == run.EndAdapterFault ||
 			strings.TrimSpace(rr.endCause.String) == run.EndRepeatingCall:
 			failed = true
