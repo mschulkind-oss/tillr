@@ -19,6 +19,14 @@ backend policy maps to a model. The **drain** is the loop that plans, runs, gate
 items ([`tools/tillr-drain`](../tools/tillr-drain/)). The **gate** is the set of checks a change
 passes before and after it lands ([`tools/tillr-gate`](../tools/tillr-gate/)).
 
+## Proposed top milestone: prove closed-loop drain recovery
+
+<a id="ms-closed-loop-drain-pilot"></a>
+
+**Value delivered:** A fault takes a checked next step, tasks move to a seat that can finish them, and the owner sees a real decision when needed. **Why here:** Test these dispatch changes on a named set of work before exposing the existing queue. The pilot parks existing backlog without changing its order or milestones. **Exit cutoff:** Verify the isolated admission boundary, recovery and escalation replays, and the paired benchmark results before considering broader admission.
+
+1. [Close drain faults and size work to seat contracts](design/closed-loop-drain-and-seat-contracts.md) ([implementation plan](design/closed-loop-drain-and-seat-contracts-plan.md)). Admit only the named checker, recovery, seat, benchmark and replay items and their eligible attached work.
+
 ## Ordering basis
 
 The first rule that separates two entries decides. For reliability defects, use the
@@ -33,14 +41,6 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 3. **A substrate outranks what sits on it.** A clone that cannot build or test is the lowest
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
-
-## Proposed top milestone: prove closed-loop drain recovery
-
-<a id="ms-closed-loop-drain-pilot"></a>
-
-**Value delivered:** A fault takes a checked next step, tasks move to a seat that can finish them, and the owner sees a real decision when needed. **Why here:** Test these dispatch changes on a named set of work before exposing the existing queue. The pilot parks existing backlog without changing its order or milestones. **Exit cutoff:** Verify the isolated admission boundary, recovery and escalation replays, and the paired benchmark results before considering broader admission.
-
-1. [Close drain faults and size work to seat contracts](design/closed-loop-drain-and-seat-contracts.md) ([implementation plan](design/closed-loop-drain-and-seat-contracts-plan.md)). Admit only the named checker, recovery, seat, benchmark and replay items and their eligible attached work.
 
 ## Milestone 1 — Finish Ticket Zero
 
