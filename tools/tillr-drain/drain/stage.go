@@ -172,6 +172,9 @@ type StageSpec struct {
 	// this revision inside Stage after spec validation and before reading HEAD
 	// for baseSHA or reconciling shared dependencies.
 	RestartResetTo string
+	// AllowedPaths carries the item or node path scope into worktree staging so
+	// opt-in sparse-checkout exclusions can hide untouched asset directories.
+	AllowedPaths []string
 }
 
 func allowsSingleWorkerNoChange(w *Workflow, stage *WorkflowStage, selected, itemID string, _ bool, blockConflict *item.Conflict, conflict *ConflictBrief, deskDocument string) bool {
@@ -1065,6 +1068,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	endBrief()
 	if !spec.Continue && !spec.WorktreePrepared {
+		worktreeSpec.AllowedPaths = append([]string(nil), recorded.AllowedPaths...)
 		endWT := timeHandoffPhase(ctx, "ensure_worktree")
 		err := s.ensureWorktree(ctx, worktreeSpec, laneDir, primaryWorktree)
 		endWT()
@@ -1086,7 +1090,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	if isNodeCheckout && spec.Node != nil {
 		endWT := timeHandoffPhase(ctx, "ensure_node_worktree")
-		err := s.ensureNodeWorktree(ctx, spec.ItemID, spec.Node.ID, worktree, baseSHA)
+		err := s.ensureNodeWorktree(ctx, spec.ItemID, spec.Node.ID, worktree, baseSHA, recorded.AllowedPaths)
 		endWT()
 		if err != nil {
 			return err
@@ -1109,6 +1113,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	if len(poolCfg.SharedDeps) > 0 {
 		if err := reconcileSharedDependencies(ctx, s.Root, worktree, poolCfg.SharedDeps, s.GitEnv, s.LaneRoot); err != nil {
 			return Externalf("reusing shared dependencies in %s: %v", worktree, err)
+		}
+	}
+	if spec.Continue || spec.WorktreePrepared || spec.DesignContinuationHead != "" || spec.RestartResetTo != "" {
+		if err := s.dedupWorktreeIfConfigured(ctx, worktree); err != nil {
+			return err
 		}
 	}
 	if actualHead, hErr := s.git(ctx, worktree, "rev-parse", "HEAD"); hErr == nil {
@@ -1577,30 +1586,48 @@ func (s *LaneStager) startOnBaseSavingPin(ctx context.Context, worktree, pinned,
 	return ref, nil
 }
 
-func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, worktree, baseSHA string) error {
+func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, worktree, baseSHA string, allowedPaths []string) error {
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(worktree), 0o755); err != nil {
 		return Externalf("creating node directory %s: %v", filepath.Dir(worktree), err)
 	}
+	wtCfg, err := settings.ReadWorktrees(s.Root)
+	if err != nil {
+		return Externalf("reading worktree settings: %v", err)
+	}
 	branch := nodeLaneBranch(laneRootScope(s.LaneRoot), itemID, nodeID)
 	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
+		if wtCfg.DedupEnabled() {
+			if _, uErr := lanepool.UnshareWorktree(worktree); uErr != nil {
+				return Externalf("unsharing node worktree %s: %v", worktree, uErr)
+			}
+		}
+		if err := s.reconcileSparseCheckout(ctx, worktree, wtCfg, allowedPaths); err != nil {
+			return err
+		}
 		if _, err := s.git(ctx, worktree, "checkout", "-f", "-B", branch, baseSHA); err == nil {
 			if _, cleanErr := s.git(ctx, worktree, "clean", "-fdx"); cleanErr != nil {
 				return cleanErr
 			}
-			return nil
+			return s.dedupWorktreeWithConfig(ctx, worktree, wtCfg)
 		}
 		if err := os.RemoveAll(worktree); err != nil {
 			return Externalf("removing stale node worktree %s: %v", worktree, err)
 		}
 	}
 	_, _ = s.git(ctx, s.Root, "worktree", "prune")
-	if _, err := s.git(ctx, s.Root, "worktree", "add", "-f", "-B", branch, worktree, baseSHA); err != nil {
+	if _, err := s.git(ctx, s.Root, "worktree", "add", "--no-checkout", "-f", "-B", branch, worktree, baseSHA); err != nil {
 		return Externalf("staging node worktree %s at %s: %v", worktree, baseSHA, err)
 	}
-	return nil
+	if err := s.reconcileSparseCheckout(ctx, worktree, wtCfg, allowedPaths); err != nil {
+		return err
+	}
+	if _, err := s.git(ctx, worktree, "checkout", "--force", "HEAD"); err != nil {
+		return Externalf("checking out node worktree %s at %s: %v", worktree, baseSHA, err)
+	}
+	return s.dedupWorktreeWithConfig(ctx, worktree, wtCfg)
 }
 
 // recoverableInterruptedDirtyWorktree reports whether an uncovered dirty worktree
@@ -1774,11 +1801,15 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	}
 	if existing != nil {
 		endReuse := timeHandoffPhase(ctx, "reuse_worktree")
-		reused := s.tryReuseWorktree(ctx, worktree, branch, spec.BaseSHA, *existing)
+		reused := s.tryReuseWorktree(ctx, worktree, branch, spec.BaseSHA, *existing, spec.AllowedPaths)
 		endReuse()
 		if reused {
 			return nil
 		}
+	}
+	wtCfg, err := settings.ReadWorktrees(s.Root)
+	if err != nil {
+		return Externalf("reading worktree settings: %v", err)
 	}
 	endClear := timeHandoffPhase(ctx, "clear_worktree")
 	if err := s.clearWorktree(ctx, worktree); err != nil {
@@ -1794,6 +1825,9 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 		return addErr
 	})
 	if err == nil {
+		if scErr := s.reconcileSparseCheckout(ctx, worktree, wtCfg, spec.AllowedPaths); scErr != nil {
+			return s.clearFailedAdd(ctx, worktree, scErr)
+		}
 		endCheckout := timeHandoffPhase(ctx, "worktree_checkout")
 		_, addErr = s.git(ctx, worktree, "checkout", "--force", "HEAD")
 		endCheckout()
@@ -1805,7 +1839,7 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 		}
 		return err
 	}
-	return nil
+	return s.dedupWorktreeWithConfig(ctx, worktree, wtCfg)
 }
 
 // clearFailedAdd runs after a `git worktree add` answered addErr and its registry lock was
@@ -1923,7 +1957,7 @@ func (s *LaneStager) refuseStaleBlockedByBase(ctx context.Context, spec StageSpe
 // mutating .git/worktrees or acquiring land.lock. It returns false when the
 // directory is missing, not a linked worktree, or cannot be reset cleanly, so
 // the caller falls back to a full registry-locked recreate.
-func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, baseSHA string, existing Worktree) bool {
+func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, baseSHA string, existing Worktree, allowedPaths []string) bool {
 	info, err := os.Stat(filepath.Join(worktree, ".git"))
 	if err != nil || info.IsDir() {
 		return false
@@ -1939,17 +1973,32 @@ func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, bas
 	if _, err := os.Stat(filepath.Join(gitDir, "locked")); err == nil {
 		return false
 	}
+	wtCfg, _ := settings.ReadWorktrees(s.Root)
 	inProgress := worktreeInProgress(gitDir)
 	if !inProgress && existing.Branch == "refs/heads/"+branch && existing.Head == baseSHA {
 		status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 		if err == nil && strings.TrimSpace(status) == "" {
+			if scErr := s.reconcileSparseCheckout(ctx, worktree, wtCfg, allowedPaths); scErr != nil {
+				return false
+			}
+			if dErr := s.dedupWorktreeWithConfig(ctx, worktree, wtCfg); dErr != nil {
+				return false
+			}
 			return true
+		}
+	}
+	if wtCfg.DedupEnabled() {
+		if _, uErr := lanepool.UnshareWorktree(worktree); uErr != nil {
+			return false
 		}
 	}
 	if inProgress {
 		for _, sub := range [][]string{{"merge", "--abort"}, {"rebase", "--abort"}, {"cherry-pick", "--abort"}, {"revert", "--abort"}} {
 			_, _ = s.git(ctx, worktree, sub...)
 		}
+	}
+	if scErr := s.reconcileSparseCheckout(ctx, worktree, wtCfg, allowedPaths); scErr != nil {
+		return false
 	}
 	if _, err := s.git(ctx, worktree, "checkout", "--force", "-B", branch, baseSHA); err != nil {
 		if cleanErr := s.cleanWorktreeForReuse(ctx, worktree); cleanErr != nil {
@@ -1962,7 +2011,47 @@ func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, bas
 	if err := s.cleanWorktreeForReuse(ctx, worktree); err != nil {
 		return false
 	}
+	if dErr := s.dedupWorktreeWithConfig(ctx, worktree, wtCfg); dErr != nil {
+		return false
+	}
 	return true
+}
+
+func (s *LaneStager) reconcileSparseCheckout(ctx context.Context, worktree string, wtCfg settings.Worktrees, allowedPaths []string) error {
+	if len(wtCfg.SparseExclude) > 0 && !lanepool.ScopeTouchesExcluded(allowedPaths, wtCfg.SparseExclude) {
+		if err := lanepool.ApplySparseCheckout(ctx, worktree, wtCfg.SparseExclude, s.GitEnv); err != nil {
+			return Externalf("applying sparse-checkout in %s: %v", worktree, err)
+		}
+		return nil
+	}
+	if err := lanepool.DisableSparseCheckout(ctx, worktree, s.GitEnv); err != nil {
+		return Externalf("disabling sparse-checkout in %s: %v", worktree, err)
+	}
+	return nil
+}
+
+func (s *LaneStager) dedupWorktreeIfConfigured(ctx context.Context, worktree string) error {
+	wtCfg, err := settings.ReadWorktrees(s.Root)
+	if err != nil {
+		return Externalf("reading worktree settings: %v", err)
+	}
+	return s.dedupWorktreeWithConfig(ctx, worktree, wtCfg)
+}
+
+func (s *LaneStager) dedupWorktreeWithConfig(ctx context.Context, worktree string, wtCfg settings.Worktrees) error {
+	if !wtCfg.DedupEnabled() {
+		return nil
+	}
+	if _, err := lanepool.DedupWorktree(ctx, worktree, lanepool.DedupOptions{
+		Mode:     wtCfg.EffectiveDedupMode(),
+		MinBytes: wtCfg.EffectiveDedupMinBytes(),
+		Patterns: wtCfg.DedupPatterns,
+		CacheDir: lanepool.BlobCacheDir(s.LaneRoot, worktree),
+		GitEnv:   s.GitEnv,
+	}); err != nil {
+		return Externalf("deduplicating worktree %s: %v", worktree, err)
+	}
+	return nil
 }
 
 func (s *LaneStager) cleanWorktreeForReuse(ctx context.Context, worktree string) error {

@@ -85,12 +85,55 @@ func (t CITarget) EffectiveRepairPriority() string {
 	return "ordinary"
 }
 
-// Worktrees configures worktree count and disk bounds (D-VO10).
+// DefaultWorktreeDedupMinBytes is the default minimum tracked file size (1 MiB)
+// for worktree deduplication when [worktrees] dedup_mode is enabled and
+// dedup_min_bytes is unset.
+const DefaultWorktreeDedupMinBytes int64 = 1024 * 1024
+
+// Worktree dedup modes for [worktrees] dedup_mode.
+const (
+	WorktreeDedupOff      = "off"
+	WorktreeDedupAuto     = "auto"
+	WorktreeDedupHardlink = "hardlink"
+	WorktreeDedupReflink  = "reflink"
+)
+
+// Worktrees configures worktree count, disk bounds (D-VO10), and opt-in
+// large-file deduplication and sparse-checkout exclusions.
 type Worktrees struct {
-	DiskBudgetBytes int64
-	DiskBudgetSet   bool
-	MaxCount        int64
-	MaxCountSet     bool
+	DiskBudgetBytes  int64
+	DiskBudgetSet    bool
+	MaxCount         int64
+	MaxCountSet      bool
+	DedupMode        string
+	DedupModeSet     bool
+	DedupMinBytes    int64
+	DedupMinBytesSet bool
+	DedupPatterns    []string
+	SparseExclude    []string
+}
+
+// EffectiveDedupMode returns the configured dedup mode or WorktreeDedupOff.
+func (w Worktrees) EffectiveDedupMode() string {
+	if w.DedupModeSet && w.DedupMode != "" {
+		return w.DedupMode
+	}
+	return WorktreeDedupOff
+}
+
+// EffectiveDedupMinBytes returns the configured dedup minimum file size or
+// DefaultWorktreeDedupMinBytes.
+func (w Worktrees) EffectiveDedupMinBytes() int64 {
+	if w.DedupMinBytesSet {
+		return w.DedupMinBytes
+	}
+	return DefaultWorktreeDedupMinBytes
+}
+
+// DedupEnabled reports whether worktree file deduplication is enabled.
+func (w Worktrees) DedupEnabled() bool {
+	m := w.EffectiveDedupMode()
+	return m != "" && m != WorktreeDedupOff
 }
 
 // EffectiveDiskBudgetBytes returns the configured disk budget or
@@ -714,6 +757,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		if !ok {
 			return Settings{}, refuse(table, "a table")
 		}
+		if table == "worktrees" {
+			wtCfg, err := parseWorktrees(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.Worktrees = wtCfg
+			continue
+		}
 		if table == "scope" {
 			scopeCfg, err := parseScopeTable(path, values)
 			if err != nil {
@@ -902,20 +953,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, err
 				}
 				s.Lanes.Env = env
-			case "worktrees.disk_budget_bytes":
-				n, ok := value.(int64)
-				if !ok || n <= 0 {
-					return Settings{}, refuse(full, "a positive integer")
-				}
-				s.Worktrees.DiskBudgetBytes = n
-				s.Worktrees.DiskBudgetSet = true
-			case "worktrees.max_count":
-				n, ok := value.(int64)
-				if !ok || n <= 0 {
-					return Settings{}, refuse(full, "a positive integer")
-				}
-				s.Worktrees.MaxCount = n
-				s.Worktrees.MaxCountSet = true
 			case "candidate_size.file_limit", "candidate_size.added_line_limit":
 				n, ok := value.(int64)
 				if !ok || n < 0 {
@@ -1371,9 +1408,6 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				if table == "lanes" {
 					expected = "a known lanes key (express, protected_paths, env, whole_suite_test_ceiling or whole_suite_modules)"
 				}
-				if table == "worktrees" {
-					expected = "a known worktrees key (disk_budget_bytes or max_count)"
-				}
 				if table == "workflows" {
 					expected = "a known workflows key (default)"
 				}
@@ -1575,6 +1609,18 @@ func (s Settings) StartupLine() string {
 	}
 	if s.Worktrees.MaxCountSet {
 		line += fmt.Sprintf(" worktrees.max_count=%d", s.Worktrees.MaxCount)
+	}
+	if s.Worktrees.DedupModeSet {
+		line += fmt.Sprintf(" worktrees.dedup_mode=%s", s.Worktrees.DedupMode)
+	}
+	if s.Worktrees.DedupMinBytesSet {
+		line += fmt.Sprintf(" worktrees.dedup_min_bytes=%d", s.Worktrees.DedupMinBytes)
+	}
+	if len(s.Worktrees.DedupPatterns) > 0 {
+		line += fmt.Sprintf(" worktrees.dedup_patterns=%d", len(s.Worktrees.DedupPatterns))
+	}
+	if len(s.Worktrees.SparseExclude) > 0 {
+		line += fmt.Sprintf(" worktrees.sparse_exclude=%d", len(s.Worktrees.SparseExclude))
 	}
 	if c := s.Comments; c != nil {
 		paths, _ := json.Marshal(c.Paths)
@@ -2607,6 +2653,127 @@ func parseHookCommands(path, full string, val any) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("%s: %s: expected a command string or array of command strings", path, full)
 	}
+}
+
+// ReadWorktrees reads only <root>/.tillr.toml's [worktrees] table and returns
+// it, or the zero Worktrees when the file or [worktrees] is absent.
+func ReadWorktrees(root string) (Worktrees, error) {
+	path := filepath.Join(root, ".tillr.toml")
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Worktrees{}, nil
+	}
+	if err != nil {
+		return Worktrees{}, fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	return ParseWorktrees(path, raw)
+}
+
+// ParseWorktrees is ReadWorktrees over bytes already read; path only names the
+// file in refusals.
+func ParseWorktrees(path string, raw []byte) (Worktrees, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return Worktrees{}, fmt.Errorf("%s: expected valid TOML: %w", path, err)
+	}
+	rawWT, present := tables["worktrees"]
+	if !present {
+		return Worktrees{}, nil
+	}
+	values, ok := rawWT.(map[string]any)
+	if !ok {
+		return Worktrees{}, fmt.Errorf("%s: worktrees: expected a table", path)
+	}
+	return parseWorktrees(path, values)
+}
+
+func parseWorktrees(path string, values map[string]any) (Worktrees, error) {
+	var w Worktrees
+	for _, key := range keys(values) {
+		val := values[key]
+		full := "worktrees." + key
+		switch key {
+		case "disk_budget_bytes":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return Worktrees{}, fmt.Errorf("%s: %s: expected a positive integer", path, full)
+			}
+			w.DiskBudgetBytes = n
+			w.DiskBudgetSet = true
+		case "max_count":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return Worktrees{}, fmt.Errorf("%s: %s: expected a positive integer", path, full)
+			}
+			w.MaxCount = n
+			w.MaxCountSet = true
+		case "dedup_mode":
+			s, ok := val.(string)
+			if !ok {
+				return Worktrees{}, fmt.Errorf("%s: %s: expected one of %q, %q, %q, or %q", path, full, WorktreeDedupOff, WorktreeDedupAuto, WorktreeDedupHardlink, WorktreeDedupReflink)
+			}
+			switch s {
+			case WorktreeDedupOff, WorktreeDedupAuto, WorktreeDedupHardlink, WorktreeDedupReflink:
+				w.DedupMode = s
+				w.DedupModeSet = true
+			default:
+				return Worktrees{}, fmt.Errorf("%s: %s: expected one of %q, %q, %q, or %q", path, full, WorktreeDedupOff, WorktreeDedupAuto, WorktreeDedupHardlink, WorktreeDedupReflink)
+			}
+		case "dedup_min_bytes":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return Worktrees{}, fmt.Errorf("%s: %s: expected a positive integer", path, full)
+			}
+			w.DedupMinBytes = n
+			w.DedupMinBytesSet = true
+		case "dedup_patterns":
+			patterns, err := parseWorktreePatterns(path, full, val)
+			if err != nil {
+				return Worktrees{}, err
+			}
+			w.DedupPatterns = patterns
+		case "sparse_exclude":
+			patterns, err := parseWorktreePatterns(path, full, val)
+			if err != nil {
+				return Worktrees{}, err
+			}
+			w.SparseExclude = patterns
+		default:
+			return Worktrees{}, fmt.Errorf("%s: %s: expected a known worktrees key (disk_budget_bytes, max_count, dedup_mode, dedup_min_bytes, dedup_patterns or sparse_exclude)", path, full)
+		}
+	}
+	return w, nil
+}
+
+func parseWorktreePatterns(path, full string, val any) ([]string, error) {
+	rawList, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s: expected an array of repository-relative patterns", path, full)
+	}
+	out := make([]string, 0, len(rawList))
+	seen := make(map[string]bool, len(rawList))
+	for i, elem := range rawList {
+		s, ok := elem.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a string", path, full, i)
+		}
+		if strings.ContainsRune(s, '\x00') || !utf8.ValidString(s) {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a valid UTF-8 pattern without NUL bytes", path, full, i)
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || filepath.IsAbs(s) || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "\\") {
+			return nil, fmt.Errorf("%s: %s[%d]: expected a non-empty repository-relative pattern", path, full, i)
+		}
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(s)))
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean == ".git" || strings.HasPrefix(clean, ".git/") || clean == ".tillr" || strings.HasPrefix(clean, ".tillr/") {
+			return nil, fmt.Errorf("%s: %s[%d]: pattern %q escapes or targets repository metadata", path, full, i, s)
+		}
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	return out, nil
 }
 
 // ReadPool reads only <root>/.tillr.toml's [pool] table and returns it, or

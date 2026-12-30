@@ -89,6 +89,31 @@ func TestWorktreesInvalidConfig(t *testing.T) {
 			toml: "[worktrees]\nfoo = 1\n",
 			want: "worktrees.foo",
 		},
+		{
+			name: "invalid dedup mode",
+			toml: "[worktrees]\ndedup_mode = \"magic\"\n",
+			want: "worktrees.dedup_mode",
+		},
+		{
+			name: "zero dedup min bytes",
+			toml: "[worktrees]\ndedup_min_bytes = 0\n",
+			want: "worktrees.dedup_min_bytes",
+		},
+		{
+			name: "escaping dedup pattern",
+			toml: "[worktrees]\ndedup_patterns = [\"../outside.bin\"]\n",
+			want: "worktrees.dedup_patterns[0]",
+		},
+		{
+			name: "git dir in sparse exclude",
+			toml: "[worktrees]\nsparse_exclude = [\".git/objects\"]\n",
+			want: "worktrees.sparse_exclude[0]",
+		},
+		{
+			name: "absolute sparse exclude",
+			toml: "[worktrees]\nsparse_exclude = [\"/assets\"]\n",
+			want: "worktrees.sparse_exclude[0]",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,5 +129,67 @@ func TestWorktreesInvalidConfig(t *testing.T) {
 				t.Fatalf("error %q missing %q", err.Error(), tc.want)
 			}
 		})
+	}
+}
+
+func TestWorktreesDedupAndSparseConfig(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Read(dir)
+	if err != nil {
+		t.Fatalf("Read empty dir: %v", err)
+	}
+	if s.Worktrees.DedupEnabled() {
+		t.Fatalf("expected DedupEnabled false by default")
+	}
+	if got := s.Worktrees.EffectiveDedupMode(); got != WorktreeDedupOff {
+		t.Fatalf("EffectiveDedupMode default = %q, want %q", got, WorktreeDedupOff)
+	}
+	if got := s.Worktrees.EffectiveDedupMinBytes(); got != DefaultWorktreeDedupMinBytes {
+		t.Fatalf("EffectiveDedupMinBytes default = %d, want %d", got, DefaultWorktreeDedupMinBytes)
+	}
+
+	content := `[worktrees]
+dedup_mode = "auto"
+dedup_min_bytes = 65536
+dedup_patterns = ["*.png", "assets/media/**"]
+sparse_exclude = ["assets/media", "models/raw/"]
+`
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Read(dir)
+	if err != nil {
+		t.Fatalf("Read valid dedup config: %v", err)
+	}
+	if !s.Worktrees.DedupEnabled() || s.Worktrees.EffectiveDedupMode() != WorktreeDedupAuto {
+		t.Fatalf("unexpected DedupMode: %+v", s.Worktrees)
+	}
+	if s.Worktrees.EffectiveDedupMinBytes() != 65536 {
+		t.Fatalf("EffectiveDedupMinBytes = %d, want 65536", s.Worktrees.EffectiveDedupMinBytes())
+	}
+	if len(s.Worktrees.DedupPatterns) != 2 || s.Worktrees.DedupPatterns[0] != "*.png" || s.Worktrees.DedupPatterns[1] != "assets/media/**" {
+		t.Fatalf("unexpected DedupPatterns: %#v", s.Worktrees.DedupPatterns)
+	}
+	if len(s.Worktrees.SparseExclude) != 2 || s.Worktrees.SparseExclude[0] != "assets/media" || s.Worktrees.SparseExclude[1] != "models/raw" {
+		t.Fatalf("unexpected SparseExclude: %#v", s.Worktrees.SparseExclude)
+	}
+	line := s.StartupLine()
+	for _, want := range []string{
+		"worktrees.dedup_mode=auto",
+		"worktrees.dedup_min_bytes=65536",
+		"worktrees.dedup_patterns=2",
+		"worktrees.sparse_exclude=2",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("StartupLine %q missing %q", line, want)
+		}
+	}
+
+	wt, err := ReadWorktrees(dir)
+	if err != nil {
+		t.Fatalf("ReadWorktrees: %v", err)
+	}
+	if wt.EffectiveDedupMode() != WorktreeDedupAuto || wt.EffectiveDedupMinBytes() != 65536 {
+		t.Fatalf("ReadWorktrees mismatch: %+v", wt)
 	}
 }
