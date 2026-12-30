@@ -36,6 +36,9 @@ func edgePackageDir(pkg string) string {
 	if sub, ok := strings.CutPrefix(rest, "tillr-repo-gate/"); ok {
 		return filepath.Join("tools", "gate", filepath.FromSlash(sub))
 	}
+	if sub, ok := strings.CutPrefix(rest, "tillr/tools/"); ok {
+		return filepath.Join("tools", filepath.FromSlash(sub))
+	}
 	return filepath.Join("tools", filepath.FromSlash(rest))
 }
 

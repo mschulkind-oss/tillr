@@ -3431,6 +3431,28 @@
       "tools/tillr/"
     ]
   },
+  "github.com/mschulkind-oss/tillr/tools/statemap/cmd/statemap": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm": [
+        "TestHoldLifecycleLivenessRejectsMissingAssuredExit"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/tools/statemap/cmd/statemap-repo-check": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm": [
+        "TestRunRecoveryLivenessRejectsMissingAssuredExit"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm"
+    ]
+  },
   "github.com/mschulkind-oss/tillr/watch": {
     "builds": [],
     "read_tests": {
