@@ -2447,6 +2447,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			retainedGraph := false
 			retainedFrom := 0
 			var reused []string
+			selectedW := w
 			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
 			if p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil {
@@ -2518,8 +2519,13 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			if !retainedGraph && conflictBuildReturn(e) {
 				if e.WorkerSession != nil {
 					if cw, cnode := buildStageForConflictReturn(e.WorkerSession.Workflow, e.WorkerSession.NodeIndex); cw != nil {
-						w, resumeNode, loadErr = cw, cnode, nil
-						retainedGraph = true
+						rw, ok, rErr := rebindRetainedWorkSeat(cw, selectedW, item.Seat, policy)
+						if rErr != nil {
+							loadErr, retainedGraph = rErr, true
+						} else if ok {
+							w, resumeNode, loadErr = rw, cnode, nil
+							retainedGraph = true
+						}
 					}
 				}
 				if !retainedGraph && w != nil && loadErr == nil {
@@ -2533,12 +2539,17 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
 					orig := p.inputDecision(conflict.RunID)
 					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
-						w, resumeNode, loadErr = orig.Workflow, orig.NodeIndex, nil
-						if idx, ok := producingWriteStage(orig.Workflow, orig.NodeIndex); ok {
-							resumeNode = idx
+						rw, ok, rErr := rebindRetainedWorkSeat(orig.Workflow, selectedW, item.Seat, policy)
+						if rErr != nil {
+							loadErr, retainedGraph = rErr, true
+						} else if ok {
+							w, resumeNode, loadErr = rw, orig.NodeIndex, nil
+							if idx, ok := producingWriteStage(rw, orig.NodeIndex); ok {
+								resumeNode = idx
+							}
+							retainedGraph = true
 						}
-						retainedGraph = true
-						if resumeNode > 0 && hasNodes {
+						if retainedGraph && resumeNode > 0 && hasNodes {
 							reusedFrom = orig.Attempt
 							if reusedFrom == 0 {
 								reusedFrom = p.nodeCounts[item.ItemID]
@@ -2584,6 +2595,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					return nil, nil, storelog.ReadFailure(err)
 				}
 				if !inputsOK {
+					w = selectedW
 					retainedGraph = false
 					resumeNode = 0
 					reused = nil
