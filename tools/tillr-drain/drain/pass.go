@@ -5007,7 +5007,7 @@ plans:
 				holds = append(holds, d)
 				continue
 			}
-			if allow, _ := l.checkHostPressureForDispatch(at); !allow {
+			if allow, _ := l.allowDispatchUnderHostPressure(d, passClaims, at); !allow {
 				d.Action = ActionHold
 				d.Reason = ReasonAgentLimit
 				d.DeferredBy = hostPressureDeferredBy

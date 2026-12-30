@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 func TestHostPressureDisabledByDefault(t *testing.T) {
@@ -135,5 +136,65 @@ func TestHasHostPressureHold(t *testing.T) {
 	}
 	if !hasHostPressureHold([]Decision{{Action: ActionHold, Reason: ReasonAgentLimit, DeferredBy: hostPressureDeferredBy}}) {
 		t.Fatal("host-pressure hold should return true")
+	}
+}
+
+func TestHostPressureFairShareFloorAndCommandExemption(t *testing.T) {
+	t.Parallel()
+	pressure := aimd.HostPressure{
+		CPUAvg10:          75.0,
+		CPUAvg10Available: true,
+		LoadAvg1:          24.0,
+		LoadAvgAvailable:  true,
+		NumCPU:            12,
+	}
+	base := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	l := &Loop{
+		cfg: LoopConfig{
+			HostCPUPSIThreshold:    40.0,
+			HostLoadThrottle:       true,
+			HostPSIThrottleBackoff: 5 * time.Second,
+			Report:                 &bytes.Buffer{},
+			ReadHostPressure:       func() aimd.HostPressure { return pressure },
+		},
+	}
+
+	agentDecision := Decision{
+		Action: ActionDispatch,
+		RunRequest: &run.Request{
+			RunID:   "run-agent-1",
+			Backend: "codex",
+		},
+	}
+	cmdDecision := Decision{
+		Action: ActionDispatch,
+		Workflow: &Workflow{
+			Stages: []WorkflowStage{{ID: "2_objective_preflight", Kind: "command"}},
+		},
+		NodeIndex: 0,
+		RunRequest: &run.Request{
+			RunID:   "run-cmd-1",
+			Backend: "command",
+		},
+	}
+
+	// Idle drain (0 active workers) must not starve to 0 workers.
+	passClaims := map[string]bool{}
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, passClaims, base); !ok || reason != "" {
+		t.Fatalf("idle drain should keep >=1 worker floor, got (%v, %q)", ok, reason)
+	}
+	if !l.hostPressureNextExpiry().IsZero() {
+		t.Fatalf("idle floor dispatch should not arm hostPressureNextExpiry, got %v", l.hostPressureNextExpiry())
+	}
+
+	// Once 1 worker is active, a second agent dispatch is throttled.
+	passClaims["run-agent-1"] = true
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, passClaims, base); ok || reason == "" {
+		t.Fatalf("second agent dispatch under high pressure should throttle, got (%v, %q)", ok, reason)
+	}
+
+	// Lightweight kind: "command" stages are exempt even while workers are active and pressure is high.
+	if ok, reason := l.allowDispatchUnderHostPressure(cmdDecision, passClaims, base); !ok || reason != "" {
+		t.Fatalf("command stage should be exempt from host pressure, got (%v, %q)", ok, reason)
 	}
 }

@@ -72,3 +72,39 @@ func TestReadHostPressureFrom(t *testing.T) {
 		t.Fatal("full-only PSI should not match some avg10")
 	}
 }
+
+func TestReadHostCPUCountFrom(t *testing.T) {
+	dir := t.TempDir()
+	onlinePath := filepath.Join(dir, "online")
+	cpuinfoPath := filepath.Join(dir, "cpuinfo")
+
+	if err := os.WriteFile(onlinePath, []byte("0-11\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cpuinfoPath, []byte("processor\t: 0\nprocessor\t: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readHostCPUCountFrom(onlinePath, cpuinfoPath, 4); got != 12 {
+		t.Fatalf("online 0-11: got %d, want 12", got)
+	}
+
+	if err := os.WriteFile(onlinePath, []byte("0-3,8-11\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readHostCPUCountFrom(onlinePath, cpuinfoPath, 4); got != 8 {
+		t.Fatalf("online 0-3,8-11: got %d, want 8", got)
+	}
+
+	// Unparseable/missing online falls back to /proc/cpuinfo.
+	if err := os.WriteFile(onlinePath, []byte("5-2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readHostCPUCountFrom(onlinePath, cpuinfoPath, 4); got != 2 {
+		t.Fatalf("cpuinfo fallback: got %d, want 2", got)
+	}
+
+	// Both missing/invalid falls back to runtime fallback.
+	if got := readHostCPUCountFrom(filepath.Join(dir, "missing-online"), filepath.Join(dir, "missing-cpuinfo"), 6); got != 6 {
+		t.Fatalf("runtime fallback: got %d, want 6", got)
+	}
+}

@@ -45,6 +45,49 @@ func (l *Loop) readHostPressure() aimd.HostPressure {
 	return aimd.ReadHostPressure()
 }
 
+func isCommandOnlyDispatch(d Decision) bool {
+	nodes := parallelNodes(d)
+	if len(nodes) == 0 {
+		return false
+	}
+	for _, node := range nodes {
+		if commandStage(node) || (node.RunRequest != nil && node.RunRequest.Backend == "command") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (l *Loop) activeDispatchCount(passClaims map[string]bool) int {
+	_, activeRuns := l.inFlightLanesAndRuns()
+	seen := make(map[string]bool, len(activeRuns)+len(passClaims))
+	for id := range activeRuns {
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	for id, claimed := range passClaims {
+		if claimed && id != "" {
+			seen[id] = true
+		}
+	}
+	return len(seen)
+}
+
+func (l *Loop) allowDispatchUnderHostPressure(d Decision, passClaims map[string]bool, at time.Time) (bool, string) {
+	if !l.hostPressureEnabled() {
+		return true, ""
+	}
+	if isCommandOnlyDispatch(d) {
+		return true, ""
+	}
+	if l.activeDispatchCount(passClaims) == 0 {
+		return true, ""
+	}
+	return l.checkHostPressureForDispatch(at)
+}
+
 func (l *Loop) checkHostPressureForDispatch(at time.Time) (bool, string) {
 	if !l.hostPressureEnabled() {
 		return true, ""

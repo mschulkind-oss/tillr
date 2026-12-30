@@ -14,6 +14,8 @@ const (
 	defaultCgroupIOPSIPath = "/sys/fs/cgroup/io.pressure"
 	defaultMemPSIPath      = "/proc/pressure/memory"
 	defaultLoadAvgPath     = "/proc/loadavg"
+	defaultOnlineCPUPath   = "/sys/devices/system/cpu/online"
+	defaultCPUInfoPath     = "/proc/cpuinfo"
 )
 
 // PSIReadings holds the Linux Pressure Stall Information some avg60 percentages
@@ -56,9 +58,80 @@ func ReadHostPSI() PSIReadings {
 }
 
 // ReadHostPressure reads /proc/pressure/cpu (some avg10) and /proc/loadavg
-// (1-minute load) alongside runtime.NumCPU().
+// (1-minute load) alongside the host CPU count.
 func ReadHostPressure() HostPressure {
-	return ReadHostPressureFrom(defaultCPUPSIPath, defaultLoadAvgPath, runtime.NumCPU())
+	return ReadHostPressureFrom(defaultCPUPSIPath, defaultLoadAvgPath, ReadHostCPUCount())
+}
+
+// ReadHostCPUCount returns the host's online CPU count from sysfs or
+// /proc/cpuinfo so container cgroup quotas (runtime.NumCPU) do not undercount
+// host cores when comparing against host-wide /proc/loadavg.
+func ReadHostCPUCount() int {
+	return readHostCPUCountFrom(defaultOnlineCPUPath, defaultCPUInfoPath, runtime.NumCPU())
+}
+
+func readHostCPUCountFrom(onlinePath, cpuinfoPath string, fallback int) int {
+	if onlinePath != "" {
+		if raw, err := os.ReadFile(onlinePath); err == nil {
+			if n, ok := ParseCPUList(string(raw)); ok && n > 0 {
+				return n
+			}
+		}
+	}
+	if cpuinfoPath != "" {
+		if raw, err := os.ReadFile(cpuinfoPath); err == nil {
+			if n := countCPUInfoProcessors(string(raw)); n > 0 {
+				return n
+			}
+		}
+	}
+	return fallback
+}
+
+// ParseCPUList parses a Linux CPU range list such as "0-11" or "0-3,8-11".
+func ParseCPUList(content string) (int, bool) {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return 0, false
+	}
+	total := 0
+	for _, part := range strings.Split(trimmed, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return 0, false
+		}
+		if loStr, hiStr, ok := strings.Cut(part, "-"); ok {
+			lo, err1 := strconv.Atoi(strings.TrimSpace(loStr))
+			hi, err2 := strconv.Atoi(strings.TrimSpace(hiStr))
+			if err1 != nil || err2 != nil || lo < 0 || hi < lo {
+				return 0, false
+			}
+			total += hi - lo + 1
+			continue
+		}
+		id, err := strconv.Atoi(part)
+		if err != nil || id < 0 {
+			return 0, false
+		}
+		total++
+	}
+	if total <= 0 {
+		return 0, false
+	}
+	return total, true
+}
+
+func countCPUInfoProcessors(content string) int {
+	count := 0
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(trimmed, "processor"); ok {
+			if rest != "" && (rest[0] == ':' || rest[0] == ' ' || rest[0] == '\t') {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // ReadHostPressureFrom reads CPU PSI some avg10 and 1-minute loadavg from the
