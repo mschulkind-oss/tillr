@@ -165,6 +165,9 @@ func TestStatuslineRevisionFallsBackWhenVCSRevisionIsAbsent(t *testing.T) {
 	if got := statuslineRevision("1234567890abcdef", "abcdef123456"); got != "12345678" {
 		t.Fatalf("VCS revision = %q, want it to take precedence over fallback", got)
 	}
+	if got := embeddedStatuslineRevision(); got == "" {
+		t.Fatalf("embeddedStatuslineRevision() returned empty string; want VCS or buildstamp fallback")
+	}
 }
 
 func TestStatuslineReportsEmbeddedRevision(t *testing.T) {
@@ -1405,7 +1408,7 @@ func TestStatuslineStarvationUsesPlannerCountsAboveCutoff(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.paused && !strings.Contains(got.Text, "tillr paused") {
+			if tc.paused && !strings.Contains(got.Text, statuslineTillrLabel(shortStatuslineRevision(statuslineRevisionProvider()), "paused")) {
 				t.Fatalf("pause fixture did not produce the paused statusline: %q", got.Text)
 			}
 			if (got.Starvation != nil) != tc.starved || strings.Contains(got.Text, "starved: 0 ready") != tc.starved {
