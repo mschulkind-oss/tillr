@@ -811,7 +811,19 @@ func pushTrunkResult(ctx context.Context, root string, p settings.Push) (string,
 	if err := pushCommand(ctx, root, "--", remote, pushed+":"+ref); err != nil {
 		return pushed, err
 	}
+	fetchTagsBestEffort(ctx, root, remote)
 	return pushed, advancePublished(ctx, root, remote, ref, pushed)
+}
+
+// fetchTagsBestEffort refreshes local tags from remote after a push or remote check
+// without ever failing the push or landing if offline or if tag fetch fails.
+func fetchTagsBestEffort(ctx context.Context, root, remote string) {
+	if strings.TrimSpace(remote) == "" {
+		return
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, _ = rawGit(fetchCtx, root, nil, "fetch", "--tags", "--quiet", "--no-recurse-submodules", "--", remote)
 }
 
 // pushGreen pushes the commit `refs/tillr/green` holds now to the remote branch, unless the
@@ -860,11 +872,13 @@ func pushGreenChecked(ctx context.Context, root string, p settings.Push, proofHo
 		}
 	}
 	if alreadyPublished {
+		fetchTagsBestEffort(ctx, root, remote)
 		return green, errAlreadyPublished
 	}
 	if err := pushCommand(ctx, root, "--", remote, green+":"+ref); err != nil {
 		return green, err
 	}
+	fetchTagsBestEffort(ctx, root, remote)
 	return green, advancePublished(ctx, root, remote, ref, green)
 }
 

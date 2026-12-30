@@ -1022,6 +1022,9 @@ func (bw *buildWatcher) close() {
 }
 
 func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {
+	if opts.owner == "whale" {
+		fmt.Fprintln(buf, "  delegate: spawn a fresh alert-triage subagent with alert-playbook.md + Whale Check-In Guidelines")
+	}
 	fmt.Fprintf(buf, "  ack: tillr watch ack %s --by %s %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	fmt.Fprintf(buf, "  investigate: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())

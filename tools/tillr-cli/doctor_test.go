@@ -1254,3 +1254,20 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorCargoCacheWarning(t *testing.T) {
+	root := buildDoctorFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "Cargo.toml"), []byte("[package]\nname=\"demo\"\nversion=\"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUSTC_WRAPPER", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (warn only) (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "WARN cargo-cache:") || !strings.Contains(stdout, "sccache") {
+		t.Fatalf("expected WARN cargo-cache mentioning sccache in stdout:\n%s", stdout)
+	}
+}

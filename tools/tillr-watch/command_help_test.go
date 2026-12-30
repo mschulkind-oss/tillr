@@ -104,3 +104,12 @@ func TestWatchWaitDefaultsOwnerToOperatorSession(t *testing.T) {
 		t.Fatalf("defaultStoreOwner = %q, want operator-session", defaultStoreOwner)
 	}
 }
+
+func TestWatchWhaleOwnerIncludesDelegateLine(t *testing.T) {
+	var buf bytes.Buffer
+	printAlertActions(&buf, waitOptions{owner: "whale", storePath: "/tmp/state.db"}, "alrt-123")
+	out := buf.String()
+	if !strings.Contains(out, "  delegate: ") {
+		t.Fatalf("whale owner actions missing delegate line:\n%s", out)
+	}
+}

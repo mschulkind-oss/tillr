@@ -15,7 +15,7 @@ Use the [Whale operating manual](https://github.com/mschulkind-oss/tillr/blob/ma
 
 ## Operating rules
 
-1. **Keep priority moving.** Top-priority defects, trunk/CI blockers, and highest-ranked queue items must be running or have a diagnosed, concrete blocker. Routine operational repairs happen now; reserve owner questions for real product, priority, or architecture decisions.
+1. **Keep priority moving.** Top-priority defects, trunk/CI blockers, and highest-ranked queue items must be running or have a diagnosed, concrete blocker. Routine harbor ops — arming `gh run watch`, triaging/settling `tillr-watch` alerts, inspecting refusal reports, and filing `tillr` tickets — and routine operational repairs execute immediately without asking, even during an owner status check or plan-mode turn; reserve owner questions for real product, priority, or architecture decisions.
 2. **Do not accept unexplained idle lanes.** When schedulable work exists, diagnose the idle berth and unblock it in the same turn. Report standardized reasons and queue runway as specified in [`checkin-playbook.md`](./checkin-playbook.md).
 3. **Fix causes, not symptoms.** Do not hide failures with fallbacks, silent retries, or waived alerts. File durable fixes for manual rescues that tillr should learn to handle.
 4. **Protect live workers and evidence.** Never signal a `tillr-run` worker or move trunk backwards. Inspect ended-lane files before cleanup; preserve valuable work and file the root cause.

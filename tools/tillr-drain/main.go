@@ -217,6 +217,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return keep.Run(rest, os.Stdout, os.Stderr)
 	case "loop-adapter":
 		return loop.Main(rest, os.Stdin, os.Stdout, os.Stderr)
+	case "status":
+		return fail(drain.Usagef("unknown face %q: use `tillr-view status --store <path>` (or want %s)", face, faceList))
 	default:
 		return fail(drain.Usagef("unknown face %q: want %s", face, faceList))
 	}

@@ -645,3 +645,67 @@ func TestOutputsAndInputsFollowRepoRootWhenStoreAndLaneRootAreIsolated(t *testin
 		t.Fatalf("TILLR_INPUTS_FILE = %q, want %q", env["TILLR_INPUTS_FILE"], wantInputs)
 	}
 }
+
+func TestExecDefaultsGOMAXPROCSAndWiresSccache(t *testing.T) {
+	ctx := context.Background()
+	dir := scratch(t)
+	s, err := store.InitFixture(ctx, filepath.Join(dir, "fixture.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	laneRoot := filepath.Join(dir, "lanes")
+	workDir := filepath.Join(laneRoot, "lane-rust", "worktree")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "Cargo.toml"), []byte("[package]\nname=\"demo\"\nversion=\"0.1.0\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeSccache := filepath.Join(fakeBin, "sccache")
+	if err := os.WriteFile(fakeSccache, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GOMAXPROCS", "")
+	t.Setenv("RUSTC_WRAPPER", "")
+	t.Setenv("SCCACHE_DIR", "")
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	req := run.Request{
+		RunID:      "run-env-defaults",
+		ItemID:     "item-env-defaults",
+		LaneID:     "lane-rust",
+		Backend:    "command",
+		WorkingDir: "worktree",
+		Command:    []string{"/bin/sh", "-c", "printf 'GOMAXPROCS=%s\nRUSTC_WRAPPER=%s\nSCCACHE_DIR=%s\n' \"${GOMAXPROCS:-}\" \"${RUSTC_WRAPPER:-}\" \"${SCCACHE_DIR:-}\""},
+	}
+	if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(laneRoot, req.LaneID, req.RunID+".log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, line := range strings.Split(string(body), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			env[k] = v
+		}
+	}
+	if env["GOMAXPROCS"] != "2" {
+		t.Fatalf("child GOMAXPROCS = %q, want 2", env["GOMAXPROCS"])
+	}
+	if env["RUSTC_WRAPPER"] != fakeSccache {
+		t.Fatalf("child RUSTC_WRAPPER = %q, want %q", env["RUSTC_WRAPPER"], fakeSccache)
+	}
+	wantSccacheDir := filepath.Join(laneRoot, ".caches", "sccache")
+	if env["SCCACHE_DIR"] != wantSccacheDir {
+		t.Fatalf("child SCCACHE_DIR = %q, want %q", env["SCCACHE_DIR"], wantSccacheDir)
+	}
+}

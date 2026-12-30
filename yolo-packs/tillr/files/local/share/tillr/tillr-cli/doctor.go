@@ -127,6 +127,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if warning := doctorCharterStoreWarning(root, storePath, cfg, settingsRes.ok); warning != "" {
 		fmt.Fprintf(stdout, "WARN charter-store: %s\n", warning)
 	}
+	if warning := doctorCargoCacheWarning(root); warning != "" {
+		fmt.Fprintf(stdout, "WARN cargo-cache: %s\n", warning)
+	}
 	if rolledCheck := doctorRolledBinaryCheck(root); rolledCheck != "" {
 		fmt.Fprintln(stdout, rolledCheck)
 	}
@@ -1233,4 +1236,18 @@ func checkDoctorSeatCatalog(root, policyPath string, seats map[string]json.RawMe
 		}, true
 	}
 	return doctorCheckResult{}, false
+}
+
+func doctorCargoCacheWarning(root string) string {
+	info, err := os.Stat(filepath.Join(root, "Cargo.toml"))
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	if strings.TrimSpace(os.Getenv("RUSTC_WRAPPER")) != "" {
+		return ""
+	}
+	if _, err := exec.LookPath("sccache"); err == nil {
+		return ""
+	}
+	return "Cargo.toml present without RUSTC_WRAPPER or sccache on PATH; lane builds will compile cold target/ directories"
 }

@@ -785,6 +785,20 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		return record.Envelope{}, err
 	}
 	env = goflags.EnsureTrimpathSlice(env)
+	if lookupEnvValue(env, "GOMAXPROCS") == "" {
+		env = append(env, "GOMAXPROCS=2")
+	}
+	if statIsFile(filepath.Join(workDir, "Cargo.toml")) && lookupEnvValue(env, "RUSTC_WRAPPER") == "" {
+		if sccachePath, lookErr := exec.LookPath("sccache"); lookErr == nil && sccachePath != "" {
+			env = append(env, "RUSTC_WRAPPER="+sccachePath)
+			if lookupEnvValue(env, "SCCACHE_DIR") == "" {
+				sccacheDir := filepath.Join(root, ".caches", "sccache")
+				if mkErr := os.MkdirAll(sccacheDir, 0o755); mkErr == nil {
+					env = append(env, "SCCACHE_DIR="+sccacheDir)
+				}
+			}
+		}
+	}
 	if req.Seat == triageSeatName {
 		if req.RunID != "" && lookupEnvValue(env, "TILLR_TRACE_DIR") == "" {
 			if traceRepo := triageRepoRoot(root, env); traceRepo != "" {

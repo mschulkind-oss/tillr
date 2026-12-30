@@ -746,3 +746,13 @@ func TestTestBinaryDispatchesExecLoopAdapter(t *testing.T) {
 		t.Fatalf("expected fixer-gate --help output to mention --only, got:\n%s", out)
 	}
 }
+
+func TestDrainStatusFaceHintsTillrView(t *testing.T) {
+	code, out := invoke(t, "status")
+	if code != 2 {
+		t.Fatalf("code = %d, want 2; out=%s", code, out)
+	}
+	if !strings.Contains(string(out), "tillr-view status") {
+		t.Fatalf("expected status usage error to hint tillr-view status, got:\n%s", out)
+	}
+}

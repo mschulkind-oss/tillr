@@ -1652,7 +1652,37 @@ func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffrevie
 		return in, "", err
 	}
 	in.VerdictPath = postGateVerdictToken
+	in.PassedChecks = l.preGatePassedChecks(c.RunID)
 	return in, reqSuffix, nil
+}
+
+func (l *Loop) preGatePassedChecks(runID string) []string {
+	if runID == "" || l.cfg.Root == "" {
+		return nil
+	}
+	payload, ok := readRecordPayload(filepath.Join(RunDir(l.cfg.Root, runID), GateVerdictRecord))
+	if !ok {
+		return nil
+	}
+	var verdict struct {
+		Checks []struct {
+			CheckID string `json:"check_id"`
+			Result  string `json:"result"`
+		} `json:"checks"`
+	}
+	if json.Unmarshal(payload, &verdict) != nil {
+		return nil
+	}
+	var passed []string
+	seen := map[string]bool{}
+	for _, ch := range verdict.Checks {
+		if ch.CheckID == "" || ch.Result != "pass" || seen[ch.CheckID] {
+			continue
+		}
+		seen[ch.CheckID] = true
+		passed = append(passed, ch.CheckID)
+	}
+	return passed
 }
 
 // handoffPostGateLaneLease transfers c.LaneID's lease from c.RunID to the post-gate

@@ -1448,4 +1448,28 @@ func TestPostGateSupersededConflictClearedOnLanding(t *testing.T) {
 			t.Fatalf("conflict after clean a4 post-gate review = %+v, want status=closed waiting_on=build", after)
 		}
 	})
+
+	t.Run("postGateLandingBrief populates PassingChecks from pre-gate verdict", func(t *testing.T) {
+		p := newPGFixture(t, itemID)
+		head := p.commit(t, "add code", map[string]string{"tools/a.go": "package a\n"})
+		cand := p.candidate(itemID, "run-pgr-checks", p.base, head)
+		runDir := RunDir(p.f.root, cand.RunID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestRecordEnvelope(t, filepath.Join(runDir, GateVerdictRecord), "gate.verdict", "v-pgr", map[string]any{
+			"result": "pass",
+			"checks": []map[string]any{
+				{"check_id": "go-test", "result": "pass", "duration_ms": 100},
+				{"check_id": "go-vet", "result": "pass", "duration_ms": 50},
+			},
+		})
+		brief, _, err := p.l.postGateLandingBrief(ctx, cand)
+		if err != nil {
+			t.Fatalf("postGateLandingBrief: %v", err)
+		}
+		if len(brief.PassedChecks) != 2 || brief.PassedChecks[0] != "go-test" || brief.PassedChecks[1] != "go-vet" {
+			t.Fatalf("PassedChecks = %v, want [go-test go-vet]", brief.PassedChecks)
+		}
+	})
 }

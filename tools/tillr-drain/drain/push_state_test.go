@@ -504,3 +504,24 @@ func TestClassifyPushFailureNFFAndDirtyWorktree(t *testing.T) {
 		})
 	}
 }
+
+func TestPushTrunkFetchesTagsBestEffort(t *testing.T) {
+	ctx := context.Background()
+	p := newPushFixture(t)
+	// Create a tag on the bare remote from an independent repo so local does not have it yet.
+	other := filepath.Join(t.TempDir(), "other")
+	runGit(t, t.TempDir(), "init", "-q", other)
+	runGit(t, other, "config", "user.email", "test@example.com")
+	runGit(t, other, "config", "user.name", "Test")
+	runGit(t, other, "commit", "--allow-empty", "-q", "-m", "remote tag target")
+	runGit(t, other, "tag", "v9.9.9-remote")
+	runGit(t, other, "push", "-q", p.remote, "v9.9.9-remote")
+
+	if err := pushTrunk(ctx, p.f.root, settings.Push{What: settings.PushAfterLand, Remote: "origin", Ref: "refs/heads/main"}); err != nil {
+		t.Fatalf("pushTrunk: %v", err)
+	}
+	got := strings.TrimSpace(runGit(t, p.f.root, "tag", "-l", "v9.9.9-remote"))
+	if got != "v9.9.9-remote" {
+		t.Fatalf("local tag list = %q, want v9.9.9-remote fetched during pushTrunk", got)
+	}
+}
