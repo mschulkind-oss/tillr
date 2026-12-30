@@ -598,6 +598,10 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 			}
 		}
 	}
+	rest = l.filterCandidateIntroducedChecks(ctx, candidate, rev, rest)
+	if len(rest) == 0 {
+		return ReplayOutcome{Rev: rev, Known: true}, "candidate-introduced check", nil
+	}
 	if candidate.FastReturnGate != nil && l.canFastReturnChangedPackages(ctx, candidate, *candidate.FastReturnGate, rest) {
 		return ReplayOutcome{Rev: rev, Known: false}, "changed-package fast return", nil
 	}
@@ -1003,6 +1007,49 @@ func (l *Loop) failingChecksRemovedAtTip(ctx context.Context, base, tip string, 
 		}
 	}
 	return undeclared, stillDeclared, true
+}
+
+// filterCandidateIntroducedChecks drops failing checks that are declared on candidate
+// but absent from rev's declaration tree, attributing them to the candidate rather than
+// replaying an unknown check name on rev.
+func (l *Loop) filterCandidateIntroducedChecks(ctx context.Context, candidate Candidate, rev string, checks []string) []string {
+	if l == nil || l.cfg.Root == "" || rev == "" || len(checks) == 0 {
+		return checks
+	}
+	if candidate.HeadSHA == "" && candidate.Worktree == "" {
+		return checks
+	}
+	checksDir := l.postLandingSettings().ChecksDir()
+	if configured, err := settings.ReadChecksDir(l.cfg.Root); err == nil && configured != "" {
+		checksDir = configured
+	}
+	if checksDir == "" {
+		checksDir = "tools/gate/checks"
+	}
+	gitEnv := subprocenv.Git(nil, laneCeilingDir(l.cfg.LaneRoot)).WithMergeRaw(l.cfg.ChildEnv...)
+	revChecks, revOK := readDeclaredChecksAtCommit(ctx, l.cfg.Root, rev, checksDir, gitEnv)
+	if !revOK {
+		return checks
+	}
+	var candChecks map[string]bool
+	var candOK bool
+	if candidate.HeadSHA != "" {
+		candChecks, candOK = readDeclaredChecksAtCommit(ctx, l.cfg.Root, candidate.HeadSHA, checksDir, gitEnv)
+	}
+	if !candOK && candidate.Worktree != "" {
+		candChecks, candOK = readDeclaredChecksAtCommit(ctx, candidate.Worktree, "HEAD", checksDir, gitEnv)
+	}
+	if !candOK {
+		return checks
+	}
+	var remaining []string
+	for _, id := range checks {
+		if !revChecks[id] && candChecks[id] {
+			continue
+		}
+		remaining = append(remaining, id)
+	}
+	return remaining
 }
 
 // handleUndeclaredAtTipGateRefusal implements D-GP18: when one or more failing checks

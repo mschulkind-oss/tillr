@@ -2364,3 +2364,48 @@ func TestPreGateNonAncestorDisallowedReplayHolds(t *testing.T) {
 		})
 	})
 }
+
+func TestBaseReplayCandidateIntroducedCheckAttributesToCandidate(t *testing.T) {
+	f, l, _, c, _, _ := ordinaryCandidateFixture(t)
+
+	// Declare only "existing" on base.
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/gate/checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools/gate/checks/existing.json"), `{"id":"existing","scope":"tree","tier":"fast","reads":["."]}`)
+	runGit(t, f.root, "add", "tools/gate/checks/existing.json")
+	runGit(t, f.root, "commit", "-qm", "chore: add existing check")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Candidate introduces a new check "frontend-unit-components" on its branch.
+	runGit(t, c.Worktree, "reset", "-q", "--hard", base)
+	if err := os.MkdirAll(filepath.Join(c.Worktree, "tools/gate/checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(c.Worktree, "tools/gate/checks/frontend-unit-components.json"), `{"id":"frontend-unit-components","scope":"tree","tier":"fast","reads":["."]}`)
+	runGit(t, c.Worktree, "add", "tools/gate/checks/frontend-unit-components.json")
+	runGit(t, c.Worktree, "commit", "-qm", "feat: add frontend-unit-components check")
+	c.BaseSHA = base
+	c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+	replay := &acquittalRegateSteps{
+		replays: map[string]ReplayOutcome{
+			base: {Rev: base, Known: false, Detail: "named check could not judge: frontend-unit-components is not a whole-tree declaration in tools/gate/checks"},
+		},
+	}
+	l.cfg.Steps = replay
+
+	reading, err := l.trunkAlreadyRed(context.Background(), c, GateOutcome{
+		Outcome:       GateFailed,
+		FailingChecks: []string{"frontend-unit-components"},
+	})
+	if err != nil {
+		t.Fatalf("trunkAlreadyRed err = %v", err)
+	}
+	if reading.ReplayUnjudged != "" {
+		t.Fatalf("trunkAlreadyRed ReplayUnjudged = %q, want empty (attributed to candidate)", reading.ReplayUnjudged)
+	}
+	if len(reading.Red) != 0 || reading.Confirmed {
+		t.Fatalf("trunkAlreadyRed = %+v, want not red on base", reading)
+	}
+}
