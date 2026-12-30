@@ -1263,6 +1263,16 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 			if fault.AdmissionError != "" {
 				row.Why += "; last admission error: " + fault.AdmissionError
 			}
+			if it.State == lc.Blocked && waiting != nil && waiting.Waiter != "" {
+				if !slices.Contains(row.WaitingOn, waiting.Waiter) {
+					row.WaitingOn = append(row.WaitingOn, waiting.Waiter)
+				}
+				if waiting.Reason != "" {
+					row.Why += "; also blocked on " + waiting.Waiter + ": " + waiting.Reason
+				} else {
+					row.Why += "; also blocked on " + waiting.Waiter
+				}
+			}
 		}
 		if obsHold, held := obstacleHolds[it.ItemID]; held && d.Action == ActionHold && d.Reason == obsHold.ReasonCode() {
 			row.Why = obsHold.WhyText()

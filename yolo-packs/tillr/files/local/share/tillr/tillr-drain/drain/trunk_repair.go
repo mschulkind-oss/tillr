@@ -1307,6 +1307,12 @@ func (l *Loop) settleRebasedBaseReceipt(ctx context.Context, lane, itemID, runID
 				return "", ctx.Err()
 			}
 			if (offTrunk && !staleEff) || stagedFromMismatch {
+				if l.rebasedBaseFaultCleared(ctx, itemID, runID) {
+					_ = os.Remove(filepath.Join(durableDir, trunkgreen.RebasedBaseFile))
+					l.reportf("loop: pruning cleared %s for %s (run %s, lane %s)\n",
+						trunkgreen.RebasedBaseFile, itemID, runID, lane)
+					return "", nil
+				}
 				if _, routeErr := routeStaleBaseSettlement(ctx, holdlifecycle.SettleStaleBaseInput{
 					ItemID:          itemID,
 					RunID:           runID,
@@ -2650,4 +2656,28 @@ func (l *Loop) recordLandedRemainingTests(ctx context.Context, candidate Candida
 		}
 	}
 	l.reportf("loop: trunk-repair %s (%s) landed with %d remaining test(s): %s\n", candidate.ItemID, shortSHA(landedSHA), len(entries), triage.FormatRemainingTestsSummary(entries))
+}
+
+// rebasedBaseFaultCleared reports whether an operator or drain already cleared a
+// settle-failed or stale-base fault mentioning rebased-base.json for (itemID, runID).
+func (l *Loop) rebasedBaseFaultCleared(ctx context.Context, itemID, runID string) bool {
+	if l.cfg.Store == "" || itemID == "" || runID == "" {
+		return false
+	}
+	var cleared bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT EXISTS(
+			SELECT 1 FROM events f
+			JOIN events c ON c.object_type = 'item' AND c.object_id = f.object_id
+				AND c.kind = 'drain.item-fault-cleared' AND c.seq > f.seq
+			WHERE f.object_type = 'item' AND f.object_id = ?
+				AND f.kind = 'drain.item-fault'
+				AND json_extract(f.payload, '$.reason') IN (?, ?)
+				AND (json_extract(f.payload, '$.run_id') = ? OR json_extract(f.payload, '$.detail') LIKE '%' || ? || '%')
+				AND json_extract(f.payload, '$.detail') LIKE '%' || ? || '%'
+		)`, itemID, ReasonSettleFailed, ReasonStaleBase, runID, runID, trunkgreen.RebasedBaseFile).Scan(&cleared)
+	}); err != nil {
+		return false
+	}
+	return cleared
 }

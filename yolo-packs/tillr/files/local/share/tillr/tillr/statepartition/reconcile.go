@@ -163,7 +163,7 @@ func Reconcile(s Snapshot) []Fault {
 		if it.State == itemLanded && !isLegitimatelyLanded(it.ItemID) {
 			out = append(out, Fault{Kind: FaultLandedNoReceipt, Scope: ScopeItem, ItemID: it.ItemID, Reason: "item is landed with no final landed receipt", Evidence: []string{"items:" + it.ItemID}})
 		}
-		if openStates[it.State] && len(final[it.ItemID]) > 0 {
+		if openStates[it.State] && len(final[it.ItemID]) > 0 && len(runs[it.ItemID]) == 0 && len(leases[it.ItemID]) == 0 {
 			out = append(out, Fault{Kind: FaultFinalReceiptOpen, Scope: ScopeItem, ItemID: it.ItemID, Reason: fmt.Sprintf("item is %s but a final landed receipt exists", it.State), Evidence: withItem(it.ItemID, final[it.ItemID])})
 		}
 	}

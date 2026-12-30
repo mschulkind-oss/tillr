@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -85,5 +86,42 @@ func TestWhyUnblockCommandNamesOneExactActionPerObservedHold(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWhySurfacesWaitingOnAlongsideFaultHold(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-both")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ?, waiting_on = ? WHERE item_id = ?`,
+			StateBlocked, `{"waiter":"design","reason":"docs/design/song-identity.md has open OQ-1","source":"conflict:c1"}`, "item-both")
+		return err
+	})
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-both", RunID: "run-1", LaneID: "lane-1"}, ReasonSettleFailed, "settle failed"); err != nil {
+		t.Fatal(err)
+	}
+	var ans WhyAnswer
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		ans, err = WhyForItem(r, Pass{StorePath: f.storePath}, nil, nil, "item-both")
+		return err
+	})
+	var row WhyRow
+	found := false
+	for _, r := range ans.Rows {
+		if r.ItemID == "item-both" {
+			row = r
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("item-both not found in rows: %+v", ans.Rows)
+	}
+	if !strings.Contains(row.Why, "also blocked on design: docs/design/song-identity.md has open OQ-1") {
+		t.Fatalf("why = %q, want waiting_on surfaced alongside fault", row.Why)
+	}
+	if !slices.Contains(row.WaitingOn, "design") {
+		t.Fatalf("waiting_on = %v, want design included", row.WaitingOn)
 	}
 }

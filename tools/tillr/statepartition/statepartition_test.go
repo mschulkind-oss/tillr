@@ -649,3 +649,16 @@ func TestRequiredSplitPartIDsSupportReadableAndLegacyStatements(t *testing.T) {
 		t.Fatalf("legacy split parts = %v, want %s", legacy, want)
 	}
 }
+
+func TestInFlightLandingSuppressesFinalReceiptOnOpenItem(t *testing.T) {
+	s := Snapshot{
+		Items:    []Item{{ItemID: "item-landing", State: "in-queue"}},
+		Receipts: []Receipt{{ItemID: "item-landing", Result: "landed", Kind: "final"}},
+		Runs:     []Run{{RunID: "run-landing-1", ItemID: "item-landing", LaneID: "lane-1"}},
+	}
+	for _, f := range Reconcile(s) {
+		if f.Kind == FaultFinalReceiptOpen && f.ItemID == "item-landing" {
+			t.Fatalf("unexpected %s fault while landing run is still active: %+v", FaultFinalReceiptOpen, f)
+		}
+	}
+}

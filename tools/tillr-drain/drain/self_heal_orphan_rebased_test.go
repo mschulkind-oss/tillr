@@ -2086,3 +2086,76 @@ func TestStaleItemBaseAutomaticClearReleasesInactiveExamination(t *testing.T) {
 		})
 	}
 }
+
+func TestSettleRebasedBasePrunesClearedFault(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+
+	// Create a staged_base_sha that is not an ancestor of rebased_from_head (base),
+	// while effective_base_sha is base (an ancestor of HEAD and trunk).
+	runGit(t, f.root, "checkout", "-q", "-b", "side-mismatch", base)
+	writeForkFile(t, filepath.Join(f.root, "mismatch.txt"), "mismatch\n")
+	runGit(t, f.root, "add", "mismatch.txt")
+	runGit(t, f.root, "commit", "-qm", "unrelated staged base")
+	badStagedSHA := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+
+	runID := "run-item-a-a1"
+	durableDir := run.DurableDir(laneDir, runID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, err := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:    badStagedSHA,
+		PreviousBaseSHA:  base,
+		EffectiveBaseSHA: base,
+		RebasedFromHead:  base,
+		RebasedToHead:    base,
+		TrunkGreenSeq:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbPath := filepath.Join(durableDir, trunkgreen.RebasedBaseFile)
+	if err := os.WriteFile(rbPath, rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Before clear-fault, settleRebasedBase refuses with ReasonStaleBase and keeps the file.
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC()); err == nil {
+		t.Fatal("expected settleRebasedBase to fail before fault clear")
+	}
+	if _, statErr := os.Stat(rbPath); statErr != nil {
+		t.Fatalf("expected %s to remain before fault clear: %v", rbPath, statErr)
+	}
+
+	// Record and clear a settle-failed fault mentioning rebased-base.json for this run.
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: "lane-1"}, ReasonSettleFailed,
+		"rebased-base.json for run "+runID+" has a stale base"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+	var faults map[string]ItemFault
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		faults, err = ReadItemFaults(r)
+		return err
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := ClearItemFaultHoldBy(tx, "item-a", faults["item-a"].Seq, l.cfg.Now().UTC(), "operator")
+		return err
+	})
+
+	// After clear-fault, settleRebasedBase prunes the stale rebased-base.json and succeeds.
+	if _, err := l.settleRebasedBase(ctx, "lane-1", "item-a", runID, base, l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBase after clear-fault = %v, want nil", err)
+	}
+	if _, statErr := os.Stat(rbPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected cleared %s to be pruned, stat err = %v", rbPath, statErr)
+	}
+}

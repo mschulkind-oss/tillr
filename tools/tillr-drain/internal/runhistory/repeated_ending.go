@@ -774,6 +774,11 @@ func ReadCircuitBreakerStatesForItems(r *store.Reader, itemIDs []string) (map[st
 			// Acquitted because trunk was already red; do not charge the item's attempt budget.
 			failed = false
 			acquitted = true
+		case step == RefusalConflict:
+			// Mechanical merge conflicts against a moving trunk are not failed build attempts;
+			// exclude them from the retry-circuit-breaker attempt counter (TILLR-363).
+			failed = false
+			acquitted = true
 		case strings.TrimSpace(rr.endCause.String) == run.EndSignal ||
 			strings.TrimSpace(rr.endCause.String) == run.EndLeaseReclaimed ||
 			strings.TrimSpace(rr.endCause.String) == run.EndRestart ||
