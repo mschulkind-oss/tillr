@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -8,7 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/heavy"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func runDispatchScopeFace(t *testing.T, args ...string) (int, string) {
@@ -269,4 +275,104 @@ func TestDispatchScopeFaceOnlyRequestsAndRules(t *testing.T) {
 			t.Fatalf("expected failure for %v, got exit 0: %s", bad, out)
 		}
 	}
+}
+
+func TestPilotAdmissionScopeRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	root, path := configFixture(t)
+	s, err := store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := heavy.ReplaceRoadmapMilestones(tx, nil, []heavy.RoadmapMilestone{{ID: "ms-pilot", Heading: "Pilot", RoadmapFile: "docs/roadmap.md", Position: 1}, {ID: "ms-backlog", Heading: "Backlog", RoadmapFile: "docs/roadmap.md", Position: 2}}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at,rank,roadmap_file,roadmap_milestone,intake_source,repair_kind,express,trunk_repair) VALUES
+  ('pilot-a','a','in-queue',1,'r-00010','docs/roadmap.md','Pilot','','',0,0),
+  ('pilot-b','b','in-queue',1,'r-00020','docs/roadmap.md','Pilot','','',0,0),
+  ('ordinary','o','in-queue',1,'r-00030','docs/roadmap.md','Backlog','','',0,0),
+  ('express','e','in-queue',1,'','','','request','',1,0),
+  ('global-defect','d','in-queue',1,'','','','generated','defect',0,0),
+  ('linked-repair','d','in-queue',1,'','','','generated','defect',0,0),
+  ('linked-uncredentialed','d','in-queue',1,'','','','generated','',0,0),
+  ('fixer-main-unrelated','f','in-queue',1,'','','','generated','trunk-fixer',0,1)`); err != nil {
+			return err
+		}
+		for _, id := range []string{"linked-repair", "linked-uncredentialed"} {
+			if err := item.AddDerivedFromEdge(ctx, tx, id, "pilot-a"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := drain.SetCutoff(ctx, path, "ms-pilot"); err != nil {
+		t.Fatal(err)
+	}
+	call := func(args ...string) (int, string) {
+		return runDispatchScopeFace(t, append([]string{"--root", root, "--store", path}, args...)...)
+	}
+	ok := func(args ...string) string {
+		t.Helper()
+		code, out := call(args...)
+		if code != 0 {
+			t.Fatalf("%v exit %d: %s", args, code, out)
+		}
+		return out
+	}
+	check := func(id string, allowed bool) {
+		t.Helper()
+		s, err := store.OpenRead(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err = s.ReadTx(ctx, func(r *store.Reader) error {
+			reason, err := planner.HeldByDispatchScope(r, id)
+			if err == nil && (reason == "") != allowed {
+				t.Errorf("%s allowed=%v, want %v (hold %q)", id, reason == "", allowed, reason)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ok("--only", "pilot-a", "--safety-repairs=false", "--deps=false", "--splits=false", "--followups=false")
+	ordinary := ok("--status", "--json")
+	check("fixer-main-unrelated", true)
+	for _, ids := range []string{"", "unknown", "pilot-a,ordinary", "pilot-a,"} {
+		if code, _ := call("--pilot", "ms-pilot", "--only", ids); code == 0 {
+			t.Fatalf("accepted invalid root list %q", ids)
+		}
+	}
+	active := ok("--pilot", "ms-pilot", "--only", "pilot-a,pilot-b", "--json")
+	for _, want := range []string{`"active"`, `"ms-pilot"`, `"pilot-a"`, `"pilot-b"`, `"ordinary_scope"`} {
+		if !strings.Contains(active, want) {
+			t.Errorf("pilot status missing %s: %s", want, active)
+		}
+	}
+	for _, id := range []string{"pilot-a", "pilot-b", "linked-repair"} {
+		check(id, true)
+	}
+	for _, id := range []string{"ordinary", "express", "global-defect", "linked-uncredentialed", "fixer-main-unrelated"} {
+		check(id, false)
+	}
+	ok("--pause-pilot")
+	if status := ok("--status", "--json"); !strings.Contains(status, `"paused"`) {
+		t.Errorf("paused state not persisted: %s", status)
+	}
+	check("pilot-a", false)
+	if _, err := drain.ClearCutoff(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	check("fixer-main-unrelated", false)
+	ok("--leave-pilot")
+	if restored := ok("--status", "--json"); restored != ordinary {
+		t.Errorf("ordinary scope changed: before %s after %s", ordinary, restored)
+	}
+	check("fixer-main-unrelated", true)
 }

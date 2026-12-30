@@ -275,9 +275,9 @@ func tillrDrainSchema() discovery.Schema {
 			{
 				Name:    "dispatch-scope",
 				Group:   "Policy & Config",
-				Short:   "Set or inspect dispatch scope filters, explicit item pools, and entry rules",
+				Short:   "Set or inspect ordinary dispatch scope and the strict pilot overlay",
 				Usage:   "tillr-drain dispatch-scope (--root DIR | --store PATH) [flags]",
-				Example: "tillr-drain dispatch-scope --root . --only item-a,item-b",
+				Example: "tillr-drain dispatch-scope --root . --pilot ms-pilot --only item-a,item-b",
 			},
 			{
 				Name:    "cutoff",

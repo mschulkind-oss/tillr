@@ -19,11 +19,12 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-type dispatchScopeOutput struct {
+type dispatchScopeSettings struct {
 	Mode     string                                   `json:"mode"`
 	Sources  []string                                 `json:"sources,omitempty"`
 	Rules    runtimeconfig.ResolvedDispatchScopeRules `json:"rules"`
@@ -31,8 +32,15 @@ type dispatchScopeOutput struct {
 	// LinkedRoadmaps are the child roadmaps reached from Roadmaps through synced links.
 	LinkedRoadmaps []string `json:"linked_roadmaps,omitempty"`
 	Unpaused       []string `json:"unpaused,omitempty"`
-	Changed        bool     `json:"changed"`
-	LoopPresent    bool     `json:"loop_present"`
+}
+
+type dispatchScopeOutput struct {
+	dispatchScopeSettings
+	Pilot         *runtimeconfig.DispatchPilot `json:"pilot,omitempty"`
+	PilotProblem  string                       `json:"pilot_problem,omitempty"`
+	OrdinaryScope *dispatchScopeSettings       `json:"ordinary_scope,omitempty"`
+	Changed       bool                         `json:"changed"`
+	LoopPresent   bool                         `json:"loop_present"`
 }
 
 // repeatedFlag collects every occurrence of a repeatable string flag in order.
@@ -104,7 +112,10 @@ func dispatchScopeFace(args []string) int {
 	path := fs.String("store", "", "the loop's store (default: <root>/.tillr/state.db)")
 	interrupt := fs.Bool("interrupt", false, "run in interrupt-driven mode (pause unreferenced roadmap sync-design/sync-plan/sync-block items and slow-check-* drift items; run request, idea, comment, doc-triage, safety repairs, and their transitive dependency/descendant closure)")
 	requests := fs.Bool("requests", false, "run in requests-only mode (admit intake_source=request items, both express and ordinary, while pausing roadmap syncs and side doors)")
-	onlyCSV := fs.String("only", "", "comma-separated list of item or alert triage IDs to run exclusively (sets sources to none, replaces unpaused pool, clears roadmap focus, defaults unset rules to false)")
+	pilotID := fs.String("pilot", "", "overlay strict dispatch for a synced milestone ID; requires its active cutoff and --only ROOT_IDS")
+	pausePilot := fs.Bool("pause-pilot", false, "pause new pilot admissions without stopping in-flight settlement")
+	leavePilot := fs.Bool("leave-pilot", false, "remove the pilot overlay and resume the preserved ordinary scope")
+	onlyCSV := fs.String("only", "", "comma-separated item or alert triage IDs for ordinary scope; with --pilot, exact milestone root IDs without changing ordinary scope")
 	sourcesCSV := fs.String("sources", "", "comma-separated list of allowed intake_source doors, or 'none' for zero automatic doors")
 	all := fs.Bool("all", false, "clear the dispatch_intake_sources filter, rules, and roadmap focus so all doors and roadmaps dispatch")
 	var roadmapFlags repeatedFlag
@@ -144,7 +155,7 @@ func dispatchScopeFace(args []string) int {
 	if *requests {
 		scopeMutations++
 	}
-	if setFlags["only"] {
+	if setFlags["only"] && !setFlags["pilot"] {
 		scopeMutations++
 	}
 	if setFlags["sources"] {
@@ -179,6 +190,16 @@ func dispatchScopeFace(args []string) int {
 		mutations++
 	}
 	if hasRuleFlag {
+		mutations++
+	}
+	pilotMutation := setFlags["pilot"] || *pausePilot || *leavePilot
+	if pilotMutation {
+		if mutations != 0 || (*pausePilot && *leavePilot) || (setFlags["pilot"] && (*pausePilot || *leavePilot)) {
+			return fail(drain.Usagef("dispatch-scope: choose one pilot operation without ordinary scope mutations"))
+		}
+		if setFlags["pilot"] && (!setFlags["only"] || strings.TrimSpace(*pilotID) == "") {
+			return fail(drain.Usagef("dispatch-scope: use --pilot MILESTONE --only ROOT_IDS"))
+		}
 		mutations++
 	}
 	if *status && mutations > 0 {
@@ -231,7 +252,24 @@ func dispatchScopeFace(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		if *all {
+		if pilotMutation {
+			switch {
+			case *leavePilot:
+				changed, err = runtimeconfig.LeaveDispatchPilot(ctx, *path, operator.Username, at, live)
+			case *pausePilot:
+				changed, err = runtimeconfig.SetDispatchPilot(ctx, *path, nil, operator.Username, at, live)
+			default:
+				ids := strings.Split(*onlyCSV, ",")
+				for i := range ids {
+					ids[i] = strings.TrimSpace(ids[i])
+				}
+				pilot := &runtimeconfig.DispatchPilot{State: runtimeconfig.PilotActive, MilestoneID: strings.TrimSpace(*pilotID), RootIDs: ids}
+				changed, err = runtimeconfig.SetDispatchPilot(ctx, *path, pilot, operator.Username, at, live)
+			}
+			if err != nil {
+				return fail(err)
+			}
+		} else if *all {
 			if _, statErr := os.Stat(*path); statErr == nil {
 				cleared, err := runtimeconfig.Reset(ctx, *path, runtimeconfig.Groups["dispatch"], operator.Username, at, live)
 				if err != nil {
@@ -407,7 +445,7 @@ func dispatchScopeFace(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	active, effective, rules := runtimeconfig.EffectiveDispatchScope(current, sourcesSet, roadmaps, storedRules)
+	active, effective, rules := runtimeconfig.EffectiveDispatchScope(current, sourcesSet, roadmaps, storedRules, nil)
 	mode := "all"
 	if active {
 		if len(effective) == 0 && len(roadmaps) == 0 {
@@ -416,15 +454,22 @@ func dispatchScopeFace(args []string) int {
 			mode = "scoped"
 		}
 	}
-	out := dispatchScopeOutput{
+	ordinary := dispatchScopeSettings{
 		Mode:           mode,
 		Sources:        effective,
 		Rules:          rules,
 		Roadmaps:       roadmaps,
 		LinkedRoadmaps: linked,
 		Unpaused:       unpaused,
-		Changed:        changed,
-		LoopPresent:    live,
+	}
+	out := dispatchScopeOutput{dispatchScopeSettings: ordinary, Changed: changed, LoopPresent: live}
+	pilot, problem, err := dispatchPilotStatus(ctx, *path)
+	if err != nil {
+		return fail(err)
+	}
+	if pilot != nil {
+		out.dispatchScopeSettings = dispatchScopeSettings{Mode: "pilot", Rules: runtimeconfig.DefaultDispatchScopeRules(false)}
+		out.Pilot, out.PilotProblem, out.OrdinaryScope = pilot, problem, &ordinary
 	}
 
 	if *asJSON {
@@ -436,7 +481,14 @@ func dispatchScopeFace(args []string) int {
 		return record.ExitOK
 	}
 
-	switch out.Mode {
+	if pilot != nil {
+		fmt.Printf("dispatch-scope: strict pilot %s, milestone %s, roots: %s\n", pilot.State, pilot.MilestoneID, strings.Join(pilot.RootIDs, ", "))
+		if problem != "" {
+			fmt.Printf("dispatch-scope: pilot admission held: %s\n", problem)
+		}
+		fmt.Println("dispatch-scope: preserved ordinary scope:")
+	}
+	switch ordinary.Mode {
 	case "all":
 		fmt.Println("dispatch-scope: all intake sources enabled (no filter active)")
 	case "only":
@@ -444,16 +496,41 @@ func dispatchScopeFace(args []string) int {
 			rules.SafetyRepairs, rules.UpstreamDeps, rules.SplitChildren, rules.Followups)
 	default:
 		fmt.Printf("dispatch-scope: scoped to %s (rules: safety-repairs=%v deps=%v splits=%v followups=%v)\n",
-			strings.Join(out.Sources, ", "), rules.SafetyRepairs, rules.UpstreamDeps, rules.SplitChildren, rules.Followups)
+			strings.Join(ordinary.Sources, ", "), rules.SafetyRepairs, rules.UpstreamDeps, rules.SplitChildren, rules.Followups)
 	}
-	if len(out.Roadmaps) > 0 {
-		fmt.Printf("dispatch-scope: roadmap focus: %s (other roadmaps paused)\n", strings.Join(out.Roadmaps, ", "))
+	if len(ordinary.Roadmaps) > 0 {
+		fmt.Printf("dispatch-scope: roadmap focus: %s (other roadmaps paused)\n", strings.Join(ordinary.Roadmaps, ", "))
 	}
-	if len(out.LinkedRoadmaps) > 0 {
-		fmt.Printf("dispatch-scope: linked child roadmaps: %s\n", strings.Join(out.LinkedRoadmaps, ", "))
+	if len(ordinary.LinkedRoadmaps) > 0 {
+		fmt.Printf("dispatch-scope: linked child roadmaps: %s\n", strings.Join(ordinary.LinkedRoadmaps, ", "))
 	}
-	if len(out.Unpaused) > 0 {
-		fmt.Printf("dispatch-scope: manually unpaused targets: %s\n", strings.Join(out.Unpaused, ", "))
+	if len(ordinary.Unpaused) > 0 {
+		fmt.Printf("dispatch-scope: manually unpaused targets: %s\n", strings.Join(ordinary.Unpaused, ", "))
 	}
 	return record.ExitOK
+}
+
+func dispatchPilotStatus(ctx context.Context, path string) (pilot *runtimeconfig.DispatchPilot, problem string, err error) {
+	s, err := store.OpenRead(ctx, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	defer s.Close()
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		pilot, err = runtimeconfig.ReadDispatchPilotFromReader(r)
+		if err != nil || pilot == nil {
+			return err
+		}
+		var cutoff heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+			return err
+		}
+		problem, err = runtimeconfig.DispatchPilotProblem(r, pilot, cutoff.Cutoff)
+		return err
+	})
+	return pilot, problem, err
 }

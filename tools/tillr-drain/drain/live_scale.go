@@ -471,6 +471,16 @@ func (l *Loop) tryAcquireAdHocCapSlot(ctx context.Context, runID, laneID, itemID
 		}
 		var capHold string
 		readErr := rd.ReadTx(ctx, func(r *store.Reader) error {
+			if pool == "triage" {
+				pilot, err := runtimeconfig.ReadDispatchPilotFromReader(r)
+				if err != nil {
+					return err
+				}
+				if pilot != nil {
+					capHold = ReasonIntakeSourcePaused + ": strict pilot dispatch scope"
+					return nil
+				}
+			}
 			resolved, err := runtimeconfig.ResolveCapsFromReader(r, baselines)
 			if err != nil {
 				return err

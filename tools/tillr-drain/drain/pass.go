@@ -2778,7 +2778,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				return scopeErr
 			}
 			if holdReason != "" {
-				return decline(holdReason, "change or clear dispatch_intake_sources with tillr-drain dispatch-scope")
+				return decline(holdReason, "inspect the current admission settings with tillr-drain dispatch-scope --status")
 			}
 			if isConflictAnswerWorkflow(d) {
 				conditionHold, _, conditionErr := conditionWaitHold(tx.Reader(), d.ItemID)

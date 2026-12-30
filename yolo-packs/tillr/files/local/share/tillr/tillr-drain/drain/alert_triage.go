@@ -1058,6 +1058,11 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 				}
 			}
 			if len(eligible) > 0 {
+				pilot, err := runtimeconfig.ReadDispatchPilotFromReader(rd)
+				if err != nil || pilot != nil {
+					eligible = nil
+					return err
+				}
 				storedSources, sourcesSet, qErr := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(rd)
 				if qErr != nil {
 					return qErr
@@ -1067,7 +1072,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 					return qErr
 				}
 				var scopeActive bool
-				scopeActive, dispatchSources, _ = runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, dispatchRoadmaps, nil)
+				scopeActive, dispatchSources, _ = runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, dispatchRoadmaps, nil, nil)
 				if scopeActive && !slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 					dispatchUnpaused, qErr = runtimeconfig.ReadDispatchScopeUnpausedFromReader(rd)
 					if qErr != nil {
@@ -1722,6 +1727,11 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		return
 	}
 	readErr := rdStore.ReadTx(ctx, func(rd *store.Reader) error {
+		pilot, err := runtimeconfig.ReadDispatchPilotFromReader(rd)
+		if err != nil || pilot != nil {
+			sources = nil
+			return err
+		}
 		storedSources, sourcesSet, readErr := runtimeconfig.ReadDispatchIntakeSourcesPresenceFromReader(rd)
 		if readErr != nil {
 			return readErr
@@ -1730,7 +1740,7 @@ func (l *Loop) dispatchOutsideWorkTriage(ctx context.Context) {
 		if readErr != nil {
 			return readErr
 		}
-		scopeActive, dispatchSources, _ := runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, roadmaps, nil)
+		scopeActive, dispatchSources, _ := runtimeconfig.EffectiveDispatchScope(storedSources, sourcesSet, roadmaps, nil, nil)
 		if !scopeActive || slices.Contains(dispatchSources, definition.IntakeSourceAlertTriage) {
 			return nil
 		}

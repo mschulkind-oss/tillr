@@ -1344,6 +1344,17 @@ running.
 
 Safety and trunk repairs (`fixer-*`, `defect-*`, `flaky-repair-*`, `heavy-repair-*`, `remote-sync-*`, and stabilization items) remain unconditionally seeded so trunk health repairs can always run, while `slow-check-*` drift maintenance respects `dispatch_intake_sources`.
 
+### Isolating a pilot milestone
+
+The pilot overlay holds all new item claims except for the listed milestone roots and attached work that qualifies under the cutoff. It does not pull in other express items, trunk repairs, dependencies, or followups. Pausing the overlay does not signal in-flight runs or discard their evidence.
+
+1. Rehearse in a disposable checkout and store. Verify the replacement binaries, the synced milestone ID, and the root list. Save `dispatch-scope --status --json`, `cutoff --status --json`, and the current launch arguments. Stand down the keeper and stop the loop without `--end-runs` before syncing or changing the cutoff.
+2. Sync the roadmap and verify that the roots belong to the pilot milestone and that existing ranks did not change. Set `tillr-drain cutoff --stop-after MS_ID`, then run `tillr-drain dispatch-scope --pilot MS_ID --only ROOT_A,ROOT_B`. Use the same `--root` and `--store` for each command. The pilot does not change ordinary scope settings.
+3. Inspect `tillr-drain dispatch-scope --status --json` for the pilot state, milestone, exact roots, and preserved `ordinary_scope`. Restart with the verified binaries and check the first pass and actual claims.
+4. To roll back, run `tillr-drain dispatch-scope --pause-pilot` first. Let existing runs settle. While the pilot is paused, restore the saved cutoff with `cutoff --stop-after PREVIOUS_TARGET` (or `cutoff --clear` if no cutoff was active). Verify the preserved scope, then run `tillr-drain dispatch-scope --leave-pilot` to resume ordinary admission. `--all` is not a rollback: it changes ordinary scope settings and does not remove the pilot.
+
+See the [pilot runbook](../../docs/design/closed-loop-drain-and-seat-contracts-plan.md#operator-runbook-after-the-rehearsal-is-green) for the full rollout sequence.
+
 ### Changing the ordinary lane count with work in flight
 
 `tillr drain scale --root . --max-agents 3` (or its alias `--lanes 3`) saves the running-agent limit; the running loop

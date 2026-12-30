@@ -290,29 +290,33 @@ func Set(ctx context.Context, storePath, key string, value any, actor string, at
 		if _, err := tx.Exec(storelog.RuntimeConfigSchema); err != nil {
 			return err
 		}
-		var prevRaw string
-		hadPrev := true
-		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&prevRaw); errors.Is(err, sql.ErrNoRows) {
-			hadPrev = false
-		} else if err != nil {
-			return err
-		}
-		if hadPrev && sameJSON(prevRaw, body) {
-			return nil
-		}
-		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
-VALUES(?,?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
-value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, key, string(body), at.UTC().Format(time.RFC3339Nano), actor); err != nil {
-			return err
-		}
-		var previous any
-		if hadPrev {
-			previous = decode(prevRaw)
-		}
-		changed = true
-		return emit(tx, key, previous, decode(string(body)), "operator", actor, loopPresent, at)
+		changed, err = setOverride(tx, key, body, actor, at, loopPresent)
+		return err
 	})
 	return changed, err
+}
+
+func setOverride(tx *store.Tx, key string, body []byte, actor string, at time.Time, loopPresent bool) (bool, error) {
+	var prevRaw string
+	hadPrev := true
+	if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key=?`, key).Scan(&prevRaw); errors.Is(err, sql.ErrNoRows) {
+		hadPrev = false
+	} else if err != nil {
+		return false, err
+	}
+	if hadPrev && sameJSON(prevRaw, body) {
+		return false, nil
+	}
+	if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+VALUES(?,?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
+value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, key, string(body), at.UTC().Format(time.RFC3339Nano), actor); err != nil {
+		return false, err
+	}
+	var previous any
+	if hadPrev {
+		previous = decode(prevRaw)
+	}
+	return true, emit(tx, key, previous, decode(string(body)), "operator", actor, loopPresent, at)
 }
 
 func sameJSON(a string, b []byte) bool {
@@ -535,7 +539,10 @@ func ReadDispatchRoadmapFocus(ctx context.Context, storePath string) ([]string, 
 // doors are admitted, and the effective pool-entry expansion rules. When dispatch_intake_sources is
 // explicitly set to [] without a roadmap focus, scope is active with zero automatic doors and
 // unset rules default to false.
-func EffectiveDispatchScope(storedSources []string, sourcesSet bool, roadmaps []string, storedRules *DispatchScopeRulesConfig) (active bool, sources []string, rules ResolvedDispatchScopeRules) {
+func EffectiveDispatchScope(storedSources []string, sourcesSet bool, roadmaps []string, storedRules *DispatchScopeRulesConfig, pilot *DispatchPilot) (active bool, sources []string, rules ResolvedDispatchScopeRules) {
+	if pilot != nil {
+		return true, nil, DefaultDispatchScopeRules(false)
+	}
 	if sourcesSet {
 		defaultOn := len(storedSources) > 0 || len(roadmaps) > 0
 		return true, storedSources, ResolveDispatchScopeRules(storedRules, defaultOn)

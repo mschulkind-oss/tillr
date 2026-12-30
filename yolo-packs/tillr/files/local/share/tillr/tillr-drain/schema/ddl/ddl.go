@@ -316,6 +316,7 @@ const BackendOutcomesDDL = `CREATE TABLE IF NOT EXISTS backend_outcomes (
 );
 CREATE INDEX IF NOT EXISTS backend_outcomes_closes ON backend_outcomes (closes, terminal_seq);`
 
+// RuntimeConfigSchema stores keyed overrides, including the pilot state and inventory as one record.
 const RuntimeConfigSchema = `CREATE TABLE IF NOT EXISTS drain_runtime_config (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL,

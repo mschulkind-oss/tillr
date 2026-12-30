@@ -353,23 +353,23 @@ func TestDispatchScopeEmptySourcesRulesAndEffectiveScope(t *testing.T) {
 	}
 
 	// EffectiveDispatchScope matrix.
-	active, effSources, effRules := EffectiveDispatchScope(nil, false, nil, nil)
+	active, effSources, effRules := EffectiveDispatchScope(nil, false, nil, nil, nil)
 	if active || len(effSources) != 0 || effRules != DefaultDispatchScopeRules(true) {
 		t.Fatalf("all mode = (%v, %v, %+v)", active, effSources, effRules)
 	}
-	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, nil)
+	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, nil, nil)
 	if !active || len(effSources) != 0 || effRules != DefaultDispatchScopeRules(false) {
 		t.Fatalf("only/none mode = (%v, %v, %+v)", active, effSources, effRules)
 	}
-	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, &DispatchScopeRulesConfig{SafetyRepairs: &tr})
+	active, effSources, effRules = EffectiveDispatchScope([]string{}, true, nil, &DispatchScopeRulesConfig{SafetyRepairs: &tr}, nil)
 	if !active || !effRules.SafetyRepairs || effRules.UpstreamDeps || effRules.SplitChildren || effRules.Followups {
 		t.Fatalf("only/none with safety_repairs override = (%v, %+v)", active, effRules)
 	}
-	active, effSources, effRules = EffectiveDispatchScope(RequestIntakeSources, true, nil, &DispatchScopeRulesConfig{UpstreamDeps: &fl})
+	active, effSources, effRules = EffectiveDispatchScope(RequestIntakeSources, true, nil, &DispatchScopeRulesConfig{UpstreamDeps: &fl}, nil)
 	if !active || !slices.Equal(effSources, RequestIntakeSources) || !effRules.SafetyRepairs || effRules.UpstreamDeps || !effRules.SplitChildren || !effRules.Followups {
 		t.Fatalf("requests with deps=false = (%v, %v, %+v)", active, effSources, effRules)
 	}
-	active, effSources, effRules = EffectiveDispatchScope(nil, false, []string{"docs/roadmap.md"}, nil)
+	active, effSources, effRules = EffectiveDispatchScope(nil, false, []string{"docs/roadmap.md"}, nil, nil)
 	if !active || !slices.Equal(effSources, InterruptIntakeSources) || effRules != DefaultDispatchScopeRules(true) {
 		t.Fatalf("roadmap focus = (%v, %v, %+v)", active, effSources, effRules)
 	}
