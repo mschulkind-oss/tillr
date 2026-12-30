@@ -4717,6 +4717,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	retractingFaults := l.retractingStageFaultsLocked()
 	l.mu.Unlock()
 	passClaims := map[string]bool{}
+	hostPressureClaims := map[string]bool{}
 	var coordEpoch uint64
 	var passSignals int64
 	protectedWorktrees := map[string]bool{}
@@ -5059,7 +5060,7 @@ plans:
 				holds = append(holds, d)
 				continue
 			}
-			if allow, _ := l.allowDispatchUnderHostPressure(d, passClaims, at); !allow {
+			if allow, _ := l.allowDispatchUnderHostPressure(d, hostPressureClaims, at); !allow {
 				d.Action = ActionHold
 				d.Reason = ReasonAgentLimit
 				d.DeferredBy = hostPressureDeferredBy
@@ -5089,6 +5090,9 @@ plans:
 				continue
 			}
 			return "", err
+		}
+		if (d.Action == ActionDispatch || d.Action == ActionRetry) && d.RunRequest != nil && !isCommandOnlyDispatch(d) && !cancelled && timing.Applied > beforeApplied && l.dispatchDeclines.Load() == before && l.stateChangedDeclines.Load() == beforeStateChanged {
+			hostPressureClaims[d.RunRequest.RunID] = true
 		}
 		if l.stateChangedDeclines.Load() > beforeStateChanged {
 			// The store moved between planning and the claim (a lease expired or was

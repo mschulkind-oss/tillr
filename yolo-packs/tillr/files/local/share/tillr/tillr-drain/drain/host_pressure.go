@@ -59,15 +59,31 @@ func isCommandOnlyDispatch(d Decision) bool {
 	return true
 }
 
-func (l *Loop) activeDispatchCount(passClaims map[string]bool) int {
-	_, activeRuns := l.inFlightLanesAndRuns()
-	seen := make(map[string]bool, len(activeRuns)+len(passClaims))
-	for id := range activeRuns {
+func (l *Loop) activeWorkerCount(claimedWorkers map[string]bool) int {
+	l.mu.Lock()
+	seen := make(map[string]bool, len(l.active)+len(l.activeBrackets)+len(l.stageLaunch.Stage.Runs)+len(l.stageLaunch.Launch.Runs)+len(claimedWorkers))
+	for id := range l.active {
 		if id != "" {
 			seen[id] = true
 		}
 	}
-	for id, claimed := range passClaims {
+	for id := range l.activeBrackets {
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	for id := range l.stageLaunch.Stage.Runs {
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	for id := range l.stageLaunch.Launch.Runs {
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	l.mu.Unlock()
+	for id, claimed := range claimedWorkers {
 		if claimed && id != "" {
 			seen[id] = true
 		}
@@ -75,14 +91,24 @@ func (l *Loop) activeDispatchCount(passClaims map[string]bool) int {
 	return len(seen)
 }
 
-func (l *Loop) allowDispatchUnderHostPressure(d Decision, passClaims map[string]bool, at time.Time) (bool, string) {
+func (l *Loop) hostPressureMinLanes() int {
+	if p := l.scale.minLanes.Load(); p != nil {
+		if *p <= 0 {
+			return 0
+		}
+		return *p
+	}
+	return 1
+}
+
+func (l *Loop) allowDispatchUnderHostPressure(d Decision, claimedWorkers map[string]bool, at time.Time) (bool, string) {
 	if !l.hostPressureEnabled() {
 		return true, ""
 	}
 	if isCommandOnlyDispatch(d) {
 		return true, ""
 	}
-	if l.activeDispatchCount(passClaims) == 0 {
+	if floor := l.hostPressureMinLanes(); floor > 0 && l.activeWorkerCount(claimedWorkers) < floor {
 		return true, ""
 	}
 	return l.checkHostPressureForDispatch(at)

@@ -198,3 +198,63 @@ func TestHostPressureFairShareFloorAndCommandExemption(t *testing.T) {
 		t.Fatalf("command stage should be exempt from host pressure, got (%v, %q)", ok, reason)
 	}
 }
+
+func TestHostPressureIgnoresExaminingRunsAndHonorsMinLanes(t *testing.T) {
+	t.Parallel()
+	pressure := aimd.HostPressure{
+		CPUAvg10:          80.0,
+		CPUAvg10Available: true,
+		LoadAvg1:          24.0,
+		LoadAvgAvailable:  true,
+		NumCPU:            12,
+	}
+	base := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	l := &Loop{
+		cfg: LoopConfig{
+			HostCPUPSIThreshold:    40.0,
+			HostLoadThrottle:       true,
+			HostPSIThrottleBackoff: 5 * time.Second,
+			Report:                 &bytes.Buffer{},
+			ReadHostPressure:       func() aimd.HostPressure { return pressure },
+		},
+		examiningRuns: map[string]bool{"zombie-exam": true},
+		activeItems:   map[string]string{"item-x": "stale-run"},
+	}
+	l.gateLand.Gate.Runs = map[string]bool{"gate-1": true}
+	// Even inside an active backoff window, non-worker state must not block the floor.
+	l.scale.hostPressureActive = true
+	l.scale.hostPressureUntil = base.Add(time.Minute)
+	l.scale.hostPressureLastReason = "loadavg=24.00>cpus=12"
+
+	agentDecision := Decision{
+		Action: ActionDispatch,
+		RunRequest: &run.Request{
+			RunID:   "run-agent-1",
+			Backend: "codex",
+		},
+	}
+
+	claimed := map[string]bool{}
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, claimed, base.Add(10*time.Second)); !ok || reason != "" {
+		t.Fatalf("non-worker state should not block >=1 floor, got (%v, %q)", ok, reason)
+	}
+
+	// Configuring min_lanes=2 allows 2 active workers under high pressure and throttles the 3rd.
+	two := 2
+	l.scale.minLanes.Store(&two)
+	claimed["run-agent-1"] = true
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, claimed, base.Add(10*time.Second)); !ok || reason != "" {
+		t.Fatalf("min_lanes=2 should allow 2nd worker, got (%v, %q)", ok, reason)
+	}
+	claimed["run-agent-2"] = true
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, claimed, base.Add(10*time.Second)); ok || reason == "" {
+		t.Fatalf("min_lanes=2 should throttle 3rd worker, got (%v, %q)", ok, reason)
+	}
+
+	// Configuring min_lanes=0 allows throttling down to 0.
+	zero := 0
+	l.scale.minLanes.Store(&zero)
+	if ok, reason := l.allowDispatchUnderHostPressure(agentDecision, map[string]bool{}, base.Add(10*time.Second)); ok || reason == "" {
+		t.Fatalf("min_lanes=0 should allow throttling to 0, got (%v, %q)", ok, reason)
+	}
+}
