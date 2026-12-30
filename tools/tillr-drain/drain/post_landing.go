@@ -769,6 +769,22 @@ func pushDestination(ctx context.Context, root string, p settings.Push) (remote,
 	return remote, ref, nil
 }
 
+// CheckPushTarget validates the configured push destination when push.what != "none",
+// verifying that the trunk upstream (when defaulted) and the target git remote exist.
+func CheckPushTarget(ctx context.Context, root string, p settings.Push) (remote, ref string, err error) {
+	if p.What == "" || p.What == settings.PushNone {
+		return "", "", nil
+	}
+	remote, ref, err = pushDestination(ctx, root, p)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := actionCommand(ctx, root, "git", "remote", "get-url", remote); err != nil {
+		return remote, ref, fmt.Errorf("push remote %q does not exist in git remote", remote)
+	}
+	return remote, ref, nil
+}
+
 // pushTrunk pushes the trunk tip (mode "tip"), proven or not.
 func pushTrunk(ctx context.Context, root string, p settings.Push) error {
 	_, err := pushTrunkResult(ctx, root, p)

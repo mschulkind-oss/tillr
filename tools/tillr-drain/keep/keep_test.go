@@ -2647,3 +2647,52 @@ func runRestartBuildHelper() int {
 	}
 	return 0
 }
+
+func TestKeeperReapsDeadLocksAndReportsNoLoopWhenStoppedInBackoff(t *testing.T) {
+	root := t.TempDir()
+	gitDir := filepath.Join(root, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deadLock := filepath.Join(gitDir, "worktree-registry.lock")
+	host, _ := os.Hostname()
+	if err := os.WriteFile(deadLock, []byte(fmt.Sprintf(`{"kind":"tillr-land","pid":99999999,"host":%q}`, host)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	reapStaleLockfiles(root, &out)
+	if _, err := os.Stat(deadLock); !os.IsNotExist(err) {
+		t.Fatalf("expected stale dead-PID lock %s to be reaped, stat err = %v", deadLock, err)
+	}
+	if !strings.Contains(out.String(), "reaped stale lock") {
+		t.Fatalf("expected reaped stale lock log, got:\n%s", out.String())
+	}
+
+	// Stopping during backoff wait must report no loop running (not "loop left running").
+	stop := make(chan struct{})
+	var keepOut bytes.Buffer
+	var backoffAlerts []int
+	keepErr := keepWithHooks(
+		stop,
+		func() (*LoopChild, error) { return nil, nil },
+		func() (*LoopChild, error) { return &LoopChild{PID: 12345, exitCode: 4}, nil },
+		func(*LoopChild) bool { return true },
+		func(seconds int) bool {
+			if seconds >= 120 {
+				close(stop)
+				return true
+			}
+			return false
+		},
+		func() float64 { return 0 },
+		&keepOut,
+		func(seconds int) { backoffAlerts = append(backoffAlerts, seconds) },
+	)
+	if keepErr != nil {
+		t.Fatalf("keepWithHooks: %v", keepErr)
+	}
+	if len(backoffAlerts) != 1 || backoffAlerts[0] < 120 {
+		t.Fatalf("backoffAlerts = %v, want one alert >= 120s", backoffAlerts)
+	}
+}

@@ -2309,3 +2309,28 @@ func TestPeriodicDirGCSkipsUnchangedUntilRetentionDue(t *testing.T) {
 		t.Fatalf("changed store did not trigger a sweep: %s", reports)
 	}
 }
+
+func TestSettleFailedWorktreePinnedAndCollectedForLRU(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeDiskBudgetOverride = 1
+
+	itemID := "item-settle-faulted"
+	runID := "run-settle-faulted-1"
+	_, worktree, _, _, head := stageFixtureItemDir(t, f, itemID, runID)
+	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: itemID}, ReasonSettleFailed, "settle failed"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if _, err := os.Stat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("expected settle-failed worktree %s to be pinned and collected, stat err=%v", worktree, err)
+	}
+	pin := strings.TrimSpace(runGit(t, f.root, "rev-parse", "--verify", "refs/tillr/items/"+itemID))
+	if pin != head {
+		t.Fatalf("item pin = %q, want %q", pin, head)
+	}
+}

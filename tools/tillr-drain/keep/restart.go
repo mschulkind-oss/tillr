@@ -235,6 +235,10 @@ func WaitForKeeperExit(path string, timeout time.Duration) error {
 
 // StopKeeper signals the running keeper holding path with SIGTERM, leaving the loop running.
 func StopKeeper(path string, out io.Writer) error {
+	return stopKeeper(path, "", false, out)
+}
+
+func stopKeeper(path, root string, withLoop bool, out io.Writer) error {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -265,6 +269,22 @@ func StopKeeper(path string, out io.Writer) error {
 	if exited {
 		fmt.Fprintln(out, "keeper: already exited")
 		return nil
+	}
+	if root != "" {
+		pids, findErr := FindLoops(root)
+		if findErr == nil && len(pids) == 0 {
+			fmt.Fprintln(out, "keeper: stop requested; no loop running")
+			return nil
+		}
+		if withLoop && findErr == nil {
+			for _, pid := range pids {
+				if info, ok := Process(pid); ok {
+					_, _ = signalVerifiedProcess(pid, info.Start, unix.SIGTERM, true)
+				}
+			}
+			fmt.Fprintln(out, "keeper: stop requested; stopping loop")
+			return nil
+		}
 	}
 	fmt.Fprintln(out, "keeper: stop requested; loop left running")
 	return nil

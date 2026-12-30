@@ -215,3 +215,31 @@ ref = "refs/heads/main"
 		}
 	}
 }
+
+func TestLoopCheckWarnsOnMissingPushRemote(t *testing.T) {
+	f := newLoopFixture(t, stub(t, "adapter", "exit 0"))
+	policy := filepath.Join(scratch(t, "settings-push-warn-policy"), "policy.json")
+	raw, err := json.Marshal(f.policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, policy, string(raw))
+	s, err := store.Open(context.Background(), f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	writeFile(t, filepath.Join(f.root, ".tillr.toml"), `[push]
+what = "after-land"
+`)
+	code, out := invoke(t, "loop", "--check", "--root", f.root, "--store", f.store, "--policy", policy,
+		"--lane-root", f.laneRoot, "--item-bin", sibling(t, "item"),
+		"--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true", "--rolling=")
+	if code != 0 {
+		t.Fatalf("loop --check exit %d, want 0:\n%s", code, out)
+	}
+	if !strings.Contains(string(out), "warning: push.what=after-land") {
+		t.Fatalf("expected push target warning in loop --check output:\n%s", out)
+	}
+}

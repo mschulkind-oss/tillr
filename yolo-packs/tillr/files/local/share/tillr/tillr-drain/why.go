@@ -866,9 +866,9 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 	)
 	if w.DiskBudgetBytes > 0 && w.TotalBytes > w.DiskBudgetBytes {
 		if w.DiskBoundHolding() {
-			line += "; holding new worktrees at disk bound"
+			line += "; worktree-budget-overshoot: holding new worktrees at disk bound"
 		} else {
-			line += "; not holding new worktrees (idle worktrees available)"
+			line += "; worktree-budget-overshoot: not holding new worktrees (idle worktrees available)"
 		}
 	}
 	if len(w.LargestWorktrees) > 0 || len(w.LargestScratch) > 0 {

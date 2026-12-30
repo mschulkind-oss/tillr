@@ -882,6 +882,8 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 			return ""
 		}
 		switch reason {
+		case ReasonSettleFailed:
+			return "wait-fault"
 		case ReasonToolingDefect, ReasonForkHeld, ReasonPathHeld, ReasonAwaitsRewrite:
 			return "wait-item"
 		}

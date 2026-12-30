@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	Closed = "backend-closed"
-	Window = "backend-window"
-	Judge  = "judge-backend-unavailable"
+	Closed                  = "backend-closed"
+	Window                  = "backend-window"
+	Judge                   = "judge-backend-unavailable"
+	DiskBudgetDeadlockAlarm = "disk-budget-deadlock-all-idle-pinned"
 )
 
 var eastern = func() *time.Location {
@@ -98,10 +99,10 @@ func Read(r *store.Reader, now time.Time, policy *Policy, current ...Hold) ([]Al
 // change with the clock, so a caller that reads alarms repeatedly can keep one while the
 // store is unchanged and ask At for the clock-dependent quota alarms on each read.
 type Stored struct {
-	infra, rolls, piSettledIdle, settingsDrift, gateStart, installedGateFault, trunkProof, unknownBackendState, sideDuty []Alarm
-	unsettledWatch                                                                                                       unsettledWatchSummary
-	holds                                                                                                                []Hold
-	holdsErr                                                                                                             error
+	infra, rolls, piSettledIdle, settingsDrift, gateStart, installedGateFault, trunkProof, unknownBackendState, sideDuty, diskDeadlock []Alarm
+	unsettledWatch                                                                                                                     unsettledWatchSummary
+	holds                                                                                                                              []Hold
+	holdsErr                                                                                                                           error
 }
 
 // ReadStored reads the clock-independent part of the alarms.
@@ -142,11 +143,15 @@ func ReadStored(r *store.Reader) (*Stored, error) {
 	if err != nil {
 		return nil, err
 	}
+	diskDeadlock, err := diskBudgetDeadlockAlarms(r)
+	if err != nil {
+		return nil, err
+	}
 	unsettledWatch, err := readUnsettledWatchAlerts(r)
 	if err != nil {
 		return nil, err
 	}
-	s := &Stored{infra: infra, rolls: rolls, piSettledIdle: piSettledIdle, settingsDrift: settingsDrift, gateStart: gateStart, installedGateFault: installedGateFault, trunkProof: trunkProof, unknownBackendState: unknownBackendState, sideDuty: sideDuty, unsettledWatch: unsettledWatch}
+	s := &Stored{infra: infra, rolls: rolls, piSettledIdle: piSettledIdle, settingsDrift: settingsDrift, gateStart: gateStart, installedGateFault: installedGateFault, trunkProof: trunkProof, unknownBackendState: unknownBackendState, sideDuty: sideDuty, diskDeadlock: diskDeadlock, unsettledWatch: unsettledWatch}
 	// Read holds only for the cases Read read them in: when nothing is active before the
 	// quota alarms, At needs them only if a quota alarm appears, so the read is kept either
 	// way and its error is reported only when At needs the holds.
@@ -161,7 +166,15 @@ func (s *Stored) At(r *store.Reader, now time.Time, policy *Policy, current ...H
 	if err != nil {
 		return nil, err
 	}
-	active := append([]Alarm(nil), s.infra...)
+	var active []Alarm
+	for _, a := range s.infra {
+		if policy != nil && a.Kind == Closed {
+			if _, ok := policy.Backends[a.Backend]; !ok {
+				continue
+			}
+		}
+		active = append(active, a)
+	}
 	active = append(active, windows...)
 	active = append(active, s.rolls...)
 	active = append(active, s.piSettledIdle...)
@@ -171,6 +184,7 @@ func (s *Stored) At(r *store.Reader, now time.Time, policy *Policy, current ...H
 	active = append(active, s.trunkProof...)
 	active = append(active, s.unknownBackendState...)
 	active = append(active, s.sideDuty...)
+	active = append(active, s.diskDeadlock...)
 	unsettled, err := s.unsettledWatch.alarm(r, now)
 	if err != nil {
 		return nil, err
@@ -328,6 +342,42 @@ func infrastructure(r *store.Reader) ([]Alarm, error) {
 			Command: command, Mover: mover, Phase: phase, Probe: probe})
 	}
 	return out, nil
+}
+
+func diskBudgetDeadlockAlarms(r *store.Reader) ([]Alarm, error) {
+	var seq, ts int64
+	var raw []byte
+	err := r.QueryRow(`SELECT seq, ts, payload FROM events WHERE kind='drain.worktree-budget-overshoot' ORDER BY seq DESC LIMIT 1`).Scan(&seq, &ts, &raw)
+	if errors.Is(err, sql.ErrNoRows) || missingTable(err, "events") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cleared int
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind='drain.worktree-budget-overshoot-cleared' AND seq>?)`, seq).Scan(&cleared); err != nil {
+		return nil, err
+	}
+	if cleared == 1 {
+		return nil, nil
+	}
+	var p struct {
+		TotalBytes          int64 `json:"total_bytes"`
+		DiskBudgetBytes     int64 `json:"disk_budget_bytes"`
+		HoldingNewWorktrees bool  `json:"holding_new_worktrees"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || !p.HoldingNewWorktrees {
+		return nil, nil
+	}
+	return []Alarm{{
+		Kind:    DiskBudgetDeadlockAlarm,
+		Backend: "worktrees",
+		Since:   easternTime(time.UnixMilli(ts)),
+		Cause:   fmt.Sprintf("worktree disk budget overshoot (%d bytes > %d budget) with no unpinned idle worktrees to evict", p.TotalBytes, p.DiskBudgetBytes),
+		Clears:  "freeing or unpinning worktrees below the disk budget",
+		Command: "tillr-drain dispose-ended --root .",
+		Mover:   "operator",
+	}}, nil
 }
 
 func quotaAlarms(r *store.Reader, now time.Time, policy *Policy) ([]Alarm, error) {

@@ -1317,6 +1317,57 @@ func TestRunDetachesIdlePoolSlotBranch(t *testing.T) {
 	}
 }
 
+func TestRunBoundsPoolSlotTargetAndLaneCaches(t *testing.T) {
+	ctx := context.Background()
+	root, storePath, env := initTestRepo(t)
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+
+	slotPath := filepath.Join(root, ".tillr", "items", ".pool-lanes", "slot-3")
+	if err := os.MkdirAll(filepath.Dir(slotPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := runGit(ctx, root, env, "worktree", "add", "--detach", slotPath, "HEAD"); err != nil {
+		t.Fatalf("worktree add: %v", err)
+	}
+	targetDir := filepath.Join(slotPath, "target")
+	if err := os.MkdirAll(filepath.Join(targetDir, "debug"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "debug", "artifact.rlib"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := now.Add(-10 * 24 * time.Hour)
+	_ = os.Chtimes(targetDir, old, old)
+
+	cachesDir := filepath.Join(root, ".tillr", "items", ".caches", "uv")
+	if err := os.MkdirAll(cachesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cachesDir, "wheel.whl"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cachesDir, old, old)
+
+	rep, err := Run(ctx, noPendingCheckouts, Options{
+		Root:   root,
+		Store:  storePath,
+		GitEnv: env,
+		Now:    now,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if dirExists(targetDir) {
+		t.Fatalf("expected idle pool slot target %s to be pruned, rep=%+v", targetDir, rep)
+	}
+	if dirExists(cachesDir) {
+		t.Fatalf("expected expired .caches/uv %s to be pruned, rep=%+v", cachesDir, rep)
+	}
+	if rep.FreedBytes < 8192 {
+		t.Fatalf("FreedBytes = %d, want >= 8192", rep.FreedBytes)
+	}
+}
+
 func TestRunSkipsOnlyLaneWithUncommittedClaim(t *testing.T) {
 	root, storePath, env := initTestRepo(t)
 	laneRoot := filepath.Join(root, ".tillr", "items")

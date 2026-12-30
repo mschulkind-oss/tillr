@@ -342,3 +342,124 @@ func TestQuotaAlarmsIgnoreClosedInactiveProfileAndKeepProbeErrors(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func TestBackendClosedAlarmIgnoredWhenDroppedFromPolicy(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "alarms-dropped.db")
+	s, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(`CREATE TABLE backend_outcomes (terminal_seq INTEGER PRIMARY KEY, class TEXT NOT NULL, closes INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO events (seq, ts, kind, object_type, object_id, payload) VALUES (1, 1000, 'run.finish', 'run', 'run-1', '{"backend":"pi-build","run_id":"run-1","state":"exited","exit_code":1}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO backend_outcomes (terminal_seq, class, closes) VALUES (1, 'infrastructure', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	at := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		// With nil policy or a policy containing pi-build, the alarm is active.
+		gotNil, err := Read(r, at, nil)
+		if err != nil {
+			return err
+		}
+		if len(gotNil) != 1 || gotNil[0].Kind != Closed || gotNil[0].Backend != "pi-build" {
+			t.Fatalf("nil policy alarms = %+v, want backend-closed for pi-build", gotNil)
+		}
+
+		// After switching to a policy that drops pi-build (only agy + agy-build),
+		// the stale backend-closed alarm for pi-build must not be reported.
+		switched := &Policy{
+			Since: at,
+			Backends: map[string]Backend{
+				"agy":       {Reserve: 0.1},
+				"agy-build": {Reserve: 0.1},
+			},
+		}
+		gotSwitched, err := Read(r, at, switched)
+		if err != nil {
+			return err
+		}
+		if len(gotSwitched) != 0 {
+			t.Fatalf("switched policy alarms = %+v, want none when pi-build is dropped", gotSwitched)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiskBudgetDeadlockAlarm(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "alarms-disk-deadlock.db")
+	s, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	if _, err := db.Exec(`INSERT INTO events (seq, ts, kind, object_type, object_id, payload) VALUES (1, 1000, 'drain.worktree-budget-overshoot', 'loop', 'loop', '{"total_bytes":26000000000,"disk_budget_bytes":24000000000,"holding_new_worktrees":true}')`); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+
+	at := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := Read(r, at, nil)
+		if err != nil {
+			return err
+		}
+		if len(got) != 1 || got[0].Kind != DiskBudgetDeadlockAlarm {
+			t.Fatalf("alarms = %+v, want %s", got, DiskBudgetDeadlockAlarm)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Exec(`INSERT INTO events (seq, ts, kind, object_type, object_id, payload) VALUES (2, 2000, 'drain.worktree-budget-overshoot-cleared', 'loop', 'loop', '{"total_bytes":1000,"disk_budget_bytes":24000000000}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := Read(r, at, nil)
+		if err != nil {
+			return err
+		}
+		if len(got) != 0 {
+			t.Fatalf("alarms after clear = %+v, want none", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -162,6 +163,10 @@ func (s *ProcessSteps) CheckPrograms(ctx context.Context, report io.Writer) erro
 			fields := strings.Fields(check.program)
 			if len(fields) == 0 {
 				return Usagef("configuration fault: no %s program", check.name)
+			}
+			if base := filepath.Base(fields[0]); base == "tillr-gate" || base == "tillr-land" || base == "tillr-item" {
+				stepName := strings.ReplaceAll(check.name, " ", "-")
+				return Usagef("configuration fault: %s program %q invokes bare %s without the tillr-loop adapter (use \"tillr-loop %s\" or an adapter implementing %s)", check.name, check.program, base, stepName, stepArgvCheckVersion)
 			}
 			cmd := s.stepCommand(ctx, append(fields, "--help"), nil)
 			cmd.Dir = s.Root

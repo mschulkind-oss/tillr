@@ -367,6 +367,7 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 		}
 	}
 	gcIdlePoolSlotBranches(ctx, root, laneRoots, opts, &rep)
+	gcIdlePoolSlotBuildCaches(ctx, laneRoots, retainAge, cutoff, overWorktreeBudget, opts, &rep, &prunedTotal, withinBudget)
 
 	// 2. Sweep stale/completed per-lane scratch/ directories across .tillr/lanes,
 	// .tillr/items, and any explicit LaneRoot under bounded count and byte caps.
@@ -427,13 +428,27 @@ func Run(ctx context.Context, pending PendingCheckoutReader, opts Options) (Repo
 	}
 
 	// 4. Prune expired or over-budget entries in configured cache directories
-	// (such as cache/tillr/bin and cache/tillr/repo-gate).
-	if len(opts.CacheDirs) > 0 || strings.TrimSpace(opts.CacheHome) != "" || opts.IncludeDefaultCacheDirs {
+	// (such as cache/tillr/bin, cache/tillr/repo-gate, and <laneRoot>/.caches).
+	cacheDirs := append([]CacheDirBudget(nil), opts.CacheDirs...)
+	for _, laneRoot := range laneRoots {
+		laneCacheDir := filepath.Join(laneRoot, ".caches")
+		if info, statErr := os.Lstat(laneCacheDir); statErr == nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir() {
+			cacheDirs = append(cacheDirs, CacheDirBudget{
+				Name:        "lane-caches",
+				Dir:         laneCacheDir,
+				MaxAge:      retainAge,
+				MaxAgeSet:   true,
+				MaxBytes:    DefaultCacheMaxBytes,
+				MaxBytesSet: true,
+			})
+		}
+	}
+	if len(cacheDirs) > 0 || strings.TrimSpace(opts.CacheHome) != "" || opts.IncludeDefaultCacheDirs {
 		if ctx.Err() != nil {
 			return rep, ctx.Err()
 		}
 		cacheOpts := CacheSweepOptions{
-			Dirs:            opts.CacheDirs,
+			Dirs:            cacheDirs,
 			CacheHome:       opts.CacheHome,
 			IncludeDefaults: opts.IncludeDefaultCacheDirs,
 			DryRun:          opts.DryRun,
@@ -1456,9 +1471,7 @@ func recheckLane(ctx context.Context, pending PendingCheckoutReader, opts Option
 	return "", nil
 }
 
-// gcIdlePoolSlotBranches detaches clean, unlinked .pool-lanes/slot-* worktrees
-// and deletes their refs/heads/tillr/* branches without removing the slot dirs.
-func gcIdlePoolSlotBranches(ctx context.Context, root string, laneRoots []string, opts Options, rep *Report) {
+func linkedPoolSlotTargets(laneRoots []string) map[string]bool {
 	linkedTargets := map[string]bool{}
 	for _, laneRoot := range laneRoots {
 		entries, err := os.ReadDir(laneRoot)
@@ -1479,6 +1492,13 @@ func gcIdlePoolSlotBranches(ctx context.Context, root string, laneRoots []string
 			}
 		}
 	}
+	return linkedTargets
+}
+
+// gcIdlePoolSlotBranches detaches clean, unlinked .pool-lanes/slot-* worktrees
+// and deletes their refs/heads/tillr/* branches without removing the slot dirs.
+func gcIdlePoolSlotBranches(ctx context.Context, root string, laneRoots []string, opts Options, rep *Report) {
+	linkedTargets := linkedPoolSlotTargets(laneRoots)
 
 	for _, laneRoot := range laneRoots {
 		poolDir := filepath.Join(laneRoot, ".pool-lanes")
@@ -1527,6 +1547,88 @@ func gcIdlePoolSlotBranches(ctx context.Context, root string, laneRoots []string
 				Reason:  "idle-pool-slot-branch",
 				ModTime: info.ModTime(),
 			})
+		}
+	}
+}
+
+// gcIdlePoolSlotBuildCaches prunes expired or over-budget untracked build cache
+// directories (target, node_modules, .venv) inside idle, unlinked .pool-lanes/slot-*
+// worktrees without removing the git worktrees themselves.
+func gcIdlePoolSlotBuildCaches(
+	ctx context.Context,
+	laneRoots []string,
+	retainAge time.Duration,
+	cutoff time.Time,
+	overWorktreeBudget bool,
+	opts Options,
+	rep *Report,
+	prunedTotal *int,
+	withinBudget func() bool,
+) {
+	linkedTargets := linkedPoolSlotTargets(laneRoots)
+	for _, laneRoot := range laneRoots {
+		poolDir := filepath.Join(laneRoot, ".pool-lanes")
+		entries, err := os.ReadDir(poolDir)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if !strings.HasPrefix(ent.Name(), "slot-") {
+				continue
+			}
+			slotPath := filepath.Join(poolDir, ent.Name())
+			info, err := os.Lstat(slotPath)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				continue
+			}
+			resolved := slotPath
+			if real, err := filepath.EvalSymlinks(slotPath); err == nil {
+				resolved = filepath.Clean(real)
+			}
+			if linkedTargets[resolved] {
+				continue
+			}
+			if opts.HasLiveProcess != nil && opts.HasLiveProcess(slotPath) {
+				continue
+			}
+			for _, sub := range []string{"target", "node_modules", ".venv"} {
+				cacheDir := filepath.Join(slotPath, sub)
+				subInfo, err := os.Lstat(cacheDir)
+				if err != nil || subInfo.Mode()&os.ModeSymlink != 0 || !subInfo.IsDir() {
+					continue
+				}
+				if !overWorktreeBudget && !subInfo.ModTime().Before(cutoff) {
+					noteNextExpiry(&rep.NextExpiry, subInfo.ModTime().Add(retainAge))
+					continue
+				}
+				if err := runGit(ctx, slotPath, opts.GitEnv, "ls-files", "--error-unmatch", sub); err == nil {
+					continue
+				}
+				if !withinBudget() {
+					rep.DeferredCount++
+					continue
+				}
+				bytes := dirBytes(cacheDir)
+				if !opts.DryRun {
+					if err := os.RemoveAll(cacheDir); err != nil {
+						rep.Errors = append(rep.Errors, fmt.Sprintf("removing pool slot cache %s: %v", cacheDir, err))
+						continue
+					}
+				}
+				*prunedTotal++
+				rep.FreedBytes += bytes
+				rep.PrunedCache = append(rep.PrunedCache, Entry{
+					Kind:    "pool-slot-cache",
+					Name:    ent.Name() + "/" + sub,
+					Path:    cacheDir,
+					Reason:  "idle-pool-slot-cache",
+					Bytes:   bytes,
+					ModTime: subInfo.ModTime(),
+				})
+			}
 		}
 	}
 }

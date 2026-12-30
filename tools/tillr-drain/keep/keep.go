@@ -30,6 +30,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -546,6 +547,19 @@ func Keep(
 	clock func() float64,
 	out io.Writer,
 ) error {
+	return keepWithHooks(stop, find, launch, observe, wait, clock, out, nil)
+}
+
+func keepWithHooks(
+	stop <-chan struct{},
+	find func() (*LoopChild, error),
+	launch func() (*LoopChild, error),
+	observe func(*LoopChild) bool,
+	wait func(seconds int) bool,
+	clock func() float64,
+	out io.Writer,
+	onBackoff func(seconds int),
+) error {
 	if clock == nil {
 		start := time.Now()
 		clock = func() float64 { return time.Since(start).Seconds() }
@@ -590,6 +604,9 @@ func Keep(
 		seconds, nextDelay := RestartDelay(delay, elapsed)
 		delay = nextDelay
 		fmt.Fprintf(out, "keeper: loop exited; restart in %ds\n", seconds)
+		if seconds >= 120 && onBackoff != nil {
+			onBackoff(seconds)
+		}
 		if wait(seconds) {
 			return nil
 		}
@@ -830,18 +847,20 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(io.Discard)
 	rootFlag := fs.String("root", cwd, "repository checkout (default: current directory)")
 	stopFlag := fs.Bool("stop", false, "stop only the keeper for this checkout")
+	withLoopFlag := fs.Bool("with-loop", false, "with --stop, also stop the running loop")
 	restartFlag := fs.Bool("restart", false, "build from HEAD before stopping anything, then stand keeper down, stop loop, wait for exit, and restart onto built programs")
 	toolFlag := fs.String("tool", "", "the [tools.<name>] profile the loop runs (forwarded to tillr-drain loop --tool)")
 	scopeLockDirFlag := fs.String("scope-lock-dir", "", "the directory of cooperative [scope] owns leases (forwarded to tillr-drain loop --scope-lock-dir)")
 
 	printUsage := func(w io.Writer) {
-		fmt.Fprintln(w, "usage: tillr-drain keep [--root PATH] [--stop] [--restart] [--tool NAME] [--scope-lock-dir DIR] [-- LOOP_ARGS...]")
+		fmt.Fprintln(w, "usage: tillr-drain keep [--root PATH] [--stop [--with-loop]] [--restart] [--tool NAME] [--scope-lock-dir DIR] [-- LOOP_ARGS...]")
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "Keep the repository's drain alive, without changing any item decision.")
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "options:")
 		fmt.Fprintln(w, "  --root PATH   repository checkout (default: current directory)")
 		fmt.Fprintln(w, "  --stop        stop only the keeper for this checkout")
+		fmt.Fprintln(w, "  --with-loop   with --stop, also stop the running loop")
 		fmt.Fprintln(w, "  --restart     build from HEAD before stopping anything (a failed build stops nothing), then stand keeper down, stop loop, wait for exit, and restart onto built programs")
 		fmt.Fprintln(w, "  --tool NAME   the [tools.<name>] profile the loop runs")
 		fmt.Fprintln(w, "  --scope-lock-dir DIR  the directory of cooperative [scope] owns leases")
@@ -893,6 +912,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "keeper: --stop and --restart cannot be combined")
 		return 2
 	}
+	if *withLoopFlag && !*stopFlag {
+		fmt.Fprintln(stderr, "keeper: --with-loop requires --stop")
+		return 2
+	}
 	if !keeperSupported() {
 		fmt.Fprintln(stderr, "keeper: the keeper needs Linux /proc or Darwin process supervision")
 		return 2
@@ -902,7 +925,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	lockPath := filepath.Join(root, ".tillr", "keeper.lock")
 
 	if *stopFlag {
-		if err := StopKeeper(lockPath, stdout); err != nil {
+		if err := stopKeeper(lockPath, root, *withLoopFlag, stdout); err != nil {
 			fmt.Fprintf(stderr, "keeper: %v\n", err)
 			return 2
 		}
@@ -997,7 +1020,12 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 			if err := recordOperatorStartRequest(root, extra, "operator start (tillr-drain keep)"); err != nil {
 				return nil, err
 			}
+		} else if launches > 0 {
+			recordKeeperEvent(root, extra, "keeper.restart", map[string]any{
+				"attempt": launches,
+			})
 		}
+		reapStaleLockfiles(root, stdout)
 		// A separate session keeps terminal Ctrl-C and --stop away from the
 		// loop. Never terminate or authorize a retry here.
 		attemptExtra := LaunchExtraForAttempt(root, extra, sessionStart, adopted, launches)
@@ -1060,7 +1088,7 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		}
 	}
 
-	err = Keep(
+	err = keepWithHooks(
 		stopCh,
 		findAndRecord,
 		launch,
@@ -1070,12 +1098,141 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		waitFn,
 		nil,
 		stdout,
+		func(seconds int) {
+			fmt.Fprintf(stdout, "keeper: backoff reached %ds; check lockfiles or infrastructure\n", seconds)
+			recordKeeperEvent(root, extra, "keeper.backoff", map[string]any{
+				"delay_seconds": seconds,
+			})
+		},
 	)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "keeper: stopped; loop left running")
+	if pid, _ := FindLoop(root); pid != 0 {
+		fmt.Fprintln(stdout, "keeper: stopped; loop left running")
+	} else {
+		fmt.Fprintln(stdout, "keeper: stopped; no loop running")
+	}
 	return nil
+}
+
+func recordKeeperEvent(root string, extra []string, kind string, payload map[string]any) {
+	dbPath := storePathForLaunch(root, extra)
+	if _, err := os.Stat(dbPath); err != nil {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	s, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		objID := "keeper"
+		_, err := tx.Append(event.Event{
+			Kind:       kind,
+			ObjectType: "keeper",
+			ObjectID:   &objID,
+			Payload:    raw,
+			At:         time.Now().UTC(),
+		})
+		return err
+	})
+}
+
+func reapStaleLockfiles(root string, out io.Writer) {
+	commonDir := filepath.Join(root, ".git")
+	if raw, err := exec.Command("git", "-C", root, "rev-parse", "--git-common-dir").Output(); err == nil {
+		if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+			if !filepath.IsAbs(trimmed) {
+				trimmed = filepath.Join(root, trimmed)
+			}
+			commonDir = filepath.Clean(trimmed)
+		}
+	}
+	candidates := []string{
+		filepath.Join(commonDir, "worktree-registry.lock"),
+		filepath.Join(commonDir, "land.lock"),
+		filepath.Join(root, ".tillr", "loop.lock"),
+	}
+	hostname, _ := os.Hostname()
+	for _, lockPath := range candidates {
+		data, err := os.ReadFile(lockPath)
+		if err != nil {
+			continue
+		}
+		pid, start, host, ok := parseLockMeta(data)
+		if !ok {
+			continue
+		}
+		if host != "" && hostname != "" && host != hostname {
+			continue
+		}
+		if pidAliveForLock(pid, start) {
+			continue
+		}
+		f, err := os.OpenFile(lockPath, os.O_RDWR, 0o644)
+		if err != nil {
+			continue
+		}
+		flockErr := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		_ = f.Close()
+		if flockErr != nil {
+			continue
+		}
+		if err := os.Remove(lockPath); err == nil && out != nil {
+			fmt.Fprintf(out, "keeper: reaped stale lock %s (dead pid %d)\n", lockPath, pid)
+		}
+	}
+}
+
+func parseLockMeta(data []byte) (pid int, start, host string, ok bool) {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return 0, "", "", false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &m); err == nil && m != nil {
+		switch v := m["pid"].(type) {
+		case float64:
+			pid = int(v)
+		case int:
+			pid = v
+		}
+		start, _ = m["starttime"].(string)
+		if start == "" {
+			start, _ = m["start"].(string)
+		}
+		host, _ = m["host"].(string)
+		return pid, start, host, pid > 0
+	}
+	if p, err := strconv.Atoi(trimmed); err == nil && p > 0 {
+		return p, "", "", true
+	}
+	return 0, "", "", false
+}
+
+func pidAliveForLock(pid int, start string) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return err != syscall.ESRCH
+	}
+	if info, ok := Process(pid); ok {
+		if start != "" && info.Start != start {
+			return false
+		}
+		if info.State == "Z" {
+			return false
+		}
+	}
+	return true
 }
 
 func storePathForLaunch(root string, extra []string) string {

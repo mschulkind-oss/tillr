@@ -1755,6 +1755,13 @@ func loopFace(args []string) int {
 	// refusal. Normal startup reports settings as soon as they have been read.
 	if !*check {
 		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
+		if repositorySettings.Push.What != settings.PushNone {
+			if remote, ref, pushErr := drain.CheckPushTarget(context.Background(), *root, repositorySettings.Push); pushErr != nil {
+				fmt.Fprintf(os.Stderr, "loop: warning: push.what=%s but %v\n", repositorySettings.Push.What, pushErr)
+			} else if repositorySettings.Push.Remote == "" || repositorySettings.Push.Ref == "" {
+				fmt.Fprintf(os.Stderr, "loop: push target (from trunk upstream): remote=%q ref=%q\n", remote, ref)
+			}
+		}
 		fmt.Fprintln(os.Stderr, gatePolicy.StartupLine(absent))
 	}
 
@@ -1937,21 +1944,25 @@ func loopFace(args []string) int {
 		return failStartup(drain.Usagef("charter: %v", charterErr))
 	}
 	hooks = setupcheck.ResolveHookArgv(resolvedCharter.CharterDir, hooks)
-	if hooks == nil && defName == definition.GitLeanName {
-		if *gate == "" {
+	if hooks == nil {
+		detail := "tillr-loop adapter default"
+		if defName == definition.GitLeanName {
+			detail = "git-lean default"
+		}
+		if *gate == "" && !explicitSteps["gate"] {
 			*gate = "tillr-loop gate"
 			gateSrc = sourceBuiltinDefault
-			gateDetail = "git-lean default"
+			gateDetail = detail
 		}
-		if *land == "" {
+		if *land == "" && !explicitSteps["land"] {
 			*land = "tillr-loop land"
 			landSrc = sourceBuiltinDefault
-			landDetail = "git-lean default"
+			landDetail = detail
 		}
-		if *verdict == "" {
+		if *verdict == "" && !explicitSteps["verdict"] {
 			*verdict = "tillr-loop verdict"
 			verdictSrc = sourceBuiltinDefault
-			verdictDetail = "git-lean default"
+			verdictDetail = detail
 		}
 	}
 	if hooks == nil && (*gate == "" || *land == "" || *verdict == "") {
@@ -2231,6 +2242,13 @@ func loopFace(args []string) int {
 			fmt.Fprintf(os.Stdout, "{\"schema_migration_required\":%t}\n", checkVersion < store.SchemaVersion)
 		}
 		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
+		if repositorySettings.Push.What != settings.PushNone {
+			if remote, ref, pushErr := drain.CheckPushTarget(context.Background(), *root, repositorySettings.Push); pushErr != nil {
+				fmt.Fprintf(os.Stderr, "loop: warning: push.what=%s but %v\n", repositorySettings.Push.What, pushErr)
+			} else if repositorySettings.Push.Remote == "" || repositorySettings.Push.Ref == "" {
+				fmt.Fprintf(os.Stderr, "loop: push target (from trunk upstream): remote=%q ref=%q\n", remote, ref)
+			}
+		}
 		if policyLine != "" {
 			fmt.Fprintln(os.Stderr, policyLine)
 		}
