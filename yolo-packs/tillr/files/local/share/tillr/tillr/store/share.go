@@ -197,7 +197,7 @@ func openSharedWritable(ctx context.Context, path string, create, migrate bool, 
 		if !changed && info != nil && e.file != nil && os.SameFile(info, e.file) {
 			s := e.lease()
 			if migrate {
-				if err := e.migrateLease(ctx, s); err != nil {
+				if err := e.migrateLease(ctx, s, cfg.guardActiveOwner); err != nil {
 					e.refs--
 					return nil, err
 				}
@@ -223,19 +223,18 @@ func openSharedWritable(ctx context.Context, path string, create, migrate bool, 
 
 // migrateLease migrates the entry's store if this program's schema is not applied yet;
 // the entry's first migration is the only one unless a registration changes the schema.
-func (e *sharedEntry) migrateLease(ctx context.Context, s *Store) error {
+func (e *sharedEntry) migrateLease(ctx context.Context, s *Store, guardActiveOwner bool) error {
 	digest := schemaDigest()
 	if e.migrated == digest {
+		s.atCurrentSchema = true
 		return nil
 	}
 	trace := startSQLiteTrace(s.path, "open")
-	current, err := s.schemaCurrent(ctx, digest, trace)
-	if err == nil && !current {
-		err = s.migrate(ctx, digest)
-	}
+	err := s.ensureMigrated(ctx, guardActiveOwner, trace)
 	trace.finish(err)
 	if err == nil {
 		e.migrated = digest
+		e.proto.atCurrentSchema = true
 	}
 	return err
 }

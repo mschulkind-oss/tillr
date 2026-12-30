@@ -1282,9 +1282,9 @@ func recordOperatorStartRequest(root string, extra []string, why string) error {
 		// a tillr schema) have no restart log to append to.
 		return nil
 	}
-	if version, verr := s.SchemaVersion(); verr == nil && version < store.SchemaVersion {
+	if version, verr := s.SchemaVersion(); verr == nil && (version < 1 || version > store.SchemaVersion) {
 		s.Close()
-		return fmt.Errorf("the store %s: schema version %d is older than binary schema version %d", storePath, version, store.SchemaVersion)
+		return fmt.Errorf("the store %s: schema version %d is outside supported range 1..%d", storePath, version, store.SchemaVersion)
 	}
 	var hasEventsTable bool
 	var alreadyPending bool

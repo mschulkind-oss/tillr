@@ -22,6 +22,7 @@ type openConfig struct {
 	readConns           int
 	owner               bool // the checkpoint owner's own connections (ownerConnections)
 	private             bool // connections of this handle alone (WithPrivateConnections)
+	guardActiveOwner    bool // refuse to migrate an older schema while a checkpoint owner runs
 }
 
 // OpenOption configures one store handle, including its read-only sidecar.

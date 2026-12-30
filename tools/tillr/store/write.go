@@ -49,11 +49,12 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // counterpart of Reader — a utility writes and reads its own rows through these two
 // and never opens the database itself.
 type Tx struct {
-	ctx       context.Context
-	tx        *sql.Tx
-	storePath string
-	events    *eventCache
-	notify    txNotifyState
+	ctx             context.Context
+	tx              *sql.Tx
+	storePath       string
+	events          *eventCache
+	notify          txNotifyState
+	atCurrentSchema bool
 }
 
 type writeObserverKey struct{}
@@ -161,7 +162,7 @@ func (s *Store) writeTxOnce(ctx context.Context, trace *sqliteTraceSpan, queue *
 	// Rollback after a successful commit answers ErrTxDone, which is the state the
 	// transaction is already in; the commit's own error is the one reported.
 	defer tx.Rollback()
-	if err := fn(&Tx{ctx: ctx, tx: tx, storePath: s.path, events: s.events}); err != nil {
+	if err := fn(&Tx{ctx: ctx, tx: tx, storePath: s.path, events: s.events, atCurrentSchema: s.atCurrentSchema}); err != nil {
 		return isRetryableWriteErr(err), err
 	}
 	if err := tx.Commit(); err != nil {
@@ -181,9 +182,22 @@ func (t *Tx) Append(e event.Event) (seq int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, hook := range appendHooks() {
-		if err := hook(t, e, seq); err != nil {
-			return 0, fmt.Errorf("store: projecting appended %q event: %w", e.Kind, err)
+	if hooks := appendHooks(); len(hooks) > 0 {
+		if !t.atCurrentSchema {
+			version, verr := schemaVersion(t.ctx, t.tx)
+			if verr != nil {
+				return 0, verr
+			}
+			if version >= SchemaVersion {
+				t.atCurrentSchema = true
+			}
+		}
+		if t.atCurrentSchema {
+			for _, hook := range hooks {
+				if err := hook(t, e, seq); err != nil {
+					return 0, fmt.Errorf("store: projecting appended %q event: %w", e.Kind, err)
+				}
+			}
 		}
 	}
 	t.notify.appended = append(t.notify.appended, appendedEvent{ev: e, seq: seq})

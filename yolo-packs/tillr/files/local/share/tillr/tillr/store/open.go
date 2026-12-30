@@ -53,6 +53,10 @@ type Store struct {
 	// writerKey is the canonical path this handle's own writable connection was counted
 	// under (share.go); empty when it was not counted.
 	writerKey string
+	// atCurrentSchema is true when this handle knows the store has reached SchemaVersion
+	// (either migrated by this open or observed in a transaction), so Append can skip the
+	// schema_migrations query.
+	atCurrentSchema bool
 }
 
 // Open opens the store at path and selects SQLite's write-ahead log (WAL), so
@@ -136,6 +140,7 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 	} else if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
+	cfg.guardActiveOwner = !create && migrate
 	if !cfg.owner && !cfg.private && !cfg.preserveJournalMode {
 		return openSharedWritable(ctx, path, create, migrate, cfg)
 	}
@@ -215,19 +220,44 @@ func openWritable(ctx context.Context, path string, migrate bool, cfg openConfig
 		}
 	}
 	if migrate {
-		// Reading whether the schema is current takes no write lock; only a store that
-		// still needs this program's migration asks for one (schemaCurrent).
-		digest := schemaDigest()
-		current, err := s.schemaCurrent(ctx, digest, trace)
-		if err == nil && !current {
-			err = s.migrate(ctx, digest)
-		}
-		if err != nil {
+		if err := s.ensureMigrated(ctx, cfg.guardActiveOwner, trace); err != nil {
 			s.release(nil)
 			return nil, err
 		}
 	}
 	return s, nil
+}
+
+// ensureMigrated checks whether the store already has this program's schema applied and,
+// when it does not, runs migrate. When guardActiveOwner is true (OpenMigrated), it
+// refuses to migrate an older-schema store while a checkpoint owner (active drain loop)
+// holds the store.
+func (s *Store) ensureMigrated(ctx context.Context, guardActiveOwner bool, trace *sqliteTraceSpan) error {
+	// Reading whether the schema is current takes no write lock; only a store that
+	// still needs this program's migration asks for one (schemaCurrent).
+	digest := schemaDigest()
+	current, version, err := s.schemaCurrentVersion(ctx, digest, trace)
+	if err != nil {
+		return err
+	}
+	if current {
+		s.atCurrentSchema = true
+		return nil
+	}
+	if guardActiveOwner && version < SchemaVersion {
+		running, ownerErr := OwnerRunning(s.path)
+		if ownerErr != nil {
+			return ownerErr
+		}
+		if running {
+			return fmt.Errorf("store: schema version %d is older than supported version %d while an active loop owns %s: %w", version, SchemaVersion, s.path, ErrOwnerRunning)
+		}
+	}
+	if err := s.migrate(ctx, digest, guardActiveOwner); err != nil {
+		return err
+	}
+	s.atCurrentSchema = true
+	return nil
 }
 
 // schemaCurrent answers whether this store has already applied exactly the schema this
@@ -249,6 +279,11 @@ func openWritable(ctx context.Context, path string, migrate bool, cfg openConfig
 // record migrate leaves: the meta row named by this program's schema digest. A store
 // newer than this program is refused here exactly as migrate refuses it.
 func (s *Store) schemaCurrent(ctx context.Context, digest string, trace *sqliteTraceSpan) (current bool, err error) {
+	current, _, err = s.schemaCurrentVersion(ctx, digest, trace)
+	return current, err
+}
+
+func (s *Store) schemaCurrentVersion(ctx context.Context, digest string, trace *sqliteTraceSpan) (current bool, version int, err error) {
 	trace.record("schema-current.begin", nil)
 	defer func() { trace.record("schema-current.end", err) }()
 	err = s.ReadTx(ctx, func(r *Reader) error {
@@ -259,10 +294,11 @@ func (s *Store) schemaCurrent(ctx context.Context, digest string, trace *sqliteT
 		if tables != 2 {
 			return nil
 		}
-		version, err := schemaVersion(ctx, r.q)
+		v, err := schemaVersion(ctx, r.q)
 		if err != nil {
 			return err
 		}
+		version = v
 		if version > SchemaVersion {
 			return fmt.Errorf("store: schema version %d is newer than supported version %d", version, SchemaVersion)
 		}
@@ -270,7 +306,7 @@ func (s *Store) schemaCurrent(ctx context.Context, digest string, trace *sqliteT
 		current = applied
 		return err
 	})
-	return current, err
+	return current, version, err
 }
 
 // schemaApplied answers whether this program's schema (digest) was applied to the schema
@@ -719,7 +755,7 @@ func (s *Store) WriteMeta(key, value string) error {
 // It runs only when schemaCurrent found this program's schema unapplied, and it records the
 // applied schema (appliedSchemaKey) in the same transaction, so the next open is a read.
 // A second migrator that waited here finds the record and applies nothing.
-func (s *Store) migrate(ctx context.Context, digest string) (result error) {
+func (s *Store) migrate(ctx context.Context, digest string, guardActiveOwner bool) (result error) {
 	trace := startSQLiteTrace(s.path, "migrate")
 	defer func() { trace.finish(result) }()
 	conn, err := s.db.Conn(ctx)
@@ -738,6 +774,32 @@ func (s *Store) migrate(ctx context.Context, digest string) (result error) {
 			trace.record("schema.already-applied", nil)
 			conn.ExecContext(ctx, `ROLLBACK`)
 			return nil
+		}
+	}
+	if guardActiveOwner {
+		var smExists int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'`).Scan(&smExists); err != nil {
+			conn.ExecContext(ctx, `ROLLBACK`)
+			return fmt.Errorf("store: checking schema compatibility: %w", err)
+		}
+		version := 0
+		if smExists != 0 {
+			version, err = schemaVersion(ctx, conn)
+			if err != nil {
+				conn.ExecContext(ctx, `ROLLBACK`)
+				return err
+			}
+		}
+		if version < SchemaVersion {
+			running, ownerErr := OwnerRunning(s.path)
+			if ownerErr != nil {
+				conn.ExecContext(ctx, `ROLLBACK`)
+				return ownerErr
+			}
+			if running {
+				conn.ExecContext(ctx, `ROLLBACK`)
+				return fmt.Errorf("store: schema version %d is older than supported version %d while an active loop owns %s: %w", version, SchemaVersion, s.path, ErrOwnerRunning)
+			}
 		}
 	}
 	trace.record("schema.begin", nil)
