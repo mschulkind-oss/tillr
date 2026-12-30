@@ -262,6 +262,9 @@ scheduler, `statusline`, and `why --summary`; add attributable phase spans aroun
 `pass.go:4371`, then use an indexed event-delta active frontier. Track `idle-ready slot-seconds`.
 Acceptance requires reader agreement at one ledger revision and a gate test showing planning p99
 below 1,000 ms at 10× terminal history, with accounted plan spans and tested idle-ready slot-seconds.
+Live consumer stores confirm the urgency: a 1.18 GB `state.db` (451k+ events, 407k accrued in 48h)
+already drives `plan` to 131s (217s/pass) and `tillr-drain why` to 4m30s, while `tillr-store compact --retain-days 0`
+frees only 12% because recent `active_item` and retained events dominate.
 
 **Value delivered:** The loop and its read commands remain responsive under load. **Why here:** The operator-facing state contract comes first so performance work can preserve the same answers. **Exit cutoff:** Fence WAL checkpoints around `closed_backend_probe.go`, fix `withPollReaderMode` starvation, use a planning `ReadTx`, and measure then address the remaining `plan` and `why` hot paths.
 
@@ -326,6 +329,8 @@ below 1,000 ms at 10× terminal history, with accounted plan spans and tested id
 | **`tillr-view statusline` latency & `--ansi --width`** | High (`triaged`) | `tools/tillr-view/` | Eliminate 3–6s `tillr-view statusline` startup latency (lazy schema/buildstamp) and add native `--ansi --width` mode. | `N1` |
 | **Cross-repo concurrent `tillr-run` PSI throttling & host lane coordination** | **High / P1** (`triaged`) | `tools/tillr-drain/internal/aimd/`, `tools/tillr-drain/drain/` | Wire existing `/proc/pressure/cpu` PSI readings into `tillr-drain` dispatch backoff when host CPU pressure or load spikes, and coordinate cross-repo lane budgets and cgroup CPU weights with `yolo-jail`. | `H6` |
 | **Fix `tillr-watch` 217% CPU spin & move watchers/drains to batch scheduling** | **High / P1** (`triaged`) | `tools/tillr-watch/` (`wake.go`) + `tools/tillr-drain/` | Eliminate the busy spin in `tillr-watch wait` and run `tillr-watch`, `tillr-drain`, and background watchers at batch/low priority (`NI=15` / `SCHED_BATCH` / `ionice -c 3`) so they never preempt interactive sessions. | `H6` |
+| **Replace wall-clock gate budgets and timeouts with CPU-time or progress-based checks** | **High / P1** (`triaged`) | `tools/tillr-gate/run.go`, `tools/tillr-gate/checkdecl/checkdecl.go` | Replace wall-clock `over_budget_ms` (`DurationMS - BudgetMS`) and hard wall-clock `timeout_ms` enforcement on `heavy`/`live` checks with load-invariant CPU-time (`cpu_time_ms` / `cpu_budget_ms`) and progress/liveness-based stall detection so CPU contention under multi-lane drains does not record defect overruns or kill working after-merge heavy proofs into `unknown` / `heavy-fault`. | `H6` |
+| **Live pack-upgrade schema skew, older-schema restart handoffs & store-migration guard** | **High / P1** (`triaged`) | `tools/tillr/store/`, `tools/tillr-drain/restart/`, `tools/tillr-watch/` | Running loops now stop instead of writing `settle-failed` holds on `schema version N is newer than supported version M`. Remaining work: land `D-RSC1`/`D-RSC2` ([older-schema restart handoffs](design/restart-older-schema-compatibility.md)) and guard non-loop `OpenMigrated` callers (such as `tillr-watch`) from migrating a store out from under an older active loop lease. | `R6`, `H8` |
 
 ## Milestone 4 — Randomized Fault-Injection DST & Transcript Review
 
@@ -506,12 +511,6 @@ Eighth: these report what sections 3 and 4 repair.
   to gate on load-invariant CPU time / per-check `budget_ms` rather than raw `wall_ms` (which
   false-positives under concurrent lanes in consumer repos), and clarify consumer-repo triage
   routing when a core watch rule fires.
-- Replace wall-clock `over_budget_ms` (`DurationMS - BudgetMS`) and hard wall-clock `timeout_ms`
-  enforcement on `heavy`/`live` checks in [`tools/tillr-gate/run.go`](../tools/tillr-gate/run.go)
-  and [`tools/tillr-gate/checkdecl/checkdecl.go`](../tools/tillr-gate/checkdecl/checkdecl.go) with
-  load-invariant CPU-time (`cpu_time_ms` / `cpu_budget_ms`) and progress/liveness-based stall
-  detection so CPU contention under multi-lane drains does not record defect overruns or kill
-  working after-merge heavy proofs into `unknown` / `heavy-fault`. *(high priority)*
 - Fix `watch.alert.escalated` `remedy_command` in
   [`tools/tillr-drain/internal/alertroute/auto_item.go`](../tools/tillr-drain/internal/alertroute/auto_item.go)
   (currently suggests `tillr watch show <id>`, which fails with `unknown face "show"`) so it
@@ -1797,7 +1796,6 @@ Last because it changes how tillr is delivered and nothing about what it does.
 | :--- | :--- | :--- | :--- | :--- |
 | **Graduation write-fence catch-22** | **Normal / P2** (doc-graduation holds) | `tools/tillr-drain/internal/boundary/` | Widen graduation write fences so design-to-reference graduations do not wedge after their linked design is `BUILT` or terminal. | `H2` |
 | **Zero-relaunch `tillr` pack upgrade blocked by non-binary pack surfaces (`files`, `skills`)** | Normal (`triaged`) | `yolo-packs/tillr/` + `tools/tillr/setupcheck/` | Embed/self-extract or trim remaining non-binary pack surfaces (`files`, `skills`) so `yolo pack upgrade tillr` activates completely live without requiring a jail relaunch (paired with `yolo-jail` hot-activation support). | `H8` |
-| **Live pack-upgrade schema skew, older-schema restart handoffs & store-migration guard** | **High / P1** (`triaged`) | `tools/tillr/store/`, `tools/tillr-drain/restart/`, `tools/tillr-watch/` | Running loops now stop instead of writing `settle-failed` holds on `schema version N is newer than supported version M`. Remaining work: land `D-RSC1`/`D-RSC2` ([older-schema restart handoffs](design/restart-older-schema-compatibility.md)) and guard non-loop `OpenMigrated` callers (such as `tillr-watch`) from migrating a store out from under an older active loop lease. | `R6`, `H8` |
 
 #### Consumer feature follow-ups (Milestone 10)
 
