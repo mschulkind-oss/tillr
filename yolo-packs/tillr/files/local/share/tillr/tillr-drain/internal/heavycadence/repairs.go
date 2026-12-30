@@ -211,6 +211,9 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 			if _, err := item.ApplyFiledAsRepair(ctx, tx, env, drainmodel.Utility, cutoffadmission.RepairHeavyCheck); err != nil {
 				return err
 			}
+			if _, err := item.PlaceWhy(ctx, tx, itemID, item.Destination{To: "first"}, in.Now.UTC(), drainmodel.Utility, "tillr-drain", item.PlaceBlockerToFront); err != nil {
+				return err
+			}
 			if in.Reportf != nil {
 				in.Reportf("loop: filed best-effort heavy repair %s for %s at %s\n", itemID, strings.Join(sc.Checks, ", "), short)
 			}

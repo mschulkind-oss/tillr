@@ -117,6 +117,9 @@ func readStored(r *store.Reader, id, root string, allowMissingDesignDoc bool) (r
 	if err := addFollowupFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := addGraphRevisionRejectionFields(r, id, fields); err != nil {
+		return record.Envelope{}, err
+	}
 	return envelopeOf(RecordKind, "item-"+id, updatedAt, fields)
 }
 
@@ -773,23 +776,30 @@ func readUnacknowledgedNoticesIfPresent(r *store.Reader, dependentDoc string) ([
 // intake door in words alongside the stored fields.
 func FormatShowText(env record.Envelope) (string, error) {
 	var payload struct {
-		ItemID            string                 `json:"item_id"`
-		Title             string                 `json:"title"`
-		State             string                 `json:"state"`
-		IntakeSource      string                 `json:"intake_source"`
-		Place             int                    `json:"place"`
-		Seat              string                 `json:"seat"`
-		Workflow          string                 `json:"workflow"`
-		SelectedWorkflow  string                 `json:"selected_workflow"`
-		DesignDoc         string                 `json:"design_doc"`
-		BodyRef           string                 `json:"body_ref"`
-		FiledBy           string                 `json:"filed_by"`
-		BlockedBy         []string               `json:"blocked_by"`
-		After             []string               `json:"after"`
-		UpdatedAt         string                 `json:"updated_at"`
-		Criteria          []criterion            `json:"criteria"`
-		Questions         []Question             `json:"questions"`
-		DependencyNotices []DocumentChangeNotice `json:"dependency_notices"`
+		ItemID                  string                 `json:"item_id"`
+		Title                   string                 `json:"title"`
+		State                   string                 `json:"state"`
+		IntakeSource            string                 `json:"intake_source"`
+		Place                   int                    `json:"place"`
+		Seat                    string                 `json:"seat"`
+		Workflow                string                 `json:"workflow"`
+		SelectedWorkflow        string                 `json:"selected_workflow"`
+		DesignDoc               string                 `json:"design_doc"`
+		BodyRef                 string                 `json:"body_ref"`
+		FiledBy                 string                 `json:"filed_by"`
+		BlockedBy               []string               `json:"blocked_by"`
+		After                   []string               `json:"after"`
+		UpdatedAt               string                 `json:"updated_at"`
+		Criteria                []criterion            `json:"criteria"`
+		Questions               []Question             `json:"questions"`
+		DependencyNotices       []DocumentChangeNotice `json:"dependency_notices"`
+		GraphRevisionRejections []struct {
+			ProposingNode string `json:"proposing_node"`
+			Target        string `json:"target"`
+			Workflow      string `json:"workflow"`
+			Rule          string `json:"rule"`
+			Detail        string `json:"detail"`
+		} `json:"graph_revision_rejections"`
 	}
 	if err := json.Unmarshal(env.Payload, &payload); err != nil {
 		return "", Internalf("decoding item record: %v", err)
@@ -858,8 +868,52 @@ func FormatShowText(env record.Envelope) (string, error) {
 		}
 		fmt.Fprintf(&b, "Notice: dependency %s changed at %s\n", n.DependencyDoc, shortSHA)
 	}
+	for _, r := range payload.GraphRevisionRejections {
+		fmt.Fprintf(&b, "Graph revision rejected (%s): node=%s target=%s workflow=%s: %s\n", r.Rule, r.ProposingNode, r.Target, r.Workflow, r.Detail)
+	}
 	if payload.UpdatedAt != "" {
 		fmt.Fprintf(&b, "Updated: %s\n", payload.UpdatedAt)
 	}
 	return b.String(), nil
+}
+
+func addGraphRevisionRejectionFields(r *store.Reader, id string, fields map[string]json.RawMessage) error {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='graph_revisions')`).Scan(&exists); err != nil {
+		return Internalf("checking graph_revisions table: %v", err)
+	}
+	if !exists {
+		return nil
+	}
+	rows, err := r.Query(`SELECT proposing_node, target, workflow, rule, detail FROM graph_revisions WHERE item_id=? AND rule != '' ORDER BY revision_id`, id)
+	if err != nil {
+		return Internalf("reading graph_revisions for %s: %v", id, err)
+	}
+	defer rows.Close()
+	type rejection struct {
+		ProposingNode string `json:"proposing_node"`
+		Target        string `json:"target"`
+		Workflow      string `json:"workflow"`
+		Rule          string `json:"rule"`
+		Detail        string `json:"detail"`
+	}
+	var out []rejection
+	for rows.Next() {
+		var item rejection
+		if err := rows.Scan(&item.ProposingNode, &item.Target, &item.Workflow, &item.Rule, &item.Detail); err != nil {
+			return Internalf("scanning graph_revisions for %s: %v", id, err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return Internalf("iterating graph_revisions for %s: %v", id, err)
+	}
+	if len(out) > 0 {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		fields["graph_revision_rejections"] = raw
+	}
+	return nil
 }

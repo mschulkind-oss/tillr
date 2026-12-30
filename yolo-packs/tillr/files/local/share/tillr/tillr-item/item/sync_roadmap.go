@@ -74,10 +74,24 @@ func roadmapLink(file, target string) string {
 
 // skippedOpenRoadmapEntries accounts for active roadmap prose that cannot become an item and
 // for links that explicitly suppress planning with planning-actions: none. It is diagnostic only.
-func skippedOpenRoadmapEntries(docs []SyncDocument, selected []string) []SyncSkippedRoadmapEntry {
+func skippedOpenRoadmapEntries(docs []SyncDocument, blocks []syncBlock, selected []string) []SyncSkippedRoadmapEntry {
 	byPath := make(map[string]SyncDocument, len(docs))
 	for _, doc := range docs {
 		byPath[doc.Path] = doc
+	}
+	blockLines := make(map[string]map[int]bool)
+	for _, b := range blocks {
+		lines := blockLines[b.file]
+		if lines == nil {
+			lines = make(map[int]bool)
+			blockLines[b.file] = lines
+		}
+		for ln := b.line; ln < b.directiveEnd; ln++ {
+			lines[ln] = true
+		}
+		for _, ln := range b.criterionLines {
+			lines[ln] = true
+		}
 	}
 	var out []SyncSkippedRoadmapEntry
 	for _, doc := range docs {
@@ -85,8 +99,20 @@ func skippedOpenRoadmapEntries(docs []SyncDocument, selected []string) []SyncSki
 			continue
 		}
 		heading := ""
+		inBlock := false
+		docBlockLines := blockLines[doc.Path]
 		roadmapSections(doc, func(line int, text string, parked, excluded bool) {
+			trimmed := strings.TrimSpace(text)
+			if strings.HasPrefix(trimmed, "<!-- tillr: item") && !strings.Contains(trimmed, "<!-- /tillr: item -->") {
+				inBlock = true
+				return
+			}
+			if strings.Contains(trimmed, "<!-- /tillr: item -->") {
+				inBlock = false
+				return
+			}
 			if h := headingLine.FindStringSubmatch(text); h != nil {
+				inBlock = false
 				depth := len(h[1])
 				title := strings.TrimSpace(strings.TrimRight(h[2], "#"))
 				if depth == 2 {
@@ -96,7 +122,10 @@ func skippedOpenRoadmapEntries(docs []SyncDocument, selected []string) []SyncSki
 				}
 				return
 			}
-			if parked || excluded || !listMarker.MatchString(strings.TrimSpace(text)) {
+			if inBlock || docBlockLines[line] {
+				return
+			}
+			if parked || excluded || !listMarker.MatchString(trimmed) {
 				return
 			}
 			leading := len(text) - len(strings.TrimLeft(text, " \t"))

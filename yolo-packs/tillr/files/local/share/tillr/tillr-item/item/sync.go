@@ -920,7 +920,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	}
 	blocks = roadmapBlocks(inScopeDocuments, blocks, in.Roadmaps)
 	report.Blocks = len(blocks)
-	report.SkippedRoadmapEntries = skippedOpenRoadmapEntries(inScopeDocuments, in.Roadmaps)
+	report.SkippedRoadmapEntries = skippedOpenRoadmapEntries(inScopeDocuments, blocks, in.Roadmaps)
 
 	// One id, one block, across every document: two blocks with one id are two definitions
 	// of one item, and neither file can be trusted to be the one meant.

@@ -361,12 +361,14 @@ while :; do
     fi
     ending_done=1
     if [ "$ending_on" -eq 1 ] && ! "$ending_guard" satisfied; then ending_done=0; fi
+    wait_done=1
+    if "$ending_guard" incomplete-wait "$turn_out"; then wait_done=0; fi
     audit_done=1
     if [ -n "$audit_cycle" ]; then
         audit_check
         audit_done=$audit_ok
     fi
-    if [ "$ending_done" -eq 1 ] && [ "$audit_done" -eq 1 ]; then break; fi
+    if [ "$ending_done" -eq 1 ] && [ "$wait_done" -eq 1 ] && [ "$audit_done" -eq 1 ]; then break; fi
     if [ -n "${TILLR_PAUSE_REQUEST:-}" ] && [ -e "$TILLR_PAUSE_REQUEST" ]; then break; fi
     if [ "$nudges" -ge "$max_nudges" ]; then
         capped=1
@@ -377,6 +379,9 @@ while :; do
     nudges=$((nudges + 1))
     : >"$nudge_file"
     if [ "$ending_done" -eq 0 ]; then "$ending_guard" nudge >>"$nudge_file"; fi
+    if [ "$wait_done" -eq 0 ]; then
+        printf '\n## Background command still running\n\nYour previous turn ended with `RESULT: done` while stating that a background command or test is still running. Wait for all background commands to finish and verify their results before ending with `RESULT: done`.\n' >>"$nudge_file"
+    fi
     if [ "$audit_done" -eq 0 ]; then audit_nudge >>"$nudge_file"; fi
     turn_prompt=$nudge_file
 done

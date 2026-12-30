@@ -171,8 +171,10 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		innerPath, origin, err := setupcheck.ResolveWorkflow(l.cfg.Root, p.Workflow)
 		if err != nil {
 			refuse("proposal-workflow-untracked", err)
-		} else if _, err := setupcheck.CheckWorkflowGitTracked(l.cfg.Root, innerPath, origin); err != nil {
-			refuse("proposal-workflow-untracked", err)
+		} else if !l.nonLanding {
+			if _, err := setupcheck.CheckWorkflowGitTracked(l.cfg.Root, innerPath, origin); err != nil {
+				refuse("proposal-workflow-untracked", err)
+			}
 		}
 		if rule == "" {
 			inner, err := expandWorkflow(l.cfg.Root, innerPath, l.cfg.Policy, map[string]bool{}, p.Args, nil)
@@ -243,6 +245,7 @@ func (l *Loop) settleProposal(tx *store.Tx, d *Decision, artifacts []nodeArtifac
 		return err
 	}
 	if rule != "" {
+		l.reportf("loop: %s %s graph proposal for %s (%s) refused (%s): %s\n", d.ItemID, stage.ID, p.Target, p.Workflow, rule, detail)
 		return nil
 	}
 	// Compatibility review is removed only from the execution graph. Keep that

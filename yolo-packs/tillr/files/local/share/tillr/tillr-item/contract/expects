@@ -30,3 +30,4 @@ event tillr-drain drain.refusal
 event tillr-drain drain.gate-verdict
 event tillr-gate gate.verdict
 table tillr-drain drain_runtime_config
+table tillr-drain graph_revisions

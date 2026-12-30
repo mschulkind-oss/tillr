@@ -40,7 +40,7 @@ func checkStateReceipt(r *store.Reader, lc definition.Lifecycle, id, from, to st
 	}
 	kind, value, ok := strings.Cut(receipt.ResolvesVia, ":")
 	if !ok || strings.TrimSpace(value) == "" {
-		return Usagef("--resolves-via needs item:<id>, commit:<sha>, or doc:<path>")
+		return Usagef("--resolves-via needs item:<id>, commit:<sha>, doc:<path>, or artifacts:<dir>")
 	}
 	switch kind {
 	case "item":
@@ -58,10 +58,10 @@ func checkStateReceipt(r *store.Reader, lc definition.Lifecycle, id, from, to st
 		if !commitPointerShape.MatchString(value) {
 			return Usagef("--resolves-via commit pointer needs a hexadecimal SHA")
 		}
-	case "doc":
-		// Document and commit pointers are evidence references, not local existence probes.
+	case "doc", "artifacts":
+		// Document, artifact-dir, and commit pointers are evidence references, not local existence probes.
 	default:
-		return Usagef("--resolves-via needs item:<id>, commit:<sha>, or doc:<path>")
+		return Usagef("--resolves-via needs item:<id>, commit:<sha>, doc:<path>, or artifacts:<dir>")
 	}
 	return nil
 }

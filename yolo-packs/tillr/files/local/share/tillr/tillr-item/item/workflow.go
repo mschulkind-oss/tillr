@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr/setupcheck"
 )
@@ -45,4 +47,48 @@ func ResolveWorkflowsDir() (string, error) {
 // it came from the repository or its charter.
 func ResolveWorkflowFile(root, ref string) (string, bool, error) {
 	return setupcheck.ResolveWorkflowFile(root, ref)
+}
+
+// ResolveCharterDefaultWorkflow resolves the highest-versioned workflow matching
+// <charter>@v<N> (or the sole workflow in the charter's workflows/ directory)
+// for a non-landing charter store when [workflows.default] is unset.
+func ResolveCharterDefaultWorkflow(root, charter string) (string, bool) {
+	if charter == "" {
+		return "", false
+	}
+	res, err := setupcheck.ResolveCharterRef(root, charter)
+	if err != nil || !res.Configured || res.CharterDir == "" {
+		return "", false
+	}
+	entries, err := os.ReadDir(filepath.Join(res.CharterDir, "workflows"))
+	if err != nil {
+		return "", false
+	}
+	var all []string
+	bestVer := 0
+	bestMatch := ""
+	prefix := charter + "@v"
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		ref := strings.TrimSuffix(entry.Name(), ".json")
+		if !WorkflowRefValid(ref) {
+			continue
+		}
+		all = append(all, ref)
+		if rest, ok := strings.CutPrefix(ref, prefix); ok {
+			if v, err := strconv.Atoi(rest); err == nil && v > bestVer {
+				bestVer = v
+				bestMatch = ref
+			}
+		}
+	}
+	if bestMatch != "" {
+		return bestMatch, true
+	}
+	if len(all) == 1 {
+		return all[0], true
+	}
+	return "", false
 }

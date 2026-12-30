@@ -1415,7 +1415,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	if s != nil {
 		refused := preflightRefused(sideDutyDir, payload.State, payload.EndCause, payload.ExitCode) ||
-			sessionIDCollisionLaunch(payload.State, payload.EndCause, payload.ExitCode, payload.StderrTail)
+			sessionIDCollisionLaunch(payload.State, payload.EndCause, payload.ExitCode, payload.StderrTail) ||
+			wallTimedOut(payload.State, payload.EndCause, payload.ExitCode)
 		if len(req.Command) > 0 {
 			recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr, refused, req.Command[0])
 		} else {

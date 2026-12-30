@@ -138,7 +138,16 @@ func stderrSummary(tail string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	if len(lines) > maxLines {
+	var fatal []string
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		if strings.Contains(line, "FATAL ERROR:") || strings.Contains(lower, "heap out of memory") || strings.Contains(lower, "out of memory") {
+			fatal = append(fatal, line)
+		}
+	}
+	if len(fatal) > 0 {
+		lines = fatal
+	} else if len(lines) > maxLines {
 		lines = lines[len(lines)-maxLines:]
 	}
 	const sep = " | "

@@ -262,15 +262,22 @@ func initFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, openFailure(err)
 	}
 	defer s.Close()
+	var setDef definition.Definition
 	if setDefinition {
-		if _, err := definition.Set(ctx, s, content); err != nil {
+		rec, err := definition.Set(ctx, s, content)
+		if err != nil {
 			return record.Envelope{}, definitionFailure(err)
 		}
+		setDef = rec.Parsed
 	}
 	env, code := describe(s, "init")
 	if code == record.ExitOK {
 		// stderr, not the JSON record: the record is the store's contract and stays as it was.
-		fmt.Fprintf(os.Stderr, initNextSteps, *path)
+		if setDefinition && setDef.Completes == "hook" {
+			fmt.Fprintf(os.Stderr, initHookNextSteps, *path, setDef.Name)
+		} else {
+			fmt.Fprintf(os.Stderr, initNextSteps, *path)
+		}
 	}
 	return env, code
 }
@@ -279,6 +286,9 @@ func initFace(args []string) (record.Envelope, int) {
 // new store is used through first, with the store path filled in.
 const initNextSteps = "next: tillr-item sync --store %[1]s --root <repo> imports the repository's item blocks; " +
 	"tillr-item idea --store %[1]s --root <repo> --to last saves an idea\n"
+
+const initHookNextSteps = "next: tillr item request --store %[1]s --root <repo> --title \"<title>\" --body \"<details>\" files an item; " +
+	"tillr drain loop --store %[1]s --root <repo> --charter %[2]s runs it\n"
 
 // seedFace imports a record bundle into a fixture store. Seeding a live store is the
 // one mistake that cannot be undone, so the refusal is exit 2 and nothing is written.

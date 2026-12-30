@@ -154,7 +154,10 @@ func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifact
 	if !d.IsFinished(answer.State) || strings.TrimSpace(answer.Reason) == "" {
 		return fault(fmt.Errorf("complete-item hook %s must name a finished state and a nonblank reason", d.Hooks.Argv[0]))
 	}
-	args := []string{"--require-verdicts", "--reason", answer.Reason, "--by", "definition:" + d.Name}
+	args := []string{"--reason", answer.Reason, "--by", "definition:" + d.Name}
+	if answer.Complete == nil || !*answer.Complete {
+		args = append([]string{"--require-verdicts"}, args...)
+	}
 	if answer.ResolvesVia != "" {
 		args = append(args, "--resolves-via", answer.ResolvesVia)
 	}
@@ -481,11 +484,12 @@ func (l *Loop) applyHookCompletion(ctx context.Context, d Decision, declared def
 			}
 		}
 		_, kind, _ := readItemStateAndKind(tx.Reader(), d.ItemID)
+		requireVerdicts := lifecycleFor(declared, kind).IsFinished(answer.State) && (answer.Complete == nil || !*answer.Complete)
 		_, err := item.SetStateWithReceipt(ctx, tx, d.ItemID, answer.State, now, item.MoveReceipt{
 			Reason:          answer.Reason,
 			By:              "definition:" + declared.Name,
 			ResolvesVia:     answer.ResolvesVia,
-			RequireVerdicts: lifecycleFor(declared, kind).IsFinished(answer.State),
+			RequireVerdicts: requireVerdicts,
 		})
 		return err
 	})

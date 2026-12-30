@@ -1716,7 +1716,7 @@ func (l *Loop) startDefinition(ctx context.Context) error {
 		if steps, ok := l.cfg.Steps.(interface{ ConfigureNonLanding() }); ok {
 			steps.ConfigureNonLanding()
 		}
-		if _, err := settings.ReadWithoutLanding(l.cfg.Root, d.Name); err != nil {
+		if _, err := settings.Read(l.cfg.Root); err != nil {
 			return Usagef("%v", err)
 		}
 		l.reportf("loop: definition: %s; skipped Git, item sync, trunk history, Git lane staging, rolling tier, roll and push\n", d.Name)

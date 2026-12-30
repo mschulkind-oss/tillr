@@ -144,6 +144,28 @@ function conflictAnswerRefusal(contract, summary, report) {
     return CONFLICT_ANSWER_REFUSAL + note;
 }
 
+function hasIncompleteBackgroundWait(text) {
+    if (!text) return false;
+    return /\b(?:still waiting on|waiting for [^\n\r]+? to (?:finish|complete))\b/i.test(text);
+}
+
+function backgroundWaitRefusal(summary, report) {
+    if (hasIncompleteBackgroundWait(summary)) {
+        return "Wait for all running background commands/tests to finish before ending this node as done.";
+    }
+    if (report) {
+        try {
+            const body = fs.readFileSync(path.resolve(process.cwd(), report), "utf8");
+            if (hasIncompleteBackgroundWait(body)) {
+                return "Your report says a background command/test is still running; wait for it to finish before ending this node as done.";
+            }
+        } catch {
+            // unreadable report
+        }
+    }
+    return undefined;
+}
+
 function durableFile() {
     const durable = process.env.YOLO_DURABLE_DIR;
     if (!durable) refuse("YOLO_DURABLE_DIR is not set: the ending record has nowhere to go");
@@ -203,6 +225,10 @@ function record(args) {
         entry.result = flags.result;
     }
     checkRequiredArtifacts(contract.required_artifacts);
+    if (tool === "finish_node" || (tool === "verdict" && flags.result === "done")) {
+        const waitRefusal = backgroundWaitRefusal(flags.summary, flags.report);
+        if (waitRefusal) refuse(waitRefusal);
+    }
     if (tool === "finish_node") {
         const refusal = conflictAnswerRefusal(contract, flags.summary, flags.report);
         if (refusal) refuse(refusal);
@@ -255,6 +281,28 @@ switch (command) {
     case "record":
         record(rest);
         break;
+    case "incomplete-wait": {
+        const turnOutFile = rest[0];
+        if (!turnOutFile) process.exit(1);
+        let raw = "";
+        try {
+            raw = fs.readFileSync(turnOutFile, "utf8");
+        } catch {
+            process.exit(1);
+        }
+        let text = raw;
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.response === "string") {
+                text = parsed.response;
+            }
+        } catch {
+            // stream-json or plain text; inspect raw directly
+        }
+        const saysDone = /\bRESULT:\s*done\b/i.test(text) || /\\nRESULT:\s*done\b/i.test(text);
+        process.exit(saysDone && hasIncompleteBackgroundWait(text) ? 0 : 1);
+        break;
+    }
     default:
-        refuse(`unknown command '${command ?? ""}': use enabled, max-nudges, satisfied, nudge, or record`);
+        refuse(`unknown command '${command ?? ""}': use enabled, max-nudges, satisfied, nudge, record, or incomplete-wait`);
 }
