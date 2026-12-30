@@ -416,3 +416,68 @@ func TestSilenceAutoLiftOnItemLandedAndClosedAndStandaloneSource(t *testing.T) {
 		t.Fatalf("expected reopened alert after LiftSilence, got %+v (err=%v)", srcPendingAfter, err)
 	}
 }
+
+func TestSilenceBoundedUntilWithoutItemAndRejectsUntilChangeWithoutItem(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	s := watchStore(t)
+	seedItemsTable(t, s)
+	r := Rule{
+		ID:       "rolling-slow",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, Match: mustExpr(t, `event.step == "slow"`), GroupBy: "global", Threshold: 1, Window: time.Hour},
+		Delivery: Delivery{Receiver: "operator-session"},
+	}
+	e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"step":"slow"}`)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := e.Pending(ctx, "operator-session")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, err=%v", pending, err)
+	}
+
+	// --until-change without --item must still be rejected.
+	if _, err := e.Silence(ctx, SilenceOptions{
+		AlertID:     pending[0].AlertID,
+		By:          "whale",
+		Reason:      "cooldown",
+		UntilChange: true,
+		Cause:       "known",
+		Evidence:    "seq 1",
+	}); err == nil {
+		t.Fatal("expected --until-change without --item to fail")
+	}
+
+	// Bounded --until without --item must succeed and remain active across evaluation.
+	until := "12h"
+	sil, err := e.Silence(ctx, SilenceOptions{
+		AlertID:  pending[0].AlertID,
+		By:       "whale",
+		Reason:   "rolling window cooldown",
+		Until:    &until,
+		Cause:    "post-fix samples aging out",
+		Evidence: "seq 1",
+	})
+	if err != nil {
+		t.Fatalf("Silence with --until and empty --item failed: %v", err)
+	}
+	now = now.Add(5 * time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	active, err := e.ListSilences(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 1 || active[0].SilenceID != sil.SilenceID {
+		t.Fatalf("expected bounded itemless silence to remain active, got %+v", active)
+	}
+}

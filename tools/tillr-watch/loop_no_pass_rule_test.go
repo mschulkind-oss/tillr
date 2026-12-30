@@ -418,4 +418,46 @@ func TestDrainLoopNoPassStopRequested(t *testing.T) {
 			t.Fatalf("expected 1 %s notice without stop-requested, got %+v", ruleID, notices)
 		}
 	})
+
+	t.Run("queue-drained loop-ended after last loop pass suppresses alert", func(t *testing.T) {
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+
+		now := t0
+		e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		appendPass(t, s, "sess-1", t0)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		body, _ := json.Marshal(map[string]any{"session_id": "sess-1", "stop": "queue-drained"})
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			sess := "sess-1"
+			_, err := tx.Append(event.Event{Kind: "drain.loop-ended", ObjectType: "session", ObjectID: &sess, At: t0.Add(time.Minute), Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, elapsed := range []time.Duration{6 * time.Minute, 30 * time.Minute} {
+			now = t0.Add(elapsed)
+			if _, err := e.EvaluateRules(ctx); err != nil {
+				t.Fatal(err)
+			}
+			notices, err := e.Pending(ctx, "operator-session")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(notices) != 0 {
+				t.Fatalf("at %s after queue-drained loop-ended: expected 0 notices, got %+v", elapsed, notices)
+			}
+		}
+	})
 }

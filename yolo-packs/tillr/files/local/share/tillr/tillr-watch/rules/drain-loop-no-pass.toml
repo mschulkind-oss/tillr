@@ -7,13 +7,13 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.loop-pass", "drain.build-started", "drain.stop-requested"]
+events = ["drain.loop-pass", "drain.build-started", "drain.stop-requested", "drain.loop-ended"]
 
 [rule.when]
 group_by = "global"
 pattern = "duration_without_event"
 after = 'event.kind == "drain.loop-pass"'
-match = 'event.kind == "drain.stop-requested"'
+match = 'event.kind == "drain.stop-requested" or (event.kind == "drain.loop-ended" and (event.stop == "queue-drained" or event.stop == "operator-stop"))'
 clear_when = 'event.kind == "drain.build-started" and event.role == "drain" and event.session_relaunch == true'
 threshold_duration = "5m"
 window = "24h"

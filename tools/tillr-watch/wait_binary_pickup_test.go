@@ -21,7 +21,7 @@ func waitForAttached(t *testing.T, s *store.Store) {
 	eventually(t, func() bool {
 		var attached int
 		err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='foreground' AND waiting_since IS NOT NULL`).Scan(&attached)
+			return rd.QueryRow(`SELECT COUNT(*) FROM foreground_delivery WHERE owner_handle='operator-session' AND waiting_since IS NOT NULL`).Scan(&attached)
 		})
 		return err == nil && attached == 1
 	})
@@ -142,7 +142,7 @@ func TestWaitPicksUpManagedPackPointerSwapFromResolvedBuild(t *testing.T) {
 	if err := child.wait(t); err != nil {
 		t.Fatalf("expected exit 0 after notice, got err=%v out=%q stderr=%q", err, child.out.String(), child.stderr.String())
 	}
-	if !strings.Contains(child.out.String(), "--owner 'operator-session'") || !strings.Contains(child.out.String(), "--no-reminders") || !strings.Contains(child.out.String(), "--seen-through ") {
+	if !strings.Contains(child.out.String(), "--no-reminders") || !strings.Contains(child.out.String(), "--seen-through ") {
 		t.Fatalf("re-arm did not preserve wait options: %q", child.out.String())
 	}
 }

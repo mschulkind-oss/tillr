@@ -20,7 +20,7 @@ var commandHelpOptions = map[string]string{
   --root DIR
   --no-shipped-rules`,
 	"wait": `  --store PATH | --state PATH
-  --owner ID
+  --owner ID                     delivery owner (default operator-session with --store, default with --state)
   --follow                       preferred: keep a streaming watcher attached
   --timeout DUR                  bounded probes only; omit for standing watchers
   --seen-through SEQ
@@ -29,6 +29,7 @@ var commandHelpOptions = map[string]string{
   --no-reminders
   --fix-stall-after DUR
   --no-notify
+  --verbose                      print out-of-scope charter rule diagnostics
   --rules DIR
   --root DIR
   --no-shipped-rules`,

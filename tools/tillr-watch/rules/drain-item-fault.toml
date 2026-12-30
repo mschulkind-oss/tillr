@@ -1,5 +1,5 @@
 # On 2026-11-21 at 7:50 PM ET, a decision-collision fault went unnoticed
-# for six minutes. Read drain.item-fault events from the last hour.
+# for six minutes. Keep drain.item-fault alerts open until cleared.
 #
 # A fault is keyed by its item and its reason (faults.Fold holds one entry per item and
 # reason), so a drain.item-fault-cleared event clears only the fault with the same reason.
@@ -19,7 +19,6 @@ fold_by = ["cause"]
 pattern = "predicate_match"
 match = 'event.kind == "drain.item-fault"'
 clear_when = 'event.kind == "drain.item-fault-cleared"'
-window = "1h"
 
 [rule.guidance]
 summary = "The drain recorded a {{event.reason}} fault for {{event.item_id}}."

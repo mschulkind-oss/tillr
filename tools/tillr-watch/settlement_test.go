@@ -69,9 +69,9 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	}
 	var alertID string
 	faceRead(t, s, `SELECT alert_id FROM alert_episodes WHERE state='open'`, &alertID)
-	wantAck := fmt.Sprintf("  ack: tillr watch ack %s --by 'foreground' --store %s\n", alertID, shellWord(s.Path()))
-	wantInv := fmt.Sprintf("  investigate: tillr watch investigate %s --by 'foreground' --cause <cause> --evidence <evidence> --store %s\n", alertID, shellWord(s.Path()))
-	wantSettle := fmt.Sprintf("  settle: tillr watch settle %s --by 'foreground' --outcome <fix-rule|fix-fault> --item <item-id> --store %s\n", alertID, shellWord(s.Path()))
+	wantAck := fmt.Sprintf("  ack: tillr watch ack %s --by 'operator-session' --store %s\n", alertID, shellWord(s.Path()))
+	wantInv := fmt.Sprintf("  investigate: tillr watch investigate %s --by 'operator-session' --cause <cause> --evidence <evidence> --store %s\n", alertID, shellWord(s.Path()))
+	wantSettle := fmt.Sprintf("  settle: tillr watch settle %s --by 'operator-session' --outcome <fix-rule|fix-fault> --item <item-id> --cause <cause> --evidence <evidence> --store %s\n", alertID, shellWord(s.Path()))
 	if !strings.Contains(waitOut, wantAck) || !strings.Contains(waitOut, wantInv) || !strings.Contains(waitOut, wantSettle) || strings.Contains(waitOut, "  track:") {
 		t.Fatalf("unexpected wait notice footer:\n%s", waitOut)
 	}

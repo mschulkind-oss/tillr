@@ -114,6 +114,9 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 			if outcome == watch.OutcomeExternalFix {
 				target = settleOpts.ExternalTarget()
 			}
+			if target == "" {
+				return fmt.Sprintf("settled (%s)", outcome), applyFailure(e.Settle(ctx, id, settleOpts))
+			}
 			return fmt.Sprintf("settled (%s -> %s)", outcome, target), applyFailure(e.Settle(ctx, id, settleOpts))
 		}
 	}
@@ -182,7 +185,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 
 func parseEpisodeArgs(f *flag.FlagSet, args []string) ([]string, error) {
 	var operands []string
-	var firstErr error
+	var errs []string
 	for rem := args; len(rem) > 0; {
 		arg := rem[0]
 		if arg == "--" {
@@ -214,13 +217,14 @@ func parseEpisodeArgs(f *flag.FlagSet, args []string) ([]string, error) {
 			if err == flag.ErrHelp {
 				return nil, flag.ErrHelp
 			}
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs = append(errs, err.Error())
 		}
 		rem = rem[step:]
 	}
-	return operands, asUsage(firstErr)
+	if len(errs) > 0 {
+		return operands, usagef("%s", strings.Join(errs, "; "))
+	}
+	return operands, nil
 }
 
 func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, reason error) error {

@@ -481,3 +481,73 @@ func TestDrainItemFaultClearedInSamePassLeavesNoOpenAlert(t *testing.T) {
 		t.Fatalf("cleared fault must not leave a pending notice: %+v", notices)
 	}
 }
+
+func TestDrainItemFaultRemainsOpenPastOneHourWithoutClear(t *testing.T) {
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "drain-item-fault" })
+	if idx < 0 {
+		t.Fatal("missing drain-item-fault rule")
+	}
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const item = "item-settle-stuck"
+	appendEvent := func(kind, targetItem string, payload any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &targetItem, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEvent(wire.ItemFaultHeldKind, item, wire.ItemFaultHold{ItemID: item, Reason: "settle-failed", Detail: "cannot settle"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past 1h and append an unrelated event; the alert must NOT auto-resolve.
+	now = now.Add(65 * time.Minute)
+	appendEvent("run.finish", "item-other", map[string]string{"item_id": "item-other"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT state FROM alert_episodes WHERE rule_id='drain-item-fault'`).Scan(&state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state == "resolved" {
+		t.Fatalf("drain-item-fault falsely auto-resolved after 1h without drain.item-fault-cleared")
+	}
+
+	// Clearing the matching fault resolves it.
+	appendEvent("drain.item-fault-cleared", item, map[string]string{"item_id": item, "reason": "settle-failed"})
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT state FROM alert_episodes WHERE rule_id='drain-item-fault'`).Scan(&state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != "resolved" {
+		t.Fatalf("expected resolved after drain.item-fault-cleared, got %q", state)
+	}
+}

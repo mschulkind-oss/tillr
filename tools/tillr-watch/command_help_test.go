@@ -71,3 +71,36 @@ func TestWatchValidationDoesNotOpenStoreAfterBadFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchInvestigateReportsMultipleUnknownFlags(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"investigate", "alrt-1", "--store", missing, "-root", "/tmp", "-note", "hi"}, &stdout, &stderr)
+	if code != record.ExitUsage {
+		t.Fatalf("code=%d, want %d; stderr=%q", code, record.ExitUsage, stderr.String())
+	}
+	msg := stderr.String()
+	if !strings.Contains(msg, "-root") || !strings.Contains(msg, "-note") {
+		t.Fatalf("expected both unknown flags (-root and -note) in one pass, got: %q", msg)
+	}
+}
+
+func TestWatchSettleNoticeIncludesCauseAndEvidence(t *testing.T) {
+	var buf bytes.Buffer
+	printAlertActions(&buf, waitOptions{owner: "operator-session", storePath: "/tmp/state.db"}, "alrt-123")
+	out := buf.String()
+	for _, want := range []string{
+		"settle: tillr watch settle alrt-123 --by 'operator-session' --outcome <fix-rule|fix-fault> --item <item-id> --cause <cause> --evidence <evidence> --store '/tmp/state.db'",
+		"settle (fix landed elsewhere): tillr watch settle alrt-123 --by 'operator-session' --outcome external-fix (--repo <repo> --commit <sha> | --ref <text>) --reason <text> --cause <cause> --evidence <evidence> --store '/tmp/state.db'",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("notice actions missing %q\ngot:\n%s", want, out)
+		}
+	}
+}
+
+func TestWatchWaitDefaultsOwnerToOperatorSession(t *testing.T) {
+	if defaultStoreOwner != "operator-session" {
+		t.Fatalf("defaultStoreOwner = %q, want operator-session", defaultStoreOwner)
+	}
+}

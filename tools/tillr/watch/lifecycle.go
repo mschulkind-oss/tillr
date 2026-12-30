@@ -191,6 +191,9 @@ func validateStoreSettleItem(rd StateQuerier, a episodeAction, id string, opts S
 	if opts.Outcome == OutcomeExternalFix || opts.Outcome == OutcomeNoChange {
 		return nil
 	}
+	if strings.TrimSpace(opts.ItemID) == "" && isGlobalUnlinkedEpisode(rd, a, id) {
+		return nil
+	}
 	itemID := opts.ItemID
 	srd := storeReaderOf(rd)
 	if srd == nil {
@@ -330,19 +333,38 @@ func (e Evaluator) NeedsAckMigration(ctx context.Context, id, by string) (bool, 
 	return need, err
 }
 
+func isGlobalUnlinkedEpisode(rd StateQuerier, a episodeAction, id string) bool {
+	subj, _ := a.payload["subject_key"].(string)
+	if subj != "global" {
+		return false
+	}
+	hasLinks, err := tableExists(rd, "alert_item_links")
+	if err != nil || !hasLinks {
+		return true
+	}
+	var count int
+	if err := rd.QueryRow(`SELECT COUNT(*) FROM alert_item_links WHERE alert_id = ?`, id).Scan(&count); err != nil {
+		return false
+	}
+	return count == 0
+}
+
 func validateInvestigationFields(a episodeAction, id, by, cause, evidence string) error {
+	var probs []string
 	if strings.TrimSpace(by) == "" {
-		return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
+		probs = append(probs, "--by is required and must not be empty")
 	}
 	trimmedCause := strings.TrimSpace(cause)
 	if trimmedCause == "" {
-		return fmt.Errorf("%w: --cause is required and must not be empty", a.refuse(id))
-	}
-	if strings.EqualFold(trimmedCause, "unknown") {
-		return fmt.Errorf("%w: --cause must not be %q", a.refuse(id), "unknown")
+		probs = append(probs, "--cause is required and must not be empty")
+	} else if strings.EqualFold(trimmedCause, "unknown") {
+		probs = append(probs, fmt.Sprintf("--cause must not be %q", "unknown"))
 	}
 	if strings.TrimSpace(evidence) == "" {
-		return fmt.Errorf("%w: --evidence is required and must not be empty", a.refuse(id))
+		probs = append(probs, "--evidence is required and must not be empty")
+	}
+	if len(probs) > 0 {
+		return fmt.Errorf("%w: %s", a.refuse(id), strings.Join(probs, "; "))
 	}
 	return nil
 }
@@ -428,11 +450,16 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 }
 
 func validateSettleOptions(a episodeAction, id string, opts SettleOptions) error {
+	var probs []string
 	if strings.TrimSpace(opts.By) == "" {
-		return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
+		probs = append(probs, "--by is required and must not be empty")
 	}
-	if opts.Outcome != "fix-rule" && opts.Outcome != "fix-fault" && opts.Outcome != OutcomeExternalFix && opts.Outcome != OutcomeNoChange {
-		return fmt.Errorf("%w: --outcome must be fix-rule, fix-fault, external-fix, or no-change", a.refuse(id))
+	validOutcome := opts.Outcome == "fix-rule" || opts.Outcome == "fix-fault" || opts.Outcome == OutcomeExternalFix || opts.Outcome == OutcomeNoChange
+	if !validOutcome {
+		probs = append(probs, "--outcome must be fix-rule, fix-fault, external-fix, or no-change")
+	}
+	if len(probs) > 0 {
+		return fmt.Errorf("%w: %s", a.refuse(id), strings.Join(probs, "; "))
 	}
 	if opts.Outcome == OutcomeExternalFix {
 		return validateExternalSettleOptions(a, id, opts)
@@ -449,35 +476,42 @@ func validateSettleOptions(a episodeAction, id string, opts SettleOptions) error
 	if opts.Repo != "" || opts.Commit != "" || opts.Ref != "" || opts.Reason != "" {
 		return fmt.Errorf("%w: --repo, --commit, --ref and --reason are only accepted with --outcome external-fix", a.refuse(id))
 	}
-	if strings.TrimSpace(opts.ItemID) == "" {
-		return fmt.Errorf("%w: --item is required and must not be empty", a.refuse(id))
+	subj, _ := a.payload["subject_key"].(string)
+	if strings.TrimSpace(opts.ItemID) == "" && subj != "global" {
+		probs = append(probs, "--item is required and must not be empty")
 	}
 	if opts.LinkKind != "" && opts.LinkKind != "filed" && opts.LinkKind != "linked" {
-		return fmt.Errorf("%w: --link-kind must be filed or linked", a.refuse(id))
+		probs = append(probs, "--link-kind must be filed or linked")
+	}
+	if len(probs) > 0 {
+		return fmt.Errorf("%w: %s", a.refuse(id), strings.Join(probs, "; "))
 	}
 	return nil
 }
 
 func validateExternalSettleOptions(a episodeAction, id string, opts SettleOptions) error {
+	var probs []string
 	if opts.ItemID != "" || opts.LinkKind != "" {
-		return fmt.Errorf("%w: --item and --link-kind are not accepted with --outcome external-fix", a.refuse(id))
+		probs = append(probs, "--item and --link-kind are not accepted with --outcome external-fix")
 	}
 	reason := strings.TrimSpace(opts.Reason)
 	if reason == "" {
-		return fmt.Errorf("%w: --reason is required and must not be empty", a.refuse(id))
-	}
-	if strings.EqualFold(reason, "unknown") {
-		return fmt.Errorf("%w: --reason must not be %q", a.refuse(id), "unknown")
+		probs = append(probs, "--reason is required and must not be empty")
+	} else if strings.EqualFold(reason, "unknown") {
+		probs = append(probs, fmt.Sprintf("--reason must not be %q", "unknown"))
 	}
 	repo, commit, ref := strings.TrimSpace(opts.Repo), strings.TrimSpace(opts.Commit), strings.TrimSpace(opts.Ref)
 	switch {
 	case ref != "" && (repo != "" || commit != ""):
-		return fmt.Errorf("%w: --ref cannot be combined with --repo or --commit", a.refuse(id))
+		probs = append(probs, "--ref cannot be combined with --repo or --commit")
 	case ref != "":
 	case repo == "" && commit == "":
-		return fmt.Errorf("%w: --outcome external-fix requires --repo and --commit, or --ref", a.refuse(id))
+		probs = append(probs, "--outcome external-fix requires --repo and --commit, or --ref")
 	case repo == "" || commit == "":
-		return fmt.Errorf("%w: --repo and --commit must be given together", a.refuse(id))
+		probs = append(probs, "--repo and --commit must be given together")
+	}
+	if len(probs) > 0 {
+		return fmt.Errorf("%w: %s", a.refuse(id), strings.Join(probs, "; "))
 	}
 	return nil
 }
@@ -808,7 +842,7 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		if opts.LinkKind != "" {
 			linkKind = sql.NullString{String: opts.LinkKind, Valid: true}
 		}
-		itemArg := any(opts.ItemID)
+		var itemArg any = nullStringIfEmpty(opts.ItemID)
 		extSet, extArgs := "", []any{}
 		if external {
 			itemArg = nil

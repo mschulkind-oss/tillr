@@ -127,11 +127,11 @@ func validateSilenceActorAndReason(opts SilenceOptions) error {
 	if strings.TrimSpace(opts.Reason) == "" {
 		return fmt.Errorf("--reason is required and must not be empty")
 	}
-	if strings.TrimSpace(opts.ItemID) == "" {
-		return fmt.Errorf("--item is required and must not be empty")
-	}
 	if (opts.Until != nil) == opts.UntilChange {
 		return fmt.Errorf("silence requires exactly one of --until and --until-change")
+	}
+	if strings.TrimSpace(opts.ItemID) == "" && opts.Until == nil {
+		return fmt.Errorf("--item is required and must not be empty")
 	}
 	if (opts.AlertID == "") == (opts.RuleID == "") {
 		return fmt.Errorf("silence requires either an alert ID or --rule")
@@ -457,8 +457,10 @@ func (e Evaluator) planStoreSilence(rd StateQuerier, opts SilenceOptions, now ti
 		}
 	}
 
-	if err := e.validateSilenceItem(context.Background(), rd, opts.ItemID); err != nil {
-		return plan, false, err
+	if strings.TrimSpace(opts.ItemID) != "" {
+		if err := e.validateSilenceItem(context.Background(), rd, opts.ItemID); err != nil {
+			return plan, false, err
+		}
 	}
 
 	hasSilTable, err := tableExists(rd, "watch_silences")
@@ -580,7 +582,7 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 					settled_by=?, settled_at=?, settled_seq=?, settled_fingerprint=condition_fingerprint, settled_lag_pair=tracked_lag_pair
 					WHERE alert_id=?`,
 					silOut.EpisodeState, silOut.SettlementState, silOut.Outcome,
-					opts.ItemID, silID, untilArg, fpArg,
+					nullStringIfEmpty(opts.ItemID), silID, untilArg, fpArg,
 					opts.By, now.UnixMilli(), plan.invCause, plan.invEvidence,
 					opts.By, now.UnixMilli(), settledSeq, aid)
 			} else {
@@ -590,7 +592,7 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 					settled_by=?, settled_at=?, settled_seq=?, settled_fingerprint=condition_fingerprint, settled_lag_pair=tracked_lag_pair
 					WHERE alert_id=?`,
 					silOut.EpisodeState, silOut.SettlementState, silOut.Outcome,
-					opts.ItemID, silID, untilArg, fpArg,
+					nullStringIfEmpty(opts.ItemID), silID, untilArg, fpArg,
 					opts.By, now.UnixMilli(), settledSeq, aid)
 			}
 			if err != nil {
@@ -603,9 +605,11 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 				"severity":    a.payload["severity"],
 				"silence_id":  silID,
 				"by":          opts.By,
-				"item_id":     opts.ItemID,
 				"reason":      opts.Reason,
 				"vars":        plan.vars,
+			}
+			if opts.ItemID != "" {
+				silPayload["item_id"] = opts.ItemID
 			}
 			if plan.untilMS != nil {
 				silPayload["until"] = time.UnixMilli(*plan.untilMS).UTC().Format(time.RFC3339Nano)
@@ -616,6 +620,9 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 			seq, err := appendAlertSeq(tx, aid, silencedKind, now, silPayload)
 			if err != nil {
 				return err
+			}
+			if opts.ItemID == "" {
+				return nil
 			}
 			return upsertAlertItemLink(tx, aid, opts.ItemID, LinkRelationSilence, opts.By, opts.Reason, now.UnixMilli(), seq)
 		}
@@ -960,7 +967,7 @@ func (s *silenceEvalState) evaluateAutoLift(rules []Rule, derived []map[string]*
 	var remaining []SilenceRecord
 	for _, sil := range s.active {
 		var liftReason, liftCause string
-		if lookup.ready {
+		if lookup.ready && sil.TrackingItemID != "" {
 			itemState, itemExists, err := lookup.stateOf(sil.TrackingItemID)
 			if err == nil && (!itemExists || lookup.terminal(sil.TrackingItemID, itemState)) {
 				if !itemExists {

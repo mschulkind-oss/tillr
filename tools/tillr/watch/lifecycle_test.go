@@ -601,3 +601,92 @@ receiver = "foreground"
 		t.Fatalf("nil-fingerprint replay settlement_state = %q, want uninvestigated (reopened)", nilSettle)
 	}
 }
+
+func TestInvestigateAndSettleReportAllMissingFlags(t *testing.T) {
+	ctx := context.Background()
+	s := watchStore(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r := Rule{
+		ID:       "r1",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, GroupBy: "global", Match: mustExpr(t, `event.step == "s1"`), Window: time.Hour},
+	}
+	e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+	evaluateLifecycle(t, &e)
+	watchFact(t, s, now, `{"step":"s1"}`)
+	evaluateLifecycle(t, &e)
+	var id string
+	lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE rule_id='r1'`, &id)
+
+	err := e.Investigate(ctx, id, "", "", "")
+	if err == nil {
+		t.Fatal("expected error for missing investigate fields")
+	}
+	for _, want := range []string{"--by", "--cause", "--evidence"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Investigate error missing %q: %v", want, err)
+		}
+	}
+
+	err = e.Settle(ctx, id, SettleOptions{})
+	if err == nil {
+		t.Fatal("expected error for missing settle fields")
+	}
+	for _, want := range []string{"--by", "--outcome"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Settle error missing %q: %v", want, err)
+		}
+	}
+
+	err = e.Settle(ctx, id, SettleOptions{By: "op", Outcome: OutcomeExternalFix})
+	if err == nil {
+		t.Fatal("expected error for missing external-fix fields")
+	}
+	for _, want := range []string{"--reason", "--repo"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Settle external-fix error missing %q: %v", want, err)
+		}
+	}
+}
+
+func TestSettleGlobalAlertWithoutItem(t *testing.T) {
+	ctx := context.Background()
+	s := watchStore(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	r := Rule{
+		ID:       "r-global",
+		Scope:    "core",
+		Enabled:  true,
+		Severity: "warning",
+		Reads:    Reads{Events: []string{"watch-test.fact"}},
+		When:     When{Pattern: PredicateMatch, GroupBy: "global", Match: mustExpr(t, `event.step == "s1"`), Window: time.Hour},
+	}
+	e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+	evaluateLifecycle(t, &e)
+	watchFact(t, s, now, `{"step":"s1"}`)
+	evaluateLifecycle(t, &e)
+	var id string
+	lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE rule_id='r-global'`, &id)
+
+	if err := e.Settle(ctx, id, SettleOptions{
+		By:       "whale",
+		Outcome:  "fix-rule",
+		Cause:    "exit-when-drained",
+		Evidence: "seq 1",
+	}); err != nil {
+		t.Fatalf("Settle global alert without --item failed: %v", err)
+	}
+	var settledState string
+	var trackingItem *string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT settlement_state, tracking_item_id FROM alert_episodes WHERE alert_id=?`, id).Scan(&settledState, &trackingItem)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if settledState != "settled" || trackingItem != nil {
+		t.Fatalf("got settlement_state=%q tracking_item_id=%v, want settled and nil", settledState, trackingItem)
+	}
+}

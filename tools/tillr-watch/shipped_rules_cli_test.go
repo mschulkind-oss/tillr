@@ -315,4 +315,23 @@ func TestShippedRulesCoexistenceAndRecordedVerdictEvalWithoutRoot(t *testing.T) 
 	if !strings.Contains(out.String(), "rule trunk-proof-lag source=shipped ") {
 		t.Fatalf("expected trunk-proof-lag source=shipped, got %q", out.String())
 	}
+
+	// TILLR-30: wait on a non-landing charter suppresses out-of-scope trunk-rule
+	// skip lines on stderr by default, and shows them when --verbose is passed.
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"wait", "--store", storePath, "--rules", watchDir, "--timeout", "10ms", "--no-notify"}, &out, &stderr); code != 1 {
+		t.Fatalf("wait default quiet: code=%d stderr=%q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "the store's charter is recorded-verdict") {
+		t.Fatalf("wait default should suppress out-of-scope charter skips, got stderr=%q", stderr.String())
+	}
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"wait", "--store", storePath, "--rules", watchDir, "--timeout", "10ms", "--no-notify", "--verbose"}, &out, &stderr); code != 1 {
+		t.Fatalf("wait --verbose: code=%d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "trunk-proof-lag not evaluated: the store's charter is recorded-verdict") {
+		t.Fatalf("wait --verbose should report out-of-scope charter skips, got stderr=%q", stderr.String())
+	}
 }

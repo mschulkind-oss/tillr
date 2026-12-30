@@ -98,7 +98,7 @@ func TestWatchStatusProcessAttachment(t *testing.T) {
 	since := func() *int64 {
 		var ms *int64
 		err := s.ReadTx(ctx, func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT MAX(waiting_since) FROM foreground_delivery WHERE owner_handle='foreground'`).Scan(&ms)
+			return rd.QueryRow(`SELECT MAX(waiting_since) FROM foreground_delivery WHERE owner_handle='operator-session'`).Scan(&ms)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestWatchStatusProcessAttachment(t *testing.T) {
 		t.Fatalf("survivor: %+v", o)
 	}
 	var out bytes.Buffer
-	if code := run(ctx, append([]string{"status"}, args...), &out, io.Discard); code != 0 || !strings.Contains(out.String(), "owner foreground watcher=attached since=- last_wait=") {
+	if code := run(ctx, append([]string{"status"}, args...), &out, io.Discard); code != 0 || !strings.Contains(out.String(), "owner operator-session watcher=attached since=- last_wait=") {
 		t.Fatalf("survivor text: %d %s", code, &out)
 	}
 
@@ -188,7 +188,7 @@ func TestWatchWaitRefusesConflictingLock(t *testing.T) {
 	s, rules := fixture(t, false)
 	fact(t, s, `{"item_id":"unobserved"}`)
 	fact(t, s, `{"item_id":"unobserved"}`)
-	path := filepath.Join(s.Path()+".watch-attached", fmt.Sprintf("%x.lock", sha256.Sum256([]byte("foreground"))))
+	path := filepath.Join(s.Path()+".watch-attached", fmt.Sprintf("%x.lock", sha256.Sum256([]byte(defaultStoreOwner))))
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}

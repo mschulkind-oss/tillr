@@ -80,7 +80,7 @@ All command forms:
 
 --store reads the tillr store; --state PATH keeps episodes, cursors and notices in a standalone
 SQLite file and takes rules that each name a [rule.source] (shipped tillr rules are skipped).
---owner defaults to foreground with --store and to default with --state. wait prints
+--owner defaults to operator-session with --store and to default with --state. wait prints
 TILLR_WATCH_NOTICE with --store and WATCH_NOTICE with --state. --store and --state are
 mutually exclusive.
 add records an ad-hoc watch in the --state file; wait, eval and status evaluate it beside --rules.
@@ -206,7 +206,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	var dir, owner, root, recentStr string
 	var timeout, fallbackPoll, unsettledRemindAfter, fixStallAfter, recent time.Duration
 	var cursor int64
-	var once, follow, noNotify, noReminders, asJSON, onlyUnsettled, includeResolved, noShipped bool
+	var once, follow, noNotify, noReminders, verbose, asJSON, onlyUnsettled, includeResolved, noShipped bool
 	switch face {
 	case "eval", "wait", "status", "daemon":
 		f.StringVar(&dir, "rules", "", "directory of TOML rules")
@@ -233,6 +233,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.DurationVar(&fixStallAfter, "fix-stall-after", watch.DefaultFixStallAfter, "wake quiet item-linked alerts after this idle duration")
 		f.BoolVar(&noReminders, "no-reminders", false, "suppress UNSETTLED reminder wakes; wake only on new notices")
 		f.BoolVar(&noNotify, "no-notify", false, "disable notification socket subscription")
+		f.BoolVar(&verbose, "verbose", false, "print out-of-scope charter rule diagnostics")
 		f.Int64Var(&cursor, "seen-through", -1, "confirm a previously shown cursor before evaluation")
 	case "seen":
 		f.StringVar(&owner, "owner", "", "delivery owner (foreground with --store, default with --state)")
@@ -366,6 +367,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			follow:               follow,
 			noNotify:             noNotify,
 			noReminders:          noReminders,
+			verbose:              verbose,
 			ticks:                ticks,
 			hooks:                hooks,
 		}

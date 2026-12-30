@@ -83,11 +83,17 @@ func daemon(ctx context.Context, e watch.Evaluator, statePath string, stderr io.
 }
 
 // ruleDiagnostics reports a reason once until it changes or clears.
-type ruleDiagnostics struct{ previous map[string]string }
+type ruleDiagnostics struct {
+	previous       map[string]string
+	skipOutOfScope bool
+}
 
 func (d *ruleDiagnostics) report(stderr io.Writer, results []watch.RuleResult) {
 	current := make(map[string]string)
 	for _, r := range results {
+		if d.skipOutOfScope && r.OutOfScope != "" {
+			continue
+		}
 		if reason := r.Diagnostic(); reason != "" {
 			if d.previous[r.ID] != reason {
 				fmt.Fprintf(stderr, "tillr watch: rule %s not evaluated: %s\n", r.ID, reason)

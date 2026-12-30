@@ -19,11 +19,11 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-// defaultStateOwner is the delivery owner in --state mode; --store mode keeps
-// "foreground".
+// defaultStateOwner is the delivery owner in --state mode; --store mode uses
+// "operator-session" so drain alerts routed to operator-session and foreground are delivered.
 const (
 	defaultStateOwner = "default"
-	defaultStoreOwner = "foreground"
+	defaultStoreOwner = "operator-session"
 )
 
 // target is the backend a command names: a tillr store (--store) or a

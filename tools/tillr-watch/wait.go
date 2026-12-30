@@ -71,6 +71,7 @@ type waitOptions struct {
 	follow               bool
 	noNotify             bool
 	noReminders          bool
+	verbose              bool
 	seenThrough          int64
 	rearmThrough         int64
 	ticks                <-chan time.Time
@@ -169,7 +170,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		}
 		hasStamp = true
 	}
-	var diagnostics ruleDiagnostics
+	diagnostics := ruleDiagnostics{skipOutOfScope: !opts.verbose}
 	var initialResults []watch.RuleResult
 	if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 		var err error
@@ -417,7 +418,7 @@ const operatorSessionOwner = "operator-session"
 // operator-session waiters: addressed duty handoffs and escalated alerts must
 // not wait for a hint that may never arrive.
 func foregroundRecheck(owner string) time.Duration {
-	if owner == defaultStoreOwner || owner == operatorSessionOwner {
+	if owner == "foreground" || owner == operatorSessionOwner {
 		return missedHintRecheck
 	}
 	return 0
@@ -1023,8 +1024,8 @@ func (bw *buildWatcher) close() {
 func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {
 	fmt.Fprintf(buf, "  ack: tillr watch ack %s --by %s %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	fmt.Fprintf(buf, "  investigate: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
-	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
-	fmt.Fprintf(buf, "  settle (fix landed elsewhere): tillr watch settle %s --by %s --outcome external-fix (--repo <repo> --commit <sha> | --ref <text>) --reason <text> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
+	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
+	fmt.Fprintf(buf, "  settle (fix landed elsewhere): tillr watch settle %s --by %s --outcome external-fix (--repo <repo> --commit <sha> | --ref <text>) --reason <text> --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	rulesClause := ""
 	if opts.rulesPath != "" {
 		rulesClause = " --rules " + shellWord(opts.rulesPath)

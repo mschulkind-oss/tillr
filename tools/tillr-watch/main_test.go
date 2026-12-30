@@ -429,7 +429,7 @@ receiver = "foreground"
 	var through int64
 	select {
 	case r := <-done:
-		if r.code != 0 || r.err != "" || !strings.Contains(r.out, "drain-trunk-core-worktree /workspace/.git/config") || !strings.Contains(r.out, "core.worktree appeared in /workspace/.git/config") || !strings.Contains(r.out, "--owner 'operator-session'") {
+		if r.code != 0 || r.err != "" || !strings.Contains(r.out, "drain-trunk-core-worktree /workspace/.git/config") || !strings.Contains(r.out, "core.worktree appeared in /workspace/.git/config") || strings.Contains(r.out, "--owner 'operator-session'") {
 			t.Fatalf("wait output: %+v", r)
 		}
 		if _, err := fmt.Sscanf(r.out, "TILLR_WATCH_NOTICE 1 pending, through_seq %d", &through); err != nil {
