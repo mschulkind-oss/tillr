@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -21,8 +22,11 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	internalpolicy "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -388,7 +392,7 @@ func episodeAlert(tx *store.Tx, key, itemID, outcome string, at time.Time) error
 	return err
 }
 
-func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, at time.Time) error {
+func settleRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, at time.Time) (bool, error) {
 	state, requirement := "settled", ""
 	if outcome != "landed" && outcome != "owner-answered" {
 		state, requirement = "failed", outcome
@@ -396,9 +400,9 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 	var slot string
 	if err := tx.QueryRow(`SELECT slot FROM recovery_episodes WHERE episode_id=?`, id).Scan(&slot); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	if slot == breakerRecoverySlot {
 		state, requirement = "failed", "retry-authorization"
@@ -408,7 +412,7 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 	} else if slot == commandPreflightSlot || strings.HasPrefix(slot, offeredCheckSlot) {
 		route, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateInvestigating, holdlifecycle.EventSettleTypedRecovery, holdlifecycle.SettleTypedRecoveryInput{Outcome: outcome}, holdlifecycle.DefaultHandlers{})
 		if err != nil {
-			return err
+			return false, err
 		}
 		state, requirement = "failed", outcome
 		if route.To == holdlifecycle.StateCleared {
@@ -421,16 +425,31 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 	res, err := tx.Exec(`UPDATE recovery_episodes SET state=?,outcome=?,failed_requirement=?,reentry_evidence=?,consumed_at=?,updated_at=?
  WHERE episode_id=? AND state='awaiting' AND consumed_at=0`, state, outcome, requirement, evidence, at.UnixMilli(), at.UnixMilli(), id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil || n != 1 {
-		return err
+		return false, err
 	}
 	if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, itemID, outcome, at); err != nil {
+		return false, err
+	}
+	return state == "failed" && slot != breakerRecoverySlot, nil
+}
+
+func (l *Loop) consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, at time.Time) error {
+	failed, err := settleRecoveryEpisode(tx, id, itemID, outcome, evidence, at)
+	if err != nil {
 		return err
 	}
-	if state == "failed" && slot != breakerRecoverySlot {
+	if failed {
+		var seq int64
+		if err := tx.QueryRow(`SELECT admission_seq FROM recovery_episodes WHERE episode_id=?`, id).Scan(&seq); err != nil {
+			return err
+		}
+		if _, err := l.recordPilotBroken(tx, id, itemID, "self-healing-"+outcome, true, seq, at); err != nil {
+			return err
+		}
 		return episodeAlert(tx, "recovery-episode:"+id, itemID, outcome, at)
 	}
 	return nil
@@ -511,7 +530,7 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 						}
 					}
 				}
-				if err := consumeRecoveryEpisode(tx, e.id, e.parent, outcome, "child:"+e.child, at); err != nil {
+				if err := l.consumeRecoveryEpisode(tx, e.id, e.parent, outcome, "child:"+e.child, at); err != nil {
 					return err
 				}
 			}
@@ -885,7 +904,7 @@ func offeredCheckEpisodes(r *store.Reader, c Candidate) (map[string]recoveryEpis
 	return out, rows.Err()
 }
 
-func recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck, exhausted bool, at time.Time) error {
+func (l *Loop) recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck, exhausted bool, at time.Time) error {
 	if !slices.ContainsFunc(checks, func(check EndingCheck) bool { return exactOfferedCheck(check.CheckID) }) {
 		return nil
 	}
@@ -908,7 +927,7 @@ func recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck,
 		}
 		if e, found := prior[check.CheckID]; found {
 			if e.runID != c.RunID {
-				if err := consumeRecoveryEpisode(tx, e.id, c.ItemID, "check-repair-unproved", check.CheckID+": passing candidate gate result", at); err != nil {
+				if err := l.consumeRecoveryEpisode(tx, e.id, c.ItemID, "check-repair-unproved", check.CheckID+": passing candidate gate result", at); err != nil {
 					return err
 				}
 			}
@@ -953,7 +972,7 @@ func recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck,
 			return err
 		}
 		for _, parent := range parents {
-			if err := consumeRecoveryEpisode(tx, parent.id, parent.parent, "check-repair-unproved", "repair refusal: "+c.RunID, at); err != nil {
+			if err := l.consumeRecoveryEpisode(tx, parent.id, parent.parent, "check-repair-unproved", "repair refusal: "+c.RunID, at); err != nil {
 				return err
 			}
 		}
@@ -1042,8 +1061,37 @@ func admitSpike(ctx context.Context, tx *store.Tx, d Decision, req spikeRequest,
 	if err != nil {
 		return err
 	}
+	if pilotDesignDecision(d) {
+		move, err := readPilotForcedMove(r, d)
+		if err != nil {
+			return err
+		}
+		if move.outcome != "" || move.resumed {
+			return fmt.Errorf("spike does not belong to an active forced move")
+		}
+		if _, err := tx.Exec(`UPDATE pilot_rung_episodes SET forced_outcome='spike-awaiting',spike_episode=?,spike_resume_run=? WHERE episode_id=?`, id, markRunID(d.RunRequest.RunID, spikeRestart), move.id); err != nil {
+			return err
+		}
+	}
+
+	destination := item.Destination{To: "first"}
+	milestone := ""
+	if pilot, err := runtimeconfig.ReadDispatchPilotFromReader(r); err != nil {
+		return err
+	} else if pilot != nil && pilot.State == runtimeconfig.PilotActive {
+		admitted, err := internalplanner.ReadPilotAdmission(r)
+		if err != nil {
+			return err
+		}
+		if !admitted[d.ItemID] {
+			return fmt.Errorf("spike parent %s is outside the active pilot", d.ItemID)
+		}
+		milestone = pilot.MilestoneID
+		destination = item.Destination{Before: d.ItemID}
+	}
+
 	filed, err := item.FileRequest(ctx, tx, item.RequestFiling{Words: []byte("Answer one bounded spike question. See the workflow instruction."), Title: "Spike for " + d.ItemID,
-		Seat: "spike", SeatExplicit: true, Workflow: spikeWorkflow, FiledBy: "tillr-drain", DedupKey: "pilot-spike:" + id, Ordinary: true, Destination: item.Destination{To: "first"}, At: at, By: "tillr-drain", Via: "tillr-drain"})
+		Seat: "spike", SeatExplicit: true, Workflow: spikeWorkflow, FiledBy: "tillr-drain", DedupKey: "pilot-spike:" + id, Ordinary: true, RoadmapMilestone: milestone, Destination: destination, At: at, By: "tillr-drain", Via: "tillr-drain"})
 	if err != nil {
 		return err
 	}
@@ -1143,6 +1191,9 @@ func finishSpike(tx *store.Tx, id, parent, outcome string, ref contextdag.SpikeR
 	}
 	n, err := res.RowsAffected()
 	if err != nil || n == 0 {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE pilot_rung_episodes SET forced_outcome='spike-returned' WHERE item_id=? AND forced_outcome='spike-awaiting' AND spike_episode=?`, parent, id); err != nil {
 		return err
 	}
 	return appendEpisodeEvent(tx, recoveryEpisodeKind, id, parent, outcome, at)
@@ -1393,4 +1444,220 @@ func spikeBriefForStage(ctx context.Context, storePath, root, itemID, runID, sea
 		ref, outcome = contextdag.SpikeReference{Episode: id, Question: admission.Request.Question}, "missing"
 	}
 	return contextdag.SpikeBrief(contextdag.NewStore(root), ref, outcome), nil
+}
+
+func pilotDesignDecision(d Decision) bool {
+	return d.Workflow != nil && d.Workflow.Name == internalplanner.PilotDesignWorkflow
+}
+
+func claimPilotRung(tx *store.Tx, row itemRow, d Decision, inFlight bool) (string, error) {
+	if inFlight {
+		return "", nil
+	}
+	r := tx.Reader()
+	admitted, err := internalplanner.ReadPilotAdmission(r)
+	if err != nil || !admitted[row.ItemID] {
+		return "", err
+	}
+	rung, err := internalplanner.ReadPilotRung(r, row)
+	if err != nil {
+		return "", err
+	}
+	if !pilotDesignDecision(d) {
+		if rung.EpisodeID != "" && (rung.Next == "" || rung.Next == "design" || (rung.Next == "tricky" && d.Seat == "build")) {
+			return "pilot-rung-changed", nil
+		}
+		return "", nil
+	}
+	if d.RunRequest == nil || rung.Next != "design" || rung.ForcedRun != "" {
+		return internalplanner.PilotRungSpent, nil
+	}
+	res, err := tx.Exec(`UPDATE pilot_rung_episodes SET next_seat='',forced_run=? WHERE episode_id=? AND next_seat='design' AND forced_run=''`, d.RunRequest.RunID, rung.EpisodeID)
+	if err != nil {
+		return "", err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return internalplanner.PilotRungSpent, nil
+	}
+	return "", err
+}
+
+type pilotForcedMove struct {
+	id, outcome string
+	resumed     bool
+}
+
+// On a backend failover the node's run gets a new suffix, not a new design move.
+func readPilotForcedMove(r *store.Reader, d Decision) (pilotForcedMove, error) {
+	rows, err := r.Query(`SELECT episode_id,forced_run,spike_resume_run,forced_outcome FROM pilot_rung_episodes WHERE item_id=? AND forced_run!=''`, d.ItemID)
+	if err != nil {
+		return pilotForcedMove{}, err
+	}
+	defer rows.Close()
+	base, turn, _ := drainmodel.SplitRunID(d.RunRequest.RunID)
+	for rows.Next() {
+		var move pilotForcedMove
+		var original, resume string
+		if err := rows.Scan(&move.id, &original, &resume, &move.outcome); err != nil {
+			return move, err
+		}
+		originalBase, originalTurn, _ := drainmodel.SplitRunID(original)
+		if drainmodel.BoundRunIDBase(base) != drainmodel.BoundRunIDBase(originalBase) || turn < originalTurn {
+			continue
+		}
+		if resume != "" {
+			_, resumeTurn, _ := drainmodel.SplitRunID(resume)
+			move.resumed = turn >= resumeTurn
+		}
+		return move, nil
+	}
+	if err := rows.Err(); err != nil {
+		return pilotForcedMove{}, err
+	}
+	return pilotForcedMove{}, fmt.Errorf("run %s is not bound to a forced design move", d.RunRequest.RunID)
+}
+
+func (l *Loop) finishPilotDesign(ctx context.Context, tx *store.Tx, d Decision, report, head string, clean bool, at time.Time) error {
+	move, err := readPilotForcedMove(tx.Reader(), d)
+	if err != nil {
+		return err
+	}
+	id, runID := move.id, d.RunRequest.RunID
+	if (!move.resumed && move.outcome != "") || (move.resumed && move.outcome != "spike-returned") {
+		return nil
+	}
+
+	disposition := "exhausted"
+	question := ""
+	if clean {
+		var split, owner string
+		statements := 0
+		for _, line := range strings.Split(report, "\n") {
+			if value, ok := strings.CutPrefix(strings.TrimSpace(line), "SPLIT:"); ok {
+				split = strings.TrimSpace(value)
+				statements++
+			}
+			if value, ok := strings.CutPrefix(strings.TrimSpace(line), "OWNER_QUESTION:"); ok {
+				owner = strings.TrimSpace(value)
+				statements++
+			}
+		}
+		if statements == 1 && split != "" {
+			statement, parseErr := parseSplitStatement([]byte(split))
+			if parseErr == nil {
+				if _, err := tx.Exec(`SAVEPOINT pilot_split`); err != nil {
+					return err
+				}
+				_, splitErr := item.FileSplit(ctx, tx, d.ItemID, statement, at)
+				if splitErr != nil {
+					if _, err := tx.Exec(`ROLLBACK TO pilot_split`); err != nil {
+						return err
+					}
+				} else {
+					disposition = "split"
+				}
+				if _, err := tx.Exec(`RELEASE pilot_split`); err != nil {
+					return err
+				}
+			}
+		} else if statements == 1 && owner != "" {
+			var requested struct {
+				Question string   `json:"question"`
+				Choices  []string `json:"choices"`
+				Evidence string   `json:"evidence"`
+			}
+			if err := decodeSpikeJSON([]byte(owner), &requested); err == nil && strings.TrimSpace(requested.Question) != "" && strings.TrimSpace(requested.Evidence) != "" && len(requested.Choices) >= 2 && !slices.ContainsFunc(requested.Choices, func(choice string) bool { return strings.TrimSpace(choice) == "" }) {
+				disposition = "owner-question"
+				question = fmt.Sprintf("%s Choices: %s. Evidence: %s", requested.Question, strings.Join(requested.Choices, "; "), requested.Evidence)
+			}
+		}
+	}
+	if disposition == "exhausted" {
+		question = "Authorize a narrower split with explicit proof, or close this work. The forced designer returned no admissible split, named spike, or owner disposition."
+	}
+	if _, err := tx.Exec(`UPDATE pilot_rung_episodes SET forced_outcome=? WHERE episode_id=?`, disposition, id); err != nil {
+		return err
+	}
+	if disposition == "split" {
+		_, err := tx.Exec(`UPDATE pilot_broken_facts SET released=1 WHERE item_id=? AND released=0`, d.ItemID)
+		return err
+	}
+	if disposition == "exhausted" {
+		if _, err := l.recordPilotBroken(tx, id, d.ItemID, "ladder-exhausted", true, 0, at); err != nil {
+			return err
+		}
+	}
+	if err := l.recordPilotConsultation(tx, id, d.ItemID, disposition, question, at); err != nil {
+		return err
+	}
+	return publishPilotRecoveryOwnerQuestion(tx, d.ItemID, id, runID, head, question, at)
+}
+
+// A cord publishes a ranked waiting observation, not a second item conflict.
+// Acknowledging its notification therefore cannot release the underlying fact.
+func (l *Loop) publishPilotPressure(tx *store.Tx, factID, itemID string, p pilotfaults.PilotPressure, at time.Time) error {
+	id := "pressure:" + factID
+	action := "Authorize an admissible split, restore qualifying repair capacity, or explicitly close the affected work. " + p.String()
+	if _, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,slot,cause,state,outcome,reentry_evidence,created_at,updated_at,consumed_at)
+ VALUES(?,?,?,'pilot-pressure','pilot-line-stop','settled','owner-publication',?,?,?,?)`, id, itemID, itemID, action, at.UnixMilli(), at.UnixMilli(), at.UnixMilli()); err != nil {
+		return err
+	}
+	if err := l.recordPilotConsultation(tx, id, itemID, "owner-publication", action, at); err != nil {
+		return err
+	}
+	return recordOwnerObligation(tx, id, item.Conflict{ItemID: itemID, ConflictID: id, QuestionRef: "tillr-view waiting (pilot rank pressure)"}, true, at)
+}
+
+func (l *Loop) recordPilotConsultation(tx *store.Tx, id, itemID, outcome, evidence string, at time.Time) error {
+	decision := Policy{}.DecideConsultation(false)
+	if p := l.currentPolicy(); p != nil {
+		decision = p.DecideConsultation(false)
+	}
+	return appendEffectOn(tx, recoveryEpisodeKind, "recovery-episode", id, struct {
+		Episode      string                              `json:"episode_id"`
+		ItemID       string                              `json:"item_id"`
+		Outcome      string                              `json:"outcome"`
+		Evidence     string                              `json:"evidence"`
+		Consultation internalpolicy.ConsultationDecision `json:"consultation"`
+	}{id, itemID, outcome, evidence, decision}, at)
+}
+
+func (l *Loop) settleDesignSpikeRequest(ctx context.Context, d Decision, rec run.Record, log, base, head, nodeBase, dirty string, offered bool) (bool, error) {
+	if req, found, err := parseSpikeRequest(log); found {
+		if pilotDesignDecision(d) {
+			answers := 0
+			for _, line := range strings.Split(log, "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "SPLIT:") || strings.HasPrefix(line, "OWNER_QUESTION:") || strings.HasPrefix(line, "SPIKE_REQUEST:") {
+					answers++
+				}
+			}
+			if answers != 1 {
+				return false, fmt.Errorf("the forced designer must return exactly one disposition")
+			}
+		}
+
+		var childStage WorkflowStage
+		if err == nil {
+			childStage, err = req.stage()
+		}
+		if err == nil {
+			err = l.currentPolicy().CheckSeatFit("spike", childStage.Access, 1, req.Paths, childStage.SeatFit)
+		}
+		if err == nil && (l.nonLanding || head != nodeBase || head != l.laneBase(d.LaneID) || strings.TrimSpace(dirty) != "" || offered || strings.HasSuffix(rec.RunID, "-"+spikeRestart)) {
+			err = fmt.Errorf("spike request requires a clean designer report and cannot repeat the same wait")
+		}
+		if err == nil {
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "designer is waiting on a spike"); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			d.FreshNodeStage = true
+			return true, l.recordWorkflowRestartWith(ctx, d, base, rec, spikeRestart, "designer is waiting on a spike", true, func(tx *store.Tx) error {
+				return admitSpike(ctx, tx, d, req, childStage, l.cfg.Now().UTC())
+			})
+		}
+		return false, err
+	}
+	return false, nil
 }

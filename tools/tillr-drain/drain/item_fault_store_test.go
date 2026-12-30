@@ -6,6 +6,10 @@ import (
 	"slices"
 	"testing"
 
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	internalpolicy "github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -257,4 +261,255 @@ func TestPilotAdmissionClaimsAndPauseAcrossRestart(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestPilotRungsAndCord(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "ladder", "direct", "high", "live", "low", "broken-a", "broken-b", "broken-c", "parked-a", "parked-b", "parked-c", "repair")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "tricky": "fixture", "design": "fixture", "spike": "fixture"}
+	catalog, err := internalpolicy.LoadSeatCatalog("../../..")
+	if err != nil || catalog == nil {
+		t.Fatalf("load shipped seat contract: %v", err)
+	}
+	l.cfg.Policy.SeatContracts = catalog.Contracts
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7", "lane-8", "lane-9", "lane-10"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := heavy.ReplaceRoadmapMilestones(tx, nil, []heavy.RoadmapMilestone{{ID: "ms-pilot", Heading: "Pilot", RoadmapFile: "docs/roadmap.md", Position: 1}}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET rank=CASE item_id WHEN 'high' THEN 'r-00001' WHEN 'live' THEN 'r-00080' WHEN 'low' THEN 'r-00090' WHEN 'repair' THEN 'r-00091' ELSE 'r-00030' END,roadmap_file='docs/roadmap.md',roadmap_milestone='Pilot';
+ UPDATE items SET intake_source='generated',repair_kind='defect' WHERE item_id='repair'`); err != nil {
+			return err
+		}
+		return item.AddDerivedFromEdge(ctx, tx, "repair", "broken-a")
+	})
+	if _, _, err := SetCutoff(ctx, f.storePath, "ms-pilot"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.SetDispatchPilot(ctx, f.storePath, &runtimeconfig.DispatchPilot{State: runtimeconfig.PilotActive, MilestoneID: "ms-pilot", RootIDs: []string{"ladder", "direct", "high", "live", "low", "broken-a", "broken-b", "broken-c"}}, "test", l.cfg.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	read := func(fn func(*store.Reader) error) {
+		t.Helper()
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(ctx, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(id, runID, seat, want string) {
+		t.Helper()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{RunID: runID, ItemID: id, LaneID: "lane-1", Backend: "fixture", Seat: seat, State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit, StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:01Z", ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+				return err
+			}
+			p := refusalPayload{ItemID: id, Seat: seat, Step: RefusalGate, Checks: []EndingCheck{{CheckID: "unit"}}}
+			candidate := Candidate{ItemID: id, RunID: runID, HeadSHA: "candidate", BaseSHA: "base"}
+			if charged, err := recordPilotCandidateRejection(tx, candidate, p); charged || err != nil {
+				t.Fatalf("unattributed gate charged: %t %v", charged, err)
+			}
+			candidate.BaseGreenChecks = []string{"unit"}
+			if charged, err := recordPilotCandidateRejection(tx, candidate, p); !charged || err != nil {
+				t.Fatalf("attributed rejection not consumed: %t %v", charged, err)
+			}
+			return appendEffectOn(tx, RefusalKind, "run", runID, p, l.cfg.Now().UTC())
+		})
+		read(func(r *store.Reader) error {
+			row, _, err := readItemByID(r, id)
+			if err != nil {
+				return err
+			}
+			rung, err := internalplanner.ReadPilotRung(r, row)
+			if rung.Next != want {
+				t.Fatalf("rung for %s = %+v, want %s", id, rung, want)
+			}
+			return err
+		})
+	}
+	reject("ladder", "build-1", "build", "build")
+	reject("ladder", "build-1", "build", "build")
+	reject("ladder", "build-2", "build", "tricky")
+	reject("ladder", "tricky-1", "tricky", "design")
+	reject("direct", "direct-tricky", "tricky", "design")
+	design := planPilotTestItem(t, l, "ladder").decision
+	if design.Seat != "design" || !pilotDesignDecision(design) || !isDispatch(design) {
+		t.Fatalf("forced design not planned: %+v", design)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		row, _, err := readItemByID(tx.Reader(), "ladder")
+		if err != nil {
+			return err
+		}
+		if hold, err := claimPilotRung(tx, row, design, false); hold != "" || err != nil {
+			t.Fatalf("claim = %q, %v", hold, err)
+		}
+		_, err = tx.Exec(`UPDATE items SET generation=generation+1,title='Same brief, reformatted' WHERE item_id='ladder'`)
+		return err
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		row, _, err := readItemByID(tx.Reader(), "ladder")
+		if err != nil {
+			return err
+		}
+		if hold, err := claimPilotRung(tx, row, design, false); hold != internalplanner.PilotRungSpent || err != nil {
+			t.Fatalf("duplicate claim = %q, %v", hold, err)
+		}
+		return nil
+	})
+	t.Run("spike-finishes-same-move", func(t *testing.T) {
+		req := spikeRequest{Version: 1, Mode: "research", Question: "Which receipt is authoritative?", Method: "Trace the writer", Stop: "Stop at the first matching receipt"}
+		stage, err := req.stage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := l.cfg.Now().UTC()
+		fixtureWrite(t, f, func(tx *store.Tx) error { return admitSpike(ctx, tx, design, req, stage, at) })
+		read(func(r *store.Reader) error {
+			var child string
+			if err := r.QueryRow(`SELECT child_id FROM recovery_episodes WHERE item_id=? AND slot=?`, design.ItemID, spikeSlot).Scan(&child); err != nil {
+				return err
+			}
+			admitted, err := internalplanner.ReadPilotAdmission(r)
+			if err != nil {
+				return err
+			}
+			if !admitted[child] {
+				t.Fatalf("forced spike child %s was parked outside its parent's pilot", child)
+			}
+			return nil
+		})
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var spike string
+			if err := tx.QueryRow(`SELECT episode_id FROM recovery_episodes WHERE item_id=? AND slot=?`, design.ItemID, spikeSlot).Scan(&spike); err != nil {
+				return err
+			}
+			return finishSpike(tx, spike, design.ItemID, "answered", contextdag.SpikeReference{Episode: spike, Question: req.Question, SHA256: "test-result"}, at)
+		})
+		resumed := design
+		next := *design.RunRequest
+		next.RunID = markRunID(next.RunID, spikeRestart)
+		resumed.RunRequest = &next
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if err := applyTerminal(tx, run.Record{RunID: next.RunID, ItemID: design.ItemID, LaneID: design.LaneID, Backend: "fixture", Seat: "design", State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit, StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:01Z", ArtifactRefs: []run.ArtifactRef{}}); err != nil {
+				return err
+			}
+			return l.finishPilotDesign(ctx, tx, resumed, `OWNER_QUESTION: {"question":"Which behavior should remain?","choices":["Keep compatibility","Adopt the new behavior"],"evidence":"Spike found both receipts."}`, "head", true, at)
+		})
+		read(func(r *store.Reader) error {
+			var got string
+			if err := r.QueryRow(`SELECT forced_outcome FROM pilot_rung_episodes WHERE item_id=? AND forced_run=?`, design.ItemID, design.RunRequest.RunID).Scan(&got); err != nil {
+				return err
+			}
+			if got != "owner-question" {
+				t.Fatalf("spike did not complete original move: %s", got)
+			}
+			var pending int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM owner_notification_obligations WHERE item_id=? AND state='pending'`, design.ItemID).Scan(&pending); err != nil {
+				return err
+			}
+			if pending != 1 {
+				t.Fatalf("owner notification count = %d", pending)
+			}
+			return nil
+		})
+	})
+
+	raise := func(id, reason string) int64 {
+		t.Helper()
+		var seq int64
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			var err error
+			seq, err = l.writeItemFaultRowsTx(tx, ItemFault{ItemID: id, Reason: reason, Detail: "test evidence"})
+			return err
+		})
+		return seq
+	}
+	raise("broken-c", ReasonDefinitionSyncFailed)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at) VALUES('ask','direct','lane-1','fixture','exited',1,2)`); err != nil {
+			return err
+		}
+		return publishRecoveryOwnerQuestion(tx, item.Conflict{ItemID: "direct", ConflictID: "ordinary-owner-ask", RunID: "ask", Status: "owner", WaitingOn: "owner", Text: "Choose whether to retain the compatibility behavior."}, true, l.cfg.Now())
+	})
+	first := raise("broken-a", ReasonBoundaryScopeEscape)
+	duplicate := raise("broken-a", ReasonBoundaryScopeEscape)
+	second := raise("broken-b", ReasonBoundaryScopeEscape)
+	for _, id := range []string{"parked-a", "parked-b", "parked-c"} {
+		raise(id, ReasonBoundaryScopeEscape)
+	}
+	pressure := func(admitted, cords int) {
+		t.Helper()
+		read(func(r *store.Reader) error {
+			got, err := pilotfaults.ReadPilotPressure(r)
+			if err != nil {
+				return err
+			}
+			if got.AdmittedBroken != admitted || got.Parked != 3 || len(got.Cords) != cords {
+				t.Fatalf("pressure = %+v", got)
+			}
+			return nil
+		})
+	}
+	pressure(2, 0)
+	live := planPilotTestItem(t, l, "live")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, work, err := l.applyPlan(ctx, live, tip, l.cfg.Now()); err != nil || !ok || work == nil {
+		t.Fatalf("start in-flight control: %v %+v %v", ok, work, err)
+	}
+	before := planPilotTestItem(t, l, "low")
+	if !isDispatch(before.decision) {
+		t.Fatalf("bucket A/B or parked faults blocked low: %+v", before.decision)
+	}
+	raise("broken-c", ReasonBoundaryScopeEscape)
+	pressure(3, 1)
+	for _, id := range []string{"high", "repair"} {
+		if d := planPilotTestItem(t, l, id).decision; !isDispatch(d) {
+			t.Fatalf("%s held by cord: %s", id, d.Reason)
+		}
+	}
+	if d := planPilotTestItem(t, l, "live").decision; d.Reason == pilotfaults.PilotCordHold {
+		t.Fatal("cord stopped existing execution")
+	}
+	if got := planPilotTestItem(t, l, "low").decision; got.Reason != pilotfaults.PilotCordHold {
+		t.Fatalf("cap did not hold low: %+v", got)
+	}
+	if ok, work, err := l.applyPlan(ctx, before, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now()); err != nil || ok || work != nil {
+		t.Fatalf("stale dispatch crossed cap: %v %+v %v", ok, work, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := ClearItemFault(tx, "broken-a", duplicate, l.cfg.Now()); err != nil {
+			return err
+		}
+		for _, x := range []struct {
+			id  string
+			seq int64
+		}{{"broken-a", first}, {"broken-b", second}} {
+			if _, err := l.recordPilotBroken(tx, "episode:"+x.id, x.id, "self-healing-stalled", true, x.seq, l.cfg.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	pressure(3, 3)
+	if d := planPilotTestItem(t, l, "repair").decision; d.Reason != pilotfaults.PilotCordHold {
+		t.Fatalf("repair bypassed the unrelated second cord: %s", d.Reason)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return pilotfaults.ReleasePilotFaultProof(tx, "broken-a", first) })
+	pressure(3, 2) // The duplicate fault is independently unresolved.
+	fixtureWrite(t, f, func(tx *store.Tx) error { return pilotfaults.ReleasePilotFaultProof(tx, "broken-b", second) })
+	pressure(2, 0)
+	if d := planPilotTestItem(t, l, "repair").decision; !isDispatch(d) {
+		t.Fatalf("repair not resumed after matching proofs: %s", d.Reason)
+	}
+}
+
+func planPilotTestItem(t *testing.T, l *Loop, id string) plannedApplication {
+	t.Helper()
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == id {
+			return p
+		}
+	}
+	t.Fatalf("no plan for %s", id)
+	return plannedApplication{}
 }

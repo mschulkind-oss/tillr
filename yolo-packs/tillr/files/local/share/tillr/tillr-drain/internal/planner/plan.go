@@ -20,6 +20,7 @@ import (
 	"time"
 
 	faultsPkg "github.com/mschulkind-oss/tillr-drain/faults"
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/amendment"
@@ -1230,9 +1231,29 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		preloaded.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
-		if err != nil {
-			return storelog.ReadFailure(err)
+		if pilot == nil {
+			preloaded.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
+		} else {
+			preloaded.pilotPressure, err = pilotfaults.ReadPilotPressure(r)
+			if err != nil {
+				return storelog.ReadFailure(err)
+			}
+			preloaded.pilotRungs = make(map[string]PilotRung)
+			for _, row := range items {
+				if !admittedByDispatchScope[row.ItemID] {
+					continue
+				}
+				rung, err := ReadPilotRung(r, row)
+				if err != nil {
+					return storelog.ReadFailure(err)
+				}
+				if rung.EpisodeID != "" {
+					preloaded.pilotRungs[row.ItemID] = rung
+				}
+			}
 		}
 		if len(iceboxDocs) > 0 {
 			preloaded.iceboxSchema, err = docintake.ReadVersionSchema(r)
@@ -1926,6 +1947,19 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			identifyDecision(&d)
 			return d
 		}
+		pilotDeferredBy := ""
+		if len(pre.pilotPressure.Cords) > 0 && (work == nil || work.Done) && !lifecycleFor(def, item.Kind).IsFinished(item.State) && p.admittedByDispatchScope[item.ItemID] {
+			if err := p.withReader(func(r *store.Reader) error {
+				blocking, err := PilotCordBlocks(r, pre.pilotPressure, item)
+				if len(blocking) > 0 {
+					pilotDeferredBy = blocking[0].Affected[0]
+				}
+				return err
+			}); err != nil {
+				return nil, nil, err
+			}
+		}
+
 		if faultHeld && fault.ClearKind == "item" && fault.ClearItem != "" {
 			// An admitted fault holds the item under its own reason, ahead of the blocked_by edge to
 			// its investigation; the fault reason is never replaced by a generic blocked (statemap-liveness section 8.6).
@@ -2382,6 +2416,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		} else if iceboxReason := pre.iceboxHolds[item.ItemID]; iceboxReason != "" && item.State == lc.Ready {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: iceboxReason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
+		} else if pilotDeferredBy != "" {
+			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: pilotfaults.PilotCordHold, DeferredBy: pilotDeferredBy, From: "held"}
+			identifyDecision(&decision)
 		} else if unshared[item.ItemID] && !desk.ItemIsComment(item.ItemID) && !lc.IsFinished(item.State) {
 			// Only an open item needs triage. A cached unshared set (DocPrereqsCache) can
 			// predate the landing that retired the item's block, so it is re-read against
@@ -2416,7 +2453,18 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					})
 				}
 			}
+			rung := pre.pilotRungs[item.ItemID]
+			pilotFresh := work == nil || work.Done
+			forcedPilot := pilotFresh && rung.Next == "design"
 			workSeat := item.Seat
+			if pilotFresh && rung.Next == "tricky" {
+				workSeat = "tricky"
+			}
+			if pilotFresh && rung.EpisodeID != "" && rung.Next == "" && !lc.IsFinished(item.State) {
+				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: PilotRungSpent, From: "held"}
+				identifyDecision(&decision)
+				goto decisionReady
+			}
 			if !lc.IsFinished(item.State) && loadErr == nil && def.Completes == "landing" {
 				seatExplicit := pre.seatExplicit[item.ItemID]
 				filedBy := pre.filedBy[item.ItemID]
@@ -2439,6 +2487,19 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					workSeat = seat
 				}
 			}
+			if forcedPilot {
+				w, selected, source, loadErr = pilotDesignGraph(), PilotDesignWorkflow+"@v1", "pilot-rung", nil
+				workSeat = "design"
+			} else if pilotFresh && rung.Next == "tricky" && w != nil {
+				clone := *w
+				clone.Stages = append([]flowgraph.WorkflowStage(nil), w.Stages...)
+				for i := range clone.Stages {
+					if clone.Stages[i].Seat == "build" {
+						clone.Stages[i].Seat = "tricky"
+					}
+				}
+				w = &clone
+			}
 			if loadErr == nil && workflowHasPlanStage(w) {
 				p.WorkflowHasPlan[item.ItemID] = true
 			}
@@ -2450,10 +2511,10 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			selectedW := w
 			reusedFrom := 0
 			e := p.returnedEnding(item.ItemID)
-			if p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil {
+			if forcedPilot || (p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil) {
 				e = nil
 			}
-			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" && loadErr == nil {
+			if retry := p.retryFor(item.ItemID); !forcedPilot && retry != nil && retry.Refusal == "" && loadErr == nil {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
 					e = nil
@@ -2535,7 +2596,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					}
 				}
 			}
-			if !retainedGraph && loadErr == nil && e == nil {
+			if !forcedPilot && !retainedGraph && loadErr == nil && e == nil {
 				if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
 					orig := p.inputDecision(conflict.RunID)
 					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
@@ -2732,6 +2793,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			}
 			if w != nil {
 				if loadErr == nil {
+					if pilotFresh && rung.Next == "tricky" {
+						w = rebindCurrentBuilderSeat(w, resumeNode, "build", "tricky")
+					}
 					routed.Seat = w.Stages[resumeNode].Seat
 					if w.Stages[resumeNode].Kind == "command" {
 						routed.Command = &w.Stages[resumeNode]
@@ -3191,6 +3255,8 @@ type preloadedWorkflow struct {
 }
 
 type passPreloaded struct {
+	pilotPressure    pilotfaults.PilotPressure
+	pilotRungs       map[string]PilotRung
 	dispatchStop     *unrelatedstop.Stop
 	known            map[string]bool
 	iceboxDocs       map[string]docintake.IceboxEntry
@@ -6903,6 +6969,8 @@ func readAttemptInputs(r *store.Reader, hasNodes bool, id string, priors []polic
 }
 
 func computeAttemptInputs(id string, count int, priors []policyPkg.PriorRun, ids []string, byRun map[string]*PendingWork) (int, int) {
+	// Run ordinals identify executions; the pilot rung is independent and comes
+	// from committed, attributable rejections in ReadPilotRung.
 	// A run that is not a node run (a design run for a block conflict is named
 	// run-<item>-a<N>) still holds its ordinal, so the next attempt is past it.
 	maxAttempt := count

@@ -18,10 +18,10 @@ const (
 )
 
 var (
-	// RunIDMarker parses a node's restart, fresh-session, or interruption marker.
-	RunIDMarker = regexp.MustCompile(`(?:-([0-9]{3,12}))?-(failover|restart|fresh|interrupted)$`)
+	// RunIDMarker parses a node's continuation marker.
+	RunIDMarker = regexp.MustCompile(`(?:-([0-9]{3,12}))?-(failover|restart|fresh|interrupted|spike-answer)$`)
 
-	RunIDContinuationKinds = []string{"failover", "restart", "fresh", "interrupted"}
+	RunIDContinuationKinds = []string{"failover", "restart", "fresh", "interrupted", "spike-answer"}
 )
 
 // RunItemSlug returns itemID unchanged when short, or a deterministic prefix-plus-digest

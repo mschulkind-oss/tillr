@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/hostedci"
@@ -93,10 +94,11 @@ type WhyReadyStepHold struct {
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
 type WhyRow struct {
-	EpisodeID          string `json:"episode_id,omitempty"`
-	EpisodeOutcome     string `json:"episode_outcome,omitempty"`
-	OwnerBlocking      *bool  `json:"owner_blocking,omitempty"`
-	OwnerDeliveryState string `json:"owner_delivery_state,omitempty"`
+	PilotPressure      *faults.PilotPressure `json:"pilot_pressure,omitempty"`
+	EpisodeID          string                `json:"episode_id,omitempty"`
+	EpisodeOutcome     string                `json:"episode_outcome,omitempty"`
+	OwnerBlocking      *bool                 `json:"owner_blocking,omitempty"`
+	OwnerDeliveryState string                `json:"owner_delivery_state,omitempty"`
 
 	AgeSeconds       *int64               `json:"age_seconds,omitempty"`
 	Place            int                  `json:"place,omitempty"`

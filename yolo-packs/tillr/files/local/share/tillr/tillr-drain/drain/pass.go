@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanelock"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-drain/internal/loopmem"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -2803,6 +2804,26 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if holdReason != "" {
 				return decline(holdReason, "inspect the current admission settings with tillr-drain dispatch-scope --status")
 			}
+			inFlight := works[d.ItemID] != nil && !works[d.ItemID].Done
+			if !inFlight {
+				admitted, err := internalplanner.ReadPilotAdmission(tx.Reader())
+				if err != nil {
+					return err
+				}
+				if admitted != nil {
+					pressure, err := pilotfaults.ReadPilotPressure(tx.Reader())
+					if err != nil {
+						return err
+					}
+					blocked, err := internalplanner.PilotCordBlocks(tx.Reader(), pressure, row)
+					if err != nil {
+						return err
+					}
+					if len(blocked) != 0 {
+						return decline(pilotfaults.PilotCordHold, pressure.String())
+					}
+				}
+			}
 			if isConflictAnswerWorkflow(d) {
 				conditionHold, _, conditionErr := conditionWaitHold(tx.Reader(), d.ItemID)
 				if conditionErr != nil {
@@ -3407,6 +3428,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 						return err
 					}
 				}
+			}
+			if hold, err := claimPilotRung(tx, targetRow, d, work != nil && !work.Done); err != nil {
+				return err
+			} else if hold != "" {
+				return decline(hold, "replan using the recorded pilot rung")
 			}
 			// A fork's base comes from staging its checkout, not from the trunk observation.
 			if d.Workflow != nil && (d.NodeBaseSHA == "" || freshConflictReturn(d)) && !evaluatorNode(d) && targetRow.Delivery.ActiveFork() == "" {

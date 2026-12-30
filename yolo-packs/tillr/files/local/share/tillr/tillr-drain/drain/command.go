@@ -246,7 +246,7 @@ func (l *Loop) recordCommandPreflight(tx *store.Tx, d Decision, cwd string, prec
  VALUES(?,?,?,?,?,?,?,'awaiting',1,?,?)`, id, root, d.ItemID, gen, runID, commandPreflightSlot, ReasonCommandFault, at.UnixMilli(), at.UnixMilli()); err != nil {
 		return err
 	}
-	return consumeRecoveryEpisode(tx, id, d.ItemID, failure, "passing read-only preflight for the same command", at)
+	return l.consumeRecoveryEpisode(tx, id, d.ItemID, failure, "passing read-only preflight for the same command", at)
 }
 
 // requireCommandRetryPreflight binds authorization to a positive probe, not to

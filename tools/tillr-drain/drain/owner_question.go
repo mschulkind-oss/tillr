@@ -1292,6 +1292,12 @@ func prepareRecoveryOwnerEpisode(tx *store.Tx, c item.Conflict, at time.Time) (s
 	return id, nil
 }
 
+// publishPilotRecoveryOwnerQuestion publishes the forced designer's actionable
+// queue question without inventing a Vantage document reference.
+func publishPilotRecoveryOwnerQuestion(tx *store.Tx, itemID, episodeID, runID, head, question string, at time.Time) error {
+	return publishRecoveryOwnerQuestion(tx, item.Conflict{ItemID: itemID, ConflictID: episodeID, RunID: runID, Text: fmt.Sprintf("Pilot recovery %s, designer %s: %s", episodeID, runID, question), Status: "owner", WaitingOn: "owner", ObstacleKind: "owner", Mover: "owner", QuestionRunID: runID, QuestionHead: head}, true, at)
+}
+
 func publishRecoveryOwnerQuestion(tx *store.Tx, c item.Conflict, blocking bool, at time.Time) error {
 	if !blocking {
 		return batchRecoveryOwnerQuestion(tx, c, at)

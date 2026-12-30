@@ -63,6 +63,8 @@ type Candidate struct {
 	// RequiredFailures carries refusal evidence when the current binding's gate
 	// record cannot supply it, such as after a rebase or a failed required replay.
 	RequiredFailures []runhistory.EndingCheck `json:"-"`
+	// BaseGreenChecks names failed candidate checks that passed on the exact base.
+	BaseGreenChecks []string `json:"-"`
 	// EvidenceKey, when set, is the returned ending's evidence key in place of the one its
 	// step derives: a seat obstacle keys its return by the backend it leaves, so climbing
 	// to the next backend is never read as an identical repeat (seat_escalation.go).

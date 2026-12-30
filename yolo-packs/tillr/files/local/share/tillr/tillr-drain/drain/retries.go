@@ -1102,7 +1102,7 @@ func recordBuildRetry(ctx context.Context, tx *store.Tx, req RetryRequest, retry
 			return Usagef("retry for %q does not match the current breaker episode", req.ItemID)
 		}
 		if state == "awaiting" {
-			if err := consumeRecoveryEpisode(tx, episodeID, req.ItemID, "retry-authorized", retry.RetryID, retry.RequestedAt); err != nil {
+			if _, err := settleRecoveryEpisode(tx, episodeID, req.ItemID, "retry-authorized", retry.RetryID, retry.RequestedAt); err != nil {
 				return err
 			}
 		}

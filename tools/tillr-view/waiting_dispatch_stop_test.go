@@ -21,3 +21,31 @@ func TestWaitingShowsTheDispatchStopInOneLine(t *testing.T) {
 		t.Fatalf("row = %v, want why %q", row, want)
 	}
 }
+
+func TestPilotWaitingDispatchStop(t *testing.T) {
+	h := newServeHarness(t)
+	h.seed(item.SeedItem{ItemID: "broken-a", Title: "a", State: "blocked"}, item.SeedItem{ItemID: "broken-b", Title: "b", State: "in-queue"}, item.SeedItem{ItemID: "broken-c", Title: "c", State: "in-queue"}, item.SeedItem{ItemID: "parked", Title: "parked", State: "in-queue"})
+	h.exec(`INSERT INTO pilot_broken_facts(fact_id,item_id,admitted,rank,cause,cord,recorded_seq) VALUES
+ ('a','broken-a',1,'r-01','self-healing-stalled',1,1000),('b','broken-b',1,'r-02','scope-escape',0,1000),('c','broken-c',1,'r-03','scope-escape',0,1000),('park','parked',0,'r-05','scope-escape',0,1000)`)
+	status, body, raw := h.get("/api/v1/waiting")
+	if status != 200 {
+		t.Fatalf("waiting %d %s", status, raw)
+	}
+	for _, v := range body["data"].([]any) {
+		row := v.(map[string]any)
+		if row["observation"] != "pilot-pressure" {
+			continue
+		}
+		p := row["pilot_pressure"].(map[string]any)
+		cords := p["cords"].([]any)
+		if len(cords) != 2 {
+			t.Fatalf("cords: %v", cords)
+		}
+		cap := cords[1].(map[string]any)
+		if p["threshold"] != float64(3) || p["parked_backlog_count"] != float64(1) || cap["rank"] != "r-03" || cap["cause"] != "admitted-broken-item-cap" || len(cap["affected"].([]any)) != 3 {
+			t.Fatalf("pressure: %v", p)
+		}
+		return
+	}
+	t.Fatalf("no pilot pressure: %s", raw)
+}

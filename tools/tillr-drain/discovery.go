@@ -247,7 +247,7 @@ func tillrDrainSchema() discovery.Schema {
 			{
 				Name:    "policy",
 				Group:   "Policy & Config",
-				Short:   "Inspect or validate backend policy files",
+				Short:   "Inspect backend policy and owner consultation appetite",
 				Usage:   "tillr-drain policy [flags]",
 				Example: "tillr-drain policy --help",
 			},

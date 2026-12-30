@@ -340,7 +340,7 @@ func (l *Loop) settleOfferedCheckProof(ctx context.Context, c Candidate, gate *G
 	return blocked, l.writeTx(ctx, s, func(tx *store.Tx) error {
 		for id, e := range prior {
 			if passed[id] {
-				if err := consumeRecoveryEpisode(tx, e.id, c.ItemID, "offered-check-passed", id+":"+c.BaseSHA+":"+c.HeadSHA, l.cfg.Now().UTC()); err != nil {
+				if err := l.consumeRecoveryEpisode(tx, e.id, c.ItemID, "offered-check-passed", id+":"+c.BaseSHA+":"+c.HeadSHA, l.cfg.Now().UTC()); err != nil {
 					return err
 				}
 			}

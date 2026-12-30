@@ -214,6 +214,17 @@ func Sweep(tx *store.Tx, at time.Time, contains Containment) (int, error) {
 		if err := runhistory.ClearItemFaultWithTx(tx, f, at, by, extra); err != nil {
 			return i, err
 		}
+		if states[f.ItemID] == "landed" {
+			var proved bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM landings WHERE item_id=? AND result='landed' AND event_seq>?)`, f.ClearItem, f.Seq).Scan(&proved); err != nil {
+				return i, err
+			}
+			if proved {
+				if err := faults.ReleasePilotFaultProof(tx, f.ItemID, f.Seq); err != nil {
+					return i, err
+				}
+			}
+		}
 		if _, err := tx.Exec(`DELETE FROM item_edges WHERE item_id=? AND blocked_by=? AND kind=?`, f.ItemID, f.ClearItem, edgeBlockedBy); err != nil {
 			return i, err
 		}

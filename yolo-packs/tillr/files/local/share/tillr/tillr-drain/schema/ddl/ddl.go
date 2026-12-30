@@ -570,3 +570,36 @@ CREATE TABLE IF NOT EXISTS owner_notification_obligations (
 CREATE INDEX IF NOT EXISTS owner_notifications_delivery ON owner_notification_obligations(blocking,state,event_seq);
 CREATE INDEX IF NOT EXISTS owner_notifications_item_state ON owner_notification_obligations(item_id,state);
 `
+
+const PilotRecoveryDDL = `
+CREATE TABLE IF NOT EXISTS pilot_rung_episodes (
+ episode_id TEXT PRIMARY KEY,
+ item_id TEXT NOT NULL,
+ brief_digest TEXT NOT NULL,
+ build_tries INTEGER NOT NULL DEFAULT 0 CHECK(build_tries BETWEEN 0 AND 2),
+ tricky_tries INTEGER NOT NULL DEFAULT 0 CHECK(tricky_tries BETWEEN 0 AND 1),
+ next_seat TEXT NOT NULL CHECK(next_seat IN ('build','tricky','design','')),
+ forced_run TEXT NOT NULL DEFAULT '',
+ spike_episode TEXT NOT NULL DEFAULT '',
+ spike_resume_run TEXT NOT NULL DEFAULT '',
+ forced_outcome TEXT NOT NULL DEFAULT '',
+ UNIQUE(item_id,brief_digest)
+);
+CREATE TABLE IF NOT EXISTS pilot_rung_rejections (
+ run_id TEXT PRIMARY KEY,
+ episode_id TEXT NOT NULL REFERENCES pilot_rung_episodes(episode_id),
+ seat TEXT NOT NULL,
+ evidence TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pilot_broken_facts (
+ fact_id TEXT PRIMARY KEY,
+ item_id TEXT NOT NULL,
+ admitted INTEGER NOT NULL CHECK(admitted IN (0,1)),
+ rank TEXT NOT NULL,
+ cause TEXT NOT NULL,
+ cord INTEGER NOT NULL CHECK(cord IN (0,1)),
+ recorded_seq INTEGER NOT NULL,
+ fault_seq INTEGER NOT NULL DEFAULT 0,
+ released INTEGER NOT NULL DEFAULT 0 CHECK(released IN (0,1))
+);
+`

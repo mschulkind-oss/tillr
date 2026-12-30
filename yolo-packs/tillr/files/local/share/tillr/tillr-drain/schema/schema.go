@@ -27,6 +27,9 @@ func init() {
 	if err := store.RegisterDDL("drain-recovery-episodes", ddl.RecoveryEpisodeDDL); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterDDL("drain-pilot-recovery", ddl.PilotRecoveryDDL); err != nil {
+		panic(err)
+	}
 	if err := store.RegisterDDL("drain-owner-notifications", ddl.OwnerNotificationDDL); err != nil {
 		panic(err)
 	}

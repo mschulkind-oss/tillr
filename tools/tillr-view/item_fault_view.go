@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr/store"
@@ -10,11 +11,12 @@ import (
 // itemFaultView is the item's active fault and what ends it. ClearingFact states that no
 // clearing fact is recorded when the hold predates the declaration.
 type itemFaultView struct {
-	Reason       string `json:"reason"`
-	Detail       string `json:"detail"`
-	Seq          int64  `json:"seq"`
-	ClearKind    string `json:"clear_kind,omitempty"`
-	ClearingFact string `json:"clearing_fact"`
+	PilotPressure *faults.PilotPressure `json:"pilot_pressure,omitempty"`
+	Reason        string                `json:"reason"`
+	Detail        string                `json:"detail"`
+	Seq           int64                 `json:"seq"`
+	ClearKind     string                `json:"clear_kind,omitempty"`
+	ClearingFact  string                `json:"clearing_fact"`
 }
 
 func readItemFaultView(r *store.Reader, itemID string) (*itemFaultView, error) {
@@ -23,10 +25,24 @@ func readItemFaultView(r *store.Reader, itemID string) (*itemFaultView, error) {
 		return nil, err
 	}
 	h, ok := holds[itemID]
-	if !ok {
+	pressure, err := faults.ReadPilotPressure(r)
+	if err != nil {
+		return nil, err
+	}
+	if !ok && !slices.ContainsFunc(pressure.Cords, func(c faults.PilotCord) bool { return slices.Contains(c.Affected, itemID) }) {
 		return nil, nil
 	}
-	return &itemFaultView{Reason: h.Reason, Detail: h.Detail, Seq: h.Seq, ClearKind: h.ClearKind, ClearingFact: clearingFactText(h)}, nil
+	out := &itemFaultView{}
+	if ok {
+		out = &itemFaultView{Reason: h.Reason, Detail: h.Detail, Seq: h.Seq, ClearKind: h.ClearKind, ClearingFact: clearingFactText(h)}
+	} else {
+		out.Reason = faults.PilotCordHold
+		out.ClearingFact = "requires matching proof, an admissible split, or explicit item closure"
+	}
+	if pressure.AdmittedBroken != 0 || pressure.Parked != 0 {
+		out.PilotPressure = &pressure
+	}
+	return out, nil
 }
 
 func clearingFactText(h faults.Hold) string {

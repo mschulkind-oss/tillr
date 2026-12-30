@@ -50,7 +50,8 @@ type Policy struct {
 	Hold *ProfileHold `json:"hold,omitempty"`
 	// Example marks a specimen file (config/tillr/backend-policy.json): read-only faces
 	// may load it, and a dispatching face refuses it.
-	Example bool `json:"example,omitempty"`
+	Example           bool               `json:"example,omitempty"`
+	OwnerConsultation *OwnerConsultation `json:"owner_consultation,omitempty"`
 
 	ReadOnlySeats []string                `json:"read_only_seats,omitempty"`
 	SeatPurposes  map[string]string       `json:"seat_purposes,omitempty"`
@@ -95,6 +96,33 @@ type Policy struct {
 	BackendCaps map[string]int `json:"backend_caps,omitempty"`
 	SeatCaps    map[string]int `json:"seat_caps,omitempty"`
 	WorkCaps    map[string]int `json:"work_caps,omitempty"`
+}
+
+type OwnerConsultation struct {
+	Version  int    `json:"version"`
+	Appetite string `json:"appetite"`
+}
+
+type ConsultationDecision struct {
+	Effective  OwnerConsultation `json:"effective"`
+	PolicyRef  string            `json:"policy_ref"`
+	PolicyHash string            `json:"policy_hash,omitempty"`
+	Mandatory  bool              `json:"mandatory"`
+	AskOwner   bool              `json:"ask_owner"`
+}
+
+// DecideConsultation takes authority from the calling contract, not from appetite.
+func (p Policy) DecideConsultation(boundedDefaultAuthorized bool) ConsultationDecision {
+	effective := OwnerConsultation{Version: 1, Appetite: "consult"}
+	if p.OwnerConsultation != nil {
+		effective = *p.OwnerConsultation
+	}
+	hash := ""
+	if p.sourceContent != "" {
+		hash = ContentHash([]byte(p.sourceContent))
+	}
+	return ConsultationDecision{Effective: effective, PolicyRef: p.Ref, PolicyHash: hash, Mandatory: !boundedDefaultAuthorized,
+		AskOwner: !boundedDefaultAuthorized || effective.Appetite != "bounded-default"}
 }
 
 // ProfileHold is the `hold` block of a profile: why the profile is held and what it
@@ -307,6 +335,10 @@ func (p Policy) SeatNames() []string {
 // the items it did read (design §2: the override map's rot is refused mechanically rather
 // than left to fall through a silent default).
 func (p Policy) Check() error {
+	if c := p.OwnerConsultation; c != nil && (c.Version != 1 || (c.Appetite != "consult" && c.Appetite != "bounded-default")) {
+		return drainmodel.Usagef("owner_consultation requires version 1 and appetite consult or bounded-default")
+	}
+
 	if p.Hold != nil && strings.TrimSpace(p.Hold.Reason) == "" {
 		return drainmodel.Usagef("hold.reason must not be empty: say why the profile is held")
 	}

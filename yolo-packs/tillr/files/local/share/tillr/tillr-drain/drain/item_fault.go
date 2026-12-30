@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/admission"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
@@ -24,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/internal/selfheal"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -509,6 +511,13 @@ func (l *Loop) writeItemFaultRowsTx(tx *store.Tx, f ItemFault) (int64, error) {
 	seq, err := tx.Append(event.Event{Kind: itemFaultKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: l.cfg.Now().UTC()})
 	if err != nil {
 		return 0, err
+	}
+	// Only known broken-item causes count here. Infrastructure incidents become
+	// cord facts through failed recovery, not merely because they raised a hold.
+	if f.Reason == reasonVerifyTriage || f.Reason == ReasonBoundaryScopeEscape {
+		if _, err := l.recordPilotBroken(tx, fmt.Sprintf("fault:%d", seq), f.ItemID, f.Reason, false, seq, l.cfg.Now().UTC()); err != nil {
+			return 0, err
+		}
 	}
 	mover := "operator"
 	if f.ClearKind == "item" {
@@ -1666,4 +1675,131 @@ func (l *Loop) admitPendingFaultTx(tx *store.Tx, f ItemFault) error {
 	}
 	_, err = tx.Exec(`RELEASE SAVEPOINT pending_item_fault`)
 	return err
+}
+
+func (l *Loop) recordPilotBroken(tx *store.Tx, factID, id, cause string, cord bool, faultSeq int64, at time.Time) (bool, error) {
+	r := tx.Reader()
+	admitted, err := internalplanner.ReadPilotAdmission(r)
+	if err != nil || admitted == nil {
+		return false, err
+	}
+	before := pilotfaults.PilotPressure{}
+	if admitted[id] {
+		before, err = pilotfaults.ReadPilotPressure(r)
+		if err != nil {
+			return false, err
+		}
+	}
+	res, err := tx.Exec(`INSERT INTO pilot_broken_facts(fact_id,item_id,admitted,rank,cause,cord,recorded_seq,fault_seq)
+ SELECT ?,i.item_id,?,COALESCE(i.rank,''),?,?,(SELECT COALESCE(MAX(seq),0) FROM events),? FROM items i WHERE i.item_id=?
+ ON CONFLICT(fact_id) DO NOTHING`, factID, admitted[id], cause, cord, faultSeq, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 || !admitted[id] {
+		return false, err
+	}
+	after, err := pilotfaults.ReadPilotPressure(r)
+	if err != nil {
+		return false, err
+	}
+	capCrossed := before.AdmittedBroken < after.Threshold && after.AdmittedBroken >= after.Threshold
+	if capCrossed || (cord && cause != "ladder-exhausted") {
+		if err := l.publishPilotPressure(tx, factID, id, after, at); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// chargePilotRejection consumes a proved rejection once per producer run, not once per examination.
+func chargePilotRejection(tx *store.Tx, row itemRow, runID, seat, evidence string) (bool, error) {
+	if runID == "" || evidence == "" || (seat != "build" && seat != "tricky") {
+		return false, nil
+	}
+	r := tx.Reader()
+	var seen bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pilot_rung_rejections WHERE run_id=?)`, runID).Scan(&seen); err != nil || seen {
+		return seen, err
+	}
+	digest, err := internalplanner.PilotBriefDigest(r, row)
+	if err != nil {
+		return false, err
+	}
+	id := "rung:" + row.ItemID + ":" + digest
+	if _, err := tx.Exec(`INSERT INTO pilot_rung_episodes(episode_id,item_id,brief_digest,next_seat) VALUES(?,?,?,?) ON CONFLICT(episode_id) DO NOTHING`, id, row.ItemID, digest, seat); err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(`UPDATE pilot_rung_episodes SET build_tries=build_tries+(?='build'),tricky_tries=tricky_tries+(?='tricky'),
+ next_seat=CASE WHEN ?='tricky' THEN 'design' WHEN build_tries=1 THEN 'tricky' ELSE 'build' END
+ WHERE episode_id=? AND next_seat=? AND forced_run=''`, seat, seat, seat, id, seat)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return true, err
+	}
+	_, err = tx.Exec(`INSERT INTO pilot_rung_rejections(run_id,episode_id,seat,evidence) VALUES(?,?,?,?)`, runID, id, seat, evidence)
+	return true, err
+}
+
+func recordPilotCandidateRejection(tx *store.Tx, c Candidate, p refusalPayload) (bool, error) {
+	if c.HeadSHA == "" || c.RestartOnTip || c.BlockConflict != nil || c.TrunkFixer != nil || c.SplitCall != nil || c.RewriteCall != nil {
+		return false, nil
+	}
+	var findings []string
+	switch p.Step {
+	case RefusalVerifyNotDone:
+		if p.VerifyFeedback != nil {
+			findings = verifyFindingTexts(p.VerifyFeedback)
+		}
+	case RefusalGate:
+		// Only the exact checks that passed on the candidate's base are attributed.
+		for _, check := range p.Checks {
+			if slices.Contains(c.BaseGreenChecks, check.CheckID) {
+				findings = append(findings, check.CheckID)
+			}
+		}
+	}
+	if len(findings) == 0 {
+		return false, nil
+	}
+	r := tx.Reader()
+	admitted, err := internalplanner.ReadPilotAdmission(r)
+	if err != nil || !admitted[c.ItemID] {
+		return false, err
+	}
+	runID := judgeWriterRun(c)
+	var seat string
+	err = r.QueryRow(`SELECT COALESCE(NULLIF(n.seat,''),rr.seat,'') FROM runs rr LEFT JOIN node_runs n ON n.run_id=rr.run_id
+ WHERE rr.run_id=? AND rr.item_id=? AND rr.finished_at>0 AND rr.state='exited'`, runID, c.ItemID).Scan(&seat)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	row, _, err := readItemByID(r, c.ItemID)
+	if err != nil {
+		return false, err
+	}
+	evidence, err := json.Marshal(struct {
+		Head     string   `json:"head"`
+		Base     string   `json:"base"`
+		Findings []string `json:"findings"`
+	}{c.HeadSHA, c.BaseSHA, findings})
+	if err != nil {
+		return false, err
+	}
+	return chargePilotRejection(tx, row, runID, seat, string(evidence))
+}
+
+func verifyFindingTexts(f *verifyFeedback) []string {
+	var out []string
+	for _, finding := range f.Findings {
+		out = append(out, finding.Text())
+	}
+	return out
 }

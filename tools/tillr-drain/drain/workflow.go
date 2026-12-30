@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
-	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +19,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/checkloop"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphpolicy"
 	"github.com/mschulkind-oss/tillr-drain/internal/graphwire"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
@@ -1562,6 +1562,35 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		classifyDecisionAttempt(d, rec, log) == AttemptAnswered {
 		return false, nil
 	}
+	if pilotDesignDecision(d) {
+		_, outputErr := checkNodeOutputs(l.cfg.Root, d)
+		if outputErr == nil && footer == "done" {
+			handled, err := l.settleDesignSpikeRequest(ctx, d, rec, log, base, head, nodeBase, dirty, offered)
+			if handled {
+				return true, err
+			}
+			outputErr = err
+		}
+
+		at := l.cfg.Now().UTC()
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return true, err
+		}
+		defer s.Close()
+		clean := footer == "done" && outputErr == nil && head == nodeBase && strings.TrimSpace(dirty) == "" && !offered
+		if err := l.writeTx(ctx, s, func(tx *store.Tx) error { return l.finishPilotDesign(ctx, tx, d, log, head, clean, at) }); err != nil {
+			return true, err
+		}
+		if err := l.nodeOutcome(ctx, d, "passed"); err != nil {
+			return true, err
+		}
+		if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, l.settleBase(d.LaneID, base), "pilot designer disposition recorded"); stop != "" {
+			return true, retainedAfter(d.LaneID, stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
+
 	if !l.nonLanding && effectiveAccess == "write" {
 		if nodeBase != "" && head != "" && target != "" && nodeBase != head {
 			if onHead, ancErr := containsCommit(ctx, target, nodeBase, head); ancErr == nil && !onHead {
@@ -1929,28 +1958,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	artifacts, outputErr := checkNodeOutputs(l.cfg.Root, d)
 	if outputErr == nil && stage.Seat == "design" && stage.SeatFit != nil && stage.SeatFit.Output == "design-or-spike" && footer == "done" {
-		if req, found, err := parseSpikeRequest(log); found {
-			var childStage WorkflowStage
-			if err == nil {
-				childStage, err = req.stage()
-			}
-			if err == nil {
-				err = l.currentPolicy().CheckSeatFit("spike", childStage.Access, 1, req.Paths, childStage.SeatFit)
-			}
-			if err == nil && (l.nonLanding || head != nodeBase || head != l.laneBase(d.LaneID) || strings.TrimSpace(dirty) != "" || offered || strings.HasSuffix(rec.RunID, "-"+spikeRestart)) {
-				err = fmt.Errorf("spike request requires a clean designer report and cannot repeat the same wait")
-			}
-			if err == nil {
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "designer is waiting on a spike"); stop != "" {
-					return true, retainedAfter(d.LaneID, stop)
-				}
-				d.FreshNodeStage = true
-				return true, l.recordWorkflowRestartWith(ctx, d, base, rec, spikeRestart, "designer is waiting on a spike", true, func(tx *store.Tx) error {
-					return admitSpike(ctx, tx, d, req, childStage, l.cfg.Now().UTC())
-				})
-			}
-			outputErr = err
+		handled, err := l.settleDesignSpikeRequest(ctx, d, rec, log, base, head, nodeBase, dirty, offered)
+		if handled {
+			return true, err
 		}
+		outputErr = err
 	}
 
 	var delivery *deliveryDecision

@@ -1836,3 +1836,27 @@ measurement means the adapter did not report it; a reported zero stays zero.
 The run row carries current totals after any continuation. Read those rows for
 current usage rather than summing finish events. Item and pass views identify
 unpriced runs alongside the known total.
+
+### Pilot rung budget and rank pressure
+
+In strict pilot dispatch scope, a terminal worker rejection with candidate-attributed
+findings uses one try. Two `build` tries lead to one `tricky` try and then one
+forced `design` move. Work already sized for `tricky` starts there. Restarts,
+backend failovers, and new generation numbers do not grant more tries for the
+same scope and proof. The forced designer must file a valid split, request one
+bounded spike, or ask an actionable owner question. Spike re-entry finishes
+that same move.
+
+Tooling and provider incidents use their existing recovery paths. Ordinary owner
+questions do not stop unrelated dispatch. A failed recovery, exhausted ladder,
+or three distinct admitted pilot items still broken puts pressure on lower-ranked
+new work. Existing work continues; each active cord independently permits
+qualifying repairs for its affected items. Parked backlog faults are shown
+separately. Acknowledgment and closure of the failed operation do not release
+the pressure; use matching proof, a valid split, or explicit item closure.
+
+Set `"owner_consultation": {"version": 1, "appetite": "consult"}` in the active
+repository backend policy or owner-selected profile. `consult` is the default;
+`bounded-default` prefers an already-authorized default in optional cases. Neither
+setting changes a mandatory owner question or cord. The recorded decision carries
+the effective version and appetite.

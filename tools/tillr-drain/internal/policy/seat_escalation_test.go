@@ -61,3 +61,33 @@ func TestPolicyCheckRejectsNonEmptyEscalate(t *testing.T) {
 		})
 	}
 }
+
+func TestPilotConsultationPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		ref, appetite string
+		ask           bool
+	}{{"repository-policy.json", "consult", true}, {"owner-profile.json", "bounded-default", false}} {
+		raw := []byte(`{"default_backend":"fixture","backends":{"fixture":{"adapter":"run-pi","model":"fixture"}},"owner_consultation":{"version":1,"appetite":"` + tc.appetite + `"}}`)
+		p, err := DecodePolicy(tc.ref, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		optional, mandatory := p.DecideConsultation(true), p.DecideConsultation(false)
+		if optional.AskOwner != tc.ask || optional.Mandatory || !mandatory.AskOwner || !mandatory.Mandatory {
+			t.Fatalf("optional=%+v mandatory=%+v", optional, mandatory)
+		}
+		for _, got := range []ConsultationDecision{optional, mandatory} {
+			if got.Effective.Version != 1 || got.Effective.Appetite != tc.appetite || got.PolicyRef != tc.ref {
+				t.Fatalf("effective evidence=%+v", got)
+			}
+		}
+		p.OwnerConsultation.Version = 2
+		if err := p.Check(); err == nil || !strings.Contains(err.Error(), "owner_consultation") {
+			t.Fatalf("unsupported version: %v", err)
+		}
+		p.OwnerConsultation = &OwnerConsultation{Version: 1, Appetite: "ignore-owner"}
+		if err := p.Check(); err == nil || !strings.Contains(err.Error(), "owner_consultation") {
+			t.Fatalf("unsupported appetite: %v", err)
+		}
+	}
+}

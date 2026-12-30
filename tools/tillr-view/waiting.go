@@ -19,14 +19,13 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
-	"github.com/mschulkind-oss/tillr-item/itemmeta"
-	"github.com/mschulkind-oss/tillr-item/requestmeta"
-	"github.com/mschulkind-oss/tillr-item/rollup"
-
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/quota"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-drain/spend"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
+	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
@@ -38,10 +37,11 @@ import (
 // waitingRow is shared by the terminal and HTTP faces. Since is an absolute UTC
 // time, or the explicit absence of a decision; it is not the item's update time.
 type waitingRow struct {
-	EpisodeID          string `json:"episode_id,omitempty"`
-	EpisodeOutcome     string `json:"episode_outcome,omitempty"`
-	OwnerBlocking      *bool  `json:"owner_blocking,omitempty"`
-	OwnerDeliveryState string `json:"owner_delivery_state,omitempty"`
+	PilotPressure      *faults.PilotPressure `json:"pilot_pressure,omitempty"`
+	EpisodeID          string                `json:"episode_id,omitempty"`
+	EpisodeOutcome     string                `json:"episode_outcome,omitempty"`
+	OwnerBlocking      *bool                 `json:"owner_blocking,omitempty"`
+	OwnerDeliveryState string                `json:"owner_delivery_state,omitempty"`
 
 	Alarm            *alarms.Alarm `json:"alarm,omitempty"`
 	backendReset     time.Time
@@ -224,6 +224,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return e
 				}
 				decorateWaitingRollups(rows, rollups)
+				rows, e = appendPilotPressureWaiting(r, rows)
+				if e != nil {
+					return e
+				}
+
 				if e := attachWaitingDependencyNotices(r, rows); e != nil {
 					return e
 				}
@@ -503,10 +508,29 @@ func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storeP
 		return nil, err
 	}
 	decorateWaitingRollups(rows, rollups)
+	rows, err = appendPilotPressureWaiting(r, rows)
+	if err != nil {
+		return nil, err
+	}
 	if err := attachWaitingDependencyNotices(r, rows); err != nil {
 		return nil, err
 	}
 	return enrichWaitingLiveProofs(r, rows, filepath.Dir(filepath.Dir(storePath)), now)
+}
+
+func appendPilotPressureWaiting(r *store.Reader, rows []waitingRow) ([]waitingRow, error) {
+	pressure, err := faults.ReadPilotPressure(r)
+	if err != nil {
+		return nil, err
+	}
+	if pressure.AdmittedBroken == 0 && pressure.Parked == 0 {
+		return rows, nil
+	}
+	class, mover := "observed", "drain"
+	if len(pressure.Cords) != 0 {
+		class, mover = "needs you", "owner; authorize a split, restore repair capacity, or close the affected work"
+	}
+	return append(rows, waitingRow{Observation: "pilot-pressure", Title: "Pilot rank pressure", Class: class, Mover: mover, Why: pressure.String(), PilotPressure: &pressure}), nil
 }
 
 func decorateWaitingTitles(r *store.Reader, rows []waitingRow) error {
@@ -1727,6 +1751,8 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 			continue
 		}
 		switch {
+		case row.Observation == "pilot-pressure" && row.Class == "needs you":
+			owner++
 		case row.Observation == "post-landing:push" && row.Class == "needs you":
 			if strings.HasPrefix(row.Mover, "owner;") {
 				owner++

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/internal/unrelatedstop"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -505,6 +506,9 @@ func (l *Loop) fileUnrelatedFailureStop(ctx context.Context) error {
 	var stop *unrelatedstop.Stop
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
+		if pilot, err := runtimeconfig.ReadDispatchPilotFromReader(r); err != nil || pilot != nil {
+			return err
+		}
 		stop, err = unrelatedstop.Find(ctx, r)
 		return err
 	})

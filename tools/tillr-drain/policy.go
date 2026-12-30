@@ -14,6 +14,9 @@ func policyFace(args []string) int {
 	root := fs.String("root", ".", "the repository whose loop accepted the policy")
 	asJSON := fs.Bool("json", false, "print the recorded policy in force as JSON")
 	if err := parseFlags(fs, args); err != nil {
+		if err == errHelp {
+			fmt.Println("Policy field owner_consultation: version 1; appetite consult (default) or bounded-default. Mandatory owner decisions are unchanged.")
+		}
 		return fail(err)
 	}
 	state, err := drain.ReadPolicyState(*root)
@@ -32,6 +35,8 @@ func policyFace(args []string) int {
 			return fail(err)
 		}
 		fmt.Printf("policy in force: %s (%s)\n", state.Hash, state.Ref)
+		c := policy.DecideConsultation(false).Effective
+		fmt.Printf("owner consultation: %s (v%d)\n", c.Appetite, c.Version)
 		if state.Source != "" || state.Profile != "" || len(state.Profiles) > 0 {
 			var parts []string
 			if state.Source != "" {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
-
+	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -534,6 +533,9 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		}{refusalPayload: payload, WriterRunID: writerRunID}
 	}
 	if err := appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, refusalBody, at, func(tx *store.Tx) error {
+		if counted, err := recordPilotCandidateRejection(tx, candidate, payload); counted || err != nil {
+			return err
+		}
 		if signalA != nil {
 			return appendEffectOn(tx, verifyRepeatedUnfixedKind, "item", candidate.ItemID, *signalA, at)
 		}
@@ -541,7 +543,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			return l.recordItemFaultTx(tx, l.verifyRepeatHold(candidate, repeatedFinding))
 		}
 		if step == RefusalGate {
-			if err := recordOfferedCheckRecovery(tx, candidate, payload.Checks, checkRecoveryExhausted, at); err != nil {
+			if err := l.recordOfferedCheckRecovery(tx, candidate, payload.Checks, checkRecoveryExhausted, at); err != nil {
 				return err
 			}
 		}

@@ -1,13 +1,24 @@
 package planner
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
+	flowgraph "github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 const pilotScopeHold = drainmodel.ReasonIntakeSourcePaused + ": strict pilot dispatch scope"
@@ -117,4 +128,107 @@ func pilotDispatchHold(r *store.Reader, pilot *runtimeconfig.DispatchPilot, item
 		return pilotScopeHold, nil
 	}
 	return "", nil
+}
+
+// ReadPilotAdmission uses the same inventory and attachment rules as dispatch.
+func ReadPilotAdmission(r *store.Reader) (map[string]bool, error) {
+	pilot, err := runtimeconfig.ReadDispatchPilotFromReader(r)
+	if err != nil || pilot == nil || pilot.State != runtimeconfig.PilotActive {
+		return nil, err
+	}
+	var cutoff heavy.CutoffState
+	if err := heavy.ReadCutoffFromReader(r, &cutoff); err != nil {
+		return nil, err
+	}
+	members, err := MilestoneAdmittedSet(r, cutoff.Cutoff)
+	if err != nil {
+		return nil, err
+	}
+	return pilotDispatchAdmitted(r, pilot, cutoff.Cutoff, members)
+}
+
+func PilotCordBlocks(r *store.Reader, p faults.PilotPressure, row ItemRow) ([]faults.PilotCord, error) {
+	if len(p.Cords) == 0 {
+		return nil, nil
+	}
+	if row.IntakeSource != definition.IntakeSourceGenerated || !cutoffadmission.ValidRepairKind(row.RepairKind) {
+		return p.Blocking(row.ItemID, row.Rank, nil), nil
+	}
+	rows, err := r.Query(`SELECT blocked_by FROM item_edges WHERE item_id=? AND kind=?`, row.ItemID, item.EdgeKindDerivedFrom)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var parents []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		parents = append(parents, id)
+	}
+	return p.Blocking(row.ItemID, row.Rank, parents), rows.Err()
+}
+
+const PilotDesignWorkflow = "pilot-rung-design"
+const PilotRungSpent = "pilot-rung-design-spent"
+
+type PilotRung struct {
+	EpisodeID string
+	Next      string
+	ForcedRun string
+}
+
+// PilotBriefDigest records scope and proof, not the prose rendering, run
+// generation, backend, or attempt ordinal.
+func PilotBriefDigest(r *store.Reader, row ItemRow) (string, error) {
+	rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id=?`, row.ItemID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var proof []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return "", err
+		}
+		proof = append(proof, text)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	for n := range proof {
+		proof[n] = strings.Join(strings.Fields(proof[n]), " ")
+	}
+	paths := slices.Clone(row.Allowed)
+	slices.Sort(paths)
+	slices.Sort(proof)
+	payload, err := json.Marshal([]any{slices.Compact(paths), slices.Compact(proof), row.DesignDoc, row.BodyRef})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(payload)), nil
+}
+
+func ReadPilotRung(r *store.Reader, row ItemRow) (PilotRung, error) {
+	var rung PilotRung
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pilot_rung_episodes WHERE item_id=?)`, row.ItemID).Scan(&exists); err != nil || !exists {
+		return rung, err
+	}
+	digest, err := PilotBriefDigest(r, row)
+	if err != nil {
+		return rung, err
+	}
+	err = r.QueryRow(`SELECT episode_id,next_seat,forced_run FROM pilot_rung_episodes WHERE item_id=? AND brief_digest=?`, row.ItemID, digest).Scan(&rung.EpisodeID, &rung.Next, &rung.ForcedRun)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return rung, err
+}
+
+func pilotDesignGraph() *flowgraph.Workflow {
+	w := &flowgraph.Workflow{Name: PilotDesignWorkflow, Version: 1, Stages: []flowgraph.WorkflowStage{{ID: "resolve", Kind: "agent", Seat: "design", Access: "read_only", Ending: "report", SeatFit: &workflowir.SeatFit{Version: 1, Tools: []string{"read"}, Output: "design-or-spike", Proof: []string{"sources", "decisions"}}, Prompt: `The original work exhausted its build and tricky allowance. Do not retry or edit the checkout. Return one line SPLIT: <JSON split statement>, SPIKE_REQUEST: <version 1 S2 JSON request>, or OWNER_QUESTION: <JSON object with question, choices (at least two concrete dispositions), and evidence>. Then report RESULT: done. After a spike only SPLIT or OWNER_QUESTION is allowed.`}}, Exit: &flowgraph.WorkflowExit{RequiresNodes: []string{"resolve"}, RequiresCandidate: "no_commit"}}
+	return w
 }

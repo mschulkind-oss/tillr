@@ -350,14 +350,15 @@ func (l *Loop) rollingRuns(result *LoopResult) int {
 //
 // Red is the replay's red subset, so a caller can say what it saw.
 type trunkReading struct {
-	RedSHA         string
-	BaseReplay     *ReplayOutcome
-	Red            []string
-	Confirmed      bool
-	RepairedAt     string
-	CheckLogs      map[string]string
-	Evidence       string // How the base (and tip, if needed) were judged.
-	ReplayUnjudged string
+	RedSHA          string
+	BaseGreenChecks []string
+	BaseReplay      *ReplayOutcome
+	Red             []string
+	Confirmed       bool
+	RepairedAt      string
+	CheckLogs       map[string]string
+	Evidence        string // How the base (and tip, if needed) were judged.
+	ReplayUnjudged  string
 }
 
 // trunkAlreadyRed judges the failing checks on the candidate's own base, and then on
@@ -490,6 +491,11 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 		l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
 	}
 	reading.BaseReplay = &out
+	for _, check := range failingChecks {
+		if !slices.Contains(out.Red, check) {
+			reading.BaseGreenChecks = append(reading.BaseGreenChecks, check)
+		}
+	}
 	reading.Red, reading.CheckLogs = out.Red, out.CheckLogs
 	if IsTrunkFixer(candidate.ItemID) {
 		reading.Red = failingChecks
@@ -1146,6 +1152,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		return "", false, nil
 	}
 	reading, err := l.trunkAlreadyRed(ctx, *candidate, gate)
+	candidate.BaseGreenChecks = reading.BaseGreenChecks
 	if err != nil {
 		return "", false, err
 	}

@@ -7,12 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/faults"
-	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
-	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
-	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
-	"github.com/mschulkind-oss/tillr-drain/lanestate"
-	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"maps"
 	"os"
@@ -24,25 +18,32 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/faults"
+	pilotfaults "github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
+	"github.com/mschulkind-oss/tillr-drain/internal/cutoffsplit"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/escalation"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdcause"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
+	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr-drain/internal/readystephold"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
+	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -974,6 +975,11 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 	if err != nil {
 		return answer, readFailure(err)
 	}
+	pressure, err := pilotfaults.ReadPilotPressure(r)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+
 	assigned := map[string]string{}
 	var runningLoop *liveLoopSession
 	var lookedForLoop bool
@@ -2179,6 +2185,13 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		}
 		if err := applyQuestionHolds(r, tick.Root, questions, it, d, &row); err != nil {
 			return answer, readFailure(err)
+		}
+		if pressure.AdmittedBroken != 0 || pressure.Parked != 0 {
+			row.PilotPressure = &pressure
+			if d.Reason == pilotfaults.PilotCordHold {
+				row.Why = pressure.String()
+				row.SetTableReason(row.Why)
+			}
 		}
 		applyQuestionHoldState(tick.LiveQuestions, questions, it, d, waiting, &row)
 		if it.DesignDoc != "" && len(noticesByDoc[it.DesignDoc]) > 0 {

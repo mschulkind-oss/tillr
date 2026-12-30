@@ -2,13 +2,13 @@ package faultclear
 
 import (
 	"encoding/json"
-	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -68,6 +68,9 @@ func Clear(tx *store.Tx, hold faults.Hold, proof fixer.CheckProof, checks []stri
 		return err
 	}
 	if _, err = tx.Append(event.Event{Kind: faults.ClearedKind, ObjectType: "item", ObjectID: &hold.ItemID, Payload: body, At: at}); err != nil {
+		return err
+	}
+	if err := faults.ReleasePilotFaultProof(tx, hold.ItemID, hold.Seq); err != nil {
 		return err
 	}
 	if err := runhistory.ClearItemFaultHoldsTx(tx, hold.ItemID, at); err != nil {
