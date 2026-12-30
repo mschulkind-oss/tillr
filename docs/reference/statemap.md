@@ -154,6 +154,10 @@ Statically validates `<spec>` and fails with exit code `1` and deterministic `<f
 
 Declaring the roles and triggers is optional for a spec with no `actor` stanza; such a spec is not checked by these rules.
 
+### 3.1a `statemap export --html` (offline atlas)
+
+`statemap export --html [--root <dir>] [--overlay <file>] --out <file> [--check]` renders one self-contained HTML atlas of the canonical graph: a diagram per machine and a composition diagram. Every diagram offers fullscreen, wheel zoom, drag pan, search/filter, and reset view offline; state-path following and sparse-trace selection are available too. The canonical set is loaded through the shared `verify.LoadCanonical` path (configured specs and discovered specs under the configured `roots`, minus `exclude`). An optional `--overlay` is validated strictly against the graph digest before any output is written; a rejected overlay exits `1` and never replaces `--out`. Usage details live in [`tools/statemap/README.md`](../../tools/statemap/README.md).
+
 ### 3.2 `statemap export --md <spec> [--template <tmpl>] [--out <file>] [--check]`
 
 Renders human-readable Markdown from `<spec>` using Go's stdlib `text/template`:

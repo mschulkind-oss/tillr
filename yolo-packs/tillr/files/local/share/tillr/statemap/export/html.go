@@ -50,7 +50,13 @@ func RenderHTML(machines []*spec.Machine, ov *Overlay) ([]byte, error) {
 		fmt.Fprintf(&b, " · <a href=\"#diagram-m%d\">%s</a>", i, html.EscapeString(m.Name))
 	}
 	b.WriteString("</nav>\n")
-	b.WriteString(renderComposition(ms))
+	observed := make(map[string]int)
+	for name, om := range overlayBy {
+		if len(om.Traces) > 0 {
+			observed[name] = len(om.Traces)
+		}
+	}
+	b.WriteString(renderComposition(ms, observed))
 	for i, m := range ms {
 		om, hasOverlay := overlayBy[m.Name]
 		var ovp *OverlayMachine
@@ -143,6 +149,17 @@ func edgePoints(c1, c2 [2]float64, hw, hh float64) (p1, p2 [2]float64) {
 	return p1, p2
 }
 
+// viewBoxAttr fits the diagram's nodes, self-loops and labels into the initial
+// view, so large graphs open fully visible at any size.
+func viewBoxAttr(pos map[string][2]float64) string {
+	maxX, maxY := nodeW, nodeH
+	for _, p := range pos {
+		maxX = math.Max(maxX, p[0]+nodeW)
+		maxY = math.Max(maxY, p[1]+nodeH)
+	}
+	return fmt.Sprintf("viewBox=\"%s %s %s %s\"", f1(-40), f1(-80), f1(maxX+80), f1(maxY+120))
+}
+
 func f1(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
 
 const (
@@ -173,7 +190,7 @@ func renderMachine(b *strings.Builder, m *spec.Machine, idx int, om *OverlayMach
 	}
 	b.WriteString("</select> <button type=\"button\" class=\"fs\">Fullscreen</button> <button type=\"button\" class=\"reset\">Reset view</button></div>\n")
 	b.WriteString("<div class=\"status\" aria-live=\"polite\"></div>\n")
-	fmt.Fprintf(b, "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"%s state diagram\">\n", html.EscapeString(m.Name))
+	fmt.Fprintf(b, "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" %s aria-label=\"%s state diagram\">\n", viewBoxAttr(pos), html.EscapeString(m.Name))
 	fmt.Fprintf(b, "<defs><marker id=\"%s-arrow\" viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"#345\"/></marker></defs>\n", id)
 	b.WriteString("<g class=\"viewport\">\n")
 	stateByName := make(map[string]spec.State, len(m.States))
@@ -236,7 +253,7 @@ func (om *OverlayMachine) tracesOrNil() []OverlayTrace {
 }
 
 // renderComposition draws parent-to-child spawn edges between machines and lists slots.
-func renderComposition(ms []*spec.Machine) string {
+func renderComposition(ms []*spec.Machine, observed map[string]int) string {
 	index := make(map[string]int, len(ms))
 	for i, m := range ms {
 		index[m.Name] = i
@@ -293,9 +310,16 @@ func renderComposition(ms []*spec.Machine) string {
 
 	var b strings.Builder
 	b.WriteString("<section id=\"composition\" class=\"machine\">\n<h2>Composition</h2>\n<div class=\"diagram\" data-kind=\"composition\">\n")
-	b.WriteString("<div class=\"toolbar\"><input type=\"search\" placeholder=\"filter machines and edges\" aria-label=\"filter machines and edges\"> <button type=\"button\" class=\"fs\">Fullscreen</button> <button type=\"button\" class=\"reset\">Reset view</button></div>\n")
+	b.WriteString("<div class=\"toolbar\"><input type=\"search\" placeholder=\"filter machines and edges\" aria-label=\"filter machines and edges\"> ")
+	b.WriteString("<select aria-label=\"observed machine\"><option value=\"\">no trace</option>")
+	for _, m := range ms {
+		if n, ok := observed[m.Name]; ok {
+			fmt.Fprintf(&b, "<option value=\"%s\">%s (%d traces)</option>", html.EscapeString(m.Name), html.EscapeString(m.Name), n)
+		}
+	}
+	b.WriteString("</select> <button type=\"button\" class=\"fs\">Fullscreen</button> <button type=\"button\" class=\"reset\">Reset view</button></div>\n")
 	b.WriteString("<div class=\"status\" aria-live=\"polite\"></div>\n")
-	b.WriteString("<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"composition diagram\">\n")
+	fmt.Fprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" %s aria-label=\"composition diagram\">\n", viewBoxAttr(pos))
 	b.WriteString("<defs><marker id=\"comp-arrow\" viewBox=\"0 0 10 10\" refX=\"10\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"#345\"/></marker></defs>\n<g class=\"viewport\">\n")
 	for _, e := range edges {
 		fp, tp := pos[e.from], pos[e.to]
@@ -308,8 +332,16 @@ func renderComposition(ms []*spec.Machine) string {
 	}
 	for _, m := range ms {
 		p := pos[m.Name]
-		fmt.Fprintf(&b, "<g class=\"node\" data-name=\"%s\" data-initial=\"0\"><a href=\"#diagram-m%d\"><title>%s</title><rect x=\"%s\" y=\"%s\" width=\"%s\" height=\"%s\" rx=\"6\"/><text x=\"%s\" y=\"%s\" text-anchor=\"middle\" class=\"nlabel\">%s</text></a></g>\n",
-			html.EscapeString(m.Name), index[m.Name], html.EscapeString(m.Name),
+		// Machines with no incoming spawn edge are the roots of path following.
+		initial, class := "0", "node"
+		if !incoming[m.Name] {
+			initial = "1"
+		}
+		if _, ok := observed[m.Name]; ok {
+			class = "node observed"
+		}
+		fmt.Fprintf(&b, "<g class=\"%s\" data-name=\"%s\" data-initial=\"%s\"><a href=\"#diagram-m%d\"><title>%s</title><rect x=\"%s\" y=\"%s\" width=\"%s\" height=\"%s\" rx=\"6\"/><text x=\"%s\" y=\"%s\" text-anchor=\"middle\" class=\"nlabel\">%s</text></a></g>\n",
+			class, html.EscapeString(m.Name), initial, index[m.Name], html.EscapeString(m.Name),
 			f1(p[0]), f1(p[1]), f1(nodeW), f1(nodeH), f1(p[0]+nodeW/2), f1(p[1]+26), html.EscapeString(m.Name))
 	}
 	b.WriteString("</g>\n</svg>\n<ul class=\"slots\">\n")
@@ -351,155 +383,9 @@ nav{margin:12px 0}
 .node.path rect{fill:#cfe6ff}
 .edge.path path{stroke:#1a5fb4;stroke-width:3}
 .node.trace rect{fill:#ffe9a8}
+.node.observed rect{stroke:#1a5fb4;stroke-dasharray:4 2}
+.diagram select{max-width:24em}
 </style>
 </head>
 <body>
-`
-
-const atlasScript = `(function () {
-  "use strict";
-  var diagrams = document.querySelectorAll(".diagram");
-  Array.prototype.forEach.call(diagrams, setup);
-
-  function setup(root) {
-    var svg = root.querySelector("svg");
-    var vp = svg.querySelector(".viewport");
-    var status = root.querySelector(".status");
-    var fsBtn = root.querySelector(".fs");
-    var view = { k: 1, x: 0, y: 0 };
-    var drag = null;
-
-    function apply() {
-      vp.setAttribute("transform", "translate(" + view.x + " " + view.y + ") scale(" + view.k + ")");
-    }
-    function reset() { view.k = 1; view.x = 0; view.y = 0; apply(); }
-
-    svg.addEventListener("wheel", function (e) {
-      e.preventDefault();
-      var f = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      var r = svg.getBoundingClientRect();
-      var px = e.clientX - r.left, py = e.clientY - r.top;
-      view.x = px - (px - view.x) * f;
-      view.y = py - (py - view.y) * f;
-      view.k *= f;
-      apply();
-    }, { passive: false });
-
-    svg.addEventListener("pointerdown", function (e) {
-      drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
-      root.dataset.dragged = "0";
-    });
-    window.addEventListener("pointermove", function (e) {
-      if (!drag) return;
-      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; root.dataset.dragged = "1"; }
-      if (drag.moved) { view.x = drag.vx + dx; view.y = drag.vy + dy; apply(); }
-    });
-    window.addEventListener("pointerup", function () { drag = null; });
-    window.addEventListener("pointercancel", function () { drag = null; });
-
-    function setFullscreen(on) {
-      root.classList.toggle("fullscreen", on);
-      fsBtn.textContent = on ? "Exit fullscreen" : "Fullscreen";
-    }
-    fsBtn.addEventListener("click", function () { setFullscreen(!root.classList.contains("fullscreen")); });
-    root.querySelector(".reset").addEventListener("click", reset);
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && root.classList.contains("fullscreen")) setFullscreen(false);
-    });
-
-    var search = root.querySelector('input[type="search"]');
-    search.addEventListener("input", function () {
-      var t = search.value.trim().toLowerCase();
-      var nodes = svg.querySelectorAll(".node");
-      var hit = {};
-      Array.prototype.forEach.call(nodes, function (n) {
-        var ok = t === "" || n.dataset.name.toLowerCase().indexOf(t) >= 0;
-        hit[n.dataset.name] = ok;
-        n.classList.toggle("dim", !ok);
-      });
-      Array.prototype.forEach.call(svg.querySelectorAll(".edge"), function (ed) {
-        var ok = t === "" || ed.dataset.label.toLowerCase().indexOf(t) >= 0 || hit[ed.dataset.from] || hit[ed.dataset.to];
-        ed.classList.toggle("dim", !ok);
-      });
-    });
-
-    var kind = root.dataset.kind;
-    var sel = root.querySelector("select");
-    var traces = [];
-    try { traces = JSON.parse(root.dataset.traces || "[]"); } catch (err) { traces = []; }
-
-    function clearMarks() {
-      Array.prototype.forEach.call(svg.querySelectorAll(".path,.trace"), function (el) {
-        el.classList.remove("path");
-        el.classList.remove("trace");
-      });
-    }
-
-    function shortestPath(target) {
-      var edges = Array.prototype.map.call(svg.querySelectorAll(".edge"), function (ed) {
-        return { from: ed.dataset.from, to: ed.dataset.to, el: ed };
-      });
-      var prev = {};
-      var queue = [];
-      Array.prototype.forEach.call(svg.querySelectorAll(".node"), function (n) {
-        if (n.dataset.initial === "1") { prev[n.dataset.name] = null; queue.push(n.dataset.name); }
-      });
-      for (var i = 0; i < queue.length; i++) {
-        if (queue[i] === target) break;
-        for (var j = 0; j < edges.length; j++) {
-          if (edges[j].from === queue[i] && !(edges[j].to in prev)) {
-            prev[edges[j].to] = queue[i];
-            queue.push(edges[j].to);
-          }
-        }
-      }
-      if (!(target in prev)) return null;
-      var names = [];
-      for (var cur = target; cur !== null; cur = prev[cur]) names.unshift(cur);
-      return { names: names, edges: edges };
-    }
-
-    svg.addEventListener("click", function (e) {
-      if (root.dataset.dragged === "1") { root.dataset.dragged = "0"; e.preventDefault(); return; }
-      var g = e.target.closest ? e.target.closest(".node") : null;
-      if (!g) return;
-      if (kind === "composition") {
-        status.textContent = "machine " + g.dataset.name;
-        return;
-      }
-      clearMarks();
-      if (sel) sel.value = "";
-      var p = shortestPath(g.dataset.name);
-      if (!p) { status.textContent = "no path from an initial state to " + g.dataset.name; return; }
-      p.names.forEach(function (n) {
-        Array.prototype.forEach.call(svg.querySelectorAll(".node"), function (m) {
-          if (m.dataset.name === n) m.classList.add("path");
-        });
-      });
-      for (var i = 0; i + 1 < p.names.length; i++) {
-        for (var j = 0; j < p.edges.length; j++) {
-          if (p.edges[j].from === p.names[i] && p.edges[j].to === p.names[i + 1]) { p.edges[j].el.classList.add("path"); break; }
-        }
-      }
-      status.textContent = "path: " + p.names.join(" -> ");
-    });
-
-    if (sel) {
-      sel.addEventListener("change", function () {
-        clearMarks();
-        if (sel.value === "") { status.textContent = ""; return; }
-        var tr = traces[Number(sel.value)];
-        var parts = [];
-        tr.steps.forEach(function (st) {
-          parts.push(st.seq + " " + st.state);
-          Array.prototype.forEach.call(svg.querySelectorAll(".node"), function (m) {
-            if (m.dataset.name === st.state) m.classList.add("trace");
-          });
-        });
-        status.textContent = "trace " + tr.id + ": " + parts.join(" -> ");
-      });
-    }
-  }
-})();
 `

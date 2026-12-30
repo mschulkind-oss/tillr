@@ -137,6 +137,48 @@ statemap export --md internal/order/order.sm --template docs/statemap.tmpl --out
 statemap export --md internal/order/order.sm --out docs/order-states.md --check
 ```
 
+#### Offline HTML atlas
+
+`statemap export --html` writes one self-contained, deterministic HTML file: a
+state diagram per machine plus one composition diagram of spawn edges and slots.
+Every diagram, the per-machine ones and the composition alike, has the same
+offline controls: fullscreen modal, wheel zoom, drag pan, search/filter, and
+reset view. Per-machine diagrams follow a state path when you click a state,
+measured from an initial state. The composition follows paths from its root
+machines and shows observed machines when an overlay is given. Trace selection
+marks sparse observed states only; it never infers transitions. The file loads
+no external resources and does not import the Tillr runtime.
+
+```bash
+# Canonical repository graph (root defaults to the git top-level)
+statemap export --html --root . --out docs/atlas.html
+
+# Optional read-only snapshot overlay, validated strictly
+statemap export --html --root . --overlay snapshot.json --out docs/atlas.html
+
+# Drift check: never rewrites --out
+statemap export --html --root . --out docs/atlas.html --check
+
+# A single spec instead of the canonical set
+statemap export --html internal/order/order.sm --out order-atlas.html
+```
+
+Flags: `--html` selects the atlas; `--out` is required; `--root` and `--overlay`
+are valid only with `--html`; `--check` compares without writing; a positional
+`<spec>` cannot be combined with `--root`.
+
+The canonical set is the same one `statemap verify` uses: the specs listed in
+`.statemap.json`, plus discovered `.sm` files under the configured `roots` when
+`discover` is true, minus the configured `exclude` prefixes. In this repository
+that means discovery is on and `yolo-packs/` is excluded. `--root` defaults to
+the git top-level.
+
+An overlay must match the canonical graph digest and passes strict validation:
+unknown fields, duplicate machines/states/traces, unknown identities,
+non-increasing trace sequences, and files over 8 MiB are rejected. A rejected
+overlay exits `1` and leaves an existing `--out` file untouched. Without an
+overlay, counts render as "count unavailable".
+
 ### `statemap gen`
 
 Generate a compile-time-checked Go `Handlers` interface, typed enums, payload structs, and `Step()` router:
