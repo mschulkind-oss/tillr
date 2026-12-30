@@ -133,6 +133,7 @@ type WorkflowStage struct {
 	MayReplace       map[string][]string   `json:"may_replace,omitempty"`
 	ID               string                `json:"id"`
 	Parent           string                `json:"parent,omitempty"`
+	SeatFit          *workflowir.SeatFit   `json:"seat_fit,omitempty"`
 	Args             map[string]any        `json:"args,omitempty"`
 	Repeat           string                `json:"repeat,omitempty"`
 	Prompt           string                `json:"prompt,omitempty"`
@@ -174,6 +175,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		MayReplace       map[string][]string        `json:"may_replace,omitempty"`
 		ID               string                     `json:"id"`
 		Parent           string                     `json:"parent,omitempty"`
+		SeatFit          *workflowir.SeatFit        `json:"seat_fit,omitempty"`
 		Args             map[string]any             `json:"args,omitempty"`
 		Repeat           string                     `json:"repeat,omitempty"`
 		Prompt           string                     `json:"prompt,omitempty"`
@@ -213,6 +215,7 @@ func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
 		ID:               raw.ID,
 		Parent:           raw.Parent,
 		Args:             raw.Args,
+		SeatFit:          raw.SeatFit,
 		Repeat:           raw.Repeat,
 		Prompt:           raw.Prompt,
 		PromptSHA256:     raw.PromptSHA256,
@@ -278,6 +281,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		MayReplace       map[string][]string   `json:"may_replace,omitempty"`
 		ID               string                `json:"id"`
 		Parent           string                `json:"parent,omitempty"`
+		SeatFit          *workflowir.SeatFit   `json:"seat_fit,omitempty"`
 		Args             map[string]any        `json:"args,omitempty"`
 		Repeat           string                `json:"repeat,omitempty"`
 		Prompt           string                `json:"prompt,omitempty"`
@@ -326,6 +330,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		ID:               s.ID,
 		Parent:           s.Parent,
 		Args:             s.Args,
+		SeatFit:          s.SeatFit,
 		Repeat:           s.Repeat,
 		Prompt:           s.Prompt,
 		PromptSHA256:     s.PromptSHA256,

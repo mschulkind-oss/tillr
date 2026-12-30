@@ -676,6 +676,56 @@ leaves an end-to-end criterion to the final check. Replaying a statement changes
 and a refused statement files nothing. Once every required part has landed the parent stays
 blocked and `tillr drain why` names the operator to check its criteria.
 
+## Seat contracts and spike results (pilot v1)
+
+`config/tillr/seats.json` defines v1 contracts for `build`, `tricky`, `spike`,
+`design`, and `review`. The contract limits the inputs and write scope a stage
+can ask for, and names its tool classes, output, and proof. The backend policy
+chooses the runner, not the contract. The planner checks fit before claiming a
+lane and the claim checks it again. Review cannot claim write access even in a
+workflow with no declaration. Existing workflows without a declaration otherwise
+keep their existing behavior; spike dispatch always requires one.
+
+For a bounded build, declare an exact `write_scope` or inherit a narrow item
+fence, as `planned-build@v1` does. The contract counts the item brief and wired
+input artifacts. For example:
+
+```json
+{
+  "version": 1,
+  "tools": ["read", "edit", "run"],
+  "output": "patch",
+  "proof": ["targeted-checks"]
+}
+```
+
+Place this object in the stage or proposed piece's `seat_fit`. Build accepts up
+to four exact write paths. Tricky allows twelve and also requires
+`failure-reproduction` proof. If work does not fit, narrow or split it instead of
+changing backend. Tool classes describe admitted work and are printed in the
+brief; the runner's existing access guards and write-fence checks still apply.
+
+The `design-from-scouts@v1` design node may report one bounded question from a
+clean lane. Put the request on one line in its report, then finish with
+`RESULT: done`:
+
+```text
+SPIKE_REQUEST: {"version":1,"mode":"research","question":"Where is the receipt written?","method":"Trace the writer and its caller","stop":"Stop after citing both"}
+```
+
+Research is read-only. For write/run measurements use `"mode":"measurement"`
+and give one to four exact prototype file paths in `"paths"`. The episode creates
+one child with a ten-minute run limit and an hour to settle. The child writes
+`result.json` with the exact `question`, a compact `summary`, nonempty `sources`,
+and `limits`. It reports the artifact, never a landing. Its checkout and any
+prototype are the child's, not the designer's or the parent's build candidate.
+
+The recovery episode binds the question to the child and the next designer run.
+The designer resumes once with the result's path and SHA-256 or a refusal,
+timeout, missing-result, or failure outcome. Derived build slices can reuse the
+same object without copying its contents into the brief. Its provenance names
+the child, run, source base and contract version.
+
 ## Node write scopes
 
 A writing stage may set `write_scope` to `"inherit"` (the default) or a nonempty list of

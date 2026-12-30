@@ -1215,6 +1215,14 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 				brief += "\n" + scoutSlice
 			}
 		}
+
+		if seat == "design" || seat == "build" || seat == "tricky" {
+			spike, err := spikeBriefForStage(ctx, s.Store, s.Root, spec.ItemID, spec.RunID, seat)
+			if err != nil {
+				return err
+			}
+			brief += spike
+		}
 		if !readOnlyNodeFirst {
 			brief, err = s.workflowNodeBrief(spec, brief, true, fence)
 			if err != nil {

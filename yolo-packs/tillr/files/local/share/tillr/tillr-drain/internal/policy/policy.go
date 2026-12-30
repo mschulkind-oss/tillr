@@ -52,10 +52,11 @@ type Policy struct {
 	// may load it, and a dispatching face refuses it.
 	Example bool `json:"example,omitempty"`
 
-	ReadOnlySeats []string          `json:"read_only_seats,omitempty"`
-	SeatPurposes  map[string]string `json:"seat_purposes,omitempty"`
-	Ref           string            `json:"-"` // Source path, when loaded from a file.
-	Root          string            `json:"-"` // Root repository for relative adapter paths.
+	ReadOnlySeats []string                `json:"read_only_seats,omitempty"`
+	SeatPurposes  map[string]string       `json:"seat_purposes,omitempty"`
+	SeatContracts map[string]SeatContract `json:"-"`
+	Ref           string                  `json:"-"` // Source path, when loaded from a file.
+	Root          string                  `json:"-"` // Root repository for relative adapter paths.
 	// Profile is the seat-profile name this policy was loaded as, or "" for a policy
 	// named by path. The loop sets it; it is never read from the document.
 	Profile string `json:"-"`
@@ -269,6 +270,9 @@ func (p Policy) SeatList(seat string) []string {
 	}
 	if name, ok := p.Seats[seat]; ok {
 		return []string{name}
+	}
+	if seat == "spike" && p.SeatContracts[seat].Version > 0 && p.DefaultBackend != "" {
+		return []string{p.DefaultBackend}
 	}
 	return nil
 }

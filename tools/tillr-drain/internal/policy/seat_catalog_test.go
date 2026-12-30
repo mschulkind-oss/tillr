@@ -2,6 +2,7 @@ package policy
 
 import (
 	"bytes"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -109,5 +110,30 @@ func TestSeatCatalogMalformedFileIsRefused(t *testing.T) {
 	root := rootWithCatalog(t, `{"seat_purposes":{}}`)
 	if _, err := LoadSeatCatalog(root); err == nil {
 		t.Fatal("a catalog with no seat_purposes must be refused")
+	}
+}
+
+func TestPilotSeatContract(t *testing.T) {
+	catalog, err := LoadSeatCatalog("../../../..")
+	if err != nil || catalog == nil {
+		t.Fatalf("catalog: %v", err)
+	}
+	p := &Policy{DefaultBackend: "first", Seats: map[string]string{"build": "first"}}
+	p.applySeatCatalog(catalog)
+	build := &workflowir.SeatFit{Version: 1, Tools: []string{"read", "edit", "run"}, Output: "patch", Proof: []string{"targeted-checks"}}
+	tricky := *build
+	tricky.Proof = []string{"targeted-checks", "failure-reproduction"}
+	paths := []string{"a.go", "b.go", "c.go", "d.go", "e.go"}
+	for _, backend := range []string{"first", "second"} {
+		p.Seats["build"] = backend
+		if err := p.CheckSeatFit("build", "write", 1, paths, build); err == nil {
+			t.Fatalf("%s admitted an over-broad build", backend)
+		}
+		if err := p.CheckSeatFit("tricky", "write", 1, paths, &tricky); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.CheckSeatFit("review", "write", 1, []string{"a.go"}, nil); err == nil {
+			t.Fatal("review acquired write access")
+		}
 	}
 }

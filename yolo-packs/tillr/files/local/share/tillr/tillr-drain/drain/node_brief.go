@@ -176,6 +176,10 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			brief += "\n## Model-use guidance\n\n" + string(guidance) + "\n"
 		}
 	}
+	if fit := spec.Node.SeatFit; fit != nil {
+		brief += fmt.Sprintf("\nSeat contract v%d: use only these tool classes: %s. Deliver %s with proof: %s.\n", fit.Version, strings.Join(fit.Tools, ", "), fit.Output, strings.Join(fit.Proof, ", "))
+	}
+
 	if landing && spec.Node.Access == "write" && fence != "" {
 		brief += "\nThis node may write only these paths:\n" + fence
 	}

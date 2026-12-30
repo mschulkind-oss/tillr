@@ -312,6 +312,16 @@ func pendingDecisionExcept(r *store.Reader, work *pendingWork, at time.Time, inp
 
 func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, inputs *RunInputs, template *string, policy *Policy, shut map[string]bool, gates int, exceptLane, exceptRunID string, waiting bool, reachedRepair, reachedCandidate *bool) (Decision, error) {
 	d := work.Decision
+	if work.Ready {
+		if hold, err := spikeDispatchHold(r, d); err != nil {
+			return Decision{}, err
+		} else if hold != "" {
+			d.Action, d.Reason = ActionHold, hold
+			identifyDecision(&d)
+			return d, nil
+		}
+	}
+
 	d.From, d.To = "running", ""
 	d.Action, d.Reason = ActionHold, ReasonRunLive
 	if work.Orphaned && work.RunLost != "" && !work.BoundaryFailed && !work.Ready && (d.Workflow != nil || len(d.Parallel) > 0) {
@@ -2773,6 +2783,19 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		}
 		d := p.decision
 		if isDispatch(d) {
+			row, _, err := readItemByID(tx.Reader(), d.ItemID)
+			if err != nil {
+				return err
+			}
+			if err := internalplanner.CheckDecisionSeatFit(l.currentPolicy(), d, row.Allowed); err != nil {
+				return decline("seat-contract: "+err.Error(), "change the declared work to fit the seat contract")
+			}
+			if hold, err := spikeDispatchHold(tx.Reader(), d); err != nil {
+				return err
+			} else if hold != "" {
+				return decline(hold, "wait for the bounded spike outcome")
+			}
+
 			holdReason, scopeErr := heldByDispatchScope(tx.Reader(), d.ItemID)
 			if scopeErr != nil {
 				return scopeErr

@@ -3125,6 +3125,13 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			out := res.Output.(holdlifecycle.EvaluatePlanOutput)
 			decision.Action, decision.Reason = out.Action, out.Reason
 		}
+		if decision.Action == drainmodel.ActionDispatch || decision.Action == drainmodel.ActionRetry {
+			if err := CheckDecisionSeatFit(policy, decision, item.Allowed); err != nil {
+				decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: "seat-contract: " + err.Error(), From: decision.From, Attempt: decision.Attempt}
+				identifyDecision(&decision)
+			}
+		}
+
 		disjoint.note(idx, &decision)
 		env, err := decisionEnvelope(decision, at)
 		if err != nil {
@@ -9697,4 +9704,49 @@ func emitPlanCandidate(ctx context.Context, decision Decision) {
 		tlog.Str("item_id", decision.ItemID), tlog.Str("decision_id", decision.DecisionID),
 		tlog.Str("from", decision.From), tlog.Str("action", decision.Action),
 		tlog.Str("reason", decision.Reason), tlog.Str("lane_id", decision.LaneID))
+}
+
+// CheckDecisionSeatFit is shared by planning and the transactional dispatch claim.
+func CheckDecisionSeatFit(policy *policyPkg.Policy, d Decision, allowed []string) error {
+	if d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return nil
+	}
+	nodes := []int{d.NodeIndex}
+	for _, member := range d.Parallel {
+		nodes = append(nodes, member.NodeIndex)
+	}
+	for _, index := range nodes {
+		if index < 0 || index >= len(d.Workflow.Stages) {
+			return fmt.Errorf("parallel node index %d leaves the workflow", index)
+		}
+		stage := d.Workflow.Stages[index]
+		if stage.Kind != "agent" {
+			continue
+		}
+		if d.Workflow.Name == "planned-build" && policy != nil && policy.SeatContracts[stage.Seat].Version > 0 && (stage.Seat == "build" || stage.Seat == "tricky") && stage.SeatFit == nil {
+			return fmt.Errorf("%s: planned %s work needs a seat_fit declaration", stage.ID, stage.Seat)
+		}
+
+		paths := stage.WriteScope.Paths
+		if paths == nil && stage.Access == "write" {
+			paths = allowed
+		}
+		if stage.SeatFit != nil && stage.Access == "write" && len(allowed) != 0 {
+			bounded := flowgraph.Workflow{Stages: []flowgraph.WorkflowStage{stage}}
+			if err := bounded.CheckScopes(allowed); err != nil {
+				return err
+			}
+		}
+
+		inputs := 1 // the item brief
+		for _, edge := range d.Workflow.Edges {
+			if edge.To == stage.ID && edge.ToInput != "" {
+				inputs++
+			}
+		}
+		if err := policy.CheckSeatFit(stage.Seat, stage.Access, inputs, paths, stage.SeatFit); err != nil {
+			return fmt.Errorf("%s: %w", stage.ID, err)
+		}
+	}
+	return nil
 }

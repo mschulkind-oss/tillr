@@ -126,6 +126,10 @@ func (l *Loop) restartWorkflowNode(ctx context.Context, d Decision, base string,
 }
 
 func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base string, rec run.Record, reason, preserveReason string, released bool) error {
+	return l.recordWorkflowRestartWith(ctx, d, base, rec, reason, preserveReason, released, nil)
+}
+
+func (l *Loop) recordWorkflowRestartWith(ctx context.Context, d Decision, base string, rec run.Record, reason, preserveReason string, released bool, beforeRestart func(*store.Tx) error) error {
 	if err := l.ensureRunReleased(ctx, releaseRunRequest{
 		ItemID:   d.ItemID,
 		RunID:    rec.RunID,
@@ -207,6 +211,11 @@ func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base strin
 			}
 		} else if reason == "interrupted" {
 			if err := statedending.RecordExceptionTx(tx, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, rec.RunID, statedending.ExceptionStopped, preserveReason, l.cfg.Now()); err != nil {
+				return err
+			}
+		}
+		if beforeRestart != nil {
+			if err := beforeRestart(tx); err != nil {
 				return err
 			}
 		}

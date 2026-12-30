@@ -2,12 +2,15 @@ package contextdag
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/tlog"
@@ -293,4 +296,50 @@ func validQueryNodeIDs(input RouteInput, cfg Config) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+const spikeResultNode = "spike-result"
+
+// SpikeReference pins the object and its episode/question binding. A cache
+// pointer alone is mutable and therefore not proof of this result.
+type SpikeReference struct {
+	Episode  string `json:"episode"`
+	Question string `json:"question"`
+	SHA256   string `json:"sha256"`
+}
+
+type SpikeResult struct {
+	Question string   `json:"question"`
+	Summary  string   `json:"summary"`
+	Sources  []string `json:"sources"`
+	Limits   string   `json:"limits"`
+}
+
+func (s *Store) PutSpikeResult(episode, child, runID string, version int, base string, result SpikeResult) (SpikeReference, error) {
+	provenance := map[string]string{"episode": episode, "question": result.Question, "child": child, "run": runID, "contract_version": strconv.Itoa(version), "base": base}
+	body, err := json.Marshal(spikeObject{Provenance: provenance, SpikeResult: result})
+	if err != nil {
+		return SpikeReference{}, err
+	}
+	ref := SpikeReference{Episode: episode, Question: result.Question}
+	snap, err := s.Put(Snapshot{NodeID: spikeResultNode, ParamsHash: episode, BaseSHA: base, Body: string(body), Params: provenance})
+	ref.SHA256 = snap.ContentSHA256
+	return ref, err
+}
+
+type spikeObject struct {
+	Provenance map[string]string `json:"provenance"`
+	SpikeResult
+}
+
+func (s *Store) SpikeResultPath(ref SpikeReference) (Snapshot, string, error) {
+	snap, ok, err := s.Get(spikeResultNode, ref.Episode)
+	if err != nil {
+		return Snapshot{}, "", err
+	}
+	var body spikeObject
+	if !ok || snap.ContentSHA256 != ref.SHA256 || json.Unmarshal([]byte(snap.Body), &body) != nil || body.Provenance["episode"] != ref.Episode || body.Question != ref.Question || !maps.Equal(snap.Params, body.Provenance) || snap.BaseSHA != body.Provenance["base"] {
+		return Snapshot{}, "", fmt.Errorf("missing or mismatched spike result for %s", ref.Episode)
+	}
+	return snap, s.objectPath(snap.ContentSHA256), nil
 }

@@ -26,6 +26,7 @@ type jsonWorkflow struct {
 }
 
 type jsonWorkflowStage struct {
+	SeatFit      *SeatFit                   `json:"seat_fit,omitempty"`
 	CopiesOf     string                     `json:"copies_of,omitempty"`
 	MayReplace   map[string][]string        `json:"may_replace,omitempty"`
 	ID           string                     `json:"id"`
@@ -106,6 +107,7 @@ func decodeJSON(raw []byte, source, expectedRef string) (*Workflow, error) {
 			Repeat:       js.Repeat,
 			Prompt:       js.Prompt,
 			WriteScope:   js.WriteScope,
+			SeatFit:      js.SeatFit,
 			Workflow:     js.Workflow,
 			Kind:         js.Kind,
 			Seat:         js.Seat,

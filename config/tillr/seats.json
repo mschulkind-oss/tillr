@@ -21,6 +21,93 @@
     "verify": "Join the pieces and verify the combined result.",
     "tricky": "Implement a change the ordinary build seat has failed at or that is too intricate for it.",
     "triage": "Investigate one unsettled alert episode read-only and file, link, or escalate it.",
-    "mechanic": "Diagnose and repair non-converging items or red trunk episodes using cross-run logs, full-suite runs, reverts, splits, and scoped dependency pauses."
+    "mechanic": "Diagnose and repair non-converging items or red trunk episodes using cross-run logs, full-suite runs, reverts, splits, and scoped dependency pauses.",
+    "spike": "Answer one bounded research or measurement question without delivering implementation."
+  },
+  "contracts": {
+    "build": {
+      "version": 1,
+      "max_inputs": 4,
+      "max_write_paths": 4,
+      "tools": [
+        "read",
+        "edit",
+        "run"
+      ],
+      "outputs": [
+        "patch"
+      ],
+      "proof": [
+        "targeted-checks"
+      ]
+    },
+    "tricky": {
+      "version": 1,
+      "max_inputs": 12,
+      "max_write_paths": 12,
+      "tools": [
+        "read",
+        "edit",
+        "run"
+      ],
+      "outputs": [
+        "patch"
+      ],
+      "proof": [
+        "targeted-checks",
+        "failure-reproduction"
+      ]
+    },
+    "spike": {
+      "version": 1,
+      "max_inputs": 1,
+      "max_write_paths": 4,
+      "tools": [
+        "read",
+        "edit",
+        "run"
+      ],
+      "outputs": [
+        "spike-result"
+      ],
+      "proof": [
+        "sources",
+        "limits"
+      ]
+    },
+    "design": {
+      "version": 1,
+      "max_inputs": 64,
+      "max_write_paths": 2,
+      "tools": [
+        "read",
+        "edit"
+      ],
+      "outputs": [
+        "design-or-spike"
+      ],
+      "proof": [
+        "sources",
+        "decisions"
+      ],
+      "write_prefixes": [
+        "docs/design/"
+      ]
+    },
+    "review": {
+      "version": 1,
+      "max_inputs": 16,
+      "max_write_paths": 0,
+      "tools": [
+        "read",
+        "run"
+      ],
+      "outputs": [
+        "verdict"
+      ],
+      "proof": [
+        "criterion-evidence"
+      ]
+    }
   }
 }

@@ -1,12 +1,15 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -14,21 +17,25 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/heavy"
 	"github.com/mschulkind-oss/tillr/store"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 const (
@@ -463,7 +470,10 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 			return err
 		}
 		if len(episodes) == 0 {
-			return nil
+			var awaiting bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE slot=? AND consumed_at=0)`, spikeSlot).Scan(&awaiting); err != nil || !awaiting {
+				return err
+			}
 		}
 		var cutoff heavy.CutoffState
 		if err := heavy.ReadCutoffFromReader(tx.Reader(), &cutoff); err != nil {
@@ -506,7 +516,7 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 				}
 			}
 		}
-		return nil
+		return reconcileSpikes(ctx, tx, faults, cutoff.Cutoff, members, at)
 	})
 }
 
@@ -949,4 +959,438 @@ func recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck,
 		}
 	}
 	return nil
+}
+
+const (
+	spikeSlot     = "spike"
+	spikeWorkflow = "pilot-spike@v1"
+	spikeRestart  = "spike-answer"
+	spikeOutput   = "result.json"
+	spikeTimeout  = 10 * time.Minute
+)
+
+type spikeRequest struct {
+	Version  int      `json:"version"`
+	Question string   `json:"question"`
+	Mode     string   `json:"mode"`
+	Method   string   `json:"method"`
+	Stop     string   `json:"stop"`
+	Paths    []string `json:"paths,omitempty"`
+}
+
+type spikeAdmission struct {
+	Request   spikeRequest `json:"request"`
+	ResumeRun string       `json:"resume_run"`
+}
+
+func decodeSpikeJSON(raw []byte, out any) error {
+	if len(raw) > 8192 {
+		return fmt.Errorf("spike JSON exceeds 8192 bytes")
+	}
+	if err := uniqueJSON(raw); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(out)
+}
+
+func (req spikeRequest) stage() (WorkflowStage, error) {
+	if strings.TrimSpace(req.Question) == "" || strings.TrimSpace(req.Method) == "" || strings.TrimSpace(req.Stop) == "" || strings.ContainsAny(req.Question, "\r\n") {
+		return WorkflowStage{}, fmt.Errorf("spike needs one question, a method, and a stop condition")
+	}
+	stage := WorkflowStage{ID: "spike", Kind: "agent", Seat: "spike", Access: "read_only", Ending: "report", TimeoutMS: int(spikeTimeout.Milliseconds()),
+		Outputs: map[string]string{spikeOutput: "json"}, SeatFit: &workflowir.SeatFit{Version: req.Version, Tools: []string{"read"}, Output: "spike-result", Proof: []string{"sources", "limits"}}}
+	switch req.Mode {
+	case "research":
+	case "measurement":
+		stage.Access = "write"
+		stage.SeatFit.Tools = append(stage.SeatFit.Tools, "edit", "run")
+	default:
+		return WorkflowStage{}, fmt.Errorf("spike mode must be research or measurement")
+	}
+	stage.WriteScope.Paths = req.Paths
+	stage.Prompt = fmt.Sprintf("Answer exactly this question: %s\nMethod: %s\nStop at: %s\nWrite result.json with question (verbatim), summary (compressed findings), sources (nonempty list), and limits (including uncertainty). Finish with RESULT: done; use RESULT: blocked if the method is refused. Do not offer a landing. Any prototype belongs only to this spike.", req.Question, req.Method, req.Stop)
+	return stage, nil
+}
+
+func pilotSpikeWorkflow(stage WorkflowStage) *Workflow {
+	w := &Workflow{Name: "pilot-spike", Version: 1, Stages: []WorkflowStage{stage}}
+	w.Exit = &workflow.WorkflowExit{RequiresNodes: []string{stage.ID}}
+	w.Exit.RequiresCandidate = "no_commit"
+	return w
+}
+
+func isSpikeChild(d Decision) bool { return d.Workflow != nil && d.Workflow.Name == "pilot-spike" }
+
+func admitSpike(ctx context.Context, tx *store.Tx, d Decision, req spikeRequest, stage WorkflowStage, at time.Time) error {
+	r := tx.Reader()
+	gen, _, err := recoveryItemLifetime(r, d.ItemID)
+	if err != nil {
+		return err
+	}
+	root, err := recoveryRoot(r, d.ItemID)
+	if err != nil {
+		return err
+	}
+	id := episodeIdentity(d.ItemID, gen, d.RunRequest.RunID, spikeSlot)
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE episode_id=?)`, id).Scan(&exists); err != nil || exists {
+		return err
+	}
+	request, err := json.Marshal(spikeAdmission{Request: req, ResumeRun: markRunID(d.RunRequest.RunID, spikeRestart)})
+	if err != nil {
+		return err
+	}
+	filed, err := item.FileRequest(ctx, tx, item.RequestFiling{Words: []byte("Answer one bounded spike question. See the workflow instruction."), Title: "Spike for " + d.ItemID,
+		Seat: "spike", SeatExplicit: true, Workflow: spikeWorkflow, FiledBy: "tillr-drain", DedupKey: "pilot-spike:" + id, Ordinary: true, Destination: item.Destination{To: "first"}, At: at, By: "tillr-drain", Via: "tillr-drain"})
+	if err != nil {
+		return err
+	}
+	var payload struct {
+		ItemID string `json:"item_id"`
+	}
+	if err := json.Unmarshal(filed.Payload, &payload); err != nil {
+		return err
+	}
+	child := payload.ItemID
+	if child == "" {
+		return fmt.Errorf("spike filing returned no child ID")
+	}
+	if err := item.AddDerivedFromEdge(ctx, tx, child, d.ItemID); err != nil {
+		return err
+	}
+	graph, err := json.Marshal(pilotSpikeWorkflow(stage))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES(?,?,'spike',?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow,source=excluded.source,graph=excluded.graph`, child, spikeWorkflow, string(graph)); err != nil {
+		return err
+	}
+	childGen, reopen, err := recoveryItemLifetime(r, child)
+	if err != nil {
+		return err
+	}
+	var seq int64
+	if err := r.QueryRow(`SELECT MAX(seq) FROM events`).Scan(&seq); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,action_count,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,'awaiting',?,?,?,?,?,1,?,?)`, id, root, d.ItemID, gen, d.RunRequest.RunID, spikeSlot, string(request), child, seq, childGen, reopen, at.Add(time.Hour).UnixMilli(), at.UnixMilli(), at.UnixMilli())
+	if err != nil {
+		return err
+	}
+	return appendEpisodeEvent(tx, recoveryEpisodeKind, id, d.ItemID, "awaiting", at)
+}
+
+func spikeDispatchHold(r *store.Reader, d Decision) (string, error) {
+	if d.RunRequest == nil {
+		return "", nil
+	}
+	if strings.HasSuffix(d.RunRequest.RunID, "-"+spikeRestart) {
+		var pending bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE slot=? AND item_id=? AND json_extract(cause,'$.resume_run')=? AND consumed_at=0)`, spikeSlot, d.ItemID, d.RunRequest.RunID).Scan(&pending); err != nil {
+			return "", err
+		}
+		if pending {
+			return "spike-awaiting-result", nil
+		}
+	}
+	var cause string
+	var consumed int64
+	err := r.QueryRow(`SELECT cause, consumed_at FROM recovery_episodes WHERE slot=? AND child_id=? ORDER BY admission_seq DESC LIMIT 1`, spikeSlot, d.ItemID).Scan(&cause, &consumed)
+	if errors.Is(err, sql.ErrNoRows) {
+		if isSpikeChild(d) || d.Seat == "spike" {
+			return "spike-child-not-admitted", nil
+		}
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isSpikeChild(d) || consumed != 0 || d.RunRequest.TimeoutMS <= 0 || d.RunRequest.TimeoutMS > int(spikeTimeout.Milliseconds()) || len(d.Workflow.Stages) != 1 || d.NodeIndex != 0 {
+		return "spike-child-not-admitted", nil
+	}
+	var admission spikeAdmission
+	if err := json.Unmarshal([]byte(cause), &admission); err != nil {
+		return "", err
+	}
+	expected, err := admission.Request.stage()
+	if err != nil {
+		return "", err
+	}
+	stage := d.Workflow.Stages[0]
+	if stage.Seat != expected.Seat || stage.Kind != expected.Kind || stage.Ending != expected.Ending || stage.Access != expected.Access || stage.Prompt != expected.Prompt || !slices.Equal(stage.WriteScope.Paths, expected.WriteScope.Paths) {
+		return "spike-child-does-not-match-admission", nil
+	}
+	return "", nil
+}
+
+// finishSpike consumes the slot and wakes the retained designer once. The
+// child may never enter the workflow's ordinary candidate/landing pipeline.
+func finishSpike(tx *store.Tx, id, parent, outcome string, ref contextdag.SpikeReference, at time.Time) error {
+	evidence, err := json.Marshal(ref)
+	if err != nil {
+		return err
+	}
+	state, failed := "settled", ""
+	if outcome != "answered" {
+		state, failed = "failed", outcome
+	}
+	res, err := tx.Exec(`UPDATE recovery_episodes SET state=?,outcome=?,failed_requirement=?,reentry_evidence=?,consumed_at=?,updated_at=? WHERE episode_id=? AND slot=? AND state='awaiting' AND consumed_at=0`, state, outcome, failed, string(evidence), at.UnixMilli(), at.UnixMilli(), id, spikeSlot)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	return appendEpisodeEvent(tx, recoveryEpisodeKind, id, parent, outcome, at)
+}
+
+func (l *Loop) settleSpike(ctx context.Context, d Decision, rec run.Record, log string, at time.Time) error {
+	var id, parent, cause string
+	var deadline, generation, reopen int64
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT episode_id,item_id,cause,deadline_at,child_lifetime_gen,child_reopen_seq FROM recovery_episodes WHERE slot=? AND child_id=? AND consumed_at=0`, spikeSlot, d.ItemID).Scan(&id, &parent, &cause, &deadline, &generation, &reopen)
+	})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	outcome := "failed"
+	base := l.laneBase(d.LaneID)
+	var head string
+	if id != "" {
+		var admission spikeAdmission
+		if err := json.Unmarshal([]byte(cause), &admission); err != nil {
+			return err
+		}
+		req := admission.Request
+		ref := contextdag.SpikeReference{Episode: id, Question: req.Question}
+		switch {
+		case at.UnixMilli() >= deadline || rec.State == run.StateTimedOut:
+			outcome = "timed-out"
+		case reportFooter(log) == "blocked":
+			outcome = "refused"
+		case rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && reportFooter(log) == "done":
+			outcome = "missing"
+			target := l.laneTarget(d.LaneID)
+			if head, err = l.revParse(ctx, target, "HEAD"); err != nil {
+				return err
+			}
+			paths, err := l.uncommittedPaths(ctx, target)
+			if err != nil {
+				return err
+			}
+			if head != base {
+				committed, err := l.git(ctx, target, "diff", "--no-renames", "--name-only", "-z", base, head, "--")
+				if err != nil {
+					return err
+				}
+				paths = append(paths, strings.FieldsFunc(committed, func(r rune) bool { return r == 0 })...)
+			}
+			if !spikeChangesFit(req, base, head, paths) {
+				outcome = "refused"
+			} else if result, ok := spikeResultArtifact(l.cfg.Root, rec.RunID, req); ok {
+				ref, err = contextdag.NewStore(l.cfg.Root).PutSpikeResult(id, d.ItemID, rec.RunID, req.Version, base, result)
+				if err != nil {
+					return err
+				}
+				outcome = "answered"
+			}
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			gen, reopened, err := recoveryItemLifetime(tx.Reader(), d.ItemID)
+			if err != nil || gen != generation || reopened != reopen {
+				return err
+			}
+			if err := finishSpike(tx, id, parent, outcome, ref, at); err != nil {
+				return err
+			}
+			nodeOutcome := "failed"
+			if outcome == "answered" {
+				nodeOutcome = "passed"
+			} else if outcome == "refused" {
+				nodeOutcome = "refused"
+			}
+			if _, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, nodeOutcome, rec.RunID); err != nil {
+				return err
+			}
+			_, err = item.Close(ctx, tx, d.ItemID, "spike: "+outcome, "tillr-drain", at)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "spike work is not an implementation candidate"); stop != "" {
+		return retainedAfter(d.LaneID, stop)
+	}
+	return l.markExamined(ctx, d)
+}
+
+func spikeChangesFit(req spikeRequest, base, head string, paths []string) bool {
+	if req.Mode == "research" {
+		return head == base && len(paths) == 0
+	}
+	for _, p := range paths {
+		if !slices.Contains(req.Paths, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func spikeResultArtifact(root, runID string, req spikeRequest) (contextdag.SpikeResult, bool) {
+	var result contextdag.SpikeResult
+	dir := nodeOutputsDir(root, runID)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return result, false
+	}
+	file := filepath.Join(dir, spikeOutput)
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Size() > 8192 {
+		return result, false
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil || decodeSpikeJSON(raw, &result) != nil || result.Question != req.Question || strings.TrimSpace(result.Summary) == "" || strings.TrimSpace(result.Limits) == "" || len(result.Sources) == 0 {
+		return result, false
+	}
+	for _, source := range result.Sources {
+		if strings.TrimSpace(source) == "" {
+			return result, false
+		}
+	}
+	return result, true
+}
+
+func parseSpikeRequest(report string) (req spikeRequest, found bool, err error) {
+	for _, line := range strings.Split(report, "\n") {
+		if raw, ok := strings.CutPrefix(strings.TrimSpace(line), "SPIKE_REQUEST:"); ok {
+			if found {
+				return req, true, fmt.Errorf("designer report contains more than one SPIKE_REQUEST")
+			}
+			found = true
+			if err := decodeSpikeJSON([]byte(raw), &req); err != nil {
+				return req, true, fmt.Errorf("invalid SPIKE_REQUEST: %w", err)
+			}
+		}
+	}
+	return req, found, nil
+}
+
+func reconcileSpikes(ctx context.Context, tx *store.Tx, faults map[string]ItemFault, cutoff *heavy.MilestoneCutoff, members map[string]bool, at time.Time) error {
+	r := tx.Reader()
+	rows, err := r.Query(`SELECT episode_id,item_id,root_id,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,cause FROM recovery_episodes WHERE slot=? AND state='awaiting' AND consumed_at=0`, spikeSlot)
+	if err != nil {
+		return err
+	}
+	type pendingSpike struct {
+		recoveryEpisode
+		cause string
+	}
+	var episodes []pendingSpike
+	for rows.Next() {
+		var e pendingSpike
+		if err := rows.Scan(&e.id, &e.parent, &e.root, &e.child, &e.seq, &e.generation, &e.reopen, &e.deadline, &e.cause); err != nil {
+			rows.Close()
+			return err
+		}
+		episodes = append(episodes, e)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, e := range episodes {
+		snap, err := observeRecoveryEpisode(r, e.recoveryEpisode, faults, cutoff, members)
+		if err != nil {
+			return err
+		}
+		if !snap.missing {
+			_, reopen, err := recoveryItemLifetime(r, e.child)
+			if err != nil {
+				return err
+			}
+			snap.missing = reopen != e.reopen
+		}
+
+		outcome := ""
+		switch {
+		case snap.missing:
+			outcome = "missing"
+		case snap.terminal || snap.cycle || snap.landed || snap.faulted:
+			outcome = "failed"
+		case snap.refused || snap.blocked:
+			outcome = "refused"
+		case at.UnixMilli() >= e.deadline:
+			outcome = "timed-out"
+		}
+		if outcome == "" {
+			continue
+		}
+		var admission spikeAdmission
+		if err := json.Unmarshal([]byte(e.cause), &admission); err != nil {
+			return err
+		}
+		if err := finishSpike(tx, e.id, e.parent, outcome, contextdag.SpikeReference{Episode: e.id, Question: admission.Request.Question}, at); err != nil {
+			return err
+		}
+		if !snap.missing && !snap.terminal && !snap.landed {
+			if _, err := item.Close(ctx, tx, e.child, "spike: "+outcome, "tillr-drain", at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func spikeBriefForStage(ctx context.Context, storePath, root, itemID, runID, seat string) (string, error) {
+	if storePath == "" || root == "" {
+		return "", nil
+	}
+	db, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var raw, outcome, cause, id string
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		exists, err := tableExists(r, "recovery_episodes")
+		if err != nil || !exists {
+			return err
+		}
+		if seat == "design" {
+			if !strings.HasSuffix(runID, "-"+spikeRestart) {
+				return nil
+			}
+			return r.QueryRow(`SELECT episode_id,cause,reentry_evidence,outcome FROM recovery_episodes WHERE slot=? AND item_id=? AND consumed_at!=0 AND generation=(SELECT generation FROM items WHERE item_id=?) AND json_extract(cause,'$.resume_run')=?`, spikeSlot, itemID, itemID, runID).Scan(&id, &cause, &raw, &outcome)
+		}
+		return r.QueryRow(`SELECT episode_id,cause,reentry_evidence,outcome FROM recovery_episodes e
+ JOIN items i ON i.item_id=e.item_id AND i.generation=e.generation
+ WHERE e.slot=? AND (e.item_id=? OR e.item_id IN (SELECT blocked_by FROM item_edges WHERE kind='derived_from' AND item_id=?))
+ ORDER BY e.admission_seq DESC LIMIT 1`, spikeSlot, itemID, itemID).Scan(&id, &cause, &raw, &outcome)
+	})
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && raw == "") {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var ref contextdag.SpikeReference
+	if err := json.Unmarshal([]byte(raw), &ref); err != nil {
+		return "", err
+	}
+	var admission spikeAdmission
+	if err := json.Unmarshal([]byte(cause), &admission); err != nil {
+		return "", err
+	}
+	if ref.Episode != id || ref.Question != admission.Request.Question {
+		ref, outcome = contextdag.SpikeReference{Episode: id, Question: admission.Request.Question}, "missing"
+	}
+	return contextdag.SpikeBrief(contextdag.NewStore(root), ref, outcome), nil
 }

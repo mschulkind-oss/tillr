@@ -4291,6 +4291,21 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			return out
 		}
 	}
+	if isSpikeChild(decision) {
+		if record.State == run.StatePaused {
+			prepared = true
+			return laneOutcome{}
+		}
+		prepared = true // spike settlement handles its own examination, without entering landing
+		for _, ref := range record.ArtifactRefs {
+			if ref.Kind == "report" {
+				log = logTail(record.ArtifactRefs)
+				break
+			}
+		}
+		return laneOutcome{err: l.settleSpike(ctx, decision, record, log, at)}
+	}
+
 	if err := l.checkItemTerminal(ctx, decision.ItemID, "settle"); err != nil {
 		return laneOutcome{err: err}
 	}
@@ -7440,6 +7455,10 @@ func (l *Loop) changeFenceViolationAt(ctx context.Context, candidate Candidate, 
 // paths, so a caller can tell a piece that wrote outside its own write_scope from every
 // other boundary refusal.
 func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fencePath string, blocked bool) (string, []string, error) {
+	return l.changeFenceEscape(ctx, candidate, fencePath, blocked, false)
+}
+
+func (l *Loop) changeFenceEscape(ctx context.Context, candidate Candidate, fencePath string, blocked, exactFiles bool) (string, []string, error) {
 	var pending []string
 	if blocked {
 		var err error
@@ -7523,7 +7542,13 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 		if prefix != "" {
 			scoped = prefix + path
 		}
-		if insideFence(scoped, fence) || slices.Contains(escaped, scoped) {
+		within := insideFence(scoped, fence)
+		if exactFiles {
+			within = slices.ContainsFunc(fence, func(entry string) bool {
+				return scoped == entry || strings.HasSuffix(entry, "/") && strings.HasPrefix(scoped, entry)
+			})
+		}
+		if within || slices.Contains(escaped, scoped) {
 			continue
 		}
 		escaped = append(escaped, scoped)

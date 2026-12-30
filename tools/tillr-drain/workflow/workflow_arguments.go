@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/setupcheck"
+	workflowir "github.com/mschulkind-oss/tillr/workflow"
 )
 
 // WorkflowArgument declares a typed parameter. Most bounds string and piece lists.
@@ -102,13 +103,14 @@ func ScopeForLane(paths []string, _ string) []string {
 
 // WorkflowPiece is a single piece element in a "pieces" workflow argument.
 type WorkflowPiece struct {
-	ID         string            `json:"id"`
-	Seat       string            `json:"seat"`
-	Access     string            `json:"access"`
-	After      *[]string         `json:"after,omitempty"`
-	WriteScope []string          `json:"write_scope,omitempty"`
-	Prompt     string            `json:"prompt"`
-	Outputs    map[string]string `json:"outputs,omitempty"`
+	SeatFit    *workflowir.SeatFit `json:"seat_fit,omitempty"`
+	ID         string              `json:"id"`
+	Seat       string              `json:"seat"`
+	Access     string              `json:"access"`
+	After      *[]string           `json:"after,omitempty"`
+	WriteScope []string            `json:"write_scope,omitempty"`
+	Prompt     string              `json:"prompt"`
+	Outputs    map[string]string   `json:"outputs,omitempty"`
 }
 
 // ParseWorkflowPiece validates and decodes a single piece entry from a "pieces" argument.

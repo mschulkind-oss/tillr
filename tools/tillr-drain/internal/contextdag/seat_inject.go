@@ -329,3 +329,16 @@ func fenceOpen(s string) bool {
 	}
 	return open
 }
+
+// SpikeBrief keeps the result body out of the brief and identifies the exact
+// retained object, including the child run that produced it.
+func SpikeBrief(s *Store, ref SpikeReference, outcome string) string {
+	if outcome == "answered" {
+		snap, file, err := s.SpikeResultPath(ref)
+		if err == nil {
+			return fmt.Sprintf("\n## Spike result\n\nQuestion: %s\nEpisode: %s\nChild: %s; run: %s; base: %s; contract v%s.\nRead result: %s (SHA-256 %s)\n", ref.Question, ref.Episode, snap.Params["child"], snap.Params["run"], snap.BaseSHA, snap.Params["contract_version"], file, ref.SHA256)
+		}
+		outcome = "missing"
+	}
+	return fmt.Sprintf("\n## Spike outcome\n\nQuestion: %s\nEpisode: %s\nOutcome: %s (no usable result).\n", ref.Question, ref.Episode, outcome)
+}

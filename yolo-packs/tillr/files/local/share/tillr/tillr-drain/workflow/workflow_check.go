@@ -73,7 +73,7 @@ func workflowFields(raw []byte) []error {
 			stage := "graph"
 			if field == "stages" {
 				json.Unmarshal(obj["id"], &stage)
-				check(obj, "id kind seat access ending command_ref flags resolved_argv timeout_ms skippable precondition workflow inputs outputs args repeat prompt write_scope may_replace judge_classes", "stage="+stage)
+				check(obj, "id kind seat access ending command_ref flags resolved_argv timeout_ms skippable precondition workflow inputs outputs args repeat prompt write_scope may_replace judge_classes seat_fit", "stage="+stage)
 				if rawPre, present := obj["precondition"]; present && !bytes.Equal(bytes.TrimSpace(rawPre), []byte("null")) {
 					var preObj map[string]json.RawMessage
 					if json.Unmarshal(rawPre, &preObj) != nil {
@@ -508,6 +508,7 @@ func ExpandWorkflowWithWatch(root, p string, policy *SeatPolicy, stack map[strin
 						node.ID = stage.ID + "-" + piece.ID
 						node.Seat, node.Access, node.Prompt, node.Outputs = piece.Seat, piece.Access, piece.Prompt, piece.Outputs
 						node.WriteScope = WorkflowScope{Paths: piece.WriteScope, explicit: piece.Access == "write"}
+						node.SeatFit = piece.SeatFit
 						if policy != nil && policy.Seats[node.Seat] == "" {
 							findings = append(findings, fmt.Errorf("workflow-unknown-seat: %s: seat %s is not mapped by policy; %s", node.ID, node.Seat, policy.SeatDeclaration))
 						} else if policy != nil && node.Access == "write" && slices.Contains(policy.ReadOnlySeats, node.Seat) {

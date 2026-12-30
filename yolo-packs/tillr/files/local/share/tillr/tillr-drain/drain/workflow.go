@@ -1585,13 +1585,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, Seat: seat, BlockConflict: d.BlockConflict}
 		blocked := stage.Kind == "agent" && footer == "blocked" && parseObstacle(log).Problem == ""
-		// An inherited scope on an ordinary node no longer uses the legacy
-		// fence file, including for already dispatched runs.
+		// Contracted writers are held to their staged fence, including when it
+		// was inherited from the item rather than repeated in the workflow.
+		contracted := stage.SeatFit != nil
 		var scopeFile string
-		if stage.WriteScope.Paths != nil || isConflictAnswerNode(d, "answer") {
+		if stage.WriteScope.Paths != nil || isConflictAnswerNode(d, "answer") || contracted && effectiveAccess == "write" {
 			scopeFile = filepath.Join(l.nodeMetaDir(d), FenceFile)
 		}
-		escape, escaped, err := l.changeFenceEscapeAt(ctx, c, scopeFile, blocked)
+		escape, escaped, err := l.changeFenceEscape(ctx, c, scopeFile, blocked, contracted)
 		if err != nil {
 			return true, err
 		}
@@ -1927,6 +1928,31 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	artifacts, outputErr := checkNodeOutputs(l.cfg.Root, d)
+	if outputErr == nil && stage.Seat == "design" && stage.SeatFit != nil && stage.SeatFit.Output == "design-or-spike" && footer == "done" {
+		if req, found, err := parseSpikeRequest(log); found {
+			var childStage WorkflowStage
+			if err == nil {
+				childStage, err = req.stage()
+			}
+			if err == nil {
+				err = l.currentPolicy().CheckSeatFit("spike", childStage.Access, 1, req.Paths, childStage.SeatFit)
+			}
+			if err == nil && (l.nonLanding || head != nodeBase || head != l.laneBase(d.LaneID) || strings.TrimSpace(dirty) != "" || offered || strings.HasSuffix(rec.RunID, "-"+spikeRestart)) {
+				err = fmt.Errorf("spike request requires a clean designer report and cannot repeat the same wait")
+			}
+			if err == nil {
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "designer is waiting on a spike"); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				d.FreshNodeStage = true
+				return true, l.recordWorkflowRestartWith(ctx, d, base, rec, spikeRestart, "designer is waiting on a spike", true, func(tx *store.Tx) error {
+					return admitSpike(ctx, tx, d, req, childStage, l.cfg.Now().UTC())
+				})
+			}
+			outputErr = err
+		}
+	}
+
 	var delivery *deliveryDecision
 	if outputErr == nil && classificationNode(stage) {
 		delivery, outputErr = classifyDelivery(l.cfg.Root, artifacts, quickWay)

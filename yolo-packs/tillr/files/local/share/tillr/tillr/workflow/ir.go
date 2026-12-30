@@ -186,8 +186,17 @@ type CheckSpec struct {
 	OnStall                 string          `json:"on_stall,omitempty"`
 }
 
+// SeatFit declares the work and proof the stage is asking its seat to take.
+type SeatFit struct {
+	Version int      `json:"version"`
+	Tools   []string `json:"tools"`
+	Output  string   `json:"output"`
+	Proof   []string `json:"proof"`
+}
+
 // Stage defines one node in the compiled workflow DAG.
 type Stage struct {
+	SeatFit                 *SeatFit            `json:"seat_fit,omitempty"`
 	ID                      string              `json:"id"`
 	Title                   string              `json:"title,omitempty"`
 	Description             string              `json:"description,omitempty"`

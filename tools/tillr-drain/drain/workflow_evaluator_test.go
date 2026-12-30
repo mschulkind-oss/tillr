@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/contextdag"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -939,4 +941,193 @@ func TestSettleEvaluatorRecordsDeclaredNodeOutputs(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestPilotSpikeContext(t *testing.T) {
+	for _, tc := range []struct{ mode, childResult, want string }{
+		{"research", "answer", "answered"}, {"measurement", "answer", "answered"}, {"measurement", "escape", "refused"},
+		{"research", "stale", "missing"}, {"research", "missing", "missing"},
+		{"research", "refusal", "refused"}, {"research", "timeout", "timed-out"}, {"research", "failure", "failed"},
+	} {
+		t.Run(tc.mode+"/"+tc.childResult, func(t *testing.T) {
+			f, l, base := workflowLoopFixtureWithLanes(t, 1, "")
+			l.cfg.Policy.Seats["design"] = "fixture"
+			catalog, err := policy.LoadSeatCatalog("../../..")
+			if err != nil || catalog == nil {
+				t.Fatalf("seat catalog: %v", err)
+			}
+			l.cfg.Policy.SeatContracts = catalog.Contracts
+			raw := `{"name":"scout-then-build","version":1,"stages":[{"id":"design","kind":"agent","seat":"design","access":"write","write_scope":["docs/design/"],"ending":"report","seat_fit":{"version":1,"tools":["read","edit"],"output":"design-or-spike","proof":["sources","decisions"]}}],"edges":[],"exit":{"requires_nodes":["design"],"requires_candidate":"no_commit"}}`
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), raw)
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "pilot designer")
+			trunk := runGit(t, f.root, "rev-parse", "HEAD")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET allowed_paths='["docs/design/"]' WHERE item_id='item-a'; UPDATE items SET state='closed' WHERE item_id='item-b'`)
+				return err
+			})
+			steps := &pilotSpikeSteps{workflowSteps: base, mode: tc.mode, childResult: tc.childResult}
+			l.cfg.Steps = steps
+			result := &LoopResult{}
+			for i := 0; i < 10 && steps.wakes == 0; i++ {
+				graphPass(t, l, result)
+			}
+			if steps.children != 1 || steps.wakes != 1 {
+				t.Fatalf("runs: child=%d designer wake=%d; plan: %+v", steps.children, steps.wakes, mustPlan(t, l))
+			}
+			for i := 0; i < 2; i++ {
+				graphPass(t, l, result)
+			}
+			if steps.children != 1 || steps.wakes != 1 {
+				t.Fatalf("replayed child/wake: %d/%d", steps.children, steps.wakes)
+			}
+			if got := runGit(t, f.root, "rev-parse", "HEAD"); got != trunk {
+				t.Fatalf("spike changed trunk: %s / %s", got, trunk)
+			}
+			var episode, child, outcome, rawRef string
+			var childLandings, wakeEvents int
+			if err := l.readStore(context.Background(), func(r *store.Reader) error {
+				if err := r.QueryRow(`SELECT episode_id,child_id,outcome,reentry_evidence FROM recovery_episodes WHERE slot=?`, spikeSlot).Scan(&episode, &child, &outcome, &rawRef); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT COUNT(*) FROM landings WHERE item_id=? AND result='landed'`, child).Scan(&childLandings); err != nil {
+					return err
+				}
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.outcome')!='awaiting'`, recoveryEpisodeKind, episode).Scan(&wakeEvents)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if outcome != tc.want || childLandings != 0 || wakeEvents != 1 {
+				t.Fatalf("outcome=%s, landed=%d, wakes=%d; want %s, 0, 1", outcome, childLandings, wakeEvents, tc.want)
+			}
+			if !strings.Contains(steps.brief, episode) {
+				t.Fatalf("designer got no episode reference: %s", steps.brief)
+			}
+			if outcome != "answered" {
+				if !strings.Contains(steps.brief, "Outcome: "+outcome) || strings.Contains(steps.brief, "Read result:") {
+					t.Fatalf("wrong designer brief: %s", steps.brief)
+				}
+				return
+			}
+			var ref contextdag.SpikeReference
+			if err := json.Unmarshal([]byte(rawRef), &ref); err != nil {
+				t.Fatal(err)
+			}
+			snap, file, err := contextdag.NewStore(f.root).SpikeResultPath(ref)
+			if err != nil || snap.Params["run"] != steps.childRun || snap.Params["child"] != child || snap.Params["contract_version"] != "1" || snap.BaseSHA != strings.TrimSpace(trunk) || !strings.Contains(snap.Body, "fixture evidence") {
+				t.Fatalf("spike provenance: %+v %v", snap, err)
+			}
+			ctx := context.Background()
+			var slices []string
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				for _, title := range []string{"slice one", "slice two"} {
+					filed, err := item.FileRequest(ctx, tx, item.RequestFiling{Title: title, Words: []byte("Build " + title), Ordinary: true, Destination: item.Destination{To: "last"}, By: "tillr-drain", Via: "tillr-drain", At: l.cfg.Now()})
+					if err != nil {
+						return err
+					}
+					var payload struct {
+						ItemID string `json:"item_id"`
+					}
+					if err := json.Unmarshal(filed.Payload, &payload); err != nil {
+						return err
+					}
+					slices = append(slices, payload.ItemID)
+					if err := item.AddDerivedFromEdge(ctx, tx, payload.ItemID, "item-a"); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			for _, id := range slices {
+				brief, err := spikeBriefForStage(context.Background(), f.storePath, f.root, id, "slice-run", "build")
+				if err != nil || !strings.Contains(brief, file) || strings.Contains(brief, "fixture evidence") {
+					t.Fatalf("slice %s did not reuse reference: %s %v", id, brief, err)
+				}
+			}
+		})
+	}
+}
+
+type pilotSpikeSteps struct {
+	*workflowSteps
+	mode, childResult, brief, childRun string
+	wakes, children                    int
+}
+
+func (s *pilotSpikeSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	report := "RESULT: done\n"
+	state, code := run.StateExited, 0
+	question := "Which fence owns the prototype?"
+	switch {
+	case req.Seat == "spike":
+		s.children++
+		s.childRun = req.RunID
+		wantAccess := run.AccessReadOnly
+		if s.mode == "measurement" {
+			wantAccess = run.AccessWrite
+		}
+		access, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, run.AccessFile))
+		if err != nil {
+			return run.Record{}, "", err
+		}
+		if strings.TrimSpace(string(access)) != wantAccess || req.TimeoutMS > int(spikeTimeout.Milliseconds()) {
+			s.t.Errorf("spike access=%s (want %s), timeout=%d", access, wantAccess, req.TimeoutMS)
+		}
+		if s.mode == "measurement" {
+			target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+			file := "prototype.txt"
+			if s.childResult == "escape" {
+				file = "other.txt"
+			}
+			writeForkFile(s.t, filepath.Join(target, file), "not parent work")
+			runGit(s.t, target, "add", file)
+			runGit(s.t, target, "commit", "-qm", "measurement prototype")
+		}
+		switch s.childResult {
+		case "stale", "answer", "escape":
+			if s.childResult == "stale" {
+				question = "A different question?"
+			}
+			raw, _ := json.Marshal(contextdag.SpikeResult{Question: question, Summary: "bounded result", Sources: []string{"fixture evidence"}, Limits: "one fixture only"})
+			writeForkFile(s.t, filepath.Join(nodeOutputsDir(s.f.root, req.RunID), spikeOutput), string(raw))
+		case "refusal":
+			report = "RESULT: blocked\n"
+		case "timeout":
+			state = run.StateTimedOut
+			code = 1
+		case "failure":
+			report = "RESULT: failed\n"
+			code = 1
+		}
+	case strings.HasSuffix(req.RunID, "-"+spikeRestart):
+		s.wakes++
+		raw, err := os.ReadFile(filepath.Join(s.f.laneRoot, req.LaneID, BriefFile))
+		if err != nil {
+			return run.Record{}, "", err
+		}
+		s.brief = string(raw)
+	default:
+		ask := spikeRequest{Version: 1, Mode: s.mode, Question: question, Method: "Inspect the boundary", Stop: "one source"}
+		if s.mode == "measurement" {
+			ask.Paths = []string{"prototype.txt"}
+		}
+		raw, _ := json.Marshal(ask)
+		report = "SPIKE_REQUEST: " + string(raw) + "\n" + report
+	}
+	reportPath := filepath.Join(s.f.laneRoot, req.LaneID, "report.md")
+	if err := os.WriteFile(reportPath, []byte(report), 0644); err != nil {
+		return run.Record{}, "", err
+	}
+	rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend, State: state, ExitCode: &code, StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}}}
+	if state == run.StateTimedOut {
+		rec.ExitCode = nil
+		rec.EndCause = run.EndTimeLimit
+	}
+	db, err := store.Open(ctx, s.f.storePath, true)
+	if err != nil {
+		return rec, report, err
+	}
+	defer db.Close()
+	err = db.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, report, err
 }
