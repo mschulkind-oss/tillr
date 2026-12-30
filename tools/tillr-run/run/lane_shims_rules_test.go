@@ -1392,6 +1392,8 @@ func TestLaneShimsReadOnlyAccess(t *testing.T) {
 	}
 
 	mustWrite(t, filepath.Join(r.scratch, "src.txt"), "data\n", 0o644)
+	bundlePath := filepath.Join(r.scratch, "repo.bundle")
+	runGit(t, r.root, "bundle", "create", bundlePath, "HEAD")
 
 	for _, tc := range []struct {
 		name   string
@@ -1403,6 +1405,13 @@ func TestLaneShimsReadOnlyAccess(t *testing.T) {
 		{"git log allowed", "git log -n 1 --oneline", false, nil},
 		{"git branch --show-current allowed", "git branch --show-current", false, nil},
 		{"git worktree list allowed", "git worktree list", false, nil},
+		{"git bundle list-heads allowed", "git bundle list-heads " + bundlePath, false, nil},
+		{"git bundle verify allowed", "git bundle verify -q " + bundlePath, false, nil},
+		{"git bundle create refused", "git bundle create " + filepath.Join(r.lane1, "out.bundle") + " HEAD", true, nil},
+		{"tillr --help allowed", "tillr --help", false, nil},
+		{"tillr doctor --help allowed", "tillr doctor --help", false, nil},
+		{"tillr-gate plan --help allowed", "tillr-gate plan --help", false, nil},
+		{"tillr-gate change allowed", "tillr-gate change --worktree " + r.lane1 + " --base HEAD --head HEAD --run synthetic-check --output " + filepath.Join(r.scratch, "change.json"), false, nil},
 		{"git hash-object --stdin allowed", "printf 'hi\\n' | git hash-object --stdin", false, nil},
 		{"git hash-object file allowed", "git hash-object README.md", false, nil},
 		{"git hash-object -w file refused", "git hash-object -w README.md", true, nil},

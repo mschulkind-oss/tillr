@@ -1159,6 +1159,21 @@ func (c shimGitConfig) judgeReadOnly(sub string, rest []string) (string, string,
 			return "", "", "", "", false
 		}
 		return c.roDeny(sub, "remote")
+	case "bundle":
+		bndSub := ""
+		for _, a := range rest {
+			if a == "-h" || a == "--help" {
+				return "", "", "", "", false
+			}
+			if !strings.HasPrefix(a, "-") {
+				bndSub = a
+				break
+			}
+		}
+		if bndSub == "list-heads" || bndSub == "verify" {
+			return "", "", "", "", false
+		}
+		return c.roDeny(sub, "bundle")
 	default:
 		return c.roDeny(sub, sub)
 	}
