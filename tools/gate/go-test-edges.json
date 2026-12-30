@@ -1931,6 +1931,7 @@
       ],
       "github.com/mschulkind-oss/tillr-drain": [
         "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
+        "TestStatuslineCrossReaderTrunkWatermarkAgreement",
         "TestWaitingAndQuestionsCarryStructuredBlockersAndNotices"
       ],
       "github.com/mschulkind-oss/tillr-item": [
@@ -1971,6 +1972,7 @@
       ],
       "tools/statemap/": [
         "TestNotifyRelayColdStartsSerializeAcrossServers",
+        "TestStatuslineCrossReaderTrunkWatermarkAgreement",
         "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
       ],
       "tools/tillr-drain/": [
