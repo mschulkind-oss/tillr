@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
-	"github.com/mschulkind-oss/tillr-drain/lanestate"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/record"
@@ -269,7 +268,7 @@ func newEmptyBrief(now time.Time) operatorBrief {
 
 func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operatorBrief, int) {
 	brief := newEmptyBrief(now)
-	laneRoot := filepath.Join(filepath.Dir(storePath), "lanes")
+	laneRoot := resolveBriefLaneRoot(root, storePath)
 
 	// Run store-independent Git trunk inspection and bounded worktree size measurement
 	// concurrently with the store read so neither can block or time out storeCtx.
@@ -285,13 +284,13 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 		populateTrunkFromGit(gitCtx, root, "", &trunk)
 	}()
 
-	wtCtx, wtCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	wtCtx, wtCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer wtCancel()
 	var worktreeBytes int64
 	wtDone := make(chan struct{})
 	go func() {
 		defer close(wtDone)
-		worktreeBytes = measureWorktreeBytes(wtCtx, storePath, laneRoot)
+		worktreeBytes = measureWorktreeBytes(wtCtx, laneRoot)
 	}()
 
 	storeCtx, storeCancel := context.WithTimeout(context.Background(), briefStoreTimeout)
@@ -533,44 +532,57 @@ func populateWorkersFromOS(storePath string, brief *operatorBrief) {
 	}
 }
 
-func measureWorktreeBytes(ctx context.Context, storePath, laneRoot string) int64 {
-	if storePath == "" || laneRoot == "" || ctx.Err() != nil {
+func resolveBriefLaneRoot(root, storePath string) string {
+	if root != "" {
+		if cfg, err := settings.Read(root); err == nil && cfg.Drain.LaneRootSet && cfg.Drain.LaneRoot != "" {
+			if filepath.IsAbs(cfg.Drain.LaneRoot) {
+				return cfg.Drain.LaneRoot
+			}
+			return filepath.Join(root, cfg.Drain.LaneRoot)
+		}
+	}
+	storeDir := filepath.Dir(storePath)
+	legacy := filepath.Join(storeDir, "lanes")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return filepath.Join(storeDir, "items")
+}
+
+func measureWorktreeBytes(ctx context.Context, laneRoot string) int64 {
+	if laneRoot == "" || ctx.Err() != nil {
 		return 0
 	}
-	s, err := store.OpenRead(ctx, storePath)
+	entries, err := os.ReadDir(laneRoot)
 	if err != nil {
 		return 0
 	}
-	defer s.Close()
-	var paths []string
-	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		var err error
-		paths, err = lanestate.DirectoryPaths(r)
-		return err
-	}); err != nil {
-		return 0
-	}
 	var total int64
-	for _, dir := range paths {
+	for _, entry := range entries {
 		if ctx.Err() != nil {
 			break
 		}
-		if filepath.Dir(dir) != filepath.Clean(laneRoot) {
+		if !entry.IsDir() {
 			continue
 		}
-		wt := filepath.Join(dir, "worktree")
-		_ = filepath.WalkDir(wt, func(_ string, d fs.DirEntry, err error) error {
+		itemDir := filepath.Join(laneRoot, entry.Name())
+		for _, sub := range []string{"worktree", "scratch"} {
 			if ctx.Err() != nil {
-				return filepath.SkipAll
+				break
 			}
-			if err != nil || d.IsDir() {
+			_ = filepath.WalkDir(filepath.Join(itemDir, sub), func(_ string, d fs.DirEntry, err error) error {
+				if ctx.Err() != nil {
+					return filepath.SkipAll
+				}
+				if err != nil || d.IsDir() {
+					return nil
+				}
+				if info, err := d.Info(); err == nil {
+					total += info.Size()
+				}
 				return nil
-			}
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
-			return nil
-		})
+			})
+		}
 	}
 	return total
 }

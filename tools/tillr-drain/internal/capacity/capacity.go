@@ -49,6 +49,7 @@ type Summary struct {
 	ActiveOrdinary int            `json:"active_ordinary"`
 	ActiveExpress  int            `json:"active_express"`
 	IdleReasons    map[string]int `json:"idle_reasons"`
+	AIMDState      string         `json:"aimd_state,omitempty"`
 }
 
 // PassInput carries the post-pass lane counts and held ordinary item reasons
@@ -58,6 +59,7 @@ type PassInput struct {
 	ActiveOrdinary int
 	ActiveExpress  int
 	HeldReasons    []string
+	AIMDState      string
 }
 
 // Compute returns a Summary over ClosedIdleReasons, guaranteeing
@@ -89,6 +91,7 @@ func Compute(in PassInput) Summary {
 		ActiveOrdinary: activeOrd,
 		ActiveExpress:  activeExp,
 		IdleReasons:    reasons,
+		AIMDState:      in.AIMDState,
 	}
 }
 

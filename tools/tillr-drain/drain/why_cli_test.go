@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/runtimeconfig"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -796,5 +797,34 @@ func TestWhySurfacesBindingCapReason(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "ordinary pool cap (1/1)") {
 		t.Fatalf("why text output missing binding ordinary pool cap:\n%s", out)
+	}
+}
+
+func TestWhySurfacesAIMDEffectiveLaneCapAndState(t *testing.T) {
+	t.Parallel()
+	path := fixture(t, itemRecord("queued", "in-queue"))
+	ref := policy(t, "true")
+	sum := capacity.Summary{
+		LaneCap:        2,
+		ActiveOrdinary: 1,
+		AIMDState:      "congested",
+	}
+	if _, err := capacity.RecordIfChanged(context.Background(), path, sum, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1,lane-2,lane-3,lane-4,lane-5", "--json")
+	if code != 0 {
+		t.Fatalf("why --json failed: %d %s", code, out)
+	}
+	var answer drain.WhyAnswer
+	if err := json.Unmarshal(out, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Summary.EffectiveLaneCap != 2 || answer.Summary.AIMDState != "congested" {
+		t.Fatalf("summary = %+v, want EffectiveLaneCap=2 AIMDState=congested", answer.Summary)
+	}
+	if !strings.Contains(answer.Summary.String(), "aimd cap 2 (congested)") {
+		t.Fatalf("summary.String() = %q, want aimd cap 2 (congested)", answer.Summary.String())
 	}
 }

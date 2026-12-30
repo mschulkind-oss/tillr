@@ -5305,11 +5305,16 @@ func (l *Loop) recordPassCapacity(ctx context.Context, plans []plannedApplicatio
 			}
 			heldReasons = append(heldReasons, p.decision.Reason)
 		}
+		aimdState := ""
+		if l.scale.aimd != nil {
+			aimdState = string(l.scale.aimd.State())
+		}
 		summary = capacity.Compute(capacity.PassInput{
-			LaneCap:        ordinaryLaneCount(l.lanes()),
+			LaneCap:        l.effectiveOrdinaryLaneLimit(l.lanes()),
 			ActiveOrdinary: len(ordinary),
 			ActiveExpress:  len(express),
 			HeldReasons:    heldReasons,
+			AIMDState:      aimdState,
 		})
 		return nil
 	})

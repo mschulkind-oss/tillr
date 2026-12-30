@@ -192,7 +192,7 @@ ref = "refs/heads/main"
 				if len(lines) != 1 {
 					t.Fatalf("want one settings line: %s", out)
 				}
-				expected := []string{`sync.roadmaps=[]`, `roll.command=none`, `roll.paths=[]`, "roll.pause_timeout_seconds=120", "push.what=none", "push.remote=upstream", "push.ref=upstream"}
+				expected := []string{`sync.roadmaps=[]`, `roll.command=none`, `roll.paths=[]`, "roll.pause_timeout_seconds=120", "push.what=none", "push.remote=trunk-upstream", "push.ref=trunk-upstream"}
 				if configured {
 					expected = []string{`sync.roadmaps=[]`, `roll.command="false"`, `roll.paths=["tools/tillr*/"]`, "roll.pause_timeout_seconds=30", "push.what=after-post-gate", `push.remote="origin"`, `push.ref="refs/heads/main"`}
 				}

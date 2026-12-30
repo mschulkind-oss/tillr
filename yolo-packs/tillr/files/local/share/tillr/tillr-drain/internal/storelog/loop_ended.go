@@ -39,7 +39,7 @@ func LoopEndedRecorded(stop, sessionID string) bool {
 	switch stop {
 	case "fault":
 		return true
-	case "operator-stop":
+	case "operator-stop", "queue-drained", "queue-stalled":
 		return sessionID != ""
 	}
 	return false

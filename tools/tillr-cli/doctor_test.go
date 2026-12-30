@@ -1237,4 +1237,20 @@ func TestDoctorCharterStoreMismatchWarning(t *testing.T) {
 			t.Fatalf("unexpected charter-store warning when store is absent:\n%s", stdout)
 		}
 	})
+
+	t.Run("push-target fails when push.what is enabled and remote is missing", func(t *testing.T) {
+		root := buildDoctorFixture(t)
+		tomlBody := "[trunk]\nbranch = \"main\"\n[push]\nwhat = \"after-land\"\nremote = \"missing-remote\"\nref = \"main\"\n"
+		if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte(tomlBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", filepath.Join(root, "brief-template.md"))
+		if code != 1 {
+			t.Fatalf("exit code = %d, want 1 (stdout=%q stderr=%q)", code, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "FAIL push-target:") || !strings.Contains(stdout, "missing-remote") {
+			t.Fatalf("expected FAIL push-target naming missing-remote in stdout:\n%s", stdout)
+		}
+	})
 }

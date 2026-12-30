@@ -1000,3 +1000,46 @@ func TestOperatorBriefIdleWithReadyMinutes(t *testing.T) {
 		t.Fatalf("idle_with_ready_minutes = %v, want ~5.0 from telemetry.db", got.WastedWork1H.IdleWithReadyMinutes)
 	}
 }
+
+func TestOperatorBriefMeasuresItemsWorktreeAndScratchBytes(t *testing.T) {
+	t.Parallel()
+	repo, _ := initBriefGitRepo(t)
+	tillrDir := filepath.Join(repo, ".tillr")
+	storePath := filepath.Join(tillrDir, "state.db")
+	rulesDir := filepath.Join(repo, "config", "tillr", "watch")
+
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// Modern default lane root is .tillr/items (when .tillr/lanes does not exist).
+	wtFile := filepath.Join(tillrDir, "items", "item-1", "worktree", "payload.bin")
+	scFile := filepath.Join(tillrDir, "items", "item-1", "scratch", "run.log")
+	if err := os.MkdirAll(filepath.Dir(wtFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(scFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wtFile, make([]byte, 1234), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scFile, make([]byte, 567), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runOperatorBrief([]string{"--json", "--root", repo, "--store", storePath, "--rules", rulesDir}, &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("brief failed: code=%d stderr=%q", code, stderr.String())
+	}
+	var got operatorBrief
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Capacity.WorktreeBytes != 1234+567 {
+		t.Fatalf("capacity.worktree_bytes = %d, want %d", got.Capacity.WorktreeBytes, 1234+567)
+	}
+}

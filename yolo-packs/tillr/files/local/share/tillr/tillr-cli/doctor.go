@@ -103,6 +103,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if settingsRes.ok && cfg.Tickets.Enabled() {
 		results = append(results, checkDoctorTicketBridges(root))
 	}
+	if settingsRes.ok && cfg.Push.What != "" && cfg.Push.What != settings.PushNone {
+		results = append(results, checkDoctorPushTarget(root, cfg))
+	}
 
 	allOK := true
 	for _, r := range results {
@@ -131,6 +134,50 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return record.ExitNegative
 	}
 	return record.ExitOK
+}
+
+func checkDoctorPushTarget(root string, cfg settings.Settings) doctorCheckResult {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	remote, ref := cfg.Push.Remote, cfg.Push.Ref
+	if remote == "" || ref == "" {
+		cmd := exec.CommandContext(ctx, "git", "-C", root, "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)", "refs/heads/"+cfg.TrunkBranch())
+		out, err := cmd.Output()
+		if err != nil {
+			return doctorCheckResult{
+				name:   "push-target",
+				detail: fmt.Sprintf("push.what=%s could not resolve trunk %q upstream: %v", cfg.Push.What, cfg.TrunkBranch(), err),
+				fix:    fmt.Sprintf("set [push] remote/ref in .tillr.toml or configure upstream for branch %s", cfg.TrunkBranch()),
+			}
+		}
+		pair := strings.SplitN(strings.TrimRight(string(out), "\n"), "\t", 2)
+		if len(pair) != 2 || pair[0] == "" || pair[1] == "" {
+			return doctorCheckResult{
+				name:   "push-target",
+				detail: fmt.Sprintf("push.what=%s but trunk %q has no configured git upstream", cfg.Push.What, cfg.TrunkBranch()),
+				fix:    fmt.Sprintf("set [push] remote/ref in .tillr.toml or run git branch --set-upstream-to=<remote>/<branch> %s", cfg.TrunkBranch()),
+			}
+		}
+		if remote == "" {
+			remote = pair[0]
+		}
+		if ref == "" {
+			ref = pair[1]
+		}
+	}
+	if err := exec.CommandContext(ctx, "git", "-C", root, "remote", "get-url", remote).Run(); err != nil {
+		return doctorCheckResult{
+			name:   "push-target",
+			detail: fmt.Sprintf("push.what=%s remote %q does not exist in git remote", cfg.Push.What, remote),
+			fix:    fmt.Sprintf("add git remote %q or update [push].remote in .tillr.toml", remote),
+		}
+	}
+	return doctorCheckResult{
+		name:   "push-target",
+		ok:     true,
+		detail: fmt.Sprintf("%s -> %s (%s)", cfg.Push.What, remote, ref),
+	}
 }
 
 func checkDoctorTicketBridges(root string) doctorCheckResult {

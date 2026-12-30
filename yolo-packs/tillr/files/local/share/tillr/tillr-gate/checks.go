@@ -145,6 +145,33 @@ func checksFace(args []string) int {
 	var proveDisabled stringList
 	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
 	treeOverrun := flags.String("tree-overrun", TreeOverrunKeep, "keep a working check's own verdict; only keep is supported")
+	flags.Usage = func() {
+		out := flags.Output()
+		fmt.Fprintf(out, "Usage of checks:\n")
+		flags.PrintDefaults()
+		fmt.Fprint(out, `
+Check declaration JSON schema (<checks_dir>/*.json):
+  Required fields:
+    id          string    unique check identifier (e.g. "go-test")
+    label       string    short human-readable label
+    command     []string  argv to run in the worktree (e.g. ["go", "test", "./..."])
+    scope       string    "change" or "tree"
+    tier        string    "fast", "heavy", or "live"
+    budget_ms   int       target duration budget in milliseconds (> 0)
+    timeout_ms  int       hard wall-clock cap in milliseconds (required when tier is "heavy")
+    reads       []string  repo-relative path prefixes read by the check (empty = whole tree)
+  Optional fields:
+    offer                 bool      include in --offer pre-verify set (fast tier, budget_ms <= 10000)
+    environment           string    live-check environment name (required when tier is "live")
+    unavailable_exit_code int       exit code meaning live environment unavailable
+    lane_gate_selects     []string  paths that select this check for lane-gate
+    tools, needs          []string  required tool binaries / check dependencies
+    outside_inputs        []string  declared external inputs
+    remember              bool      cache tree verdict across identical trees
+    writes                []string  declared write paths for exclusivity
+    exclusive             bool      run exclusively without concurrent checks
+`)
+	}
 	if code, answered := parseFlags(flags, args); answered {
 		return code
 	}

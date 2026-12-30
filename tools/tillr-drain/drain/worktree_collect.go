@@ -2140,9 +2140,9 @@ func (l *Loop) runPeriodicDirGCWithSweep(ctx context.Context, sweep bgactors.GCS
 			Root:  l.cfg.Root,
 			Store: l.cfg.Store,
 			At:    now,
-		}); sweepErr != nil {
+		}); sweepErr != nil && !errors.Is(sweepErr, context.Canceled) {
 			l.reportf("loop: periodic ref sweep failed: %v\n", sweepErr)
-		} else {
+		} else if sweepErr == nil {
 			removed := 0
 			for _, r := range refs {
 				if r.Remove {

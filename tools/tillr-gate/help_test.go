@@ -27,3 +27,16 @@ func TestTopLevelHelpIsCurated(t *testing.T) {
 		t.Errorf("help names a docs face that does not exist:\n%s", text)
 	}
 }
+
+func TestChecksHelpDocumentsJSONSchema(t *testing.T) {
+	code, out := run(t, "checks", "--help")
+	text := string(out)
+	if code != record.ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	for _, want := range []string{"id", "label", "command", "scope", "tier", "budget_ms", "timeout_ms", "reads"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("checks --help lacks JSON schema field %q:\n%s", want, text)
+		}
+	}
+}

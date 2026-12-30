@@ -10,9 +10,10 @@ import (
 )
 
 type costSum struct {
-	value   float64
-	runs    int
-	missing bool
+	value     float64
+	runs      int
+	knownRuns int
+	missing   bool
 }
 
 func (s *costSum) add(v sql.NullFloat64) {
@@ -20,12 +21,16 @@ func (s *costSum) add(v sql.NullFloat64) {
 	if !v.Valid {
 		s.missing = true
 	} else {
+		s.knownRuns++
 		s.value += v.Float64
 	}
 }
 func (s costSum) String() string {
-	if s.missing || s.runs == 0 {
+	if s.knownRuns == 0 || s.runs == 0 {
 		return "unknown"
+	}
+	if s.missing {
+		return fmt.Sprintf("$%.2f (%d/%d runs)", s.value, s.knownRuns, s.runs)
 	}
 	return fmt.Sprintf("$%.2f", s.value)
 }
@@ -225,15 +230,21 @@ func medianCost(sums []costSum) string {
 	values := make([]float64, 0, len(sums))
 	for _, s := range sums {
 		if s.missing || s.runs == 0 {
-			return "unknown"
+			continue
 		}
 		values = append(values, s.value)
+	}
+	if len(values) == 0 {
+		return "unknown"
 	}
 	sort.Float64s(values)
 	n := len(values)
 	median := values[n/2]
 	if n%2 == 0 {
 		median = (values[n/2-1] + median) / 2
+	}
+	if n < len(sums) {
+		return fmt.Sprintf("$%.2f (%d/%d items)", median, n, len(sums))
 	}
 	return fmt.Sprintf("$%.2f", median)
 }

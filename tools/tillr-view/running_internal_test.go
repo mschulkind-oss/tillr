@@ -1517,3 +1517,24 @@ func TestRunningResolvesLoopRunLogPath(t *testing.T) {
 		t.Fatalf("LogPath = %q, want %q", payload.Active[0].LogPath, procExec)
 	}
 }
+
+func TestRunningLoopLineShowsPendingRestartDrain(t *testing.T) {
+	h := newRunningHarness(t)
+	db, err := sql.Open("sqlite", "file:"+h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1000,'drain.restart-request','restart','restart-drain-1','{"id":"restart-drain-1","role":"drain","at":"2026-11-13T07:00:00Z"}')`); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	renderRunning(&out, p)
+	if !strings.Contains(out.String(), "loop: restarting (draining 1 active runs)") {
+		t.Fatalf("running output missing pending restart-drain status:\n%s", out.String())
+	}
+}

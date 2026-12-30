@@ -123,7 +123,7 @@ func (l *Loop) reportPrunedRefs(refs []RefDisposition) {
 }
 
 func (l *Loop) reportRefSweepFailure(err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, context.Canceled) {
 		l.reportf("loop: ref sweep failed; will retry on a later pass: %v\n", err)
 	}
 }

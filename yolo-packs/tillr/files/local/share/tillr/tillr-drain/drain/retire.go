@@ -166,7 +166,9 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 			}
 			return false, errItemFaultHeld
 		}
-		l.reportf("loop: %s document block not found; continuing candidate\n", candidate.ItemID)
+		if bodyRef != "" {
+			l.reportf("loop: %s document block not found; continuing candidate\n", candidate.ItemID)
+		}
 	}
 	if len(changes) == 0 {
 		return false, nil

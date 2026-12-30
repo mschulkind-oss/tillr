@@ -729,6 +729,10 @@ func (l *Loop) consumerCoreRuleIDs(ctx context.Context) map[string]bool {
 // files nothing for a shipped tillr rule in a consumer repository and returns
 // "", so the caller's triage failure record escalates to the operator session.
 func (l *Loop) fileTriageDefectForRule(ctx context.Context, s *store.Store, subject, ruleID, alertID, dedupKey, title, words string) string {
+	if l.cfg.Root != "" && !invariants.IsTillrSourceRepo(l.cfg.Root) &&
+		(strings.HasPrefix(dedupKey, "triage-run-failed:") || strings.HasPrefix(dedupKey, "triage-stage-failed:")) {
+		return ""
+	}
 	if l.consumerCoreRuleIDs(ctx)[ruleID] {
 		return ""
 	}
@@ -1646,6 +1650,9 @@ func triageFailureDetail(rec run.Record) string {
 	}
 	tail := strings.TrimSpace(rec.StderrTail)
 	if tail == "" {
+		if logTail := strings.TrimSpace(rawLogTail(rec.ArtifactRefs)); logTail != "" {
+			return fmt.Sprintf("; end cause: %s; signal: %s; stderr tail: no stderr recorded; log tail:\n%s", cause, signal, logTail)
+		}
 		tail = "no stderr recorded"
 	}
 	return fmt.Sprintf("; end cause: %s; signal: %s; stderr tail:\n%s", cause, signal, tail)

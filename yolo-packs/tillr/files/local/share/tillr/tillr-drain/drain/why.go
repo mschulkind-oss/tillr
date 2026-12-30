@@ -26,6 +26,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/capacity"
 	"github.com/mschulkind-oss/tillr-drain/internal/depgraph"
 	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -2286,6 +2287,12 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 		if answer.Summary.AboveCutoff != nil {
 			answer.Summary.CutoffBanner = answer.Summary.AboveCutoff.Banner()
 		}
+	}
+	if capSummary, ok, err := capacity.ReadLast(context.Background(), r.StorePath()); err == nil && ok {
+		if capSummary.LaneCap > 0 {
+			answer.Summary.EffectiveLaneCap = capSummary.LaneCap
+		}
+		answer.Summary.AIMDState = capSummary.AIMDState
 	}
 	answer.NoOrderedWork = evaluateNoOrderedWork(answer.Summary, answer.Rows)
 	hosted, err := ReadHostedCIStatus(context.Background(), r, tick.Root)

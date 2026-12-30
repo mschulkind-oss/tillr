@@ -690,6 +690,18 @@ func TestDrainBuildStartedPriorOperatorStopProvenance(t *testing.T) {
 		}
 	})
 
+	for _, cleanStop := range []string{StopQueueDrained, StopQueueStalled} {
+		t.Run("clean "+cleanStop+" exit then fresh start sets prior_operator_stop", func(t *testing.T) {
+			h := newRestartHarness(t, []byte("drain build"), noop)
+			startProvenanceLoop(t, h)
+			endProvenanceLoop(h, cleanStop, "clean exit: "+cleanStop)
+			got := startProvenanceLoop(t, h)
+			if got.operatorType.String != "true" {
+				t.Fatalf("prior_operator_stop after %s = %s %q, want true", cleanStop, got.operatorType.String, got.operatorVal.String)
+			}
+		})
+	}
+
 	t.Run("stale clean stop is not inherited past a later abrupt end", func(t *testing.T) {
 		h := newRestartHarness(t, []byte("drain build"), noop)
 		startProvenanceLoop(t, h)

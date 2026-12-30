@@ -212,7 +212,7 @@ func classifyPriorOperatorStop(r *store.Reader, prevSeq int64, prevBuild *restar
 	}
 	var clean int
 	err = r.QueryRow(
-		`SELECT 1 FROM events WHERE kind = ? AND seq > ? AND json_extract(payload, '$.session_id') = ? AND json_extract(payload, '$.stop') = 'operator-stop' LIMIT 1`,
+		`SELECT 1 FROM events WHERE kind = ? AND seq > ? AND json_extract(payload, '$.session_id') = ? AND json_extract(payload, '$.stop') IN ('operator-stop', 'queue-drained', 'queue-stalled') LIMIT 1`,
 		loopEndedKind, prevSeq, prevSessionID,
 	).Scan(&clean)
 	switch {

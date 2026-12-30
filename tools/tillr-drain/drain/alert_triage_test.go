@@ -1458,3 +1458,56 @@ func TestRecordTriageFailureDefectCarriesStderrTail(t *testing.T) {
 		t.Fatalf("defect words = %q, want the stderr tail and end cause", words)
 	}
 }
+
+func TestTriageFailureDetailSurfacesLogTailWhenStderrEmpty(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "triage-run.log")
+	if err := os.WriteFile(logPath, []byte("preflight: brief missing at /workspace/.tillr/items/triage-1/brief.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code := 2
+	rec := run.Record{
+		ExitCode:     &code,
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: logPath}},
+	}
+	detail := triageFailureDetail(rec)
+	if !strings.Contains(detail, "preflight: brief missing") {
+		t.Fatalf("triageFailureDetail with empty stderr = %q, want log tail", detail)
+	}
+}
+
+func TestConsumerRepoSkipsTriageRunFailedDefectForConsumerCoreRule(t *testing.T) {
+	rules := triageTestRules()
+	// Use a consumerCoreRulePathIDs rule ID (fast-gate-median-slow).
+	rules[0].ID = "fast-gate-median-slow"
+	f := newRefusalLoopFixture(t, "item-1")
+	subject := "s-consumer-triage-fail"
+	emitTriageFactAndEvaluate(t, f, rules, triageTestEventKind, subject, triageTestBaseNow.Add(time.Second))
+
+	s := openWritableFixture(t, f.storePath)
+	defer s.Close()
+
+	steps := &triageSteps{
+		onRun: func(ctx context.Context, req run.Request) (run.Record, string, error) {
+			code := 2
+			return run.Record{RunID: req.RunID, LaneID: req.LaneID, Backend: req.Backend, State: run.StateExited, ExitCode: &code, EndCause: run.EndNormalExit, StderrTail: "preflight failed"}, "", nil
+		},
+	}
+
+	l := setupTriageLoop(t, f, steps, rules)
+	if err := os.RemoveAll(filepath.Join(f.root, "tools")); err != nil {
+		t.Fatal(err)
+	}
+	l.dispatchAlertTriage(context.Background())
+	l.triageWG.Wait()
+
+	var count int
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id != 'item-1'`).Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("consumer repo auto-filed %d triage-run-failed defect item(s), want 0", count)
+	}
+}

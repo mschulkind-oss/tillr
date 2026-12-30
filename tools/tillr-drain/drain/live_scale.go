@@ -309,7 +309,7 @@ func (l *Loop) evaluateAIMDWith(readTx func(func(*store.Reader) error) error, at
 		GateQueueWaitP50:     time.Duration(queueWaitMS) * time.Millisecond,
 		PromptCacheTTLMisses: ttlMisses,
 	})
-	if dec.Changed || dec.StateChanged {
+	if dec.Changed || (dec.StateChanged && (dec.State == aimd.StateCongested || dec.PrevState == aimd.StateCongested)) {
 		l.reportf("loop: aimd %s -> %s (ordinary lanes %d -> %d, ceiling %d; %s)\n",
 			dec.PrevState, dec.State, dec.PrevTarget, dec.Target, dec.MaxLanes, dec.Reason)
 	}

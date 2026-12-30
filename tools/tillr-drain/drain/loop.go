@@ -1416,7 +1416,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			if blast, recErr := statepartition.EvaluateAndRecord(ctx, db, "drain-startup", l.cfg.Now()); recErr != nil {
 				l.reportf("loop: startup reconciliation check failed: %v\n", recErr)
 			} else if blast.HasFaults() {
-				l.reportf("loop: startup reconciliation detected %d fault(s) (global_halt=%v)\n", len(blast.Faults), blast.GlobalHalt)
+				l.reportf("loop: startup reconciliation detected %d fault(s) (global_halt=%v): %s\n", len(blast.Faults), blast.GlobalHalt, formatStartupFaults(blast.Faults))
 			}
 			_ = db.Close()
 		}
@@ -9059,4 +9059,20 @@ func (l *Loop) runStepsGate(ctx context.Context, c Candidate) (GateOutcome, erro
 	waitMS := permit.QueueWait.Milliseconds()
 	c.GateQueueWaitMS = &waitMS
 	return l.cfg.Steps.Gate(ctx, c)
+}
+
+func formatStartupFaults(faults []statepartition.Fault) string {
+	parts := make([]string, 0, len(faults))
+	for _, f := range faults {
+		item := f.ItemID
+		if item == "" && len(f.ItemIDs) > 0 {
+			item = strings.Join(f.ItemIDs, ",")
+		}
+		if item != "" {
+			parts = append(parts, fmt.Sprintf("%s[%s]: %s", f.Kind, item, f.Reason))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s: %s", f.Kind, f.Reason))
+		}
+	}
+	return strings.Join(parts, "; ")
 }

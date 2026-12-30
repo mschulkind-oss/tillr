@@ -194,17 +194,19 @@ type WhySummary struct {
 	LanesBusy     int            `json:"lanes_busy"`
 	LanesReserved int            `json:"lanes_reserved"`
 	// ReservedHolders names the item behind each reserved lane, sorted.
-	ReservedHolders []string       `json:"reserved_holders,omitempty"`
-	LanesWorkers    int            `json:"lanes_workers"`
-	LanesExamining  int            `json:"lanes_examining"`
-	LanesOffered    int            `json:"lanes_offered"`
-	Running         int            `json:"running"`
-	CouldRun        int            `json:"could_run"`
-	NotDue          int            `json:"not_due"`
-	Held            map[string]int `json:"held"`
-	OwnerWaiting    int            `json:"owner_waiting"`
-	DrainNext       int            `json:"drain_next"`
-	DesignNext      int            `json:"design_next"`
+	ReservedHolders  []string       `json:"reserved_holders,omitempty"`
+	LanesWorkers     int            `json:"lanes_workers"`
+	LanesExamining   int            `json:"lanes_examining"`
+	LanesOffered     int            `json:"lanes_offered"`
+	EffectiveLaneCap int            `json:"effective_lane_cap,omitempty"`
+	AIMDState        string         `json:"aimd_state,omitempty"`
+	Running          int            `json:"running"`
+	CouldRun         int            `json:"could_run"`
+	NotDue           int            `json:"not_due"`
+	Held             map[string]int `json:"held"`
+	OwnerWaiting     int            `json:"owner_waiting"`
+	DrainNext        int            `json:"drain_next"`
+	DesignNext       int            `json:"design_next"`
 	// HandActions counts the operator hand actions recorded in the current UTC day, by
 	// kind number "1" to "7"; a kind with none is absent.
 	HandActions  map[string]int `json:"hand_actions"`
@@ -259,7 +261,15 @@ func (s WhySummary) String() string {
 	if s.LanesReserved > 0 && len(s.ReservedHolders) > 0 {
 		reserved += " (held by " + strings.Join(s.ReservedHolders, ", ") + ")"
 	}
-	line := fmt.Sprintf("summary: lanes %d/%d busy; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
+	aimdClause := ""
+	if s.EffectiveLaneCap > 0 && s.EffectiveLaneCap < s.LanesOffered {
+		if s.AIMDState != "" {
+			aimdClause = fmt.Sprintf("; aimd cap %d (%s)", s.EffectiveLaneCap, s.AIMDState)
+		} else {
+			aimdClause = fmt.Sprintf("; aimd cap %d", s.EffectiveLaneCap)
+		}
+	}
+	line := fmt.Sprintf("summary: lanes %d/%d busy%s; reserved %s; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, aimdClause, reserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, strings.Join(counts, ", "), s.handActionsLine())
 	if s.Goal != nil {
 		line = s.Goal.Line() + "\n" + line
 	}

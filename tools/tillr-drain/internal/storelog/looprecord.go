@@ -47,16 +47,53 @@ func WriteLoopResultRecord(root, firstGeneration, lastGeneration string, at time
 	if firstGeneration == "" && lastGeneration == "" {
 		if prior, err := os.ReadFile(path); err == nil {
 			archive := filepath.Join(filepath.Dir(path), fmt.Sprintf("drain-0-0-%d.json", at.UnixNano()))
-			if err := os.WriteFile(archive, prior, 0o644); err != nil {
+			if err := writeLoopResultAtomic(archive, prior, 0o644); err != nil {
 				reportRecordFailure(report, archive, drainmodel.Externalf("archiving %s: %v", path, err))
 			}
 		} else if !os.IsNotExist(err) {
 			reportRecordFailure(report, path, drainmodel.Externalf("reading %s: %v", path, err))
 		}
 	}
-	if err := os.WriteFile(path, append(body, '\n'), 0o644); err != nil {
+	if err := writeLoopResultAtomic(path, append(body, '\n'), 0o644); err != nil {
 		reportRecordFailure(report, path, drainmodel.Externalf("writing %s: %v", path, err))
 	}
+}
+
+var writeLoopResultAtomic = writeFileAtomic
+
+func writeFileAtomic(target string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(target)
+	tmp, err := os.CreateTemp(dir, filepath.Base(target)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = os.Remove(tmpPath)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 func reportRecordFailure(report io.Writer, path string, err error) {

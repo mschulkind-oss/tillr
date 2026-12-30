@@ -114,7 +114,7 @@ func TestWhyLandedCosts(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("why: %d %s", code, out)
 	}
-	for _, want := range []string{"cost per landed item: cost-01 unknown", "cost per seat: plan unknown (landed: unknown)", "median cost, last 20 landed build items: unknown", "median cost, last 20 landed planned-build@v1 items: unknown"} {
+	for _, want := range []string{"cost per landed item: cost-01 unknown", "cost per seat: plan $54.00 (9/10 runs) (landed: $54.00 (9/10 runs))", "median cost, last 20 landed build items: $11.00 (19/20 items)", "median cost, last 20 landed planned-build@v1 items: $6.00 (9/10 items)"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("missing %q in %s", want, out)
 		}

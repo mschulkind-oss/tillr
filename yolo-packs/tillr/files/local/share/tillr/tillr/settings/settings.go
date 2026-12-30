@@ -1538,7 +1538,7 @@ func (s Settings) StartupLine() string {
 		paths = []string{}
 	}
 	encoded, _ := json.Marshal(paths)
-	remote, ref := "upstream", "upstream"
+	remote, ref := "trunk-upstream", "trunk-upstream"
 	if s.Push.Remote != "" {
 		remote = strconv.Quote(s.Push.Remote)
 	}

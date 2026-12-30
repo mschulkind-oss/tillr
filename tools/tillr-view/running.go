@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -128,6 +129,8 @@ type runningLoop struct {
 	StaleNote              string        `json:"stale_note,omitempty"`
 	RepeatedStop           *repeatedStop `json:"repeated_stop,omitempty"`
 	RepeatedStopHistorical bool          `json:"repeated_stop_historical,omitempty"`
+	RestartPending         bool          `json:"restart_pending,omitempty"`
+	RestartPendingID       string        `json:"restart_pending_id,omitempty"`
 }
 
 // runningRun is one live run: the lane's lease, the run, the item it is for, and the two
@@ -434,6 +437,10 @@ func readRunningFromStore(ctx context.Context, s *store.Store, storePath, loopDi
 		if !active && session != nil && session.EndedAtMS == nil && out.Loop.SessionState == sessionStateFault &&
 			!stop.Env.CreatedAt.IsZero() && stop.Env.CreatedAt.UnixMilli() < max(session.StartedAtMS, session.RefreshedAtMS) {
 			out.Loop.StopReason, out.Loop.StopNote, out.Loop.RecordedAt = "", "", nil
+		}
+		if rs, rsErr := restart.ReadState(r, restart.RoleDrain); rsErr == nil && len(rs.Pending) > 0 {
+			out.Loop.RestartPending = true
+			out.Loop.RestartPendingID = rs.Pending[len(rs.Pending)-1].ID
 		}
 		if err := reconcileRunningOrphans(&out, domain, storePath); err != nil {
 			return err
@@ -1051,6 +1058,9 @@ func loopRecoveryText(r *loopRecoveryView) string {
 
 // loopLine names the live session's clocks, or the historical stop evidence.
 func loopLine(p runningPayload) string {
+	if p.Loop.RestartPending {
+		return fmt.Sprintf("loop: restarting (draining %d active runs)", len(p.Active))
+	}
 	if p.Loop.Active && p.Loop.Session != nil {
 		s := p.Loop.Session
 		return fmt.Sprintf("loop: live session %s (started %s, last heartbeat %s)", s.SessionID,
