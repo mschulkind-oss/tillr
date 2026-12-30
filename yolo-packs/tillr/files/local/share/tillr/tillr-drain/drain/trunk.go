@@ -1820,6 +1820,8 @@ func fixerTextOverlapsChecks(text string, checks []string, root string) bool {
 	return false
 }
 
+type heavyCheckAdmissionTipKey struct{}
+
 func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, redSHA string, failing, scopeChecks []string, gate GateOutcome, note, waitingCandidate string, candidateLogs ...map[string]string) (string, error) {
 	if fixerID == "" {
 		fixerID = TrunkFixerID(redSHA)
@@ -1951,7 +1953,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+	file := func(tx *store.Tx) error {
 		declared, err := definition.ForReader(tx.Reader())
 		if err != nil {
 			return err
@@ -2181,6 +2183,19 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			}
 		}
 		created = true
+		return nil
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := file(tx); err != nil {
+			return err
+		}
+		if tip, _ := ctx.Value(heavyCheckAdmissionTipKey{}).(string); tip != "" {
+			for _, check := range scopeChecks {
+				if err := admitHeavyCheck(tx, tip, check, fixerID, nowFn()); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	})
 	if err != nil {

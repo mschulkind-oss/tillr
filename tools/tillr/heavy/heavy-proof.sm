@@ -22,7 +22,7 @@ state unknown
   rationale: The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check).
 
 state superseded
-  rationale: The in-flight trunk proof was cancelled because the trunk tip advanced while running.
+  rationale: The trunk tip changed before the proof could settle. Old repair receipts do not authorize proof of a different tip.
 
 state faulted held
   rationale: The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation.
@@ -87,6 +87,15 @@ subsystem trunk_proof_lifecycle
     even after supersession or a change of tip. The runner may reuse a prior
     red verdict or defer at an already green tip, but never starts a new
     attempt from the previous verdict.
+
+    A failed check can admit a repair obligation keyed by the tip and check.
+    Repairs share the recovery_episodes store, and multiple obligations can
+    name the same fixer. The drain releases the loop and proof locks before
+    observing the children on later passes. A committed landing must include
+    a passing verdict for that check, run, child lifetime, and tree. A changed
+    tip supersedes the obligations. Only after all obligations for the current
+    tip have matching receipts does the drain start a fresh full proof at that
+    tip. The receipts themselves cannot advance the green ref.
 
   from unjudged on begin_proof -> running
     guard   CanStartProof

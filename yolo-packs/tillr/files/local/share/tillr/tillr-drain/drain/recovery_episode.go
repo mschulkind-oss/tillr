@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
@@ -20,6 +22,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -53,7 +57,7 @@ func settlementEpisode(reason string) bool {
 
 func recoveryRoot(r *store.Reader, id string) (string, error) {
 	var root string
-	err := r.QueryRow(`SELECT root_id FROM recovery_episodes WHERE child_id=? AND child_id!='' ORDER BY admission_seq DESC LIMIT 1`, id).Scan(&root)
+	err := r.QueryRow(`SELECT root_id FROM recovery_episodes WHERE child_id=? AND child_id!='' AND cause<>'heavy-repair' ORDER BY admission_seq DESC LIMIT 1`, id).Scan(&root)
 	if errors.Is(err, sql.ErrNoRows) {
 		return id, nil
 	}
@@ -268,7 +272,7 @@ func classifyRecoveryEpisode(s recoverySnapshot, now time.Time) string {
 
 func observeRecoveryEpisode(r *store.Reader, e recoveryEpisode, faults map[string]ItemFault, cutoff *heavy.MilestoneCutoff, members map[string]bool) (s recoverySnapshot, err error) {
 	s.deadline = e.deadline
-	generation, _, err := recoveryItemLifetime(r, e.child)
+	generation, reopen, err := recoveryItemLifetime(r, e.child)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.missing = true
 		return s, nil
@@ -277,6 +281,10 @@ func observeRecoveryEpisode(r *store.Reader, e recoveryEpisode, faults map[strin
 		return s, err
 	}
 	s.missing = generation != e.generation
+	if strings.HasPrefix(e.slot, heavyCheckSlotPrefix) {
+		// State transitions advance generation. Only reopening starts a new child lifetime.
+		s.missing = reopen != e.reopen
+	}
 	if s.missing {
 		return s, nil
 	}
@@ -500,6 +508,256 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 		}
 		return nil
 	})
+}
+
+const heavyCheckSlotPrefix = "heavy-check:"
+
+func admitHeavyCheck(tx *store.Tx, tip, check, child string, at time.Time) error {
+	slot := heavyCheckSlotPrefix + check
+	id := episodeIdentity(tip, 0, "heavy-repair", slot)
+	if child == "" {
+		_, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,slot,cause,state,deadline_at,created_at,updated_at)
+ VALUES(?,?,?,0,?,'heavy-repair','admitting',?,?,?) ON CONFLICT(episode_id) DO NOTHING`, id, tip, tip, slot, at.Add(24*time.Hour).UnixMilli(), at.UnixMilli(), at.UnixMilli())
+		return err
+	}
+	generation, reopen, err := recoveryItemLifetime(tx.Reader(), child)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`UPDATE recovery_episodes SET state='awaiting',child_id=?,admission_seq=(SELECT COALESCE(MAX(seq),0)+1 FROM events),
+ child_lifetime_gen=?,child_reopen_seq=?,updated_at=? WHERE episode_id=? AND state='admitting' AND consumed_at=0`,
+		child, generation, reopen, at.UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	return appendEpisodeEvent(tx, recoveryEpisodeKind, id, tip, "awaiting", at)
+}
+
+// This runs on the trunk scheduler, outside both locks. No goroutine or claim
+// waits for a child; the next scan resumes from the committed episode rows.
+func (l *Loop) reconcileHeavyChecks(ctx context.Context, tip string) (managed, reprove bool, err error) {
+	if l.cfg.Store == "" || tip == "" {
+		return false, false, nil
+	}
+	// Take the episode snapshot before checking the ref. A newer proof may
+	// admit its own episode after this read; this scan must not supersede it.
+	type staleEpisode struct{ id, tip string }
+	var stale []staleEpisode
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT episode_id,root_id FROM recovery_episodes WHERE cause='heavy-repair' AND (consumed_at=0 OR item_id=?)`, tip)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e staleEpisode
+			if err := rows.Scan(&e.id, &e.tip); err != nil {
+				return err
+			}
+			if e.tip == tip {
+				managed = true
+			} else {
+				stale = append(stale, e)
+			}
+		}
+		return rows.Err()
+	}); err != nil || !managed && len(stale) == 0 {
+		return false, false, err
+	}
+	current, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{commit}")
+	if err != nil || current != tip {
+		return true, false, err
+	}
+	tree, err := l.revParse(ctx, l.cfg.Root, tip+"^{tree}")
+	if err != nil {
+		return false, false, err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, false, err
+	}
+	defer s.Close()
+	at := l.nowTimeUTC()
+	err = l.writeTx(ctx, s, func(tx *store.Tx) error {
+		for _, e := range stale {
+			res, err := tx.Exec(`UPDATE recovery_episodes SET state='settled', outcome='superseded',consumed_at=?,updated_at=?
+ WHERE episode_id=? AND consumed_at=0`, at.UnixMilli(), at.UnixMilli(), e.id)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n != 0 {
+				if err := appendEpisodeEvent(tx, recoveryEpisodeKind, e.id, e.tip, "superseded", at); err != nil {
+					return err
+				}
+			}
+		}
+		rows, err := tx.Query(`SELECT episode_id,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,slot,state,consumed_at,outcome
+ FROM recovery_episodes WHERE cause='heavy-repair' AND root_id=? ORDER BY slot`, tip)
+		if err != nil {
+			return err
+		}
+		type observed struct {
+			recoveryEpisode
+			state, outcome string
+			consumed       int64
+		}
+		var episodes []observed
+		for rows.Next() {
+			var e observed
+			e.parent, e.root = tip, tip
+			if err := rows.Scan(&e.id, &e.child, &e.seq, &e.generation, &e.reopen, &e.deadline, &e.slot, &e.state, &e.consumed, &e.outcome); err != nil {
+				rows.Close()
+				return err
+			}
+			episodes = append(episodes, e)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		managed = len(episodes) > 0
+		reprove = managed
+		if !managed {
+			return nil
+		}
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var cutoff heavy.CutoffState
+		if err := heavy.ReadCutoffFromReader(tx.Reader(), &cutoff); err != nil {
+			return err
+		}
+		members, err := readiness.MilestoneAdmittedSet(tx.Reader(), cutoff.Cutoff)
+		if err != nil {
+			return err
+		}
+		for _, e := range episodes {
+			if e.consumed != 0 || e.state == "failed" {
+				reprove = false
+				continue
+			}
+			if e.state == "settled" && e.outcome == "landed" {
+				continue
+			}
+			outcome, evidence := "", ""
+			if e.state == "admitting" {
+				if at.UnixMilli() >= e.deadline {
+					outcome = "timed-out"
+				}
+			} else {
+				snap, err := observeRecoveryEpisode(tx.Reader(), e.recoveryEpisode, faults, cutoff.Cutoff, members)
+				if err != nil {
+					return err
+				}
+				outcome = classifyRecoveryEpisode(snap, at)
+				if outcome == "landed" {
+					evidence, err = heavyCheckLandingReceipt(tx.Reader(), tip, tree, e.recoveryEpisode)
+					if err != nil {
+						return err
+					}
+					if evidence == "" {
+						outcome = "landed-unproved"
+					}
+				}
+			}
+			if outcome != "landed" {
+				reprove = false
+			}
+			if outcome == "" {
+				continue
+			}
+			state, requirement := "settled", ""
+			if outcome != "landed" {
+				state, requirement = "failed", strings.TrimPrefix(e.slot, heavyCheckSlotPrefix)
+			}
+			if _, err := tx.Exec(`UPDATE recovery_episodes SET state=?,outcome=?,failed_requirement=?,reentry_evidence=?,updated_at=?
+ WHERE episode_id=? AND state=? AND consumed_at=0`, state, outcome, requirement, evidence, at.UnixMilli(), e.id, e.state); err != nil {
+				return err
+			}
+			if err := appendEpisodeEvent(tx, recoveryEpisodeKind, e.id, tip, outcome, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return managed, reprove, err
+}
+
+// Match the committed landing to the gate verdict for its run and exact tree.
+// A passing word on another check, run, lifetime, or tree is not this receipt.
+func heavyCheckLandingReceipt(r *store.Reader, tip, tree string, e recoveryEpisode) (string, error) {
+	var landing string
+	var checksJSON []byte
+	err := r.QueryRow(`SELECT l.landing_id,json_extract(v.payload,'$.checks')
+ FROM landings l JOIN events ev ON ev.seq=l.event_seq AND ev.kind=? AND ev.object_type='item' AND ev.object_id=l.item_id
+ JOIN events v ON v.kind=? AND v.object_type='run' AND v.object_id=l.run_id
+  AND v.seq>=? AND v.seq<l.event_seq AND v.ts<=?
+  AND json_extract(v.payload,'$.verdict_id')=l.verdict_id AND json_extract(v.payload,'$.item_id')=l.item_id
+  AND json_extract(v.payload,'$.base_sha')=l.base_sha AND json_extract(v.payload,'$.tree_sha')=l.gated_tree
+ WHERE l.item_id=? AND l.result='landed' AND l.trunk_after=? AND l.event_seq>=? AND ev.ts<=?
+ AND l.gated_tree=? AND l.landed_tree=? AND l.gate_skipped_reason=''
+ AND NOT EXISTS(SELECT 1 FROM events reopen WHERE reopen.object_type='item' AND reopen.object_id=l.item_id
+  AND reopen.kind='item.update' AND json_extract(reopen.payload,'$.lifecycle_action')='reopen' AND reopen.seq>? AND reopen.seq<=l.event_seq)
+ ORDER BY l.event_seq DESC,v.seq DESC LIMIT 1`, land.LandingKind, GateVerdictKind, e.seq, e.deadline, e.child, tip, e.seq, e.deadline, tree, tree, e.reopen).Scan(&landing, &checksJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var checks []HeavyCheck
+	if json.Unmarshal(checksJSON, &checks) != nil {
+		return "", nil
+	}
+	id := strings.TrimPrefix(e.slot, heavyCheckSlotPrefix)
+	for _, check := range checks {
+		if check.CheckID != id {
+			continue
+		}
+		if check.GoTimedOut || check.GateFault || check.OutputReadError != "" || check.UnboundPath != "" || check.CarriedRedFrom != "" ||
+			checkresult.Classify(checkresult.Observation{Check: id, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Pass ||
+			(fixer.IsNamedGoTestSelector(id) && !heavyrun.ValidNamedSelectorPass(check)) {
+			return "", nil
+		}
+		return "landing:" + landing, nil
+	}
+	return "", nil
+}
+
+func (l *Loop) finishHeavyCheckReproof(ctx context.Context, run HeavyRun) error {
+	if !run.RepairReproof || (run.Result != "green" && run.Result != "red") {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return l.writeTx(ctx, s, func(tx *store.Tx) error {
+		at := l.nowTimeUTC()
+		_, err := tx.Exec(`UPDATE recovery_episodes SET consumed_at=?,updated_at=? WHERE cause='heavy-repair' AND root_id=? AND state='settled' AND outcome='landed' AND consumed_at=0`, at.UnixMilli(), at.UnixMilli(), run.TipSHA)
+		return err
+	})
+}
+
+func (l *Loop) heavyCheckProofRestricted(ctx context.Context, tip, child string) (restricted bool, err error) {
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	err = l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes e WHERE cause='heavy-repair' AND
+ ((root_id=? AND consumed_at=0) OR (child_id=? AND child_id<>'' AND NOT EXISTS(SELECT 1 FROM events reopen
+ WHERE reopen.object_type='item' AND reopen.object_id=e.child_id AND reopen.kind='item.update'
+ AND json_extract(reopen.payload,'$.lifecycle_action')='reopen' AND reopen.seq>e.child_reopen_seq))))`, tip, child).Scan(&restricted)
+	})
+	return restricted, err
 }
 
 func awaitingRecoveryChildren(r *store.Reader) ([]recoveryEpisode, error) {

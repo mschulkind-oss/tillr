@@ -94,7 +94,7 @@ stateDiagram-v2
 | `green` | normal | — | — | The trunk proof run passed at the judged tip. |
 | `red` | normal | — | — | The trunk proof run failed on one or more required checks at the judged tip. |
 | `unknown` | normal | — | — | The trunk proof outcome is inconclusive (e.g. CAS refused, tip left trunk, or unavailable check). |
-| `superseded` | normal | — | — | The in-flight trunk proof was cancelled because the trunk tip advanced while running. |
+| `superseded` | normal | — | — | The trunk tip changed before the proof could settle. Old repair receipts do not authorize proof of a different tip. |
 | `faulted` | held | — | — | The trunk proof attempt failed due to a runner fault, unconfirmed cleanup, or timeout escalation. |
 | `wm_unknown` | initial | — | — | Per-check watermark (the persisted per-check verdict record in check-watermarks.json) has no green or red verdict yet, or was marked unknown. |
 | `wm_green` | normal | — | — | Per-check watermark is green at GreenCommit, with its effective read scope (the union of declared and observed path patterns the check reads) recorded. |
@@ -115,6 +115,15 @@ heavy.json. Each iteration of HeavyRunner.RunAttempt begins at unjudged,
 even after supersession or a change of tip. The runner may reuse a prior
 red verdict or defer at an already green tip, but never starts a new
 attempt from the previous verdict.
+
+A failed check can admit a repair obligation keyed by the tip and check.
+Repairs share the recovery_episodes store, and multiple obligations can
+name the same fixer. The drain releases the loop and proof locks before
+observing the children on later passes. A committed landing must include
+a passing verdict for that check, run, child lifetime, and tree. A changed
+tip supersedes the obligations. Only after all obligations for the current
+tip have matching receipts does the drain start a fresh full proof at that
+tip. The receipts themselves cannot advance the green ref.
 
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

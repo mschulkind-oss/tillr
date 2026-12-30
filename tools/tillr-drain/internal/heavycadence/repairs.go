@@ -27,16 +27,17 @@ import (
 
 // RepairInput holds the inputs needed to file deduplicated best-effort heavy repair items.
 type RepairInput struct {
-	Root         string
-	StorePath    string
-	TrunkRef     string
-	TipSHA       string
-	Checks       []heavy.HeavyCheck
-	Now          time.Time
-	LogPathFor   func(tip, checkID string) string
-	ExpandPaths  func(ctx context.Context, tip string, watches []string) ([]string, error)
-	FinishedFunc func(d definition.Definition, state string) bool
-	Reportf      func(format string, args ...any)
+	Root            string
+	StorePath       string
+	TrunkRef        string
+	TipSHA          string
+	Checks          []heavy.HeavyCheck
+	Now             time.Time
+	LogPathFor      func(tip, checkID string) string
+	ExpandPaths     func(ctx context.Context, tip string, watches []string) ([]string, error)
+	FinishedFunc    func(d definition.Definition, state string) bool
+	LinkObligations func(*store.Tx, string, []string) error
+	Reportf         func(format string, args ...any)
 }
 
 // HeavyRepairBaseID answers the deterministic item id prefix (`heavy-repair-<slug>`)
@@ -150,6 +151,11 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 			}
 			rows.Close()
 			if activeID != "" {
+				if in.LinkObligations != nil {
+					if err := in.LinkObligations(tx, activeID, sc.Checks); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			itemID := baseID
@@ -213,6 +219,11 @@ func FileBestEffortRepairs(ctx context.Context, in RepairInput) error {
 			}
 			if _, err := item.PlaceWhy(ctx, tx, itemID, item.Destination{To: "first"}, in.Now.UTC(), drainmodel.Utility, "tillr-drain", item.PlaceBlockerToFront); err != nil {
 				return err
+			}
+			if in.LinkObligations != nil {
+				if err := in.LinkObligations(tx, itemID, sc.Checks); err != nil {
+					return err
+				}
 			}
 			if in.Reportf != nil {
 				in.Reportf("loop: filed best-effort heavy repair %s for %s at %s\n", itemID, strings.Join(sc.Checks, ", "), short)

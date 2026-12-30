@@ -291,6 +291,9 @@ func (l *Loop) linkMatchingOpenFixers(ctx context.Context, sha string, checks []
 	defer s.Close()
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, rec := range linked {
+			if err := admitHeavyCheck(tx, rec.RedSHA, rec.CheckID, rec.ItemID, now); err != nil {
+				return err
+			}
 			if err := appendEffectOn(tx, TrunkFailureLinkedKind, "item", rec.ItemID, rec, now); err != nil {
 				return err
 			}

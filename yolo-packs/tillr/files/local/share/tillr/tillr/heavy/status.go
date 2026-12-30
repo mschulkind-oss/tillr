@@ -105,6 +105,7 @@ type GreenProof struct {
 }
 
 type HeavyRun struct {
+	RepairReproof  bool         `json:"repair_reproof,omitempty"`
 	TargetedChecks []string     `json:"targeted_checks,omitempty"`
 	ReusedChecks   []string     `json:"reused_checks,omitempty"`
 	DurationMS     int64        `json:"duration_ms"`

@@ -8,10 +8,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -984,4 +987,201 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatalf("links=%+v, want 1 link to flaky-lint-check", links)
 		}
 	})
+}
+
+func TestPilotHeavyProof(t *testing.T) {
+	for _, scenario := range []string{"closed", "unproved", "superseded", "all-pass", "shared-all-pass"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			root, base := heavyRepo(t)
+			const a, b = "unit-a", "unit-b"
+			writeActiveHeavyCheckDecl(t, root, a, []string{"value"})
+			writeActiveHeavyCheckDecl(t, root, b, []string{"value"})
+			base = heavyCommit(t, root, "declare both required checks")
+			heavyGit(t, root, "update-ref", GreenRef, base)
+			tip := heavyCommit(t, root, "red tip")
+			tree := heavyGit(t, root, "rev-parse", tip+"^{tree}")
+			now := time.Now().UTC()
+			s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			const first = "fix-first"
+			second := "fix-second"
+			criteria := "Disabled test: " + a
+			if scenario == "shared-all-pass" {
+				second = first
+				criteria += "\nDisabled test: " + b
+			}
+			insertOpenTestFixItem(t, s, first, "fix first", StateInQueue, "")
+			if second != first {
+				insertOpenTestFixItem(t, s, second, "fix second", StateInQueue, "")
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state) VALUES(?, 'fix', ?, 'not-done')`, first, criteria); err != nil {
+					return err
+				}
+				if second != first {
+					if _, err := tx.Exec(`INSERT INTO item_criteria(item_id,criterion_id,text,state) VALUES(?, 'fix', ?, 'not-done')`, second, "Disabled test: "+b); err != nil {
+						return err
+					}
+				}
+				return recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			fail := []HeavyCheck{{CheckID: a, Result: "fail"}, {CheckID: b, Result: "fail"}}
+			pass := []HeavyCheck{{CheckID: a, Result: "pass"}, {CheckID: b, Result: "pass"}}
+			var calls int
+			cfg := LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Now: func() time.Time { return now }, Report: io.Discard,
+				Steps: heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
+					calls++
+					if only != "" || heavyGit(t, dir, "rev-parse", "HEAD") != tip {
+						t.Error("repair reproof did not run the full original tip")
+					}
+					if calls == 1 {
+						return fail, nil
+					}
+					return pass, nil
+				}},
+			}
+			newLoop := func() *Loop { return &Loop{cfg: cfg, gatePolicy: GatePolicy{LandingStrategy: "before-merge"}} }
+			l := newLoop()
+			prove := func(l *Loop, requested string) {
+				t.Helper()
+				if err := l.startHeavy(ctx, requested); err != nil {
+					t.Fatal(err)
+				}
+				l.heavyState.WG.Wait()
+			}
+			prove(l, tip)
+			assertObligations := func(stateA, stateB string) {
+				t.Helper()
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					var count int
+					if err := r.QueryRow(`SELECT COUNT(*) FROM recovery_episodes WHERE root_id=?`, tip).Scan(&count); err != nil {
+						return err
+					}
+					if count != 2 {
+						t.Errorf("obligations=%d, want two", count)
+					}
+					for _, want := range []struct{ check, child, outcome string }{{a, first, stateA}, {b, second, stateB}} {
+						var child, outcome string
+						if err := r.QueryRow(`SELECT child_id,outcome FROM recovery_episodes WHERE root_id=? AND slot=?`, tip, heavyCheckSlotPrefix+want.check).Scan(&child, &outcome); err != nil {
+							return err
+						}
+						if child != want.child || outcome != want.outcome {
+							t.Errorf("%s child/outcome=%s/%s, want %s/%s", want.check, child, outcome, want.child, want.outcome)
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertWaiting := func(l *Loop) {
+				t.Helper()
+				prove(l, tip)
+				hold, busy, err := acquireLoopLock(ctx, root)
+				if err != nil || busy {
+					t.Fatalf("loop lock held during repair wait: busy=%v err=%v", busy, err)
+				}
+				defer hold.Close()
+				dir, err := heavyDirectory(ctx, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lock, err := os.OpenFile(filepath.Join(dir, "heavy.lock"), os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lock.Close()
+				if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+					t.Fatalf("proof lock held during repair wait: %v", err)
+				}
+				if got := heavyGit(t, root, "rev-parse", GreenRef); got != base || calls != 1 {
+					t.Fatalf("green=%s, calls=%d; want %s and only initial proof", got, calls, base)
+				}
+			}
+			landReceipt := func(child string, checks []HeavyCheck) {
+				t.Helper()
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					runID := "run-" + child
+					if err := appendEffectOn(tx, GateVerdictKind, "run", runID, map[string]any{"item_id": child, "verdict_id": "verdict-" + child, "base_sha": base, "tree_sha": tree, "checks": checks}, now); err != nil {
+						return err
+					}
+					if _, err := land.RecordReplayLanding(ctx, tx, child, runID, base, tip, tip, tip, base, tree, land.Verdict{
+						VerdictID: "verdict-" + child, BaseSHA: base, TreeSHA: tree, Result: land.VerdictPass,
+					}, now); err != nil {
+						return err
+					}
+					_, err := tx.Exec(`UPDATE items SET generation=generation+1 WHERE item_id=?`, child)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertObligations("", "")
+			l.recordTypedWatermarkProofAndDerive(ctx, tip, pass)
+			assertWaiting(l)
+			l = newLoop()
+			assertWaiting(l)
+			if second == first {
+				landReceipt(first, pass)
+			} else {
+				landReceipt(first, pass[:1])
+			}
+			switch scenario {
+			case "closed":
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state='closed',generation=generation+1 WHERE item_id=?`, second)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				assertWaiting(l)
+				assertObligations("landed", "closed")
+			case "unproved":
+				landReceipt(second, pass[:1]) // A pass for the wrong check cannot settle B.
+				assertWaiting(l)
+				assertObligations("landed", "landed-unproved")
+			case "superseded":
+				assertWaiting(l)
+				newTip := heavyCommit(t, root, "new tip while waiting")
+				landReceipt(second, pass[1:])
+				if managed, reprove, err := l.reconcileHeavyChecks(ctx, newTip); err != nil || managed || reprove {
+					t.Fatalf("new tip inherited old repairs: %v %v %v", managed, reprove, err)
+				}
+				assertObligations("superseded", "superseded")
+				dir, err := heavyDirectory(ctx, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stale := HeavyRun{TipSHA: tip, BaseSHA: base, Result: "green", Checks: pass, RepairReproof: true}
+				if err := l.settleDetachedHeavyProof(ctx, dir, heavyrun.HeavyProofDone{Attempt: HeavyAttempt{HeavyOutcome: HeavyOutcome{Runs: []HeavyRun{stale}}}}); err != nil {
+					t.Fatal(err)
+				}
+				if green := heavyGit(t, root, "rev-parse", GreenRef); green != base || calls != 1 {
+					t.Errorf("old receipt greened a tip: green=%s calls=%d", green, calls)
+				}
+			case "all-pass", "shared-all-pass":
+				if second != first {
+					landReceipt(second, pass[1:])
+				}
+				prove(l, tip)
+				prove(newLoop(), tip)
+				assertObligations("landed", "landed")
+				var state string
+				if err := s.ReadTx(ctx, func(r *store.Reader) error {
+					return r.QueryRow(`SELECT state FROM trunk_proofs WHERE trunk_sha=?`, tip).Scan(&state)
+				}); err != nil || state != "proved" {
+					t.Fatalf("trunk proof state=%s err=%v, want proved", state, err)
+				}
+				if green := heavyGit(t, root, "rev-parse", GreenRef); green != tip || calls != 2 {
+					t.Errorf("canonical reproof: green=%s calls=%d, want %s and 2", green, calls, tip)
+				}
+			}
+		})
+	}
 }

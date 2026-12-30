@@ -26,6 +26,7 @@ const (
 
 // HeavyProofSpec is the serialized configuration handed to --tillr-heavy-proof.
 type HeavyProofSpec struct {
+	RepairReproof            bool     `json:"repair_reproof,omitempty"`
 	Root                     string   `json:"root"`
 	Work                     string   `json:"work"`
 	Trunk                    string   `json:"trunk"`
@@ -322,6 +323,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		Store:                    spec.Store,
 		Lock:                     hold,
 		ReuseRed:                 spec.ReuseRed,
+		RepairReproof:            spec.RepairReproof,
 		OnlyRedChecks:            spec.OnlyRedChecks,
 		NoSupersedeOrdinary:      spec.NoSupersedeOrdinary,
 		DeferSettlement:          true,

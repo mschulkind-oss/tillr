@@ -326,6 +326,9 @@ func (r HeavyRunner) recordCheckProof(ctx context.Context, commit string, checks
 	if !derive {
 		return "", nil
 	}
+	if r.RepairReproof {
+		return deriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now, commit)
+	}
 	return DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
 }
 
@@ -461,10 +464,45 @@ func (ws *WatermarkState) closeNamedSelectorParents(ctx context.Context, run Hea
 	return updated, nil
 }
 
+// Compare both refs in one Git transaction for an exact-tip proof. Landing uses
+// a separate publication lock, so a prior rev-parse does not fence the write.
+func updateGreenRef(ctx context.Context, root, trunk, tip, old, exactTip string) error {
+	if exactTip == "" {
+		_, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, tip, old)
+		return err
+	}
+	if !strings.HasPrefix(trunk, "refs/") {
+		trunk = "refs/heads/" + trunk
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "update-ref", "--stdin")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("verify %s %s\nupdate %s %s %s\n", trunk, exactTip, GreenRef, tip, old))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("advancing exact-tip green ref: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// AdvanceGreenRef applies the runner's green compare-and-swap, also verifying
+// the trunk ref when the verdict belongs to a repair reproof.
+func (r HeavyRunner) AdvanceGreenRef(ctx context.Context, tip, old string) error {
+	if err := r.authorize(ctx); err != nil {
+		return err
+	}
+	exactTip := ""
+	if r.RepairReproof {
+		exactTip = tip
+	}
+	return updateGreenRef(ctx, r.Root, r.Trunk, tip, old, exactTip)
+}
+
 // DeriveGlobalGreen computes the oldest green_commit along trunk's first-parent history
 // across active required heavy checks and advances refs/tillr/green, green-<commit>.json,
 // and green.json only when strictly newer and no active required check has an empty green_commit.
 func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.CheckWatermarks, now time.Time) (string, error) {
+	return deriveGlobalGreen(ctx, root, dir, trunk, wm, now, "")
+}
+
+func deriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.CheckWatermarks, now time.Time, exactTip string) (string, error) {
 	if root == "" {
 		return "", nil
 	}
@@ -526,7 +564,7 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 			oldestSHA = sha
 		}
 	}
-	if oldestSHA == "" {
+	if oldestSHA == "" || (exactTip != "" && (tipSHA != exactTip || oldestSHA != exactTip)) {
 		return "", nil
 	}
 
@@ -577,7 +615,7 @@ func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.Ch
 	if err := PublishHeavyJSON(dir, "green-"+advOut.TargetCommit+".json", proof); err != nil {
 		return "", err
 	}
-	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, advOut.TargetCommit, advOut.CASOld); err != nil {
+	if err := updateGreenRef(ctx, root, trunk, advOut.TargetCommit, advOut.CASOld, exactTip); err != nil {
 		return "", err
 	}
 	if err := PublishHeavyJSON(dir, "green.json", proof); err != nil {

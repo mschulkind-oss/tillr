@@ -313,6 +313,8 @@ func (l *Loop) detachedHeavyPending(ctx context.Context) bool {
 	return ok && heavyrun.HeavyProofRunning(face)
 }
 
+type repairReproofTipKey struct{}
+
 // startHeavy is a trigger, not a gate on dispatch or a synchronous landing step.
 // The shared flock excludes replacement loops; this mutex coalesces local triggers.
 // A pending loop restart holds back new trunk proofs until the restart is answered
@@ -330,10 +332,27 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	}
 	procSteps, isProc := l.cfg.Steps.(*ProcessSteps)
 	alreadyRunningDetached := isProc && l.detachedHeavyPending(ctx)
+	var reproofTip string
+	if !alreadyRunningDetached && l.cfg.Store != "" && l.cfg.Root != "" {
+		current, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{commit}")
+		if err != nil {
+			return err
+		}
+		managed, reprove, err := l.reconcileHeavyChecks(ctx, current)
+		if err != nil {
+			return err
+		}
+		if managed {
+			if !reprove || l.heavyFaultCeilingReached(ctx, current) {
+				return nil
+			}
+			tip, reproofTip = current, current
+		}
+	}
 	faultRetry := false
 	deferredRetry := false
 	var onlyRedChecks []string
-	if !alreadyRunningDetached && tip != "" {
+	if !alreadyRunningDetached && tip != "" && reproofTip == "" {
 		due, reason := l.heavyCadenceDue(ctx, tip)
 		if reason == heavycadence.NamedRecoverySettled {
 			return nil
@@ -380,7 +399,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		l.heavyState.Mu.Unlock()
 		return nil
 	}
-	if (tip != "" && l.heavyState.Attempted == tip) || exclusiveActive {
+	if (tip != "" && l.heavyState.Attempted == tip && reproofTip == "") || exclusiveActive {
 		attempted := !exclusiveActive
 		l.heavyState.Mu.Unlock()
 		reason := "exclusive-item-active"
@@ -411,6 +430,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	}
 	// A heavy goroutine never owns its caller's mechanical-step place.
 	heavyCtx = context.WithValue(heavyCtx, restartMechanicalKey{}, nil)
+	if reproofTip != "" {
+		heavyCtx = context.WithValue(heavyCtx, repairReproofTipKey{}, reproofTip)
+	}
 	heavyCtx = context.WithValue(heavyCtx, heavySideDutyKey{}, func(duty, detail string) {
 		if detail == "" {
 			l.clearSideDutyFailure(heavyCtx, duty)
@@ -429,7 +451,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			l.heavyState.Mu.Lock()
 			requested := l.heavyState.Wanted
 			l.heavyState.Mu.Unlock()
-			if len(onlyRedChecks) != 0 {
+			if len(onlyRedChecks) != 0 || reproofTip != "" {
 				requested = tip
 			}
 			runner := HeavyRunner{OnlyRedChecks: onlyRedChecks, Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), DetachedPool: l.detachedPool(), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
@@ -445,12 +467,21 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					l.clearAlarmEvent(heavyCtx, "rolling", "rolling", alarms.RollingUnknownKind, alarms.RollingUnknownClearedKind)
 				}
 				_ = l.landDisabledTests(heavyCtx, run)
+				if run.RepairReproof && run.Result == "green" {
+					if green, err := heavy.Green(heavyCtx, l.cfg.Root); err == nil && green == run.TipSHA {
+						l.recordTrunkProofState(heavyCtx, run.TipSHA, trunkproof.StateProved)
+					}
+				}
+				if err := l.finishHeavyCheckReproof(heavyCtx, run); err != nil {
+					l.reportf("loop: recording repair reproof at %s: %v\n", shortSHA(run.TipSHA), err)
+				}
 				if repairErr := l.repairHeavyRun(heavyCtx, run); repairErr != nil {
 					l.reportf("loop: filing heavy repair for %s: %v\n", shortSHA(run.TipSHA), repairErr)
 				}
 			}}
 			runner.Progress = func(line string) { l.reportf("%s", line) }
 			runner.ReuseRed = l.heavyState.ReuseRed
+			runner.RepairReproof = reproofTip != ""
 			runner.NoSupersedeOrdinary = l.decoupleHeavyFailures(heavyCtx)
 			firstTip := true
 			runner.BeforeTip = func(bctx context.Context) error {
@@ -537,7 +568,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			// A trigger arriving after the runner's final tip read still owes work. Do not
 			// drop it in the narrow interval between that read and releasing local ownership,
 			// unless cadence is not due or a pending restart is waiting for this proof to finish.
-			if len(onlyRedChecks) == 0 && heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
+			if reproofTip == "" && len(onlyRedChecks) == 0 && heavyCtx.Err() == nil && !out.Busy && err == nil && l.heavyState.Wanted != requested && l.heavyState.Wanted != attempted {
 				newest := l.heavyState.Wanted
 				l.heavyState.Mu.Unlock()
 				if due, reason := l.heavyCadenceDue(heavyCtx, newest); namedRecoveryOwnsHeavyAdmission(reason) || !due && !l.claimDeferredBypass(heavyCtx, newest) {
@@ -809,10 +840,45 @@ func (l *Loop) repairHeavyRun(ctx context.Context, run HeavyRun) error {
 		return nil
 	}
 	tlog.Event(ctx, tlog.DrainHeavy, tlog.Debug, "heavy.repair.trigger", tlog.Str("tip", run.TipSHA), tlog.Int("failed_checks", len(checks)))
-	if l.decoupleHeavyFailures(ctx) {
-		return l.fileBestEffortHeavyRepairs(ctx, run.TipSHA, checks)
+	if run.RepairReproof || len(run.TargetedChecks) > 0 || l.cfg.Store == "" {
+		return nil
 	}
-	return l.fixHeavyChecks(ctx, run.TipSHA, checks)
+	current, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()+"^{commit}")
+	if err != nil || current != run.TipSHA {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.nowTimeUTC()
+	if err := l.writeTx(ctx, s, func(tx *store.Tx) error {
+		for _, check := range checks {
+			if err := admitHeavyCheck(tx, run.TipSHA, check.CheckID, "", at); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if l.decoupleHeavyFailures(ctx) {
+		remaining, err := l.linkMatchingOpenFixers(ctx, current, checks)
+		if err != nil {
+			return err
+		}
+		if err := l.fileBestEffortHeavyRepairs(ctx, current, remaining); err != nil {
+			return err
+		}
+	} else if err := l.fixHeavyChecks(ctx, current, checks); err != nil {
+		return err
+	}
+	return l.writeTx(ctx, s, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE recovery_episodes SET state='failed',outcome='no-fixer',failed_requirement=substr(slot,?),updated_at=?
+ WHERE cause='heavy-repair' AND item_id=? AND state='admitting' AND consumed_at=0`, len(heavyCheckSlotPrefix)+1, at.UnixMilli(), current)
+		return err
+	})
 }
 
 func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyCheck) error {
@@ -881,7 +947,7 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	// The job names the landings since the last pass, as the disabled-test job does
 	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
 	landingsNote := mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha))
-	// One failure scope is one repair episode. Coalesced checks share the tip even
+	// One failure scope may share a fixer. Coalesced checks share the tip even
 	// when their individual first-red landings differ; distinct scopes stay parallel.
 	notes := []string{}
 	detail := []string{}
@@ -922,7 +988,8 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 			}
 		}
 		culpritID := fixer.ScopedTrunkFixerID(culprit, sc.Key, len(scopes))
-		if _, err := l.fileSingleScopedFixer(ctx, culpritID, "", culprit, groupChecks, groupChecks, GateOutcome{
+		fileCtx := context.WithValue(ctx, heavyCheckAdmissionTipKey{}, sha)
+		if _, err := l.fileSingleScopedFixer(fileCtx, culpritID, "", culprit, groupChecks, groupChecks, GateOutcome{
 			SuspectPaths: paths,
 			CheckWatches: groupWatches,
 			RepairDetail: strings.Join(detail, "; "),
@@ -938,6 +1005,9 @@ func (l *Loop) recordLandedRepairWatermarks(ctx context.Context, candidate Candi
 	if l.cfg.Root == "" || commit == "" || candidate.BaseRef != "" ||
 		(!IsTrunkFixer(candidate.ItemID) && !IsHeavyRepairItem(candidate.ItemID)) {
 		return nil
+	}
+	if restricted, err := l.heavyCheckProofRestricted(ctx, commit, candidate.ItemID); err != nil || restricted {
+		return err
 	}
 	proof := l.loadFixerPhase1(candidate)
 	if proof == nil {
@@ -1033,6 +1103,12 @@ func (l *Loop) recordTypedWatermarkProofAndDerive(ctx context.Context, commit st
 		return
 	}
 	defer hold.Close()
+	if restricted, readErr := l.heavyCheckProofRestricted(ctx, commit, ""); readErr != nil || restricted {
+		if readErr != nil {
+			l.reportf("loop: reading heavy obligations: %v\n", readErr)
+		}
+		return
+	}
 	derived, err := (HeavyRunner{
 		Root:  l.cfg.Root,
 		Trunk: l.trunkRef(),
@@ -1299,7 +1375,8 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		requested := l.heavyState.Wanted
 		l.heavyState.Mu.Unlock()
 
-		if len(onlyRedChecks) != 0 {
+		reproofTip, _ := heavyCtx.Value(repairReproofTipKey{}).(string)
+		if len(onlyRedChecks) != 0 || reproofTip != "" {
 			requested = tip
 		}
 		handle, attached, err := l.startOrAttachDetachedHeavyProof(heavyCtx, procSteps, requested, onlyRedChecks)
@@ -1365,7 +1442,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		proofSucceeded := err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted
 		// Resolve the trunk tip before taking heavyState.Mu: rev-parse runs a subprocess and
 		// must not block the claim and retry paths that share the mutex.
-		mayRecheckTip := len(onlyRedChecks) == 0 && heavyCtx.Err() == nil && !l.isRestartReplaced() && (proofSucceeded || superseded)
+		mayRecheckTip := reproofTip == "" && len(onlyRedChecks) == 0 && heavyCtx.Err() == nil && !l.isRestartReplaced() && (proofSucceeded || superseded)
 		var newest string
 		var tipErr error
 		if mayRecheckTip {
@@ -1461,6 +1538,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 			absLaneRoot = p
 		}
 	}
+	reproofTip, _ := ctx.Value(repairReproofTipKey{}).(string)
 	spec := heavyrun.HeavyProofSpec{
 		Root:                     absRoot,
 		Work:                     filepath.Join(absLaneRoot, ".rolling", "worktree"),
@@ -1469,6 +1547,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		LaneRoot:                 absLaneRoot,
 		RequestedTip:             requested,
 		OnlyRedChecks:            onlyRedChecks,
+		RepairReproof:            reproofTip != "" && reproofTip == requested,
 		ReuseRed:                 l.heavyState.ReuseRed,
 		NoSupersedeOrdinary:      l.decoupleHeavyFailures(ctx),
 		OwnerPID:                 ownerPID,
@@ -1647,6 +1726,19 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 	var settleErr error
 	for i := range done.Attempt.Runs {
 		run := done.Attempt.Runs[i]
+		if run.RepairReproof {
+			current, curErr := l.revParse(sctx, l.cfg.Root, l.trunkRef()+"^{commit}")
+			if curErr != nil {
+				return curErr
+			}
+			if current != run.TipSHA {
+				continue
+			}
+		} else if restricted, readErr := l.heavyCheckProofRestricted(sctx, run.TipSHA, ""); readErr != nil {
+			return readErr
+		} else if restricted {
+			continue
+		}
 		if run.Result == "green" && done.Error == "" {
 			base, err := heavy.Green(sctx, l.cfg.Root)
 			if err != nil {
@@ -1672,11 +1764,12 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 					var advanced bool
 					err = l.withRestartCommit(sctx, func(txCtx context.Context) error {
 						runner := HeavyRunner{
-							Root:  l.cfg.Root,
-							Trunk: l.trunkRef(),
-							Store: l.cfg.Store,
-							Lock:  hold,
-							Now:   l.cfg.Now,
+							Root:          l.cfg.Root,
+							RepairReproof: run.RepairReproof,
+							Trunk:         l.trunkRef(),
+							Store:         l.cfg.Store,
+							Lock:          hold,
+							Now:           l.cfg.Now,
 						}
 						var wmErr error
 						derived, wmErr = runner.RecordCheckProofAndDerive(txCtx, run.TipSHA, run.Checks)
@@ -1721,7 +1814,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						if err := heavyrun.PublishHeavyJSON(dir, "green-"+run.TipSHA+".json", proof); err != nil {
 							return err
 						}
-						if _, err := heavy.GitOutput(txCtx, l.cfg.Root, "update-ref", heavy.GreenRef, run.TipSHA, old); err != nil {
+						if err := runner.AdvanceGreenRef(txCtx, run.TipSHA, old); err != nil {
 							return err
 						}
 						if err := heavyrun.PublishHeavyJSON(dir, "green.json", proof); err != nil {
@@ -1750,7 +1843,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 					}
 				}
 			}
-		} else if run.TipSHA != "" && len(run.TargetedChecks) == 0 {
+		} else if run.TipSHA != "" && len(run.TargetedChecks) == 0 && !run.RepairReproof {
 			if current, curErr := heavy.GitOutput(sctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}"); curErr == nil {
 				if onTrunk, ancErr := fixer.TrunkAncestor(sctx, l.cfg.Root, run.TipSHA, current); ancErr == nil && onTrunk {
 					var derived string
@@ -1791,6 +1884,11 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 		l.populateHeavyRunCheckTiers(&run)
 		if pe := heavyrun.PublishHeavy(dir, run); pe != nil && settleErr == nil {
 			settleErr = pe
+		}
+		if done.Error == "" && settleErr == nil {
+			if finishErr := l.finishHeavyCheckReproof(sctx, run); finishErr != nil {
+				return finishErr
+			}
 		}
 		l.reportHeavyRun(sctx, run)
 		if run.Result != "" && run.Result != "unknown" {
@@ -2507,6 +2605,11 @@ func (l *Loop) recordExactSelectorVerdict(ctx context.Context, commit string, ch
 		return err
 	}
 	defer hold.Close()
+	if restricted, readErr := l.heavyCheckProofRestricted(ctx, commit, ""); readErr != nil {
+		return readErr
+	} else if restricted {
+		return Externalf("check %s at %s is waiting for canonical repair reproof", check.CheckID, shortSHA(commit))
+	}
 	runner := HeavyRunner{Root: l.cfg.Root, Trunk: l.trunkRef(), Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}
 	derived, err := runner.RecordCheckProofAndDerive(ctx, commit, []HeavyCheck{check})
 	if err != nil {
