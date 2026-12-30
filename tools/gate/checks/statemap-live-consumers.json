@@ -1,12 +1,13 @@
 {
   "id": "statemap-live-consumers",
-  "label": "Opted-in statemaps have production ingress for state-changing edges",
+  "label": "Enrolled routers and opted-in legacy statemaps have production ingress",
   "command": [
     "go",
     "run",
     "-C",
     "tools/statemap",
     "./cmd/statemap-repo-check",
+    "--strict-enrollment",
     "--live-consumers"
   ],
   "scope": "tree",

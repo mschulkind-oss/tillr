@@ -3453,6 +3453,17 @@
       "tools/tillr-drain/internal/runrecovery/run-recovery.sm"
     ]
   },
+  "github.com/mschulkind-oss/tillr/tools/statemap/verify": {
+    "builds": [],
+    "read_tests": {
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm": [
+        "TestPilotStrictEnrollment"
+      ]
+    },
+    "reads": [
+      "tools/tillr-drain/internal/runrecovery/run-recovery.sm"
+    ]
+  },
   "github.com/mschulkind-oss/tillr/watch": {
     "builds": [],
     "read_tests": {

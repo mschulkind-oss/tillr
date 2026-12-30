@@ -154,6 +154,20 @@ Statically validates `<spec>` and fails with exit code `1` and deterministic `<f
 
 Declaring the roles and triggers is optional for a spec with no `actor` stanza; such a spec is not checked by these rules.
 
+### Repository gates and strict enrollment
+
+The fast `statemap` gate runs `statemap-repo-check --strict-enrollment --liveness` for structure, liveness, and generated Go, SQL, and Markdown drift. The heavy `statemap-live-consumers` gate runs `statemap-repo-check --strict-enrollment --live-consumers` to verify production reachability from the configured shipped Go commands. Test-only callers do not count.
+
+Enroll a router with `"strict": true` in its `.statemap.json` `specs` entry (or `strict` in the machine body), and set `live_consumers.commands`. A `live_consumers.durable` entry names an exact `from`, `event`, `to`, optional `guard`, and a production `caller` and `handoff` for an edge implemented outside the generated router. The check verifies the reachable call, not whether its effects succeeded. A manual clear or a storage write is not evidence of an automatically scheduled successor.
+
+The manifest's `legacy_routers` list grandfathered the existing routers. Remove a path when its router enrolls or is removed; do not add exceptions for new routers. A newly discovered router without strict enrollment fails both gates. Storage machines are not routers and do not need enrollment or a legacy entry; their generated Go and SQL parity is still checked.
+
+Three pilot routers remain legacy until the following edges can be proved:
+
+- **Hold lifecycle:** `triage_fault_held on clear_fault -> cleared` names `ClearItemFaultHoldBy`, but that function refuses `reasonVerifyTriage`. The `ClassifyFaultState` projection also does not schedule the modeled `unheld on evaluate_plan -> retry_refused` edge.
+- **Run recovery:** `admit_investigation` has failed self-loops from `run_link_missing_held`, `run_unjudged_held`, and `repeating_call_held` without a durable episode bound (`SM017`). Its existing live-consumer bindings still run in the heavy gate.
+- **Heavy proof:** `faulted` has only the modeled shutdown edge `retire_lifecycle`, and that edge has no production caller. The conditional retry in `startHeavy` does not establish an assured automatic fallback from `faulted`.
+
 ### 3.1a `statemap export --html` (offline atlas)
 
 `statemap export --html [--root <dir>] [--overlay <file>] --out <file> [--check]` renders one self-contained HTML atlas of the canonical graph: a diagram per machine and a composition diagram. Every diagram offers fullscreen, wheel zoom, drag pan, search/filter, and reset view offline; state-path following and sparse-trace selection are available too. The canonical set is loaded through the shared `verify.LoadCanonical` path (configured specs and discovered specs under the configured `roots`, minus `exclude`). An optional `--overlay` is validated strictly against the graph digest before any output is written; a rejected overlay exits `1` and never replaces `--out`. Usage details live in [`tools/statemap/README.md`](../../tools/statemap/README.md).

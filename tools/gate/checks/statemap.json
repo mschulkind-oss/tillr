@@ -1,12 +1,13 @@
 {
   "id": "statemap",
-  "label": "Every tracked .sm spec passes statemap check --liveness and has no Go, SQL, or Markdown drift",
+  "label": "Statemaps pass strict enrollment, liveness, and Go, SQL, or Markdown drift checks",
   "command": [
     "go",
     "run",
     "-C",
     "tools/statemap",
     "./cmd/statemap-repo-check",
+    "--strict-enrollment",
     "--liveness"
   ],
   "scope": "tree",

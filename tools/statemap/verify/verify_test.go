@@ -426,3 +426,142 @@ func main(){ `+tc.body+` }
 		})
 	}
 }
+
+func TestPilotStrictEnrollment(t *testing.T) {
+	fast := func(root string) Options {
+		return Options{Root: root, StrictEnrollment: true, Liveness: true}
+	}
+	assertResult := func(t *testing.T, opts Options, path, message string) {
+		t.Helper()
+		res, err := Run(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message == "" && res.OK {
+			return
+		}
+		for _, finding := range res.Findings {
+			if message != "" && finding.Spec == path && strings.Contains(finding.String(), message) {
+				return
+			}
+		}
+		t.Fatalf("want finding for %q containing %q (empty means green), got %+v", path, message, res.Findings)
+	}
+	generateGo := func(t *testing.T, root, path, source string) *spec.Machine {
+		t.Helper()
+		writeTestFile(t, root, path, source)
+		m, err := spec.ParseString(path, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goSource, err := codegen.GenerateGo(m, codegen.Options{Package: m.Package})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "zz_generated_transitions.go"
+		if m.Storage != nil {
+			name = "zz_generated_" + m.Name + "_machine.go"
+		}
+		writeTestFile(t, root, filepath.Join(filepath.Dir(path), name), string(goSource))
+		return m
+	}
+
+	t.Run("run recovery loses automatic exit", func(t *testing.T) {
+		const path = "tools/tillr-drain/internal/runrecovery/run-recovery.sm"
+		source, err := os.ReadFile(filepath.Join("../../..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := t.TempDir()
+		const strict = `{"discover":true,"specs":[{"spec":"` + path + `","strict":true,"live_consumers":{"commands":["tools/tillr-drain"]}}]}`
+		const legacy = `{"discover":true,"legacy_routers":["` + path + `"]}`
+		generateGo(t, root, path, string(source))
+		writeTestFile(t, root, ".statemap.json", strict)
+		assertResult(t, fast(root), path, "SM017: admission failed self-loop")
+		writeTestFile(t, root, ".statemap.json", legacy)
+		assertResult(t, fast(root), "", "")
+		const exit = "  from breaker_repair_awaiting on settle_breaker_repair -> breaker_retry_exhausted\n    actor drain\n"
+		withoutExit := strings.Replace(string(source), exit, "", 1)
+		if withoutExit == string(source) {
+			t.Fatal("run-recovery automatic settlement edge moved")
+		}
+		// Regenerate the Go so this fails on liveness rather than drift. The manual recover edge remains.
+		generateGo(t, root, path, withoutExit)
+		assertResult(t, fast(root), path, "SM013")
+	})
+
+	t.Run("strict router loses recovery or production ingress", func(t *testing.T) {
+		const path = "recovery.sm"
+		root := t.TempDir()
+		writeTestFile(t, root, "go.mod", "module example.com/recovery\n\ngo 1.24\n")
+		writeTestFile(t, root, ".statemap.json", `{"discover":true,"specs":[{"spec":"recovery.sm","strict":true,"live_consumers":{"commands":["."]}}]}`)
+		const source = `machine recovery
+  package main
+actor drain trigger=automatic
+actor operator trigger=manual
+state fault initial held role=fault
+state cleared terminal
+event recover
+event manual_clear
+from fault on recover -> cleared
+  actor drain
+from fault on manual_clear -> cleared
+  actor operator
+`
+		generateGo(t, root, path, source)
+		assertResult(t, fast(root), "", "")
+		generateGo(t, root, path, strings.Replace(source, "from fault on recover -> cleared\n  actor drain\n", "", 1))
+		assertResult(t, fast(root), path, "SM012: fault state \"fault\": only manual exits")
+		generateGo(t, root, path, source)
+		const route = `package main
+import "context"
+type handlers struct{}
+func recoverFault() { _, _ = Step(context.Background(), StateFault, EventRecover, nil, handlers{}) }
+func manualClear() { _, _ = Step(context.Background(), StateFault, EventManualClear, nil, handlers{}) }
+`
+		writeTestFile(t, root, "route.go", route)
+		writeTestFile(t, root, "main.go", "package main\nfunc main(){ recoverFault(); manualClear() }\n")
+		writeTestFile(t, root, "route_test.go", "package main\nimport \"testing\"\nfunc TestRecovery(t *testing.T){ recoverFault() }\n")
+		opts := Options{Root: root, StrictEnrollment: true, LiveConsumers: true}
+		assertResult(t, opts, "", "")
+		writeTestFile(t, root, "main.go", "package main\nfunc main(){ manualClear() }\n")
+		assertResult(t, fast(root), "", "")
+		assertResult(t, opts, path, "missing live production consumer")
+	})
+
+	t.Run("discovered router needs enrollment", func(t *testing.T) {
+		root := t.TempDir()
+		writeTestFile(t, root, ".statemap.json", `{"discover":true,"legacy_routers":["legacy.sm"]}`)
+		writeTestFile(t, root, "legacy.sm", nonGoSampleSpec)
+		assertResult(t, fast(root), "", "")
+		writeTestFile(t, root, "new.sm", strings.Replace(nonGoSampleSpec, "job_queue", "new_router", 1))
+		assertResult(t, fast(root), "new.sm", "not enrolled in strict checking")
+	})
+
+	t.Run("discovered storage still checks parity", func(t *testing.T) {
+		const path = "hold-store.sm"
+		const sql = "hold-store.sql"
+		root := t.TempDir()
+		writeTestFile(t, root, ".statemap.json", `{"discover":true}`)
+		m := generateGo(t, root, path, `machine hold
+  package hold
+  storage
+    table holds
+    id_column hold_id
+    state_column state
+    generation_column generation
+state active initial
+state cleared terminal
+event clear
+from active on clear -> cleared
+`)
+		sqlSource, err := codegen.GenerateSQL(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, root, sql, string(sqlSource))
+		assertResult(t, fast(root), "", "")
+		writeTestFile(t, root, sql, "-- drifted\n")
+		assertResult(t, fast(root), path, "-> "+sql)
+	})
+}

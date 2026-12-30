@@ -1,6 +1,18 @@
 {
   "discover": true,
   "exclude": ["yolo-packs/"],
+  "legacy_routers": [
+    "tools/tillr-drain/internal/alertrouting/alert-triage.sm",
+    "tools/tillr-drain/internal/candland/candidate-landing.sm",
+    "tools/tillr-drain/internal/checkloop/check-round.sm",
+    "tools/tillr-drain/internal/domainpolicy/escalation-routing.sm",
+    "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+    "tools/tillr-drain/internal/lanelease/lane-lease.sm",
+    "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
+    "tools/tillr-roll/roll/roll-lifecycle.sm",
+    "tools/tillr/heavy/heavy-proof.sm",
+    "tools/tillr/watch/watch-episode.sm"
+  ],
   "specs": [
     {
       "spec": "tools/tillr-drain/internal/checkloop/check-round.sm",

@@ -33,14 +33,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "emit structured JSON verification output")
 	liveness := fs.Bool("liveness", false, "require bounded retries or monotonic input witnesses on wait or lock cycles (SM010)")
 	liveConsumers := fs.Bool("live-consumers", false, "require production ingress for state-changing edges of opted-in specs")
+	strictEnrollment := fs.Bool("strict-enrollment", false, "require every non-storage machine to be strict or listed as a legacy router")
 	var excludes stringList
 	fs.Var(&excludes, "exclude", "spec path prefix or glob to exclude (repeatable)")
 
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true, "live-consumers": true})); err != nil {
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"json": true, "liveness": true, "live-consumers": true, "strict-enrollment": true})); err != nil {
 		return 2
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--live-consumers] [--json] [repo-root]")
+		fmt.Fprintln(stderr, "usage: statemap-repo-check [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--live-consumers] [--strict-enrollment] [--json] [repo-root]")
 		return 2
 	}
 
@@ -53,13 +54,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	res, err := verify.Run(verify.Options{
-		Root:          root,
-		ConfigPath:    *configFlag,
-		Liveness:      *liveness,
-		LiveConsumers: *liveConsumers,
-		Exclude:       excludes,
-		MDDir:         *mdDir,
-		GoFile:        *goFile,
+		Root:             root,
+		StrictEnrollment: *strictEnrollment,
+		ConfigPath:       *configFlag,
+		Liveness:         *liveness,
+		LiveConsumers:    *liveConsumers,
+		Exclude:          excludes,
+		MDDir:            *mdDir,
+		GoFile:           *goFile,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "statemap: could not judge: %v\n", err)

@@ -278,7 +278,7 @@ func TestRunRecoveryLivenessRejectsMissingAssuredExit(t *testing.T) {
 		t.Fatalf("liveness findings = %+v, want %q", findings, want)
 	}
 	assertCheck(source, "")
-	for _, state := range []string{"run_link_missing_held", "run_unjudged_held", "repeating_call_held", "escalate_whale"} {
+	for _, state := range []string{"run_link_missing_held", "run_unjudged_held", "repeating_call_held"} {
 		t.Run(state, func(t *testing.T) {
 			edge := "  from " + state + " on admit_investigation -> investigating\n    guard InvestigationCommitted\n    actor drain\n    admission committed\n\n"
 			if strings.Count(source, edge) != 1 {
@@ -287,4 +287,17 @@ func TestRunRecoveryLivenessRejectsMissingAssuredExit(t *testing.T) {
 			assertCheck(strings.Replace(source, edge, "", 1), state)
 		})
 	}
+	t.Run("escalate_whale", func(t *testing.T) {
+		mutant := source
+		for _, edge := range []string{
+			"  from escalate_whale on admit_breaker_repair -> breaker_repair_awaiting\n    actor drain\n\n",
+			"  from escalate_whale on refuse_breaker_retry -> breaker_retry_exhausted\n    actor drain\n\n",
+		} {
+			if strings.Count(mutant, edge) != 1 {
+				t.Fatalf("assured exit not found uniquely: %s", edge)
+			}
+			mutant = strings.Replace(mutant, edge, "", 1)
+		}
+		assertCheck(mutant, "escalate_whale")
+	})
 }

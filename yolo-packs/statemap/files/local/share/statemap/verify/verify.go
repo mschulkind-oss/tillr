@@ -20,19 +20,21 @@ import (
 // Config defines repository-level statemap verification rules, typically loaded
 // from .statemap.json at the repository root or via --config.
 type Config struct {
-	Liveness bool         `json:"liveness,omitempty"`
-	Exclude  []string     `json:"exclude,omitempty"`
-	Roots    []string     `json:"roots,omitempty"`
-	MDDir    string       `json:"md_dir,omitempty"`
-	MDSuffix string       `json:"md_suffix,omitempty"`
-	GoFile   string       `json:"go_file,omitempty"`
-	Template string       `json:"template,omitempty"`
-	Discover *bool        `json:"discover,omitempty"`
-	Specs    []SpecConfig `json:"specs,omitempty"`
+	LegacyRouters []string     `json:"legacy_routers,omitempty"`
+	Liveness      bool         `json:"liveness,omitempty"`
+	Exclude       []string     `json:"exclude,omitempty"`
+	Roots         []string     `json:"roots,omitempty"`
+	MDDir         string       `json:"md_dir,omitempty"`
+	MDSuffix      string       `json:"md_suffix,omitempty"`
+	GoFile        string       `json:"go_file,omitempty"`
+	Template      string       `json:"template,omitempty"`
+	Discover      *bool        `json:"discover,omitempty"`
+	Specs         []SpecConfig `json:"specs,omitempty"`
 }
 
 // SpecConfig configures verification and output targets for a single .sm spec.
 type SpecConfig struct {
+	Strict        bool                `json:"strict,omitempty"`
 	LiveConsumers *LiveConsumerConfig `json:"live_consumers,omitempty"`
 	Spec          string              `json:"spec"`
 	MD            string              `json:"md,omitempty"`
@@ -50,13 +52,14 @@ type SpecConfig struct {
 
 // Options configures a repository-wide verification run.
 type Options struct {
-	LiveConsumers bool
-	Liveness      bool
-	Root          string
-	ConfigPath    string
-	Exclude       []string
-	MDDir         string
-	GoFile        string
+	StrictEnrollment bool
+	LiveConsumers    bool
+	Liveness         bool
+	Root             string
+	ConfigPath       string
+	Exclude          []string
+	MDDir            string
+	GoFile           string
 }
 
 // Finding represents a single spec defect or output drift finding.
@@ -135,6 +138,19 @@ func Run(opts Options) (Result, error) {
 	hasDocsRefDir := dirExists(filepath.Join(root, "docs", "reference"))
 
 	var findings []Finding
+	legacy := make(map[string]bool, len(cfg.LegacyRouters))
+	if opts.StrictEnrollment {
+		if cfg.Discover == nil || !*cfg.Discover {
+			findings = append(findings, Finding{Spec: ".statemap.json", Message: "strict enrollment requires discover: true"})
+		}
+		for _, path := range cfg.LegacyRouters {
+			rel := filepath.ToSlash(filepath.Clean(path))
+			if _, dup := legacy[rel]; dup {
+				findings = append(findings, Finding{Spec: rel, Message: "duplicate legacy router entry"})
+			}
+			legacy[rel] = false
+		}
+	}
 	var canonical []*spec.Machine
 	specByFile := make(map[string]string, len(specList))
 	owner := make(map[string]string, len(specList))
@@ -156,10 +172,25 @@ func Run(opts Options) (Result, error) {
 			})
 			continue
 		}
+		m.Strict = m.Strict || sc.Strict
+		if m.Storage != nil && m.Strict {
+			findings = append(findings, Finding{Spec: rel, Message: "storage machines cannot enroll as strict routers"})
+		}
+		if opts.StrictEnrollment && m.Storage == nil {
+			if m.Strict {
+				if sc.LiveConsumers == nil || len(sc.LiveConsumers.Commands) == 0 {
+					findings = append(findings, Finding{Spec: rel, Message: "strict router requires live consumer commands"})
+				}
+			} else if _, allowed := legacy[rel]; allowed {
+				legacy[rel] = true
+			} else {
+				findings = append(findings, Finding{Spec: rel, Message: "router is not enrolled in strict checking"})
+			}
+		}
 		owner[m.Name] = rel
 		canonical = append(canonical, m)
 		specByFile[m.File] = rel
-		res := check.CheckWithOptions(m, check.Options{Liveness: opts.Liveness || cfg.Liveness})
+		res := check.CheckWithOptions(m, check.Options{Liveness: opts.Liveness || cfg.Liveness || m.Strict})
 		if !res.OK {
 			for _, d := range res.Diagnostics {
 				findings = append(findings, Finding{
@@ -280,6 +311,11 @@ func Run(opts Options) (Result, error) {
 		}
 	}
 
+	for rel, stillLegacy := range legacy {
+		if !stillLegacy {
+			findings = append(findings, Finding{Spec: rel, Message: "remove stale legacy router entry"})
+		}
+	}
 	for _, d := range check.CheckComposition(canonical) {
 		spec := specByFile[d.File]
 		if spec == "" {

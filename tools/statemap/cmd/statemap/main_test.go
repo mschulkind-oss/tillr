@@ -490,20 +490,20 @@ func TestHoldLifecycleLivenessRejectsMissingAssuredExit(t *testing.T) {
 		t.Fatalf("unmodified spec exited %d: %s", code, stderr.String())
 	}
 
-	remove := func(state, event, target, rule string) {
+	remove := func(state, event, target, rule string, otherHeaders ...string) {
 		t.Helper()
 		t.Run(state+"/"+event+"/"+target, func(t *testing.T) {
-			header := "  from " + state + " on " + event + " -> " + target + "\n"
-			if strings.Count(source, header) != 1 {
-				t.Fatalf("transition header %q not found uniquely", header)
-			}
-			before, after, _ := strings.Cut(source, header)
-			_, rest, ok := strings.Cut(after, "\n\n")
-			if !ok {
-				t.Fatal("transition block has no terminating blank line")
+			mutant := source
+			for _, header := range append([]string{"  from " + state + " on " + event + " -> " + target + "\n"}, otherHeaders...) {
+				if strings.Count(mutant, header) != 1 {
+					t.Fatalf("transition header %q not found uniquely", header)
+				}
+				before, after, _ := strings.Cut(mutant, header)
+				_, rest, _ := strings.Cut(after, "\n\n") // The final block may end at EOF.
+				mutant = before + rest
 			}
 			path := filepath.Join(t.TempDir(), "hold-lifecycle.sm")
-			if err := os.WriteFile(path, []byte(before+rest), 0o644); err != nil {
+			if err := os.WriteFile(path, []byte(mutant), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			var out, stderr bytes.Buffer
@@ -527,5 +527,8 @@ func TestHoldLifecycleLivenessRejectsMissingAssuredExit(t *testing.T) {
 		remove(state, "admit_investigation", state, check.RuleFaultRecovery)
 	}
 	remove("retry_refused", "withdraw_refused_retry", "unheld", check.RuleFaultRecovery)
-	remove("investigating", "settle_investigation", "cleared", check.RuleClosedCycle)
+	remove("investigating", "settle_investigation", "cleared", check.RuleClosedCycle,
+		"  from investigating on settle_typed_recovery -> cleared\n",
+		"  from investigating on settle_typed_recovery -> recovery_exhausted\n",
+	)
 }
