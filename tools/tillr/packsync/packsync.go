@@ -1160,7 +1160,7 @@ func CaseLaunchers(root string, stdout io.Writer) error {
 	return nil
 }
 
-// packBuildCache is the subset of a pack.json `build_caches` entry that CheckProgramDeclarations checks.
+// packBuildCache is the subset of a pack.json `build_caches` entry that CheckProgramDeclarations rejects.
 type packBuildCache struct {
 	Key         string   `json:"key"`
 	RestoreKeys []string `json:"restore_keys"`
@@ -1174,6 +1174,7 @@ type packProgramDeclaration struct {
 	Via         string           `json:"via"`
 	From        string           `json:"from"`
 	Into        string           `json:"into"`
+	Inputs      []string         `json:"inputs"`
 	Build       string           `json:"build"`
 	BuildCaches []packBuildCache `json:"build_caches"`
 	Run         string           `json:"run"`
@@ -1189,32 +1190,39 @@ func ExpectedProgramFrom(module string) string {
 
 // ExpectedProgramBuild returns the `build` command yolo runs in the tillr pack's source tree for one program.
 func ExpectedProgramBuild(bin, module string) string {
-	const goCachePrefix = `GOCACHE="$PWD/.gocache" `
 	if bin == "tillr-bridge-flapboard" {
-		return goCachePrefix + "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
+		return "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard"
 	}
 	if module == "tillr-view" {
-		return fmt.Sprintf(goCachePrefix+"go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
+		return fmt.Sprintf("go -C %s build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/%s .", module, bin)
 	}
 	if module == packmirror.StatemapModule {
-		return fmt.Sprintf(goCachePrefix+"go build -trimpath -ldflags='-s -w' -o .bin/%s ./cmd/%s", bin, module)
+		return fmt.Sprintf("go build -trimpath -ldflags='-s -w' -o .bin/%s ./cmd/%s", bin, module)
 	}
-	return fmt.Sprintf(goCachePrefix+"go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
+	return fmt.Sprintf("go -C %s build -trimpath -ldflags='-s -w' -o ../.bin/%s .", module, bin)
 }
 
-// ExpectedProgramBuildCaches returns the `build_caches` declaration for one tillr pack program.
-func ExpectedProgramBuildCaches(module string) []packBuildCache {
-	sumPath := module + "/go.sum"
+var expectedProgramInputsByModule = map[string][]string{
+	"tillr-cli":    {"statemap", "tillr", "tillr-cli", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run"},
+	"tillr-bridge": {"tillr", "tillr-bridge", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"},
+	"tillr-drain":  {"statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run"},
+	"tillr-gate":   {"tillr", "tillr-gate"},
+	"tillr-item":   {"tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"},
+	"tillr-land":   {"tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"},
+	"tillr-loop":   {"tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-run"},
+	"tillr-run":    {"tillr", "tillr-run"},
+	"tillr-store":  {"statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run", "tillr-store"},
+	"tillr-trace":  {"tillr", "tillr-gate", "tillr-trace"},
+	"tillr-view":   {"statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run", "tillr-view"},
+	"tillr-watch":  {"tillr", "tillr-watch"},
+}
+
+// ExpectedProgramInputs returns the `inputs` directory list for one tillr pack program, or nil for statemap.
+func ExpectedProgramInputs(_, module string) []string {
 	if module == packmirror.StatemapModule {
-		sumPath = "go.sum"
+		return nil
 	}
-	return []packBuildCache{
-		{
-			Key:         fmt.Sprintf(`v1-{{ .Platform }}-{{ checksum %q }}`, sumPath),
-			RestoreKeys: []string{"v1-{{ .Platform }}-"},
-			Paths:       []string{".gocache"},
-		},
-	}
+	return expectedProgramInputsByModule[module]
 }
 
 func equalStrings(a, b []string) bool {
@@ -1223,18 +1231,6 @@ func equalStrings(a, b []string) bool {
 	}
 	for i := range a {
 		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func equalBuildCaches(a, b []packBuildCache) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Key != b[i].Key || !equalStrings(a[i].RestoreKeys, b[i].RestoreKeys) || !equalStrings(a[i].Paths, b[i].Paths) {
 			return false
 		}
 	}
@@ -1291,8 +1287,11 @@ func CheckProgramDeclarations(manifest []byte, expected map[string]string) error
 		if want := ExpectedProgramBuild(c.Bin, module); c.Build != want {
 			return fmt.Errorf("program %s build is %q, want %q", c.Bin, c.Build, want)
 		}
-		if want := ExpectedProgramBuildCaches(module); !equalBuildCaches(c.BuildCaches, want) {
-			return fmt.Errorf("program %s build_caches is %+v, want %+v", c.Bin, c.BuildCaches, want)
+		if len(c.BuildCaches) != 0 {
+			return fmt.Errorf("program %s must not declare per-program build_caches (breaks single-jail Go batching): %+v", c.Bin, c.BuildCaches)
+		}
+		if want := ExpectedProgramInputs(c.Bin, module); !equalStrings(c.Inputs, want) {
+			return fmt.Errorf("program %s inputs is %v, want %v", c.Bin, c.Inputs, want)
 		}
 		if want := ".bin/" + c.Bin; c.Run != want {
 			return fmt.Errorf("program %s run is %q, want %q", c.Bin, c.Run, want)

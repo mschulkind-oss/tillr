@@ -98,14 +98,8 @@
       "bin": "tillr",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-cli build -trimpath -ldflags='-s -w' -o ../.bin/tillr .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-cli/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["statemap", "tillr", "tillr-cli", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run"],
+      "build": "go -C tillr-cli build -trimpath -ldflags='-s -w' -o ../.bin/tillr .",
       "run": ".bin/tillr"
     },
     {
@@ -113,14 +107,8 @@
       "bin": "tillr-bridge",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-bridge/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-bridge", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"],
+      "build": "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge .",
       "run": ".bin/tillr-bridge"
     },
     {
@@ -128,14 +116,8 @@
       "bin": "tillr-bridge-flapboard",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-bridge/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-bridge", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"],
+      "build": "go -C tillr-bridge build -trimpath -ldflags='-s -w' -o ../.bin/tillr-bridge-flapboard ./adapters/flapboard",
       "run": ".bin/tillr-bridge-flapboard"
     },
     {
@@ -143,14 +125,8 @@
       "bin": "tillr-drain",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-drain/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run"],
+      "build": "go -C tillr-drain build -trimpath -ldflags='-s -w' -o ../.bin/tillr-drain .",
       "run": ".bin/tillr-drain"
     },
     {
@@ -158,14 +134,8 @@
       "bin": "tillr-gate",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-gate build -trimpath -ldflags='-s -w' -o ../.bin/tillr-gate .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-gate/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-gate"],
+      "build": "go -C tillr-gate build -trimpath -ldflags='-s -w' -o ../.bin/tillr-gate .",
       "run": ".bin/tillr-gate"
     },
     {
@@ -173,14 +143,8 @@
       "bin": "tillr-item",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-item build -trimpath -ldflags='-s -w' -o ../.bin/tillr-item .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-item/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"],
+      "build": "go -C tillr-item build -trimpath -ldflags='-s -w' -o ../.bin/tillr-item .",
       "run": ".bin/tillr-item"
     },
     {
@@ -188,14 +152,8 @@
       "bin": "tillr-land",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-land build -trimpath -ldflags='-s -w' -o ../.bin/tillr-land .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-land/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-run"],
+      "build": "go -C tillr-land build -trimpath -ldflags='-s -w' -o ../.bin/tillr-land .",
       "run": ".bin/tillr-land"
     },
     {
@@ -203,14 +161,8 @@
       "bin": "tillr-loop",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-loop build -trimpath -ldflags='-s -w' -o ../.bin/tillr-loop .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-loop/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-run"],
+      "build": "go -C tillr-loop build -trimpath -ldflags='-s -w' -o ../.bin/tillr-loop .",
       "run": ".bin/tillr-loop"
     },
     {
@@ -218,14 +170,8 @@
       "bin": "tillr-run",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-run build -trimpath -ldflags='-s -w' -o ../.bin/tillr-run .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-run/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-run"],
+      "build": "go -C tillr-run build -trimpath -ldflags='-s -w' -o ../.bin/tillr-run .",
       "run": ".bin/tillr-run"
     },
     {
@@ -233,14 +179,8 @@
       "bin": "tillr-store",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-store build -trimpath -ldflags='-s -w' -o ../.bin/tillr-store .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-store/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run", "tillr-store"],
+      "build": "go -C tillr-store build -trimpath -ldflags='-s -w' -o ../.bin/tillr-store .",
       "run": ".bin/tillr-store"
     },
     {
@@ -248,14 +188,8 @@
       "bin": "tillr-trace",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-trace build -trimpath -ldflags='-s -w' -o ../.bin/tillr-trace .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-trace/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-gate", "tillr-trace"],
+      "build": "go -C tillr-trace build -trimpath -ldflags='-s -w' -o ../.bin/tillr-trace .",
       "run": ".bin/tillr-trace"
     },
     {
@@ -263,14 +197,8 @@
       "bin": "tillr-view",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-view/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run", "tillr-view"],
+      "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .",
       "run": ".bin/tillr-view"
     },
     {
@@ -278,14 +206,8 @@
       "bin": "tillr-watch",
       "via": "pack",
       "from": "files/local/share/tillr",
-      "build": "GOCACHE=\"$PWD/.gocache\" go -C tillr-watch build -trimpath -ldflags='-s -w' -o ../.bin/tillr-watch .",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"tillr-watch/go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "inputs": ["tillr", "tillr-watch"],
+      "build": "go -C tillr-watch build -trimpath -ldflags='-s -w' -o ../.bin/tillr-watch .",
       "run": ".bin/tillr-watch"
     },
     {
@@ -293,14 +215,7 @@
       "bin": "statemap",
       "via": "pack",
       "from": "files/local/share/tillr/statemap",
-      "build": "GOCACHE=\"$PWD/.gocache\" go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap",
-      "build_caches": [
-        {
-          "key": "v1-{{ .Platform }}-{{ checksum \"go.sum\" }}",
-          "restore_keys": ["v1-{{ .Platform }}-"],
-          "paths": [".gocache"]
-        }
-      ],
+      "build": "go build -trimpath -ldflags='-s -w' -o .bin/statemap ./cmd/statemap",
       "run": ".bin/statemap"
     },
     // The loop's composition skill: how the eight binaries compose across the seven
