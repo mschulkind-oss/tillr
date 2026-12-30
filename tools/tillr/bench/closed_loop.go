@@ -27,19 +27,20 @@ const ClosedLoopVersion = 1
 // ClosedLoopManifest shares all inputs across a pair. Only the named switch and
 // its effective policy identity differ; a switch never changes production config.
 type ClosedLoopManifest struct {
-	Version     int                    `json:"version"`
-	Records     string                 `json:"records"`
-	ContractID  string                 `json:"contract_id"`
-	Contract    string                 `json:"contract"`
-	Model       string                 `json:"model"`
-	RunnerID    string                 `json:"runner_id"`
-	ReviewerID  string                 `json:"reviewer_id"`
-	Limits      ClosedLoopLimits       `json:"limits"`
-	SampleRule  string                 `json:"sample_rule"`
-	Repetitions int                    `json:"repetitions"`
-	Rubric      string                 `json:"rubric"`
-	Cases       []ClosedLoopCase       `json:"cases"`
-	Comparisons []ClosedLoopComparison `json:"comparisons"`
+	Version        int                    `json:"version"`
+	Records        string                 `json:"records"`
+	ContractID     string                 `json:"contract_id"`
+	Contract       string                 `json:"contract"`
+	Model          string                 `json:"model"`
+	RunnerID       string                 `json:"runner_id"`
+	ReviewerID     string                 `json:"reviewer_id"`
+	Limits         ClosedLoopLimits       `json:"limits"`
+	SampleRule     string                 `json:"sample_rule"`
+	Repetitions    int                    `json:"repetitions"`
+	Rubric         string                 `json:"rubric"`
+	Cases          []ClosedLoopCase       `json:"cases"`
+	Comparisons    []ClosedLoopComparison `json:"comparisons"`
+	PilotWitnesses *PilotWitnesses        `json:"pilot_witnesses,omitempty"`
 }
 
 type ClosedLoopLimits struct {
@@ -49,11 +50,12 @@ type ClosedLoopLimits struct {
 }
 
 type ClosedLoopCase struct {
-	ID           string   `json:"id"`
-	Project      string   `json:"project"`
-	BaseSHA      string   `json:"base_sha"`
-	InputsSHA256 string   `json:"inputs_sha256"`
-	PublicCodes  []string `json:"public_codes,omitempty"`
+	ID           string           `json:"id"`
+	Project      string           `json:"project"`
+	BaseSHA      string           `json:"base_sha"`
+	InputsSHA256 string           `json:"inputs_sha256"`
+	PublicCodes  []string         `json:"public_codes,omitempty"`
+	Checkpoint   *Case1Checkpoint `json:"checkpoint,omitempty"`
 }
 
 type ClosedLoopComparison struct {
@@ -63,9 +65,10 @@ type ClosedLoopComparison struct {
 }
 
 type ClosedLoopTask struct {
-	Brief   string `json:"brief"`
-	Fence   string `json:"fence"`
-	Context string `json:"context,omitempty"` // frozen conflict/amendment context, if present
+	Brief      string `json:"brief"`
+	Fence      string `json:"fence"`
+	Context    string `json:"context,omitempty"` // frozen conflict/amendment context, if present
+	checkpoint *CheckpointState
 }
 
 type sealedCase struct {
@@ -75,9 +78,10 @@ type sealedCase struct {
 }
 
 type ClosedLoopPlan struct {
-	manifest    ClosedLoopManifest
-	identity    string
-	manifestDir string
+	manifest         ClosedLoopManifest
+	identity         string
+	manifestDir      string
+	checkpointInputs []CheckpointInputResult
 }
 
 func (p *ClosedLoopPlan) Identity() string { return p.identity }
@@ -113,9 +117,11 @@ func LoadClosedLoopManifest(ctx context.Context, path string) (*ClosedLoopPlan, 
 		return nil, err
 	}
 	p := &ClosedLoopPlan{manifest: m, manifestDir: filepath.Dir(path), identity: fmt.Sprintf("%x", sha256.Sum256(raw))}
-	if _, err := p.inputs(ctx, ""); err != nil {
+	_, results, err := p.inputs(ctx, "")
+	if err != nil {
 		return nil, err
 	}
+	p.checkpointInputs = results
 	return p, nil
 }
 
@@ -136,7 +142,7 @@ func (m ClosedLoopManifest) validate() error {
 	}
 	seen := map[string]bool{}
 	for _, c := range m.Cases {
-		if seen[c.ID] || !closedLoopID.MatchString(c.ID) || !closedLoopID.MatchString(c.Project) || !closedLoopCommit.MatchString(c.BaseSHA) || !closedLoopSHA.MatchString(c.InputsSHA256) {
+		if seen[c.ID] || !closedLoopID.MatchString(c.ID) || !closedLoopID.MatchString(c.Project) || c.Checkpoint == nil && (!closedLoopCommit.MatchString(c.BaseSHA) || !closedLoopSHA.MatchString(c.InputsSHA256)) {
 			return fmt.Errorf("invalid or duplicate frozen case %q", c.ID)
 		}
 		seen[c.ID] = true
@@ -160,7 +166,7 @@ func (m ClosedLoopManifest) validate() error {
 		}
 		seen[c.Switch] = true
 	}
-	return nil
+	return m.validateCheckpoints()
 }
 
 // ClosedLoopInputsDigest pins exactly the replay inputs used in both arms.
@@ -174,10 +180,10 @@ func readClosedLoopInputs(dir, snapshot string) (string, string, ClosedLoopTask,
 	h := sha256.New()
 	var base string
 	var task ClosedLoopTask
-	for _, name := range []string{"base_sha", "brief.md", "fence.txt", "conflict.json", "repo.bundle"} {
+	for _, name := range []string{"base_sha", "brief.md", "fence.txt", "conflict.json", checkpointFile, "repo.bundle"} {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
-		if name == "conflict.json" && errors.Is(err, os.ErrNotExist) {
+		if (name == "conflict.json" || name == checkpointFile) && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -209,6 +215,11 @@ func readClosedLoopInputs(dir, snapshot string) (string, string, ClosedLoopTask,
 			task.Fence = string(b)
 		case "conflict.json":
 			task.Context = string(b)
+		case checkpointFile:
+			task.checkpoint, err = decodeCheckpoint(b, []byte(task.Brief), base)
+			if err != nil {
+				return "", "", task, err
+			}
 		}
 		if snapshot != "" {
 			if err := os.WriteFile(filepath.Join(snapshot, name), b, 0600); err != nil {
@@ -237,42 +248,87 @@ func hashReplayBundle(hash io.Writer, src, snapshot string) error {
 	return errors.Join(err, out.Close())
 }
 
-func (p *ClosedLoopPlan) inputs(ctx context.Context, snapshot string) ([]sealedCase, error) {
+// CheckpointInputs reports which Case 1 inputs were present at manifest load.
+func (p *ClosedLoopPlan) CheckpointInputs() []CheckpointInputResult {
+	return slices.Clone(p.checkpointInputs)
+}
+
+func (p *ClosedLoopPlan) inputs(ctx context.Context, snapshot string) ([]sealedCase, []CheckpointInputResult, error) {
 	records := p.manifest.Records
 	if !filepath.IsAbs(records) {
 		records = filepath.Join(p.manifestDir, records)
 	}
 	records, err := filepath.Abs(records)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var cases []sealedCase
+	var results []CheckpointInputResult
 	for _, c := range p.manifest.Cases {
+		missingInput := func(detail string) {
+			results = append(results, CheckpointInputResult{c.ID, *c.Checkpoint, "missing-input", detail})
+		}
+		if c.unpinnedCheckpoint() {
+			missingInput("no frozen checkpoint pins")
+			continue
+		}
 		src := filepath.Join(records, c.ID, "inputs")
+		if c.Checkpoint != nil {
+			missingFile := ""
+			for _, name := range []string{"base_sha", "brief.md", "fence.txt", "conflict.json", checkpointFile, "repo.bundle"} {
+				if _, err := os.Lstat(filepath.Join(src, name)); errors.Is(err, os.ErrNotExist) {
+					missingFile = name
+					break
+				} else if err != nil {
+					return nil, nil, err
+				}
+			}
+			if missingFile != "" {
+				missingInput("missing " + missingFile)
+				continue
+			}
+		}
 		var dst string
 		if snapshot != "" {
 			dst = filepath.Join(snapshot, c.ID)
 			if err := os.Mkdir(dst, 0700); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		digest, base, task, err := readClosedLoopInputs(src, dst)
 		if err != nil {
-			return nil, fmt.Errorf("case %s: %w", c.ID, err)
-		}
-		if digest != c.InputsSHA256 || base != c.BaseSHA || strings.TrimSpace(task.Brief) == "" {
-			return nil, fmt.Errorf("case %s: input digest, base or brief does not match frozen manifest", c.ID)
+			return nil, nil, fmt.Errorf("case %s: %w", c.ID, err)
 		}
 		if dst == "" {
 			dst = src
 		}
+		state := task.checkpoint
+		task.checkpoint = nil
+		if c.Checkpoint != nil {
+			if state == nil || state.Case1Checkpoint != *c.Checkpoint {
+				return nil, nil, fmt.Errorf("case %s: checkpoint candidate, amendment or kind does not match frozen manifest", c.ID)
+			}
+			results = append(results, CheckpointInputResult{c.ID, *c.Checkpoint, "verified", ""})
+		} else if state != nil {
+			return nil, nil, fmt.Errorf("case %s: checkpoint state requires checkpoint pins", c.ID)
+		}
+		if digest != c.InputsSHA256 || base != c.BaseSHA || strings.TrimSpace(task.Brief) == "" {
+			return nil, nil, fmt.Errorf("case %s: input digest, base or brief does not match frozen manifest", c.ID)
+		}
 		heads, err := git(ctx, dst, nil, nil, "bundle", "list-heads", filepath.Join(dst, "repo.bundle"))
-		if err != nil || strings.TrimSpace(string(heads)) != base+" refs/heads/base" {
-			return nil, fmt.Errorf("case %s: bundle must have only the frozen base ref", c.ID)
+		want := []string{base + " refs/heads/base"}
+		if state != nil {
+			want = append(want, state.CandidateSHA+" refs/heads/candidate")
+		}
+		got := strings.Split(strings.TrimSpace(string(heads)), "\n")
+		slices.Sort(got)
+		slices.Sort(want)
+		if err != nil || !slices.Equal(got, want) {
+			return nil, nil, fmt.Errorf("case %s: bundle refs do not match frozen base and candidate pins", c.ID)
 		}
 		cases = append(cases, sealedCase{c, task, dst})
 	}
-	return cases, nil
+	return cases, results, nil
 }
 
 // ColdFitInput intentionally has no policy, arm, rubric, outcome or historical result.
@@ -309,6 +365,7 @@ type ClosedLoopObservation struct {
 	InvalidOutput bool                    `json:"invalid_output"`
 	Timeout       bool                    `json:"timeout"`
 	Candidates    []ConsultationCandidate `json:"candidates"`
+	Children      []CheckpointChild       `json:"children,omitempty"`
 }
 
 type ClosedLoopReviewInput struct {
@@ -369,15 +426,17 @@ type ClosedLoopArmSummary struct {
 }
 
 type ClosedLoopReport struct {
-	Version        int                    `json:"version"`
-	ManifestSHA256 string                 `json:"manifest_sha256"`
-	StartedAt      time.Time              `json:"started_at"`
-	Predictions    []ClosedLoopPrediction `json:"predictions"`
-	Rows           []ClosedLoopRow        `json:"rows"`
-	Arms           []ClosedLoopArmSummary `json:"arms"`
-	Surveys        []ClosedLoopSurvey     `json:"surveys"`
-	OwnerQueue     []Consultation         `json:"owner_queue"`
-	Calibration    []CalibrationCount     `json:"calibration"`
+	Version          int                     `json:"version"`
+	ManifestSHA256   string                  `json:"manifest_sha256"`
+	StartedAt        time.Time               `json:"started_at"`
+	Predictions      []ClosedLoopPrediction  `json:"predictions"`
+	Rows             []ClosedLoopRow         `json:"rows"`
+	Arms             []ClosedLoopArmSummary  `json:"arms"`
+	Surveys          []ClosedLoopSurvey      `json:"surveys"`
+	OwnerQueue       []Consultation          `json:"owner_queue"`
+	Calibration      []CalibrationCount      `json:"calibration"`
+	CheckpointInputs []CheckpointInputResult `json:"checkpoint_inputs,omitempty"`
+	PilotWitnesses   *PilotWitnesses         `json:"pilot_witnesses,omitempty"`
 }
 
 // RunClosedLoop takes a private snapshot before the first prediction and runs
@@ -400,13 +459,13 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 		return report, err
 	}
 	defer os.RemoveAll(tmp)
-	cases, err := p.inputs(ctx, tmp)
+	cases, inputs, err := p.inputs(ctx, tmp)
 	if err != nil {
 		return report, err
 	}
 	m := p.manifest
 	timeout := time.Duration(m.Limits.TimeoutMS) * time.Millisecond
-	report = ClosedLoopReport{Version: ClosedLoopVersion, ManifestSHA256: p.identity, StartedAt: time.Now().UTC()}
+	report = ClosedLoopReport{Version: ClosedLoopVersion, ManifestSHA256: p.identity, StartedAt: time.Now().UTC(), CheckpointInputs: inputs, PilotWitnesses: m.PilotWitnesses}
 	for _, c := range cases {
 		var prediction struct {
 			Fit string `json:"fit"`
@@ -455,7 +514,7 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 					case errors.Is(err, context.DeadlineExceeded):
 						row.Status = "timeout"
 						row.Observation.Timeout = true
-					case errors.Is(err, errClosedLoopJSON), err == nil && !observation.validFor(row, m.Limits, c.PublicCodes):
+					case errors.Is(err, errClosedLoopJSON), err == nil && (!observation.validFor(row, m.Limits, c.PublicCodes) || !validCheckpointChildren(c.Checkpoint, observation)):
 						row.Status = "invalid-output"
 						row.Observation.InvalidOutput = true
 					case err != nil:
@@ -523,8 +582,10 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 					}
 				}
 			}
-			a.FirstPassRate = float64(a.FirstPasses) / float64(a.Runs)
-			report.Arms = append(report.Arms, a)
+			if a.Runs != 0 {
+				a.FirstPassRate = float64(a.FirstPasses) / float64(a.Runs)
+				report.Arms = append(report.Arms, a)
+			}
 		}
 	}
 	if err := report.Calibrate(nil); err != nil {

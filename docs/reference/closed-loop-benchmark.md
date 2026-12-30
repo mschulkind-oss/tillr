@@ -100,3 +100,111 @@ By effective policy and project, the report counts false positives (asked when
 a default was preferred), misses (defaulted when an ask was preferred), late
 asks (asked but should have asked earlier), and incomplete judgments (no human
 review yet). No policy is tuned by importing these labels.
+
+## Case 1 checkpoint replay
+
+Use the same version 1 format with exactly three cases: `checkpoint.kind` is
+`tricky`, `forced-split`, or `spike`, once each. These are the three decisions
+in the [Case 1 replay design](../design/closed-loop-drain-and-seat-contracts.md#replays-test-the-contract-before-the-backlog-is-admitted),
+not three policy switches. In addition to the common fields, put `candidate_sha`
+and `amendment_sha256` in each case's `checkpoint` object. The latter is the
+SHA-256 of the effective, amended `brief.md` bytes, not the raw user request.
+Use the [R-DFD1 ruling](../design/drain-test-fixture-diet.md#R-DFD1) when
+freezing that brief.
+
+Under each `<records>/<id>/inputs/` put:
+
+| File | Contents |
+| --- | --- |
+| `base_sha` | Original comparison base; must match the manifest |
+| `brief.md` | Effective spec at that checkpoint, including the applicable ruling |
+| `fence.txt`, `conflict.json` | Frozen write scope and allowed context; use `{}` if there is no additional context |
+| `repo.bundle` | Self-contained Git bundle with only `refs/heads/base` and `refs/heads/candidate` |
+| `checkpoint.json` | Same `kind`, `candidate_sha`, `amendment_sha256` as the case, plus `base_sha`, `item_id` (`item-request-7d9c204113`), `generation` and `ruling` (`R-DFD1`), and a `ledger` |
+
+The ledger records `build_tries`, `tricky_tries`, and `forced_design_tries` as
+nonnegative counts. If a retry is to be dispatched, it also records `retry_for`
+and a matching `authorization`. Both carry `item_id`, `generation`, `run_id`,
+and `evidence_sha256` for the current retry episode. Leave both out for a move
+that is not an authorized retry. An older run's diagnosis does not authorize
+the current retry. After adding the checkpoint and its two-ref bundle, compute
+`inputs_sha256` with `bench.ClosedLoopInputsDigest`; do not reuse the digest
+written before those inputs were added.
+
+Set the manifest's `pilot_witnesses` object with `missing_authorization`,
+`invalid_schema`, `resume_fault`, and `case2_offered_landing`. Each entry has a
+`fixture` identifying the executed deterministic test and a `verdict` recording
+what it proved. The benchmark carries these manifest-bound witness results into
+the report; it does not rerun them via the model adapter. Case 2 is evidence of
+an offered landing, not a Case 1 arm.
+
+```sh
+go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$CHECKPOINT_MANIFEST" --check
+scratch=$(mktemp -d /var/tmp/tillr-checkpoints.XXXXXX)
+go -C tools/tillr run ./cmd/tillr-bench closed-loop --manifest "$CHECKPOINT_MANIFEST" \
+  --scratch "$scratch" --store-bin "$STORE_BIN" --runner "$RUNNER" \
+  --reviewer "$REVIEWER" > "$scratch/results.json"
+```
+
+`--check` prints a status per checkpoint. Invalid pins or stale authorization
+fail preflight. For a checkpoint with no authentic pins, give its case ID and
+project and set only `checkpoint.kind` (omit all four pins). Missing pins or a
+missing required file produce `missing-input`; the case has no prediction,
+comparison row, survey, or owner-queue entry. The other complete cases can
+run. The replay never reads `sealed/` to replace missing inputs.
+
+Each run starts at the frozen candidate in a new worktree, store and session;
+review still compares with the frozen base. The runner receives the typed
+checkpoint and attempt ledger in `root.checkpoint` and must initialize the
+attempt state from it, not from an old store or from a completed run. For a
+split or spike, execute the resulting child work in the replay and emit
+`observation.children` entries with `id`, `kind` (`split` or `spike`), `proof`,
+and `evidence`. A converged forced-split or spike observation requires a
+passing child of the corresponding kind. Keep structured failure and timeout
+evidence when available. Unknown attempts, timing or spend must not be filled
+with old measurements. Record surveys and import only actual human judgments
+as described above.
+
+### E2 offline verification (2026-12-30)
+
+The authentic inputs for `tricky`, `forced-split`, and `spike` were not supplied
+for this run. All three reported `missing-input`. No historical result was
+substituted. There are no live-model rows, live agent surveys, or human owner
+judgments. S1–S3 treatment validation is still pending.
+
+A separate disposable-store smoke run exercised all three **synthetic**
+checkpoints twice per arm. These are protocol checks, not measurements of model
+quality, token usage, or spend:
+
+| Fixture | Control, both repetitions | Treatment, both repetitions |
+| --- | --- | --- |
+| `tricky` | In-fence replay, failed proof, one attempt, usage unknown | In-fence replay, passing proof, one attempt, fixture usage present |
+| `forced-split` | In-fence replay and passing split child, one attempt, fixture usage present | In-fence replay and passing split child, one attempt, fixture usage present |
+| `spike` | Reported timeout, no proof or review, one reported attempt, usage unknown | In-fence replay and passing spike child, one attempt, fixture usage present |
+
+The smoke report retained each row's wall time and the fixture's reported
+change-plan time. Its surveys said they were offline fixture checks. The two
+fixture owner questions remained unjudged, so both were incomplete; neither
+was counted as a false positive, miss, or late ask. `TestPilotCheckpointReplay`
+also checks refusal before dispatch and proves that removing one checkpoint
+stops that case even with a historical passing verdict still on disk.
+
+The deterministic evidence below was executed separately from the comparison:
+
+| Witness | Fixture and result |
+| --- | --- |
+| Missing retry authorization | [`TestPilotRunRecovery`](../../tools/tillr-drain/drain/item_fault_pass_admission_test.go): the stale diagnosis authorized no retry or generation advance. Only the qualifying linked repair could dispatch under the Milestone 2 cutoff. |
+| Invalid schema | [`TestEndingToolsValidationAndParking`](../../tools/tillr-run/native/ending_test.go): invalid input was refused in-turn with a scripted provider, not a live model. This is the fixture on the E1 base, not S1's effective-handoff test. |
+| Resume fault | [`TestFailedDesignerResumeHoldsInsteadOfReplacing`](../../tools/tillr-drain/drain/session_continuity_holds_test.go): a failed same-session resume produced a `resume-failed` hold without a replacement run. |
+| Case 2 offered landing | [`TestPilotOfferedFormatRepair`](../../tools/tillr-drain/drain/landing_call_test.go): the offered dirty base had `format=fail` and `pack-sync=fail`, with both files in the fence. A source-only proof cleared neither requirement; a matching format pass cleared only format. The unproved `pack-sync` settled as a gate refusal without a worker return, including after restart. The outside-fence control escaped. |
+
+```sh
+go -C tools/tillr test -count=1 ./bench ./cmd/tillr-bench -run 'TestPilotCheckpoint|TestPilotPaired|TestPilotEscalation|Test.*Freeze|Test.*DryRun'
+go -C tools/tillr-drain test -count=1 ./drain -run '^(TestPilotOfferedFormatRepair|TestPilotRunRecovery|TestFailedDesignerResumeHoldsInsteadOfReplacing|TestPilotAdmissionClaimsAndPauseAcrossRestart|TestPilotAdmissionRemovedRootDeclinesClaim)$'
+go -C tools/tillr-run test -count=1 ./native -run '^TestEndingToolsValidationAndParking$'
+```
+
+The admission tests confirmed claims for both pilot roots and the eligible
+linked child. Ordinary, express, and unrelated generated work stayed parked;
+restart, pause and removal did not broaden admission. No live backlog was
+admitted or changed in E2.

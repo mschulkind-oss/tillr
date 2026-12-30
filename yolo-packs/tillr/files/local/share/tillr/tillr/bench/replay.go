@@ -41,12 +41,13 @@ const nonLandingDefinition = `{
 // ReplayRoot is a staged, disposable replay root: a standalone clone, a store of its own
 // and one lane directory, all made from a task record's inputs/ and nothing else.
 type ReplayRoot struct {
-	Dir       string // <scratch>/replay-<id>
-	Lane      string // the lane's directory name
-	LaneDir   string // <Dir>/.tillr/lanes/<lane>
-	Worktree  string // <LaneDir>/worktree, checked out at BaseSHA
-	BaseSHA   string
-	SessionID string
+	Dir        string // <scratch>/replay-<id>
+	Lane       string // the lane's directory name
+	LaneDir    string // <Dir>/.tillr/lanes/<lane>
+	Worktree   string // <LaneDir>/worktree, checked out at the base or frozen candidate
+	BaseSHA    string
+	SessionID  string
+	Checkpoint *CheckpointState `json:"checkpoint,omitempty"`
 }
 
 // Remove deletes the replay root. It is safe to call more than once.
@@ -118,6 +119,15 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 		hasConflict = true
 	}
 
+	checkpoint, rawCheckpoint, err := readCheckpoint(inputsDir, brief, rr.BaseSHA)
+	if err != nil {
+		return nil, err
+	}
+	rr.Checkpoint = checkpoint
+	if checkpoint != nil && !hasConflict {
+		return nil, fmt.Errorf("missing checkpoint input conflict.json")
+	}
+
 	// The clone: from the bundle, with no hardlinks and no remote, ending at base_sha.
 	bundle := filepath.Join(inputsDir, "repo.bundle")
 	if _, err := os.Stat(bundle); err != nil {
@@ -125,6 +135,17 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 	}
 	if _, err := git(ctx, scratch, nil, nil, "clone", "-q", "--no-hardlinks", "--branch", "base", bundle, rr.Dir); err != nil {
 		return nil, err
+	}
+	worktreeSHA := rr.BaseSHA
+	if checkpoint != nil {
+		if _, err := git(ctx, rr.Dir, nil, nil, "fetch", "--no-tags", bundle, "refs/heads/candidate"); err != nil {
+			return nil, err
+		}
+		head, err := git(ctx, rr.Dir, nil, nil, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+		if err != nil || strings.TrimSpace(string(head)) != checkpoint.CandidateSHA {
+			return nil, fmt.Errorf("bundle candidate does not match checkpoint pin")
+		}
+		worktreeSHA = checkpoint.CandidateSHA
 	}
 	if _, err := git(ctx, rr.Dir, nil, nil, "remote", "remove", "origin"); err != nil {
 		return nil, err
@@ -136,12 +157,14 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 	if got := strings.TrimSpace(string(head)); got != rr.BaseSHA {
 		return nil, fmt.Errorf("the bundle's clone is at %s, not base_sha %s", got, rr.BaseSHA)
 	}
-	trackedState, err := git(ctx, rr.Dir, nil, nil, "ls-tree", "HEAD", "--", ".tillr")
-	if err != nil {
-		return nil, err
-	}
-	if len(trackedState) != 0 {
-		return nil, fmt.Errorf("replay base must not contain tracked .tillr state")
+	for _, sha := range []string{rr.BaseSHA, worktreeSHA} {
+		trackedState, err := git(ctx, rr.Dir, nil, nil, "ls-tree", sha, "--", ".tillr")
+		if err != nil {
+			return nil, err
+		}
+		if len(trackedState) != 0 {
+			return nil, fmt.Errorf("replay commit %s must not contain tracked .tillr state", sha)
+		}
 	}
 	// .tillr is the replay root's own state, never part of the clone's tree.
 	exclude := filepath.Join(rr.Dir, ".git", "info", "exclude")
@@ -172,7 +195,7 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 	if err := os.MkdirAll(rr.LaneDir, 0o755); err != nil {
 		return nil, err
 	}
-	if _, err := git(ctx, rr.Dir, nil, nil, "worktree", "add", "-q", "--detach", rr.Worktree, rr.BaseSHA); err != nil {
+	if _, err := git(ctx, rr.Dir, nil, nil, "worktree", "add", "-q", "--detach", rr.Worktree, worktreeSHA); err != nil {
 		return nil, err
 	}
 	session, err := newSessionID()
@@ -191,6 +214,12 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 			name string
 			body []byte
 		}{"conflict.json", conflict})
+	}
+	if checkpoint != nil {
+		files = append(files, struct {
+			name string
+			body []byte
+		}{checkpointFile, rawCheckpoint})
 	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(rr.LaneDir, f.name), f.body, 0o644); err != nil {

@@ -198,8 +198,22 @@ func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) in
 			return fail(err)
 		}
 		if *check {
-			if _, err := fmt.Fprintf(stdout, "closed-loop manifest sha256:%s: frozen inputs verified\n", plan.Identity()); err != nil {
+			inputs := plan.CheckpointInputs()
+			status := "frozen inputs verified"
+			if len(inputs) != 0 {
+				status = "checkpoint input status"
+			}
+			if _, err := fmt.Fprintf(stdout, "closed-loop manifest sha256:%s: %s\n", plan.Identity(), status); err != nil {
 				return fail(err)
+			}
+			for _, input := range inputs {
+				detail := ""
+				if input.Detail != "" {
+					detail = " (" + input.Detail + ")"
+				}
+				if _, err := fmt.Fprintf(stdout, "%s: %s%s\n", input.Case, input.Status, detail); err != nil {
+					return fail(err)
+				}
 			}
 			return 0
 		}
