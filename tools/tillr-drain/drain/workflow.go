@@ -728,7 +728,7 @@ func (l *Loop) allowsNoChangeDecision(d Decision) bool {
 		allowsPlanNoChange(d.Workflow, stage, d.ItemID, isFork, d.BlockConflict, nil, d.DeskDocument)
 }
 
-func (l *Loop) settleNoChangeNode(ctx context.Context, d Decision, rec run.Record, base string, finding landingOfferFinding) error {
+func (l *Loop) settleNoChangeNode(ctx context.Context, d Decision, rec run.Record, base string, finding landingOfferFinding, artifacts []nodeArtifact) error {
 	stage := d.Workflow.Stages[d.NodeIndex]
 	record := noChangeRecord{
 		ItemID:      d.ItemID,
@@ -779,6 +779,14 @@ func (l *Loop) settleNoChangeNode(ctx context.Context, d Decision, rec run.Recor
 		}
 		if _, err := tx.Exec(`UPDATE node_runs SET outcome='passed' WHERE run_id=?`, rec.RunID); err != nil {
 			return err
+		}
+		for _, a := range artifacts {
+			if _, err := tx.Exec(
+				`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(item_id,attempt,node_id,name) DO NOTHING`,
+				d.ItemID, d.Attempt, stage.ID, rec.RunID, a.Name, a.Type, a.SHA256, a.Location,
+			); err != nil {
+				return err
+			}
 		}
 		if stage.ID == "plan" {
 			for i, st := range d.Workflow.Stages {
@@ -1861,6 +1869,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			var finding landingOfferFinding
 			var findingErr string
+			var artifacts []nodeArtifact
 			if offeredFinding != nil {
 				finding = *offeredFinding
 			} else {
@@ -1870,7 +1879,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				findingErr = fmt.Sprintf("no_change-conflict: %s cannot both record quick way and report no_change", stage.ID)
 			}
 			if findingErr == "" {
-				artifacts, outErr := checkNoChangePlanOutputs(l.cfg.Root, d)
+				var outErr error
+				artifacts, outErr = checkNoChangePlanOutputs(l.cfg.Root, d)
 				if outErr != nil {
 					findingErr = outErr.Error()
 				} else {
@@ -1895,7 +1905,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 				return true, l.markExamined(ctx, d)
 			}
-			if err := l.settleNoChangeNode(ctx, d, rec, base, finding); err != nil {
+			if err := l.settleNoChangeNode(ctx, d, rec, base, finding, artifacts); err != nil {
 				return true, err
 			}
 			report := []byte(log)

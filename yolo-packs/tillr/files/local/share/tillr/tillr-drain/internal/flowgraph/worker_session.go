@@ -77,12 +77,23 @@ func ObjectorSessionReason(c item.Conflict, req *run.Request) string {
 }
 
 func NodeSourceAttempt(r *store.Reader, itemID string, attempt int, node string) (int, error) {
-	source := attempt
-	err := r.QueryRow(`SELECT source_attempt FROM node_reused WHERE item_id=? AND attempt=? AND node_id=?`, itemID, attempt, node).Scan(&source)
-	if errors.Is(err, sql.ErrNoRows) {
-		return attempt, nil
+	cur := attempt
+	seen := map[int]bool{cur: true}
+	for {
+		var next int
+		err := r.QueryRow(`SELECT source_attempt FROM node_reused WHERE item_id=? AND attempt=? AND node_id=?`, itemID, cur, node).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return cur, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+		if next <= 0 || seen[next] {
+			return cur, nil
+		}
+		seen[next] = true
+		cur = next
 	}
-	return source, err
 }
 
 type WorkflowNodeRow struct{ NodeID, RunID, Outcome string }
@@ -122,7 +133,7 @@ func ReturnedNodeSource(r *store.Reader, itemID string, from, before int, node s
 			return 0, false, err
 		}
 		var ran bool
-		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?)`, itemID, source, node).Scan(&ran); err != nil {
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id=? AND attempt=? AND node_id=? AND outcome IN ('passed', 'skipped'))`, itemID, source, node).Scan(&ran); err != nil {
 			return 0, false, err
 		}
 		if ran {

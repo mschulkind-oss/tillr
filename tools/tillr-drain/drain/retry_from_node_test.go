@@ -226,3 +226,47 @@ func TestRetryFromNodePreservesUpstreamCommitOnStage(t *testing.T) {
 		t.Fatalf("recorded ItemBaseSHAFile = %q, want %q", recordedItemBase, itemBaseSHA)
 	}
 }
+
+func TestNodeInputPathsResolvesMultiHopNodeReusedChain(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "pass")
+	wf := &Workflow{
+		Name:    "audible-deliver",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "1_implement_and_render", Kind: "agent", Seat: "build", Access: "write", Outputs: map[string]string{"render_manifest": "json"}},
+			{ID: "4_mechanical_gate", Kind: "agent", Seat: "review", Access: "read_only", Inputs: map[string]string{"render_manifest": "json"}},
+		},
+		Edges: []WorkflowEdge{
+			{From: "1_implement_and_render", FromOutput: "render_manifest", To: "4_mechanical_gate", ToInput: "render_manifest"},
+		},
+	}
+
+	manifestPath := "/tmp/render-manifest.json"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'1_implement_and_render','run-item-a-a1-n1','passed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'1_implement_and_render','run-item-a-a1-n1','render_manifest','json','sha-rm',?)`, manifestPath); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_reused(item_id,attempt,node_id,source_attempt) VALUES('item-a',2,'1_implement_and_render',1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO node_reused(item_id,attempt,node_id,source_attempt) VALUES('item-a',5,'1_implement_and_render',2)`)
+		return err
+	})
+
+	paths, err := l.nodeInputPaths(context.Background(), Decision{
+		ItemID:    "item-a",
+		Attempt:   5,
+		Workflow:  wf,
+		NodeIndex: 1,
+	})
+	if err != nil {
+		t.Fatalf("nodeInputPaths across multi-hop node_reused failed: %v", err)
+	}
+	got := paths["render_manifest"]
+	if len(got) != 1 || got[0].Producer != "1_implement_and_render" || got[0].Path != manifestPath {
+		t.Fatalf("got paths = %+v, want single input from 1_implement_and_render at %q", got, manifestPath)
+	}
+}

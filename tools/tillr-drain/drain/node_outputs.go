@@ -249,7 +249,7 @@ func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]Nod
 						continue
 					}
 				}
-				return fmt.Errorf("node-input-missing: %s.%s from %s.%s: %w", e.To, e.ToInput, e.From, e.FromOutput, err)
+				return fmt.Errorf("node-input-missing: %s.%s from %s.%s (attempt %d, source %d): %w", e.To, e.ToInput, e.From, e.FromOutput, d.Attempt, source, err)
 			}
 			paths[e.ToInput] = append(paths[e.ToInput], NodeInput{Producer: e.From, Path: path})
 		}
