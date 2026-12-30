@@ -560,6 +560,20 @@ shim__git_judge_read_only() {
                 *) shim__git_ro_deny "remote"; return ;;
             esac
             ;;
+        bundle)
+            __gbnd_sub=
+            for __gbnd_a in "$@"; do
+                case $__gbnd_a in
+                    -h | --help) return 0 ;;
+                    -*) ;;
+                    *) __gbnd_sub=$__gbnd_a; break ;;
+                esac
+            done
+            case $__gbnd_sub in
+                list-heads | verify) return 0 ;;
+                *) shim__git_ro_deny "bundle"; return ;;
+            esac
+            ;;
         *)
             shim__git_ro_deny "$__gsub"
             return

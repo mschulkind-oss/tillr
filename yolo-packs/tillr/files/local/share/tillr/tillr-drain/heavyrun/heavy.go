@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
 	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -884,6 +885,11 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			return err
 		}
 		if len(checks) == 0 {
+			if len(r.OnlyRedChecks) == 0 && hasFastOnlyDeclarations(dir) {
+				run.Checks = checks
+				run.Result = checkresult.Aggregate(checkresult.HeavyOrder, nil).Detail
+				return nil
+			}
 			// An empty declaration proves nothing: calling it green would move the pointer over
 			// every landing it never judged.
 			return Externalf("heavy proof judged no checks: the gate program is empty, so there is nothing to prove; %s stays", GreenRef)
@@ -952,6 +958,42 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		return nil
 	})
 	return run, err
+}
+
+// hasFastOnlyDeclarations reports whether dir declares at least one valid check in its
+// checks directory and zero heavy whole-tree checks.
+func hasFastOnlyDeclarations(dir string) bool {
+	configured, err := settings.ReadChecksDir(dir)
+	if err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, filepath.FromSlash(configured)))
+	if err != nil {
+		return false
+	}
+	total := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(configured), entry.Name()))
+		if err != nil {
+			return false
+		}
+		var decl struct {
+			ID    string `json:"id"`
+			Scope string `json:"scope"`
+			Tier  string `json:"tier"`
+		}
+		if err := json.Unmarshal(raw, &decl); err != nil || decl.ID == "" {
+			return false
+		}
+		if decl.Scope == "tree" && decl.Tier == "heavy" {
+			return false
+		}
+		total++
+	}
+	return total > 0
 }
 
 // OneLogged runs one named check at one immutable commit and returns its log when red.

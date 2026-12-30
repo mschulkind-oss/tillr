@@ -38,17 +38,30 @@ shim__cli_judge() {
     if [ "${__cli_tool:-}" = tillr-run ] && [ "${1:-}" = lane-rebase ]; then
         return 0
     fi
-    __cj_root= __cj_store= __cj_end=0
+    for __cj_a in "$@"; do
+        case $__cj_a in
+            --) break ;;
+            -h | --help | --version) return 0 ;;
+        esac
+    done
+    __cj_root= __cj_store= __cj_end=0 __cj_sub= __cj_expect=0
     while [ $# -gt 0 ]; do
         __cj_a=$1
         shift
         [ "$__cj_end" = 1 ] && continue
+        if [ "$__cj_expect" = 1 ]; then
+            __cj_expect=0
+            continue
+        fi
         case $__cj_a in
             --) __cj_end=1 ;;
             --root=*) __cj_root=${__cj_a#--root=} ;;
             --store=*) __cj_store=${__cj_a#--store=} ;;
             --root) __cj_root=${1:-}; [ $# -gt 0 ] && shift ;;
             --store) __cj_store=${1:-}; [ $# -gt 0 ] && shift ;;
+            --format | --config | --policy | -C) __cj_expect=1 ;;
+            -*) ;;
+            *) [ -z "$__cj_sub" ] && __cj_sub=$__cj_a ;;
         esac
     done
     if [ -n "$__cj_store" ]; then
@@ -58,6 +71,22 @@ shim__cli_judge() {
             return
         fi
     fi
+    case ${__cli_tool:-} in
+        tillr)
+            case $__cj_sub in
+                schema | doctor | version | help) return 0 ;;
+            esac
+            ;;
+        tillr-gate)
+            case $__cj_sub in
+                plan | change | list | needs | classify | schema | version | help)
+                    if [ -z "$__cj_root" ] || [ "$(shim_phys "$__cj_root" 1)" != "${TILLR_REPO_ROOT:-}" ]; then
+                        return 0
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
     [ -n "${TILLR_REPO_ROOT:-}" ] || return 0
     if [ -n "$__cj_root" ]; then
         __cj_p=$(shim_phys "$__cj_root" 1)
