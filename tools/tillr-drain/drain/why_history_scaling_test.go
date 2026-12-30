@@ -170,6 +170,40 @@ func seedWhyHistoryStore(t testing.TB, finishedCount int) string {
 			if err := appendEffect(tx, examinationDoneKind, runID, struct{}{}, at.Add(36*time.Second)); err != nil {
 				return err
 			}
+			// Additional event kinds that previously triggered full-table scans in Plan/Why.
+			if _, err := tx.Append(event.Event{
+				Kind: "drain.breaker-triage", ObjectType: "item", ObjectID: &itemID, At: at.Add(37 * time.Second),
+				Payload: []byte(fmt.Sprintf(`{"run_id":%q,"attempt":1,"disposition":"retry_with_brief","diagnosis":"old"}`, runID)),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind: "drain.breaker-triage-invalid", ObjectType: "item", ObjectID: &itemID, At: at.Add(38 * time.Second),
+				Payload: []byte(fmt.Sprintf(`{"run_id":%q,"environment":{"digest":"old"}}`, runID)),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind: auxiliaryAttemptKind, ObjectType: "item", ObjectID: &itemID, At: at.Add(39 * time.Second),
+				Payload: []byte(fmt.Sprintf(`{"family":"split-call","fingerprint":"fp","outcome":"ok","run_id":%q}`, runID)),
+			}); err != nil {
+				return err
+			}
+			if state == StateLanded {
+				if _, err := tx.Append(event.Event{
+					Kind: "land.landing", ObjectType: "item", ObjectID: &itemID, At: at.Add(40 * time.Second),
+					Payload: []byte(fmt.Sprintf(`{"item_id":%q,"run_id":%q,"result":"landed"}`, itemID, runID)),
+				}); err != nil {
+					return err
+				}
+			}
+			judgeRunID := "judge-" + runID
+			if _, err := tx.Append(event.Event{
+				Kind: judgeRequestKind, ObjectType: "run", ObjectID: &judgeRunID, At: at.Add(41 * time.Second),
+				Payload: []byte(fmt.Sprintf(`{"item_id":%q,"writer_run_id":%q}`, itemID, runID)),
+			}); err != nil {
+				return err
+			}
 		}
 
 		// Seed 3 identical open items (ready, blocked, and held).
@@ -328,6 +362,23 @@ func TestWhyDoesNotScaleWithFinishedHistory(t *testing.T) {
 	}
 	if largeEv > smallEv {
 		t.Errorf("EventRowsRead grew with finished history: small=%d large=%d", smallEv, largeEv)
+	}
+}
+
+func TestWhyBoundedSubsecondOnLargeEventHistory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("large-history scaling test skipped in -short")
+	}
+	largePath := seedWhyHistoryStore(t, 1000)
+	start := time.Now()
+	ans, q, rows, ev := measureWhy(t, largePath)
+	elapsed := time.Since(start)
+	t.Logf("why large(1000 finished, ~19k events): elapsed=%s queries=%d sqlRows=%d eventRows=%d open=%d", elapsed, q, rows, ev, len(ans.Rows))
+	if len(ans.Rows) != 3 {
+		t.Fatalf("rows len = %d, want 3", len(ans.Rows))
+	}
+	if elapsed > time.Second {
+		t.Errorf("Why took %s on 1000 finished items, want < 1s", elapsed)
 	}
 }
 

@@ -105,13 +105,14 @@ func queryOfferedForSeqs(r *store.Reader, seqs []int64) (map[int64]bool, error) 
 			end = len(seqs)
 		}
 		batch := seqs[start:end]
-		args := make([]any, 0, 1+len(batch))
-		args = append(args, callOfferedKind)
+		args := make([]any, 0, len(batch))
 		for _, seq := range batch {
 			args = append(args, seq)
 		}
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT json_extract(payload,'$.terminal_seq') FROM events WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.terminal_seq') IN (`+placeholders+`)`, args...)
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+		rows, err := r.Query(`WITH want(seq) AS (VALUES `+values+`)
+			SELECT json_extract(e.payload,'$.terminal_seq') FROM want
+			CROSS JOIN events e ON e.kind='call.offered' AND json_valid(e.payload) AND json_extract(e.payload,'$.terminal_seq') = want.seq`, args...)
 		if err != nil {
 			return nil, err
 		}

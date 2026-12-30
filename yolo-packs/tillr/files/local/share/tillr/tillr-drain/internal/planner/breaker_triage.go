@@ -98,24 +98,65 @@ func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]
 	defer rows.Close()
 	valid := map[string]BreakerTriage{}
 	invalid := map[string][]BreakerInvalid{}
+	if err := scanBreakerLedgerRows(rows, valid, invalid); err != nil {
+		return nil, nil, err
+	}
+	return valid, invalid, nil
+}
+
+// ReadBreakerLedgerForItems reads mechanic history scoped to itemIDs via events_by_object.
+func ReadBreakerLedgerForItems(r *store.Reader, itemIDs []string) (map[string]BreakerTriage, map[string][]BreakerInvalid, error) {
+	valid := map[string]BreakerTriage{}
+	invalid := map[string][]BreakerInvalid{}
+	if len(itemIDs) == 0 {
+		return valid, invalid, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := min(start+chunk, len(itemIDs))
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch)+2)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, BreakerTriageKind, BreakerTriageInvalidKind)
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT seq, ts, kind, object_id, payload FROM events WHERE object_id IN (`+placeholders+`) AND kind IN (?, ?) ORDER BY seq`, args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		err = scanBreakerLedgerRows(rows, valid, invalid)
+		rows.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return valid, invalid, nil
+}
+
+func scanBreakerLedgerRows(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}, valid map[string]BreakerTriage, invalid map[string][]BreakerInvalid) error {
 	for rows.Next() {
 		var seq int64
 		var atRaw any
 		var kind, id, raw string
 		if err := rows.Scan(&seq, &atRaw, &kind, &id, &raw); err != nil {
-			return nil, nil, err
+			return err
 		}
 		if kind == BreakerTriageInvalidKind {
 			var t BreakerTriageInvalid
 			if err := json.Unmarshal([]byte(raw), &t); err != nil {
-				return nil, nil, err
+				return err
 			}
 			invalid[id] = append(invalid[id], BreakerInvalid{RunID: t.RunID, Environment: t.Environment})
 			continue
 		}
 		var t BreakerTriage
 		if err := json.Unmarshal([]byte(raw), &t); err != nil {
-			return nil, nil, err
+			return err
 		}
 		if isLegacyNoVerdict(t) {
 			invalid[id] = append(invalid[id], BreakerInvalid{RunID: t.RunID})
@@ -123,12 +164,12 @@ func ReadBreakerLedger(r *store.Reader) (map[string]BreakerTriage, map[string][]
 		}
 		atMS, err := runhistory.ParseTimestampMS(atRaw)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		t.EventSeq, t.EventAtMS = seq, atMS
 		valid[id] = t
 	}
-	return valid, invalid, rows.Err()
+	return rows.Err()
 }
 
 // ValidBreakerTriageRecorded reports whether an item already has a valid, spent mechanic verdict.

@@ -274,7 +274,7 @@ func ReadPriorRunsWith(
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
-	return readPriorRunsCommon(r, nil, judged, endings, finishPayloads, interrupted, restaged, repeated, outcomes, latestFinished, designTransportErr)
+	return readPriorRunsCommon(r, nil, nil, judged, endings, finishPayloads, interrupted, restaged, repeated, outcomes, latestFinished, designTransportErr)
 }
 
 // ReadPriorRunsForItems reads prior runs scoped to itemIDs and runIDs.
@@ -300,12 +300,12 @@ func ReadPriorRunsForItems(
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}
-	return readPriorRunsCommon(r, itemIDs, judged, endings, finishPayloads, interrupted, restaged, repeated, outcomes, latestFinished, designTransportErr)
+	return readPriorRunsCommon(r, itemIDs, runIDs, judged, endings, finishPayloads, interrupted, restaged, repeated, outcomes, latestFinished, designTransportErr)
 }
 
 func readPriorRunsCommon(
 	r *store.Reader,
-	itemIDs []string,
+	itemIDs, runIDs []string,
 	judged map[string]bool,
 	endings map[string]int64,
 	finishPayloads map[string][]byte,
@@ -320,7 +320,15 @@ func readPriorRunsCommon(
 		closes, saved bool
 	}
 	postGateReaders := map[string]bool{}
-	judgeRequests, err := r.EventsOfKind(0, "drain.judge.request")
+	var judgeRequests []event.Event
+	var err error
+	if len(itemIDs) > 0 {
+		if len(runIDs) > 0 {
+			judgeRequests, err = r.EventsForObjects(0, runIDs, "drain.judge.request")
+		}
+	} else {
+		judgeRequests, err = r.EventsOfKind(0, "drain.judge.request")
+	}
 	if err != nil {
 		return nil, storelog.ReadFailure(err)
 	}

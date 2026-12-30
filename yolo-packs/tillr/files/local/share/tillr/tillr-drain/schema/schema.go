@@ -157,7 +157,15 @@ CREATE INDEX IF NOT EXISTS events_drain_lane_history ON events(json_extract(payl
 CREATE INDEX IF NOT EXISTS events_node_advanced_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.node-advanced' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_graph_changed_item ON events(json_extract(payload, '$.decision.item_id')) WHERE kind = 'drain.graph-changed' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_drain_refusal_item ON events(json_extract(payload, '$.item_id')) WHERE kind = 'drain.refusal' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_drain_refusal_writer ON events(json_extract(payload, '$.writer_run_id')) WHERE kind = 'drain.refusal' AND json_valid(payload);
 CREATE INDEX IF NOT EXISTS events_run_allocate_run ON events(json_extract(payload, '$.run_id')) WHERE kind = 'run.allocate' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_run_allocate_item ON events(json_extract(payload, '$.item_id'), seq) WHERE kind = 'run.allocate' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_run_finish_item ON events(json_extract(payload, '$.item_id'), seq) WHERE kind = 'run.finish' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_land_landing_item ON events(COALESCE(NULLIF(json_extract(payload, '$.item_id'), ''), CASE WHEN object_type = 'item' THEN object_id ELSE '' END), seq DESC)
+ WHERE kind = 'land.landing' AND json_valid(payload) AND json_extract(payload, '$.result') = 'landed';
+CREATE INDEX IF NOT EXISTS events_judge_request_item ON events(json_extract(payload, '$.item_id')) WHERE kind = 'drain.judge.request' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_judge_request_writer ON events(json_extract(payload, '$.writer_run_id')) WHERE kind = 'drain.judge.request' AND json_valid(payload);
+CREATE INDEX IF NOT EXISTS events_call_offered_terminal_seq ON events(json_extract(payload, '$.terminal_seq')) WHERE kind = 'call.offered' AND json_valid(payload) AND json_extract(payload, '$.terminal_seq') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_boundary_dirty ON events(seq) WHERE kind = 'boundary.check' AND json_valid(payload) AND json_extract(payload, '$.clean') = 0;
 `); err != nil {
 		panic(err)

@@ -810,7 +810,7 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
-		breakerTriages, breakerInvalid, err = ReadBreakerLedger(r)
+		breakerTriages, breakerInvalid, err = ReadBreakerLedgerForItems(r, openItemIDs)
 		if err != nil {
 			return storelog.ReadFailure(err)
 		}
@@ -3955,36 +3955,54 @@ func readAuxiliaryAttemptCounts(r *store.Reader, itemIDs []string) (map[string]m
 		want[id] = true
 		out[id] = map[string]int{}
 	}
-	rows, err := r.Query(`SELECT e.object_id, e.payload FROM events e
- WHERE e.kind=? AND json_valid(e.payload)
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := min(start+chunk, len(itemIDs))
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, AuxiliaryAttemptKind)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, runhistory.RunRecoveryGrantKind)
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT e.object_id, e.payload FROM events e
+ WHERE e.kind=? AND e.object_id IN (`+placeholders+`) AND json_valid(e.payload)
  AND e.seq > COALESCE((SELECT MAX(reset.seq) FROM events reset
    WHERE reset.object_type='item' AND reset.object_id=e.object_id
      AND (reset.kind IN ('drain.retry', ?) OR (reset.kind='drain.retry.design'
        AND COALESCE(json_extract(reset.payload,'$.requested_by'),'')<>'design'))),0)
- ORDER BY e.seq`, AuxiliaryAttemptKind, runhistory.RunRecoveryGrantKind)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var itemID, raw string
-		if err := rows.Scan(&itemID, &raw); err != nil {
+ ORDER BY e.seq`, args...)
+		if err != nil {
 			return nil, err
 		}
-		if !want[itemID] {
-			continue
+		for rows.Next() {
+			var itemID, raw string
+			if err := rows.Scan(&itemID, &raw); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !want[itemID] {
+				continue
+			}
+			var a struct {
+				Family      string `json:"family"`
+				Fingerprint string `json:"fingerprint"`
+				Outcome     string `json:"outcome"`
+			}
+			if err := json.Unmarshal([]byte(raw), &a); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[itemID][a.Family+"\x00"+a.Fingerprint+"\x00"+a.Outcome]++
 		}
-		var a struct {
-			Family      string `json:"family"`
-			Fingerprint string `json:"fingerprint"`
-			Outcome     string `json:"outcome"`
-		}
-		if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		out[itemID][a.Family+"\x00"+a.Fingerprint+"\x00"+a.Outcome]++
+		rows.Close()
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (p *planner) decide(item ItemRow, edges []itemEdge) Decision {
@@ -6734,33 +6752,41 @@ func readSplitCallDesignAttempts(r *store.Reader, itemIDs []string) (map[string]
 		}
 		rows.Close()
 	}
-	rows, err := r.Query(`SELECT object_id, json_extract(payload,'$.run_id') FROM events
-		WHERE kind=? AND json_valid(payload) AND json_extract(payload,'$.family')='split-call'
-		AND COALESCE(json_extract(payload,'$.run_id'),'') <> ''`, AuxiliaryAttemptKind)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	want := make(map[string]bool, len(itemIDs))
-	for _, id := range itemIDs {
-		want[id] = true
-	}
-	for rows.Next() {
-		var itemID, runID string
-		if err := rows.Scan(&itemID, &runID); err != nil {
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := min(start+chunk, len(itemIDs))
+		batch := itemIDs[start:end]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, AuxiliaryAttemptKind)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT object_id, json_extract(payload,'$.run_id') FROM events
+			WHERE kind=? AND object_id IN (`+placeholders+`) AND json_valid(payload) AND json_extract(payload,'$.family')='split-call'
+			AND COALESCE(json_extract(payload,'$.run_id'),'') <> ''`, args...)
+		if err != nil {
 			return nil, err
 		}
-		if !want[itemID] {
-			continue
-		}
-		if attempt := drainmodel.AttemptFromRunID(itemID, runID); attempt > 0 {
-			if out[itemID] == nil {
-				out[itemID] = map[int]bool{}
+		for rows.Next() {
+			var itemID, runID string
+			if err := rows.Scan(&itemID, &runID); err != nil {
+				rows.Close()
+				return nil, err
 			}
-			out[itemID][attempt] = true
+			if attempt := drainmodel.AttemptFromRunID(itemID, runID); attempt > 0 {
+				if out[itemID] == nil {
+					out[itemID] = map[int]bool{}
+				}
+				out[itemID][attempt] = true
+			}
 		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
@@ -6768,38 +6794,48 @@ func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]i
 	if len(itemIDs) == 0 {
 		return out, nil
 	}
-	want := make(map[string]bool, len(itemIDs))
-	for _, id := range itemIDs {
-		want[id] = true
-	}
-	rows, err := r.Query(`SELECT seq, COALESCE(NULLIF(json_extract(payload, '$.item_id'), ''), CASE WHEN object_type = 'item' THEN object_id ELSE '' END), COALESCE(json_extract(payload, '$.run_id'), '') FROM events WHERE kind = 'land.landing' AND json_valid(payload) AND json_extract(payload, '$.result') = 'landed' ORDER BY seq DESC`)
-	if err != nil {
-		return nil, err
-	}
 	type landedRef struct {
 		seq   int64
 		runID string
 	}
 	latest := map[string]landedRef{}
-	for rows.Next() {
-		var seq int64
-		var itemID, runID string
-		if err := rows.Scan(&seq, &itemID, &runID); err != nil {
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := min(start+chunk, len(itemIDs))
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+		rows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+			SELECT e.seq, want.id, COALESCE(json_extract(e.payload, '$.run_id'), '')
+			FROM want
+			CROSS JOIN events e ON e.kind = 'land.landing'
+			  AND json_valid(e.payload)
+			  AND json_extract(e.payload, '$.result') = 'landed'
+			  AND COALESCE(NULLIF(json_extract(e.payload, '$.item_id'), ''), CASE WHEN e.object_type = 'item' THEN e.object_id ELSE '' END) = want.id
+			ORDER BY e.seq DESC`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var seq int64
+			var itemID, runID string
+			if err := rows.Scan(&seq, &itemID, &runID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if prev, seen := latest[itemID]; !seen || seq > prev.seq {
+				latest[itemID] = landedRef{seq: seq, runID: runID}
+			}
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if itemID == "" || !want[itemID] {
-			continue
-		}
-		if _, seen := latest[itemID]; !seen {
-			latest[itemID] = landedRef{seq: seq, runID: runID}
-		}
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, err
 	}
-	rows.Close()
 
 	for itemID, ref := range latest {
 		if n := drainmodel.AttemptFromRunID(itemID, ref.runID); n > 0 {
@@ -6807,7 +6843,7 @@ func readLandedAttemptsForItems(r *store.Reader, itemIDs []string) (map[string]i
 			continue
 		}
 		var allocAttempt int
-		if err := r.QueryRow(`SELECT COALESCE(MAX(CAST(json_extract(payload, '$.attempt') AS INTEGER)), 0) FROM events WHERE kind = ? AND json_valid(payload) AND json_extract(payload, '$.item_id') = ? AND seq < ?`, run.AllocateKind, itemID, ref.seq).Scan(&allocAttempt); err != nil {
+		if err := r.QueryRow(`SELECT COALESCE(MAX(CAST(json_extract(payload, '$.attempt') AS INTEGER)), 0) FROM events WHERE kind = 'run.allocate' AND json_valid(payload) AND json_extract(payload, '$.item_id') = ? AND seq < ?`, itemID, ref.seq).Scan(&allocAttempt); err != nil {
 			return nil, err
 		}
 		if allocAttempt > 0 {
@@ -7082,10 +7118,10 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 			}
 			jRefRows.Close()
 
-			jArgs := make([]any, 0, 1+len(batch))
-			jArgs = append(jArgs, judgeRequestKind)
-			jArgs = append(jArgs, args...)
-			jRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.item_id') IN (`+placeholders+`)`, jArgs...)
+			jRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+				SELECT e.object_id FROM want
+				CROSS JOIN events e ON e.kind='drain.judge.request' AND json_valid(e.payload) AND json_extract(e.payload,'$.item_id') = want.id
+				WHERE e.object_type='run'`, args...)
 			if err != nil {
 				return nil, err
 			}
@@ -7137,17 +7173,17 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 				end = len(baseRunIDs)
 			}
 			batch := baseRunIDs[start:end]
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
 			wBatchArgs := make([]any, len(batch))
 			for i, id := range batch {
 				wBatchArgs[i] = id
 			}
+			values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
 			// Refusals with item_id were already matched above via events_drain_refusal_item.
-			// Probe only item_id-less refusals (NULL or '') via the same partial index.
-			wRefRows, err := r.Query(`WITH want(v) AS (VALUES (NULL), (''))
+			// Probe only item_id-less refusals (NULL or '') via events_drain_refusal_writer.
+			wRefRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
 				SELECT e.object_id FROM want
-				CROSS JOIN events e ON e.kind='drain.refusal' AND json_valid(e.payload) AND json_extract(e.payload,'$.item_id') IS want.v
-				WHERE e.object_type='run' AND json_extract(e.payload,'$.writer_run_id') IN (`+placeholders+`)`, wBatchArgs...)
+				CROSS JOIN events e ON e.kind='drain.refusal' AND json_valid(e.payload) AND json_extract(e.payload,'$.writer_run_id') = want.id
+				WHERE e.object_type='run' AND COALESCE(json_extract(e.payload,'$.item_id'), '') = ''`, wBatchArgs...)
 			if err != nil {
 				return nil, err
 			}
@@ -7167,10 +7203,10 @@ func readScopedRunIDs(r *store.Reader, itemIDs []string, dispatchOnly bool) ([]s
 			}
 			wRefRows.Close()
 
-			wArgs := make([]any, 0, 1+len(batch))
-			wArgs = append(wArgs, judgeRequestKind)
-			wArgs = append(wArgs, wBatchArgs...)
-			wRows, err := r.Query(`SELECT object_id FROM events WHERE kind=? AND object_type='run' AND json_valid(payload) AND json_extract(payload,'$.writer_run_id') IN (`+placeholders+`)`, wArgs...)
+			wRows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+				SELECT e.object_id FROM want
+				CROSS JOIN events e ON e.kind='drain.judge.request' AND json_valid(e.payload) AND json_extract(e.payload,'$.writer_run_id') = want.id
+				WHERE e.object_type='run'`, wBatchArgs...)
 			if err != nil {
 				return nil, err
 			}
@@ -9203,41 +9239,40 @@ func latestItemRunEventSeqs(r *store.Reader, itemIDs []string) (map[string]int64
 		batch := itemIDs[start:end]
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
 
-		args := make([]any, 0, len(batch)+2)
-		args = append(args, run.AllocateKind, run.FinishKind)
-		for _, id := range batch {
-			args = append(args, id)
-		}
-		rows, err := r.Query(`SELECT json_extract(payload, '$.item_id'), MAX(seq)
- FROM events
- WHERE kind IN (?, ?)
-  AND json_valid(payload)
-  AND json_extract(payload, '$.item_id') IN (`+placeholders+`)
- GROUP BY json_extract(payload, '$.item_id')`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var itemID string
-			var seq int64
-			if err := rows.Scan(&itemID, &seq); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if seq > seqs[itemID] {
-				seqs[itemID] = seq
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-
 		runArgs := make([]any, len(batch))
 		for i, id := range batch {
 			runArgs[i] = id
 		}
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+		for _, kindLiteral := range []string{`'run.allocate'`, `'run.finish'`} {
+			rows, err := r.Query(`WITH want(id) AS (VALUES `+values+`)
+				SELECT want.id, MAX(e.seq)
+				FROM want
+				CROSS JOIN events e ON e.kind = `+kindLiteral+`
+				  AND json_valid(e.payload)
+				  AND json_extract(e.payload, '$.item_id') = want.id
+				GROUP BY want.id`, runArgs...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var itemID string
+				var seq int64
+				if err := rows.Scan(&itemID, &seq); err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if seq > seqs[itemID] {
+					seqs[itemID] = seq
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+
 		rRows, err := r.Query(`SELECT item_id, COALESCE(MAX(event_seq), 0)
  FROM runs
  WHERE item_id IN (`+placeholders+`)
