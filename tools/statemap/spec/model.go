@@ -28,6 +28,33 @@ type Machine struct {
 	Subsystems  []Subsystem
 	Transitions []Transition
 	Actors      []ActorDecl
+	Strict      bool
+	Slots       []SlotDecl
+}
+
+// SlotDecl declares a machine-scoped child slot that this machine spawns and awaits.
+type SlotDecl struct {
+	Line     int
+	Name     string
+	Machine  string
+	Entry    string
+	Outcomes []string
+	Deadline string
+}
+
+// SpawnSpec names the child machine, entry state and slot that a transition admits.
+type SpawnSpec struct {
+	Line    int
+	Machine string
+	Entry   string
+	Slot    string
+}
+
+// AwaitSpec names the slot and the outcomes that an outcome edge observes.
+type AwaitSpec struct {
+	Line     int
+	Slot     string
+	Outcomes []string
 }
 
 // ErrorClass declares a machine-scoped error and its escalation metadata.
@@ -122,6 +149,7 @@ type State struct {
 	Owner       string
 	Timeout     string
 	Escalate    string
+	Awaits      string
 	Role        StateRole
 	Rationale   string
 }
@@ -157,7 +185,11 @@ type BoundedSpec struct {
 	Max            int
 	Escalate       string
 	EscalateEffect string
+	Scope          string
 }
+
+// BoundScopeEpisode marks a bound that restart, polling, and re-entry do not reset.
+const BoundScopeEpisode = "episode"
 
 // Transition declares a directed edge from one state to another on an event.
 type Transition struct {
@@ -174,6 +206,8 @@ type Transition struct {
 	Actor     string
 	Trigger   Trigger
 	Admission string
+	Spawns    *SpawnSpec
+	Awaits    *AwaitSpec
 	Code      string
 	Rationale string
 }

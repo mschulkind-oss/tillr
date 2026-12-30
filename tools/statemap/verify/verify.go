@@ -154,6 +154,8 @@ func Run(opts Options) (Result, error) {
 	hasDocsRefDir := dirExists(filepath.Join(root, "docs", "reference"))
 
 	var findings []Finding
+	var canonical []*spec.Machine
+	specByFile := make(map[string]string, len(specList))
 	for _, rel := range specList {
 		sc := specConfigs[rel]
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -165,6 +167,8 @@ func Run(opts Options) (Result, error) {
 			})
 			continue
 		}
+		canonical = append(canonical, m)
+		specByFile[m.File] = rel
 		res := check.CheckWithOptions(m, check.Options{Liveness: opts.Liveness || cfg.Liveness})
 		if !res.OK {
 			for _, d := range res.Diagnostics {
@@ -284,6 +288,14 @@ func Run(opts Options) (Result, error) {
 				})
 			}
 		}
+	}
+
+	for _, d := range check.CheckComposition(canonical) {
+		spec := specByFile[d.File]
+		if spec == "" {
+			spec = d.File
+		}
+		findings = append(findings, Finding{Spec: spec, Message: d.String()})
 	}
 
 	sort.Slice(findings, func(i, j int) bool {

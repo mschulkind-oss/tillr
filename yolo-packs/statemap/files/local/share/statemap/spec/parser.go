@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -158,6 +159,10 @@ func (p *parser) parse() error {
 			if err := p.parseActor(ln); err != nil {
 				return err
 			}
+		case "slot":
+			if err := p.parseSlot(ln); err != nil {
+				return err
+			}
 		case "from":
 			tr, err := p.parseTransition(ln, "", 0)
 			if err != nil {
@@ -204,6 +209,15 @@ func (p *parser) parseMachineBody() error {
 			p.idx++
 			text := p.parseRationaleBlock(ln.indent, rest)
 			p.m.Rationale = joinProse(p.m.Rationale, text)
+		case "strict":
+			if rest != "" {
+				return p.errf(ln.num, "strict takes no arguments")
+			}
+			if p.m.Storage != nil {
+				return p.errf(ln.num, "strict conflicts with storage")
+			}
+			p.m.Strict = true
+			p.idx++
 		default:
 			return p.errf(ln.num, "unknown machine attribute %q", kw)
 		}
@@ -418,6 +432,11 @@ func applyStateAttr(st *State, tok string) error {
 		st.Timeout = v
 	case "escalate":
 		st.Escalate = v
+	case "awaits":
+		if !isIdentifier(v) {
+			return fmt.Errorf("invalid awaits attribute %q", tok)
+		}
+		st.Awaits = v
 	case "role":
 		role, known := ParseRole(v)
 		if !known {
@@ -734,6 +753,20 @@ func (p *parser) parseTransition(header rawLine, subsystem string, headerIndent 
 			}
 			tr.Trigger = trig
 			p.idx++
+		case "spawns":
+			sp, err := parseSpawns(ln.num, rest)
+			if err != nil {
+				return Transition{}, err
+			}
+			tr.Spawns = sp
+			p.idx++
+		case "awaits":
+			aw, err := parseAwaits(ln.num, rest)
+			if err != nil {
+				return Transition{}, err
+			}
+			tr.Awaits = aw
+			p.idx++
 		case "admission":
 			if rest != AdmissionCommitted && rest != AdmissionFailed {
 				return Transition{}, p.errf(ln.num, "admission must be %q or %q, not %q", AdmissionCommitted, AdmissionFailed, rest)
@@ -799,6 +832,11 @@ func parseBounded(line int, rest, file string) (*BoundedSpec, error) {
 				return nil, &ParseError{File: file, Line: line, Message: "bounded escalate_effect requires a value"}
 			}
 			b.EscalateEffect = v
+		case "scope":
+			if v != BoundScopeEpisode {
+				return nil, &ParseError{File: file, Line: line, Message: fmt.Sprintf("bounded scope must be %q, not %q", BoundScopeEpisode, v)}
+			}
+			b.Scope = v
 		default:
 			return nil, &ParseError{File: file, Line: line, Message: fmt.Sprintf("unknown bounded attribute %q", tok)}
 		}
@@ -905,4 +943,126 @@ func unquoteIfQuoted(s string) string {
 		}
 	}
 	return s
+}
+
+// parseSlot reads a top-level `slot <name> machine=<m> entry=<s> [outcomes=...] [deadline=<d>]` line.
+func (p *parser) parseSlot(header rawLine) error {
+	tokens := strings.Fields(header.trimmed)
+	if len(tokens) < 3 || !isIdentifier(tokens[1]) {
+		return p.errf(header.num, "slot requires a name, machine= and entry=")
+	}
+	sd := SlotDecl{Line: header.num, Name: tokens[1]}
+	seen := map[string]bool{}
+	for _, tok := range tokens[2:] {
+		k, v, ok := strings.Cut(tok, "=")
+		if !ok || v == "" {
+			return p.errf(header.num, "invalid slot attribute %q", tok)
+		}
+		if seen[k] {
+			return p.errf(header.num, "repeated slot attribute %q", k)
+		}
+		seen[k] = true
+		switch k {
+		case "machine":
+			sd.Machine = v
+		case "entry":
+			sd.Entry = v
+		case "outcomes":
+			outs, err := parseOutcomeList(v)
+			if err != nil {
+				return p.errf(header.num, "%s", err.Error())
+			}
+			sd.Outcomes = outs
+		case "deadline":
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				return p.errf(header.num, "slot deadline must be a positive duration, not %q", v)
+			}
+			sd.Deadline = v
+		default:
+			return p.errf(header.num, "unknown slot attribute %q", k)
+		}
+	}
+	if sd.Machine == "" || sd.Entry == "" {
+		return p.errf(header.num, "slot requires machine= and entry=")
+	}
+	p.m.Slots = append(p.m.Slots, sd)
+	p.idx++
+	return nil
+}
+
+// parseSpawns reads `spawns <machine> entry=<state> slot=<slot>`.
+func parseSpawns(line int, rest string) (*SpawnSpec, error) {
+	tokens := strings.Fields(rest)
+	if len(tokens) != 3 || !isIdentifier(tokens[0]) {
+		return nil, &ParseError{Line: line, Message: "spawns requires <machine> entry=<state> slot=<slot>"}
+	}
+	sp := &SpawnSpec{Line: line, Machine: tokens[0]}
+	for _, tok := range tokens[1:] {
+		k, v, ok := strings.Cut(tok, "=")
+		if !ok || v == "" {
+			return nil, &ParseError{Line: line, Message: fmt.Sprintf("invalid spawns attribute %q", tok)}
+		}
+		switch k {
+		case "entry":
+			sp.Entry = v
+		case "slot":
+			sp.Slot = v
+		default:
+			return nil, &ParseError{Line: line, Message: fmt.Sprintf("unknown spawns attribute %q", tok)}
+		}
+	}
+	if sp.Entry == "" || sp.Slot == "" {
+		return nil, &ParseError{Line: line, Message: "spawns requires entry= and slot="}
+	}
+	return sp, nil
+}
+
+// parseAwaits reads `awaits <slot> outcome=<o1[,o2,...]>`.
+func parseAwaits(line int, rest string) (*AwaitSpec, error) {
+	tokens := strings.Fields(rest)
+	if len(tokens) != 2 || !isIdentifier(tokens[0]) {
+		return nil, &ParseError{Line: line, Message: "awaits requires <slot> outcome=<o1[,o2,...]>"}
+	}
+	k, v, ok := strings.Cut(tokens[1], "=")
+	if !ok || k != "outcome" {
+		return nil, &ParseError{Line: line, Message: fmt.Sprintf("invalid awaits attribute %q", tokens[1])}
+	}
+	outs, err := parseOutcomeList(v)
+	if err != nil {
+		return nil, &ParseError{Line: line, Message: err.Error()}
+	}
+	return &AwaitSpec{Line: line, Slot: tokens[0], Outcomes: outs}, nil
+}
+
+// parseOutcomeList splits a comma-separated list of distinct outcome tokens.
+func parseOutcomeList(v string) ([]string, error) {
+	var outs []string
+	seen := map[string]bool{}
+	for _, o := range strings.Split(v, ",") {
+		if !isOutcomeToken(o) {
+			return nil, fmt.Errorf("invalid outcome %q", o)
+		}
+		if seen[o] {
+			return nil, fmt.Errorf("duplicate outcome %q", o)
+		}
+		seen[o] = true
+		outs = append(outs, o)
+	}
+	return outs, nil
+}
+
+// isOutcomeToken reports whether s is an observation outcome: an identifier that may contain dashes.
+func isOutcomeToken(s string) bool {
+	if s == "" || !(s[0] == '_' || s[0] >= 'A' && s[0] <= 'Z' || s[0] >= 'a' && s[0] <= 'z') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c == '_' || c == '-' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
 }

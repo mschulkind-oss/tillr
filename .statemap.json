@@ -1,5 +1,6 @@
 {
   "discover": true,
+  "exclude": ["yolo-packs/"],
   "specs": [
     {
       "spec": "tools/tillr-drain/internal/checkloop/check-round.sm",
