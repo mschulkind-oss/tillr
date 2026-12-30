@@ -1368,50 +1368,19 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		if details != nil {
 			p.RetryLaneWait = make(map[string]bool)
 		}
-		// Release lanes held only by candidate-less pending work whose transient fault is
-		// superseded by an active drain.retry authorization, so the retry can re-claim them.
+		// Release lanes held only by candidate-less pending work that is superseded by an
+		// active drain.retry authorization, so the retry can re-claim them.
 		supersededWork := map[string]bool{}
 		for _, it := range items {
-			fault, faulted := faults[it.ItemID]
-			if !faulted || p.finished(it.State) {
-				continue
-			}
-			curState := holdlifecycle.ClassifyFaultState(fault.Reason)
-			if curState != holdlifecycle.StateTransientFaultHeld {
-				continue
-			}
 			work := works[it.ItemID]
-			if work == nil || work.Done || work.Candidate != nil || work.BoundaryFailed || work.Decision.RunRequest == nil {
+			if work == nil || work.Done {
 				continue
 			}
-			retry := p.retryFor(it.ItemID)
-			if retry == nil {
-				continue
-			}
-			res, stepErr := holdlifecycle.Step(context.Background(), curState, holdlifecycle.EventEvaluatePlan, holdlifecycle.EvaluatePlanInput{
-				ItemID:             it.ItemID,
-				Finished:           false,
-				FaultReason:        fault.Reason,
-				FaultRunID:         fault.RunID,
-				HoldEnabled:        true,
-				HasRetry:           true,
-				RetryID:            retry.retryID,
-				SupersedesRunID:    retry.SupersedesRunID,
-				RetryRefusal:       retry.Refusal,
-				HasWork:            true,
-				WorkDone:           work.Done,
-				WorkHasCandidate:   work.Candidate != nil,
-				WorkBoundaryFailed: work.BoundaryFailed,
-				WorkRunID:          work.Decision.RunRequest.RunID,
-			}, holdlifecycle.DefaultHandlers{})
+			_, _, _, workSuperseded, stepErr := p.evalItemFaultAndWorkSuperseded(it, faults, work, def)
 			if stepErr != nil {
-				return nil, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", it.ItemID, stepErr)
+				return nil, stepErr
 			}
-			out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput)
-			if !ok {
-				return nil, fmt.Errorf("planning %s: evaluating fault lifecycle returned output type %T", it.ItemID, res.Output)
-			}
-			if out.WorkSuperseded {
+			if workSuperseded {
 				supersededWork[it.ItemID] = true
 			}
 		}
@@ -1779,6 +1748,57 @@ func (p *planner) reserveDrainingWork(items []ItemRow, edges map[string][]itemEd
 
 // planItems decides every item in order with the planner's lane state, and answers the
 // decisions and, for each lane a dispatch or retry took, the item that took it.
+func (p *planner) evalItemFaultAndWorkSuperseded(it ItemRow, faults map[string]runhistory.ItemFault, work *PendingWork, def definition.Definition) (fault runhistory.ItemFault, faultSuperseded, faultHeld, workSuperseded bool, err error) {
+	fault, faulted := faults[it.ItemID]
+	var faultRetry *retry
+	if faulted && !p.finished(it.State) && (isTransientRetryFault(fault.Reason) || supersededByRetry[fault.Reason]) {
+		faultRetry = p.retryFor(it.ItemID)
+	}
+	var planEval holdlifecycle.EvaluatePlanOutput
+	if faulted && !p.finished(it.State) {
+		in := holdlifecycle.EvaluatePlanInput{
+			ItemID:      it.ItemID,
+			Finished:    false,
+			FaultReason: fault.Reason,
+			FaultRunID:  fault.RunID,
+			HoldEnabled: docintake.HoldEnabled(def, fault.Reason),
+		}
+		if faultRetry != nil {
+			in.HasRetry = true
+			in.RetryID = faultRetry.retryID
+			in.SupersedesRunID = faultRetry.SupersedesRunID
+			in.RetryRefusal = faultRetry.Refusal
+		}
+		if work != nil {
+			in.HasWork = true
+			in.WorkDone = work.Done
+			in.WorkHasCandidate = work.Candidate != nil
+			in.WorkBoundaryFailed = work.BoundaryFailed
+			if work.Decision.RunRequest != nil {
+				in.WorkRunID = work.Decision.RunRequest.RunID
+			}
+		}
+		res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
+		if stepErr != nil {
+			return fault, false, false, false, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", it.ItemID, stepErr)
+		}
+		out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput)
+		if !ok {
+			return fault, false, false, false, fmt.Errorf("planning %s: evaluating fault lifecycle returned output type %T", it.ItemID, res.Output)
+		}
+		planEval = out
+	}
+	faultSuperseded = faulted && planEval.FaultSuperseded
+	faultHeld = faulted && !faultSuperseded && !p.finished(it.State) && docintake.HoldEnabled(def, fault.Reason)
+	workSuperseded = faultSuperseded && planEval.WorkSuperseded
+	if !workSuperseded && !faultHeld && work != nil && !work.Done && work.Ready && work.Candidate == nil && !p.finished(it.State) {
+		if retry := p.retryFor(it.ItemID); retry != nil && retry.Refusal == "" {
+			workSuperseded = true
+		}
+	}
+	return fault, faultSuperseded, faultHeld, workSuperseded, nil
+}
+
 func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[string][]itemEdge, faults map[string]runhistory.ItemFault, works map[string]*PendingWork, inputs map[string]*runhistory.RunInputs, retries map[string]runhistory.RetryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *policyPkg.Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time, pre *passPreloaded) ([]record.Envelope, map[string]string, error) {
 	if hook := planItemsHook.Load(); hook != nil {
 		(*hook)()
@@ -1863,58 +1883,15 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 		var decision Decision
 		ownerOwed := item.State == drainmodel.StateInQueue && item.OwnerOwed != nil
 		wait, waiting := p.waits[item.ItemID]
-		fault, faulted := faults[item.ItemID]
-		var faultRetry *retry
-		if faulted && !p.finished(item.State) && (isTransientRetryFault(fault.Reason) || supersededByRetry[fault.Reason]) {
-			faultRetry = p.retryFor(item.ItemID)
+		fault, faultSuperseded, faultHeld, workSuperseded, stepErr := p.evalItemFaultAndWorkSuperseded(item, faults, work, def)
+		if stepErr != nil {
+			return nil, nil, stepErr
 		}
-		var planEval holdlifecycle.EvaluatePlanOutput
-		if faulted && !p.finished(item.State) {
-			in := holdlifecycle.EvaluatePlanInput{
-				ItemID:      item.ItemID,
-				Finished:    false,
-				FaultReason: fault.Reason,
-				FaultRunID:  fault.RunID,
-				HoldEnabled: docintake.HoldEnabled(def, fault.Reason),
-			}
-			if faultRetry != nil {
-				in.HasRetry = true
-				in.RetryID = faultRetry.retryID
-				in.SupersedesRunID = faultRetry.SupersedesRunID
-				in.RetryRefusal = faultRetry.Refusal
-			}
-			if work != nil {
-				in.HasWork = true
-				in.WorkDone = work.Done
-				in.WorkHasCandidate = work.Candidate != nil
-				in.WorkBoundaryFailed = work.BoundaryFailed
-				if work.Decision.RunRequest != nil {
-					in.WorkRunID = work.Decision.RunRequest.RunID
-				}
-			}
-			res, stepErr := holdlifecycle.Step(context.Background(), holdlifecycle.ClassifyFaultState(fault.Reason), holdlifecycle.EventEvaluatePlan, in, holdlifecycle.DefaultHandlers{})
-			if stepErr != nil {
-				return nil, nil, fmt.Errorf("planning %s: evaluating fault lifecycle: %w", item.ItemID, stepErr)
-			}
-			out, ok := res.Output.(holdlifecycle.EvaluatePlanOutput)
-			if !ok {
-				return nil, nil, fmt.Errorf("planning %s: evaluating fault lifecycle returned output type %T", item.ItemID, res.Output)
-			}
-			planEval = out
-		}
-		faultSuperseded := faulted && planEval.FaultSuperseded
-		faultHeld := faulted && !faultSuperseded && !p.finished(item.State) && docintake.HoldEnabled(def, fault.Reason)
 		if faultSuperseded && fault.ClearKind == "item" && fault.ClearItem != "" {
 			// A superseding retry withdraws only the fault's own clearing edge; other blockers stay.
 			edges[item.ItemID] = slices.DeleteFunc(slices.Clone(edges[item.ItemID]), func(e itemEdge) bool {
 				return e.Target == fault.ClearItem && (e.Kind == "" || e.Kind == "blocked_by")
 			})
-		}
-		workSuperseded := faultSuperseded && planEval.WorkSuperseded
-		if !workSuperseded && !faultHeld && work != nil && !work.Done && work.Ready && work.Candidate == nil && !p.finished(item.State) {
-			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
-				workSuperseded = true
-			}
 		}
 		obsHold, held := p.ObstacleHolds[item.ItemID]
 		if held && item.State == lifecycleFor(def, item.Kind).Ready {
