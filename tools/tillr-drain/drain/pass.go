@@ -5007,6 +5007,16 @@ plans:
 				holds = append(holds, d)
 				continue
 			}
+			if allow, _ := l.checkHostPressureForDispatch(at); !allow {
+				d.Action = ActionHold
+				d.Reason = ReasonAgentLimit
+				d.DeferredBy = hostPressureDeferredBy
+				d.RunRequest = nil
+				d.Parallel = nil
+				plans[i].decision = d
+				holds = append(holds, d)
+				continue
+			}
 		}
 		if (d.Action == ActionDispatch || d.Action == ActionRetry) && d.RunRequest != nil {
 			passClaims[d.RunRequest.RunID] = true

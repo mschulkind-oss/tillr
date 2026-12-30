@@ -12,6 +12,10 @@ func setPriority(pid, nice int) error {
 	return syscall.Setpriority(syscall.PRIO_PROCESS, pid, nice)
 }
 
+func setBatchSchedule(int) error {
+	return nil
+}
+
 func setIOPriority(int, int, int) error {
 	return nil
 }

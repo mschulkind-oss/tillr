@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
 	"github.com/mschulkind-oss/tillr-drain/internal/backgroundtask"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
@@ -328,6 +329,20 @@ type LoopConfig struct {
 	// when no notification arrives. Zero selects DefaultFallbackPollInterval
 	// (15 s); it never bounds the amount of work.
 	StorePollInterval time.Duration
+	// HostCPUPSIThreshold pauses/backs off new lane launches when
+	// /proc/pressure/cpu some avg10 exceeds this percentage (e.g. 40.0).
+	// Zero disables CPU PSI dispatch throttling so hermetic tests do not
+	// flake on a loaded host.
+	HostCPUPSIThreshold float64
+	// HostLoadThrottle pauses/backs off new lane launches when 1-minute host
+	// loadavg exceeds runtime.NumCPU(). False by default so hermetic tests do
+	// not flake on a loaded host.
+	HostLoadThrottle bool
+	// HostPSIThrottleBackoff sets the base backoff duration when host CPU PSI
+	// or loadavg throttling trips. Zero uses DefaultHostPSIThrottleBackoff (5s).
+	HostPSIThrottleBackoff time.Duration
+	// ReadHostPressure optionally overrides aimd.ReadHostPressure in tests.
+	ReadHostPressure func() aimd.HostPressure
 	// NoNotify disables local relay subscription and auto-start, relying on
 	// StorePollInterval fallback polling only (--no-notify, D-SN6, D-SN7).
 	NoNotify bool
@@ -2262,8 +2277,8 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	if len(leases) == 0 {
 		detail := fmt.Sprintf("a full tick planned nothing dispatchable: %s", held)
 		l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
-		stalledExit := l.cfg.ExitOnStalled && len(holds) > 0 && !hasNotDueHold(holds)
-		drainedExit := l.cfg.ExitWhenDrained && !hasNotDueHold(holds)
+		stalledExit := l.cfg.ExitOnStalled && len(holds) > 0 && !hasNotDueHold(holds) && !hasHostPressureHold(holds)
+		drainedExit := l.cfg.ExitWhenDrained && !hasNotDueHold(holds) && !hasHostPressureHold(holds)
 		if !stalledExit && !drainedExit {
 			if l.idleWait.detail != detail {
 				l.reportf("loop: a full tick planned nothing dispatchable: %s; waiting for a trigger%s\n", waitingHolds(holds), l.profileStatusSuffix())

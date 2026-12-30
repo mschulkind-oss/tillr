@@ -1,0 +1,139 @@
+package drain
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/aimd"
+)
+
+func TestHostPressureDisabledByDefault(t *testing.T) {
+	t.Parallel()
+	l := &Loop{
+		cfg: LoopConfig{
+			ReadHostPressure: func() aimd.HostPressure {
+				return aimd.HostPressure{
+					CPUAvg10:          99.0,
+					CPUAvg10Available: true,
+					LoadAvg1:          64.0,
+					LoadAvgAvailable:  true,
+					NumCPU:            4,
+				}
+			},
+		},
+	}
+
+	ok, reason := l.checkHostPressureForDispatch(time.Now())
+	if !ok || reason != "" {
+		t.Fatalf("default LoopConfig should not throttle: got (%v, %q), want (true, \"\")", ok, reason)
+	}
+	if !l.hostPressureNextExpiry().IsZero() {
+		t.Fatalf("expected zero hostPressureNextExpiry when disabled, got %v", l.hostPressureNextExpiry())
+	}
+}
+
+func TestHostCPUPSIThrottleBackoffAndRecovery(t *testing.T) {
+	t.Parallel()
+	var logBuf bytes.Buffer
+	pressure := aimd.HostPressure{
+		CPUAvg10:          55.0,
+		CPUAvg10Available: true,
+		LoadAvg1:          1.0,
+		LoadAvgAvailable:  true,
+		NumCPU:            8,
+	}
+	base := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	l := &Loop{
+		cfg: LoopConfig{
+			HostCPUPSIThreshold:    40.0,
+			HostPSIThrottleBackoff: 5 * time.Second,
+			Report:                 &logBuf,
+			ReadHostPressure:       func() aimd.HostPressure { return pressure },
+		},
+	}
+
+	// First check above threshold backs off for 5s.
+	ok, reason := l.checkHostPressureForDispatch(base)
+	if ok || !strings.Contains(reason, "cpu_psi_avg10=55.0%>40.0%") {
+		t.Fatalf("got (%v, %q), want (false, cpu_psi_avg10>40.0%%)", ok, reason)
+	}
+	if got, want := l.hostPressureNextExpiry(), base.Add(5*time.Second); !got.Equal(want) {
+		t.Fatalf("first expiry = %v, want %v", got, want)
+	}
+
+	// Within the backoff window, cached refusal returns immediately without extending.
+	ok, _ = l.checkHostPressureForDispatch(base.Add(2 * time.Second))
+	if ok {
+		t.Fatal("expected dispatch to remain throttled within backoff window")
+	}
+	if got, want := l.hostPressureNextExpiry(), base.Add(5*time.Second); !got.Equal(want) {
+		t.Fatalf("expiry changed inside backoff window: got %v, want %v", got, want)
+	}
+
+	// After 5s, pressure is still high -> exponential backoff doubles to 10s.
+	t2 := base.Add(5 * time.Second)
+	ok, _ = l.checkHostPressureForDispatch(t2)
+	if ok {
+		t.Fatal("expected dispatch to remain throttled on continued high CPU PSI")
+	}
+	if got, want := l.hostPressureNextExpiry(), t2.Add(10*time.Second); !got.Equal(want) {
+		t.Fatalf("second expiry = %v, want %v", got, want)
+	}
+
+	// Once CPU PSI drops to <= 40%, dispatch resumes and streak clears.
+	pressure.CPUAvg10 = 35.0
+	t3 := t2.Add(10 * time.Second)
+	ok, reason = l.checkHostPressureForDispatch(t3)
+	if !ok || reason != "" {
+		t.Fatalf("expected recovery, got (%v, %q)", ok, reason)
+	}
+	if !l.hostPressureNextExpiry().IsZero() {
+		t.Fatalf("expected zero expiry after recovery, got %v", l.hostPressureNextExpiry())
+	}
+	if !strings.Contains(logBuf.String(), "host CPU pressure cleared; resuming lane launches") {
+		t.Fatalf("expected recovery log, got %q", logBuf.String())
+	}
+}
+
+func TestHostLoadThrottleBackoffAndRecovery(t *testing.T) {
+	t.Parallel()
+	pressure := aimd.HostPressure{
+		CPUAvg10:          10.0,
+		CPUAvg10Available: true,
+		LoadAvg1:          9.5,
+		LoadAvgAvailable:  true,
+		NumCPU:            8,
+	}
+	base := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	l := &Loop{
+		cfg: LoopConfig{
+			HostLoadThrottle:       true,
+			HostPSIThrottleBackoff: 5 * time.Second,
+			Report:                 &bytes.Buffer{},
+			ReadHostPressure:       func() aimd.HostPressure { return pressure },
+		},
+	}
+
+	ok, reason := l.checkHostPressureForDispatch(base)
+	if ok || !strings.Contains(reason, "loadavg=9.50>cpus=8") {
+		t.Fatalf("got (%v, %q), want (false, loadavg=9.50>cpus=8)", ok, reason)
+	}
+
+	pressure.LoadAvg1 = 8.0
+	ok, reason = l.checkHostPressureForDispatch(base.Add(5 * time.Second))
+	if !ok || reason != "" {
+		t.Fatalf("loadavg == NumCPU should allow dispatch: got (%v, %q)", ok, reason)
+	}
+}
+
+func TestHasHostPressureHold(t *testing.T) {
+	t.Parallel()
+	if hasHostPressureHold([]Decision{{Action: ActionHold, Reason: ReasonAgentLimit, DeferredBy: "run-1"}}) {
+		t.Fatal("non-host-pressure hold should return false")
+	}
+	if !hasHostPressureHold([]Decision{{Action: ActionHold, Reason: ReasonAgentLimit, DeferredBy: hostPressureDeferredBy}}) {
+		t.Fatal("host-pressure hold should return true")
+	}
+}

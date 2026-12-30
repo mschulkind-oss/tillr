@@ -48,10 +48,11 @@ type WrapResult struct {
 }
 
 var (
-	getProcessNiceFn = processNice
-	setProcessNiceFn = setPriority
-	setIOPriorityFn  = setIOPriority
-	ioniceProbeCache sync.Map
+	getProcessNiceFn   = processNice
+	setProcessNiceFn   = setPriority
+	setBatchScheduleFn = setBatchSchedule
+	setIOPriorityFn    = setIOPriority
+	ioniceProbeCache   sync.Map
 )
 
 // ClampNice clamps a POSIX nice target to [0, 19].
@@ -197,11 +198,24 @@ func ApplyIONiceBestEffort(pid int, class, level int) error {
 	return nil
 }
 
-// ApplyPriorityToPID applies both CPU nice and best-effort I/O priority from
-// policy to pid (0 = current process), degrading gracefully with zero error.
+// ApplyBatchScheduleBestEffort switches pid (0 = current process) to
+// SCHED_BATCH on Linux, degrading gracefully with nil when privileges or kernel
+// support are absent.
+func ApplyBatchScheduleBestEffort(pid int) error {
+	err := setBatchScheduleFn(pid)
+	if err == nil || isBenignPriorityErr(err) {
+		return nil
+	}
+	return err
+}
+
+// ApplyPriorityToPID applies CPU nice, best-effort SCHED_BATCH, and best-effort
+// I/O priority from policy to pid (0 = current process), degrading gracefully
+// with zero error.
 func ApplyPriorityToPID(pid int, policy PriorityPolicy) {
 	if !policy.NiceDisabled && policy.NiceLevel > 0 {
 		_ = ApplyNiceBestEffort(pid, policy.NiceLevel)
+		_ = ApplyBatchScheduleBestEffort(pid)
 	}
 	if policy.IONiceClass != IONiceClassOff {
 		_ = ApplyIONiceBestEffort(pid, policy.IONiceClass, policy.IONiceLevel)

@@ -326,6 +326,9 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	if face == "daemon" && ctx.Err() != nil {
 		return 0
 	}
+	if face == "wait" || face == "daemon" {
+		procgroup.ApplyPriorityToPID(os.Getpid(), procgroup.ResolvePriorityPolicy(15, []string{procgroup.SubprocessNiceEnv}, []string{procgroup.SubprocessIONiceEnv}))
+	}
 	if stateMode {
 		return runStateFace(ctx, stateFace{
 			face: face, path: dbPath, rules: rules, rulesDir: dir, root: root, noShipped: noShipped,
@@ -343,9 +346,6 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		if err != nil {
 			return fail(err)
 		}
-	}
-	if face == "wait" || face == "daemon" {
-		procgroup.ApplyPriorityToPID(os.Getpid(), procgroup.ResolvePriorityPolicy(15, []string{procgroup.SubprocessNiceEnv}, []string{procgroup.SubprocessIONiceEnv}))
 	}
 	if face == "status" {
 		if err := printStatus(ctx, watch.Evaluator{Rules: rules, Root: root}, storePath, onlyUnsettled, includeResolved, recent, asJSON, out, stderr); err != nil {

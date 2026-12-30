@@ -3,6 +3,8 @@
 package procgroup
 
 import (
+	"unsafe"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +26,19 @@ func processNice(pid int) (int, error) {
 
 func setPriority(pid, nice int) error {
 	return unix.Setpriority(unix.PRIO_PROCESS, pid, nice)
+}
+
+type schedParam struct {
+	schedPriority int32
+}
+
+func setBatchSchedule(pid int) error {
+	param := schedParam{schedPriority: 0}
+	_, _, errno := unix.Syscall(unix.SYS_SCHED_SETSCHEDULER, uintptr(pid), uintptr(unix.SCHED_BATCH), uintptr(unsafe.Pointer(&param)))
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func setIOPriority(pid, class, level int) error {

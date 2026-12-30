@@ -200,15 +200,20 @@ func TestWrapCmdPriorityWithDeps(t *testing.T) {
 }
 
 func TestApplyPriorityGracefulFallbackOnPermissionDenied(t *testing.T) {
-	origGet, origSet, origIO := getProcessNiceFn, setProcessNiceFn, setIOPriorityFn
+	origGet, origSet, origBatch, origIO := getProcessNiceFn, setProcessNiceFn, setBatchScheduleFn, setIOPriorityFn
 	t.Cleanup(func() {
-		getProcessNiceFn, setProcessNiceFn, setIOPriorityFn = origGet, origSet, origIO
+		getProcessNiceFn, setProcessNiceFn, setBatchScheduleFn, setIOPriorityFn = origGet, origSet, origBatch, origIO
 	})
 
 	getProcessNiceFn = func(int) (int, error) { return 0, nil }
 	setCalled := false
 	setProcessNiceFn = func(int, int) error {
 		setCalled = true
+		return syscall.EPERM
+	}
+	batchCalled := false
+	setBatchScheduleFn = func(int) error {
+		batchCalled = true
 		return syscall.EPERM
 	}
 	ioCalled := false
@@ -223,11 +228,23 @@ func TestApplyPriorityGracefulFallbackOnPermissionDenied(t *testing.T) {
 	if !setCalled {
 		t.Fatal("expected setProcessNiceFn to be called")
 	}
+	if err := ApplyBatchScheduleBestEffort(0); err != nil {
+		t.Fatalf("ApplyBatchScheduleBestEffort EPERM = %v, want nil", err)
+	}
+	if !batchCalled {
+		t.Fatal("expected setBatchScheduleFn to be called")
+	}
 	if err := ApplyIONiceBestEffort(0, IONiceClassBestEffort, 7); err != nil {
 		t.Fatalf("ApplyIONiceBestEffort ENOSYS = %v, want nil", err)
 	}
 	if !ioCalled {
 		t.Fatal("expected setIOPriorityFn to be called")
+	}
+
+	batchCalled = false
+	ApplyPriorityToPID(0, PriorityPolicy{NiceLevel: 15, IONiceClass: IONiceClassBestEffort, IONiceLevel: 7})
+	if !batchCalled {
+		t.Fatal("expected ApplyPriorityToPID to invoke setBatchScheduleFn")
 	}
 
 	// Never attempts to lower nice (raise priority) when already at a higher nice.

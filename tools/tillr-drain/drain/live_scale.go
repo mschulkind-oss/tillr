@@ -164,18 +164,22 @@ func WaitScale(ctx context.Context, path string, res ScaleResult, timeout, poll 
 // scaleState is the loop's live-scale state: the saved express target, the target each
 // pool last acknowledged, and the gate that serializes scale-pause resumes.
 type scaleState struct {
-	express            atomic.Pointer[int]
-	minLanes           atomic.Pointer[int]
-	mu                 sync.Mutex
-	expressOverride    any
-	hasExpressOverride bool
-	acked              map[string]int
-	reopenRamp         reopenramp.Tracker
-	extraRuns          map[string]internalplanner.ActiveRun
-	aimd               *aimd.Controller
-	aimdLastEval       time.Time
-	aimdReadPSI        func() aimd.PSIReadings
-	prePauseCompactor  *prepausecompact.Compactor
+	express                atomic.Pointer[int]
+	minLanes               atomic.Pointer[int]
+	mu                     sync.Mutex
+	expressOverride        any
+	hasExpressOverride     bool
+	acked                  map[string]int
+	reopenRamp             reopenramp.Tracker
+	extraRuns              map[string]internalplanner.ActiveRun
+	aimd                   *aimd.Controller
+	aimdLastEval           time.Time
+	aimdReadPSI            func() aimd.PSIReadings
+	hostPressureUntil      time.Time
+	hostPressureStreak     int
+	hostPressureActive     bool
+	hostPressureLastReason string
+	prePauseCompactor      *prepausecompact.Compactor
 	// onAdHocCapWait is a test hook called each time waitAcquireAdHocCapSlot finds no open cap slot.
 	onAdHocCapWait func(runID string)
 }

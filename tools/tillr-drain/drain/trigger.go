@@ -449,7 +449,7 @@ func (l *Loop) triggerWaitDuration(ctx context.Context, leases []LaneLease, at t
 			}
 		}
 	}
-	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry(), l.scale.reopenRamp.NextCoolInExpiry(), l.originDeadline(ctx)} {
+	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry(), l.scale.reopenRamp.NextCoolInExpiry(), l.hostPressureNextExpiry(), l.originDeadline(ctx)} {
 		if !expiry.IsZero() && expiry.After(at) {
 			until := expiry.Sub(at)
 			if until < wait {
@@ -504,7 +504,7 @@ func (l *Loop) triggerDeadlineDue(ctx context.Context, leases []LaneLease, at ti
 			return true
 		}
 	}
-	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry(), l.scale.reopenRamp.NextCoolInExpiry(), l.originDeadline(ctx)} {
+	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry(), l.scale.reopenRamp.NextCoolInExpiry(), l.hostPressureNextExpiry(), l.originDeadline(ctx)} {
 		if !expiry.IsZero() && !expiry.After(at) {
 			return true
 		}
