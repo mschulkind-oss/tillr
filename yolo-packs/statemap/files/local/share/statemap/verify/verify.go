@@ -22,6 +22,7 @@ import (
 type Config struct {
 	Liveness bool         `json:"liveness,omitempty"`
 	Exclude  []string     `json:"exclude,omitempty"`
+	Roots    []string     `json:"roots,omitempty"`
 	MDDir    string       `json:"md_dir,omitempty"`
 	MDSuffix string       `json:"md_suffix,omitempty"`
 	GoFile   string       `json:"go_file,omitempty"`
@@ -121,41 +122,22 @@ func Run(opts Options) (Result, error) {
 	}
 
 	specConfigs := make(map[string]SpecConfig, len(cfg.Specs))
-	var specList []string
-	seenSpecs := make(map[string]bool)
 	for _, sc := range cfg.Specs {
 		rel := filepath.ToSlash(filepath.Clean(sc.Spec))
 		sc.Spec = rel
 		specConfigs[rel] = sc
-		if !seenSpecs[rel] {
-			seenSpecs[rel] = true
-			specList = append(specList, rel)
-		}
 	}
-
-	discover := len(cfg.Specs) == 0
-	if cfg.Discover != nil {
-		discover = *cfg.Discover
+	specList, err := canonicalSpecs(root, cfg, excludes)
+	if err != nil {
+		return Result{}, err
 	}
-	if discover {
-		discovered, err := discoverSpecs(root, excludes)
-		if err != nil {
-			return Result{}, err
-		}
-		for _, rel := range discovered {
-			if !seenSpecs[rel] {
-				seenSpecs[rel] = true
-				specList = append(specList, rel)
-			}
-		}
-	}
-	sort.Strings(specList)
 
 	hasDocsRefDir := dirExists(filepath.Join(root, "docs", "reference"))
 
 	var findings []Finding
 	var canonical []*spec.Machine
 	specByFile := make(map[string]string, len(specList))
+	owner := make(map[string]string, len(specList))
 	for _, rel := range specList {
 		sc := specConfigs[rel]
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -167,6 +149,14 @@ func Run(opts Options) (Result, error) {
 			})
 			continue
 		}
+		if prev, dup := owner[m.Name]; dup {
+			findings = append(findings, Finding{
+				Spec:    rel,
+				Message: fmt.Sprintf("duplicate canonical machine %q also declared by %s", m.Name, prev),
+			})
+			continue
+		}
+		owner[m.Name] = rel
 		canonical = append(canonical, m)
 		specByFile[m.File] = rel
 		res := check.CheckWithOptions(m, check.Options{Liveness: opts.Liveness || cfg.Liveness})
@@ -473,4 +463,84 @@ func dirExists(path string) bool {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// inRoots reports whether rel lies under one of roots. An empty roots list
+// admits every spec.
+func inRoots(rel string, roots []string) bool {
+	if len(roots) == 0 {
+		return true
+	}
+	for _, r := range roots {
+		r = strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(r)), "/")
+		if r == "" || r == "." || rel == r || strings.HasPrefix(rel, r+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalSpecs lists the canonical spec files of a repository, sorted: the
+// configured specs plus, when discovery is on, discovered specs restricted to
+// the configured roots and minus the excludes. Verification and the canonical
+// loader share this list, so both see the same graph.
+func canonicalSpecs(root string, cfg Config, excludes []string) ([]string, error) {
+	seen := make(map[string]bool)
+	var list []string
+	for _, sc := range cfg.Specs {
+		rel := filepath.ToSlash(filepath.Clean(sc.Spec))
+		if !seen[rel] {
+			seen[rel] = true
+			list = append(list, rel)
+		}
+	}
+	discover := len(cfg.Specs) == 0
+	if cfg.Discover != nil {
+		discover = *cfg.Discover
+	}
+	if discover {
+		discovered, err := discoverSpecs(root, excludes)
+		if err != nil {
+			return nil, err
+		}
+		for _, rel := range discovered {
+			if inRoots(rel, cfg.Roots) && !seen[rel] {
+				seen[rel] = true
+				list = append(list, rel)
+			}
+		}
+	}
+	sort.Strings(list)
+	return list, nil
+}
+
+// LoadCanonical parses the canonical machine set of a repository: configured
+// specs plus discovered specs restricted to the configured roots and minus the
+// configured and extra excludes. It fails on parse errors and on duplicate
+// canonical machine names, so one graph is shared by verification and export.
+func LoadCanonical(root, configPath string, extraExcludes []string) ([]*spec.Machine, error) {
+	root = ResolveRoot(root)
+	cfg, err := loadConfig(root, configPath)
+	if err != nil {
+		return nil, err
+	}
+	excludes := append(append([]string{}, cfg.Exclude...), extraExcludes...)
+	list, err := canonicalSpecs(root, cfg, excludes)
+	if err != nil {
+		return nil, err
+	}
+	var machines []*spec.Machine
+	owner := make(map[string]string)
+	for _, rel := range list {
+		m, err := spec.ParseFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", rel, err)
+		}
+		if prev, dup := owner[m.Name]; dup {
+			return nil, fmt.Errorf("duplicate canonical machine %q in %s and %s", m.Name, prev, rel)
+		}
+		owner[m.Name] = rel
+		machines = append(machines, m)
+	}
+	return machines, nil
 }
