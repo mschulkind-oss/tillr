@@ -39,8 +39,12 @@ const StageRetryKind = "drain.retry.stage"
 // acknowledgment.
 const RetryWithdrawKind = "drain.retry.withdraw"
 
+// RetryFromNodeKind is the event a retry appends when --from-node <node-id> targets a
+// specific workflow stage while preserving verified upstream node outputs and lane HEAD.
+const RetryFromNodeKind = "drain.retry.from-node"
+
 func init() {
-	for _, kind := range []string{RetryAckKind, DesignRetryKind, StageRetryKind, RetryWithdrawKind} {
+	for _, kind := range []string{RetryAckKind, DesignRetryKind, StageRetryKind, RetryWithdrawKind, RetryFromNodeKind} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)
 		}
@@ -98,15 +102,28 @@ type Retry struct {
 	ClearedDetail string `json:"cleared_detail,omitempty"`
 }
 
+// RetryFromNodePayload records a mid-DAG retry targeting a specific stage.
+type RetryFromNodePayload struct {
+	RetryID         string   `json:"retry_id"`
+	ItemID          string   `json:"item_id"`
+	SupersedesRunID string   `json:"supersedes_run_id"`
+	FromNode        string   `json:"from_node"`
+	SourceAttempt   int      `json:"source_attempt"`
+	HeadSHA         string   `json:"head_sha,omitempty"`
+	ReusedNodes     []string `json:"reused_nodes,omitempty"`
+}
+
 // RetryRequest is one operator's authorization to re-dispatch a run, before it is written.
 type RetryRequest struct {
 	StorePath   string
+	Root        string
 	ItemID      string
 	RunID       string
 	By          string
 	Why         string
 	At          time.Time
 	Acknowledge string
+	FromNode    string
 	// ResetAttempts makes the generation reset explicit in the command. AuthorizeRetry
 	// has always started a new generation; the flag is an operator-facing spelling for it.
 	ResetAttempts bool
@@ -409,6 +426,28 @@ func WithdrawRefusedRetry(tx *store.Tx, p RetryWithdrawPayload, at time.Time) (b
 		return false, drainmodel.Internalf("recording the withdrawal of retry %q: %v", p.RetryID, err)
 	}
 	return true, nil
+}
+
+// ReadRetryFromNode returns all RetryFromNodePayload records for itemID keyed by retry_id.
+func ReadRetryFromNode(r *store.Reader, itemID string) (map[string]RetryFromNodePayload, error) {
+	out := map[string]RetryFromNodePayload{}
+	if itemID == "" {
+		return out, nil
+	}
+	events, err := r.EventsForObjects(0, []string{itemID}, RetryFromNodeKind)
+	if err != nil {
+		return nil, storelog.ReadFailure(err)
+	}
+	for _, ev := range events {
+		var p RetryFromNodePayload
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			return nil, drainmodel.Internalf("decoding %s event %d: %v", RetryFromNodeKind, ev.Seq, err)
+		}
+		if p.RetryID != "" {
+			out[p.RetryID] = p
+		}
+	}
+	return out, nil
 }
 
 // ReadRetryAcksFor answers retry acknowledgments for the named retry IDs.

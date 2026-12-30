@@ -351,6 +351,7 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	latestFinished := map[string]string{}
 	var priors map[string][]policyPkg.PriorRun
 	var retries map[string]runhistory.RetryRow
+	retryFromNodes := map[string]map[string]runhistory.RetryFromNodePayload{}
 	if err := readTx(func(r *store.Reader) error {
 		var err error
 		history, err = readRunHistoryForItems(r, openItemIDs, openRunIDs)
@@ -364,6 +365,15 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 		retries, err = runhistory.ReadRetriesForItems(r, openItemIDs)
 		if err != nil {
 			return err
+		}
+		for itemID := range retries {
+			m, err := runhistory.ReadRetryFromNode(r, itemID)
+			if err != nil {
+				return err
+			}
+			if len(m) > 0 {
+				retryFromNodes[itemID] = m
+			}
 		}
 		return nil
 	}); err != nil {
@@ -1344,7 +1354,7 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 			reopenSlots:             maps.Clone(tick.ReopenGate),
 			forks:                   append([]plannedFork(nil), forks...),
 			Tick:                    tick, Policy: policy, Held: lanes, unlaunchedLanes: unlaunchedLanes, deskOwners: owners, ItemStates: states, itemFindings: itemFindings, History: history,
-			Priors: attemptPriors, Retries: retries, recoveryGrants: recoveryGrants, Classes: classes, Latest: latest, LatestFinished: latestFinished,
+			Priors: attemptPriors, Retries: retries, RetryFromNodes: retryFromNodes, recoveryGrants: recoveryGrants, Classes: classes, Latest: latest, LatestFinished: latestFinished,
 			ObstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, Questions: questions, conditionWaits: conditionWaits, conditionMeta: conditionMeta, conditionConfigs: conditionConfigs,
 			waits: waits, MaskedWorkers: maskedWorkers,
 			At: at, Assigned: map[string]bool{}, RunningAgentLimit: runningAgentLimit, ActiveOrdinaryAgents: maps.Clone(initialActiveOrdinary), ActiveExpressAgents: maps.Clone(initialActiveExpress), activeJudgeAgents: maps.Clone(initialActiveJudge),
@@ -2841,6 +2851,23 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil && !decision.FilingRead && decision.RepeatedUnfixed == nil && !decision.BreakerTriage {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
+				if decision.Action == drainmodel.ActionRetry && decision.BlockConflict == nil && w != nil {
+					if r := p.retryFor(item.ItemID); r != nil {
+						if fn, ok := p.RetryFromNodes[item.ItemID][r.retryID]; ok && fn.FromNode != "" {
+							for idx, st := range w.Stages {
+								if st.ID == fn.FromNode {
+									resumeNode = idx
+									reused = append([]string(nil), fn.ReusedNodes...)
+									reusedFrom = fn.SourceAttempt
+									if fn.HeadSHA != "" && decision.NodeBaseSHA == "" {
+										decision.NodeBaseSHA = fn.HeadSHA
+									}
+									break
+								}
+							}
+						}
+					}
+				}
 				if len(reused) > 0 && (decision.Action == drainmodel.ActionRetry || (decision.ConflictID != "" && decision.Action == drainmodel.ActionDispatch)) {
 					decision.ReusedNodes, decision.ReusedAttempt = reused, reusedFrom
 				} else if len(reused) > 0 {
@@ -3251,6 +3278,7 @@ type Planner struct {
 	// terminal run id. Together they let decide answer "is this authorization's run one
 	// the harness refused?" from the record rather than from the claim alone.
 	Retries           map[string]runhistory.RetryRow
+	RetryFromNodes    map[string]map[string]runhistory.RetryFromNodePayload
 	Classes           map[string]policyPkg.AttemptClass
 	Latest            map[string]string
 	LatestFinished    map[string]string

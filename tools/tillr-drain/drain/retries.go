@@ -755,7 +755,139 @@ runLoaded:
 			return Retry{}, Internalf("clearing %s hold for %q: %v", cause, req.ItemID, err)
 		}
 	}
+	if req.FromNode != "" {
+		if err := recordRetryFromNode(tx, req, retry, at); err != nil {
+			return Retry{}, err
+		}
+	}
 	return retry, nil
+}
+
+func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Time) error {
+	var sourceAttempt int
+	if err := tx.Reader().QueryRow(`SELECT attempt FROM node_runs WHERE run_id = ?`, req.RunID).Scan(&sourceAttempt); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return readFailure(err)
+		}
+		sourceAttempt = drainmodel.AttemptFromRunID(req.ItemID, req.RunID)
+	}
+	if sourceAttempt <= 0 {
+		return Usagef("retry --from-node needs a workflow run with a known attempt (%q has none)", req.RunID)
+	}
+	wf, err := loadItemWorkflowForRecovery(tx.Reader(), req.Root, req.ItemID)
+	if err != nil {
+		return err
+	}
+	fromIdx := -1
+	for i, st := range wf.Stages {
+		if st.ID == req.FromNode {
+			fromIdx = i
+			break
+		}
+	}
+	if fromIdx < 0 {
+		return Usagef("workflow for item %q has no stage %q", req.ItemID, req.FromNode)
+	}
+	upstream := upstreamWorkflowStageIDs(wf, req.FromNode)
+	hasWriter := false
+	for _, upID := range upstream {
+		var upStage WorkflowStage
+		for _, st := range wf.Stages {
+			if st.ID == upID {
+				upStage = st
+				break
+			}
+		}
+		if upStage.Access == "write" {
+			hasWriter = true
+		}
+		srcAttempt, err := nodeSourceAttempt(tx.Reader(), req.ItemID, sourceAttempt, upID)
+		if err != nil {
+			return readFailure(err)
+		}
+		var outcome string
+		if err := tx.Reader().QueryRow(
+			`SELECT outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`,
+			req.ItemID, srcAttempt, upID,
+		).Scan(&outcome); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return Usagef("cannot retry --from-node %q: upstream stage %q has no run in attempt %d", req.FromNode, upID, sourceAttempt)
+			}
+			return readFailure(err)
+		}
+		if outcome != "passed" {
+			return Usagef("cannot retry --from-node %q: upstream stage %q has outcome %q, want \"passed\"", req.FromNode, upID, outcome)
+		}
+		for outName, outType := range upStage.Outputs {
+			if outType == "graph.proposal" {
+				continue
+			}
+			var count int
+			if err := tx.Reader().QueryRow(
+				`SELECT COUNT(*) FROM node_artifacts WHERE item_id=? AND attempt=? AND node_id=? AND name=?`,
+				req.ItemID, srcAttempt, upID, outName,
+			).Scan(&count); err != nil {
+				return readFailure(err)
+			}
+			if count == 0 {
+				return Usagef("cannot retry --from-node %q: upstream stage %q is missing output %q in node_artifacts (run `tillr-drain re-settle` first if outputs are on disk)", req.FromNode, upID, outName)
+			}
+		}
+	}
+	headSHA := ""
+	if hasWriter {
+		if err := tx.Reader().QueryRow(
+			`SELECT COALESCE(head_sha, '') FROM candidates WHERE item_id = ? AND head_sha != '' ORDER BY event_seq DESC LIMIT 1`,
+			req.ItemID,
+		).Scan(&headSHA); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return readFailure(err)
+		}
+	}
+	payload, err := json.Marshal(runhistory.RetryFromNodePayload{
+		RetryID:         retry.RetryID,
+		ItemID:          req.ItemID,
+		SupersedesRunID: retry.SupersedesRunID,
+		FromNode:        req.FromNode,
+		SourceAttempt:   sourceAttempt,
+		HeadSHA:         headSHA,
+		ReusedNodes:     upstream,
+	})
+	if err != nil {
+		return Internalf("encoding retry --from-node event: %v", err)
+	}
+	_, err = tx.Append(event.Event{
+		Kind:       runhistory.RetryFromNodeKind,
+		ObjectType: "item",
+		ObjectID:   &req.ItemID,
+		Payload:    payload,
+		At:         at,
+	})
+	return err
+}
+
+func upstreamWorkflowStageIDs(wf *Workflow, target string) []string {
+	if wf == nil {
+		return nil
+	}
+	ancestors := map[string]bool{}
+	queue := []string{target}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, e := range wf.Edges {
+			if e.To == cur && e.From != "" && e.From != target && !ancestors[e.From] {
+				ancestors[e.From] = true
+				queue = append(queue, e.From)
+			}
+		}
+	}
+	var ordered []string
+	for _, st := range wf.Stages {
+		if ancestors[st.ID] {
+			ordered = append(ordered, st.ID)
+		}
+	}
+	return ordered
 }
 
 // settledLeftUndoneByRun reports whether runID supplied a complete, accepted answer to the

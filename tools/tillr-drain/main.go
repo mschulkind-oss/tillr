@@ -177,6 +177,8 @@ func dispatchWithWriters(args []string, stdout, stderr io.Writer) int {
 		return restageLaneFace(rest)
 	case "retry":
 		return retryFace(rest)
+	case "re-settle":
+		return reSettleFace(rest)
 	case "answer-condition":
 		return answerConditionFace(rest)
 	case "probe-conditions":
@@ -715,6 +717,7 @@ func retryFace(args []string) int {
 	acknowledge := fs.String("acknowledge", "", "the outcome the retry acknowledges: gate-failed or unjudged (default: neither)")
 	resetAttempts := fs.Bool("reset-attempts", false, "explicitly start a fresh retry-attempt generation (the default for every retry)")
 	raiseTokenCeiling := fs.Int64("raise-token-ceiling", 0, "persist a per-item cumulative-token ceiling greater than the default 15000000")
+	fromNode := fs.String("from-node", "", "retry starting from a specific workflow stage while preserving verified upstream node outputs and lane HEAD")
 	reGate := fs.Bool("re-gate", false, "gate the refused candidate's same head again without a worker run")
 	root := fs.String("root", ".", "the repository holding the store and lane")
 	laneRoot := fs.String("lane-root", "", "the lanes directory (used with --re-gate; default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
@@ -735,8 +738,8 @@ func retryFace(args []string) int {
 	if *raiseTokenCeiling < 0 {
 		return fail(drain.Usagef("--raise-token-ceiling must be greater than zero"))
 	}
-	if *reGate && (*resetAttempts || *raiseTokenCeiling > 0) {
-		return fail(drain.Usagef("--re-gate cannot be combined with --reset-attempts or --raise-token-ceiling"))
+	if *reGate && (*resetAttempts || *raiseTokenCeiling > 0 || *fromNode != "") {
+		return fail(drain.Usagef("--re-gate cannot be combined with --reset-attempts, --raise-token-ceiling, or --from-node"))
 	}
 	kind, err := handaction.Parse(*handAction)
 	if err != nil {
@@ -815,8 +818,8 @@ func retryFace(args []string) int {
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
 		retry, err = drain.AuthorizeRetry(ctx, tx, drain.RetryRequest{
-			StorePath: *path, ItemID: *itemID, RunID: *runID, By: *by, Why: *why, At: at.UTC(),
-			Acknowledge: *acknowledge, HandAction: int(kind),
+			StorePath: *path, Root: *root, ItemID: *itemID, RunID: *runID, By: *by, Why: *why, At: at.UTC(),
+			Acknowledge: *acknowledge, FromNode: *fromNode, HandAction: int(kind),
 			ResetAttempts: *resetAttempts, RaiseTokenCeiling: *raiseTokenCeiling,
 		})
 		return err
@@ -832,6 +835,51 @@ func retryFace(args []string) int {
 		return fail(drain.Internalf("encoding the retry record: %v", err))
 	}
 	fmt.Println(string(raw))
+	return record.ExitOK
+}
+
+func reSettleFace(args []string) int {
+	fs := newFlagSet("re-settle")
+	path := fs.String("store", "", "the store to record the re-settlement in (default <root>/.tillr/state.db)")
+	root := fs.String("root", ".", "the repository holding the store and run outputs")
+	runID := fs.String("run", "", "the passed workflow node run id whose declared outputs should be indexed")
+	by := fs.String("by", "", "who authorized the re-settlement (required)")
+	why := fs.String("why", "", "why the re-settlement is needed (required)")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
+	jsonOut := fs.Bool("json", false, "emit JSON result")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *runID == "" || strings.TrimSpace(*by) == "" || strings.TrimSpace(*why) == "" {
+		return fail(drain.Usagef("re-settle needs --run <id>, --by <who>, and --why <reason>"))
+	}
+	if err := requireStore(fs, root); err != nil {
+		return fail(err)
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return fail(drain.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	res, err := drain.ReSettleNode(context.Background(), drain.ReSettleRequest{
+		StorePath: *path, Root: *root, RunID: *runID, By: *by, Why: *why, At: at,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	if *jsonOut {
+		raw, err := json.Marshal(res)
+		if err != nil {
+			return fail(drain.Internalf("encoding re-settle result: %v", err))
+		}
+		fmt.Println(string(raw))
+		return record.ExitOK
+	}
+	fmt.Printf("re-settled %s (%s.%s attempt=%d artifacts=%d cleared_fault=%t already_synced=%t)\n",
+		res.RunID, res.ItemID, res.NodeID, res.Attempt, len(res.Artifacts), res.ClearedFault, res.AlreadySynced)
 	return record.ExitOK
 }
 
@@ -1129,7 +1177,7 @@ See tools/tillr-drain/README.md for standalone invocation notes.
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, context, why, workers, policy, profile, pprof, method, plan, once, split, split-call, retry, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
+const faceList = "probe-backend, workflow, context, why, workers, policy, profile, pprof, method, plan, once, split, split-call, retry, re-settle, answer-condition, probe-conditions, clear-fault, accept-rewrite, rewrite-history, acknowledge-patch-move, push, ci-status, live-run, sweep-refs, gc, dispose-ended, acquit, examine, set-aside, restage-lane, boundary, resume, scale, alloc, config, dispatch-scope, cutoff, stop, build-facts, roll-failed, scenario-admitted, restart, mechanic-logs, mechanic-suite, keep, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
