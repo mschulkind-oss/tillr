@@ -1745,12 +1745,17 @@ func (s *ProcessSteps) gateRegenerated(ctx context.Context, candidate Candidate,
 	if code != record.ExitOK && code != record.ExitNegative {
 		return "", Externalf("the gate program answered exit %d for regenerated commit %s%s", code, shortSHA(regeneration.Commit), stderrReason(span))
 	}
+	if strings.TrimSpace(out) == "" && s.Root != "" {
+		if raw, readErr := os.ReadFile(filepath.Join(RunDir(s.Root, regenCandidate.RunID), GateVerdictRecord)); readErr == nil {
+			out = string(raw)
+		}
+	}
 	verdict, err := land.DecodeVerdict([]byte(out))
 	if err != nil {
-		return "", Usagef("the gate %q answered no gate.verdict record for regenerated commit %s: %v", program, shortSHA(regeneration.Commit), err)
+		return "", Externalf("the gate %q answered no gate.verdict record for regenerated commit %s: %v%s", program, shortSHA(regeneration.Commit), err, stderrReason(span))
 	}
 	if verdict.BaseSHA != regeneration.BaseSHA || verdict.TreeSHA != regeneration.Tree {
-		return "", Usagef("the gate %q judged regenerated commit %s for another tree or base", program, shortSHA(regeneration.Commit))
+		return "", Externalf("the gate %q judged regenerated commit %s for another tree or base%s", program, shortSHA(regeneration.Commit), stderrReason(span))
 	}
 	path := filepath.Join(RunDir(s.Root, candidate.RunID), "gate.regenerated-"+regeneration.Commit+".verdict.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

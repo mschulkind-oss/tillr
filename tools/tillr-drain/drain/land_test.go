@@ -181,6 +181,147 @@ func TestLandRegatesExactCommitBeforeRetry(t *testing.T) {
 	}
 }
 
+func TestLandGatesRegeneratedCommitReadsVerdictFileWhenStdoutEmpty(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runGit(t, root, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("source\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "source.txt")
+	runGit(t, root, "commit", "-m", "base")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "generated.txt"), []byte("generated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "generated.txt")
+	runGit(t, root, "commit", "-m", "regenerated")
+	commit := runGit(t, root, "rev-parse", "HEAD")
+	tree := runGit(t, root, "rev-parse", "HEAD^{tree}")
+	makeRecord := func(kind string, payload any) string {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := record.Encode(record.Envelope{
+			RecordVersion: record.SupportedVersion, Kind: kind, ID: kind + "-test",
+			Producer:  record.Producer{System: record.System, Utility: "test", Version: "0.1.0"},
+			CreatedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), Payload: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	lockObservation := map[string]any{"run_id": "run", "events": []map[string]any{{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}}}
+	refusal := makeRecord("land.landing", map[string]any{
+		"landing_id": "landing-regen", "item_id": "item", "run_id": "run", "result": "refused",
+		"reason": land.ReasonRegeneratedTreeUngated, "lock_observation": lockObservation,
+		"regeneration": map[string]any{"settings_revision": "rev", "regenerators": []string{"pack-sync"},
+			"base_sha": base, "input_tree": tree, "tree": tree, "commit": commit},
+	})
+	landed := makeRecord("land.landing", map[string]any{
+		"landing_id": "landing-done", "item_id": "item", "run_id": "run", "result": "landed", "trunk_after": commit,
+		"lock_observation": lockObservation,
+	})
+	verdict := makeRecord("gate.verdict", map[string]any{
+		"verdict_id": "verdict-regen", "plan_id": "plan", "registry_digest": "digest",
+		"base_sha": base, "tree_sha": tree, "result": "pass", "checks": []any{},
+	})
+	bin := t.TempDir()
+	landProgram := filepath.Join(bin, "land")
+	landScript := "#!/bin/sh\n" +
+		"prev=''\nverdict=''\nfor arg in \"$@\"; do if [ \"$prev\" = --regenerated-verdict ]; then verdict=$arg; fi; prev=$arg; done\n" +
+		"if [ -n \"$verdict\" ]; then test -s \"$verdict\" || exit 9; printf '%s\\n' '" + landed + "'; exit 0; fi\n" +
+		"printf '%s\\n' '" + refusal + "'\nexit 1\n"
+	if err := os.WriteFile(landProgram, []byte(landScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gateProgram := filepath.Join(bin, "gate")
+	runDir := RunDir(root, "run-regenerated-"+commit)
+	gateScript := "#!/bin/sh\n" +
+		"mkdir -p '" + runDir + "'\n" +
+		"printf '%s\\n' '" + verdict + "' > '" + filepath.Join(runDir, GateVerdictRecord) + "'\n"
+	if err := os.WriteFile(gateProgram, []byte(gateScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := &ProcessSteps{Root: root, GateProgram: gateProgram, LandProgram: landProgram}
+	outcome, err := steps.Land(context.Background(), Candidate{
+		ItemID: "item", LaneID: "lane", RunID: "run", Worktree: root, BaseSHA: base, HeadSHA: commit,
+	})
+	if err != nil {
+		t.Fatalf("Land: %v", err)
+	}
+	if outcome.Result != LandLanded || outcome.TrunkAfter != commit {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+}
+
+func TestLandGatesRegeneratedCommitEmptyOutputReturnsExternalNotUsage(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	runGit(t, root, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "source.txt"), []byte("source\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "source.txt")
+	runGit(t, root, "commit", "-m", "base")
+	base := runGit(t, root, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "generated.txt"), []byte("generated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "generated.txt")
+	runGit(t, root, "commit", "-m", "regenerated")
+	commit := runGit(t, root, "rev-parse", "HEAD")
+	tree := runGit(t, root, "rev-parse", "HEAD^{tree}")
+	makeRecord := func(kind string, payload any) string {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := record.Encode(record.Envelope{
+			RecordVersion: record.SupportedVersion, Kind: kind, ID: kind + "-test",
+			Producer:  record.Producer{System: record.System, Utility: "test", Version: "0.1.0"},
+			CreatedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), Payload: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	lockObservation := map[string]any{"run_id": "run", "events": []map[string]any{{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}}}
+	refusal := makeRecord("land.landing", map[string]any{
+		"landing_id": "landing-regen", "item_id": "item", "run_id": "run", "result": "refused",
+		"reason": land.ReasonRegeneratedTreeUngated, "lock_observation": lockObservation,
+		"regeneration": map[string]any{"settings_revision": "rev", "regenerators": []string{"pack-sync"},
+			"base_sha": base, "input_tree": tree, "tree": tree, "commit": commit},
+	})
+	bin := t.TempDir()
+	landProgram := filepath.Join(bin, "land")
+	if err := os.WriteFile(landProgram, []byte("#!/bin/sh\nprintf '%s\\n' '"+refusal+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gateProgram := filepath.Join(bin, "gate")
+	if err := os.WriteFile(gateProgram, []byte("#!/bin/sh\necho 'diagnostic on stderr' >&2\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := &ProcessSteps{Root: root, GateProgram: gateProgram, LandProgram: landProgram}
+	_, err := steps.Land(context.Background(), Candidate{
+		ItemID: "item", LaneID: "lane", RunID: "run", Worktree: root, BaseSHA: base, HeadSHA: commit,
+	})
+	if err == nil {
+		t.Fatal("expected error when gate writes no verdict")
+	}
+	if code := ExitCode(err); code != record.ExitExternal {
+		t.Fatalf("exitCode(err) = %d, want %d (ExitExternal); err = %v", code, record.ExitExternal, err)
+	}
+	if !strings.Contains(err.Error(), "diagnostic on stderr") {
+		t.Fatalf("err = %q, want stderr diagnostic", err.Error())
+	}
+}
+
 // TestLandReadsTheSquashConflictRecord pins the capture: the lander exits 1 for both a
 // refusal and a conflict, so only its record can tell the drain which one happened. The
 // negative control is TestLandWithoutARecordFallsBackToTheExitCode below: the same exit 1
