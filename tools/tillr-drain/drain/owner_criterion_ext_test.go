@@ -64,3 +64,25 @@ func TestPlanOwnerCriterionHoldAndHumanRelease(t *testing.T) {
 		t.Fatalf("first pass after human ruling: %+v", got)
 	}
 }
+
+func TestPlanBlockedByPrecedesOwnerCriterionOwed(t *testing.T) {
+	t.Parallel()
+	const text = "Approve the outline."
+	rawUpstream := envelope("item.record", "item-upstream", map[string]any{
+		"item_id": "item-upstream", "title": "Research", "state": "in-queue",
+		"allowed_paths": []string{"tools/owner/"},
+	})
+	rawDownstream := envelope("item.record", "item-downstream", map[string]any{
+		"item_id": "item-downstream", "title": "Outline signoff", "state": "in-queue",
+		"blocked_by":    []string{"item-upstream"},
+		"allowed_paths": []string{"tools/owner/"},
+		"criteria":      []any{map[string]any{"criterion_id": "c-owner", "text": text, "state": "not-done", "claim_class": "owner-only"}},
+	})
+	path := fixture(t, rawUpstream, rawDownstream)
+	pass := tick(t, "2026-11-17T00:00:00Z", []string{"lane-1", "lane-2"}, 2, policy(t, "/bin/true"))
+	decisions := plan(t, path, pass)
+	got := decisionFor(t, decisions, "item-downstream")
+	if got.Action != drain.ActionHold || got.Reason != "blocked" {
+		t.Fatalf("downstream decision = %+v, want hold with reason %q", got, "blocked")
+	}
+}

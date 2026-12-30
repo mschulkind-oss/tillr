@@ -2363,7 +2363,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				return nil, nil, p.runRecoveryErr
 			}
 			identifyDecision(&decision)
-		} else if ownerOwed {
+		} else if ownerOwed && !p.isBlocked(item, edges[item.ItemID]) {
 			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: drainmodel.ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if held && !lc.IsFinished(item.State) && docintake.HoldEnabled(def, obsHold.ReasonCode()) {
@@ -3696,9 +3696,23 @@ func computeDispatchScopeAdmitted(
 	for childID, membership := range splitParts {
 		splitChildren[membership.ParentID] = append(splitChildren[membership.ParentID], childID)
 	}
+	syncPlanByDesignDoc := make(map[string][]string)
+	byID := make(map[string]ItemRow, len(items))
+	for _, it := range items {
+		byID[it.ItemID] = it
+		if effectiveItemIntakeSource(it) == definition.IntakeSourceSyncPlan && it.DesignDoc != "" {
+			key := filepath.ToSlash(filepath.Clean(it.DesignDoc))
+			syncPlanByDesignDoc[key] = append(syncPlanByDesignDoc[key], it.ItemID)
+		}
+	}
 
 	for _, it := range items {
 		if docintake.FinishedState(def, it.State) {
+			if unpausedSet[it.ItemID] && rules.Followups && it.DesignDoc != "" && (effectiveItemIntakeSource(it) == definition.IntakeSourceSyncDesign || strings.HasPrefix(it.ItemID, "item-design-")) {
+				for _, childID := range syncPlanByDesignDoc[filepath.ToSlash(filepath.Clean(it.DesignDoc))] {
+					admit(childID)
+				}
+			}
 			continue
 		}
 		if unpausedSet[it.ItemID] {
@@ -3746,6 +3760,11 @@ func computeDispatchScopeAdmitted(
 		if rules.Followups {
 			for _, targetID := range followups[cur] {
 				admit(targetID)
+			}
+			if curItem, ok := byID[cur]; ok && curItem.DesignDoc != "" && (effectiveItemIntakeSource(curItem) == definition.IntakeSourceSyncDesign || strings.HasPrefix(cur, "item-design-")) {
+				for _, childID := range syncPlanByDesignDoc[filepath.ToSlash(filepath.Clean(curItem.DesignDoc))] {
+					admit(childID)
+				}
 			}
 		}
 	}

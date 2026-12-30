@@ -1051,35 +1051,9 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		} else if item.State == "blocked" && !found && row.Why == "not yet planned" {
 			row.Class, row.Mover, row.Why = "waits on work", "waiter not recorded", "waiter not recorded"
 		} else if !found && item.State == "in-queue" {
-			edges, err := readEdges(r, item.ItemID)
-			if err != nil && !isMissingTable(err) {
+			blockers, closedBlockers, err := unfinishedBlockers(r, defPtr, item.ItemID, states, itemKinds, findings)
+			if err != nil {
 				return nil, err
-			}
-			if err := ensureEdgeStates(r, states, edges, findings); err != nil {
-				return nil, err
-			}
-			var blockers, closedBlockers []string
-			for _, edge := range edges {
-				state := states[edge.BlockedBy]
-				targetKind := itemKinds[edge.BlockedBy]
-				if edge.Kind == edgeKindAfter {
-					if waitingTerminalFor(defPtr, targetKind, state) {
-						continue
-					}
-					blockers = append(blockers, edge.BlockedBy)
-					continue
-				}
-				if waitingClosedFor(defPtr, targetKind, state) {
-					if findings[edge.BlockedBy] {
-						continue
-					}
-					closedBlockers = append(closedBlockers, edge.BlockedBy)
-					continue
-				}
-				if waitingTerminalFor(defPtr, targetKind, state) {
-					continue
-				}
-				blockers = append(blockers, edge.BlockedBy)
 			}
 			if len(closedBlockers) > 0 {
 				allDefectiveSibling := false
@@ -1247,13 +1221,19 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			}
 		}
 		if item.State == "in-queue" && item.OwnerOwed != nil && active == nil && !activeNodes && !hasFault {
-			rule := waitingRuleFor("owner-only-owed")
-			row.Class, row.Where, row.ClassSource = rule.class, rule.where, "store"
-			row.HumanPhrase = rule.humanPhrase
-			row.Why, row.Mover = item.OwnerOwed.Explanation(), item.OwnerOwed.Mover()
-			row.Since = "no pass yet"
-			if found && last.Reason == "owner-only-owed" {
-				row.Since = time.UnixMilli(last.SinceMS).UTC().Format(time.RFC3339Nano)
+			blockers, closedBlockers, err := unfinishedBlockers(r, defPtr, item.ItemID, states, itemKinds, findings)
+			if err != nil {
+				return nil, err
+			}
+			if len(blockers) == 0 && len(closedBlockers) == 0 {
+				rule := waitingRuleFor("owner-only-owed")
+				row.Class, row.Where, row.ClassSource = rule.class, rule.where, "store"
+				row.HumanPhrase = rule.humanPhrase
+				row.Why, row.Mover = item.OwnerOwed.Explanation(), item.OwnerOwed.Mover()
+				row.Since = "no pass yet"
+				if found && last.Reason == "owner-only-owed" {
+					row.Since = time.UnixMilli(last.SinceMS).UTC().Format(time.RFC3339Nano)
+				}
 			}
 		}
 		out = append(out, row)
@@ -2366,4 +2346,38 @@ type waitingCause struct {
 	Stage string `json:"stage"`
 	Error string `json:"error"`
 	RunID string `json:"run_id,omitempty"`
+}
+
+func unfinishedBlockers(r *store.Reader, defPtr *definition.Definition, itemID string, states map[string]string, itemKinds map[string]string, findings map[string]bool) ([]string, []string, error) {
+	edges, err := readEdges(r, itemID)
+	if err != nil && !isMissingTable(err) {
+		return nil, nil, err
+	}
+	if err := ensureEdgeStates(r, states, edges, findings); err != nil {
+		return nil, nil, err
+	}
+	var blockers, closedBlockers []string
+	for _, edge := range edges {
+		state := states[edge.BlockedBy]
+		targetKind := itemKinds[edge.BlockedBy]
+		if edge.Kind == edgeKindAfter {
+			if waitingTerminalFor(defPtr, targetKind, state) {
+				continue
+			}
+			blockers = append(blockers, edge.BlockedBy)
+			continue
+		}
+		if waitingClosedFor(defPtr, targetKind, state) {
+			if findings[edge.BlockedBy] {
+				continue
+			}
+			closedBlockers = append(closedBlockers, edge.BlockedBy)
+			continue
+		}
+		if waitingTerminalFor(defPtr, targetKind, state) {
+			continue
+		}
+		blockers = append(blockers, edge.BlockedBy)
+	}
+	return blockers, closedBlockers, nil
 }

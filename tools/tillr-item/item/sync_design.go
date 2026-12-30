@@ -471,6 +471,9 @@ func collectRoutedDesigns(in SyncInput) routedDesigns {
 // isCompanionPiece answers whether a stored item was imported from the companion plan of
 // the design at target.
 func isCompanionPiece(st storedState, target string) bool {
+	if st.intakeSource != "" && st.intakeSource != IntakeSourceSyncPlan {
+		return false
+	}
 	ref, _, _ := strings.Cut(st.bodyRef, "#")
 	return ref != "" && ref == companionPlanPath(target)
 }
@@ -1477,14 +1480,14 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 	}
 
 	roadmapTarget := graduationRoadmapTarget(in)
-	if err := planDesignGraduations(rd, index, held, finished, blocks, d, gradCandidates, roadmapTarget, &out); err != nil {
+	if err := planDesignGraduations(r, rd, index, held, finished, blocks, d, gradCandidates, roadmapTarget, in.Partial, &out); err != nil {
 		return out, err
 	}
 
 	return out, nil
 }
 
-func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, finished func(string) bool, blocks []syncBlock, d definition.Definition, candidates []string, roadmapTarget string, out *designMirrorPlan) error {
+func planDesignGraduations(r *store.Reader, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, finished func(string) bool, blocks []syncBlock, d definition.Definition, candidates []string, roadmapTarget string, partial bool, out *designMirrorPlan) error {
 	declaredIDs := make(map[string]bool, len(blocks))
 	unfinishedBlockDocs := make(map[string]bool)
 	for _, b := range blocks {
@@ -1514,27 +1517,56 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 	for _, target := range candidates {
 		candidateSet[target] = true
 	}
+	alreadyClosing := make(map[string]bool, len(out.closes))
+	for _, c := range out.closes {
+		alreadyClosing[c.id] = true
+	}
 	var retiredGradIDs []string
+	var retiredPlanIDs []string
 	var resolvedNonCandidateIDs []string
 	for id, st := range held {
-		if !isGraduateItemID(id) || finished(st.state) {
+		if finished(st.state) || alreadyClosing[id] {
 			continue
 		}
-		target := cleanDocRef(st.designDoc)
-		if target == "" {
-			continue
-		}
-		if _, onDisk := rd.byPath[target]; !onDisk {
-			retiredGradIDs = append(retiredGradIDs, id)
-			continue
-		}
-		if !candidateSet[target] {
-			role, err := designRole(index, rd.byPath, target)
-			if err != nil {
-				return Externalf("index-unreadable: %v", err)
+		if isGraduateItemID(id) {
+			target := cleanDocRef(st.designDoc)
+			if target == "" {
+				continue
 			}
-			if role == vantage.StageRoleDone {
-				resolvedNonCandidateIDs = append(resolvedNonCandidateIDs, id)
+			if _, onDisk := rd.byPath[target]; !onDisk {
+				retiredGradIDs = append(retiredGradIDs, id)
+				continue
+			}
+			if !candidateSet[target] {
+				role, err := designRole(index, rd.byPath, target)
+				if err != nil {
+					return Externalf("index-unreadable: %v", err)
+				}
+				if role == vantage.StageRoleDone {
+					resolvedNonCandidateIDs = append(resolvedNonCandidateIDs, id)
+				}
+			}
+			continue
+		}
+		if partial {
+			continue
+		}
+		switch st.intakeSource {
+		case IntakeSourceSyncDesign:
+			if target := cleanDocRef(st.designDoc); target != "" {
+				if _, onDisk := rd.byPath[target]; !onDisk {
+					retiredGradIDs = append(retiredGradIDs, id)
+				}
+			}
+		case IntakeSourceSyncPlan:
+			planDoc := cleanDocRef(st.bodyRef)
+			if planDoc == "" {
+				planDoc = cleanDocRef(st.designDoc)
+			}
+			if planDoc != "" {
+				if _, onDisk := rd.byPath[planDoc]; !onDisk {
+					retiredPlanIDs = append(retiredPlanIDs, id)
+				}
 			}
 		}
 	}
@@ -1546,6 +1578,21 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 			receipt: MoveReceipt{
 				By:     "tillr-item/sync",
 				Reason: "design document retired or removed",
+			},
+		})
+	}
+	sort.Strings(retiredPlanIDs)
+	retiredPlanIDs, err := sortDependentsFirst(r, retiredPlanIDs)
+	if err != nil {
+		return err
+	}
+	for _, id := range retiredPlanIDs {
+		out.closes = append(out.closes, designMirrorTransition{
+			id:      id,
+			toState: d.Closed,
+			receipt: MoveReceipt{
+				By:     "tillr-item/sync",
+				Reason: "plan document retired or removed",
 			},
 		})
 	}
@@ -2220,4 +2267,61 @@ func demoteFinalLandingsOnReopen(tx *store.Tx, id string) error {
 	}
 	_, err = tx.Exec(`UPDATE landings SET kind = 'early' WHERE item_id = ? AND result = 'landed' AND COALESCE(NULLIF(kind, ''), 'final') = 'final'`, id)
 	return err
+}
+
+func sortDependentsFirst(r *store.Reader, ids []string) ([]string, error) {
+	if r == nil || len(ids) < 2 {
+		return ids, nil
+	}
+	inSet := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		inSet[id] = true
+	}
+	deps := make(map[string][]string, len(ids))
+	rows, err := r.Query(`SELECT item_id, blocked_by FROM item_edges`)
+	if err != nil {
+		return nil, Internalf("reading item_edges for closure order: %v", err)
+	}
+	for rows.Next() {
+		var itemID, blocker string
+		if err := rows.Scan(&itemID, &blocker); err != nil {
+			rows.Close()
+			return nil, Internalf("scanning item_edges for closure order: %v", err)
+		}
+		if inSet[itemID] && inSet[blocker] {
+			deps[itemID] = append(deps[itemID], blocker)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, Internalf("iterating item_edges for closure order: %v", err)
+	}
+	rows.Close()
+
+	// Post-order DFS over item -> blocker emits dependents before their blockers.
+	state := make(map[string]int, len(ids)) // 1=visiting, 2=done
+	out := make([]string, 0, len(ids))
+	var visit func(string)
+	visit = func(id string) {
+		if state[id] != 0 {
+			return
+		}
+		state[id] = 1
+		for _, blocker := range deps[id] {
+			visit(blocker)
+		}
+		state[id] = 2
+		out = append(out, id)
+	}
+	for _, id := range ids {
+		visit(id)
+	}
+	// Reverse post-order puts blockers first; reverse of that puts dependents first,
+	// which is why we emit after visiting blockers and then reverse? Wait:
+	// if A depends on B (deps[A]=[B]), visit(A) visits B first, appends B, then appends A.
+	// So out = [B, A]. Reversing out gives [A, B] (dependent A before blocker B).
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
 }

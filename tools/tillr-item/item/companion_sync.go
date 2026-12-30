@@ -125,10 +125,12 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		overlapSet := map[string]bool{}
 		designID := designItemID(plan.parent)
 		for id, st := range held {
-			if finished(st.state) || st.designDoc == "" {
+			if finished(st.state) || id == designID || isDesignStoredItem(id, st) || isCompanionPiece(st, plan.parent) || planTaskIDs[id] {
 				continue
 			}
-			if cleanDocRef(st.designDoc) == plan.parent && id != designID && !isDesignStoredItem(id, st) && !isCompanionPiece(st, plan.parent) && !planTaskIDs[id] {
+			docRef := cleanDocRef(st.designDoc)
+			bodyRef := cleanDocRef(st.bodyRef)
+			if docRef == plan.parent || docRef == plan.path || bodyRef == plan.parent || bodyRef == plan.path {
 				overlapSet[id] = true
 			}
 		}

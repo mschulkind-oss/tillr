@@ -1048,3 +1048,66 @@ func TestPlanDispatchScopeExplicitOnlyAndRules(t *testing.T) {
 		t.Fatal("dep-1 must be paused when upstream_deps=false in requests mode")
 	}
 }
+
+func TestDispatchScopeUnpauseSyncDesignAdmitsSyncPlanPieces(t *testing.T) {
+	t.Parallel()
+	_ = event.Register(runtimeconfig.ChangedKind, "tillr-drain")
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 5, 0, 0, 0, time.UTC)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, spec := range []struct {
+			id, state, source, designDoc string
+		}{
+			{"item-design-design-scoped-docs", "resolved-elsewhere", definition.IntakeSourceSyncDesign, "docs/design/scoped-docs.md"},
+			{"item-scoped-docs-dr-1", "in-queue", definition.IntakeSourceSyncPlan, "docs/design/scoped-docs.md"},
+			{"item-other-plan-p1", "in-queue", definition.IntakeSourceSyncPlan, "docs/design/other.md"},
+		} {
+			if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, design_doc, intake_source, updated_at) VALUES (?, ?, 'in-queue', 'build', ?, ?, ?)`,
+				spec.id, spec.id, spec.designDoc, spec.source, now.UnixMilli()); err != nil {
+				return err
+			}
+			if spec.state != "in-queue" {
+				if _, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, spec.state, spec.id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runtimeconfig.Set(ctx, storePath, runtimeconfig.DispatchIntakeSources, runtimeconfig.RequestIntakeSources, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimeconfig.SetDispatchScopeUnpaused(ctx, storePath, []string{"item-design-design-scoped-docs"}, "whale", now, false); err != nil {
+		t.Fatal(err)
+	}
+
+	var heldChild, heldOther string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		if heldChild, err = HeldByDispatchScope(r, "item-scoped-docs-dr-1"); err != nil {
+			return err
+		}
+		if heldOther, err = HeldByDispatchScope(r, "item-other-plan-p1"); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if heldChild != "" {
+		t.Fatalf("HeldByDispatchScope(item-scoped-docs-dr-1) = %q, want empty (transitively unpaused via sync-design parent)", heldChild)
+	}
+	if heldOther == "" {
+		t.Fatal("HeldByDispatchScope(item-other-plan-p1) = empty, want intake-source-paused: sync-plan")
+	}
+}

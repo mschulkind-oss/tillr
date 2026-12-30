@@ -249,3 +249,51 @@ func TestFileBestEffortRepairsOpenRepairDoesNotSuppressDistinctSignature(t *test
 		t.Fatalf("distinct signature B: %d heavy repairs, want 2", n)
 	}
 }
+
+func TestFileBestEffortRepairsPlacesAtFrontOfQueue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, rank, updated_at) VALUES ('item-design-backlog', 'Design backlog', 'in-queue', 'design', 'a0', ?)`, now.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if err := FileBestEffortRepairs(ctx, RepairInput{
+		StorePath: storePath,
+		TipSHA:    "1234567890abcdef",
+		Checks:    []heavy.HeavyCheck{{CheckID: "go-heavy", Detail: "failed"}},
+		Now:       now.Add(time.Minute),
+		FinishedFunc: func(d definition.Definition, state string) bool {
+			return d.IsFinished(state)
+		},
+	}); err != nil {
+		t.Fatalf("FileBestEffortRepairs: %v", err)
+	}
+
+	rs, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	var repairRank, backlogRank string
+	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT rank FROM items WHERE item_id = 'item-design-backlog'`).Scan(&backlogRank); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT rank FROM items WHERE item_id LIKE 'heavy-repair-%'`).Scan(&repairRank)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if repairRank == "" || repairRank >= backlogRank {
+		t.Fatalf("heavy-repair rank = %q vs backlog rank = %q, want non-empty rank strictly before backlog", repairRank, backlogRank)
+	}
+}

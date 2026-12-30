@@ -450,6 +450,91 @@ func TestSyncReportsSkippedOpenRoadmapEntries(t *testing.T) {
 	}
 }
 
+func TestSyncSkippedRoadmapEntriesIgnoresTillrItemBlocks(t *testing.T) {
+	s := syncStore(t)
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	idx := indexForStages(stages, nil)
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n\n## Active\n\n### My Item\n<!-- tillr: item id=\"item-my-item\" seat=\"build\" -->\n- **c1:** First criterion.\n- **c2:** Second criterion.\n<!-- /tillr: item -->\n\n- Unlinked note\n"),
+	}
+	report := syncWithInput(t, s, item.SyncInput{Partial: true, Roadmaps: []string{"docs/roadmap.md"}, Documents: docs, Index: idx, At: syncAt})
+	if len(report.SkippedRoadmapEntries) != 1 || report.SkippedRoadmapEntries[0].Title != "Unlinked note" {
+		t.Fatalf("SkippedRoadmapEntries = %+v, want only Unlinked note (no c1/c2 from tillr block)", report.SkippedRoadmapEntries)
+	}
+}
+
+func TestCompanionPlanSyncSkipsWhenRequestItemReferencesPlanBodyRef(t *testing.T) {
+	s := syncStore(t)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, seat, body_ref, intake_source, updated_at) VALUES ('item-request-u1', 'Manual u1', 'in-queue', 'build', 'docs/design/foo-plan.md#task-1', 'request', ?)`, syncAt.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	idx := indexForStages(stages, map[string]string{
+		"docs/design/foo.md":      "DECIDED",
+		"docs/design/foo-plan.md": "DECIDED",
+	})
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [Foo](design/foo.md)\n"),
+		doc("docs/design/foo.md", strings.Replace(companionDesign, "stage: DESIGN", "stage: DECIDED", 1)),
+		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", companionTasks)),
+	}
+	report := syncWithInput(t, s, item.SyncInput{Documents: docs, Index: idx, At: syncAt})
+	for _, id := range report.Created {
+		if strings.HasPrefix(id, "item-foo-") {
+			t.Fatalf("created duplicate companion task %q alongside open request item; warnings=%+v", id, report.Warnings)
+		}
+	}
+	foundWarn := false
+	for _, w := range report.Warnings {
+		if w.Rule == "companion-overlap" && strings.Contains(w.Message, "item-request-u1") {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected companion-overlap warning naming item-request-u1, got %+v", report.Warnings)
+	}
+}
+
+func TestSyncRetiresSyncDesignAndSyncPlanItemsWhenSourceDocDeleted(t *testing.T) {
+	s := syncStore(t)
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	idx := indexForStages(stages, map[string]string{
+		"docs/design/foo.md":      "DECIDED",
+		"docs/design/foo-plan.md": "DECIDED",
+	})
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [Foo](design/foo.md)\n"),
+		doc("docs/design/foo.md", strings.Replace(companionDesign, "stage: DESIGN", "stage: DECIDED", 1)),
+		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", companionTasks)),
+	}
+	syncWithInput(t, s, item.SyncInput{Documents: docs, Index: idx, At: syncAt})
+
+	// Now graduate & delete docs/design/foo.md and docs/design/foo-plan.md on full sync.
+	emptyIdx := indexForStages(stages, nil)
+	docsAfterDelete := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n"),
+	}
+	syncWithInput(t, s, item.SyncInput{Documents: docsAfterDelete, Index: emptyIdx, At: syncAt.Add(time.Minute)})
+
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		for _, id := range []string{"item-foo-t1", "item-foo-t2"} {
+			var state string
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, id).Scan(&state); err != nil {
+				return err
+			}
+			if state != "closed" {
+				t.Fatalf("%s state after source doc deletion = %q, want closed", id, state)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCompanionPlanSyncReportsRoadmapsAndPlanCounts(t *testing.T) {
 	s := syncStore(t)
 	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}

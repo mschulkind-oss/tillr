@@ -87,3 +87,27 @@ func TestWaitingOwnerCriterionAndDispatchableCount(t *testing.T) {
 		t.Fatalf("release still excluded: %+v", counts)
 	}
 }
+
+func TestWaitingBlockedByPrecedesOwnerCriterionOwed(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`UPDATE items SET state='in-queue' WHERE item_id='item-seed-02'`)
+	h.exec(`DELETE FROM dispatches WHERE item_id='item-seed-02'`)
+	h.exec(`INSERT INTO item_edges (item_id,blocked_by,kind) VALUES ('item-seed-02','item-seed-01','blocked_by')`)
+	h.exec(`INSERT INTO item_criteria (item_id,criterion_id,text,state,claim_class) VALUES ('item-seed-02','c-owner','Approve the outline.','not-done','owner-only')`)
+	status, body, raw := h.get("/api/v1/waiting")
+	if status != 200 {
+		t.Fatalf("waiting: %d %s", status, raw)
+	}
+	rows := body["data"].([]any)
+	for _, value := range rows {
+		row := value.(map[string]any)
+		if row["item_id"] != "item-seed-02" {
+			continue
+		}
+		if row["class"] != "waits on work" || strings.Contains(row["why"].(string), "owner-only-owed") {
+			t.Fatalf("blocked_by item classified as %+v, want waits on work (not owner-only-owed)", row)
+		}
+		return
+	}
+	t.Fatalf("item-seed-02 missing from waiting: %s", raw)
+}
