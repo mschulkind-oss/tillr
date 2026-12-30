@@ -2536,12 +2536,12 @@ func heavyUnknownDetail(run HeavyRun) string {
 		parts = append(parts, detail)
 	}
 	for _, check := range run.Checks {
-		outcome := checkresult.Classify(checkresult.Observation{
+		classified := checkresult.Classify(checkresult.Observation{
 			Check:  check.CheckID,
 			Source: checkresult.HeavyCheckWord,
 			Word:   check.Result,
-		}).Outcome
-		if outcome == checkresult.Pass || outcome == checkresult.Skipped {
+		})
+		if classified.Outcome == checkresult.Pass || classified.Outcome == checkresult.Disabled || (classified.Outcome == checkresult.Unavailable && classified.Detail == "skipped") {
 			continue
 		}
 		entry := check.CheckID
