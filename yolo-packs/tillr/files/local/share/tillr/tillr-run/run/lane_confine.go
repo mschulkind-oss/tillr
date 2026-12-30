@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/ephemeraltag"
 )
 
 // sharedCacheEnvVars lists language/package-manager cache environment variables
@@ -157,10 +159,13 @@ func laneMountOps(c LaneConfinement) []MountOp {
 		}
 		seen[dir] = true
 		_ = os.MkdirAll(dir, 0o755)
+		if dir != targetCanon && !isUnder(dir, targetCanon) {
+			ephemeraltag.MarkNoBackup(dir)
+		}
 		ro := c.ReadOnly && dir == targetCanon && targetCanon != artifactCanon
 		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: ro})
 	}
-	for _, group := range [][]string{c.CacheDirs, c.TempDirs} {
+	for i, group := range [][]string{c.CacheDirs, c.TempDirs} {
 		for _, dir := range group {
 			if dir == "" {
 				continue
@@ -174,6 +179,11 @@ func laneMountOps(c LaneConfinement) []MountOp {
 			}
 			seen[dir] = true
 			_ = os.MkdirAll(dir, 0o755)
+			if i == 0 {
+				ephemeraltag.MarkCacheDir(dir)
+			} else {
+				ephemeraltag.MarkNoBackup(dir)
+			}
 			mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: false})
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/tmpspill"
+	"github.com/mschulkind-oss/tillr/ephemeraltag"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/goflags"
 	"github.com/mschulkind-oss/tillr/record"
@@ -327,6 +328,7 @@ func makeRunTmpDir() (string, func()) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", func() {}
 	}
+	ephemeraltag.MarkNoBackup(root)
 	// Built under a staging name the sweeper does not parse, locked, then renamed
 	// to its tr- name, so the sweeper never sees the final name without the lock.
 	seq := runTmpSeq.Add(1)
@@ -794,6 +796,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			if lookupEnvValue(env, "SCCACHE_DIR") == "" {
 				sccacheDir := filepath.Join(root, ".caches", "sccache")
 				if mkErr := os.MkdirAll(sccacheDir, 0o755); mkErr == nil {
+					ephemeraltag.MarkCacheDir(filepath.Join(root, ".caches"))
 					env = append(env, "SCCACHE_DIR="+sccacheDir)
 				}
 			}

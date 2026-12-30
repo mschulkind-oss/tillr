@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/detachedpool"
+	"github.com/mschulkind-oss/tillr/ephemeraltag"
 )
 
 // SharedCacheSpec maps a language/package-manager cache environment variable
@@ -59,6 +60,8 @@ func SharedCacheEnv(env []string, scratchDir, laneRoot, tier2Override string) []
 	if cacheBase == "" {
 		return env
 	}
+	_ = os.MkdirAll(cacheBase, 0o755)
+	ephemeraltag.MarkCacheDir(cacheBase)
 	out := append([]string(nil), env...)
 	for _, spec := range SharedLanguageCaches {
 		if strings.TrimSpace(envLookup(out, spec.EnvVar)) != "" {

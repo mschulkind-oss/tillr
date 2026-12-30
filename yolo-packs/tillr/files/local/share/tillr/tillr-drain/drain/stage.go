@@ -37,6 +37,7 @@ import (
 	internalplanner "github.com/mschulkind-oss/tillr-drain/internal/planner"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/ephemeraltag"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/subprocenv"
@@ -1550,6 +1551,13 @@ func (s *LaneStager) readItem(ctx context.Context, itemID string) (stagedItem, e
 // the next run's tree. It also refuses a branch a live worktree has checked out, which the
 // branch scoping leaves as this lane's own directory moved aside; that one is refused by
 // name rather than left to git's `fatal:` line (refuseBranchHeld).
+func markLaneEphemeral(laneDir string) {
+	ephemeraltag.MarkNoBackup(laneDir)
+	if parent := filepath.Dir(filepath.Clean(laneDir)); filepath.Base(parent) == ".pool-lanes" {
+		ephemeraltag.MarkNoBackup(parent)
+	}
+}
+
 func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpec, laneDir, worktree string) error {
 	if isPoolLaneName(spec.LaneID) || spec.ItemID == "" {
 		return nil
@@ -1582,6 +1590,7 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
 		return err
 	}
+	markLaneEphemeral(laneDir)
 	branch := LaneBranch(s.LaneRoot, spec.LaneID)
 	if err := s.clearWorktree(ctx, worktree); err != nil {
 		return err
@@ -1791,6 +1800,7 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
 		return Externalf("creating the lane directory %s: %v", laneDir, err)
 	}
+	markLaneEphemeral(laneDir)
 	// Any existing worktree is checked, whatever its head: reuse and clearing both delete
 	// untracked and modified files, so uncovered ones are refused before either runs.
 	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
