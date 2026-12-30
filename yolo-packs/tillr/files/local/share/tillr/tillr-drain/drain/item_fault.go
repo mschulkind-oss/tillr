@@ -196,12 +196,19 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 		}
 	}
 	if l.admitsAt(f, pass) {
-		if (l.cfg.Root == "" || !invariants.IsTillrSourceRepo(l.cfg.Root)) && !IsDefectItem(f.ItemID) && !IsTrunkFixer(f.ItemID) {
+		if l.cfg.Root == "" || !invariants.IsTillrSourceRepo(l.cfg.Root) {
 			seq, err := l.escalateConsumerHoldFaultTx(tx, f)
 			if err != nil {
 				return 0, err
 			}
 			return seq, nil
+		}
+		isHoldItem, err := isDrainHoldItemTx(tx.Reader(), f.ItemID)
+		if err != nil {
+			return 0, err
+		}
+		if isHoldItem {
+			return l.writeItemFaultRowsTx(tx, f)
 		}
 		seq, err := l.admitItemFaultTx(tx, f, faults)
 		if err == nil {
@@ -219,6 +226,14 @@ func (l *Loop) appendItemFaultAt(tx *store.Tx, f ItemFault, pass bool) (int64, e
 		l.reportf("item %s: investigation admission failed, fault %s stays open unlinked: %v", f.ItemID, f.Reason, err)
 	}
 	return l.writeItemFaultRowsTx(tx, f)
+}
+
+// isDrainHoldItemTx reports whether itemID is itself a drain-hold or drain-self-fault
+// investigation item, so admission never recursively files another hold defect on it.
+func isDrainHoldItemTx(r *store.Reader, itemID string) (bool, error) {
+	var n int
+	err := r.QueryRow(`SELECT COUNT(*) FROM request_words WHERE item_id=? AND (dedup_key LIKE 'drain-hold:%' OR dedup_key LIKE 'drain-self-fault:%')`, itemID).Scan(&n)
+	return n > 0, err
 }
 
 // escalateConsumerHoldFaultTx keeps a direct drain-hold fault open in a consumer repository

@@ -129,3 +129,32 @@ func TestOnlyOpenNeedsExactlyOneOpenQuestion(t *testing.T) {
 		t.Error("no design document must not match")
 	}
 }
+
+func TestAllOpenReturnsAllUnansweredQuestions(t *testing.T) {
+	t.Parallel()
+	none := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{
+		{ID: "OQ-1", State: vantage.QuestionAnswered},
+	}}}
+	if refs := openquestions.AllOpen(none, "docs/d.md"); len(refs) != 0 {
+		t.Fatalf("none open = %+v, want empty", refs)
+	}
+	one := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{
+		{ID: "OQ-1", State: "open"}, {ID: "OQ-2", State: vantage.QuestionAnswered},
+	}}}
+	if refs := openquestions.AllOpen(one, "docs/d.md"); len(refs) != 1 || refs[0].Canonical() != "docs/d.md#OQ-1" {
+		t.Fatalf("one open = %+v, want [docs/d.md#OQ-1]", refs)
+	}
+	two := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{
+		{ID: "OQ-1", State: "open"}, {ID: "OQ-2", State: vantage.QuestionAnswered}, {ID: "OQ-3", State: "open"},
+	}}}
+	refs := openquestions.AllOpen(two, "docs/d.md")
+	if len(refs) != 2 || refs[0].Canonical() != "docs/d.md#OQ-1" || refs[1].Canonical() != "docs/d.md#OQ-3" {
+		t.Fatalf("two open = %+v, want [docs/d.md#OQ-1 docs/d.md#OQ-3]", refs)
+	}
+	if refs := openquestions.AllOpen(fakeSource{err: errors.New("x")}, "docs/d.md"); len(refs) != 0 {
+		t.Fatalf("unreadable index = %+v, want empty", refs)
+	}
+	if refs := openquestions.AllOpen(two, ""); len(refs) != 0 {
+		t.Fatalf("empty designDoc = %+v, want empty", refs)
+	}
+}

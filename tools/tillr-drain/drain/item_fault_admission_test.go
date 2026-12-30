@@ -295,3 +295,65 @@ func TestWhyShowsInvestigationOrLastAdmissionError(t *testing.T) {
 		t.Fatalf("why for unlinked item = %q, want the last admission error", why)
 	}
 }
+
+func TestConsumerRepoDoesNotAdmitDefectOrTrunkFixerSelfFault(t *testing.T) {
+	defectID := DefectItemPrefix + "abc"
+	fixerID := TrunkFixerPrefix + "abc"
+	f, l := passFixture(t, defectID, fixerID)
+	l.cfg.Root = t.TempDir()
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := l.appendItemFaultTx(tx, ItemFault{ItemID: defectID, RunID: "run-def", LaneID: "lane-1", Reason: ReasonSettleFailed, Detail: "boom"}); err != nil {
+			return err
+		}
+		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: fixerID, RunID: "run-fix", LaneID: "lane-1", Reason: ReasonSettleFailed, Detail: "boom"})
+		return err
+	})
+
+	for _, id := range []string{defectID, fixerID} {
+		if fault, ok := activeFault(t, f, id); !ok || fault.ClearKind == "item" {
+			t.Fatalf("consumer self-fault %s = %+v (%v), want visible and unlinked", id, fault, ok)
+		}
+	}
+	if n := investigationCount(t, f, "drain-hold:"); n != 0 {
+		t.Fatalf("consumer drain-hold investigations = %d, want 0", n)
+	}
+	if n := investigationCount(t, f, "drain-self-fault:"); n != 0 {
+		t.Fatalf("consumer drain-self-fault investigations = %d, want 0", n)
+	}
+	var alerts int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind='drain.invariant-alert' AND object_type='invariant' AND object_id LIKE 'consumer-item-fault:%'`).Scan(&alerts)
+	})
+	if alerts != 2 {
+		t.Fatalf("consumer fault escalation alerts = %d, want 2", alerts)
+	}
+}
+
+func TestDrainHoldItemDoesNotRecursivelyFileInvestigation(t *testing.T) {
+	f, l := passFixture(t, "item-orig")
+	admissionLoop(t, f, l)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: "item-orig", RunID: "run-orig", LaneID: "lane-1", Reason: ReasonStageFailed, Detail: "boom"})
+		return err
+	})
+	inv := investigationOf(t, f, "item-orig")
+	if inv == "" {
+		t.Fatal("expected initial drain-hold investigation for item-orig")
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := l.appendItemFaultTx(tx, ItemFault{ItemID: inv, RunID: "run-inv", LaneID: "lane-2", Reason: ReasonSettleFailed, Detail: "settle boom"})
+		return err
+	})
+	if fault, ok := activeFault(t, f, inv); !ok || fault.ClearKind == "item" {
+		t.Fatalf("recursive drain-hold fault on %s = %+v (%v), want visible and unlinked", inv, fault, ok)
+	}
+	if n := investigationCount(t, f, "drain-hold:"); n != 1 {
+		t.Fatalf("drain-hold investigations = %d, want 1", n)
+	}
+	if n := investigationCount(t, f, "drain-self-fault:"); n != 0 {
+		t.Fatalf("drain-self-fault investigations = %d, want 0", n)
+	}
+}

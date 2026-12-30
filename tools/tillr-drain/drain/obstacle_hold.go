@@ -435,11 +435,12 @@ func (l *Loop) questionsAtTrunk(ctx context.Context) QuestionSource {
 }
 
 // parkOnTrunkOpenQuestion settles a design seat's `OBSTACLE: owner` that commits nothing
-// when the item's design document already has an open Vantage OQ on trunk. The owner's
-// ruling is that question, so the item parks on it (a worker-obstacle wait, as
-// holdOnCitedQuestion records) instead of routing to the conflict-whale. The question is the
-// one the report cites, or else the document's only open question. It reports false,
-// writing nothing, when no such question exists.
+// when the item's design document already has one or more open Vantage OQs on trunk. The
+// owner's ruling is those questions, so the item parks on them (worker-obstacle waits, as
+// holdOnCitedQuestion records) instead of routing to the conflict-whale. When the report
+// cites a specific open question, only that question is parked; otherwise every open
+// question in the design document is parked. It reports false, writing nothing, when no
+// such question exists.
 func (l *Loop) parkOnTrunkOpenQuestion(ctx context.Context, d Decision, obs Obstacle) (bool, error) {
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -457,11 +458,13 @@ func (l *Loop) parkOnTrunkOpenQuestion(ctx context.Context, d Decision, obs Obst
 	if src == nil {
 		return false, nil
 	}
-	ref, ok := openquestions.OpenCited(src, designDoc, obs.Field("QUESTION"))
-	if !ok {
-		ref, ok = openquestions.OnlyOpen(src, designDoc)
+	var refs []item.QuestionRef
+	if ref, ok := openquestions.OpenCited(src, designDoc, obs.Field("QUESTION")); ok {
+		refs = []item.QuestionRef{ref}
+	} else {
+		refs = openquestions.AllOpen(src, designDoc)
 	}
-	if !ok {
+	if len(refs) == 0 {
 		return false, nil
 	}
 	reason := "design seat returned an owner request without a new commit; the open question is committed on trunk"
@@ -474,10 +477,19 @@ func (l *Loop) parkOnTrunkOpenQuestion(ctx context.Context, d Decision, obs Obst
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
 			return err
 		}
-		return item.WriteWorkerObstacleWait(ctx, tx, d.ItemID, ref, reason, l.cfg.Now().UTC())
+		for _, ref := range refs {
+			if err := item.WriteWorkerObstacleWait(ctx, tx, d.ItemID, ref, reason, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err == nil {
-		l.reportf("loop: %s holds on %s: the design seat's owner request names an open question already on trunk\n", d.ItemID, ref.Canonical())
+		labels := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			labels = append(labels, ref.Canonical())
+		}
+		l.reportf("loop: %s holds on %s: the design seat's owner request names an open question already on trunk\n", d.ItemID, strings.Join(labels, ", "))
 	}
 	return err == nil, err
 }

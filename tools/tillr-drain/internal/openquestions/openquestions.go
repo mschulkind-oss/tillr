@@ -171,3 +171,24 @@ func OnlyOpen(src Source, designDoc string) (ref item.QuestionRef, ok bool) {
 	}
 	return item.QuestionRef{Key: designDoc + "#" + open[0].ID, DocPath: designDoc, QuestionID: open[0].ID}, true
 }
+
+// AllOpen returns every unanswered question of designDoc in document order, or nil
+// when the designDoc is empty, absent, unreadable, or has no open questions.
+func AllOpen(src Source, designDoc string) []item.QuestionRef {
+	if src == nil || designDoc == "" {
+		return nil
+	}
+	answer, err := src.Document(designDoc)
+	if err != nil || !answer.Present {
+		return nil
+	}
+	open := Open(answer.Questions)
+	if len(open) == 0 {
+		return nil
+	}
+	refs := make([]item.QuestionRef, 0, len(open))
+	for _, q := range open {
+		refs = append(refs, item.QuestionRef{Key: designDoc + "#" + q.ID, DocPath: designDoc, QuestionID: q.ID})
+	}
+	return refs
+}

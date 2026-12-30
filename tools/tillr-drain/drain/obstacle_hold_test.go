@@ -1596,3 +1596,52 @@ func TestObstacleAccessConditionKeepsKeyApartFromLabel(t *testing.T) {
 		return nil
 	})
 }
+
+func TestParkOnTrunkOpenQuestionParksAllOpenWhenQuestionOmitted(t *testing.T) {
+	const doc = "docs/design/license-transition.md"
+	const docBody = "" +
+		"1. **OQ-LT1: First open question?**\n\n   <!-- vantage: question id=OQ-LT1 -->\n\n" +
+		"2. **OQ-LT2: Second open question?**\n\n   <!-- vantage: question id=OQ-LT2 -->\n"
+
+	f, l := passFixture(t, "item-design-sync-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET design_doc = ? WHERE item_id = 'item-design-sync-a'`, doc)
+		return err
+	})
+	trunk := commitFilesForTest(t, f.root, map[string]string{doc: docBody}, "docs: record two open questions")
+	l.syncedSHA = trunk
+
+	obs := parseObstacle("OBSTACLE: owner\nMISSING: owner decision on open questions\nEVIDENCE: both OQs open on trunk\nRESULT: blocked\n")
+	if obs.Kind != ObstacleOwner || obs.Field("QUESTION") != "" {
+		t.Fatalf("parse obstacle: got kind=%q question=%q, want owner with omitted QUESTION", obs.Kind, obs.Field("QUESTION"))
+	}
+	parked, err := l.parkOnTrunkOpenQuestion(context.Background(), Decision{
+		ItemID: "item-design-sync-a",
+		Seat:   "design",
+	}, obs)
+	if err != nil {
+		t.Fatalf("parkOnTrunkOpenQuestion: %v", err)
+	}
+	if !parked {
+		t.Fatal("parkOnTrunkOpenQuestion = false, want true when doc has >=2 open OQs and QUESTION is omitted")
+	}
+	var parkedOn []string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT ref_key FROM item_question_waits WHERE item_id='item-design-sync-a' AND source='worker-obstacle' ORDER BY ref_key`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return err
+			}
+			parkedOn = append(parkedOn, key)
+		}
+		return rows.Err()
+	})
+	if len(parkedOn) != 2 || parkedOn[0] != doc+"#OQ-LT1" || parkedOn[1] != doc+"#OQ-LT2" {
+		t.Fatalf("worker-obstacle waits = %v, want [%s#OQ-LT1 %s#OQ-LT2]", parkedOn, doc, doc)
+	}
+}
