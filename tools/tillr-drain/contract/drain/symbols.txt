@@ -7,6 +7,7 @@ AuthorizeRetry
 Boundary
 BoundarySpec
 BuildStamp
+CheckPushTarget
 CheckQuotaGroups
 CheckTrunkWorktree
 CheckWorkflows

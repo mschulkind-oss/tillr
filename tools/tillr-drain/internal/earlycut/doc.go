@@ -1,4 +1,4 @@
-// tillr-arch: layer=2 imports=boundary
+// tillr-arch: layer=3 imports=boundary
 
 // Package earlycut implements the document-only pieces of an early landing:
 // choosing which changed paths are documents (SelectPaths), building a cut
