@@ -126,3 +126,24 @@ func TestRebindRetainedWorkSeatRebindsSingleWorkerWhenWorkflowMatches(t *testing
 		t.Fatalf("retained snapshot mutated: work seat %s", retained.Stages[1].Seat)
 	}
 }
+
+func TestRebindRetainedWorkSeatDropsStaleWorkflowVersion(t *testing.T) {
+	t.Parallel()
+	retained := &flowgraph.Workflow{Name: "single-worker", Version: 1}
+	selected := &flowgraph.Workflow{Name: "single-worker", Version: 2}
+	if got, ok, err := rebindRetainedWorkSeat(retained, selected, "tricky", nil); got != nil || ok || err != nil {
+		t.Fatalf("rebindRetainedWorkSeat(version 1 -> version 2) = (%v, %v, %v), want (nil, false, nil)", got, ok, err)
+	}
+}
+
+func TestRebindItemWorkSeatRebindsSingleWorker(t *testing.T) {
+	t.Parallel()
+	w := &flowgraph.Workflow{Name: "single-worker", Version: 1, Stages: []flowgraph.WorkflowStage{
+		{ID: "classify", Seat: "classify"}, {ID: "work", Seat: "build"},
+	}}
+	policy := &policyPkg.Policy{Seats: map[string]string{"tricky": "pi-tricky"}}
+	got, err := rebindItemWorkSeat(w, "tricky", policy)
+	if err != nil || got.Stages[0].Seat != "classify" || got.Stages[1].Seat != "tricky" || w.Stages[1].Seat != "build" {
+		t.Fatalf("rebindItemWorkSeat = (%+v, %v), original stages %+v", got, err, w.Stages)
+	}
+}

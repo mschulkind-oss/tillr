@@ -357,7 +357,7 @@ func TestWorkflowEvaluatorBranchesAndAuthority(t *testing.T) {
 }
 
 func TestWorkflowEvaluatorProposalKeepsSlot(t *testing.T) {
-	w := &Workflow{Stages: []WorkflowStage{{ID: "propose", Kind: "agent", Access: "read_only"}, {ID: "target", Kind: "agent", Access: "write"}}, Edges: []WorkflowEdge{{From: "propose", To: "target"}}}
+	w := &Workflow{Name: "scout-then-build", Version: 1, Stages: []WorkflowStage{{ID: "propose", Kind: "agent", Access: "read_only"}, {ID: "target", Kind: "agent", Access: "write"}}, Edges: []WorkflowEdge{{From: "propose", To: "target"}}}
 	inner, err := decodeWorkflow([]byte(evaluatorWorkflow), "scout-then-build@v1")
 	if err != nil {
 		t.Fatal(err)

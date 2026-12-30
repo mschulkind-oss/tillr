@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/flowgraph"
 	"github.com/mschulkind-oss/tillr-drain/schema"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/setupcheck"
@@ -167,6 +169,24 @@ func selectWorkflowFromStored(stored storedWorkflowSelection, root string, row i
 		if err := json.Unmarshal([]byte(graph), &w); err != nil {
 			return nil, selected, source, fmt.Errorf("stored workflow graph: %w", err)
 		}
+		if selected != "" && !flowgraph.WorkflowMatchesSelection(selected, &w) {
+			if source == "default" || source == "implicit" {
+				return selectWorkflowFromStored(storedWorkflowSelection{}, root, row, defaults, policy)
+			}
+			var reloaded *Workflow
+			if selected == singleWorkerWorkflow {
+				reloaded, err = loadSingleWorkerWorkflow(root, row.Seat, policy)
+			} else {
+				reloaded, err = loadWorkflowWith(root, selected, policy, row.WorkflowArgs)
+				if err == nil {
+					err = applyWorkThenJudgeItemSeat(reloaded, row.Seat, policy)
+				}
+			}
+			if err != nil {
+				return nil, selected, source, fmt.Errorf("stored workflow graph %q does not match selection %q and cannot be reloaded: %w", flowgraph.CanonicalWorkflowRef(&w), selected, err)
+			}
+			return reloaded, selected, source, nil
+		}
 		// The compatibility step uses the existing post-worker review transport;
 		// the graph runner must not dispatch it a second time.
 		if review := compatibilityReviewSlot(graph); review != "" && evaluatorSlot(&w) == review {
@@ -269,6 +289,9 @@ func recordWorkflowSelection(tx *store.Tx, d Decision) error {
 	}
 	graph := ""
 	if d.Workflow != nil {
+		if d.SelectedWorkflow != "" && !flowgraph.WorkflowMatchesSelection(d.SelectedWorkflow, d.Workflow) {
+			return fmt.Errorf("workflow graph %q does not match selection %q", flowgraph.CanonicalWorkflowRef(d.Workflow), d.SelectedWorkflow)
+		}
 		raw, err := json.Marshal(d.Workflow)
 		if err != nil {
 			return err
@@ -281,6 +304,26 @@ func recordWorkflowSelection(tx *store.Tx, d Decision) error {
 	}
 	if mode == "agent" {
 		graph = schema.CompatibilityJudgeGraph(d.SelectedWorkflow, graph)
+	}
+	if d.SelectedWorkflow != "" && graph != "" {
+		var written Workflow
+		if json.Unmarshal([]byte(graph), &written) != nil || !flowgraph.WorkflowMatchesSelection(d.SelectedWorkflow, &written) {
+			return fmt.Errorf("workflow graph after judge compatibility does not match selection %q", d.SelectedWorkflow)
+		}
+		var previous string
+		err := tx.QueryRow(`SELECT graph FROM workflow_selections WHERE item_id=? AND workflow=?`, d.ItemID, d.SelectedWorkflow).Scan(&previous)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if previous != "" && previous != graph {
+			var old Workflow
+			if json.Unmarshal([]byte(previous), &old) != nil || !flowgraph.WorkflowMatchesSelection(d.SelectedWorkflow, &old) {
+				// Repair only the poisoned graph we read, not a valid frozen selection.
+				if _, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id=? AND workflow=? AND graph=?`, graph, d.ItemID, d.SelectedWorkflow, previous); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	revised := ""
 	if d.Workflow != nil && d.Workflow.Revision > 0 {

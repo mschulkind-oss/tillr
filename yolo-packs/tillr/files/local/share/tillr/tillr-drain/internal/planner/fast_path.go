@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"encoding/json"
 	"path"
 	"path/filepath"
 	"strings"
@@ -153,7 +154,8 @@ func (p *planner) dispatchedOnWorkflow(it ItemRow, selected string) bool {
 	}); err != nil {
 		return true
 	}
-	return graph != "" && stored == selected
+	var w flowgraph.Workflow
+	return graph != "" && stored == selected && json.Unmarshal([]byte(graph), &w) == nil && flowgraph.WorkflowMatchesSelection(stored, &w)
 }
 
 func principleZeroInput(it ItemRow, selected, filedBy string, writePaths []string) itemmeta.PrincipleZeroInput {

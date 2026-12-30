@@ -729,3 +729,82 @@ func TestWorkflowDefaultJudgedGraphStaysFrozen(t *testing.T) {
 		t.Fatalf("runs = %v, want the judged graph on both attempts", nodes)
 	}
 }
+
+const poisonedWorkflowSelectionGraph = `{"name":"single-worker","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[]}`
+
+func TestRecordWorkflowSelectionRejectsMismatchedGraph(t *testing.T) {
+	f, _ := passFixture(t, "item-a")
+	var w Workflow
+	if err := json.Unmarshal([]byte(poisonedWorkflowSelectionGraph), &w); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		d := Decision{ItemID: "item-a", SelectedWorkflow: "work-then-judge@v1", WorkflowSource: "default", Workflow: &w}
+		if err := recordWorkflowSelection(tx, d); err == nil || !strings.Contains(err.Error(), "does not match selection") {
+			t.Fatalf("recordWorkflowSelection = %v, want identity error", err)
+		}
+		var rows int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM workflow_selections WHERE item_id='item-a'`).Scan(&rows); err != nil {
+			return err
+		}
+		if rows != 0 {
+			t.Fatalf("stored %d selections after rejecting the graph", rows)
+		}
+		return nil
+	})
+}
+
+func TestWorkflowSelectionRepairsPoisonedSameLabelGraph(t *testing.T) {
+	f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	l.cfg.Policy.Seats["tricky"] = "fixture"
+	const ref = "work-then-judge@v1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph) VALUES('item-a',?,'default',?)`, ref, poisonedWorkflowSelectionGraph)
+		return err
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		selected, source, graph, err := item.ReadWorkflowSelection(tx.Reader(), "item-a")
+		if err != nil {
+			return err
+		}
+		stored := storedWorkflowSelection{selected: selected, source: source, graph: graph}
+		row := itemRow{ItemID: "item-a", Seat: "tricky", State: StateInQueue}
+		w, selected, source, err := selectWorkflowFromStored(stored, f.root, row, map[string]string{"tricky": ref}, l.cfg.Policy)
+		if err != nil || w == nil || selected != ref || source != "default" || w.Name != "work-then-judge" || w.Version != 1 || w.Stages[0].ID != "work" || w.Stages[0].Seat != "tricky" {
+			t.Fatalf("reloaded selection = (%+v, %q, %q, %v), want %s on tricky", w, selected, source, err, ref)
+		}
+		return recordWorkflowSelection(tx, Decision{ItemID: row.ItemID, SelectedWorkflow: selected, WorkflowSource: source, Workflow: w, Attempt: 2})
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		selected, source, graph, err := item.ReadWorkflowSelection(tx.Reader(), "item-a")
+		if err != nil {
+			return err
+		}
+		var w Workflow
+		if err := json.Unmarshal([]byte(graph), &w); err != nil {
+			return err
+		}
+		if selected != ref || source != "default" || w.Name != "work-then-judge" || w.Version != 1 || w.Stages[0].ID != "work" || w.Stages[0].Seat != "tricky" {
+			t.Fatalf("persisted selection = (%q, %q, %s), want %s on tricky", selected, source, graph, ref)
+		}
+		return nil
+	})
+}
+
+func TestSelectWorkflowFromStoredReloadsPoisonedPinnedSelection(t *testing.T) {
+	f, l, _ := gitLeanCharterFixture(t, "work-then-judge@v1.json")
+	l.cfg.Policy.Seats["tricky"] = "fixture"
+	row := itemRow{ItemID: "item-a", Seat: "tricky", State: StateInQueue}
+	defaults := map[string]string{"tricky": singleWorkerWorkflow}
+	for _, source := range []string{"block", "item"} {
+		stored := storedWorkflowSelection{selected: "work-then-judge@v1", source: source, graph: poisonedWorkflowSelectionGraph}
+		w, selected, gotSource, err := selectWorkflowFromStored(stored, f.root, row, defaults, l.cfg.Policy)
+		if err != nil || w == nil || selected != stored.selected || gotSource != source || w.Name != "work-then-judge" || w.Stages[0].Seat != "tricky" {
+			t.Fatalf("pinned %s selection = (%+v, %q, %q, %v), want work-then-judge on tricky", source, w, selected, gotSource, err)
+		}
+	}
+	stored := storedWorkflowSelection{selected: "unavailable-workflow@v1", source: "item", graph: poisonedWorkflowSelectionGraph}
+	if w, _, _, err := selectWorkflowFromStored(stored, f.root, row, defaults, l.cfg.Policy); w != nil || err == nil || !strings.Contains(err.Error(), "cannot be reloaded") {
+		t.Fatalf("unrecoverable pin = (%+v, %v), want reload error", w, err)
+	}
+}

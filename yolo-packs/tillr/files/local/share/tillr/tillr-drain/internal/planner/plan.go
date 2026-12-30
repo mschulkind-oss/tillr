@@ -2409,6 +2409,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					})
 				}
 			}
+			workSeat := item.Seat
 			if !lc.IsFinished(item.State) && loadErr == nil && def.Completes == "landing" {
 				seatExplicit := pre.seatExplicit[item.ItemID]
 				filedBy := pre.filedBy[item.ItemID]
@@ -2416,6 +2417,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if fp.collapseToSingleWorker {
 					w, selected, source = fastPathSingleWorkerWorkflow(w, selected, source, tick.DefaultNodeTimeoutMS)
 				}
+				beforeDeliverySeat := singleWorkerWorkSeat(w)
 				w = boundary.PlanDeliveryWithPrincipleZero(w, selected, item.ItemID, item.Seat, item.Delivery, known, triage.IsGeneratedRepair, flowgraph.SingleWorkerWorkflow, flowgraph.EvaluatorSlot, p.unanchored(item), seatExplicit, p.splitPartSkipClassify(item, known) || fp.skipClassify, boundary.PrincipleZeroMeta{
 					Title:            item.Title,
 					Category:         item.Category,
@@ -2425,6 +2427,10 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					FiledBy:          filedBy,
 					Roadmaps:         boundary.PrincipleZeroRoadmaps(root),
 				})
+				// A fresh delivery decision may deliberately promote single-worker work to design.
+				if seat := singleWorkerWorkSeat(w); seat != "" && seat != beforeDeliverySeat {
+					workSeat = seat
+				}
 			}
 			if loadErr == nil && workflowHasPlanStage(w) {
 				p.WorkflowHasPlan[item.ItemID] = true
@@ -2440,7 +2446,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			if p.hasRecoveryGrant(item.ItemID) && p.retryFor(item.ItemID) == nil {
 				e = nil
 			}
-			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" {
+			if retry := p.retryFor(item.ItemID); retry != nil && retry.Refusal == "" && loadErr == nil {
 				c := withRetryOrigin(p.operatorRetryCandidate(item.ItemID, retry.SupersedesRunID), RetryOriginOperator)
 				if c != nil && !c.Available {
 					e = nil
@@ -2448,7 +2454,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if c != nil && c.Available && c.WorkerSession != nil && c.WorkerSession.Workflow != nil {
 					s := c.WorkerSession
 					if s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) && s.Workflow.Stages[s.NodeIndex].Access == "write" {
-						rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, w, item.Seat, policy)
+						rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, selectedW, workSeat, policy)
 						if rErr != nil {
 							loadErr, retainedGraph = rErr, true
 						} else if ok {
@@ -2459,11 +2465,11 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					}
 				}
 			}
-			if e != nil && e.WorkerSession != nil && policy != nil && (item.Express || !drainmodel.IsExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
+			if loadErr == nil && e != nil && e.WorkerSession != nil && policy != nil && (item.Express || !drainmodel.IsExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
 				s := e.WorkerSession
 				if s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
 					// The item's seat wins over the seat and workflow the retained graph was first dispatched on.
-					rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, w, item.Seat, policy)
+					rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, selectedW, workSeat, policy)
 					if rErr != nil {
 						loadErr, retainedGraph = rErr, true
 					} else if ok {
@@ -2482,31 +2488,31 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					}
 				}
 			}
-			// The build step runs again on the candidate the verifier or gate read, in a fresh
-			// session when the writer's cannot be resumed, and on whatever lane the plan
-			// offers: the graph (with any expanded pieces and the inserted work stage) is
-			// retained even when the original lane is unavailable.
-			if !retainedGraph && (verifyBuildReturn(e) || verifyNoVerdictReturn(e) || pieceScopeReturn(e) || readOnlyBoundaryReturn(e)) && e.WorkerSession.NodeIndex >= 0 && e.WorkerSession.NodeIndex < len(e.WorkerSession.Workflow.Stages) {
-				w, resumeNode, loadErr = e.WorkerSession.Workflow, e.WorkerSession.NodeIndex, nil
-				retainedGraph = true
-			}
-			if !retainedGraph && e != nil && e.Cause == runhistory.RefusalNoOp && e.WorkerSession != nil && e.WorkerSession.Workflow != nil && e.WorkerSession.NodeIndex >= 0 && e.WorkerSession.NodeIndex < len(e.WorkerSession.Workflow.Stages) {
-				w, resumeNode, loadErr = e.WorkerSession.Workflow, e.WorkerSession.NodeIndex, nil
-				retainedGraph = true
-			}
-			if !retainedGraph && gateBuildReturn(e) {
-				if gw, gnode := buildStageForGateReturn(e.WorkerSession.Workflow, e.WorkerSession.NodeIndex); gw != nil {
-					w, resumeNode, loadErr = gw, gnode, nil
-					retainedGraph = true
-				} else if gw, gnode := buildStageForGateReturn(w, -1); gw != nil && loadErr == nil {
-					w, resumeNode = gw, gnode
-					retainedGraph = true
+			adoptReturn := func(graph *flowgraph.Workflow, node int) {
+				rw, ok, err := rebindRetainedWorkSeat(graph, selectedW, workSeat, policy)
+				if err != nil {
+					loadErr, retainedGraph = err, true
+				} else if ok {
+					w, resumeNode, retainedGraph = rw, node, true
 				}
 			}
-			if !retainedGraph && conflictBuildReturn(e) {
+			// These returns can retry on a fresh lane, but only on a compatible graph.
+			if !retainedGraph && loadErr == nil && e != nil && e.WorkerSession != nil {
+				s := e.WorkerSession
+				if (verifyBuildReturn(e) || verifyNoVerdictReturn(e) || pieceScopeReturn(e) || readOnlyBoundaryReturn(e) || e.Cause == runhistory.RefusalNoOp) && s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
+					adoptReturn(s.Workflow, s.NodeIndex)
+				}
+				if !retainedGraph && gateBuildReturn(e) {
+					adoptReturn(buildStageForGateReturn(s.Workflow, s.NodeIndex))
+					if !retainedGraph {
+						adoptReturn(buildStageForGateReturn(w, -1))
+					}
+				}
+			}
+			if !retainedGraph && loadErr == nil && conflictBuildReturn(e) {
 				if e.WorkerSession != nil {
 					if cw, cnode := buildStageForConflictReturn(e.WorkerSession.Workflow, e.WorkerSession.NodeIndex); cw != nil {
-						rw, ok, rErr := rebindRetainedWorkSeat(cw, selectedW, item.Seat, policy)
+						rw, ok, rErr := rebindRetainedWorkSeat(cw, selectedW, workSeat, policy)
 						if rErr != nil {
 							loadErr, retainedGraph = rErr, true
 						} else if ok {
@@ -2522,11 +2528,11 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					}
 				}
 			}
-			if !retainedGraph && e == nil {
+			if !retainedGraph && loadErr == nil && e == nil {
 				if conflict, ok := p.Conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.RunID != "" {
 					orig := p.inputDecision(conflict.RunID)
 					if orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) && conflict.ObjectorHeadSHA != "" {
-						rw, ok, rErr := rebindRetainedWorkSeat(orig.Workflow, selectedW, item.Seat, policy)
+						rw, ok, rErr := rebindRetainedWorkSeat(orig.Workflow, selectedW, workSeat, policy)
 						if rErr != nil {
 							loadErr, retainedGraph = rErr, true
 						} else if ok {
@@ -2627,7 +2633,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					}
 				}
 			}
-			if !useSplitDonor {
+			if !useSplitDonor && loadErr == nil {
 				if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && ac.Call.DesignRunID != "" && ((!ac.RequiresCandidateChange && p.Latest[item.ItemID] == ac.Call.DesignRunID && e == nil) || (ac.RequiresCandidateChange && ac.Call.RunID != "" && p.Latest[item.ItemID] == ac.Call.RunID && e != nil)) && !retainedGraph {
 					var workBase string
 					_ = p.withReader(func(r *store.Reader) error {
@@ -2682,15 +2688,7 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 					splitReusedAttempt = callAttempt
 				}
 			}
-			if w != nil && loadErr == nil {
-				// A retained snapshot keeps the seat it was first dispatched on; the item's seat wins.
-				if rw, rErr := rebindWorkThenJudgeSeat(w, item.Seat, policy); rErr != nil {
-					loadErr = rErr
-				} else {
-					w = rw
-				}
-			}
-			if e != nil && e.Cause == runhistory.RefusalVerifyNotDone && e.Replan {
+			if e != nil && e.Cause == runhistory.RefusalVerifyNotDone && e.Replan && loadErr == nil {
 				if w == nil {
 					if call, ok := p.NoSplitCalls[item.ItemID]; ok && call.RunID == e.RunID {
 						_ = p.withReader(func(r *store.Reader) error {
@@ -2715,6 +2713,14 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 							break
 						}
 					}
+				}
+			}
+			if w != nil && loadErr == nil {
+				// A retained snapshot keeps the seat it was first dispatched on; the item's seat wins.
+				if rw, rErr := rebindItemWorkSeat(w, workSeat, policy); rErr != nil {
+					loadErr = rErr
+				} else {
+					w = rw
 				}
 			}
 			if w != nil {

@@ -75,6 +75,7 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota, classify bool) {
 		}, Edges: []WorkflowEdge{{From: "classify", To: "work"}}}
 	}
 	first.decision.Workflow = w
+	first.decision.SelectedWorkflow = w.Name + "@v1"
 	first.decision.NodeIndex = 1
 	first.decision.NodeBaseSHA = base
 	dir := l.laneDirPath(first.decision.LaneID)
