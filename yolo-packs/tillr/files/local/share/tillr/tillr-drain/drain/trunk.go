@@ -1239,6 +1239,41 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	// Graphstore facts only hold on narrow reads. Without a fact, a live gate and
 	// replay still follow OQ-GP7: whole-tree or undeclared reads cover every path.
 	holdable := reading.Red
+	if l.decoupleHeavyFailures(ctx) && len(holdable) > 0 {
+		if _, heavy, _, invErr := l.gateCheckInventoryWithHeavy(ctx); invErr == nil && len(heavy) > 0 {
+			var nonHeavy, decoupledHeavy []string
+			for _, id := range holdable {
+				if heavy[id] {
+					decoupledHeavy = append(decoupledHeavy, id)
+				} else {
+					nonHeavy = append(nonHeavy, id)
+				}
+			}
+			if len(decoupledHeavy) > 0 {
+				logs := preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
+				heavyChecks := make([]HeavyCheck, 0, len(decoupledHeavy))
+				for _, id := range decoupledHeavy {
+					heavyChecks = append(heavyChecks, HeavyCheck{
+						CheckID: id,
+						Result:  "fail",
+						LogPath: logs[id],
+					})
+				}
+				if repErr := l.fileBestEffortHeavyRepairs(ctx, reading.RedSHA, heavyChecks); repErr != nil {
+					l.reportf("loop: %s best-effort heavy repair for %s failed: %v\n", candidate.ItemID, strings.Join(decoupledHeavy, ", "), repErr)
+				}
+				holdable = nonHeavy
+				if len(holdable) == 0 {
+					if err := l.promoteVerdictPassInherited(ctx, *candidate, reading.RedSHA, decoupledHeavy); err != nil {
+						return "", false, err
+					}
+					l.reportf("loop: %s acquitted as pass-inherited: decoupled heavy check(s) (%s) on %s do not block ordinary landing\n",
+						candidate.ItemID, strings.Join(decoupledHeavy, ", "), shortSHA(reading.RedSHA))
+					return GatePassedInherited, false, nil
+				}
+			}
+		}
+	}
 	if waits, ok := l.graphTrunkWaits(ctx, candidate.ItemID); ok {
 		excluded := waits.Excluded()
 		gate.RedMechanics = waits.RemedyItems()
@@ -1275,7 +1310,29 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	if len(gate.CheckLogs) > 0 && len(candidate.ReplayCheckLogs) == 0 {
 		candidate.ReplayCheckLogs = gate.CheckLogs
 	}
-	gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
+	trunkLogs := make(map[string]string, len(reading.CheckLogs)+len(holdable))
+	for id, ref := range reading.CheckLogs {
+		if ref != "" {
+			trunkLogs[id] = ref
+		}
+	}
+	for _, id := range holdable {
+		if trunkLogs[id] != "" {
+			continue
+		}
+		if reading.RedSHA != "" {
+			if heavyLog := l.heavyLog(reading.RedSHA, id); heavyLog != "" {
+				if _, statErr := os.Stat(heavyLog); statErr == nil {
+					trunkLogs[id] = heavyLog
+					continue
+				}
+			}
+		}
+		if candLog := gate.CheckLogs[id]; candLog != "" && !isCandidateOwnedLogPath(candLog, l.cfg.Root, *candidate) {
+			trunkLogs[id] = candLog
+		}
+	}
+	gate.CheckLogs = trunkLogs
 	held, inherited, err := l.acquitRedWithPathsOutcome(ctx, candidate, gate, reading.RedSHA, holdable, intersecting, result, false)
 	if err != nil {
 		return "", false, err
@@ -3609,6 +3666,32 @@ func (l *Loop) touchedTrunkFixerGoTest(ctx context.Context, c Candidate, worktre
 			if (count == 0 && b[0] < start && start < b[1]) || (count > 0 && start <= b[1] && start+count-1 >= b[0]) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func isCandidateOwnedLogPath(logPath, root string, candidate Candidate) bool {
+	if logPath == "" {
+		return false
+	}
+	clean := filepath.ToSlash(filepath.Clean(logPath))
+	if candidate.RunID != "" && strings.Contains(clean, "/"+candidate.RunID+"/") {
+		return true
+	}
+	if candidate.ItemID != "" && strings.Contains(clean, "/"+candidate.ItemID+"/") {
+		return true
+	}
+	if candidate.Worktree != "" {
+		wt := filepath.ToSlash(filepath.Clean(candidate.Worktree))
+		if strings.HasPrefix(clean, wt+"/") {
+			return true
+		}
+	}
+	if root != "" && candidate.RunID != "" {
+		runDir := filepath.ToSlash(filepath.Clean(RunDir(root, candidate.RunID)))
+		if strings.HasPrefix(clean, runDir+"/") {
+			return true
 		}
 	}
 	return false

@@ -118,6 +118,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if warning := doctorGatePolicyWarning(root, storePath); warning != "" {
 		fmt.Fprintf(stdout, "WARN gate-policy: %s\n", warning)
 	}
+	if warning := doctorCoarseHeavyReadsWarning(root); warning != "" {
+		fmt.Fprintf(stdout, "WARN heavy-reads: %s\n", warning)
+	}
 	if warning := doctorCharterStoreWarning(root, storePath, cfg, settingsRes.ok); warning != "" {
 		fmt.Fprintf(stdout, "WARN charter-store: %s\n", warning)
 	}
@@ -281,6 +284,50 @@ func doctorGatePolicyWarning(root, storePath string) string {
 		return ""
 	}
 	return `built-in gate defaults run before-merge against green; add config/tillr/gate-policy.json with landing_strategy: "after-merge", lane_base: "tip", and a heavy cadence (for example 120 minutes / 30 commits) for multi-lane throughput, e.g. {"landing_strategy":"after-merge","lane_base":"tip","heavy_cadence":{"interval_minutes":120,"commit_threshold":30},"decouple_trunk":true}`
+}
+
+func doctorCoarseHeavyReadsWarning(root string) string {
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	entries, err := os.ReadDir(checksDir)
+	if err != nil {
+		return ""
+	}
+	var flagged []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(checksDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var decl struct {
+			ID    string   `json:"id"`
+			Tier  string   `json:"tier"`
+			Reads []string `json:"reads"`
+		}
+		if json.Unmarshal(raw, &decl) != nil || decl.Tier != "heavy" || decl.ID == "" {
+			continue
+		}
+		var coarse []string
+		if len(decl.Reads) == 0 {
+			coarse = append(coarse, "<whole-tree>")
+		} else {
+			for _, r := range decl.Reads {
+				trimmed := strings.Trim(strings.TrimSpace(r), "/")
+				if trimmed == "" || trimmed == "." || !strings.Contains(trimmed, "/") {
+					coarse = append(coarse, r)
+				}
+			}
+		}
+		if len(coarse) > 0 {
+			flagged = append(flagged, fmt.Sprintf("%s (%s)", decl.ID, strings.Join(coarse, ", ")))
+		}
+	}
+	if len(flagged) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("heavy check(s) with coarse reads %s can stall unrelated lanes behind a red trunk; narrow reads to specific subtrees, split oversized suites, or enable decouple_trunk: true in config/tillr/gate-policy.json", strings.Join(flagged, "; "))
 }
 
 func singleLine(s string) string {

@@ -576,7 +576,7 @@ func (t *Trunk) planOwner(ref, runID, from, to string, record bool) (*OwnerPlan,
 			conflicts[c.path] = true
 		}
 		diskIsDir := p.Disk.Kind == "dir"
-		if diskIsDir && !c.new.absent() {
+		if diskIsDir && !c.new.absent() && c.new.Mode != "160000" {
 			var left []string
 			for _, f := range strings.Split(p.Disk.Listing, "\n") {
 				if f != "" && !removed[f] {

@@ -1181,8 +1181,10 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 			argv = []string{runner, "checks", "--base", args.base, "--head", args.head,
 				"--worktree", ".", "--checks", checksDir, "--logs", logs, "--only", args.only}
 		case scope == "change" && kind == "replay":
-			fmt.Fprintf(stderr, "tillr-loop replay: %s is a diff-scoped (change) check; nothing to judge on a whole-tree replay, skipped\n", args.only)
-			return ExitPass, nil
+			return 0, &Refusal{
+				Code:    ExitExternal,
+				Message: fmt.Sprintf("named check could not judge: %s is a diff-scoped (change) check; cannot judge on a whole-tree replay", args.only),
+			}
 		default:
 			expected := "a supported declaration"
 			if kind == "replay" {

@@ -1115,7 +1115,7 @@ func TestRevisionHooksAndFixerGate(t *testing.T) {
 	}
 
 	f.clearLog()
-	if code, _, stderr := runMain("replay", "--only", "change-one"); code != ExitPass || !strings.Contains(stderr, "diff-scoped") || len(f.calls()) != 0 {
+	if code, _, stderr := runMain("replay", "--only", "change-one"); code != ExitExternal || !strings.Contains(stderr, "could not judge") || len(f.calls()) != 0 {
 		t.Fatalf("change-one replay: code=%d stderr=%s calls=%v", code, stderr, f.calls())
 	}
 
