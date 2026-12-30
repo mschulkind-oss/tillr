@@ -32,6 +32,33 @@ func TestHeavyProofOfNoChecksIsRefusedAndKeepsThePointer(t *testing.T) {
 	}
 }
 
+func TestHeavyProofWithFastOnlyDeclarationsIsVacuouslyGreen(t *testing.T) {
+	root, _ := heavyRepo(t)
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fastDecl := `{"id":"go-test","scope":"tree","tier":"fast","command":["echo","ok"],"reads":["**/*.go"]}`
+	if err := os.WriteFile(filepath.Join(checksDir, "go-test.json"), []byte(fastDecl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	heavyGit(t, root, "add", "tools/gate/checks/go-test.json")
+	heavyGit(t, root, "commit", "-qm", "declare fast-only check")
+
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) { return nil, nil })
+	runner.Lock = loopHeld(t, root)
+	out, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("fast-only repo heavy proof failed: out=%+v err=%v", out, err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].Result != "green" {
+		t.Fatalf("runs=%+v, want 1 green run", out.Runs)
+	}
+	if got := heavyPointer(t, root); got != out.Runs[0].TipSHA {
+		t.Fatalf("pointer=%q, want %q", got, out.Runs[0].TipSHA)
+	}
+}
+
 func TestHeavyProofFromLinkedWorktreeRefusesAndLeavesTheRepository(t *testing.T) {
 	root, _ := heavyRepo(t)
 	linked := filepath.Join(scratchUnderDurable(t), "linked")
