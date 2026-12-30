@@ -1,7 +1,7 @@
 ---
 title: "The drain closes every fault and sends work to a seat that can finish it"
 status: accepted
-stage: DESIGN
+stage: DECIDED
 updated: 2026-12-30
 next: "Run the companion implementation plan starting with strict pilot admission."
 summary: "Check recovery across machines, bound task escalation, and measure both in an isolated rollout."
@@ -33,6 +33,75 @@ For strict routers, every reachable active state needs a production automatic pa
 A `spawns` edge names a machine, entry state, and child slot. It creates or adopts the child, then commits its identity together with the parent handoff. Only committed ingress can enter the matching `awaits` state. Failed admission is a separate checked outcome: record the reason, take a cause-specific automatic exit, or exhaust a durable, finite reconciliation allowance into that exit. A self-loop on refusal cannot discharge the obligation, even when admission success has a winning path. A rolled-back transaction never creates an active await; a retry after restart reconciles the same admission identity.
 
 Use declared machine names, not filenames. Check the full child terminal set, the shared observation outcomes, the matching slot and ingress, and a real automatic local edge for every outcome. Reject duplicate machine names, orphan declarations, unresolved references, conflicting slots, and cyclic spawn dependencies. Runtime also rejects self-links or adoption that makes a child depend on its parent. The composed proof requires **all** outcomes of admission and await to have winning successors, including failure and exhaustion. Ordinary automatic edges still use the local progress rules. A handoff carrying outstanding work is not an idle boundary.
+
+#### Composed `.sm` grammar, slot rules, bounds, and strict enrollment
+
+*Designer's specification (open to owner overturn).* To keep `tools/statemap` standalone, line-oriented, zero-dependency, and additive over existing `.sm` specs (`SM001`–`SM013`), composition and strict enrollment use the following concrete DSL and rule contract:
+
+- **Strict enrollment (separate from legacy `--liveness`).** A router opts into strict checking via a bare `strict` line inside its `machine <name>` body (`Machine.Strict`, mutually exclusive with `storage:`) and/or `"strict": true` on its `SpecConfig` entry in `.statemap.json`. Effective strictness in repository mode is `m.Strict || sc.Strict`. Non-strict machines with no composition directives keep legacy `SM001`–`SM013` behavior unchanged until enrolled. Strict routers must declare at least one `actor` stanza; any machine declaring `slot`, `spawns`, or `awaits` also runs composition checks (`SM014`–`SM017`).
+- **Child slot declaration (top-level stanza).** `slot <name> machine=<child_machine> entry=<child_state> [outcomes=<o1,o2,...>] [deadline=<duration>]` declares a machine-scoped child slot (`SlotDecl`). `<name>` is an identifier unique within the declaring machine; `<child_machine>` is a declared `Machine.Name` in the canonical graph; `<child_state>` is a declared non-terminal state in `<child_machine>`. `outcomes=` lists comma-separated non-terminal observation outcome tokens (`[A-Za-z_][A-Za-z0-9_-]*`, no duplicates); `deadline=` is a positive Go duration and implicitly includes `timed-out`. A slot's required outcome set is the union of all `terminal` states of `<child_machine>` reachable from `<child_state>`, `slot.Outcomes`, and `timed-out` when `deadline=` is set.
+- **Awaiting state and committed ingress matching.** An awaiting state declares `awaits=<slot_name>` on its `state` stanza (`State.Awaits`) and cannot be `initial`, `terminal`, `role=idle`, or `role=projection`. Every incoming edge into that state from another state (`From != To`) must be an `automatic`, `admission committed` transition carrying `spawns <child_machine> entry=<child_state> slot=<slot_name>`. Every outgoing outcome edge from that state carries `awaits <slot_name> outcome=<o1[,o2,...]>`, where each outcome belongs to the slot's required outcome set.
+- **Slot uniqueness and compatibility.** Global slot identity is `(Machine.Name, slot.Name)` (separate parent machines may reuse local slot names). Within one machine, each `slot <name>` is declared once and bound to exactly one `awaits=<name>` state. Multiple `spawns` transitions in the same parent machine (for example, several fault states sharing one repair wait) are **compatible** when every `spawns` referencing `slot=<name>` names the exact same `machine=<child_machine>` and `entry=<child_state>` as `slot <name>` and enters that slot's single `awaits=<name>` state. Any duplicate `slot <name>`, second `awaits=<name>` state, `(machine, entry)` disagreement, `spawns` into a non-matching state, non-`spawns` ingress into an `awaits` state, same-`(from, event)` spawn of two different slots, or `awaits` transition naming another slot is rejected as a **slot conflict** (`SM014`).
+- **Orphan declarations and unresolved references (`SM014`).** Reject any declared `slot` with no committed `spawns` edge or no `awaits=<slot>` state, any `awaits=<slot>` state with no incoming committed `spawns` edge, any reference to an undeclared slot, machine, state, or outcome, any duplicate `Machine.Name` across canonical sources, and any `.statemap.json` `specs[]` entry pointing to a missing or excluded path. Single-file `statemap check <spec>` runs local checks and reports `SM014` pointing the caller to repository mode (`statemap verify` / `statemap-repo-check`) when cross-machine `slot`/`spawns` references are present.
+- **Acyclic spawn dependencies (`SM015`).** The directed machine graph `parent -> child` induced by `slot`/`spawns` declarations must have no self-loops or cycles.
+- **All-outcome winning proof (`SM016`).** Evaluated in reverse topological order of the spawn DAG. Strict winning goals are `(terminal && !held)`, `role=idle` (with no `awaits`), and `role=owner-decision` (`human_wait owner=owner`, whose production publication, queue, and delivery bindings are verified separately). Manual, shutdown, and observation edges never contribute to winning paths. For strict or spawning admission events, legacy `SM011` and `SM012` relax both the forced `admission failed` self-loop (`tr.From != tr.To`) and the single-failed-branch count check (`failed > 1`, plus `admissionPaired` requiring `failed == 1` and `tr.To == from`): an admission event requires `committed == 1` and `failed >= 1` automatic transitions (still rejecting `committed > 1`, `failed == 0`, non-automatic admissions, and unmarked `others > 0` transitions on `(from, event)`), where each `admission failed` may exit directly to a cause-specific automatic state (multiple guarded exits allowed) or be a self-loop **only** with a finite `scope=episode` bound whose escalation exits the cycle; full winning-path verification for both committed ingress and every failed branch (including verified `owner-decision` exits) is enforced by `SM016`–`SM017`. An admission event wins only if `admission committed` enters a winning state **and** at least one automatic `admission failed` exists **and** every automatic `admission failed` branch wins. An `awaits=<slot>` state wins only if every required outcome has at least one automatic `awaits <slot> outcome=...` edge **and** every automatic branch for every outcome wins.
+- **Finite non-resetting bounds and deadline-reset loops (`SM017`).** `bounded <Counter> max=<N> escalate=<state> [escalate_effect=<Effect>] [scope=episode]` adds optional `scope=episode` (`BoundedSpec.Scope`) to denote a durable episode-scoped bound that restart, polling, manual clear, and re-entry do not reset. In the active subgraph (excluding strict goal states) over automatic transitions, `wait` timeout edges, and `bounded` escalation edges, every cycle must be broken by either (a) a `bounded ... scope=episode` edge (`Counter` a declared integer input, `max > 0`) whose `escalate` target cannot reach that cycle in the active subgraph and has a winning automatic path, or (b) a structured monotonic witness (`<Field> > prev` or `<Field> != prev`) **only when** the cycle contains no `spawns` edge, no `awaits` state, no `wait` timeout edge, and no `timed-out` outcome edge. Any active cycle through a `spawns` edge, `awaits` state, `wait` timeout, or `timed-out` outcome without an escaping `scope=episode` bound is rejected as a deadline-reset loop.
+
+```text
+machine repair_parent
+  package repairparent
+  strict
+
+actor drain    trigger=automatic
+actor operator trigger=manual
+
+slot fixer machine=repair_child entry=queued outcomes=faulted,timed-out deadline=24h
+
+state fault_held initial held role=fault
+state awaiting_fixer role=operational awaits=fixer
+state verifying role=operational
+state failed_settled terminal
+state cleared terminal
+
+event admit_fixer
+  input { RetryCount int }
+
+event observe_fixer
+  input { Outcome string }
+
+event verify_fix
+  input {}
+
+from fault_held on admit_fixer -> awaiting_fixer
+  guard     AdmitCommitted
+  actor     drain
+  admission committed
+  spawns    repair_child entry=queued slot=fixer
+
+from fault_held on admit_fixer -> fault_held
+  guard     AdmitTransientRefusal
+  actor     drain
+  admission failed
+  bounded   RetryCount max=2 escalate=failed_settled scope=episode
+
+from fault_held on admit_fixer -> failed_settled
+  guard     AdmitPolicyRefused
+  actor     drain
+  admission failed
+
+from awaiting_fixer on observe_fixer -> verifying
+  guard     ChildLanded
+  actor     drain
+  awaits    fixer outcome=landed
+
+from awaiting_fixer on observe_fixer -> failed_settled
+  guard     ChildUnprovedOrFailed
+  actor     drain
+  awaits    fixer outcome=closed,faulted,timed-out
+
+from verifying on verify_fix -> cleared
+  actor     drain
+```
 
 | Observed in the committed child lifetime | Parent reaction |
 | :--- | :--- |
@@ -68,7 +137,7 @@ File only with a cause-specific title, evidence, and verifiable completion crite
 
 ### The offline atlas renders the graph that the checker uses
 
-Repository check and HTML export share a canonical input set: first-party machine sources under `tools/`, subject to configured source exclusions. Tracked distribution mirrors are checked separately for pack drift, never loaded as second declarations. Establish a green source and pack baseline before enforcing composition; fix or rebaseline upstream export drift separately. Keep local single-file checks and existing Markdown, JSON, and Go output compatible. Unresolved composition in a single file points the caller to repository mode.
+Repository check and HTML export share a canonical input set: first-party machine sources under `tools/`, subject to configured source exclusions. To keep `tools/statemap` generic across repositories *(designer's decision, open to owner overturn)*, `.statemap.json` adds an optional `"roots"` prefix list alongside `"exclude"`, defaulting to the repository root when omitted; this repository configures `"roots": ["tools"]` and `"exclude": ["yolo-packs/"]`. Tracked distribution mirrors are checked separately for pack drift, never loaded as second declarations. Establish a green source and pack baseline before enforcing composition; fix or rebaseline upstream export drift separately. Keep local single-file checks and existing Markdown, JSON, and Go output compatible. Unresolved composition in a single file points the caller to repository mode.
 
 Native `statemap export --html` produces one deterministic file with searchable per-machine diagrams and a linked composition diagram. Show state paths and outcomes inside the diagrams; every diagram opens in a fullscreen modal with wheel zoom and drag pan. Navigation, filtering and trace selection work offline. Compare bytes without writing in `--check` mode; reject invalid input without replacing output, and treat all input text as data.
 
@@ -172,3 +241,4 @@ Tier 1 prevents the failure structurally. Tier 2 detects it with a check or make
 | 18 | Tier 1: count only admitted pilot items toward the Bucket C broken-item cap; faulting updates admitted state cleanly while parked backlog faults stay visible separately. | [Buckets](#only-three-conditions-pull-the-cord) | — |
 | 19 | Tier 1: enable the verified pilot admission list and start live dispatch at rollout. | [Replays](#replays-test-the-contract-before-the-backlog-is-admitted) | — |
 | 20 | Tier 2: make owner-consultation appetite configurable per owner/project and calibrate it in benchmarks with human reviewer judgments on surfaced asks. | [Replays](#replays-test-the-contract-before-the-backlog-is-admitted) | — |
+| 21 | Tier 1 (designer's decision, open to owner overturn): settle additive `.sm` composition grammar (`strict`, `slot`, `awaits=`, `spawns`, `awaits ... outcome=`, `bounded ... scope=episode`), slot uniqueness/compatibility, `SM014`–`SM017`, and `.statemap.json` `roots`/`strict` config. | [Composed `.sm` grammar](#composed-sm-grammar-slot-rules-bounds-and-strict-enrollment) | — |
