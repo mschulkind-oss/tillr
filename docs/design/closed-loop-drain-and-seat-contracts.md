@@ -1,19 +1,15 @@
 ---
 title: "The drain closes every fault and sends work to a seat that can finish it"
-status: draft
-stage: DESIGN
+status: active
+stage: DECIDED
 updated: 2026-12-30
-next: "Answer OQ-CL1 to unblock Task c3 dispatch or split, then return to DECIDED."
+next: "Complete pilot items c4-c7, c9, s1-s3, e1-e2."
 summary: "Check recovery across machines, bound task escalation, and measure both in an isolated rollout."
-design-audit:
-  content-sha256: "5ea5aac06b75a59a1a660a839ccd9f66ae96f696cc3a221decf3789ecedfad0d"
-  open-oqs:
-    - OQ-CL1
 ---
 
 # The drain closes every fault and sends work to a seat that can finish it
 
-**Status:** 2026-12-30. Reopened to `DESIGN` for [`OQ-CL1`](#OQ-CL1) (Task c3 dispatch/split disposition); the target architecture is unbuilt as a whole.
+**Status:** 2026-12-30. Settled (`DECIDED`); pilot implementation in progress (0, c1, c2, c8, c3 landed; OQ-CL1 withdrawn after fixing the `workflow_selections` mismatch in `f6d013bd` and landing Task c3 in `7f81d790`).
 
 > **In short.** The [drain](../roadmap.md) should prove what happens after it hands off a fault and change course when a task exceeds its seat. Repeating the same brief or asking an operator to clear a hold does neither.
 
@@ -261,17 +257,4 @@ Tier 1 prevents the failure structurally. Tier 2 detects it with a check or make
 
 ## Open Questions
 
-1. <a id="OQ-CL1"></a>💬 **[`OQ-CL1`](#OQ-CL1)** — How should Task c3 (`item-closed-loop-c3`) be unblocked: keep it as one `tricky`-seat slice by fixing live store/planner dispatch, or split it into four `build`-sized slices?
-
-   `Task c3` in [the companion plan](closed-loop-drain-and-seat-contracts-plan.md#task-c3-settle-one-durable-fault-and-prove-owner-delivery) already specifies `- **Seat:** tricky` and four ordered implementation steps spanning `tools/tillr-drain`, `tools/tillr-watch`, and `tools/tillr-view`. However, repeated dispatches (including after planner conflict-return rebinding updates) have still routed `item-closed-loop-c3` to the `build` seat (`pi-build`), which stops after Step 1 with a seat obstacle. Two non-design causes remain outside the design seat's fence: SQLite `items.seat` (read directly by `tools/tillr-drain/internal/planner/plan.go:itemSelect`) may still hold `build` (for example via `items.seat_override` or a frozen criterion in `tools/tillr-item/item/companion_sync.go`), `workflow_selections` may retain a stale selection, or live backend policy may map `seats.tricky` to `pi-build`; and `tools/tillr-drain/internal/planner/plan.go:planItems` still has un-rebound retention branches (`verifyBuildReturn`, `verifyNoVerdictReturn`, `pieceScopeReturn`, `readOnlyBoundaryReturn`, `runhistory.RefusalNoOp`, `gateBuildReturn`) and a final `rebindWorkThenJudgeSeat` pass that is a no-op on `single-worker`. Adding sibling tasks to the companion plan alone would be parked by strict pilot admission (`tools/tillr-drain/internal/planner/dispatch_pilot.go:pilotDispatchAdmitted`), which admits only explicit pilot roots, persisted `item_splits` descendants, and credentialed generated repairs.
-
-   - **Option A — Keep Task c3 as one `tricky`-seat slice and unblock live dispatch:** Inspect and, if needed, update SQLite `items.seat` (and `workflow_selections` / live `seats.tricky` policy) for `item-closed-loop-c3`, route the remaining retained-workflow fallback branches in `tools/tillr-drain/internal/planner/plan.go` through `rebindRetainedWorkSeat` (including `single-worker` seat rebinding), roll `tillr-drain`, and run `item-closed-loop-c3` on `tricky` (`work-then-judge@v1`).
-   - **Option B — File a persisted `item_splits` split on `item-closed-loop-c3`:** Use `item.FileSplit` (`tillr-drain split`) to divide `item-closed-loop-c3` into four `build`-sized parts matching Steps 1–4 (Step 1: DDL and pilot child-slot attachment; Step 2: atomic admission, pure observer, and idempotent reconciler; Step 3: owner publication, `tillr-watch` foreground delivery, and same-episode answer consumption; Step 4: `tillr-view`/`why` projections and docs). Persisted `item_splits` parts inherit strict pilot admission automatically without widening the pilot root list.
-   - **Option C — Split Task c3 in the companion plan and explicitly widen pilot admission:** Replace Task c3's single build slice with four companion-plan tasks and add their IDs to the explicit pilot `--only` admission list.
-
-   <!-- vantage: question id=OQ-CL1 leaning="Option A: keep one tricky-seat slice once live store seat and planner retention paths dispatch tricky" -->
-
-   _Leaning:_ Option A: keep one `tricky`-seat slice once live store `items.seat` and planner retention paths dispatch `tricky`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None. (`OQ-CL1` was withdrawn on 2026-12-30: the repeated `build`-seat dispatch on `item-closed-loop-c3` was a drain `workflow_selections` label/graph mismatch fixed in `f6d013bd`, and Task c3 landed in `7f81d790`.)

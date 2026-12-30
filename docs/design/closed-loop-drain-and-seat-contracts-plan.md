@@ -129,7 +129,6 @@ Use the verified Slice 0 binaries. Slice 0 must land through an isolated impleme
 - **ID:** `item-closed-loop-c3`
 - **Seat:** `tricky`
 - **After:** c2
-- **Waits on questions:** [`docs/design/closed-loop-drain-and-seat-contracts.md#OQ-CL1`](closed-loop-drain-and-seat-contracts.md#OQ-CL1) — unblock `tricky`-seat dispatch or choose a split strategy
 - **Criteria:**
   - **c1:** One durable settlement episode recovers after restart, consumes results once, and proves blocking publication and delivery with nonblocking and failure controls.
 
