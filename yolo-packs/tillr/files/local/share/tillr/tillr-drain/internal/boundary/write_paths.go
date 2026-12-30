@@ -14,8 +14,9 @@ const workflowsSourceRoot = "config/tillr/workflows/"
 
 // NormalizeWritePaths returns the repository-relative file paths in stable,
 // first-seen, deduplicated order. It refuses an empty string, ".", "..", a leading or
-// trailing slash, parent traversal, a glob metacharacter (*, ?, [), and a path that
-// names an existing directory under root.
+// trailing slash, parent traversal, a glob metacharacter (*, ?, [) unless it names an
+// existing non-directory file under root, and a path that names an existing directory
+// under root.
 func NormalizeWritePaths(root string, paths []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -27,8 +28,6 @@ func NormalizeWritePaths(root string, paths []string) ([]string, error) {
 			return nil, fmt.Errorf("write path %q is not a file", raw)
 		case strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/"):
 			return nil, fmt.Errorf("write path %q has a leading or trailing slash", raw)
-		case strings.ContainsAny(raw, "*?["):
-			return nil, fmt.Errorf("write path %q holds a glob metacharacter", raw)
 		}
 		for _, part := range strings.Split(filepath.ToSlash(raw), "/") {
 			if part == ".." {
@@ -39,8 +38,16 @@ func NormalizeWritePaths(root string, paths []string) ([]string, error) {
 		if p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
 			return nil, fmt.Errorf("write path %q is not a repository file", raw)
 		}
-		if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err == nil && fi.IsDir() {
-			return nil, fmt.Errorf("write path %q is a directory", raw)
+		var fi os.FileInfo
+		var statErr error
+		if root != "" {
+			fi, statErr = os.Stat(filepath.Join(root, filepath.FromSlash(p)))
+			if statErr == nil && fi.IsDir() {
+				return nil, fmt.Errorf("write path %q is a directory", raw)
+			}
+		}
+		if strings.ContainsAny(raw, "*?[") && (root == "" || statErr != nil) {
+			return nil, fmt.Errorf("write path %q holds a glob metacharacter", raw)
 		}
 		if !seen[p] {
 			seen[p] = true

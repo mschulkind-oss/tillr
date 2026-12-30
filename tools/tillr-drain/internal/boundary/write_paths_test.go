@@ -13,8 +13,15 @@ func TestNormalizeWritePaths(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := NormalizeWritePaths(root, []string{"a/./b.go", "c.go", "a//b.go", "dir/x.go"})
-	if err != nil || !slices.Equal(got, []string{"a/b.go", "c.go", "dir/x.go"}) {
+	astro := filepath.Join("site", "src", "pages", "house", "rooms", "[slug].astro")
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(astro)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, astro), []byte("---\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := NormalizeWritePaths(root, []string{"a/./b.go", "c.go", "a//b.go", "dir/x.go", astro})
+	if err != nil || !slices.Equal(got, []string{"a/b.go", "c.go", "dir/x.go", "site/src/pages/house/rooms/[slug].astro"}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	for _, bad := range []string{"", ".", "..", "/a", "a/", "../a", "a/../../b", "a/*.go", "a?", "a[1]", "dir"} {
