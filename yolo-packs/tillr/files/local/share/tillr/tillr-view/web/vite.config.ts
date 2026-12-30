@@ -28,7 +28,7 @@ export default defineConfig({
   build: {
     outDir: "dist", emptyOutDir: true,
     // Keep the Markdown renderer and its dependencies out of the main page chunk.
-    rollupOptions: { output: { manualChunks: { markdown: ["react-markdown"] } } },
+    rollupOptions: { output: { manualChunks: (id) => (id.includes("react-markdown") ? "markdown" : undefined) } },
   },
   server: {
     port: 5173,
