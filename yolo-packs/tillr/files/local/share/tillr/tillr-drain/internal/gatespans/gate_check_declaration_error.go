@@ -14,6 +14,8 @@ var gateCheckDeclarationSignatures = []string{
 	"could not judge: check directory ",
 	"could not judge: reading check directory ",
 	"could not judge: reading the check registry: ",
+	"timeout_ms is required for tier ",
+	"budget_ms is required for tier ",
 }
 
 func matchGateCheckDeclarationSignature(text string) bool {

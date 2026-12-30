@@ -441,6 +441,9 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}, Report: func(run HeavyRun) {
 				l.populateHeavyRunCheckTiers(&run)
 				l.reportHeavyRun(heavyCtx, run)
+				if run.Result != "" && run.Result != "unknown" {
+					l.clearAlarmEvent(heavyCtx, "rolling", "rolling", alarms.RollingUnknownKind, alarms.RollingUnknownClearedKind)
+				}
 				_ = l.landDisabledTests(heavyCtx, run)
 				if repairErr := l.repairHeavyRun(heavyCtx, run); repairErr != nil {
 					l.reportf("loop: filing heavy repair for %s: %v\n", shortSHA(run.TipSHA), repairErr)
@@ -501,7 +504,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			if err == nil && len(out.Runs) > 0 {
 				run := out.Runs[len(out.Runs)-1]
 				if run.Result == "unknown" {
-					err = Externalf("heavy proof ended unknown without a verdict")
+					err = Externalf("%s", heavyUnknownDetail(run))
 				}
 			}
 			if err != nil {
@@ -1335,7 +1338,7 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		if err == nil && len(done.Attempt.Runs) > 0 {
 			run := done.Attempt.Runs[len(done.Attempt.Runs)-1]
 			if run.Result == "unknown" {
-				err = Externalf("heavy proof ended unknown without a verdict")
+				err = Externalf("%s", heavyUnknownDetail(run))
 			}
 		}
 		if err != nil {
@@ -1790,6 +1793,9 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 			settleErr = pe
 		}
 		l.reportHeavyRun(sctx, run)
+		if run.Result != "" && run.Result != "unknown" {
+			l.clearAlarmEvent(sctx, "rolling", "rolling", alarms.RollingUnknownKind, alarms.RollingUnknownClearedKind)
+		}
 		if disableErr := l.landDisabledTests(sctx, run); disableErr != nil && settleErr == nil {
 			settleErr = disableErr
 		}
@@ -2522,4 +2528,35 @@ func (l *Loop) recordExactSelectorVerdict(ctx context.Context, commit string, ch
 	)
 	l.reportWatermarkDerivedGreen(ctx, commit, derived)
 	return nil
+}
+
+func heavyUnknownDetail(run HeavyRun) string {
+	var parts []string
+	if detail := strings.TrimSpace(run.Detail); detail != "" {
+		parts = append(parts, detail)
+	}
+	for _, check := range run.Checks {
+		switch check.Result {
+		case "pass", "remembered", "skipped", "disabled":
+			continue
+		}
+		entry := check.CheckID
+		if check.Result != "" {
+			entry += " (" + check.Result
+			if check.DurationMS > 0 {
+				entry += fmt.Sprintf(", %dms", check.DurationMS)
+			}
+			entry += ")"
+		}
+		if d := strings.TrimSpace(check.Detail); d != "" {
+			entry += ": " + d
+		}
+		if entry != "" {
+			parts = append(parts, entry)
+		}
+	}
+	if len(parts) == 0 {
+		return "heavy proof ended unknown without a verdict"
+	}
+	return "heavy proof ended unknown without a verdict: " + strings.Join(parts, "; ")
 }

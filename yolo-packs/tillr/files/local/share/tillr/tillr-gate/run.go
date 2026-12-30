@@ -1519,13 +1519,15 @@ func openCheckLog(logDir string, index int, checkID string, priorFail *storedRes
 	base := logName(index, checkID)
 	if priorFail == nil {
 		logPath := filepath.Join(logDir, base)
-		logFile, err := os.Create(logPath)
-		return logFile, logPath, err
+		logFile, err := os.OpenFile(logPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if !errors.Is(err, os.ErrExist) {
+			return logFile, logPath, err
+		}
 	}
 	stem := strings.TrimSuffix(base, ".log")
 	for attempt := 2; ; attempt++ {
 		logPath := filepath.Join(logDir, fmt.Sprintf("%s.attempt-%d.log", stem, attempt))
-		if priorFail.LogRef != "" && filepath.Clean(logPath) == filepath.Clean(priorFail.LogRef) {
+		if priorFail != nil && priorFail.LogRef != "" && filepath.Clean(logPath) == filepath.Clean(priorFail.LogRef) {
 			continue
 		}
 		logFile, err := os.OpenFile(logPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)

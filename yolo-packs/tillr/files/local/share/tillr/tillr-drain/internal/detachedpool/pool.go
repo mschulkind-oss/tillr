@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mschulkind-oss/tillr/subprocenv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/sharedlanedeps"
 	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/subprocenv"
 )
 
 const (
@@ -311,6 +312,10 @@ func (p *Pool) Acquire(ctx context.Context, rev string) (string, func(), error) 
 			break
 		}
 		if p.reuseSlot(ctx, dir, wantRev) {
+			if err := p.reconcileSharedDeps(ctx, dir); err != nil {
+				p.makeRelease(ctx, dir)()
+				return "", func() {}, err
+			}
 			return dir, p.makeRelease(ctx, dir), nil
 		}
 		p.untrack(dir)
@@ -335,7 +340,30 @@ func (p *Pool) Acquire(ctx context.Context, rev string) (string, func(), error) 
 	p.inUse[dir] = true
 	p.parents[parent] = true
 	p.mu.Unlock()
+	if err := p.reconcileSharedDeps(ctx, dir); err != nil {
+		p.makeRelease(ctx, dir)()
+		return "", func() {}, err
+	}
 	return dir, p.makeRelease(ctx, dir), nil
+}
+
+func (p *Pool) reconcileSharedDeps(ctx context.Context, worktree string) error {
+	cfg, err := settings.Read(p.cfg.RepoRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if len(cfg.Pool.SharedDeps) == 0 {
+		return nil
+	}
+	return sharedlanedeps.Reconcile(ctx, p.cfg.RepoRoot, worktree, cfg.Pool.SharedDeps, func(ctx context.Context, dir string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+		subprocenv.Git(p.cfg.GitEnv, "").Apply(cmd)
+		out, err := cmd.Output()
+		return string(out), err
+	})
 }
 
 // Close removes all idle warm worktrees owned by this pool, prunes git worktree

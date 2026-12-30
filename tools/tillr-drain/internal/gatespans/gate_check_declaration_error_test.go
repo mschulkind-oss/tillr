@@ -19,6 +19,7 @@ func TestGateCheckDeclarationError(t *testing.T) {
 		want   bool
 	}{
 		{name: "stderr refusal", stderr: declarationLine + "\n", want: true},
+		{name: "plan timeout_ms refusal without could-not-judge", stderr: "tillr-gate plan: check declaration /tree/tools/gate/checks/frontend-corpus.json: timeout_ms is required for tier heavy\n", want: true},
 		{name: "triage refusal", triage: strings.ToUpper(declarationLine) + "\n", want: true},
 		{name: "missing check registry", stderr: missingRegistryLine + "\n", want: true},
 		{name: "empty check directory", stderr: emptyDirLine + "\n", want: true},

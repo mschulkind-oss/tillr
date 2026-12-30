@@ -332,6 +332,7 @@ func buildOperatorBrief(root, storePath, rulesDir string, now time.Time) (operat
 		if err := populateAuthorityQueue(r, now, &brief.AuthorityQueue); err != nil {
 			return err
 		}
+		addTrunkRedStallWhaleAction(root, &brief)
 		if err := populateWastedWork1H(r, storePath, now, &brief.WastedWork1H); err != nil {
 			return err
 		}
@@ -672,4 +673,82 @@ func renderOperatorBriefText(w io.Writer, b operatorBrief) {
 	}
 	fmt.Fprintf(w, "  wasted_work_1h: gate_min_per_landing=%.2f regates=%d squash_conflicts=%d trunk_red_min=%.2f idle_with_ready_min=%.2f\n",
 		b.WastedWork1H.GateMinutesPerLanding, b.WastedWork1H.RegateCount, b.WastedWork1H.SquashConflicts, b.WastedWork1H.TrunkRedMinutes, b.WastedWork1H.IdleWithReadyMinutes)
+}
+
+func addTrunkRedStallWhaleAction(root string, brief *operatorBrief) {
+	if brief == nil || len(brief.Queue.Bottlenecks) == 0 {
+		return
+	}
+	var parked int
+	checkSet := map[string]bool{}
+	for _, b := range brief.Queue.Bottlenecks {
+		if !strings.HasPrefix(b.Reason, "trunk-already-red:") {
+			continue
+		}
+		parked++
+		rest := strings.TrimSpace(strings.TrimPrefix(b.Reason, "trunk-already-red:"))
+		if idx := strings.Index(rest, "("); idx >= 0 {
+			rest = strings.TrimSpace(rest[:idx])
+		}
+		for _, part := range strings.Split(rest, ",") {
+			if id := strings.TrimSpace(part); id != "" {
+				checkSet[id] = true
+			}
+		}
+	}
+	if parked == 0 {
+		return
+	}
+	checks := make([]string, 0, len(checkSet))
+	for id := range checkSet {
+		checks = append(checks, id)
+	}
+	sort.Strings(checks)
+	readsByCheck := readCheckReadsMap(root, checkSet)
+	var readsDesc []string
+	for _, id := range checks {
+		if rs := readsByCheck[id]; len(rs) > 0 {
+			readsDesc = append(readsDesc, fmt.Sprintf("%s reads [%s]", id, strings.Join(rs, ", ")))
+		}
+	}
+	summary := fmt.Sprintf("%d item(s) parked behind trunk-already-red (%s)", parked, strings.Join(checks, ", "))
+	if len(readsDesc) > 0 {
+		summary += "; " + strings.Join(readsDesc, "; ")
+	}
+	summary += "; narrow reads, split oversized check, or enable decouple_trunk: true in config/tillr/gate-policy.json"
+	brief.AuthorityQueue.WhaleActions = append(brief.AuthorityQueue.WhaleActions, briefWhaleAction{
+		Kind:             "trunk-red-stall",
+		PriorityRank:     len(brief.AuthorityQueue.WhaleActions) + 1,
+		ID:               "trunk-red-stall",
+		Summary:          summary,
+		SuggestedCommand: "tillr doctor --root " + root,
+	})
+}
+
+func readCheckReadsMap(root string, want map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	if root == "" || len(want) == 0 {
+		return out
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "tools", "gate", "checks"))
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "tools", "gate", "checks", entry.Name()))
+		if err != nil {
+			continue
+		}
+		var decl struct {
+			ID    string   `json:"id"`
+			Reads []string `json:"reads"`
+		}
+		if json.Unmarshal(raw, &decl) == nil && want[decl.ID] && len(decl.Reads) > 0 {
+			out[decl.ID] = decl.Reads
+		}
+	}
+	return out
 }
