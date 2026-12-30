@@ -105,8 +105,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert.equal(settled.kind, 'failed');
   assert.match(settled.error.message, /this-wake/);
   settled = await settle(tools.obstacle.execute('call-obstacle-2', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
-  assert.equal(settled.kind, 'failed');
-  assert.match(settled.error.message, /this-wake/);
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  rmSync(offer);
 });
 
 test('resumed session is not held by a finished wake task from a dead process, but still held by running or live-process wakes', async (t) => {
@@ -165,8 +166,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert.equal(settled.kind, 'failed');
   assert.match(settled.error.message, /live-ended-unobserved/);
   settled = await settle(tools.obstacle.execute('call-obstacle-2', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
-  assert.equal(settled.kind, 'failed');
-  assert.match(settled.error.message, /live-ended-unobserved/);
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  rmSync(offer);
   runSql("DELETE FROM tasks WHERE task_key = 'live-ended-unobserved'");
 
   // Criterion 6b: a wake task still running (even from the earlier process) still holds the session.
@@ -175,8 +177,9 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert.equal(settled.kind, 'failed');
   assert.match(settled.error.message, /prior-still-running/);
   settled = await settle(tools.obstacle.execute('call-obstacle-3', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
-  assert.equal(settled.kind, 'failed');
-  assert.match(settled.error.message, /prior-still-running/);
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  rmSync(offer);
 });
 
 test('obstacle accepts all six kinds, rejects missing required fields, and replays answers', (t) => {
@@ -376,10 +379,9 @@ test('unreadable journal fails land and obstacle with journal path and reason, w
   nudge = await handlers.agent_before_settle({ outcome: 'completed', entries: [] });
   assert.equal(nudge, undefined, 'keep-going must not nudge after adapter-fault.json is written');
 
-  // obstacle also refuses with journal path and reason.
+  // obstacle remains allowed even when the background task journal is unreadable (TILLR-358).
   settled = await settle(tools.obstacle.execute('call-obs', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
-  assert.equal(settled.kind, 'failed');
-  assert.equal(existsSync(offer), false);
-  assert.ok(settled.error.message.includes(journal), `expected journal path ${journal} in obstacle error: ${settled.error.message}`);
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
 });
 

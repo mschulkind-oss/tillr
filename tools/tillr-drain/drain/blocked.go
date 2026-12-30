@@ -371,6 +371,28 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		}
 		if nextActor != "" && ev != "" {
 			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "objection", NextActor: nextActor, Evidence: ev}, "structured:obstacle")
+		} else if d.BlockConflict != nil || stage.Seat == "design" {
+			na := designNextActor(text)
+			ans := parseRewriteDesignAnswer(nil, nil, text)
+			if na == "" && ans.Kind == amendmentSettleNoChange {
+				na = DesignNextBuild
+			} else if na == "" && ans.Kind == amendmentSettleOwner {
+				na = DesignNextOwner
+			}
+			if na != "" {
+				switch ans.Kind {
+				case amendmentSettleNoChange:
+					ev = ans.NoChangeReason
+				case amendmentSettleOwner:
+					ev = ans.OwnerObstacle
+				}
+				if ev == "" {
+					ev = text
+				}
+				_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "objection", NextActor: na, Evidence: ev}, "structured:obstacle")
+			} else {
+				_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "missing-output", Evidence: "obstacle missing next actor or evidence"}, "structured:obstacle")
+			}
 		} else {
 			_ = l.recordNodeEnding(ctx, d, d.RunRequest.RunID, kind, graphstore.Ending{Cause: "missing-output", Evidence: "obstacle missing next actor or evidence"}, "structured:obstacle")
 		}
@@ -426,6 +448,8 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			if nextActor == "" {
 				if obs := parseObstacle(text); obs.Kind == ObstacleOwner {
 					nextActor = DesignNextOwner
+				} else if ans := parseRewriteDesignAnswer(nil, nil, text); ans.Kind == amendmentSettleNoChange {
+					nextActor = DesignNextBuild
 				}
 			}
 			switch designReadingOf(false, true, true, nextActor) {
@@ -535,8 +559,11 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 	if err := l.snapshotConflictProvenance(ctx, &c, obstacle, text, isRequest); err != nil {
 		return err
 	}
-	if obstacle.Kind == ObstacleTooling && obstacle.Problem == "" && !IsGeneratedRepair(d.ItemID) && d.RunRequest != nil {
+	if !IsGeneratedItem(d.ItemID) && obstacle.Problem == "" && obstacle.Kind == ObstacleTooling && d.RunRequest != nil {
 		return l.holdToolingDefect(ctx, d, obstacle)
+	}
+	if l.nonLanding {
+		return l.recordObstacleHold(ctx, d, obstacle)
 	}
 	if !IsGeneratedItem(d.ItemID) && obstacle.Problem == "" && obstacle.Kind == ObstacleOwner {
 		if held, err := l.holdOnCitedQuestion(ctx, d, obstacle); err != nil || held {

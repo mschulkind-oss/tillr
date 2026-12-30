@@ -510,6 +510,11 @@ func readPriorRunsCommon(
 			code := int(row.exitCode.Int64)
 			rec.ExitCode = &code
 		}
+		// A passed precondition ("-pre" exiting 0) is not the stage's own run;
+		// skipping it here prevents it from becoming p.Latest and triggering run-link-missing.
+		if strings.HasSuffix(rec.RunID, "-pre") && rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 {
+			continue
+		}
 		var refs []run.ArtifactRef
 		if err := json.Unmarshal([]byte(artifactRefs), &refs); err != nil {
 			return nil, drainmodel.Internalf("reading the artifact refs of run %q: %v", rec.RunID, err)

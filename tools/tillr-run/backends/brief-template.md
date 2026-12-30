@@ -169,7 +169,7 @@ In either case the last line is exactly one of:
     RESULT: done
     RESULT: blocked
 
-Nothing after it. `RESULT: done` means the commit exists. `RESULT: blocked` means an
+Nothing after it. `RESULT: done` means the commit exists and all background commands or tests you started have finished. `RESULT: blocked` means an
 obstacle is named above it with every required line. Any other last line, or a blocked
 report without a complete obstacle, is a missing output and comes back to this run.
 

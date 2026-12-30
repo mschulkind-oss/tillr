@@ -41,8 +41,15 @@ func sessionIDCollisionLaunch(state, endCause string, exitCode *int, stderrTail 
 	return strings.Contains(text, "error: session id ") && strings.Contains(text, " is already in use")
 }
 
-// recordRunSideDuties records the run's side-duty outcomes. A refused or pre-model
-// collision had no provider session, so no spend, stream, usage, harness or evidence
+func wallTimedOut(state, endCause string, exitCode *int) bool {
+	if state == StateTimedOut || endCause == EndTimeLimit {
+		return true
+	}
+	return exitCode != nil && *exitCode == 124
+}
+
+// recordRunSideDuties records the run's side-duty outcomes. A refused, wall-timed-out, or pre-model
+// collision had no complete provider session, so no spend, stream, usage, harness or evidence
 // extraction ran for it and none is recorded as failed; only the adapter's own
 // failures.tsv entries are kept.
 func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error, refused bool, command ...string) {
@@ -70,7 +77,8 @@ func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, back
 
 	if !refused {
 		if backend != "command" && state != StateFailedToStart {
-			if spendNote != "" || usage == nil {
+			agyTokensOnly := isAgyBackend(backend, command...) && usage != nil && usage.Tokens != nil
+			if !agyTokensOnly && (spendNote != "" || usage == nil) {
 				detail := spendNote
 				if detail == "" {
 					detail = "backend reported no spend measurement"

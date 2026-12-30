@@ -2229,6 +2229,9 @@ func loopFace(args []string) int {
 		return failStartup(err)
 	}
 	if *check {
+		if err := checkProfileAuth(policy); err != nil {
+			return failStartup(err)
+		}
 		if checkVersion < store.SchemaVersion {
 			if err := store.CheckMigration(context.Background(), *path); err != nil {
 				return fail(drain.Incompatiblef("the store %s: checking migration from schema %d to %d: %v", *path, checkVersion, store.SchemaVersion, err))

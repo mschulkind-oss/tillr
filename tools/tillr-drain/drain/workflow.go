@@ -1952,6 +1952,16 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if outputErr != nil {
+		if formatResumePrompt != nil && !offered && stage.Kind == "agent" && stage.Seat == "design" && !rec.Resumed && d.RunRequest != nil {
+			started, cErr := l.continuationStarted(ctx, *d.RunRequest)
+			if cErr != nil {
+				return true, cErr
+			}
+			if !started {
+				*formatResumePrompt = fmt.Sprintf("Your previous turn exited 0 without writing the required structured output (%v). Write the required output file(s) to %s now, then finish with RESULT: done.", outputErr, nodeOutputsDir(l.cfg.Root, rec.RunID))
+				return true, nil
+			}
+		}
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
 		}

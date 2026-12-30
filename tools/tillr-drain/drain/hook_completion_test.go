@@ -1594,3 +1594,26 @@ func TestHookCompletionReadOnlyNoCommitDeclineHoldsImmediately(t *testing.T) {
 		t.Fatalf("expected 1 dispatch after drain retry, got %+v", result3)
 	}
 }
+
+func TestHookCompletionCompleteTrueSkipsCriteriaUnjudged(t *testing.T) {
+	f, steps, _ := hookFixture(t, `echo '{"complete":true,"state":"confirmed","reason":"editorial critic passed","resolves_via":"artifacts:/tmp/out"}'`, false)
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d definition.Definition
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rec, err := definition.ForReader(r)
+		d = rec.Parsed
+		return err
+	})
+	s.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := steps.CompleteItem(ctx, "finding", "run-complete-true", "", d)
+	if err != nil || !done {
+		t.Fatalf("CompleteItem(complete:true) = (done=%v, err=%v), want (true, nil)", done, err)
+	}
+}

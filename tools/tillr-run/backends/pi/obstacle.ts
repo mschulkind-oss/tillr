@@ -120,10 +120,9 @@ function prepareObstacle(
 
 function finishObstacle(
 	prep: { path: string; effectiveBase: string; obstacle: ReturnType<typeof validateObstacleArgs> },
-	callId: string, wakes: string[], transcript: string,
+	callId: string, _wakes: string[], transcript: string,
 ) {
-	if (wakes.length) throw new Error(`Wait for these background task wakes before calling obstacle: ${wakes.join(", ")}.`);
-
+	// Reporting an obstacle must remain available even when a background task is wedged or orphaned.
 	const temp = `${prep.path}.${randomUUID()}`;
 	try {
 		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "obstacle", base: prep.effectiveBase, obstacle: prep.obstacle, transcript }) + "\n", { mode: 0o600, flag: "wx" });
@@ -136,20 +135,13 @@ function finishObstacle(
 
 export function executeObstacle(
 	callId: string, args: ObstacleArgs, cwd: string, durable: string, base: string,
-	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	_owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
 	attempted?: () => boolean,
 ) {
 	const prep = prepareObstacle(callId, args, cwd, durable, base, answered, attempted);
 	if ("result" in prep) return prep.result;
 	if (!transcript) throw new Error("Pi has no session file; cannot offer obstacle.");
-	let wakes: string[];
-	try {
-		wakes = owedWakes();
-	} catch (error: any) {
-		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
-		throw error;
-	}
-	return finishObstacle(prep, callId, wakes, transcript);
+	return finishObstacle(prep, callId, [], transcript);
 }
 
 export default function obstacle(pi: any) {
@@ -171,7 +163,7 @@ export default function obstacle(pi: any) {
 				base: { type: "string" },
 				command: { type: "string" },
 				tried: { type: "string" },
-				missing: { type: "string" },
+				missing: { type: "string", description: "For an access or seat obstacle, name what outside access or capability is missing (required for access and seat)." },
 				question: { type: "string" },
 				condition: { type: "string", description: "For an access obstacle, name an exact repository-declared condition with a probe." },
 			},
@@ -189,14 +181,7 @@ export default function obstacle(pi: any) {
 			if (!sessionFile) throw new Error("Pi has no session file; cannot offer obstacle.");
 			const prep = prepareObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, answered);
 			if ("result" in prep) return awaitEndingCall(prep.result, callId, YOLO_DURABLE_DIR, signal);
-			let wakes: string[];
-			try {
-				wakes = await queryOwedWakesAsync(since, "reporting an obstacle", sessionId);
-			} catch (error: any) {
-				writeAdapterFault(YOLO_DURABLE_DIR, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), sessionFile);
-				throw error;
-			}
-			return awaitEndingCall(finishObstacle(prep, callId, wakes, sessionFile), callId, YOLO_DURABLE_DIR, signal);
+			return awaitEndingCall(finishObstacle(prep, callId, [], sessionFile), callId, YOLO_DURABLE_DIR, signal);
 		},
 	});
 }

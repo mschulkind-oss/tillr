@@ -15,6 +15,7 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -304,16 +305,42 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
-	filing.Workflow = requestWorkflowForSeat(config.WorkflowDefaults, filing.Seat)
-	if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
-		return rejectionOrFailure(err, at)
-	}
 	abs, err := filepath.Abs(*path)
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
 	if _, err := os.Stat(abs); err != nil {
 		return record.Envelope{}, fail(openFailure(err))
+	}
+	ctx := context.Background()
+	if wf := config.WorkflowDefaults[filing.Seat]; wf != "" {
+		filing.Workflow = wf
+		if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
+			return rejectionOrFailure(err, at)
+		}
+	} else {
+		var def definition.Definition
+		if r, openErr := store.OpenRead(ctx, abs); openErr == nil {
+			_ = r.ReadTx(ctx, func(tx *store.Reader) error {
+				if rec, err := definition.ForReader(tx); err == nil {
+					def = rec.Parsed
+				}
+				return nil
+			})
+			r.Close()
+		}
+		if def.Completes == "hook" {
+			charterWF, ok := item.ResolveCharterDefaultWorkflow(*root, def.Name)
+			if !ok {
+				return rejectionOrFailure(item.Rejectionf("charter-workflow-required", "", "store uses non-landing charter %q (completes: hook) with no [workflows.default] for seat %q; configure [workflows.default] in .tillr.toml", def.Name, filing.Seat), at)
+			}
+			filing.Workflow = charterWF
+		} else {
+			filing.Workflow = requestWorkflowForSeat(config.WorkflowDefaults, filing.Seat)
+			if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
+				return rejectionOrFailure(err, at)
+			}
+		}
 	}
 	promoteAtFiling := false
 	if config.Intake.Dir != "" && len(config.Intake.Paths) > 0 && !filing.SeatExplicit && !filing.TrunkRepair {
@@ -339,7 +366,13 @@ func requestFace(args []string) (record.Envelope, int) {
 			}
 		}
 	}
-	ctx := context.Background()
+	if !promoteAtFiling && filing.Seat == "build" && !filing.SeatExplicit && !filing.TrunkRepair && requestsDocsDesignEdit(string(filing.Words)) {
+		filing.Seat = "design"
+		filing.Workflow = requestWorkflowForSeat(config.WorkflowDefaults, filing.Seat)
+		if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
+			return rejectionOrFailure(err, at)
+		}
+	}
 	// Only a request that names alerts looks at the sidecar: an unrelated request never opens it.
 	sidecar := len(filing.Alerts) > 0 && watch.HasSidecar(abs)
 	if sidecar {
@@ -405,4 +438,19 @@ func requestFace(args []string) (record.Envelope, int) {
 		fmt.Fprintf(os.Stderr, "notice: principle-zero: feature request promoted to roadmap-backed design path (%s)\n", result.ID)
 	}
 	return result, record.ExitOK
+}
+
+// requestsDocsDesignEdit reports whether a request's words explicitly ask to edit
+// a design document under docs/design/, which belongs on the design seat rather than build.
+func requestsDocsDesignEdit(words string) bool {
+	lower := strings.ToLower(words)
+	if !strings.Contains(lower, "docs/design/") || !strings.Contains(lower, ".md") {
+		return false
+	}
+	for _, verb := range []string{"edit ", "update ", "write ", "create ", "add ", "reconcile ", "revise ", "amend ", "graduate ", "modify "} {
+		if strings.Contains(lower, verb) {
+			return true
+		}
+	}
+	return false
 }

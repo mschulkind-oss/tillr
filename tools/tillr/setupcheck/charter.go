@@ -445,10 +445,17 @@ func ResolveCharterBriefTemplate(root string, cfg settings.Settings) (string, bo
 		return "", false, nil
 	}
 	def, err := definition.Load(res.DefinitionPath)
-	if err != nil || strings.TrimSpace(def.BriefTemplate) == "" {
+	if err != nil {
 		return "", false, nil
 	}
-	tpl := def.BriefTemplate
+	tpl := strings.TrimSpace(def.BriefTemplate)
+	if tpl == "" {
+		if def.Completes == "hook" {
+			tpl = "brief-template-non-landing.md"
+		} else {
+			return "", false, nil
+		}
+	}
 	if filepath.IsAbs(tpl) {
 		if existingRegularFile(tpl) {
 			return tpl, true, nil
@@ -464,6 +471,14 @@ func ResolveCharterBriefTemplate(root string, cfg settings.Settings) (string, bo
 			rootCandidate := filepath.Join(root, filepath.FromSlash(tpl))
 			if existingRegularFile(rootCandidate) {
 				return rootCandidate, true, nil
+			}
+		}
+		if !strings.Contains(tpl, "/") && !strings.Contains(tpl, "\\") {
+			if modDir, modErr := resolveRunModuleDir("brief template"); modErr == nil {
+				shipped := filepath.Join(modDir, "backends", tpl)
+				if existingRegularFile(shipped) {
+					return shipped, true, nil
+				}
 			}
 		}
 	}

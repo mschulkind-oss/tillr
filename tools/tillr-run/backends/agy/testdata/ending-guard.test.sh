@@ -150,6 +150,12 @@ rc=0
     >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
 expect "conflict-answer absolute report accepted: exit 0" 0 "$rc"
 
+new_case incomplete-background-wait
+printf '{"status":"SUCCESS","response":"Still waiting on run-fork-units.mjs to finish.\\nRESULT: done\\n"}' > "$case_dir/turn.out"
+rc=0
+"$ending_guard" incomplete-wait "$case_dir/turn.out" >"$case_dir/stdout" 2>"$case_dir/stderr" || rc=$?
+expect "incomplete-wait detected on RESULT: done with background wait: exit 0" 0 "$rc"
+
 if [ "$failures" -ne 0 ]; then
     printf '%s failure(s)\n' "$failures"
     exit 1

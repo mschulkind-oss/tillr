@@ -131,7 +131,7 @@ In either case the last line is exactly one of:
     RESULT: done
     RESULT: blocked
 
-Nothing after it. `RESULT: done` means the work in the target directory is complete.
+Nothing after it. `RESULT: done` means the work in the target directory is complete and all background commands or tests you started have finished.
 `RESULT: blocked` means an obstacle is named above it with every required line.
 
 ## Stop conditions
