@@ -86,3 +86,43 @@ func TestRebindCurrentBuilderSeatClonesRetainedWorkflow(t *testing.T) {
 		t.Fatalf("retained workflow mutated: %+v", wf.Stages[0])
 	}
 }
+
+func TestRebindRetainedWorkSeatDropsStaleSingleWorkerWhenSelectedChangesToWorkThenJudge(t *testing.T) {
+	t.Parallel()
+	pol := &policyPkg.Policy{Seats: map[string]string{"build": "pi-build", "review": "pi-review", "tricky": "pi-tricky"}}
+	retained := &flowgraph.Workflow{Name: "single-worker", Version: 1, Stages: []flowgraph.WorkflowStage{
+		{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify"},
+		{ID: "work", Kind: "agent", Access: "write", Seat: "build"},
+	}}
+	selected := &flowgraph.Workflow{Name: "work-then-judge", Version: 1, Stages: []flowgraph.WorkflowStage{
+		{ID: "work", Kind: "agent", Access: "write", Seat: "tricky"},
+		{ID: "judge", Kind: "agent", Access: "read_only", Seat: "review"},
+	}}
+	got, ok, err := rebindRetainedWorkSeat(retained, selected, "tricky", pol)
+	if err != nil || ok || got != nil {
+		t.Fatalf("rebindRetainedWorkSeat(single-worker -> work-then-judge) = (%v, %v, %v), want (nil, false, nil)", got, ok, err)
+	}
+}
+
+func TestRebindRetainedWorkSeatRebindsSingleWorkerWhenWorkflowMatches(t *testing.T) {
+	t.Parallel()
+	pol := &policyPkg.Policy{Seats: map[string]string{"build": "pi-build", "tricky": "pi-tricky"}}
+	retained := &flowgraph.Workflow{Name: "single-worker", Version: 1, Stages: []flowgraph.WorkflowStage{
+		{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify"},
+		{ID: "work", Kind: "agent", Access: "write", Seat: "build"},
+	}}
+	selected := &flowgraph.Workflow{Name: "single-worker", Version: 1, Stages: []flowgraph.WorkflowStage{
+		{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify"},
+		{ID: "work", Kind: "agent", Access: "write", Seat: "tricky"},
+	}}
+	got, ok, err := rebindRetainedWorkSeat(retained, selected, "tricky", pol)
+	if err != nil || !ok || got == nil {
+		t.Fatalf("rebindRetainedWorkSeat(single-worker -> single-worker) = (%v, %v, %v), want non-nil, true, nil", got, ok, err)
+	}
+	if got.Stages[1].Seat != "tricky" || got.Stages[0].Seat != "classify" {
+		t.Fatalf("seats classify=%s work=%s, want classify/tricky", got.Stages[0].Seat, got.Stages[1].Seat)
+	}
+	if retained.Stages[1].Seat != "build" {
+		t.Fatalf("retained snapshot mutated: work seat %s", retained.Stages[1].Seat)
+	}
+}

@@ -2460,20 +2460,25 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 				if c != nil && c.Available && c.WorkerSession != nil && c.WorkerSession.Workflow != nil {
 					s := c.WorkerSession
 					if s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) && s.Workflow.Stages[s.NodeIndex].Access == "write" {
-						w, resumeNode, loadErr = s.Workflow, s.NodeIndex, nil
-						retainedGraph = true
-						retainedFrom = s.Attempt
+						rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, w, item.Seat, policy)
+						if rErr != nil {
+							loadErr, retainedGraph = rErr, true
+						} else if ok {
+							w, resumeNode, loadErr = rw, s.NodeIndex, nil
+							retainedGraph = true
+							retainedFrom = s.Attempt
+						}
 					}
 				}
 			}
 			if e != nil && e.WorkerSession != nil && policy != nil && (item.Express || !drainmodel.IsExpressLane(e.WorkerSession.LaneID)) && p.retainedLaneFreeFor(e.WorkerSession.LaneID, item.ItemID) {
 				s := e.WorkerSession
 				if s.Workflow != nil && s.NodeIndex >= 0 && s.NodeIndex < len(s.Workflow.Stages) {
-					// The item's seat wins over the seat the retained graph was first dispatched on.
-					rw, rErr := rebindWorkThenJudgeSeat(s.Workflow, item.Seat, policy)
+					// The item's seat wins over the seat and workflow the retained graph was first dispatched on.
+					rw, ok, rErr := rebindRetainedWorkSeat(s.Workflow, w, item.Seat, policy)
 					if rErr != nil {
 						loadErr, retainedGraph = rErr, true
-					} else {
+					} else if ok {
 						stage := rw.Stages[s.NodeIndex]
 						backend := policy.FirstBackend(item.ItemID, stage.Seat)
 						if !p.Shut[backend] && workerSessionReason(s, policy.Request(item.ItemID, s.LaneID, drainmodel.AttemptRunID(item.ItemID, p.nextAttempt(item.ItemID)), backend)) == "resumed-worker" {

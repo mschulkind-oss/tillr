@@ -67,3 +67,35 @@ func rebindWorkThenJudgeSeat(w *flowgraph.Workflow, seat string, policy *policyP
 	}
 	return &copy, nil
 }
+
+// rebindRetainedWorkSeat reconciles a retained worker workflow with the item's current
+// seat and freshly selected workflow. When the item's seat changed to one whose selected
+// workflow differs (for example, build/single-worker -> tricky/work-then-judge), the stale
+// workflow is not retained (ok=false) so the newly selected workflow wins. When the
+// workflow name still matches, the work stage is rebound to the item's current seat.
+func rebindRetainedWorkSeat(retained, selected *flowgraph.Workflow, seat string, policy *policyPkg.Policy) (*flowgraph.Workflow, bool, error) {
+	if retained == nil {
+		return nil, false, nil
+	}
+	if selected != nil && retained.Name != selected.Name {
+		return nil, false, nil
+	}
+	if isWorkThenJudge(retained) {
+		rw, err := rebindWorkThenJudgeSeat(retained, seat, policy)
+		return rw, err == nil, err
+	}
+	if seat == "" || retained.Name != "single-worker" {
+		return retained, true, nil
+	}
+	if policy != nil && policy.Seats[seat] == "" {
+		return nil, false, fmt.Errorf("workflow-unknown-seat: work: seat %s is not mapped by policy; %s", seat, policy.SeatDeclaration())
+	}
+	copy := *retained
+	copy.Stages = append([]flowgraph.WorkflowStage(nil), retained.Stages...)
+	for i := range copy.Stages {
+		if copy.Stages[i].ID == "work" {
+			copy.Stages[i].Seat = seat
+		}
+	}
+	return &copy, true, nil
+}
