@@ -54,6 +54,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: statemap <check|export|gen|verify> [flags] [<spec>]")
 	fmt.Fprintln(w, "  statemap check <spec> [--liveness] [--json]")
 	fmt.Fprintln(w, "  statemap export <--md|--json> <spec> [--template <file>] [--out <file>] [--check]")
+	fmt.Fprintln(w, "  statemap export --html [--root <dir>] [--overlay <file>] --out <file> [--check] [<spec>]")
 	fmt.Fprintln(w, "  statemap gen --go <spec> [--pkg <pkg>] [--prefix <name>] [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap gen --sql <spec> [--out <file>] [--check]")
 	fmt.Fprintln(w, "  statemap verify [--root <dir>] [--config <file>] [--md-dir <dir>] [--go-file <name>] [--exclude <prefix>] [--liveness] [--json] [repo-root]")
@@ -113,11 +114,21 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	tmplPath := fs.String("template", "", "optional Go text/template override")
 	outPath := fs.String("out", "", "output file path (default stdout)")
 	checkOnly := fs.Bool("check", false, "verify --out matches generated output")
-	if err := fs.Parse(reorderFlags(args, map[string]bool{"md": true, "json": true, "check": true})); err != nil {
+	htmlFlag := fs.Bool("html", false, "export one self-contained offline HTML atlas")
+	rootFlag := fs.String("root", "", "repository root for --html canonical export (default: git top-level)")
+	overlayPath := fs.String("overlay", "", "optional read-only snapshot overlay for --html")
+	if err := fs.Parse(reorderFlags(args, map[string]bool{"md": true, "json": true, "check": true, "html": true})); err != nil {
+		return 2
+	}
+	if *htmlFlag {
+		return runExportHTML(fs.Args(), *md || *asJSON || *tmplPath != "", *rootFlag, *overlayPath, *outPath, *checkOnly, stdout, stderr)
+	}
+	if *rootFlag != "" || *overlayPath != "" {
+		fmt.Fprintln(stderr, "statemap export: --root and --overlay require --html")
 		return 2
 	}
 	if (*md == *asJSON) || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: statemap export <--md|--json> <spec> [--template <file>] [--out <file>] [--check]")
+		fmt.Fprintln(stderr, "usage: statemap export <--md|--json|--html> [<spec>] [--template <file>] [--out <file>] [--check]")
 		return 2
 	}
 	if *asJSON && *tmplPath != "" {
@@ -159,6 +170,71 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if err := writeFileAtomically(*outPath, rendered); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	return 0
+}
+
+// runExportHTML renders the atlas for one spec file (local mode) or for the
+// canonical repository set (repository mode). Overlays are validated before any
+// output is written, so invalid input never replaces an existing file.
+func runExportHTML(positional []string, otherFormat bool, root, overlayPath, outPath string, checkOnly bool, stdout, stderr io.Writer) int {
+	if otherFormat {
+		fmt.Fprintln(stderr, "statemap export: --html cannot be combined with --md, --json or --template")
+		return 2
+	}
+	if outPath == "" {
+		fmt.Fprintln(stderr, "statemap export: --html requires --out <file>")
+		return 2
+	}
+	if len(positional) > 1 || (len(positional) == 1 && root != "") {
+		fmt.Fprintln(stderr, "usage: statemap export --html [--root <dir>] [--overlay <file>] --out <file> [--check] [<spec>]")
+		return 2
+	}
+	var machines []*spec.Machine
+	if len(positional) == 1 {
+		m, err := spec.ParseFile(positional[0])
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		machines = []*spec.Machine{m}
+	} else {
+		var err error
+		machines, err = verify.LoadCanonical(root, "", nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "statemap export: %v\n", err)
+			return 1
+		}
+	}
+	var ov *export.Overlay
+	if overlayPath != "" {
+		f, err := os.Open(overlayPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		ov, err = export.ParseOverlay(f, machines)
+		f.Close()
+		if err != nil {
+			fmt.Fprintf(stderr, "statemap export: overlay rejected: %v\n", err)
+			return 1
+		}
+	}
+	rendered, err := export.RenderHTML(machines, ov)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if checkOnly {
+		if err := export.CheckDrift(outPath, rendered); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
+	}
+	if err := writeFileAtomically(outPath, rendered); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
@@ -227,12 +303,42 @@ func runGen(args []string, stdout, stderr io.Writer) int {
 }
 
 func writeFileAtomically(path string, data []byte) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(path, data, 0o644)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 type stringList []string
