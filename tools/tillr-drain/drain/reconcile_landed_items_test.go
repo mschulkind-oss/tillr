@@ -70,3 +70,38 @@ func TestReconcileLandedItemsHealsInQueueWithFinalReceipt(t *testing.T) {
 		return nil
 	})
 }
+
+func TestReconcileLandedItemsClearsSettleFailedWithFinalReceipt(t *testing.T) {
+	f, l := passFixture(t, "item-settle-stuck")
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "base")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "landed change")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO landings(landing_id, item_id, run_id, verdict_id, result, base_sha, head_sha, trunk_before, trunk_after, event_seq)
+			VALUES ('land-settle-1', 'item-settle-stuck', 'run-settle-1', 'verdict-1', 'landed', ?, ?, ?, ?, 1)`, base, tip, base, tip)
+		return err
+	})
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-settle-stuck", RunID: "run-settle-1", LaneID: "lane-1"}, ReasonSettleFailed,
+		"judge: tillr-item state item-settle-stuck landed: exit status 3"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+
+	if _, err := l.reconcileBeforeAdmission(context.Background(), l.cfg.Now().UTC()); err != nil {
+		t.Fatalf("reconcileBeforeAdmission: %v", err)
+	}
+
+	if got := itemStateInStore(t, f, "item-settle-stuck"); got != StateLanded {
+		t.Fatalf("item-settle-stuck state = %q, want %q", got, StateLanded)
+	}
+	var faults map[string]ItemFault
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		faults, err = ReadItemFaults(r)
+		return err
+	})
+	if f, held := faults["item-settle-stuck"]; held {
+		t.Fatalf("settle-failed hold still active after landed reconciliation: %+v", f)
+	}
+}

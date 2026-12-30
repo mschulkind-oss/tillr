@@ -72,7 +72,16 @@ func resolveFixerElsewhereOrFinishLanding(ctx context.Context, tx *store.Tx, id 
 		By:                    Utility,
 		ResolvesVia:           "commit:" + landing.TrunkAfter,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	faults, faultErr := ReadItemFaults(tx.Reader())
+	if faultErr == nil {
+		if f, held := faults[id]; held && (f.Reason == ReasonLandHarnessError || f.Reason == ReasonSettleFailed) {
+			return clearItemFault(tx, f, at)
+		}
+	}
+	return nil
 }
 
 // releaseGeneratedTriage undoes the triage hold a generated item (IsGeneratedItem)

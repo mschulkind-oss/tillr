@@ -425,9 +425,10 @@ func (l *Loop) reconcileLandedItems(ctx context.Context, at time.Time) error {
 			if err := endItemUnfinishedRunsInTx(ctx, tx, cand.itemID, "", at); err != nil {
 				return err
 			}
-			// A lost lander answer left this hold behind; the final receipt is proof the candidate
-			// was delivered, so the hold no longer describes the item and must not outlive it.
-			if f, held := heldFaults[cand.itemID]; held && f.Reason == ReasonLandHarnessError {
+			// A lost lander answer or transient settle failure left this hold behind; the final
+			// receipt is proof the candidate was delivered, so the hold no longer describes the
+			// item and must not outlive it (TILLR-340).
+			if f, held := heldFaults[cand.itemID]; held && (f.Reason == ReasonLandHarnessError || f.Reason == ReasonSettleFailed) {
 				if err := clearItemFault(tx, f, at); err != nil {
 					return err
 				}

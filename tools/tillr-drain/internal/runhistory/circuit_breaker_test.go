@@ -1322,3 +1322,60 @@ func TestReadCircuitBreakerStatesNoSplitAnswerFromStore(t *testing.T) {
 		t.Fatalf("item-real = %+v, want tripped by ping-pong (2 cycles)", got["item-real"])
 	}
 }
+
+func TestReadCircuitBreakerExcludesConflictRefusals(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "tillr.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	baseAt := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES ('item-conflict', 'conflict', 'in-queue', 0)`); err != nil {
+			return err
+		}
+		for i := 1; i <= 4; i++ {
+			rid := fmt.Sprintf("run-item-conflict-a%d-n1", i)
+			ts := baseAt.Add(time.Duration(i) * time.Minute).UnixMilli()
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq, usage_tokens)
+				 VALUES (?, 'item-conflict', 'lane-1', 'agy', ?, 0, ?, ?, '[]', ?, 100000)`,
+				rid, run.StateExited, ts, ts+1000, i,
+			); err != nil {
+				return err
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"item_id": "item-conflict",
+				"step":    RefusalConflict,
+				"detail":  "CONFLICT (content): Merge conflict in foo.go",
+			})
+			if _, err := tx.Append(event.Event{
+				Kind:       storelog.RefusalKind,
+				ObjectType: "run",
+				ObjectID:   &rid,
+				Payload:    payload,
+				At:         baseAt.Add(time.Duration(i) * time.Minute),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var got map[string]CircuitBreakerState
+	if err := st.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = ReadCircuitBreakerStatesForItems(r, []string{"item-conflict"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cb := got["item-conflict"]
+	if cb.Tripped || cb.FailedAttempts != 0 {
+		t.Fatalf("item-conflict circuit breaker = %+v, want not tripped and 0 failed attempts", cb)
+	}
+}
