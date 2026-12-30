@@ -9,6 +9,7 @@ import (
 	_ "github.com/mschulkind-oss/tillr-drain/schema"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -289,12 +290,13 @@ func verifyReturnCauses(feedback *verifyFeedback) []RefusalCause {
 // retried after a half-completed tick finds the first append and writes nothing.
 func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step string) error {
 	payload := refusalPayload{
-		Detail:        candidate.RefusalDetail,
-		Step:          step,
-		ItemID:        candidate.ItemID,
-		LaneID:        candidate.LaneID,
-		TickID:        candidate.TickID,
-		FailingChecks: append([]string(nil), candidate.FailingChecks...),
+		Detail:            candidate.RefusalDetail,
+		Step:              step,
+		ItemID:            candidate.ItemID,
+		LaneID:            candidate.LaneID,
+		TickID:            candidate.TickID,
+		FailingChecks:     append([]string(nil), candidate.FailingChecks...),
+		OutsideFencePaths: candidate.OutsideFencePaths,
 	}
 	if step == RefusalGate && candidate.BlockConflict != nil && candidate.BlockConflict.TriageVersion == "" {
 		pinCand := candidate
@@ -316,6 +318,10 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 	if returnedCauses[step] {
 		payload.Checks, payload.Evidence = l.endingEvidence(ctx, candidate, step)
 		if step == RefusalGate {
+			payload.BaseSHA, payload.HeadSHA = candidate.BaseSHA, candidate.HeadSHA
+			if pair := candidate.GatedBinding; pair.BaseSHA != "" && pair.HeadSHA != "" {
+				payload.BaseSHA, payload.HeadSHA = pair.BaseSHA, pair.HeadSHA
+			}
 			payload.Detail = gateRefusalDetail(RunDir(l.cfg.Root, candidate.RunID), payload.Detail, payload.Checks)
 		}
 		switch step {
@@ -410,9 +416,30 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			return err
 		}
 	}
-	if !repeated {
+	if !repeated && step != RefusalGate {
 		payload.BaseSHA, payload.HeadSHA = candidate.BaseSHA, candidate.HeadSHA
 	}
+	var checkRecoveryExhausted bool
+	if step == RefusalGate && slices.ContainsFunc(payload.Checks, func(c EndingCheck) bool { return exactOfferedCheck(c.CheckID) }) {
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			prior, err := offeredCheckEpisodes(r, candidate)
+			for _, check := range payload.Checks {
+				if e, ok := prior[check.CheckID]; ok && e.runID != candidate.RunID {
+					checkRecoveryExhausted = true
+				}
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		if checkRecoveryExhausted {
+			repeated = false // exact-check exhaustion owns this transition, not the generic repeat ladder
+			payload.Reason = "check-repair-unproved"
+			payload.WorkerSession = nil
+			payload.Detail += "\nThe exact check remains unproved after its repair return; inspect the recovery episode before retrying."
+		}
+	}
+
 	at := l.cfg.Now().UTC()
 	var splitCall *item.SplitCall
 	if step == RefusalVerifyNotDone {
@@ -472,7 +499,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 				}
 			}
 		}
-	} else if step == RefusalGate && !repeated && candidate.BlockConflict == nil && !candidate.RestartOnTip && candidate.HeadSHA != "" {
+	} else if step == RefusalGate && !repeated && !checkRecoveryExhausted && candidate.BlockConflict == nil && !candidate.RestartOnTip && candidate.HeadSHA != "" {
 		// A gate refusal measures the candidate too; a verifier-accepted head never splits.
 		if size, err := l.measureCandidateSize(ctx, candidate); err == nil {
 			payload.CandidateSize = &size
@@ -512,6 +539,11 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		}
 		if repeatedFinding != "" {
 			return l.recordItemFaultTx(tx, l.verifyRepeatHold(candidate, repeatedFinding))
+		}
+		if step == RefusalGate {
+			if err := recordOfferedCheckRecovery(tx, candidate, payload.Checks, checkRecoveryExhausted, at); err != nil {
+				return err
+			}
 		}
 		if repeated {
 			return nil

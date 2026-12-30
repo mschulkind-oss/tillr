@@ -203,6 +203,9 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	if req.RaiseTokenCeiling > 0 && req.RaiseTokenCeiling <= runhistory.DefaultCircuitBreakerMaxTokens {
 		return Retry{}, Usagef("--raise-token-ceiling must be greater than the default %d", runhistory.DefaultCircuitBreakerMaxTokens)
 	}
+	if err := requireCommandRetryPreflight(tx.Reader(), req); err != nil {
+		return Retry{}, err
+	}
 	at := req.At.UTC()
 
 	var state string

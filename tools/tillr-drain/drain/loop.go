@@ -6398,6 +6398,14 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			gate = recovered
 		}
 	}
+	var unprovedOfferedRepair bool
+	if gate.Outcome == GatePassed || gate.Outcome == GatePassedInherited || gate.Outcome == GateFailed {
+		var err error
+		unprovedOfferedRepair, err = l.settleOfferedCheckProof(ctx, candidate, &gate)
+		if err != nil {
+			return "", false, err
+		}
+	}
 	switch gate.Outcome {
 	case GateStalled:
 		l.clearGateStartFailed(ctx)
@@ -6443,6 +6451,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, nil
 		}
 	case GateFailed:
+		l.bindGateFailure(&candidate, gate)
 		l.clearGateStartFailed(ctx)
 		l.clearInstalledGateFault(ctx, candidate.ItemID)
 		// Capture candidate changed paths before any replay releases the lane worktree.
@@ -6480,7 +6489,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			acquitted bool
 			err       error
 		)
-		if IsTrunkFixer(candidate.ItemID) {
+		if unprovedOfferedRepair {
+			// Do not attach another child or inherit a pass for an unproved repair.
+		} else if IsTrunkFixer(candidate.ItemID) {
 			outcome, acquitted, err = l.settleFixerPhase2Refusal(ctx, &candidate, &gate, result, fixerPhase1)
 		} else {
 			outcome, acquitted, err = l.settleTrunkAlreadyRed(ctx, &candidate, gate, result)
@@ -6491,7 +6502,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 					return "", false, finishErr
 				}
 				candidate.RefusalDetail = ""
-				candidate.ReplayCheckLogs = nil
+				candidate.ReplayCheckLogs, candidate.RequiredFailures, candidate.FailingChecks = nil, nil, nil
 				clearGatedBinding(&candidate)
 				return "", false, err
 			}
@@ -6514,7 +6525,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 			if !rebasedRepaired {
 				candidate.RefusalDetail = ""
-				candidate.ReplayCheckLogs = nil
+				candidate.ReplayCheckLogs, candidate.RequiredFailures, candidate.FailingChecks = nil, nil, nil
 				clearGatedBinding(&candidate)
 				return "", false, errGateRebasedRepaired
 			}

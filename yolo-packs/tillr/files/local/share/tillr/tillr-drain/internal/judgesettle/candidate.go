@@ -128,6 +128,7 @@ type Candidate struct {
 	Seat                  string                    `json:"-"`
 	Workflow              string                    `json:"workflow,omitempty"`
 	NoChange              *flowgraph.NoChangeRecord `json:"no_change,omitempty"`
+	OutsideFencePaths     []string                  `json:"-"`
 	CandidateChangedPaths []string                  `json:"-"` // runtime-only: changed paths captured before replay releases the lane
 	ReplayCheckLogs       map[string]string         `json:"-"` // runtime-only: failing check logs from the gate outcome for case-scoped replay
 	GatedBinding          GatedPair                 `json:"-"` // runtime-only: the base and head the last failed gate judged, kept after a move so its verdict still answers

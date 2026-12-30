@@ -713,6 +713,19 @@ start, and an expired `timeout_ms` hold the item as `command-fault`. A failed co
 follows a ready `when_outcome: fail` edge; otherwise the item holds as
 `node-failed: <node>`.
 
+For a command fault, the drain records one read-only preflight. It checks the
+registered command, working directory, policy, and requirements without replaying
+the command or recording environment values. A denied or unproved environment
+is held, not redispatched. A diagnosed environment repair can attach one
+investigation; that investigation's landing does not substitute for a passing
+preflight or authorize a retry.
+
+Offered `format` and `pack-sync` failures name the exact gate, its base and
+candidate, and the paths to repair together. A source-only command does not
+prove the whole-tree check. The drain returns each check for repair once;
+if the required proof is still missing, it ends the recovery episode and
+alerts the mechanic. It does not report a formatting problem as a scope escape.
+
 ## Document-fed workflow prerequisite
 
 **An item needs a document block before it is built.** A store is document-fed when at

@@ -13,9 +13,12 @@ import (
 // EndingCheck is one failing gate check: its id, the log the gate wrote for it, and the
 // digest of that log after NormalizeEvidence.
 type EndingCheck struct {
-	CheckID string `json:"check_id"`
-	LogRef  string `json:"log_ref,omitempty"`
-	Digest  string `json:"digest,omitempty"`
+	CheckID    string   `json:"check_id"`
+	BaseResult string   `json:"base_result,omitempty"`
+	BaseLogRef string   `json:"base_log_ref,omitempty"`
+	Paths      []string `json:"paths,omitempty"`
+	LogRef     string   `json:"log_ref,omitempty"`
+	Digest     string   `json:"digest,omitempty"`
 	// Failing is what the gate's own report named as failed in this run, read when the
 	// refusal is recorded (ReadTriageBlock); empty when the report named nothing.
 	Failing []FailingCheck `json:"failing,omitempty"`

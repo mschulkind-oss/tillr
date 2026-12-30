@@ -92,8 +92,11 @@ stateDiagram-v2
     retry_authorized --> retry_authorized: explain_status / witness: read_only_why_projection (observation)
     retry_refused --> retry_refused: explain_status / witness: read_only_why_projection (observation)
     stale_base_fault_held --> retry_authorized: restage_held_stale_base [HeldStaleBaseRestageProven] (automatic)
+    investigating --> cleared: settle_typed_recovery [ExactRecoveryProved] (automatic)
+    investigating --> recovery_exhausted: settle_typed_recovery [ExactRecoveryUnproved] (automatic)
     stale_base_restage --> [*]
     cleared --> [*]
+    recovery_exhausted --> [*]
 ```
 
 ## States
@@ -111,6 +114,7 @@ stateDiagram-v2
 | `retry_authorized` | normal | — | — | Item has an active, unrefused operator retry authorization ready to plan or dispatch. |
 | `retry_refused` | role=fault | — | — | Derived from an active retry authorization whose acknowledgment does not match the run outcome (retry-judged or retry-unjudged); not an item-fault record. |
 | `cleared` | terminal | — | — | Fault hold or retry cycle has been cleared by dispatch, regate, or explicit fault clearing; no outgoing transitions are permitted. |
+| `recovery_exhausted` | terminal | — | — | The recovery budget was consumed without the exact check or environment proof; the item stays open. |
 
 ## Actors
 
@@ -279,3 +283,12 @@ keeps its hold.
 | From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `stale_base_fault_held` | `restage_held_stale_base(ItemID, RunID, LaneClean, SnapshotHeld)` | `HeldStaleBaseRestageProven` | — | `RestageHeldStaleBase` -> `{Restage}` | `retry_authorized` | `drain`, automatic | `RestageLane in tools/tillr-drain/drain/recovery.go` |
+
+### exact_recovery_settlement
+
+A landed child or a different passing check is not the required proof.
+
+| From State | Trigger / Input | Guard | Progress Witness | Output / Side-Effect | Next State | Next Actor | Code Anchor |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `investigating` | `settle_typed_recovery(Outcome)` | `ExactRecoveryProved` | — | `AcceptExactRecoveryProof` -> `{Proved}` | `cleared` | `drain`, automatic | `consumeRecoveryEpisode in tools/tillr-drain/drain/recovery_episode.go` |
+| `investigating` | `settle_typed_recovery(Outcome)` | `ExactRecoveryUnproved` | — | — | `recovery_exhausted` | `drain`, automatic | `consumeRecoveryEpisode in tools/tillr-drain/drain/recovery_episode.go` |

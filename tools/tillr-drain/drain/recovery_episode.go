@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -96,15 +99,22 @@ func admitRecoveryEpisode(tx *store.Tx, f ItemFault, at time.Time, writeFault fu
 	if decision == "" {
 		decision = f.Reason
 	}
-	id := episodeIdentity(f.ItemID, gen, decision, settlementSlot)
+	slot := settlementSlot
+	if f.Reason == ReasonCommandFault {
+		slot = commandPreflightSlot
+	}
+	id := episodeIdentity(f.ItemID, gen, decision, slot)
 	seq, err := writeFault()
 	if err != nil {
 		return 0, err
 	}
 	_, err = tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,action_count,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,'awaiting',?,?,?,?,?,1,?,?)`, id, root, f.ItemID, gen, f.RunID, settlementSlot, f.Reason, f.ClearItem, seq, childGen, reopen, at.Add(24*time.Hour).UnixMilli(), at.UnixMilli(), at.UnixMilli())
+ VALUES(?,?,?,?,?,?,?,'awaiting',?,?,?,?,?,1,?,?)`, id, root, f.ItemID, gen, f.RunID, slot, f.Reason, f.ClearItem, seq, childGen, reopen, at.Add(24*time.Hour).UnixMilli(), at.UnixMilli(), at.UnixMilli())
 	if err != nil {
 		return 0, err
+	}
+	if slot == commandPreflightSlot {
+		return seq, appendEpisodeEvent(tx, recoveryEpisodeKind, id, f.ItemID, "awaiting", at)
 	}
 	if err := retractRefusedRunClaim(tx, f, at); err != nil {
 		return 0, err
@@ -116,8 +126,8 @@ func admitRecoveryEpisode(tx *store.Tx, f ItemFault, at time.Time, writeFault fu
 }
 
 type recoveryEpisode struct {
-	id, parent, root, child           string
-	seq, generation, reopen, deadline int64
+	id, parent, root, child, slot, runID string
+	seq, generation, reopen, deadline    int64
 }
 
 type recoverySnapshot struct {
@@ -260,6 +270,26 @@ func consumeRecoveryEpisode(tx *store.Tx, id, itemID, outcome, evidence string, 
 	if outcome != "landed" && outcome != "owner-answered" {
 		state, requirement = "failed", outcome
 	}
+	var slot string
+	if err := tx.QueryRow(`SELECT slot FROM recovery_episodes WHERE episode_id=?`, id).Scan(&slot); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if slot == commandPreflightSlot || strings.HasPrefix(slot, offeredCheckSlot) {
+		route, err := holdlifecycle.Step(context.Background(), holdlifecycle.StateInvestigating, holdlifecycle.EventSettleTypedRecovery, holdlifecycle.SettleTypedRecoveryInput{Outcome: outcome}, holdlifecycle.DefaultHandlers{})
+		if err != nil {
+			return err
+		}
+		state, requirement = "failed", outcome
+		if route.To == holdlifecycle.StateCleared {
+			state, requirement = "settled", ""
+		}
+		if state == "failed" && strings.HasPrefix(slot, offeredCheckSlot) {
+			requirement = strings.TrimPrefix(slot, offeredCheckSlot)
+		}
+	}
 	res, err := tx.Exec(`UPDATE recovery_episodes SET state=?,outcome=?,failed_requirement=?,reentry_evidence=?,consumed_at=?,updated_at=?
  WHERE episode_id=? AND state='awaiting' AND consumed_at=0`, state, outcome, requirement, evidence, at.UnixMilli(), at.UnixMilli(), id)
 	if err != nil {
@@ -319,6 +349,19 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 				return err
 			}
 			if outcome := classifyRecoveryEpisode(snap, at); outcome != "" {
+				if outcome == "landed" && e.slot == commandPreflightSlot {
+					outcome = "command-repair-unproved"
+					_, d, _, ok, err := readStartedWorkForRun(tx.Reader(), e.runID)
+					if err != nil {
+						return err
+					}
+					if ok && commandPreflight(l.cfg.Root, l.cfg.Root, d, commandUsesPrecondition(d)) == "" {
+						probe := l.probeCommandEnvironment(e.parent)
+						if probe.diagnosed && probe.passed && !probe.denied {
+							outcome = "command-preflight-passed"
+						}
+					}
+				}
 				if err := consumeRecoveryEpisode(tx, e.id, e.parent, outcome, "child:"+e.child, at); err != nil {
 					return err
 				}
@@ -329,8 +372,8 @@ func (l *Loop) reconcileRecoveryEpisodes(ctx context.Context, at time.Time) erro
 }
 
 func awaitingRecoveryChildren(r *store.Reader) ([]recoveryEpisode, error) {
-	rows, err := r.Query(`SELECT episode_id,item_id,root_id,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at
- FROM recovery_episodes WHERE state='awaiting' AND consumed_at=0 AND slot=? AND owner_conflict_id='' ORDER BY admission_seq`, settlementSlot)
+	rows, err := r.Query(`SELECT episode_id,item_id,root_id,child_id,admission_seq,child_lifetime_gen,child_reopen_seq,deadline_at,slot,refused_run_id
+ FROM recovery_episodes WHERE state='awaiting' AND consumed_at=0 AND slot IN (?,?) AND owner_conflict_id='' ORDER BY admission_seq`, settlementSlot, commandPreflightSlot)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +381,7 @@ func awaitingRecoveryChildren(r *store.Reader) ([]recoveryEpisode, error) {
 	var episodes []recoveryEpisode
 	for rows.Next() {
 		var e recoveryEpisode
-		if err := rows.Scan(&e.id, &e.parent, &e.root, &e.child, &e.seq, &e.generation, &e.reopen, &e.deadline); err != nil {
+		if err := rows.Scan(&e.id, &e.parent, &e.root, &e.child, &e.seq, &e.generation, &e.reopen, &e.deadline, &e.slot, &e.runID); err != nil {
 			return nil, err
 		}
 		episodes = append(episodes, e)
@@ -413,4 +456,105 @@ func applyRecoveryWhy(r *store.Reader, itemID string, row *WhyRow) error {
 		return nil
 	}
 	return err
+}
+
+const offeredCheckSlot = "offered-check:"
+
+func exactOfferedCheck(id string) bool { return id == "format" || id == "pack-sync" }
+
+// A gate repair gets one return for the same generation and failed gate. A
+// different candidate/log is not in itself evidence that the check passed.
+func offeredCheckEpisodes(r *store.Reader, c Candidate) (map[string]recoveryEpisode, error) {
+	rows, err := r.Query(`SELECT episode_id,slot,refused_run_id FROM recovery_episodes
+ WHERE item_id=? AND generation=(SELECT generation FROM items WHERE item_id=?) AND slot LIKE ?
+ AND state IN ('awaiting','failed')`, c.ItemID, c.ItemID, offeredCheckSlot+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]recoveryEpisode{}
+	for rows.Next() {
+		var e recoveryEpisode
+		if err := rows.Scan(&e.id, &e.slot, &e.runID); err != nil {
+			return nil, err
+		}
+		out[strings.TrimPrefix(e.slot, offeredCheckSlot)] = e
+	}
+	return out, rows.Err()
+}
+
+func recordOfferedCheckRecovery(tx *store.Tx, c Candidate, checks []EndingCheck, exhausted bool, at time.Time) error {
+	if !slices.ContainsFunc(checks, func(check EndingCheck) bool { return exactOfferedCheck(check.CheckID) }) {
+		return nil
+	}
+	r := tx.Reader()
+	var offered bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND json_extract(payload,'$.run_id')=?)`, callOffered, judgeWriterRun(c)).Scan(&offered); err != nil {
+		return err
+	}
+	prior, err := offeredCheckEpisodes(r, c)
+	if err != nil {
+		return err
+	}
+	gen, _, err := recoveryItemLifetime(r, c.ItemID)
+	if err != nil {
+		return err
+	}
+	for _, check := range checks {
+		if !exactOfferedCheck(check.CheckID) {
+			continue
+		}
+		if e, found := prior[check.CheckID]; found {
+			if e.runID != c.RunID {
+				if err := consumeRecoveryEpisode(tx, e.id, c.ItemID, "check-repair-unproved", check.CheckID+": passing candidate gate result", at); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if exhausted || !offered {
+			continue
+		}
+		slot := offeredCheckSlot + check.CheckID
+		// A new authorized generation owns the slot, not the old candidate.
+		if _, err := tx.Exec(`UPDATE recovery_episodes SET state='failed',outcome='superseded',consumed_at=?,updated_at=?
+ WHERE item_id=? AND slot=? AND generation<>? AND state='awaiting'`, at.UnixMilli(), at.UnixMilli(), c.ItemID, slot, gen); err != nil {
+			return err
+		}
+		id := episodeIdentity(c.ItemID, gen, c.RunID, slot)
+		if _, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,action_count,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,'awaiting',1,?,?) ON CONFLICT(episode_id) DO NOTHING`, id, c.ItemID, c.ItemID, gen, c.RunID, slot, RefusalGate, at.UnixMilli(), at.UnixMilli()); err != nil {
+			return err
+		}
+		if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, c.ItemID, "awaiting", at); err != nil {
+			return err
+		}
+	}
+	if exhausted {
+		// A C3 parent waiting on this repair must not keep waiting for a
+		// landing that the exhausted check now prevents.
+		rows, err := r.Query(`SELECT episode_id,item_id FROM recovery_episodes WHERE child_id=? AND slot=? AND state='awaiting' AND consumed_at=0`, c.ItemID, settlementSlot)
+		if err != nil {
+			return err
+		}
+		var parents []recoveryEpisode
+		for rows.Next() {
+			var parent recoveryEpisode
+			if err := rows.Scan(&parent.id, &parent.parent); err != nil {
+				rows.Close()
+				return err
+			}
+			parents = append(parents, parent)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, parent := range parents {
+			if err := consumeRecoveryEpisode(tx, parent.id, parent.parent, "check-repair-unproved", "repair refusal: "+c.RunID, at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

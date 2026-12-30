@@ -2473,3 +2473,176 @@ func TestLandingDeliverySessionOnlyDetail(t *testing.T) {
 		}
 	}
 }
+
+// The fixture's exact format check requires both tracked copies to be clean;
+// the pack check requires them to agree. Source-only validation is weaker.
+type pilotOfferedChecks struct{ *continuationSteps }
+
+func (s pilotOfferedChecks) results(c Candidate, rev string) map[string]string {
+	s.t.Helper()
+	source := runGit(s.t, c.Worktree, "show", rev+":candidate.txt")
+	mirror := runGit(s.t, c.Worktree, "show", rev+":mirror.txt")
+	out := map[string]string{"format": "fail", "pack-sync": "fail"}
+	if source == "clean" && mirror == "clean" {
+		out["format"] = "pass"
+	}
+	if source == mirror {
+		out["pack-sync"] = "pass"
+	}
+	return out
+}
+
+func (s pilotOfferedChecks) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
+	s.gates++
+	return s.gateResult(c, s.results(c, c.HeadSHA)), nil
+}
+
+func (s pilotOfferedChecks) gateResult(c Candidate, checks map[string]string) GateOutcome {
+	s.t.Helper()
+	out := GateOutcome{Outcome: GatePassed, CheckWatches: map[string][]string{"format": {"candidate.txt", "mirror.txt"}, "pack-sync": {"candidate.txt", "mirror.txt"}}}
+	var result []map[string]string
+	for _, id := range []string{"format", "pack-sync", "source-only"} {
+		if word := checks[id]; word != "" {
+			result = append(result, map[string]string{"check_id": id, "result": word})
+			if word == "fail" {
+				out.Outcome = GateFailed
+				out.FailingChecks = append(out.FailingChecks, id)
+			}
+		}
+	}
+	tree := runGit(s.t, c.Worktree, "rev-parse", c.HeadSHA+"^{tree}")
+	raw, err := json.Marshal(map[string]any{"payload": map[string]any{"base_sha": c.BaseSHA, "tree_sha": tree, "checks": result}})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	dir := RunDir(s.process.Root, c.RunID)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		s.t.Fatal(err)
+	}
+	writeForkFile(s.t, filepath.Join(dir, GateVerdictRecord), string(raw))
+	return out
+}
+
+func (s pilotOfferedChecks) Replay(_ context.Context, c Candidate, rev string, ids []string) (ReplayOutcome, error) {
+	out := ReplayOutcome{Known: true, Rev: rev}
+	checks := s.results(c, rev)
+	for _, id := range ids {
+		if checks[id] == "fail" {
+			out.Red = append(out.Red, id)
+		}
+	}
+	return out, nil
+}
+
+func TestPilotOfferedFormatRepair(t *testing.T) {
+	t.Parallel()
+	f, l, steps := continuationSetup(t, continuationRunBin(t))
+	target := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(f.root, "candidate.txt"), "dirty source\n")
+	writeForkFile(t, filepath.Join(f.root, "mirror.txt"), "dirty mirror\n")
+	runGit(t, f.root, "add", "candidate.txt", "mirror.txt")
+	runGit(t, f.root, "commit", "-qm", "dirty base")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, target, "reset", "--hard", base)
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), name), base+"\n")
+	}
+	for _, name := range []string{FenceFile, ItemFenceFile} {
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), name), "candidate.txt\nmirror.txt\n")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt","mirror.txt"]' WHERE item_id='item-a'`)
+		return err
+	})
+	plan, ok := continuationPlan(mustPlan(t, l))
+	if !ok {
+		t.Fatal("no first offer plan")
+	}
+	d := dispatchContinuation(t.Context(), t, f, l, steps, plan, "set -- first\n"+standInLandingOffer, false, true)
+	gate := pilotOfferedChecks{steps}
+	l.cfg.Steps = gate
+	result := &LoopResult{}
+	settleContinuation(t, l, result)
+	if steps.gates != 1 || result.RefusedSteps[RefusalGate] != 1 {
+		t.Fatalf("gates=%d result=%+v", steps.gates, result)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=?`, RefusalKind, d.RunRequest.RunID).Scan(&raw); err != nil {
+			return err
+		}
+		var p refusalPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		if p.BaseSHA != base || p.HeadSHA == base || p.Step != RefusalGate || len(p.Checks) != 2 {
+			t.Fatalf("first refusal: %+v", p)
+		}
+		for _, check := range p.Checks {
+			if check.BaseResult != "fail" || !reflect.DeepEqual(check.Paths, []string{"candidate.txt", "mirror.txt"}) {
+				t.Fatalf("missing exact evidence: %+v", check)
+			}
+		}
+		if p.WorkerSession == nil {
+			t.Fatal("first refusal did not offer its bounded return")
+		}
+		return nil
+	})
+	writeForkFile(t, filepath.Join(target, "candidate.txt"), "clean\n")
+	runGit(t, target, "add", "candidate.txt")
+	runGit(t, target, "commit", "-qm", "repair source only")
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID + "-repair", Worktree: target, BaseSHA: base, HeadSHA: runGit(t, target, "rev-parse", "HEAD")}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callOffered, "repair-offer", landingCall{landingOffer: landingOffer{CallID: "repair-offer", Commit: c.HeadSHA, Base: base}, ItemID: c.ItemID, RunID: c.RunID}, l.cfg.Now())
+	})
+	partial, err := gate.Gate(t.Context(), c)
+	if err != nil || len(partial.FailingChecks) != 2 {
+		t.Fatalf("partial repair: %+v / %v", partial, err)
+	}
+	weaker := gate.gateResult(c, map[string]string{"source-only": "pass"})
+	if blocked, err := l.settleOfferedCheckProof(t.Context(), c, &weaker); !blocked || err != nil || weaker.Outcome != GateFailed {
+		t.Fatalf("weaker check: %+v %t %v", weaker, blocked, err)
+	}
+	partial = gate.gateResult(c, map[string]string{"format": "pass", "pack-sync": "fail"})
+	if blocked, err := l.settleOfferedCheckProof(t.Context(), c, &partial); !blocked || err != nil {
+		t.Fatalf("partial proof: %t %v", blocked, err)
+	}
+	l.bindGateFailure(&c, partial)
+	if err := l.refuse(t.Context(), c, result, RefusalFence); err != nil {
+		t.Fatal(err)
+	}
+	for _, loop := range []*Loop{l, f.loop(t, gate, &itemContentStager{})} {
+		if err := loop.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+			t.Fatal(err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			for slot, want := range map[string]string{"format": "offered-check-passed", "pack-sync": "check-repair-unproved"} {
+				var outcome string
+				var actions int
+				if err := r.QueryRow(`SELECT outcome,action_count FROM recovery_episodes WHERE slot=?`, offeredCheckSlot+slot).Scan(&outcome, &actions); err != nil {
+					return err
+				}
+				if outcome != want || actions != 1 {
+					t.Fatalf("%s outcome=%q actions=%d", slot, outcome, actions)
+				}
+			}
+			var step string
+			var session *string
+			if err := r.QueryRow(`SELECT json_extract(payload,'$.step'),json_extract(payload,'$.worker_session.run_id') FROM events WHERE kind=? AND object_id=?`, RefusalKind, c.RunID).Scan(&step, &session); err != nil {
+				return err
+			}
+			if step != RefusalGate || session != nil {
+				t.Fatalf("unproved repair: step=%s session=%v", step, session)
+			}
+			return nil
+		})
+	}
+	writeForkFile(t, filepath.Join(target, "outside.txt"), "escape\n")
+	runGit(t, target, "add", "outside.txt")
+	runGit(t, target, "commit", "-qm", "outside fence")
+	c.HeadSHA = runGit(t, target, "rev-parse", "HEAD")
+	detail, paths, err := l.changeFenceEscapeAt(t.Context(), c, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), false)
+	if err != nil || !strings.Contains(detail, ScopeEscape) || !reflect.DeepEqual(paths, []string{"outside.txt"}) {
+		t.Fatalf("scope escape: %q %v %v", detail, paths, err)
+	}
+}

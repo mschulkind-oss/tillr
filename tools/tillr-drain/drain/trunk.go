@@ -351,6 +351,7 @@ func (l *Loop) rollingRuns(result *LoopResult) int {
 // Red is the replay's red subset, so a caller can say what it saw.
 type trunkReading struct {
 	RedSHA         string
+	BaseReplay     *ReplayOutcome
 	Red            []string
 	Confirmed      bool
 	RepairedAt     string
@@ -488,6 +489,7 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	if source != "proof record" {
 		l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
 	}
+	reading.BaseReplay = &out
 	reading.Red, reading.CheckLogs = out.Red, out.CheckLogs
 	if IsTrunkFixer(candidate.ItemID) {
 		reading.Red = failingChecks
@@ -1147,6 +1149,29 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	if err != nil {
 		return "", false, err
 	}
+	if reading.BaseReplay != nil {
+		for i := range candidate.RequiredFailures {
+			check := &candidate.RequiredFailures[i]
+			if slices.Contains(reading.BaseReplay.Red, check.CheckID) {
+				check.BaseResult, check.BaseLogRef = "fail", reading.BaseReplay.CheckLogs[check.CheckID]
+			}
+		}
+	}
+
+	if slices.ContainsFunc(gate.FailingChecks, exactOfferedCheck) {
+		var offered bool
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND json_extract(payload,'$.run_id')=?)`, callOffered, judgeWriterRun(*candidate)).Scan(&offered)
+		}); err != nil {
+			return "", false, err
+		}
+		if offered {
+			// Attribution informs the return; it cannot waive this offer's
+			// required proof or place the offer behind an unrelated trunk fix.
+			return "", false, nil
+		}
+	}
+
 	if !reading.Confirmed && (reading.RepairedAt == "" || strings.HasSuffix(reading.Evidence, "tip proof record")) {
 		out, held, handled, err := l.settleOpenTrunkFixerCases(ctx, candidate, gate, result)
 		if handled || err != nil {
@@ -1691,6 +1716,9 @@ func (l *Loop) recordTrunkRefusal(ctx context.Context, candidate Candidate, redS
 		TickID:        candidate.TickID,
 		RedSHA:        redSHA,
 		FailingChecks: redChecks,
+		BaseSHA:       candidate.GatedBinding.BaseSHA,
+		HeadSHA:       candidate.GatedBinding.HeadSHA,
+		Checks:        candidate.RequiredFailures,
 		FixerItem:     fixerID,
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)

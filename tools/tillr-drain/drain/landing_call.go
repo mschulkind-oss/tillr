@@ -127,12 +127,15 @@ type landingFinding struct {
 }
 
 type landingAnswer struct {
-	CallID   string           `json:"call_id"`
-	Kind     string           `json:"kind"`
-	Stage    string           `json:"stage,omitempty"`
-	Text     string           `json:"text"`
-	Evidence []string         `json:"evidence,omitempty"`
-	Findings []landingFinding `json:"findings,omitempty"`
+	CallID        string           `json:"call_id"`
+	Kind          string           `json:"kind"`
+	Stage         string           `json:"stage,omitempty"`
+	Text          string           `json:"text"`
+	Evidence      []string         `json:"evidence,omitempty"`
+	Findings      []landingFinding `json:"findings,omitempty"`
+	CheckFailures []EndingCheck    `json:"check_failures,omitempty"`
+	CheckBaseSHA  string           `json:"check_base_sha,omitempty"`
+	CheckHeadSHA  string           `json:"check_head_sha,omitempty"`
 	// ConflictPaths and TrunkBefore describe a conflict answer: the CONFLICT lines
 	// and the trunk commit the candidate must be reconciled with.
 	ConflictPaths []string `json:"conflict_paths,omitempty"`
@@ -1416,6 +1419,11 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	}
 	commands := ev.commands
 	answer := landingAnswer{CallID: call.CallID, Kind: choice.Kind, Stage: choice.Stage}
+	if refusal.Step == RefusalGate && len(refusal.Checks) > 0 {
+		answer.CheckFailures, answer.CheckBaseSHA, answer.CheckHeadSHA = refusal.Checks, refusal.BaseSHA, refusal.HeadSHA
+		fmt.Fprintf(&text, "Gate base: %s\nGate candidate: %s\n", refusal.BaseSHA, refusal.HeadSHA)
+		text.WriteString("Re-run each failed check by its exact ID; a different passing command does not clear it.\n")
+	}
 	if refusal.Step == RefusalConflict {
 		answer.ConflictPaths, answer.TrunkBefore = refusal.ConflictPaths, refusal.TrunkBefore
 	}
@@ -1437,6 +1445,14 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	}
 	for _, check := range refusal.Checks {
 		fmt.Fprintf(&text, "Check: %s\n", check.CheckID)
+		baseResult := check.BaseResult
+		if baseResult == "" {
+			baseResult = "unknown"
+		}
+		fmt.Fprintf(&text, "Base result: %s\n", baseResult)
+		if len(check.Paths) != 0 {
+			fmt.Fprintf(&text, "Coupled paths: %s\n", strings.Join(check.Paths, ", "))
+		}
 		if argv := commands[check.CheckID]; len(argv) > 0 {
 			fmt.Fprintf(&text, "Command: %q\n", argv)
 		}

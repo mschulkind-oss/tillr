@@ -93,6 +93,22 @@ Under the 2026-11-17 owner ruling (no attempt counts or retry budgets), worker r
 | `held` (`boundary-scope-escape`) | Design split call answered `SPLIT-ANSWER: no-split` | `noSplit[itemID]` recorded | Split-call answer event | `routeBoundaryNoSplit` climbs ladder: `whale` if attached, else `owner` | `held` (`whale` or `owner`) | `whale` / `owner` | `routeBoundaryNoSplit` in [`why.go`](../../tools/tillr-drain/drain/why.go) |
 | `running` (worker) | Identical repeat of `(producer, cause, evidence_key)` | `repeatedEnding(chain, latest)` returns `true` | Escalation out of worker rung | Raises `item.Conflict` carrying both records to `design` (or ladder) | `blocked` (`conflict: raised`) | `seat:designer` | `repeatedEnding` in [`runhistory_bridge.go`](../../tools/tillr-drain/drain/runhistory_bridge.go); [`returned.go`](../../tools/tillr-drain/drain/returned.go) |
 
+
+An offered `format` or `pack-sync` failure records the exact check IDs, tested base
+and candidate, known base results, and check paths. An inherited failure is not a
+scope escape or a passing result. Each failed check gets one return for repair;
+a passing result bound to the repaired candidate clears only that check. If the
+repair cannot prove the check, the drain ends the recovery episode and alerts the
+mechanic instead of sending the same check back to the worker again.
+
+A command fault records one read-only preflight in the node-ending transaction.
+It verifies the registered command and its working directory, policy, and
+requirements without replaying the command or exposing environment values.
+An authorized, diagnosed environment repair may attach one investigation; a
+landing receipt alone cannot clear the hold. The preflight must pass, and the
+existing retry authorization still applies. See the generated
+[hold lifecycle transitions](hold-lifecycle-transitions.md#exact-recovery-settlement).
+
 ---
 
 ## 5. Obstacle Triage and Settlement

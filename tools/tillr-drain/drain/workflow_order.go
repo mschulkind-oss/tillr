@@ -309,6 +309,9 @@ func commandNodeHoldReason(r *store.Reader, id, node, outcome, runID string) (st
 			if err != nil {
 				return "", err
 			}
+			if strings.Contains(detail, ": unformatted files (") && strings.HasSuffix(detail, "; run `just format` before finishing") {
+				return ReasonGateFailed, nil
+			}
 			if drainmodel.IsPlanTaskInvalidRefusal(detail) {
 				return "", nil
 			}

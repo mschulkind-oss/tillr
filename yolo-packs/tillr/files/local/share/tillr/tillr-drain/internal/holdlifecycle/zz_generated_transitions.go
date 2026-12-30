@@ -23,10 +23,11 @@ const (
 	StateRetryAuthorized       State = "retry_authorized"
 	StateRetryRefused          State = "retry_refused"
 	StateCleared               State = "cleared"
+	StateRecoveryExhausted     State = "recovery_exhausted"
 )
 
 // MatchState requires one callback per declared state, in declaration order.
-func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func() R, onCandidateFaultHeld func() R, onTriageFaultHeld func() R, onStaleBaseFaultHeld func() R, onStaleBaseRestage func() R, onNonRetryableFaultHeld func() R, onInvestigating func() R, onRetryAuthorized func() R, onRetryRefused func() R, onCleared func() R) (R, error) {
+func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func() R, onCandidateFaultHeld func() R, onTriageFaultHeld func() R, onStaleBaseFaultHeld func() R, onStaleBaseRestage func() R, onNonRetryableFaultHeld func() R, onInvestigating func() R, onRetryAuthorized func() R, onRetryRefused func() R, onCleared func() R, onRecoveryExhausted func() R) (R, error) {
 	var zero R
 	switch value {
 	case StateUnheld:
@@ -84,6 +85,11 @@ func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func
 			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
 		}
 		return onCleared(), nil
+	case StateRecoveryExhausted:
+		if onRecoveryExhausted == nil {
+			return zero, fmt.Errorf("MatchState: nil arm for %q", value)
+		}
+		return onRecoveryExhausted(), nil
 	default:
 		return zero, fmt.Errorf("MatchState: unknown state %q", value)
 	}
@@ -92,7 +98,7 @@ func MatchState[R any](value State, onUnheld func() R, onTransientFaultHeld func
 // Valid reports whether s is a declared state.
 func (s State) Valid() bool {
 	switch s {
-	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateStaleBaseFaultHeld, StateStaleBaseRestage, StateNonRetryableFaultHeld, StateInvestigating, StateRetryAuthorized, StateRetryRefused, StateCleared:
+	case StateUnheld, StateTransientFaultHeld, StateCandidateFaultHeld, StateTriageFaultHeld, StateStaleBaseFaultHeld, StateStaleBaseRestage, StateNonRetryableFaultHeld, StateInvestigating, StateRetryAuthorized, StateRetryRefused, StateCleared, StateRecoveryExhausted:
 		return true
 	default:
 		return false
@@ -102,7 +108,7 @@ func (s State) Valid() bool {
 // IsTerminal reports whether s is a declared terminal state.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateStaleBaseRestage, StateCleared:
+	case StateStaleBaseRestage, StateCleared, StateRecoveryExhausted:
 		return true
 	default:
 		return false
@@ -187,10 +193,11 @@ const (
 	EventSettleInvestigation  Event = "settle_investigation"
 	EventWithdrawRefusedRetry Event = "withdraw_refused_retry"
 	EventRestageHeldStaleBase Event = "restage_held_stale_base"
+	EventSettleTypedRecovery  Event = "settle_typed_recovery"
 )
 
 // MatchEvent requires one callback per declared event, in declaration order.
-func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase func() R, onAuthorizeRetry func() R, onAuthorizeRegate func() R, onEvaluatePlan func() R, onDispatchRetry func() R, onClearFault func() R, onExplainStatus func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onWithdrawRefusedRetry func() R, onRestageHeldStaleBase func() R) (R, error) {
+func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase func() R, onAuthorizeRetry func() R, onAuthorizeRegate func() R, onEvaluatePlan func() R, onDispatchRetry func() R, onClearFault func() R, onExplainStatus func() R, onAdmitInvestigation func() R, onSettleInvestigation func() R, onWithdrawRefusedRetry func() R, onRestageHeldStaleBase func() R, onSettleTypedRecovery func() R) (R, error) {
 	var zero R
 	switch value {
 	case EventRaiseFault:
@@ -253,6 +260,11 @@ func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase fun
 			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
 		}
 		return onRestageHeldStaleBase(), nil
+	case EventSettleTypedRecovery:
+		if onSettleTypedRecovery == nil {
+			return zero, fmt.Errorf("MatchEvent: nil arm for %q", value)
+		}
+		return onSettleTypedRecovery(), nil
 	default:
 		return zero, fmt.Errorf("MatchEvent: unknown event %q", value)
 	}
@@ -261,7 +273,7 @@ func MatchEvent[R any](value Event, onRaiseFault func() R, onSettleStaleBase fun
 // Valid reports whether e is a declared event.
 func (e Event) Valid() bool {
 	switch e {
-	case EventRaiseFault, EventSettleStaleBase, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus, EventAdmitInvestigation, EventSettleInvestigation, EventWithdrawRefusedRetry, EventRestageHeldStaleBase:
+	case EventRaiseFault, EventSettleStaleBase, EventAuthorizeRetry, EventAuthorizeRegate, EventEvaluatePlan, EventDispatchRetry, EventClearFault, EventExplainStatus, EventAdmitInvestigation, EventSettleInvestigation, EventWithdrawRefusedRetry, EventRestageHeldStaleBase, EventSettleTypedRecovery:
 		return true
 	default:
 		return false
@@ -438,6 +450,14 @@ type RestageHeldStaleBaseOutput struct {
 	Restage bool
 }
 
+type SettleTypedRecoveryInput struct {
+	Outcome string
+}
+
+type SettleTypedRecoveryOutput struct {
+	Proved bool
+}
+
 // ErrUndeclaredTransition is returned when no declared transition or guard matches (state, event).
 var ErrUndeclaredTransition = errors.New("undeclared transition")
 
@@ -495,6 +515,8 @@ type Handlers interface {
 	DispatchRetrySupersedesTransientFault(ctx context.Context, in DispatchRetryInput) (bool, error)
 	DispatchRetryUnheld(ctx context.Context, in DispatchRetryInput) (bool, error)
 	HeldStaleBaseRestageProven(ctx context.Context, in RestageHeldStaleBaseInput) (bool, error)
+	ExactRecoveryProved(ctx context.Context, in SettleTypedRecoveryInput) (bool, error)
+	ExactRecoveryUnproved(ctx context.Context, in SettleTypedRecoveryInput) (bool, error)
 	RestageStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
 	HoldStaleBase(ctx context.Context, in SettleStaleBaseInput) (SettleStaleBaseOutput, error)
 	ReleaseInvestigatedFault(ctx context.Context, in SettleInvestigationInput) (SettleInvestigationOutput, error)
@@ -514,6 +536,7 @@ type Handlers interface {
 	ClearActiveFault(ctx context.Context, in ClearFaultInput) (ClearFaultOutput, error)
 	ExplainHoldOrRetry(ctx context.Context, in ExplainStatusInput) (ExplainStatusOutput, error)
 	RestageHeldStaleBase(ctx context.Context, in RestageHeldStaleBaseInput) (RestageHeldStaleBaseOutput, error)
+	AcceptExactRecoveryProof(ctx context.Context, in SettleTypedRecoveryInput) (SettleTypedRecoveryOutput, error)
 }
 
 func asRaiseFaultInput(input any) (RaiseFaultInput, error) {
@@ -717,6 +740,23 @@ func asRestageHeldStaleBaseInput(input any) (RestageHeldStaleBaseInput, error) {
 		return *v, nil
 	default:
 		return RestageHeldStaleBaseInput{}, fmt.Errorf("event %q expects RestageHeldStaleBaseInput, got %T", EventRestageHeldStaleBase, input)
+	}
+}
+
+func asSettleTypedRecoveryInput(input any) (SettleTypedRecoveryInput, error) {
+	if input == nil {
+		return SettleTypedRecoveryInput{}, nil
+	}
+	switch v := input.(type) {
+	case SettleTypedRecoveryInput:
+		return v, nil
+	case *SettleTypedRecoveryInput:
+		if v == nil {
+			return SettleTypedRecoveryInput{}, nil
+		}
+		return *v, nil
+	default:
+		return SettleTypedRecoveryInput{}, fmt.Errorf("event %q expects SettleTypedRecoveryInput, got %T", EventSettleTypedRecovery, input)
 	}
 }
 
@@ -1296,6 +1336,25 @@ func Step(ctx context.Context, state State, event Event, input any, h Handlers) 
 				return TransitionResult{}, err
 			}
 			return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "", Effect: "ClearActiveFault", Actor: "operator", Output: out}, nil
+		case EventSettleTypedRecovery:
+			in, err := asSettleTypedRecoveryInput(input)
+			if err != nil {
+				return TransitionResult{}, err
+			}
+			if ok, err := h.ExactRecoveryProved(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				out, err := h.AcceptExactRecoveryProof(ctx, in)
+				if err != nil {
+					return TransitionResult{}, err
+				}
+				return TransitionResult{From: state, Event: event, To: StateCleared, Guard: "ExactRecoveryProved", Effect: "AcceptExactRecoveryProof", Actor: "drain", Output: out}, nil
+			}
+			if ok, err := h.ExactRecoveryUnproved(ctx, in); err != nil {
+				return TransitionResult{}, err
+			} else if ok {
+				return TransitionResult{From: state, Event: event, To: StateRecoveryExhausted, Guard: "ExactRecoveryUnproved", Effect: "", Actor: "drain"}, nil
+			}
 		}
 	case StateRetryAuthorized:
 		switch event {

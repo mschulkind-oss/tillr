@@ -80,6 +80,7 @@ type RefusalPayload struct {
 	Evidence           string                      `json:"evidence,omitempty"`
 	Restart            bool                        `json:"restart,omitempty"`
 	Replan             bool                        `json:"replan,omitempty"`
+	OutsideFencePaths  []string                    `json:"outside_fence_paths,omitempty"`
 	ScopeEscapes       []string                    `json:"scope_escapes,omitempty"`
 	ReadOnlyEscape     bool                        `json:"read_only_escape,omitempty"`
 	VerifyFeedback     *judgesettle.VerifyFeedback `json:"verify_feedback,omitempty"`

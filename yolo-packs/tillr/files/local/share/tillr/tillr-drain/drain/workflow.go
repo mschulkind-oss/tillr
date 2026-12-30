@@ -268,6 +268,10 @@ func startNode(tx *store.Tx, d Decision) error {
 }
 
 func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) error {
+	return l.nodeOutcomeWith(ctx, d, outcome, nil)
+}
+
+func (l *Loop) nodeOutcomeWith(ctx context.Context, d Decision, outcome string, before func(*store.Tx) error) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
@@ -277,6 +281,11 @@ func (l *Loop) nodeOutcome(ctx context.Context, d Decision, outcome string) erro
 	var graphEnding graphstore.Ending
 	var graphRecorded bool
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if before != nil {
+			if err := before(tx); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`UPDATE node_runs SET outcome=? WHERE run_id=?`, outcome, d.RunRequest.RunID); err != nil {
 			return err
 		}
@@ -1238,7 +1247,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	}
 	if preconditionRan {
 		if rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 1 && *rec.ExitCode != 77) {
-			if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+			if err := l.nodeOutcomeWith(ctx, d, "fault", func(tx *store.Tx) error { return l.recordCommandPreflight(tx, d, target, preconditionRan) }); err != nil {
 				return true, err
 			}
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "command node machinery failed: "+stage.ID); stop != "" {
@@ -1251,7 +1260,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	} else if stage.Kind == "command" {
 		if rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 0 && *rec.ExitCode != 1 && !(stage.Skippable && *rec.ExitCode == 77)) {
-			if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+			if err := l.nodeOutcomeWith(ctx, d, "fault", func(tx *store.Tx) error { return l.recordCommandPreflight(tx, d, target, preconditionRan) }); err != nil {
 				return true, err
 			}
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "command node machinery failed: "+stage.ID); stop != "" {
@@ -1547,6 +1556,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if err != nil {
 			return true, err
 		}
+		c.OutsideFencePaths = escaped
 		if escape != "" && scopeFile != "" && len(escaped) > 0 && stage.Kind == "agent" {
 			// A piece that wrote outside its own write_scope but inside its item's goes
 			// back to the builder, or to the plan step as a wrong plan (verify_return.go).
@@ -2016,7 +2026,8 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		return true, l.markExamined(ctx, d)
 	}
-	if !l.nonLanding && effectiveAccess == "write" && l.lanePatchRef(d.LaneID) == "" && head != "" && head != nodeBase && strings.TrimSpace(dirty) == "" {
+	// An offer is examined by the full candidate gate, not the format-only continuation probe.
+	if !offered && !l.nonLanding && effectiveAccess == "write" && l.lanePatchRef(d.LaneID) == "" && head != "" && head != nodeBase && strings.TrimSpace(dirty) == "" {
 		unformatted, err := l.unformattedRepoFiles(ctx, target)
 		if err != nil {
 			return true, err
@@ -2033,11 +2044,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				return true, nil
 			}
 			detail := "node " + stage.ID + ": " + unformattedRefusalDetail(unformatted)
-			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail, FailingChecks: []string{"format"}, RequiredFailures: []EndingCheck{{CheckID: "format", Paths: unformatted}}}
 			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 				return true, err
 			}
-			if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+			if err := l.refuse(ctx, c, result, RefusalGate); err != nil {
 				return true, err
 			}
 			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {

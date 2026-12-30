@@ -114,7 +114,7 @@ func due(r *store.Reader, q queryer, contains Containment) (map[string]string, [
 				return nil, nil, err
 			}
 			if err == nil {
-				if outcome != "landed" {
+				if outcome != "landed" && outcome != "command-preflight-passed" {
 					continue
 				}
 				// A later reopen cannot undo an already consumed landing receipt.

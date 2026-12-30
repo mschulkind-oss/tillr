@@ -70,6 +70,12 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 	if !ok || (!returnedCauses[latest.Step] && latest.Step != ReasonEvalFailed) || latest.Evidence == "" {
 		return nil, nil
 	}
+	if latest.Step == RefusalGate {
+		var exhausted bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=? AND json_extract(payload,'$.reason')='check-repair-unproved')`, current, RefusalKind).Scan(&exhausted); err != nil || exhausted {
+			return nil, err
+		}
+	}
 	if latest.Step == RefusalVerifyNotDone {
 		// Workflow verifier repeats are decided per finding when the refusal is recorded.
 		return nil, nil

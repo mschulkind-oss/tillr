@@ -3,9 +3,12 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -251,6 +254,99 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		l.sweepLaneScratchFor(ctx, runs, c.ItemID, c.LaneID)
 	}
 	return laneOutcome{stop: stop, err: err}
+}
+
+// bindGateFailure keeps the exact gate observations when attribution rebases the
+// candidate or replaces its logs with trunk replay logs.
+func (l *Loop) bindGateFailure(c *Candidate, gate GateOutcome) {
+	if len(gate.FailingChecks) == 0 {
+		return
+	}
+	recordGatedBinding(c)
+	c.FailingChecks = append([]string(nil), gate.FailingChecks...)
+	observed := gateFailingChecksForCandidate(RunDir(l.cfg.Root, c.RunID), *c, l.cfg.Root)
+	c.RequiredFailures = nil
+	ids := slices.Clone(gate.FailingChecks)
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		check := EndingCheck{CheckID: id, LogRef: gate.CheckLogs[id]}
+		if i := slices.IndexFunc(observed, func(c EndingCheck) bool { return c.CheckID == id }); i >= 0 {
+			check = observed[i]
+		}
+		check.Paths = append([]string(nil), gate.CheckWatches[id]...)
+		c.RequiredFailures = append(c.RequiredFailures, check)
+	}
+}
+
+// settleOfferedCheckProof consumes only explicit passing results from the gate
+// verdict for this base/tree. A green aggregate, skip, or different ID proves nothing.
+func (l *Loop) settleOfferedCheckProof(ctx context.Context, c Candidate, gate *GateOutcome) (bool, error) {
+	var prior map[string]recoveryEpisode
+	if err := l.readStore(ctx, func(r *store.Reader) (err error) {
+		prior, err = offeredCheckEpisodes(r, c)
+		return err
+	}); err != nil || len(prior) == 0 {
+		return false, err
+	}
+	passed := map[string]bool{}
+	if tree, err := l.revParse(ctx, c.Worktree, c.HeadSHA+"^{tree}"); err == nil {
+		for _, name := range []string{GateFastVerdictFile, GateVerdictRecord} {
+			var verdict struct {
+				Payload struct {
+					BaseSHA string `json:"base_sha"`
+					TreeSHA string `json:"tree_sha"`
+					Checks  []struct {
+						ID     string `json:"check_id"`
+						Result string `json:"result"`
+					} `json:"checks"`
+				} `json:"payload"`
+			}
+			raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, c.RunID), name))
+			if err != nil || json.Unmarshal(raw, &verdict) != nil || verdict.Payload.BaseSHA != c.BaseSHA || verdict.Payload.TreeSHA != tree {
+				continue
+			}
+			for _, check := range verdict.Payload.Checks {
+				if check.Result != "skipped" {
+					passed[check.ID] = check.Result == "pass" && !slices.Contains(gate.FailingChecks, check.ID)
+				}
+			}
+		}
+	}
+	var outstanding []string
+	for id, e := range prior {
+		if !passed[id] && e.runID != c.RunID && !slices.Contains(gate.FailingChecks, id) {
+			outstanding = append(outstanding, id)
+		}
+	}
+	slices.Sort(outstanding)
+	gate.FailingChecks = append(gate.FailingChecks, outstanding...)
+	blocked := len(outstanding) > 0
+	for _, id := range gate.FailingChecks {
+		if e, ok := prior[id]; ok && e.runID != c.RunID {
+			blocked = true
+		}
+	}
+	if (gate.Outcome == GatePassed || gate.Outcome == GatePassedInherited) && len(gate.FailingChecks) != 0 {
+		gate.Outcome = GateFailed
+	}
+	if len(passed) == 0 {
+		return blocked, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return blocked, err
+	}
+	defer s.Close()
+	return blocked, l.writeTx(ctx, s, func(tx *store.Tx) error {
+		for id, e := range prior {
+			if passed[id] {
+				if err := consumeRecoveryEpisode(tx, e.id, c.ItemID, "offered-check-passed", id+":"+c.BaseSHA+":"+c.HeadSHA, l.cfg.Now().UTC()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // judgeSettledCandidate continues into gate and land when the standalone gate

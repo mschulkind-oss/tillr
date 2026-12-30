@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -132,4 +134,142 @@ func (l *Loop) replayCommandHold(ctx context.Context, d Decision) (bool, error) 
 		return true, err
 	}
 	return true, l.markExamined(ctx, d)
+}
+
+const commandPreflightSlot = "command-preflight"
+
+// commandRequirement checks a diagnosed environment prerequisite, not the command.
+// A zero result supplies no diagnosis or repair authority.
+type commandRequirement struct {
+	diagnosed bool
+	passed    bool
+	denied    bool
+}
+
+func (l *Loop) probeCommandEnvironment(itemID string) commandRequirement {
+	if probe, ok := l.cfg.Steps.(interface {
+		commandEnvironmentRequirement(string) commandRequirement
+	}); ok {
+		return probe.commandEnvironmentRequirement(itemID)
+	}
+	return commandRequirement{}
+}
+
+func commandUsesPrecondition(d Decision) bool {
+	return d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Kind != "command"
+}
+
+func commandPreflight(root, cwd string, d Decision, precondition bool) string {
+	if d.RunRequest == nil || d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) {
+		return "command-identity-unproved"
+	}
+	stage := d.Workflow.Stages[d.NodeIndex]
+	var argv, expected []string
+	if precondition {
+		if stage.Precondition == nil {
+			return "command-identity-unproved"
+		}
+		pre := *stage.Precondition
+		expected = pre.Command
+		if err := workflow.ResolvePrecondition(root, &pre); err != nil {
+			return "command-policy-denied"
+		}
+		argv = pre.Command
+	} else {
+		if d.RunRequest.Backend != "command" || d.RunRequest.Access != stage.Access {
+			return "command-policy-denied"
+		}
+		expected = d.RunRequest.Command
+		if err := resolveCommand(root, &stage); err != nil {
+			return "command-policy-denied"
+		}
+		argv = stage.Command
+	}
+	if len(argv) == 0 || !slices.Equal(argv, expected) {
+		return "command-identity-unproved"
+	}
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+		return "command-working-directory-unproved"
+	}
+	if len(d.RunRequest.EnvRefs) != 0 {
+		return "command-environment-denied"
+	}
+	program := argv[0]
+	if !filepath.IsAbs(program) && strings.ContainsRune(program, filepath.Separator) {
+		program = filepath.Join(cwd, program)
+	}
+	if _, err := exec.LookPath(program); err != nil {
+		return "command-executable-unavailable"
+	}
+	return ""
+}
+
+// recordCommandPreflight is called from the node-ending transaction. A restart
+// may revisit settlement, but neither the probe nor admission is repeated.
+func (l *Loop) recordCommandPreflight(tx *store.Tx, d Decision, cwd string, precondition bool) error {
+	r := tx.Reader()
+	gen, _, err := recoveryItemLifetime(r, d.ItemID)
+	if err != nil {
+		return err
+	}
+	runID := d.RunRequest.RunID
+	id := episodeIdentity(d.ItemID, gen, runID, commandPreflightSlot)
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE episode_id=?)`, id).Scan(&exists); err != nil || exists {
+		return err
+	}
+	root, err := recoveryRoot(r, d.ItemID)
+	if err != nil {
+		return err
+	}
+	at := l.cfg.Now().UTC()
+	failure := commandPreflight(l.cfg.Root, cwd, d, precondition)
+	requirement := commandRequirement{}
+	if failure == "" {
+		requirement = l.probeCommandEnvironment(d.ItemID)
+		if requirement.denied {
+			failure = "command-environment-denied"
+		}
+	}
+	if failure == "" && requirement.diagnosed && !requirement.passed && root == d.ItemID {
+		f := ItemFault{ItemID: d.ItemID, RunID: runID, LaneID: d.LaneID, Reason: ReasonCommandFault,
+			Detail: "A diagnosed environment prerequisite failed. Repair it and require a passing read-only preflight; do not replay the command."}
+		if _, err := l.admitItemFaultTx(tx, f, nil); err == nil {
+			return nil
+		}
+		failure = "command-repair-admission-refused"
+	}
+	if failure == "" {
+		failure = "command-failure-unproved"
+	}
+	if _, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,refused_run_id,slot,cause,state,action_count,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,'awaiting',1,?,?)`, id, root, d.ItemID, gen, runID, commandPreflightSlot, ReasonCommandFault, at.UnixMilli(), at.UnixMilli()); err != nil {
+		return err
+	}
+	return consumeRecoveryEpisode(tx, id, d.ItemID, failure, "passing read-only preflight for the same command", at)
+}
+
+// requireCommandRetryPreflight binds authorization to a positive probe, not to
+// a changed exit code, landed child alone, or an operator acknowledgment.
+func requireCommandRetryPreflight(r *store.Reader, req RetryRequest) error {
+	var outcome, runID string
+	err := r.QueryRow(`SELECT outcome,refused_run_id FROM recovery_episodes WHERE item_id=? AND slot=?
+ AND generation=(SELECT generation FROM items WHERE item_id=?) ORDER BY rowid DESC LIMIT 1`, req.ItemID, commandPreflightSlot, req.ItemID).Scan(&outcome, &runID)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, d, _, ok, err := readStartedWorkForRun(r, runID)
+	if err != nil {
+		return err
+	}
+	// A previously unavailable executable is the only built-in diagnosis with
+	// a positive, non-mutating readiness probe. Unknown failures stay held.
+	if ok && req.RunID == runID && (outcome == "command-preflight-passed" || outcome == "command-executable-unavailable") &&
+		commandPreflight(req.Root, req.Root, d, commandUsesPrecondition(d)) == "" {
+		return nil
+	}
+	return Usagef("command recovery for %q needs a passing read-only preflight for run %s", req.ItemID, runID)
 }

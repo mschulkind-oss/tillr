@@ -543,3 +543,25 @@ subsystem held_stale_base_restage
     effect RestageHeldStaleBase
     actor  drain
     code   "RestageLane in tools/tillr-drain/drain/recovery.go"
+
+state recovery_exhausted terminal
+  rationale: The recovery budget was consumed without the exact check or environment proof; the item stays open.
+
+event settle_typed_recovery
+  input { Outcome string }
+  output { Proved bool }
+
+subsystem exact_recovery_settlement
+  rationale:
+    A landed child or a different passing check is not the required proof.
+
+  from investigating on settle_typed_recovery -> cleared
+    guard ExactRecoveryProved
+    effect AcceptExactRecoveryProof
+    actor drain
+    code "consumeRecoveryEpisode in tools/tillr-drain/drain/recovery_episode.go"
+
+  from investigating on settle_typed_recovery -> recovery_exhausted
+    guard ExactRecoveryUnproved
+    actor drain
+    code "consumeRecoveryEpisode in tools/tillr-drain/drain/recovery_episode.go"

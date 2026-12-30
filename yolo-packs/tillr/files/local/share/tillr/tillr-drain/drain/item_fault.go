@@ -418,7 +418,7 @@ func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFaul
 		return 0, errors.New("investigation admission produced no item")
 	}
 	f.ClearKind, f.ClearItem = "item", investigation
-	if settlementEpisode(f.Reason) {
+	if settlementEpisode(f.Reason) || f.Reason == ReasonCommandFault {
 		return admitRecoveryEpisode(tx, f, l.cfg.Now().UTC(), func() (int64, error) { return l.writeItemFaultRowsTx(tx, f) })
 	}
 	return l.writeItemFaultRowsTx(tx, f)

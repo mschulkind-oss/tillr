@@ -16,7 +16,7 @@ func TestTerminalAndStateValidity(t *testing.T) {
 		if !st.Valid() {
 			t.Fatalf("state %q reported invalid", st)
 		}
-		if st != StateCleared && st != StateStaleBaseRestage && st.IsTerminal() {
+		if st != StateCleared && st != StateStaleBaseRestage && st != StateRecoveryExhausted && st.IsTerminal() {
 			t.Fatalf("state %q must not be terminal", st)
 		}
 	}

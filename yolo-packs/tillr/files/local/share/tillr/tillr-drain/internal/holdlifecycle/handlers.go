@@ -296,3 +296,16 @@ func (DefaultHandlers) ExplainHoldOrRetry(_ context.Context, in ExplainStatusInp
 		return ExplainStatusOutput{}, nil
 	}
 }
+
+func (DefaultHandlers) ExactRecoveryProved(_ context.Context, in SettleTypedRecoveryInput) (bool, error) {
+	return in.Outcome == "command-preflight-passed" || in.Outcome == "offered-check-passed", nil
+}
+
+func (h DefaultHandlers) ExactRecoveryUnproved(ctx context.Context, in SettleTypedRecoveryInput) (bool, error) {
+	proved, err := h.ExactRecoveryProved(ctx, in)
+	return !proved && in.Outcome != "", err
+}
+
+func (DefaultHandlers) AcceptExactRecoveryProof(_ context.Context, _ SettleTypedRecoveryInput) (SettleTypedRecoveryOutput, error) {
+	return SettleTypedRecoveryOutput{Proved: true}, nil
+}

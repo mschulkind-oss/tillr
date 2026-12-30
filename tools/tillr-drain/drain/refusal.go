@@ -22,6 +22,11 @@ type refusalExamination struct {
 // refuse records a refusal and counts its examination once in this result. The store
 // deduplicates durable refusals independently, including across results.
 func (l *Loop) refuse(ctx context.Context, candidate Candidate, result *LoopResult, step string) error {
+	// A check observation never enters fence recovery, even if its caller used
+	// the legacy fence label.
+	if step == RefusalFence && len(candidate.RequiredFailures) != 0 {
+		step = RefusalGate
+	}
 	exam := refusalExamination{runID: candidate.RunID, step: step, base: candidate.BaseSHA, head: candidate.HeadSHA}
 	if step == RefusalLand {
 		exam.landTip = candidate.ObservedTrunk

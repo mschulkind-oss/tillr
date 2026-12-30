@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -587,5 +589,87 @@ func TestCommandSkipPropagationAndOptionalInputBrief(t *testing.T) {
 	}
 	if !strings.Contains(string(briefBytes), "info: skipped (producer a precondition false)") {
 		t.Fatalf("C brief missing optional skipped line:\n%s", string(briefBytes))
+	}
+}
+
+type pilotCommandSteps struct {
+	*commandSteps
+	probe func() commandRequirement
+}
+
+func (s pilotCommandSteps) commandEnvironmentRequirement(string) commandRequirement { return s.probe() }
+
+func TestPilotCommandPreflight(t *testing.T) {
+	for _, diagnosed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("diagnosed=%t", diagnosed), func(t *testing.T) {
+			f, l, steps := commandLoopFixture(t, "fault", "read_only", true)
+			probes := 0
+			pilot := pilotCommandSteps{steps, func() commandRequirement {
+				probes++
+				if diagnosed {
+					return commandRequirement{diagnosed: true}
+				}
+				return commandRequirement{denied: true}
+			}}
+			l.cfg.Steps = pilot
+			result := &LoopResult{}
+			pass := func(loop *Loop) {
+				if _, err := loop.pass(t.Context(), result); err != nil {
+					t.Fatal(err)
+				}
+				drainOwned(t, loop, result)
+			}
+			var child, runID string
+			for i := 0; i < 8 && runID == ""; i++ {
+				pass(l)
+				fixtureRead(t, f, func(r *store.Reader) error {
+					err := r.QueryRow(`SELECT child_id,refused_run_id FROM recovery_episodes WHERE slot=?`, commandPreflightSlot).Scan(&child, &runID)
+					if err == sql.ErrNoRows {
+						return nil
+					}
+					return err
+				})
+			}
+			if runID == "" || (child != "") != diagnosed {
+				t.Fatalf("run=%q repair=%q", runID, child)
+			}
+			want := "command-environment-denied"
+			if diagnosed {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					id := "command-repair-receipt"
+					seq, err := tx.Append(event.Event{Kind: "land.landing", ObjectType: "landing", ObjectID: &id, At: l.cfg.Now(), Payload: []byte(`{}`)})
+					if err != nil {
+						return err
+					}
+					_, err = tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,'repair-run','v','landed','base','head','base','tip',?)`, id, child, seq)
+					return err
+				})
+				want = "command-repair-unproved"
+			}
+			restarted := f.loop(t, pilot, &itemContentStager{})
+			for _, loop := range []*Loop{l, restarted, restarted} {
+				if err := loop.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				var n, actions int
+				var outcome string
+				if err := tx.QueryRow(`SELECT COUNT(*),SUM(action_count),MAX(outcome) FROM recovery_episodes WHERE slot=?`, commandPreflightSlot).Scan(&n, &actions, &outcome); err != nil {
+					return err
+				}
+				if n != 1 || actions != 1 || outcome != want {
+					t.Fatalf("episodes=%d actions=%d outcome=%q want=%q", n, actions, outcome, want)
+				}
+				_, err := AuthorizeRetry(t.Context(), tx, RetryRequest{Root: f.root, ItemID: "item-a", RunID: runID, By: "operator", Why: "retry", At: l.cfg.Now()})
+				if err == nil || !strings.Contains(err.Error(), "passing read-only preflight") {
+					t.Fatalf("retry preflight: %v", err)
+				}
+				return nil
+			})
+			if len(steps.runs) != 1 || (!diagnosed && probes != 1) || (diagnosed && probes != 2) {
+				t.Fatalf("runs=%v environment probes=%d", steps.runs, probes)
+			}
+		})
 	}
 }
