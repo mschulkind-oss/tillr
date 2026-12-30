@@ -83,6 +83,7 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 
 			Scope:               check.Scope,
 			BudgetMS:            check.BudgetMS,
+			CPUBudgetMS:         check.CPUBudgetMS,
 			Tools:               check.Tools,
 			Remember:            check.Remember,
 			CheckID:             check.ID,

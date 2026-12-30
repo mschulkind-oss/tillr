@@ -172,7 +172,27 @@ func TestCheckTimeoutMSZeroDoesNotKill(t *testing.T) {
 	if outcome.Result != ResultPass {
 		t.Fatalf("result = %q, want %q (cause=%q)", outcome.Result, ResultPass, outcome.Cause)
 	}
-	if outcome.OverBudgetMS <= 0 {
-		t.Fatalf("expected OverBudgetMS > 0, got %d", outcome.OverBudgetMS)
+	if outcome.OverBudgetMS != 0 {
+		t.Fatalf("expected OverBudgetMS == 0 for low-CPU sleep, got %d (cpu_time_ms=%d)", outcome.OverBudgetMS, outcome.CPUTimeMS)
+	}
+}
+
+func TestHeavyTimeoutExtendsWhileMakingProgress(t *testing.T) {
+	dir := t.TempDir()
+	// Emit periodic output across >2x TimeoutMS so liveness/progress keeps the
+	// heavy check alive past its wall-clock timeout_ms instead of killing it.
+	outcome := runCheck(PlanCheck{
+		CheckID:   "heavy-progress",
+		Scope:     "tree",
+		Tier:      "heavy",
+		TimeoutMS: 100,
+		Command:   []string{"sh", "-c", "for i in 1 2 3 4; do echo step-$i; sleep 0.06; done"},
+	}, dir, dir, 0)
+
+	if outcome.Result != ResultPass {
+		t.Fatalf("progressing heavy check killed: result=%q cause=%q", outcome.Result, outcome.Cause)
+	}
+	if outcome.DurationMS < 200 {
+		t.Fatalf("expected check to run past 200ms wall time, got %d ms", outcome.DurationMS)
 	}
 }

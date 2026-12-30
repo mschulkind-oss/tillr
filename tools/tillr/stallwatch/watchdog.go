@@ -187,9 +187,10 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 	go func() { done <- cmd.Wait() }()
 	ticks, stop := sources.Ticks()
 	defer stop()
+	var timer *time.Timer
 	var timeoutCh <-chan time.Time
 	if sources.Timeout > 0 {
-		timer := time.NewTimer(sources.Timeout)
+		timer = time.NewTimer(sources.Timeout)
 		defer timer.Stop()
 		timeoutCh = timer.C
 	}
@@ -210,6 +211,22 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 			case err := <-done:
 				return err, state
 			default:
+			}
+			// Progress/liveness-aware timeout: if the check is actively making
+			// output or CPU progress and accounting is available, extend the
+			// timeout instead of killing a working check under CPU contention.
+			if sources.Sample != nil && state.Unavailable == "" {
+				sample, err := sources.Sample(cmd.Process.Pid, log)
+				progressed := err == nil && state.initialized &&
+					(sample.Bytes > state.Previous.Bytes || sample.CPUChanged || sample.cpuProgress() > state.Previous.cpuProgress())
+				if observe(sample, err) {
+					procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
+					return <-done, state
+				}
+				if state.Unavailable == "" && (progressed || (err == nil && state.SilentSamples == 0)) {
+					timer.Reset(sources.Timeout)
+					continue
+				}
 			}
 			state.TimedOut = true
 			fmt.Fprintf(log, "check exceeded timeout_ms (%d ms); sending SIGTERM to process group %d\n",

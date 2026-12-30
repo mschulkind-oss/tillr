@@ -36,6 +36,7 @@ type File struct {
 	Environment         string   `json:"environment"`
 	UnavailableExitCode *int     `json:"unavailable_exit_code"`
 	BudgetMS            *int     `json:"budget_ms"`
+	CPUBudgetMS         *int     `json:"cpu_budget_ms"`
 	TimeoutMS           *int     `json:"timeout_ms"`
 	Reads               []string `json:"reads"`
 	LaneGateSelects     []string `json:"lane_gate_selects"`
@@ -133,7 +134,7 @@ func (file File) Validate() error {
 	if file.Tier == "fast" && file.TimeoutMS != nil {
 		return fmt.Errorf("timeout_ms is not allowed for tier fast; use budget_ms as the target")
 	}
-	if file.Tier == "fast" && file.BudgetMS == nil {
+	if file.Tier == "fast" && file.BudgetMS == nil && file.CPUBudgetMS == nil {
 		return fmt.Errorf("budget_ms is required for tier fast")
 	}
 	if file.Tier == "heavy" && file.TimeoutMS == nil {
@@ -163,11 +164,18 @@ func (file File) Validate() error {
 	if file.BudgetMS != nil && *file.BudgetMS <= 0 {
 		return fmt.Errorf("budget_ms must be positive")
 	}
+	if file.CPUBudgetMS != nil && *file.CPUBudgetMS <= 0 {
+		return fmt.Errorf("cpu_budget_ms must be positive")
+	}
 	if file.Offer != nil && *file.Offer {
-		if file.BudgetMS == nil {
+		effectiveBudget := file.CPUBudgetMS
+		if effectiveBudget == nil {
+			effectiveBudget = file.BudgetMS
+		}
+		if effectiveBudget == nil {
 			return fmt.Errorf("budget_ms is required when offer is true")
 		}
-		if *file.BudgetMS > OfferCheckItemCapMS {
+		if *effectiveBudget > OfferCheckItemCapMS {
 			return fmt.Errorf("budget_ms must be at most %d when offer is true", OfferCheckItemCapMS)
 		}
 	}

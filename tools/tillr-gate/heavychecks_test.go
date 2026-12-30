@@ -40,8 +40,8 @@ func TestHeavyDeclarationsUseInjectedClockAndKeepOverrunVerdict(t *testing.T) {
 	if err := json.Unmarshal(verdict.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Result != "pass" || len(payload.Checks) != 1 || payload.Checks[0].DurationMS != 25 || payload.Checks[0].OverBudgetMS != 15 {
-		t.Fatalf("verdict=%+v", payload)
+	if payload.Result != "pass" || len(payload.Checks) != 1 || payload.Checks[0].DurationMS != 25 || payload.Checks[0].OverBudgetMS != 0 {
+		t.Fatalf("expected high wall time with low CPU time to have OverBudgetMS=0, got verdict=%+v", payload)
 	}
 }
 func TestHeavyLegacyTimeoutRemainsATargetWithoutABudget(t *testing.T) {

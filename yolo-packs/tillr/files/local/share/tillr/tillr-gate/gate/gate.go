@@ -47,6 +47,7 @@ type PlanCheck struct {
 	DeclarationDigest   string            `json:"declaration_digest,omitempty"`
 	Scope               string            `json:"scope,omitempty"`
 	BudgetMS            int               `json:"budget_ms,omitempty"`
+	CPUBudgetMS         int               `json:"cpu_budget_ms,omitempty"`
 	Tools               []string          `json:"tools,omitempty"`
 	Remember            *bool             `json:"remember,omitempty"`
 	CheckID             string            `json:"check_id"`

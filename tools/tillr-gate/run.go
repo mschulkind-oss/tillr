@@ -636,7 +636,7 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	defer logFile.Close()
 	outcome.LogRef = logPath
 
-	if check.Tier == "fast" && check.BudgetMS <= 0 {
+	if check.Tier == "fast" && check.BudgetMS <= 0 && check.CPUBudgetMS <= 0 {
 		fmt.Fprintln(logFile, "fast check requires a positive budget_ms; no verdict")
 		return outcome
 	}
@@ -785,6 +785,12 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 	outcome.DurationMS = ended.Sub(started).Milliseconds()
 	outcome.CPUTimeMS = state.Previous.CPUTimeMS
 	outcome.CPUSource = state.Previous.CPUSource
+	if rusageMS := rusageCPUTimeMS(cmd.ProcessState); rusageMS > outcome.CPUTimeMS {
+		outcome.CPUTimeMS = rusageMS
+		if outcome.CPUSource == "" {
+			outcome.CPUSource = "rusage"
+		}
+	}
 	outcome.LastOutputLine = state.Previous.LastLine
 	outcome.OutputReadError = state.OutputReadError
 	outcome.SilentSamples = state.SilentSamples
@@ -882,11 +888,11 @@ func runCheckWithOptions(check PlanCheck, root, logDir string, index int, option
 		return outcome
 	}
 	outcome.BudgetMS = checkTargetMS(check)
-	if outcome.BudgetMS > 0 && outcome.DurationMS > int64(outcome.BudgetMS) {
-		outcome.OverBudgetMS = outcome.DurationMS - int64(outcome.BudgetMS)
-		fmt.Fprintf(logFile, "check %q ran %d ms, over its budget_ms %d by %d ms; its verdict (%s) stands, "+
+	if outcome.BudgetMS > 0 && outcome.CPUTimeMS > int64(outcome.BudgetMS) {
+		outcome.OverBudgetMS = outcome.CPUTimeMS - int64(outcome.BudgetMS)
+		fmt.Fprintf(logFile, "check %q used %d ms CPU (wall %d ms), over its budget_ms %d by %d ms; its verdict (%s) stands, "+
 			"and the overrun is a defect against the check's declared cost\n",
-			check.CheckID, outcome.DurationMS, outcome.BudgetMS, outcome.OverBudgetMS, outcome.Result)
+			check.CheckID, outcome.CPUTimeMS, outcome.DurationMS, outcome.BudgetMS, outcome.OverBudgetMS, outcome.Result)
 	}
 	return outcome
 }
@@ -908,10 +914,14 @@ func checkTimeout(check PlanCheck) time.Duration {
 	if check.TimeoutMS > 0 {
 		return time.Duration(check.TimeoutMS) * time.Millisecond
 	}
-	if check.Tier != "fast" || check.BudgetMS <= 0 {
+	budgetMS := check.CPUBudgetMS
+	if budgetMS <= 0 {
+		budgetMS = check.BudgetMS
+	}
+	if check.Tier != "fast" || budgetMS <= 0 {
 		return 0
 	}
-	budget := time.Duration(check.BudgetMS) * time.Millisecond
+	budget := time.Duration(budgetMS) * time.Millisecond
 	if budget > time.Duration(1<<63-1)/fastWallTimeoutCPUMultiple {
 		return time.Duration(1<<63 - 1)
 	}
@@ -922,9 +932,12 @@ func checkTimeout(check PlanCheck) time.Duration {
 	return wall
 }
 
-// checkTargetMS returns the reported budget target for a check.
-// An explicit budget_ms is a soft target; timeout_ms (> 0) is enforced as a hard wall-clock timeout.
+// checkTargetMS returns the reported CPU budget target for a check.
+// An explicit cpu_budget_ms or budget_ms is a soft target; timeout_ms (> 0) is a liveness/progress-aware deadline.
 func checkTargetMS(check PlanCheck) int {
+	if check.CPUBudgetMS > 0 {
+		return check.CPUBudgetMS
+	}
 	if check.BudgetMS > 0 {
 		return check.BudgetMS
 	}
@@ -933,6 +946,17 @@ func checkTargetMS(check PlanCheck) int {
 		return check.TimeoutMS
 	}
 	return check.BudgetMS
+}
+
+func rusageCPUTimeMS(ps *os.ProcessState) int64 {
+	if ps == nil {
+		return 0
+	}
+	total := ps.UserTime() + ps.SystemTime()
+	if total <= 0 {
+		return 0
+	}
+	return total.Milliseconds()
 }
 
 // budgetNotes are the lines a face prints for every fast check that ran past its budget,
@@ -946,8 +970,8 @@ func budgetNotes(verdict VerdictPayload) []string {
 		}
 		if check.Result == ResultInherited {
 			if check.OverBudgetMS > 0 {
-				notes = append(notes, fmt.Sprintf("%s: ran %d ms, %d ms over its budget_ms; its verdict (%s) stands",
-					check.CheckID, check.DurationMS, check.OverBudgetMS, check.Result))
+				notes = append(notes, fmt.Sprintf("%s: used %d ms CPU (wall %d ms), %d ms over its budget_ms; its verdict (%s) stands",
+					check.CheckID, check.CPUTimeMS, check.DurationMS, check.OverBudgetMS, check.Result))
 			}
 			continue
 		}
@@ -964,8 +988,8 @@ func budgetNotes(verdict VerdictPayload) []string {
 			notes = append(notes, fmt.Sprintf("%s: over-budget after %d ms; stopped, judgment deferred to the heavy tier",
 				check.CheckID, check.DurationMS))
 		case check.OverBudgetMS > 0:
-			notes = append(notes, fmt.Sprintf("%s: ran %d ms, %d ms over its budget_ms; its verdict (%s) stands",
-				check.CheckID, check.DurationMS, check.OverBudgetMS, check.Result))
+			notes = append(notes, fmt.Sprintf("%s: used %d ms CPU (wall %d ms), %d ms over its budget_ms; its verdict (%s) stands",
+				check.CheckID, check.CPUTimeMS, check.DurationMS, check.OverBudgetMS, check.Result))
 		}
 	}
 	return notes

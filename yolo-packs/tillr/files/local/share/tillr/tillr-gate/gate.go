@@ -184,12 +184,18 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 	waitErr, state := watchCommand(cmd, whole, sources)
 	elapsed := sources.Now().Sub(started)
 	out.check.DurationMS = elapsed.Milliseconds()
-	out.check.BudgetMS = int(program.Timeout.Milliseconds())
-	if out.check.BudgetMS > 0 && out.check.DurationMS > int64(out.check.BudgetMS) {
-		out.check.OverBudgetMS = out.check.DurationMS - int64(out.check.BudgetMS)
-	}
 	out.check.CPUTimeMS = state.Previous.CPUTimeMS
 	out.check.CPUSource = state.Previous.CPUSource
+	if rusageMS := rusageCPUTimeMS(cmd.ProcessState); rusageMS > out.check.CPUTimeMS {
+		out.check.CPUTimeMS = rusageMS
+		if out.check.CPUSource == "" {
+			out.check.CPUSource = "rusage"
+		}
+	}
+	out.check.BudgetMS = int(program.Timeout.Milliseconds())
+	if out.check.BudgetMS > 0 && out.check.CPUTimeMS > int64(out.check.BudgetMS) {
+		out.check.OverBudgetMS = out.check.CPUTimeMS - int64(out.check.BudgetMS)
+	}
 	out.check.LastOutputLine = state.Previous.LastLine
 	out.check.OutputReadError = state.OutputReadError
 	out.check.SilentSamples = state.SilentSamples

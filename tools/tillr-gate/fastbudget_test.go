@@ -52,6 +52,7 @@ func TestFastTreeOverrunKeepsItsVerdict(t *testing.T) {
 					Checks []struct {
 						Result       string `json:"result"`
 						DurationMS   int64  `json:"duration_ms"`
+						CPUTimeMS    int64  `json:"cpu_time_ms"`
 						OverBudgetMS int64  `json:"over_budget_ms"`
 						LogRef       string `json:"log_ref"`
 					} `json:"checks"`
@@ -64,7 +65,7 @@ func TestFastTreeOverrunKeepsItsVerdict(t *testing.T) {
 				t.Fatalf("slow tree check: exit %d: %s", code, raw)
 			}
 			check := verdict.Payload.Checks[0]
-			if check.Result != tc.result || check.OverBudgetMS <= 0 || check.OverBudgetMS != check.DurationMS-1 {
+			if check.Result != tc.result || check.OverBudgetMS <= 0 || check.OverBudgetMS != check.CPUTimeMS-1 {
 				t.Fatalf("overrun not recorded against the check: %s", raw)
 			}
 			log, err := os.ReadFile(check.LogRef)
@@ -101,6 +102,7 @@ func TestFastChangeOverrunKeepsItsVerdict(t *testing.T) {
 					Checks []struct {
 						Result       string `json:"result"`
 						DurationMS   int64  `json:"duration_ms"`
+						CPUTimeMS    int64  `json:"cpu_time_ms"`
 						OverBudgetMS int64  `json:"over_budget_ms"`
 						LogRef       string `json:"log_ref"`
 					} `json:"checks"`
@@ -113,7 +115,7 @@ func TestFastChangeOverrunKeepsItsVerdict(t *testing.T) {
 				t.Fatalf("slow change check: exit %d: %s", code, raw)
 			}
 			check := verdict.Payload.Checks[0]
-			if check.Result != tc.result || check.OverBudgetMS <= 0 || check.OverBudgetMS != check.DurationMS-1 {
+			if check.Result != tc.result || check.OverBudgetMS <= 0 || check.OverBudgetMS != check.CPUTimeMS-1 {
 				t.Fatalf("overrun not recorded against the check: %s", raw)
 			}
 			log, err := os.ReadFile(check.LogRef)

@@ -87,6 +87,9 @@ func parseCheckDeclaration(path string, raw []byte) (Declaration, error) {
 	if file.BudgetMS != nil {
 		decl.BudgetMS = *file.BudgetMS
 	}
+	if file.CPUBudgetMS != nil {
+		decl.CPUBudgetMS = *file.CPUBudgetMS
+	}
 	if file.TimeoutMS != nil {
 		decl.TimeoutMS = *file.TimeoutMS
 	}

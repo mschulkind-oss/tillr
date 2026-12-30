@@ -100,6 +100,7 @@ type Declaration struct {
 
 	Scope               string            `json:"scope,omitempty"`
 	BudgetMS            int               `json:"budget_ms,omitempty"`
+	CPUBudgetMS         int               `json:"cpu_budget_ms,omitempty"`
 	Tools               []string          `json:"tools,omitempty"`
 	Remember            *bool             `json:"remember,omitempty"`
 	ID                  string            `json:"id"`
@@ -150,6 +151,7 @@ type Check struct {
 
 	Scope               string            `json:"scope,omitempty"`
 	BudgetMS            int               `json:"budget_ms,omitempty"`
+	CPUBudgetMS         int               `json:"cpu_budget_ms,omitempty"`
 	Tools               []string          `json:"tools,omitempty"`
 	Remember            *bool             `json:"remember,omitempty"`
 	ID                  string            `json:"id"`
@@ -212,6 +214,7 @@ func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
 
 			Scope:               decl.Scope,
 			BudgetMS:            decl.BudgetMS,
+			CPUBudgetMS:         decl.CPUBudgetMS,
 			Tools:               decl.Tools,
 			Remember:            decl.Remember,
 			ID:                  decl.ID,
