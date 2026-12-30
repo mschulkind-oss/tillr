@@ -874,3 +874,69 @@ func TestWorkflowEvaluatorMissingProducerSessionIDHoldsWithoutCrashLoop(t *testi
 		return nil
 	})
 }
+
+type evalOutputSteps struct {
+	*judgeRouteSteps
+	root string
+}
+
+func (s evalOutputSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	rec, log, err := s.judgeRouteSteps.Run(ctx, req)
+	if req.NodeID == "evaluate" && err == nil {
+		outDir := nodeOutputsDir(s.root, req.RunID)
+		if mkErr := os.MkdirAll(outDir, 0o755); mkErr != nil {
+			return rec, log, mkErr
+		}
+		if wErr := os.WriteFile(filepath.Join(outDir, "audio_verdict"), []byte(`{"ok":true}`), 0o644); wErr != nil {
+			return rec, log, wErr
+		}
+	}
+	if req.NodeID == "gate" && err == nil {
+		return rec, "RESULT: done\n", nil
+	}
+	return rec, log, err
+}
+
+func TestSettleEvaluatorRecordsDeclaredNodeOutputs(t *testing.T) {
+	f, l, s := judgeRouteFixture(t, "pass")
+	l.cfg.Steps = evalOutputSteps{judgeRouteSteps: s, root: f.root}
+	wf := `{"name":"eval-outputs","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"evaluate","kind":"agent","seat":"review","access":"read_only","judge_classes":["verification-only"],"outputs":{"audio_verdict":"json"}},{"id":"gate","kind":"agent","seat":"review","access":"read_only","inputs":{"audio_verdict":"json"}}],"edges":[{"from_node":"work","to_node":"evaluate"},{"from_node":"evaluate","from_output":"audio_verdict","to_node":"gate","to_input":"audio_verdict"}],"exit":{"requires_nodes":["work","evaluate","gate"],"evaluator_slot":"evaluate"}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-outputs@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "eval outputs workflow")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='eval-outputs@v1' WHERE item_id='item-a'`)
+		return err
+	})
+
+	result := &LoopResult{}
+	for i := 0; i < 8; i++ {
+		graphPass(t, l, result)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM node_artifacts WHERE item_id='item-a' AND node_id='evaluate' AND name='audio_verdict'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			t.Fatalf("node_artifacts count for evaluate.audio_verdict = %d, want 1", count)
+		}
+		var gateRuns int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM node_runs WHERE item_id='item-a' AND node_id='gate'`).Scan(&gateRuns); err != nil {
+			return err
+		}
+		if gateRuns < 1 {
+			t.Fatalf("node_runs count for gate = %d, want >= 1 (gate staged and dispatched)", gateRuns)
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if fault, ok := faults["item-a"]; ok && fault.Reason == ReasonStageFailed {
+			t.Fatalf("unexpected stage-failed fault on item-a: %+v", fault)
+		}
+		return nil
+	})
+}

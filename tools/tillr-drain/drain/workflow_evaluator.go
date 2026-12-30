@@ -350,7 +350,21 @@ func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, 
 			// with a generic failed-node hold or follow a workflow fail edge.
 			return true, l.finishEvaluatorHold(ctx, d, c)
 		}
-		if err := l.nodeOutcome(ctx, d, "passed"); err != nil {
+		artifacts, outputErr := checkNodeOutputs(l.cfg.Root, d)
+		if outputErr != nil {
+			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+				return true, err
+			}
+			c.RefusalDetail = outputErr.Error()
+			if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, c.HeadSHA, outputErr.Error()); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+		if err := l.acceptNodeOutputs(ctx, d, artifacts); err != nil {
 			return true, err
 		}
 	}
