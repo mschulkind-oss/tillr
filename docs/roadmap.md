@@ -2,12 +2,12 @@
 title: "Roadmap - tillr"
 status: accepted
 tags: [roadmap, tillr, drain, gate, observatory]
-summary: "The unfinished work on tillr, ordered across ten themed milestones."
+summary: "The unfinished work on tillr, ordered across themed milestones with a proposed isolated pilot."
 ---
 
 # Roadmap - tillr
 
-**Priority review:** 2026-12-24. Finish Ticket Zero first, then establish the drain’s state and verification contracts before expanding consumer workflows, reducing verification cost, and evolving the platform.
+**Priority review:** 2026-12-24. Propose an isolated reliability pilot above the existing queue. Outside that pilot, finish Ticket Zero first, then establish the drain’s state and verification contracts before expanding consumer workflows, reducing verification cost, and evolving the platform.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -33,6 +33,14 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 3. **A substrate outranks what sits on it.** A clone that cannot build or test is the lowest
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
+
+## Proposed top milestone: prove closed-loop drain recovery
+
+<a id="ms-closed-loop-drain-pilot"></a>
+
+**Value delivered:** A fault takes a checked next step, tasks move to a seat that can finish them, and the owner sees a real decision when needed. **Why here:** Test these dispatch changes on a named set of work before exposing the existing queue. The pilot parks existing backlog without changing its order or milestones. **Exit cutoff:** Verify the isolated admission boundary, recovery and escalation replays, and the paired benchmark results before considering broader admission.
+
+1. [Close drain faults and size work to seat contracts](design/closed-loop-drain-and-seat-contracts.md) ([implementation-plan seed](design/closed-loop-drain-and-seat-contracts-plan.md)). Admit only the named checker, recovery, seat, benchmark and replay items and their eligible attached work.
 
 ## Milestone 1 — Finish Ticket Zero
 
