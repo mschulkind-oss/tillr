@@ -418,6 +418,9 @@ func (l *Loop) admitOnceTx(tx *store.Tx, f ItemFault, faults map[string]ItemFaul
 		return 0, errors.New("investigation admission produced no item")
 	}
 	f.ClearKind, f.ClearItem = "item", investigation
+	if settlementEpisode(f.Reason) {
+		return admitRecoveryEpisode(tx, f, l.cfg.Now().UTC(), func() (int64, error) { return l.writeItemFaultRowsTx(tx, f) })
+	}
 	return l.writeItemFaultRowsTx(tx, f)
 }
 
@@ -933,6 +936,10 @@ func releaseRetainedExaminationLease(tx *store.Tx, f ItemFault, at time.Time) er
 	if f.Reason != ReasonRunProcessesLive && !lanepool.IsPreserveHoldReason(f.Reason) {
 		return nil
 	}
+	return releaseRecoveryExamination(tx, f, at, true)
+}
+
+func releaseRecoveryExamination(tx *store.Tx, f ItemFault, at time.Time, clearActiveExaminer bool) error {
 	r := tx.Reader()
 	works, err := readPending(r)
 	if err != nil {
@@ -940,6 +947,10 @@ func releaseRetainedExaminationLease(tx *store.Tx, f ItemFault, at time.Time) er
 	}
 	w := works[f.ItemID]
 	if w == nil || w.Done || w.Decision.RunRequest == nil {
+		return nil
+	}
+	if !clearActiveExaminer && (w.Examiner != nil || w.Examining) {
+		// The examining worker preserves its candidate before releaseExamination.
 		return nil
 	}
 	runID, laneID := w.Decision.RunRequest.RunID, w.Decision.LaneID
@@ -1501,6 +1512,9 @@ func (l *Loop) retryItemFaultAdmissions(ctx context.Context) error {
 // qualifies for automatic recovery inside the admission write transaction clears instead of
 // filing a spurious investigation.
 func (l *Loop) retryItemFaultAdmissionsAfterRecovery(ctx context.Context) error {
+	if err := l.reconcileRecoveryEpisodes(ctx, l.cfg.Now().UTC()); err != nil {
+		return err
+	}
 	return l.retryItemFaultAdmissionsWith(ctx, true, RecordBackendOutcomes)
 }
 

@@ -24,6 +24,12 @@ func init() {
 	if err := store.RegisterDDL("whale-duties", ddl.DutyDDL); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterDDL("drain-recovery-episodes", ddl.RecoveryEpisodeDDL); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterDDL("drain-owner-notifications", ddl.OwnerNotificationDDL); err != nil {
+		panic(err)
+	}
 	for name, decl := range map[string]string{"judge_graph": "TEXT NOT NULL DEFAULT ''", "judge_attempt": "INTEGER NOT NULL DEFAULT 0"} {
 		if err := store.RegisterColumn("drain", "workflow_selections", name, decl); err != nil {
 			panic(err)

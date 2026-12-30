@@ -38,6 +38,11 @@ import (
 // waitingRow is shared by the terminal and HTTP faces. Since is an absolute UTC
 // time, or the explicit absence of a decision; it is not the item's update time.
 type waitingRow struct {
+	EpisodeID          string `json:"episode_id,omitempty"`
+	EpisodeOutcome     string `json:"episode_outcome,omitempty"`
+	OwnerBlocking      *bool  `json:"owner_blocking,omitempty"`
+	OwnerDeliveryState string `json:"owner_delivery_state,omitempty"`
+
 	Alarm            *alarms.Alarm `json:"alarm,omitempty"`
 	backendReset     time.Time
 	Quota            *quota.QuotaStatus     `json:"quota,omitempty"`
@@ -557,6 +562,10 @@ func attachWaitingDependencyNotices(r *store.Reader, rows []waitingRow) error {
 }
 
 func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, storePath string, now time.Time) ([]waitingRow, error) {
+	episodes, err := readWaitingRecovery(r)
+	if err != nil {
+		return nil, err
+	}
 	items, err := readOpenItems(r)
 	if err != nil && !isMissingTable(err) {
 		return nil, err
@@ -1190,6 +1199,10 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				row.Why = fmt.Sprintf("%d nodes running", len(lane.ActiveNodes))
 				row.Mover = "the item's nodes to finish"
 			}
+		}
+		if episode, ok := episodes[item.ItemID]; ok {
+			row.EpisodeID, row.EpisodeOutcome = episode.id, episode.outcome
+			row.OwnerBlocking, row.OwnerDeliveryState = episode.blocking, episode.delivery
 		}
 		if c := conflicts[item.ItemID]; c.Status == "question" {
 			decorateOwnerQuestionWaiting(&row, c, questions)

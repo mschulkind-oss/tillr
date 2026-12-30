@@ -344,3 +344,105 @@ func TestOwnerQuestionCommitAllowsFencedDesignDocsWithoutDocumentPaths(t *testin
 		}
 	})
 }
+
+func TestPilotOwner(t *testing.T) {
+	for _, mode := range []string{"blocking", "batched", "publication failure", "delivery failure"} {
+		t.Run(mode, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			c := item.Conflict{ItemID: "item-a", ConflictID: "conflict-a", RunID: "run-a", Text: "Owner question", Status: "question", WaitingOn: "owner", QuestionRef: "design.md#OQ-A", QuestionRunID: "run-a", QuestionHead: "head"}
+			if mode == "publication failure" {
+				c.QuestionHead = ""
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error { return publishRecoveryOwnerQuestion(tx, c, mode != "batched", l.cfg.Now()) })
+			if mode == "delivery failure" {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE owner_notification_obligations SET attempts=2,last_error='write failed'`)
+					return err
+				})
+			}
+			for i := 0; i < 2; i++ {
+				if err := l.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state, outcome string
+				var retries int
+				var seq int64
+				err := r.QueryRow(`SELECT n.state,e.outcome,n.reconcile_retries,n.event_seq FROM owner_notification_obligations n JOIN recovery_episodes e USING(episode_id)`).Scan(&state, &outcome, &retries, &seq)
+				if err != nil {
+					return err
+				}
+				switch mode {
+				case "batched":
+					if state != "batched" || seq != 0 {
+						t.Fatalf("state=%s seq=%d", state, seq)
+					}
+				case "blocking":
+					if state != "pending" || seq == 0 {
+						t.Fatalf("state=%s seq=%d", state, seq)
+					}
+				case "publication failure", "delivery failure":
+					want := "owner-publication-failed"
+					if mode == "delivery failure" {
+						want = "owner-delivery-failed"
+					}
+					if state != "failed" || outcome != want || retries != 1 {
+						t.Fatalf("state=%s outcome=%s retries=%d", state, outcome, retries)
+					}
+				}
+				return nil
+			})
+			if mode == "batched" {
+				if got, ok := conflictOf(t, f, c.ItemID); ok {
+					t.Fatalf("batched question changed dispatch conflict: %+v", got)
+				}
+			}
+			if mode == "publication failure" || mode == "delivery failure" {
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var alerts int
+					if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='drain.invariant-alert' AND object_id LIKE 'owner-delivery:%'`).Scan(&alerts); err != nil {
+						return err
+					}
+					if alerts != 1 {
+						t.Fatalf("mechanic alerts=%d, want 1", alerts)
+					}
+					return nil
+				})
+				if got := planDecisionFor(t, l, c.ItemID); got.Action != ActionHold {
+					t.Fatalf("owner failure lost dispatch protection: %+v", got)
+				}
+			}
+			if mode == "delivery failure" {
+				if got, ok := conflictOf(t, f, c.ItemID); !ok || got.Status != "question" {
+					t.Fatalf("published question lost: %+v", got)
+				}
+			}
+			if mode == "blocking" {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					stale := c
+					stale.QuestionRef = "design.md#OQ-STALE"
+					ok, err := consumeRecoveryOwnerAnswer(tx, stale, "answer", l.cfg.Now())
+					if err != nil {
+						return err
+					}
+					if ok {
+						t.Fatal("stale answer accepted")
+					}
+					ok, err = consumeRecoveryOwnerAnswer(tx, c, "answer", l.cfg.Now())
+					if err != nil {
+						return err
+					}
+					if !ok {
+						t.Fatal("same episode answer rejected")
+					}
+					ok, err = consumeRecoveryOwnerAnswer(tx, c, "answer", l.cfg.Now())
+					if err == nil && ok {
+						t.Fatal("duplicate answer accepted")
+					}
+					return err
+				})
+			}
+		})
+	}
+}

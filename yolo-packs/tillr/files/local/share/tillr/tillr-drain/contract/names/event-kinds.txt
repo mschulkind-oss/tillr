@@ -133,6 +133,8 @@ drain.origin-reconcile-truncated
 drain.origin-watch-exited
 drain.origin-watch-line-skipped
 drain.orphaned
+drain.owner-notification-failed
+drain.owner-notification-pending
 drain.patch-move-acknowledged
 drain.pi-features
 drain.pi-settled-idle
@@ -149,6 +151,7 @@ drain.quota-updated
 drain.read-face-timing
 drain.ready-step-held
 drain.reconciliation-fault
+drain.recovery-episode
 drain.refusal
 drain.remote-roll-claimed
 drain.remote-roll-pending

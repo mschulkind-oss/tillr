@@ -244,7 +244,9 @@ table tillr-drain node_artifacts
 table tillr-drain node_reused
 table tillr-drain node_runs
 table tillr-drain origin_reconcile_cursor
+table tillr-drain owner_notification_obligations
 table tillr-drain ready_step_holds
+table tillr-drain recovery_episodes
 table tillr-drain retries
 table tillr-drain telemetry_samples
 table tillr-drain trunk_rewrites

@@ -27,7 +27,26 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		return err
 	}
 	var conflicts map[string]item.Conflict
-	err = s.ReadTx(ctx, func(r *store.Reader) error { var e error; conflicts, e = readConflictsCached(r); return e })
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		all, err := readConflictsCached(r)
+		if err != nil {
+			return err
+		}
+		conflicts = make(map[string]item.Conflict)
+		for id, c := range all {
+			if c.QuestionRef == "" || c.Status != "question" {
+				continue
+			}
+			_, ok, err := matchingRecoveryOwnerAnswer(r, c)
+			if err != nil {
+				return err
+			}
+			if ok {
+				conflicts[id] = c
+			}
+		}
+		return nil
+	})
 	s.Close()
 	if err != nil {
 		return err
@@ -164,7 +183,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 				return e
 			}
 			latest := current[c.ItemID]
-			if latest.ConflictID != c.ConflictID || latest.Status != c.Status || latest.QuestionRef != c.QuestionRef || latest.AnswerHead != c.AnswerHead || latest.QuestionRemovedHead != c.QuestionRemovedHead {
+			if latest.ConflictID != c.ConflictID || latest.Status != c.Status || latest.QuestionRef != c.QuestionRef || latest.QuestionRunID != c.QuestionRunID || latest.QuestionHead != c.QuestionHead || latest.AnswerHead != c.AnswerHead || latest.QuestionRemovedHead != c.QuestionRemovedHead {
 				return nil
 			}
 			var state string
@@ -176,6 +195,10 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 			} // An explicit disposition is not undone.
 			latest.QuestionRemovedHead = removedHead
 			if answered {
+				ok, err := consumeRecoveryOwnerAnswer(tx, latest, sha, l.cfg.Now().UTC())
+				if err != nil || !ok {
+					return err
+				}
 				latest.AnswerHead = sha
 				if answerText != "" {
 					latest.AnswerDetail = answerText

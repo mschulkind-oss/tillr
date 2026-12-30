@@ -3037,6 +3037,9 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 // question holds design). It also populates structured blocker chains, cycle paths, and
 // missing targets for D-DDQ5. Other rows are left as they are.
 func applyQuestionHolds(r *store.Reader, root string, questions QuestionSource, it itemRow, d Decision, row *WhyRow) error {
+	if err := applyRecoveryWhy(r, it.ItemID, row); err != nil {
+		return err
+	}
 	if d.Action != ActionHold && d.Reason != ReasonDependencyTargetMissing {
 		return nil
 	}

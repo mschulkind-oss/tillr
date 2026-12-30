@@ -1226,6 +1226,10 @@ func planWithDetailsWith(ctx context.Context, readTx func(func(*store.Reader) er
 	var deferredWorkflows []deferredWorkflow
 	if err := readTx(func(r *store.Reader) error {
 		var err error
+		preloaded.ownerPublicationHolds, err = ownerPublicationHolds(r)
+		if err != nil {
+			return storelog.ReadFailure(err)
+		}
 		preloaded.dispatchStop, err = unrelatedstop.Find(context.Background(), r)
 		if err != nil {
 			return storelog.ReadFailure(err)
@@ -1926,6 +1930,9 @@ func (p *planner) planItems(ctx context.Context, items []ItemRow, edges map[stri
 			// An admitted fault holds the item under its own reason, ahead of the blocked_by edge to
 			// its investigation; the fault reason is never replaced by a generic blocked (statemap-liveness section 8.6).
 			decision = faultDecision()
+		} else if pre.ownerPublicationHolds[item.ItemID] && (work == nil || work.Done || workSuperseded) {
+			decision = Decision{ItemID: item.ItemID, Action: drainmodel.ActionHold, Reason: runhistory.ReasonSettleFailed, From: "held"}
+			identifyDecision(&decision)
 		} else if waiting && (work == nil || work.Done || workSuperseded || faultHeld || (work.Candidate != nil && candidateHeldWait(wait))) {
 			decision = p.namedWaitDecision(item.ItemID, wait)
 		} else if faultHeld {
@@ -3188,6 +3195,8 @@ type passPreloaded struct {
 	filedBy          map[string]string
 	workflows        map[string]preloadedWorkflow
 	commandNodeHolds map[string]CommandNodeHold
+
+	ownerPublicationHolds map[string]bool
 }
 
 type cachedBackendHold struct {

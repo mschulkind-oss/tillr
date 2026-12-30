@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/faults"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdlifecycle"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/runrecovery"
@@ -90,18 +91,43 @@ func due(r *store.Reader, q queryer, contains Containment) (map[string]string, [
 	if err != nil {
 		return nil, nil, err
 	}
+	var episodes bool
+	if len(held) != 0 {
+		if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_episodes')`).Scan(&episodes); err != nil {
+			return nil, nil, err
+		}
+	}
 	var out []faults.Hold
 	states := map[string]string{}
 	for _, f := range held {
 		if f.ClearKind != "item" || f.ClearItem == "" {
 			continue
 		}
-		var state string
-		switch err := q.QueryRow(`SELECT state FROM items WHERE item_id = ?`, f.ClearItem).Scan(&state); {
-		case err == sql.ErrNoRows:
+		if _, known := holdrules.Rules[holdrules.BaseReason(f.Reason)]; !known {
 			continue
-		case err != nil:
-			return nil, nil, err
+		}
+		var state string
+		if episodes {
+			var outcome string
+			err := q.QueryRow(`SELECT outcome FROM recovery_episodes WHERE item_id=? AND admission_seq=?`, f.ItemID, f.Seq).Scan(&outcome)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, nil, err
+			}
+			if err == nil {
+				if outcome != "landed" {
+					continue
+				}
+				// A later reopen cannot undo an already consumed landing receipt.
+				state = "landed"
+			}
+		}
+		if state == "" {
+			switch err := q.QueryRow(`SELECT state FROM items WHERE item_id = ?`, f.ClearItem).Scan(&state); {
+			case err == sql.ErrNoRows:
+				continue
+			case err != nil:
+				return nil, nil, err
+			}
 		}
 		if !resolvesItemFault(f.ClearItem, state) {
 			continue

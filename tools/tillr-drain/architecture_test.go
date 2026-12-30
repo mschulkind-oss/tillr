@@ -139,6 +139,7 @@ var drainAllowlist = map[string]bool{
 	"quota_probe.go":              true,
 	"readmit.go":                  true,
 	"recovery.go":                 true,
+	"recovery_episode.go":         true, // C3: episode reconciliation at Loop admission and startup.
 	"refs.go":                     true,
 	"refusal.go":                  true,
 	"remote_sync.go":              true,

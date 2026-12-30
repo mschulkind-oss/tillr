@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -461,4 +464,254 @@ func TestSettledMismatchMayBeRaisedAgainAndCitesIt(t *testing.T) {
 	if !strings.Contains(words, first) {
 		t.Fatalf("re-raised investigation words do not cite %s: %q", first, words)
 	}
+}
+
+func TestPilotRecovery(t *testing.T) {
+	for _, tc := range []struct{ name, update, outcome string }{
+		{"empty child link", `UPDATE recovery_episodes SET child_id=''`, "missing"},
+		{"missing", `UPDATE recovery_episodes SET child_id='missing'`, "missing"},
+		{"replaced", `UPDATE items SET generation=generation+1 WHERE item_id=?`, "missing"},
+		{"closed without receipt", `UPDATE items SET state='closed' WHERE item_id=?`, "closed"},
+		{"blocked", `UPDATE items SET state='blocked' WHERE item_id=?`, "blocked"},
+		{"deadline", `UPDATE recovery_episodes SET deadline_at=1`, "timed-out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := passFixture(t, "item-a")
+			admissionLoop(t, f, l)
+			raiseUnlinked(t, f, l, ItemFault{ItemID: "item-a", RunID: "run-a", Reason: ReasonCandidateMismatch, Detail: "boom"})
+			passStep(t, l)
+			child := assertAdmittedTo(t, f, "item-a", ReasonCandidateMismatch)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				var args []any
+				if strings.Contains(tc.update, "?") {
+					args = append(args, child)
+				}
+				_, err := tx.Exec(tc.update, args...)
+				return err
+			})
+			for i := 0; i < 2; i++ {
+				if err := l.reconcileRecoveryEpisodes(context.Background(), l.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var state, outcome string
+				var actions, alerts int
+				if err := r.QueryRow(`SELECT state,outcome,action_count FROM recovery_episodes WHERE item_id='item-a'`).Scan(&state, &outcome, &actions); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id LIKE 'recovery-episode:%'`, invariants.AlertKind).Scan(&alerts); err != nil {
+					return err
+				}
+				if state != "failed" || outcome != tc.outcome || actions != 1 || alerts != 1 {
+					t.Fatalf("state=%s outcome=%s actions=%d alerts=%d", state, outcome, actions, alerts)
+				}
+				return nil
+			})
+		})
+	}
+	t.Run("receipts", testPilotRecoveryReceipts)
+	t.Run("attachment rollback", testPilotRecoveryAttachment)
+	t.Run("legacy links", testPilotRecoveryLegacy)
+	t.Run("cutoff versus lane contention", testPilotRecoveryCutoff)
+	t.Run("queued but faulted", func(t *testing.T) {
+		f, l, child := pilotRecoveryChild(t)
+		raiseUnlinked(t, f, l, ItemFault{ItemID: child, Reason: ReasonCandidateMismatch, Detail: "child fault"})
+		if err := l.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+			t.Fatal(err)
+		}
+		assertPilotRecoveryOutcome(t, f, "item-a", "faulted")
+	})
+}
+
+func pilotRecoveryChild(t *testing.T) (refusalLoopFixture, *Loop, string) {
+	t.Helper()
+	f, l := passFixture(t, "item-a")
+	admissionLoop(t, f, l)
+	raiseUnlinked(t, f, l, ItemFault{ItemID: "item-a", RunID: "run-a", Reason: ReasonCandidateMismatch, Detail: "boom"})
+	passStep(t, l)
+	return f, l, assertAdmittedTo(t, f, "item-a", ReasonCandidateMismatch)
+}
+
+func assertPilotRecoveryOutcome(t *testing.T, f refusalLoopFixture, id, want string) {
+	t.Helper()
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var got string
+		if err := r.QueryRow(`SELECT outcome FROM recovery_episodes WHERE item_id=? ORDER BY created_at DESC LIMIT 1`, id).Scan(&got); err != nil {
+			return err
+		}
+		if got != want {
+			t.Fatalf("outcome = %q, want %q", got, want)
+		}
+		return nil
+	})
+}
+
+func testPilotRecoveryReceipts(t *testing.T) {
+	for _, mode := range []string{"committed in time, observed after restart", "pre-adoption", "post-reopen", "late receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			f, l, child := pilotRecoveryChild(t)
+			now := l.cfg.Now()
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				receiptAt := now.Add(time.Hour)
+				if mode == "late receipt" {
+					receiptAt = now.Add(25 * time.Hour)
+				}
+				if mode == "post-reopen" {
+					if _, err := tx.Append(event.Event{Kind: "item.update", ObjectType: "item", ObjectID: &child, At: now, Payload: []byte(`{"lifecycle_action":"reopen"}`)}); err != nil {
+						return err
+					}
+				}
+				id := "receipt"
+				seq, err := tx.Append(event.Event{Kind: "land.landing", ObjectType: "landing", ObjectID: &id, At: receiptAt, Payload: []byte(`{}`)})
+				if err != nil {
+					return err
+				}
+				if mode == "pre-adoption" {
+					if err := tx.QueryRow(`SELECT admission_seq-1 FROM recovery_episodes`).Scan(&seq); err != nil {
+						return err
+					}
+				}
+				_, err = tx.Exec(`INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,'child-run','v','landed','base','head','base','tip',?)`, id, child, seq)
+				return err
+			})
+			restart := f.loop(t, &recordingSteps{}, &itemContentStager{})
+			if err := restart.reconcileRecoveryEpisodes(t.Context(), now.Add(26*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			want := "timed-out"
+			if mode == "committed in time, observed after restart" {
+				want = "landed"
+			}
+			assertPilotRecoveryOutcome(t, f, "item-a", want)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Append(event.Event{Kind: "item.update", ObjectType: "item", ObjectID: &child, At: now.Add(27 * time.Hour), Payload: []byte(`{"lifecycle_action":"reopen"}`)})
+				return err
+			})
+			if err := restart.reconcileRecoveryEpisodes(t.Context(), now.Add(28*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			assertPilotRecoveryOutcome(t, f, "item-a", want)
+			if !investigationOpen(t, f, child) {
+				t.Fatal("episode reconciliation closed the child")
+			}
+		})
+	}
+}
+
+func testPilotRecoveryAttachment(t *testing.T) {
+	for _, mode := range []string{"self", "cycle", "recursive", "write rollback"} {
+		t.Run(mode, func(t *testing.T) {
+			f, l := passFixture(t, "item-a", "item-b")
+			admissionLoop(t, f, l)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if mode == "write rollback" {
+					if _, err := tx.Exec(`CREATE TRIGGER refuse_episode BEFORE INSERT ON recovery_episodes BEGIN SELECT RAISE(ABORT,'cannot attach'); END`); err != nil {
+						return err
+					}
+					_, err := l.admitItemFaultTx(tx, ItemFault{ItemID: "item-a", RunID: "r", Reason: ReasonCandidateMismatch}, nil)
+					if err == nil {
+						t.Fatal("savepoint did not refuse")
+					}
+					return nil
+				}
+				child := "item-b"
+				switch mode {
+				case "self":
+					child = "item-a"
+				case "cycle":
+					if _, err := tx.Exec(`INSERT INTO item_edges(item_id,blocked_by) VALUES('item-b','item-a')`); err != nil {
+						return err
+					}
+				case "recursive":
+					if _, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,slot,cause,state,child_id,created_at,updated_at) VALUES('earlier','root','root','settlement','test','failed','item-a',0,0)`); err != nil {
+						return err
+					}
+				}
+				_, err := admitRecoveryEpisode(tx, ItemFault{ItemID: "item-a", ClearItem: child, Reason: ReasonCandidateMismatch}, l.cfg.Now(), func() (int64, error) {
+					t.Error("invalid attachment wrote fault")
+					return 0, errors.New("unexpected write")
+				})
+				if err == nil {
+					t.Fatal("invalid attachment accepted")
+				}
+				return nil
+			})
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var n int
+				if err := r.QueryRow(`SELECT count(*) FROM recovery_episodes WHERE state='awaiting'`).Scan(&n); err != nil {
+					return err
+				}
+				if n != 0 {
+					t.Fatalf("left %d active episodes", n)
+				}
+				return nil
+			})
+			if n := investigationCount(t, f, "drain-hold:"); n != 0 {
+				t.Fatalf("left %d child filings", n)
+			}
+		})
+	}
+}
+
+func testPilotRecoveryLegacy(t *testing.T) {
+	f, l := passFixture(t, "valid", "missing", "unknown", "bad-kind", "child")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		for _, fault := range []ItemFault{
+			{ItemID: "valid", Reason: ReasonCandidateMismatch, ClearKind: "item", ClearItem: "child"},
+			{ItemID: "missing", Reason: ReasonSettleFailed, ClearKind: "item", ClearItem: "gone"},
+			{ItemID: "unknown", Reason: "unknown-reason", ClearKind: "item", ClearItem: "child"},
+			{ItemID: "bad-kind", Reason: ReasonSettleFailed, ClearKind: "unknown-kind"},
+		} {
+			if err := appendEffectOn(tx, itemFaultKind, "item", fault.ItemID, fault, l.cfg.Now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	for i := 0; i < 2; i++ {
+		if err := l.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertPilotRecoveryOutcome(t, f, "missing", "admission-failed")
+	assertPilotRecoveryOutcome(t, f, "unknown", "contract-fault")
+	assertPilotRecoveryOutcome(t, f, "bad-kind", "contract-fault")
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if faults["valid"].ClearItem != "child" {
+			t.Fatalf("valid fault lost: %+v", faults["valid"])
+		}
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id LIKE 'recovery-episode:%'`, invariants.AlertKind).Scan(&n); err != nil {
+			return err
+		}
+		if n != 3 {
+			t.Fatalf("alerts = %d, want 3", n)
+		}
+		return nil
+	})
+}
+
+func testPilotRecoveryCutoff(t *testing.T) {
+	f, l, child := pilotRecoveryChild(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO ready_step_holds(item_id,reason,first_held_at) VALUES(?,'no-lane',1)`, child)
+		return err
+	})
+	if err := l.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertPilotRecoveryOutcome(t, f, "item-a", "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES('release_cutoff','{"kind":"rank","target":"a","rank":"a"}','operator','','fixture')`)
+		return err
+	})
+	if err := l.reconcileRecoveryEpisodes(t.Context(), l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertPilotRecoveryOutcome(t, f, "item-a", "policy-refused")
 }

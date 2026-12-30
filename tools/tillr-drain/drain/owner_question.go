@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
@@ -20,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -632,7 +635,7 @@ func (l *Loop) recordOwnerQuestionEmptyCut(ctx context.Context, d Decision, requ
 		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "owner-question-empty-cut"); err != nil {
 			return err
 		}
-		return item.RecordConflict(tx, c, l.cfg.Now().UTC())
+		return recordConflictWithRecovery(tx, c, l.cfg.Now().UTC())
 	})
 }
 
@@ -1249,4 +1252,295 @@ func (l *Loop) flushPendingEarlyCutRepairs(ctx context.Context) {
 			l.actors.SignalPass()
 		}
 	}
+}
+
+const ownerRecoverySlot = "owner"
+
+func recordConflictWithRecovery(tx *store.Tx, c item.Conflict, at time.Time) error {
+	if c.Status == "question" && c.WaitingOn == "owner" {
+		return publishRecoveryOwnerQuestion(tx, c, true, at)
+	}
+	return item.RecordConflict(tx, c, at)
+}
+
+func prepareRecoveryOwnerEpisode(tx *store.Tx, c item.Conflict, at time.Time) (string, error) {
+	r := tx.Reader()
+	var id string
+	err := r.QueryRow(`SELECT episode_id FROM recovery_episodes WHERE item_id=? AND state='awaiting' AND consumed_at=0 AND owner_conflict_id=''
+ ORDER BY admission_seq DESC LIMIT 1`, c.ItemID).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if id != "" {
+		return id, nil
+	}
+	gen, _, err := recoveryItemLifetime(r, c.ItemID)
+	if err != nil {
+		return "", err
+	}
+	root, err := recoveryRoot(r, c.ItemID)
+	if err != nil {
+		return "", err
+	}
+	key, _ := json.Marshal([]string{c.ConflictID, c.QuestionRef, c.QuestionRunID, c.QuestionHead})
+	id = episodeIdentity(c.ItemID, gen, string(key), ownerRecoverySlot)
+	_, err = tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,slot,cause,state,action_count,created_at,updated_at)
+ VALUES(?,?,?,?,?,'owner-question','awaiting',1,?,?) ON CONFLICT(episode_id) DO NOTHING`, id, root, c.ItemID, gen, ownerRecoverySlot, at.UnixMilli(), at.UnixMilli())
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func publishRecoveryOwnerQuestion(tx *store.Tx, c item.Conflict, blocking bool, at time.Time) error {
+	if !blocking {
+		return batchRecoveryOwnerQuestion(tx, c, at)
+	}
+	var existing bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM recovery_episodes WHERE item_id=? AND owner_conflict_id=? AND owner_question_ref=? AND owner_conflict_id!='')`, c.ItemID, c.ConflictID, c.QuestionRef).Scan(&existing); err != nil {
+		return err
+	}
+	if existing {
+		return nil
+	}
+	// A newer question supersedes an earlier obligation for the same item, not a different item's wait.
+	if _, err := tx.Exec(`UPDATE owner_notification_obligations SET state='cancelled', updated_at=? WHERE item_id=? AND blocking=1 AND state IN ('pending','failed')`, at.UnixMilli(), c.ItemID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE recovery_episodes SET state='settled',outcome='owner-superseded',consumed_at=?,updated_at=?
+ WHERE item_id=? AND owner_conflict_id!='' AND consumed_at=0`, at.UnixMilli(), at.UnixMilli(), c.ItemID); err != nil {
+		return err
+	}
+	id, err := prepareRecoveryOwnerEpisode(tx, c, at)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE recovery_episodes SET owner_conflict_id=?,owner_question_ref=?,updated_at=? WHERE episode_id=?`, c.ConflictID, c.QuestionRef, at.UnixMilli(), id); err != nil {
+		return err
+	}
+	if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, c.ItemID, "owner-publication", at); err != nil {
+		return err
+	}
+	refused, err := attemptOwnerPublication(tx, c, at)
+	if err != nil {
+		return err
+	}
+	if refused == nil {
+		return recordOwnerObligation(tx, id, c, blocking, at)
+	}
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE recovery_episodes SET reentry_evidence=? WHERE episode_id=?`, string(payload), id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO owner_notification_obligations(episode_id,item_id,conflict_id,question_ref,blocking,state,last_error,created_at,updated_at)
+ VALUES(?,?,?,?,?,'pending',?,?,?)`, id, c.ItemID, c.ConflictID, c.QuestionRef, blocking, refused.Error(), at.UnixMilli(), at.UnixMilli()); err != nil {
+		return err
+	}
+	_, err = item.RecordHold(tx, item.HoldRecord{ItemID: c.ItemID, Cause: item.HoldCauseConflictOwner, AuthorizedMover: "drain", ReleasePredicate: "owner-publication", InputDigest: id}, at)
+	return err
+}
+
+// A batch is informational: it neither changes the item's conflict nor supersedes
+// an existing blocking obligation.
+func batchRecoveryOwnerQuestion(tx *store.Tx, c item.Conflict, at time.Time) error {
+	r := tx.Reader()
+	gen, _, err := recoveryItemLifetime(r, c.ItemID)
+	if err != nil {
+		return err
+	}
+	root, err := recoveryRoot(r, c.ItemID)
+	if err != nil {
+		return err
+	}
+	key, _ := json.Marshal([]string{c.ConflictID, c.QuestionRef, c.QuestionRunID, c.QuestionHead})
+	id := episodeIdentity(c.ItemID, gen, string(key), "owner-batched")
+	res, err := tx.Exec(`INSERT INTO recovery_episodes(episode_id,root_id,item_id,generation,slot,cause,state,outcome,owner_question_ref,action_count,created_at,updated_at,consumed_at)
+ VALUES(?,?,?,?,'owner-batched','owner-question','settled','owner-batched',?,1,?,?,?) ON CONFLICT(episode_id) DO NOTHING`, id, root, c.ItemID, gen, c.QuestionRef, at.UnixMilli(), at.UnixMilli(), at.UnixMilli())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	if err := appendEpisodeEvent(tx, recoveryEpisodeKind, id, c.ItemID, "owner-batched", at); err != nil {
+		return err
+	}
+	return recordOwnerObligation(tx, id, c, false, at)
+}
+
+func attemptOwnerPublication(tx *store.Tx, c item.Conflict, at time.Time) (refused, err error) {
+	if _, err = tx.Exec(`SAVEPOINT owner_publication`); err != nil {
+		return nil, err
+	}
+	refused = item.RecordConflict(tx, c, at)
+	if refused != nil {
+		if _, err = tx.Exec(`ROLLBACK TO SAVEPOINT owner_publication`); err != nil {
+			return nil, err
+		}
+	}
+	_, err = tx.Exec(`RELEASE SAVEPOINT owner_publication`)
+	return refused, err
+}
+
+func recordOwnerObligation(tx *store.Tx, id string, c item.Conflict, blocking bool, at time.Time) error {
+	state, seq := "batched", int64(0)
+	if blocking {
+		state = "pending"
+		payload, err := json.Marshal(map[string]string{"episode_id": id, "item_id": c.ItemID, "question_ref": c.QuestionRef, "conflict_id": c.ConflictID})
+		if err != nil {
+			return err
+		}
+		seq, err = tx.Append(event.Event{Kind: ownerNotificationPendingKind, ObjectType: "item", ObjectID: &c.ItemID, Payload: payload, At: at})
+		if err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`INSERT INTO owner_notification_obligations(episode_id,item_id,conflict_id,question_ref,blocking,state,event_seq,created_at,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(episode_id) DO UPDATE SET state=excluded.state,event_seq=excluded.event_seq,last_error='',updated_at=excluded.updated_at`, id, c.ItemID, c.ConflictID, c.QuestionRef, blocking, state, seq, at.UnixMilli(), at.UnixMilli())
+	return err
+}
+
+type ownerReconciliation struct {
+	id, itemID, evidence string
+	blocking             bool
+	seq, attempts        int64
+}
+
+func pendingOwnerFailures(r *store.Reader) ([]ownerReconciliation, error) {
+	rows, err := r.Query(`SELECT n.episode_id,n.item_id,e.reentry_evidence,n.blocking,n.event_seq,n.attempts
+ FROM owner_notification_obligations n JOIN recovery_episodes e USING(episode_id)
+ WHERE n.state='pending' AND n.last_error!='' ORDER BY n.created_at,n.episode_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ownerReconciliation
+	for rows.Next() {
+		var o ownerReconciliation
+		if err := rows.Scan(&o.id, &o.itemID, &o.evidence, &o.blocking, &o.seq, &o.attempts); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func reconcileRecoveryOwnerNotifications(tx *store.Tx, at time.Time) error {
+	pending, err := pendingOwnerFailures(tx.Reader())
+	if err != nil {
+		return err
+	}
+	for _, o := range pending {
+		res, err := tx.Exec(`UPDATE owner_notification_obligations SET reconcile_retries=1,updated_at=? WHERE episode_id=? AND reconcile_retries<1`, at.UnixMilli(), o.id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if o.seq != 0 {
+			if o.attempts >= 2 {
+				if err := failOwnerRecovery(tx, o, "owner-delivery-failed", at); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if n != 1 {
+			continue
+		}
+		if err := retryOwnerPublication(tx, o, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func retryOwnerPublication(tx *store.Tx, o ownerReconciliation, at time.Time) error {
+	var c item.Conflict
+	if err := json.Unmarshal([]byte(o.evidence), &c); err != nil {
+		return err
+	}
+	refused, err := attemptOwnerPublication(tx, c, at)
+	if err != nil {
+		return err
+	}
+	if refused != nil {
+		if _, err := tx.Exec(`UPDATE owner_notification_obligations SET last_error=? WHERE episode_id=?`, refused.Error(), o.id); err != nil {
+			return err
+		}
+		return failOwnerRecovery(tx, o, "owner-publication-failed", at)
+	}
+	var holdID string
+	err = tx.QueryRow(`SELECT hold_id FROM holds WHERE item_id=? AND cause=? AND state='active' AND release_predicate='owner-publication' AND input_digest=?`, c.ItemID, item.HoldCauseConflictOwner, o.id).Scan(&holdID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if holdID != "" {
+		if err := item.ClearHold(tx, holdID, "drain", "", at); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE recovery_episodes SET reentry_evidence='' WHERE episode_id=?`, o.id); err != nil {
+		return err
+	}
+	return recordOwnerObligation(tx, o.id, c, o.blocking, at)
+}
+
+func failOwnerRecovery(tx *store.Tx, o ownerReconciliation, outcome string, at time.Time) error {
+	if _, err := tx.Exec(`UPDATE owner_notification_obligations SET state='failed',updated_at=? WHERE episode_id=? AND state='pending'`, at.UnixMilli(), o.id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE recovery_episodes SET state='failed',outcome=?,failed_requirement=?,updated_at=? WHERE episode_id=? AND state='awaiting' AND consumed_at=0`, outcome, outcome, at.UnixMilli(), o.id); err != nil {
+		return err
+	}
+	if err := appendEpisodeEvent(tx, ownerNotificationFailedKind, o.id, o.itemID, outcome, at); err != nil {
+		return err
+	}
+	return episodeAlert(tx, "owner-delivery:"+o.id, o.itemID, outcome, at)
+}
+
+// matchingRecoveryOwnerAnswer allows pre-C3 publications but never binds to a former question.
+func matchingRecoveryOwnerAnswer(r *store.Reader, c item.Conflict) (id string, ok bool, err error) {
+	var exists bool
+	if err = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_episodes')`).Scan(&exists); err != nil || !exists {
+		return "", !exists, err
+	}
+	var conflict, ref, state, outcome string
+	var consumed int64
+	err = r.QueryRow(`SELECT episode_id,owner_conflict_id,owner_question_ref,state,outcome,consumed_at FROM recovery_episodes
+ WHERE item_id=? AND owner_conflict_id!='' ORDER BY created_at DESC, rowid DESC LIMIT 1`, c.ItemID).Scan(&id, &conflict, &ref, &state, &outcome, &consumed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return id, consumed == 0 && conflict == c.ConflictID && ref == c.QuestionRef && (state == "awaiting" || outcome == "owner-delivery-failed"), nil
+}
+
+func consumeRecoveryOwnerAnswer(tx *store.Tx, c item.Conflict, answer string, at time.Time) (bool, error) {
+	id, ok, err := matchingRecoveryOwnerAnswer(tx.Reader(), c)
+	if err != nil || !ok || id == "" {
+		return ok, err
+	}
+	res, err := tx.Exec(`UPDATE recovery_episodes SET state='settled',outcome='owner-answered',failed_requirement='',reentry_evidence=?,consumed_at=?,updated_at=?
+ WHERE episode_id=? AND consumed_at=0 AND owner_conflict_id=? AND owner_question_ref=?
+ AND (state='awaiting' OR outcome='owner-delivery-failed')`, answer, at.UnixMilli(), at.UnixMilli(), id, c.ConflictID, c.QuestionRef)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return false, err
+	}
+	if _, err := tx.Exec(`UPDATE owner_notification_obligations SET state='cancelled',updated_at=? WHERE episode_id=? AND state IN ('pending','batched')`, at.UnixMilli(), id); err != nil {
+		return false, err
+	}
+	return true, appendEpisodeEvent(tx, recoveryEpisodeKind, id, c.ItemID, "owner-answered", at)
 }

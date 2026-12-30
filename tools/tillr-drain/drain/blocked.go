@@ -304,7 +304,7 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 			c.Text = obstacles.StripCloseRemedy(c.Text)
 		}
 		now := l.cfg.Now().UTC()
-		if err := item.RecordConflict(tx, c, now); err != nil {
+		if err := recordConflictWithRecovery(tx, c, now); err != nil {
 			return err
 		}
 		if backend != "" {
@@ -1314,7 +1314,7 @@ func (l *Loop) recordBlockAnswerWith(ctx context.Context, candidate Candidate, a
 		if c.QuestionRef != "" {
 			c.QuestionHead, c.AnswerHead, c.AnswerDetail = candidate.HeadSHA, "", ""
 			c.Status, c.WaitingOn, c.Mover = "question", "owner", ""
-			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+			if err := recordConflictWithRecovery(tx, c, l.cfg.Now().UTC()); err != nil {
 				return err
 			}
 		} else if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {

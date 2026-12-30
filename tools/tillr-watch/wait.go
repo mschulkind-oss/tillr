@@ -208,6 +208,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	checkedDelivery := false
 	var lastNotices []watch.Notice
 	var lastDuties []dutyHandoff
+	var lastOwnerQuestions []ownerNotification
 	for {
 		if bw.stale() {
 			return 0, &reexecBuildError{installedPath: bw.launcherPath}
@@ -267,7 +268,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				lastStamp = currentStamp
 			}
 		}
-		notices, duties := lastNotices, lastDuties
+		notices, duties, ownerQuestions := lastNotices, lastDuties, lastOwnerQuestions
 		if changed || !checkedDelivery {
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 				var err error
@@ -276,6 +277,16 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 					duties, through, err = pendingDutyHandoffs(ctx, e.Store, opts.owner)
 					if err != nil {
 						return err
+					}
+					ownerQuestions, err = pendingOwnerNotifications(ctx, e.Store, opts.owner)
+					if err != nil {
+						return err
+					}
+					for i, q := range ownerQuestions {
+						if q.Seq > through {
+							ownerQuestions = ownerQuestions[:i]
+							break
+						}
 					}
 				}
 				notices, err = e.Pending(ctx, opts.owner)
@@ -295,7 +306,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			} else if err != nil {
 				return waitStoreFailure(ctx, err)
 			}
-			lastNotices, lastDuties = notices, duties
+			lastNotices, lastDuties, lastOwnerQuestions = notices, duties, ownerQuestions
 		}
 		var reminders []watch.UnsettledReminder
 		if !opts.noReminders && (changed || !checkedDelivery || (tick && opts.unsettledRemindAfter > 0)) {
@@ -326,7 +337,13 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				newNotice = true
 			}
 		}
-		pending := len(notices) + len(duties)
+		for _, q := range ownerQuestions {
+			current[q.Seq] = true
+			if !printed[q.Seq] {
+				newNotice = true
+			}
+		}
+		pending := len(notices) + len(duties) + len(ownerQuestions)
 		if pending > 0 || len(reminders) > 0 {
 			var through int64
 			if len(notices) > 0 {
@@ -334,6 +351,9 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			}
 			if len(duties) > 0 {
 				through = max(through, duties[len(duties)-1].Seq)
+			}
+			if len(ownerQuestions) > 0 {
+				through = max(through, ownerQuestions[len(ownerQuestions)-1].Seq)
 			}
 			if !opts.follow || newNotice || len(reminders) > 0 {
 				rearmThrough := through
@@ -353,8 +373,18 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				// Record only complete output. If a follow-mode confirmation races
 				// this commit, the notice stays pending and the next marker prompts
 				// another confirmation.
-				if err := printNoticesAndReminders(out, opts, notices, newDuties, reminders, through, rearmThrough); err != nil {
-					return record.ExitExternal, err
+				if err := printNoticesAndReminders(out, opts, notices, newDuties, ownerQuestions, reminders, through, rearmThrough); err != nil {
+					return record.ExitExternal, errors.Join(err, recordOwnerDelivery(ctx, e.Store, ownerQuestions, err))
+				}
+				if len(ownerQuestions) > 0 {
+					if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+						return recordOwnerDelivery(ctx, e.Store, ownerQuestions, nil)
+					}); timedOut {
+						return timeoutWait(out, opts)
+					} else if err != nil {
+						return waitStoreFailure(ctx, err)
+					}
+					lastOwnerQuestions = nil
 				}
 				if through > 0 {
 					if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
@@ -477,7 +507,7 @@ func collectWatchedKinds(rules []watch.Rule) map[string]bool {
 }
 
 func isRelevantEventKind(kind string, watchedKinds map[string]bool) bool {
-	if kind == dutyDeliveredKind || watchedKinds[kind] {
+	if kind == dutyDeliveredKind || kind == "drain.owner-notification-pending" || watchedKinds[kind] {
 		return true
 	}
 	return strings.HasPrefix(kind, "watch.") ||
@@ -1153,12 +1183,12 @@ func pendingDutyHandoffs(ctx context.Context, s *store.Store, owner string) ([]d
 	return handoffs, through, err
 }
 
-func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, duties []dutyHandoff, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
+func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, duties []dutyHandoff, ownerQuestions []ownerNotification, reminders []watch.UnsettledReminder, through, rearmThrough int64) error {
 	var buf bytes.Buffer
-	if pending := len(notices) + len(duties); pending > 0 {
-		deliveryStart := time.Now()
+	deliveryStart := time.Now()
+	pending := len(notices) + len(duties) + len(ownerQuestions)
+	if pending > 0 {
 		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), pending, through)
-		tlog.Event(context.Background(), tlog.WatchDelivery, tlog.Info, "watch.delivery.result", tlog.Str("alert_id", "batch"), tlog.Str("dest", opts.defaultOwner()), tlog.Int("attempt", 1), tlog.Str("outcome", "delivered"), tlog.DurMS("dur_ms", time.Since(deliveryStart)))
 		for _, n := range notices {
 			b := n.Bundle
 			fmt.Fprintf(&buf, "[alert %s %s %s, %s] %s\n", n.AlertID, b.RuleID, b.Subject, b.Severity, b.Guidance.Summary)
@@ -1174,6 +1204,9 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 			fmt.Fprintf(&buf, "  next action: %s\n", d.Payload.NextAction)
 		}
 		fmt.Fprintf(&buf, "  brief: %s\n  completion: %s\n", watch.BriefPointerCommand, d.Completion)
+	}
+	for _, q := range ownerQuestions {
+		fmt.Fprintf(&buf, "[owner-question %s %s] ref=%s conflict=%s\n", q.EpisodeID, q.ItemID, q.QuestionRef, q.ConflictID)
 	}
 	if len(reminders) > 0 {
 		fmt.Fprintf(&buf, "%s %d unsettled reminder(s)\n", opts.unsettledHeader(), len(reminders))
@@ -1200,8 +1233,13 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 		}
 	}
 	fmt.Fprintf(&buf, "re-arm: %s\n", opts.rearm(rearmThrough))
-	_, err := buf.WriteTo(out)
-	return err
+	if _, err := buf.WriteTo(out); err != nil {
+		return err
+	}
+	if pending > 0 {
+		tlog.Event(context.Background(), tlog.WatchDelivery, tlog.Info, "watch.delivery.result", tlog.Str("alert_id", "batch"), tlog.Str("dest", opts.defaultOwner()), tlog.Int("attempt", 1), tlog.Str("outcome", "delivered"), tlog.DurMS("dur_ms", time.Since(deliveryStart)))
+	}
+	return nil
 }
 
 // Quote user-supplied paths and owner handles as shell words, not code.
@@ -1277,4 +1315,57 @@ func (o waitOptions) unsettledHeader() string {
 		return "WATCH_UNSETTLED"
 	}
 	return "TILLR_WATCH_UNSETTLED"
+}
+
+type ownerNotification struct {
+	EpisodeID, ItemID, ConflictID, QuestionRef string
+	Seq                                        int64
+}
+
+func pendingOwnerNotifications(ctx context.Context, s *store.Store, owner string) ([]ownerNotification, error) {
+	var pending []ownerNotification
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_notification_obligations')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		rows, err := r.Query(`SELECT episode_id,item_id,conflict_id,question_ref,event_seq FROM owner_notification_obligations
+   WHERE blocking=1 AND state='pending' AND event_seq>0 AND attempts<2 AND (recipient='' OR recipient=?) ORDER BY event_seq`, owner)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var q ownerNotification
+			if err := rows.Scan(&q.EpisodeID, &q.ItemID, &q.ConflictID, &q.QuestionRef, &q.Seq); err != nil {
+				return err
+			}
+			pending = append(pending, q)
+		}
+		return rows.Err()
+	})
+	return pending, err
+}
+
+func recordOwnerDelivery(ctx context.Context, s *store.Store, questions []ownerNotification, writeErr error) error {
+	if len(questions) == 0 {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, q := range questions {
+			if writeErr != nil {
+				if _, err := tx.Exec(`UPDATE owner_notification_obligations SET attempts=attempts+1,last_error=?,updated_at=?
+     WHERE episode_id=? AND event_seq=? AND state='pending' AND attempts<2`, writeErr.Error(), now, q.EpisodeID, q.Seq); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.Exec(`UPDATE owner_notification_obligations SET state='delivered',attempts=attempts+1,delivered_at=?,updated_at=?,last_error=''
+     WHERE episode_id=? AND event_seq=? AND state='pending' AND attempts<2`, now, now, q.EpisodeID, q.Seq); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }

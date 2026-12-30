@@ -518,3 +518,55 @@ const OriginReconcileCursorDDL = `CREATE TABLE IF NOT EXISTS origin_reconcile_cu
   cursor_sha TEXT    NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL DEFAULT 0
 )`
+
+const RecoveryEpisodeDDL = `
+CREATE TABLE IF NOT EXISTS recovery_episodes (
+ episode_id TEXT PRIMARY KEY,
+ root_id TEXT NOT NULL,
+ item_id TEXT NOT NULL,
+ generation INTEGER NOT NULL DEFAULT 0,
+ refused_run_id TEXT NOT NULL DEFAULT '',
+ slot TEXT NOT NULL,
+ cause TEXT NOT NULL,
+ state TEXT NOT NULL CHECK (state IN ('admitting','awaiting','settled','failed')),
+ child_id TEXT NOT NULL DEFAULT '',
+ admission_seq INTEGER NOT NULL DEFAULT 0,
+ child_lifetime_gen INTEGER NOT NULL DEFAULT 0,
+ child_reopen_seq INTEGER NOT NULL DEFAULT 0,
+ deadline_at INTEGER NOT NULL DEFAULT 0,
+ action_count INTEGER NOT NULL DEFAULT 0,
+ outcome TEXT NOT NULL DEFAULT '',
+ failed_requirement TEXT NOT NULL DEFAULT '',
+ reentry_evidence TEXT NOT NULL DEFAULT '',
+ owner_question_ref TEXT NOT NULL DEFAULT '',
+ owner_conflict_id TEXT NOT NULL DEFAULT '',
+ consumed_at INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS recovery_episodes_active_slot ON recovery_episodes(root_id, slot)
+ WHERE state IN ('admitting','awaiting') AND consumed_at = 0;
+CREATE INDEX IF NOT EXISTS recovery_episodes_child ON recovery_episodes(child_id);
+CREATE INDEX IF NOT EXISTS recovery_episodes_item_state ON recovery_episodes(item_id, state);
+`
+
+const OwnerNotificationDDL = `
+CREATE TABLE IF NOT EXISTS owner_notification_obligations (
+ episode_id TEXT PRIMARY KEY,
+ item_id TEXT NOT NULL,
+ conflict_id TEXT NOT NULL,
+ question_ref TEXT NOT NULL,
+ blocking INTEGER NOT NULL CHECK (blocking IN (0,1)),
+ state TEXT NOT NULL CHECK (state IN ('pending','delivered','failed','batched','cancelled')),
+ recipient TEXT NOT NULL DEFAULT '',
+ event_seq INTEGER NOT NULL DEFAULT 0,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ reconcile_retries INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL,
+ delivered_at INTEGER NOT NULL DEFAULT 0,
+ updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS owner_notifications_delivery ON owner_notification_obligations(blocking,state,event_seq);
+CREATE INDEX IF NOT EXISTS owner_notifications_item_state ON owner_notification_obligations(item_id,state);
+`

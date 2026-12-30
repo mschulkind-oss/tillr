@@ -93,6 +93,11 @@ type WhyReadyStepHold struct {
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
 type WhyRow struct {
+	EpisodeID          string `json:"episode_id,omitempty"`
+	EpisodeOutcome     string `json:"episode_outcome,omitempty"`
+	OwnerBlocking      *bool  `json:"owner_blocking,omitempty"`
+	OwnerDeliveryState string `json:"owner_delivery_state,omitempty"`
+
 	Place            int                  `json:"place,omitempty"`
 	ItemID           string               `json:"item_id"`
 	Kind             string               `json:"kind,omitempty"`

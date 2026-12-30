@@ -76,6 +76,8 @@ table node_reused
 table origin_reconcile_cursor
 table graph_revisions
 table ready_step_holds
+table recovery_episodes
+table owner_notification_obligations
 table gate_spans
 table backend_windows
 table last_designers
@@ -113,3 +115,6 @@ event drain.refusal
 event drain.backend-quota-refused
 event drain.gate-plan
 event drain.gate-verdict
+event drain.recovery-episode
+event drain.owner-notification-pending
+event drain.owner-notification-failed

@@ -4270,6 +4270,9 @@ func (l *Loop) reconcileBeforeAdmission(ctx context.Context, at time.Time) (stat
 	if l.cfg.Store == "" {
 		return statepartition.BlastRadius{Quarantined: map[string]bool{}}, nil
 	}
+	if err := l.reconcileRecoveryEpisodes(ctx, at); err != nil {
+		return statepartition.BlastRadius{}, err
+	}
 	if err := l.reconcileLandedItems(ctx, at); err != nil {
 		return statepartition.BlastRadius{}, err
 	}
@@ -4526,13 +4529,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("reconcile_landed_items", func() error { return l.reconcileLandedItems(ctx, l.cfg.Now().UTC()) }); err != nil {
 		return "", err
 	}
-	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
-		return "", err
-	}
 	if err := l.timePassPhase("release_recovered_infrastructure_repeat", func() error { return l.releaseRecoveredInfrastructureRepeatFaults(ctx) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("retry_item_fault_admissions", func() error { return l.retryItemFaultAdmissionsAfterRecovery(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
 		return "", err
 	}
 	if err := l.timePassPhase("unrelated_failure_stop", func() error { return l.fileUnrelatedFailureStop(ctx) }); err != nil {

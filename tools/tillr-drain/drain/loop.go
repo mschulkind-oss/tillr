@@ -1425,6 +1425,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	l.syncTriageReceiver()
 	l.recoverStaleTriageClaims(ctx)
 	l.reconcileOrphanedBaseReplays(ctx)
+	if err := l.reconcileRecoveryEpisodes(ctx, l.cfg.Now().UTC()); err != nil {
+		return faultResult(result, err)
+	}
 	if l.cfg.Store != "" && l.cfg.Root != "" {
 		if db, err := store.Open(ctx, l.cfg.Store, false); err == nil {
 			_, _ = candland.RecoverPublishingClaims(ctx, db, l.cfg.Root, l.cfg.Now())

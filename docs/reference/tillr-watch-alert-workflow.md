@@ -228,6 +228,10 @@ Unsettled episodes, including resolved ones, surface in three CLI/drain places (
 2. **`tillr watch wait` (`tools/tillr/watch/delivery.go`, `tools/tillr-watch/wait.go`):** Advancing `seen_seq` confirms notice delivery without retiring an unsettled episode. Unsettled episodes routed or escalated to the waiting owner are re-emitted with an `UNSETTLED` banner after `unsettled_remind_after` (`DefaultUnsettledRemindAfter = 15m`, overridable via `--unsettled-remind-after`), excluding episodes escalated to `owner`. The notice footer (`printAlertActions`) prints templates for `investigate`, `settle` (both item-linked and `external-fix`), `silence`, and `ack`.
 3. **`tillr drain why` (`tools/tillr-drain/alarms/unsettled_watch_alerts.go`):** Raises the standing `unsettled-watch-alerts` alarm with count, oldest unsettled age, and alert ids, excluding episodes under a live triage claim or escalated to `owner`.
 
+**Owner questions.** A blocking publication records the question conflict and a pending `owner_notification_obligations` row in the same transaction. The notification event wakes the foreground receiver; transport wake alone never proves delivery. `tillr watch wait` prints an `[owner-question …]` notice and records delivery only after the output write succeeds. Confirmation (`seen_seq`) still advances separately. A restart replays pending obligations, not delivered ones. If the process stops after writing output but before recording delivery, the pending notice can print again.
+
+Nonblocking questions remain batched: they create no pending notification event and do not interrupt the owner. If publication or output fails, the system allows one retry. A second failure records the typed recovery outcome and raises one mechanic alert. Failure neither removes a published question nor lifts its dispatch protection; a ruling must match the same episode, conflict and question reference.
+
 ### 4.2 Observatory routes, pages, and transition history
 
 All alert read surfaces are strictly read-only and follow [Observatory pages and read faces](./observatory-redesign.md) ([`R-AW6`](#R-AW6), [`D-AW13`](#D-AW13)):

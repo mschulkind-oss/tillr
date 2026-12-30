@@ -1,2 +1,4 @@
 # tillr-watch contract: expects (docs/design/tillr-utility-contracts.md, P1)
 # Baseline manifest (Slice 5). Populated in Slices 9, 10, and 14.
+table tillr-drain owner_notification_obligations
+event tillr-drain drain.owner-notification-pending

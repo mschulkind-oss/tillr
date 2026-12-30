@@ -56,6 +56,9 @@ func pilotDispatchAdmitted(r *store.Reader, pilot *runtimeconfig.DispatchPilot, 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := attachPilotRecoveryChildren(r, children, cutoffMembers); err != nil {
+		return nil, err
+	}
 	queue := append([]string(nil), pilot.RootIDs...)
 	for len(queue) > 0 {
 		parent := queue[0]
@@ -71,6 +74,30 @@ func pilotDispatchAdmitted(r *store.Reader, pilot *runtimeconfig.DispatchPilot, 
 		}
 	}
 	return admitted, nil
+}
+
+func attachPilotRecoveryChildren(r *store.Reader, children map[string][]string, cutoffMembers map[string]bool) error {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_episodes')`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	rows, err := r.Query(`SELECT e.root_id,e.child_id,i.intake_source,i.repair_kind
+ FROM recovery_episodes e JOIN items i ON i.item_id=e.child_id
+ WHERE e.state='awaiting' AND e.consumed_at=0 AND e.child_id!=''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var root, child, source, kind string
+		if err := rows.Scan(&root, &child, &source, &kind); err != nil {
+			return err
+		}
+		if cutoffMembers[child] || (source == definition.IntakeSourceGenerated && cutoffadmission.ValidRepairKind(kind)) {
+			children[root] = append(children[root], child)
+		}
+	}
+	return rows.Err()
 }
 
 func pilotDispatchHold(r *store.Reader, pilot *runtimeconfig.DispatchPilot, itemID string) (string, error) {

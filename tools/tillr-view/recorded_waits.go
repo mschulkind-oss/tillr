@@ -55,6 +55,10 @@ func readRecordedWaits(r *store.Reader) (map[string][]questionWait, error) {
 			waits[id] = append(waits[id], q)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -80,6 +84,10 @@ func readRecordedWaits(r *store.Reader) (map[string][]questionWait, error) {
 		} else {
 			adds[id] = append(adds[id], q)
 		}
+	}
+	if err := orows.Err(); err != nil {
+		orows.Close()
+		return nil, err
 	}
 	if err := orows.Close(); err != nil {
 		return nil, err
