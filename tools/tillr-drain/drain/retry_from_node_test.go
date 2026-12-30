@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,5 +100,129 @@ func TestRetryFromNodeValidatesUpstreamAndDispatchesAtTargetStage(t *testing.T) 
 	}
 	if d.NodeBaseSHA != headSHA {
 		t.Fatalf("NodeBaseSHA = %q, want %q", d.NodeBaseSHA, headSHA)
+	}
+}
+
+type captureGateStageSteps struct {
+	*judgeRouteSteps
+	onGateRun func(req run.Request)
+}
+
+func (s captureGateStageSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if req.NodeID == "gate" && s.onGateRun != nil {
+		s.onGateRun(req)
+	}
+	return s.judgeRouteSteps.Run(ctx, req)
+}
+
+func TestRetryFromNodePreservesUpstreamCommitOnStage(t *testing.T) {
+	f, l, steps := judgeRouteFixture(t, "pass")
+	wf := `{"name":"eval-outputs","version":1,"stages":[{"id":"work","kind":"agent","seat":"build","access":"write","outputs":{"manifest":"json"}},{"id":"evaluate","kind":"agent","seat":"review","access":"read_only","judge_classes":["verification-only"],"inputs":{"manifest":"json"},"outputs":{"audio_verdict":"json"}},{"id":"gate","kind":"agent","seat":"review","access":"read_only","inputs":{"audio_verdict":"json"}}],"edges":[{"from_node":"work","from_output":"manifest","to_node":"evaluate","to_input":"manifest"},{"from_node":"evaluate","from_output":"audio_verdict","to_node":"gate","to_input":"audio_verdict"}],"exit":{"requires_nodes":["work","evaluate","gate"],"evaluator_slot":"evaluate"}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-outputs@v1.json"), wf)
+	runGit(t, f.root, "add", "config/tillr")
+	runGit(t, f.root, "commit", "-qm", "eval outputs workflow")
+
+	itemBaseSHA := runGit(t, f.root, "rev-parse", "HEAD")
+
+	// Create an upstream write commit on the lane branch ahead of itemBaseSHA and pin it
+	// at refs/tillr/runs/run-item-a-a1-n1, with NO candidates row (e.g. downstream stage
+	// failed staging before the workflow reached exit).
+	laneWT := filepath.Join(l.cfg.LaneRoot, "lane-1", WorktreeDir)
+	laneBranch := LaneBranch(l.cfg.LaneRoot, "lane-1")
+	runGit(t, laneWT, "checkout", "--force", "-B", laneBranch, itemBaseSHA)
+	writeForkFile(t, filepath.Join(laneWT, "deliverable.txt"), "upstream work\n")
+	runGit(t, laneWT, "add", "deliverable.txt")
+	runGit(t, laneWT, "commit", "-qm", "upstream write deliverable")
+	upstreamCommit := runGit(t, laneWT, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", "refs/tillr/runs/run-item-a-a1-n1", upstreamCommit)
+
+	now := time.Date(2026, 12, 30, 19, 10, 0, 0, time.UTC)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='eval-outputs@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'work','run-item-a-a1-n1','passed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'evaluate','run-item-a-a1-n2','passed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'gate','run-item-a-a1-n3','failed')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'work','run-item-a-a1-n1','manifest','json','sha-m','/tmp/m.json')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES('item-a',1,'evaluate','run-item-a-a1-n2','audio_verdict','json','sha-v','/tmp/v.json')`); err != nil {
+			return err
+		}
+		rec := run.Record{
+			RunID:      "run-item-a-a1-n3",
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			Backend:    "reviewer",
+			State:      run.StateExited,
+			ExitCode:   countPtr(1),
+			StartedAt:  now.Format(time.RFC3339),
+			FinishedAt: now.Format(time.RFC3339),
+		}
+		return applyTerminal(tx, rec)
+	})
+
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
+			StorePath: f.storePath, Root: f.root, ItemID: "item-a", RunID: "run-item-a-a1-n3",
+			By: "operator", Why: "resume at gate", At: now.Add(time.Second), FromNode: "gate",
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("AuthorizeRetry --from-node failed: %v", err)
+	}
+
+	d := decisionFor(t, l, "item-a").decision
+	if d.NodeBaseSHA != upstreamCommit {
+		t.Fatalf("NodeBaseSHA = %q, want %q", d.NodeBaseSHA, upstreamCommit)
+	}
+
+	var stagedHead, stagedBranchHead, recordedBase, recordedItemBase string
+	var hasDeliverable bool
+	l.cfg.Steps = captureGateStageSteps{
+		judgeRouteSteps: steps,
+		onGateRun: func(req run.Request) {
+			wt := filepath.Join(l.cfg.LaneRoot, req.LaneID, req.WorkingDir)
+			stagedHead = runGit(t, wt, "rev-parse", "HEAD")
+			stagedBranchHead = runGit(t, f.root, "rev-parse", "refs/heads/"+LaneBranch(l.cfg.LaneRoot, req.LaneID))
+			_, statErr := os.Stat(filepath.Join(wt, "deliverable.txt"))
+			hasDeliverable = statErr == nil
+			if raw, err := os.ReadFile(filepath.Join(RunDir(f.root, req.RunID), BaseSHAFile)); err == nil {
+				recordedBase = strings.TrimSpace(string(raw))
+			}
+			if raw, err := os.ReadFile(filepath.Join(RunDir(f.root, req.RunID), ItemBaseSHAFile)); err == nil {
+				recordedItemBase = strings.TrimSpace(string(raw))
+			}
+		},
+	}
+
+	graphPass(t, l, &LoopResult{})
+
+	if stagedHead != upstreamCommit {
+		t.Fatalf("staged worktree HEAD = %q, want upstream commit %q (itemBaseSHA=%q)", stagedHead, upstreamCommit, itemBaseSHA)
+	}
+	if stagedBranchHead != upstreamCommit {
+		t.Fatalf("staged lane branch HEAD = %q, want upstream commit %q", stagedBranchHead, upstreamCommit)
+	}
+	if !hasDeliverable {
+		t.Fatalf("expected deliverable.txt from upstream commit to be present in staged worktree")
+	}
+	if recordedBase != upstreamCommit {
+		t.Fatalf("recorded BaseSHAFile = %q, want %q", recordedBase, upstreamCommit)
+	}
+	if recordedItemBase != itemBaseSHA {
+		t.Fatalf("recorded ItemBaseSHAFile = %q, want %q", recordedItemBase, itemBaseSHA)
 	}
 }

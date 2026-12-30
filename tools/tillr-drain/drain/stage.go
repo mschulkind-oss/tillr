@@ -431,6 +431,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 	}
 	itemAllowed := append([]string(nil), recorded.AllowedPaths...)
 	if spec.Node != nil {
+		if spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA != "" && spec.Node.Access == "read_only" {
+			baseSHA = spec.KeptHeadSHA
+		}
 		if spec.Continue && spec.KeptItemBaseSHA == "" {
 			if restartedAtBase {
 				itemBaseSHA = spec.BaseSHA

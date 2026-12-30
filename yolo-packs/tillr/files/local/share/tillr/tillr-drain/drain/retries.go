@@ -790,6 +790,7 @@ func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Ti
 	}
 	upstream := upstreamWorkflowStageIDs(wf, req.FromNode)
 	hasWriter := false
+	var writerRunIDs []string
 	for _, upID := range upstream {
 		var upStage WorkflowStage
 		for _, st := range wf.Stages {
@@ -798,18 +799,19 @@ func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Ti
 				break
 			}
 		}
-		if upStage.Access == "write" {
+		isWriter := upStage.Access == "write" || upStage.Access == ""
+		if isWriter {
 			hasWriter = true
 		}
 		srcAttempt, err := nodeSourceAttempt(tx.Reader(), req.ItemID, sourceAttempt, upID)
 		if err != nil {
 			return readFailure(err)
 		}
-		var outcome string
+		var outcome, upRunID string
 		if err := tx.Reader().QueryRow(
-			`SELECT outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`,
+			`SELECT outcome, COALESCE(run_id, '') FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`,
 			req.ItemID, srcAttempt, upID,
-		).Scan(&outcome); err != nil {
+		).Scan(&outcome, &upRunID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return Usagef("cannot retry --from-node %q: upstream stage %q has no run in attempt %d", req.FromNode, upID, sourceAttempt)
 			}
@@ -817,6 +819,9 @@ func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Ti
 		}
 		if outcome != "passed" {
 			return Usagef("cannot retry --from-node %q: upstream stage %q has outcome %q, want \"passed\"", req.FromNode, upID, outcome)
+		}
+		if isWriter && upRunID != "" {
+			writerRunIDs = append(writerRunIDs, upRunID)
 		}
 		for outName, outType := range upStage.Outputs {
 			if outType == "graph.proposal" {
@@ -836,11 +841,44 @@ func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Ti
 	}
 	headSHA := ""
 	if hasWriter {
-		if err := tx.Reader().QueryRow(
-			`SELECT COALESCE(head_sha, '') FROM candidates WHERE item_id = ? AND head_sha != '' ORDER BY event_seq DESC LIMIT 1`,
-			req.ItemID,
-		).Scan(&headSHA); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return readFailure(err)
+		if req.Root != "" {
+			for i := len(writerRunIDs) - 1; i >= 0 && headSHA == ""; i-- {
+				headSHA = resolveGitCommit(req.Root, pinRef(writerRunIDs[i]))
+			}
+			if headSHA == "" {
+				headSHA = resolveGitCommit(req.Root, itemPinRef(req.ItemID))
+			}
+		}
+		if headSHA == "" {
+			if err := tx.Reader().QueryRow(
+				`SELECT COALESCE(head_sha, '') FROM candidates WHERE item_id = ? AND head_sha != '' ORDER BY event_seq DESC LIMIT 1`,
+				req.ItemID,
+			).Scan(&headSHA); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return readFailure(err)
+			}
+		}
+		if headSHA == "" && req.Root != "" && len(writerRunIDs) > 0 {
+			var laneID string
+			if err := tx.Reader().QueryRow(
+				`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`,
+				writerRunIDs[len(writerRunIDs)-1],
+			).Scan(&laneID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return readFailure(err)
+			}
+			if laneID != "" {
+				out, err := exec.Command("git", "-C", req.Root, "for-each-ref", "--format=%(objectname)", "refs/heads/tillr/*/"+laneID).Output()
+				if err == nil {
+					for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+						if sha := strings.TrimSpace(line); sha != "" {
+							headSHA = sha
+							break
+						}
+					}
+				}
+			}
+		}
+		if headSHA == "" {
+			return Usagef("cannot retry --from-node %q: no upstream commit SHA found for reused writer stage(s)", req.FromNode)
 		}
 	}
 	payload, err := json.Marshal(runhistory.RetryFromNodePayload{
@@ -863,6 +901,17 @@ func recordRetryFromNode(tx *store.Tx, req RetryRequest, retry Retry, at time.Ti
 		At:         at,
 	})
 	return err
+}
+
+func resolveGitCommit(root, rev string) string {
+	if root == "" || rev == "" {
+		return ""
+	}
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", rev+"^{commit}").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func upstreamWorkflowStageIDs(wf *Workflow, target string) []string {
