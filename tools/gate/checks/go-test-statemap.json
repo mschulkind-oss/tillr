@@ -14,6 +14,8 @@
     "tools/gate/disabled-tests.json",
     "tools/go-test-durations.json",
     "tools/statemap/",
+    "tools/tillr-drain/internal/holdlifecycle/hold-lifecycle.sm",
+    "tools/tillr-drain/internal/runrecovery/run-recovery.sm",
     "tools/tillr-gate/",
     "tools/tillr/"
   ],
