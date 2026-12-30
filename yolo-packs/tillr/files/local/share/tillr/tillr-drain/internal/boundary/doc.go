@@ -2,5 +2,5 @@
 // filesystem, ref, deny-list, size, and format fences, and stages
 // per-module packmirror updates.
 //
-// tillr-arch: layer=1 imports=drainmodel,detachedpool
+// tillr-arch: layer=2 imports=drainmodel,detachedpool
 package boundary

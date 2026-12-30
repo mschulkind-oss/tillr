@@ -1,4 +1,4 @@
-// tillr-arch: layer=5 imports=lanepool
+// tillr-arch: layer=6 imports=lanepool
 //
 // Package trunkgreen manages the monotonic <lane>/trunk-green.json status file
 // written outside <lane>/worktree when a lane started on an unproved or red

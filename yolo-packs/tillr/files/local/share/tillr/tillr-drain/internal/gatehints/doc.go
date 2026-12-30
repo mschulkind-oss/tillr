@@ -1,4 +1,4 @@
-// tillr-arch: layer=3 imports=gatespans
+// tillr-arch: layer=4 imports=gatespans
 
 // Package gatehints plans per-check fail-fast hints for ordinary candidate gates on a
 // known-red trunk. The planner is pure and treats check and unit IDs as opaque strings;

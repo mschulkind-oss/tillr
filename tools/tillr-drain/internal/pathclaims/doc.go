@@ -3,5 +3,5 @@
 // unresolved squash-conflict paths), and which of those a later writing dispatch
 // overlaps.
 //
-// tillr-arch: layer=2 imports=boundary,runhistory
+// tillr-arch: layer=3 imports=boundary,runhistory
 package pathclaims

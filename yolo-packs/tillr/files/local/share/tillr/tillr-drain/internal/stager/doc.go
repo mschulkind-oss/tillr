@@ -5,5 +5,5 @@
 // Loop-, Candidate-, StageSpec- and pendingWork-bound wrappers stay in the
 // drain package until the flowgraph extraction.
 //
-// tillr-arch: layer=6 imports=drainmodel,boundary,briefending,docintake,lanepool,policy,runhistory,triage
+// tillr-arch: layer=7 imports=drainmodel,boundary,briefending,docintake,lanepool,policy,runhistory,triage
 package stager

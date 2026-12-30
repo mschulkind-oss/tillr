@@ -815,7 +815,7 @@ func TestDoctorFailingChecks(t *testing.T) {
 		{
 			name: "heavy gate check without timeout_ms",
 			mutate: func(t *testing.T, root string) []string {
-				check := `{"id":"go-test","label":"go test","command":["go","test","./..."],"scope":"tree","tier":"heavy"}`
+				check := `{"id":"go-test","label":"go test","command":["go","test","./..."],"scope":"tree","tier":"heavy","reads":["tools/tillr-gate/"]}`
 				if err := os.WriteFile(filepath.Join(root, "tools", "gate", "checks", "go-test.json"), []byte(check), 0o644); err != nil {
 					t.Fatal(err)
 				}
