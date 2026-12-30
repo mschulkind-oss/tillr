@@ -257,3 +257,28 @@ func TestWhySummaryMatchesLaneOccupancy(t *testing.T) {
 		t.Fatalf("why summary exit %d: %s", code, out)
 	}
 }
+
+func TestWhyMissingPendingEventsExitsIncompatible(t *testing.T) {
+	t.Parallel()
+	path := fixture(t)
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`DROP TABLE active_item_pending_events`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, out := invoke(t, "why", "--store", path)
+	if code != 3 {
+		t.Fatalf("why on store missing active_item_pending_events exited %d, want 3 (incompatible); out=%s", code, out)
+	}
+	if !strings.Contains(string(out), "active_item_pending_events") {
+		t.Fatalf("why output = %q, want mention of active_item_pending_events", out)
+	}
+}

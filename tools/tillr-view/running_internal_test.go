@@ -1466,3 +1466,54 @@ func TestRunningExcludesClosedItemOrphansAndWipedGroupLeases(t *testing.T) {
 		t.Fatalf("reconciled.Lanes.Leased = %d, want 1; Idle=%v", built.Lanes.Leased, built.Lanes.Idle)
 	}
 }
+
+func TestRunningHandlesZeroByteLoopResult(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loopDir := filepath.Join(dir, "loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	zeroPath := filepath.Join(loopDir, "drain-0-0.json")
+	if err := os.WriteFile(zeroPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	obs := &observations{loopDir: loopDir}
+	res := obs.newestLoopResult()
+	if strings.Contains(res.Note, "is not a decodable record") || strings.Contains(res.Note, "unexpected end of JSON input") {
+		t.Fatalf("zero-byte loop result returned raw JSON decode error: %q", res.Note)
+	}
+	if !strings.Contains(res.Note, "empty") {
+		t.Fatalf("zero-byte loop result note = %q, want mention of empty loop result", res.Note)
+	}
+}
+
+func TestRunningResolvesLoopRunLogPath(t *testing.T) {
+	t.Parallel()
+	h := newRunningHarness(t)
+	if err := os.Remove(filepath.Join(h.laneRoot, "lane-1", "run-live.log")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate tillr-run writing logs under <loopDir>/<runID>/proc-exec.jsonl while
+	// <laneRoot>/<laneID>/<runID>.log does not exist.
+	runLoopDir := filepath.Join(h.loopDir, "run-live")
+	if err := os.MkdirAll(runLoopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procExec := filepath.Join(runLoopDir, "proc-exec.jsonl")
+	if err := os.WriteFile(procExec, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	payload, err := readRunning(context.Background(), h.store, h.loopDir, h.laneRoot, h.now)
+	if err != nil {
+		t.Fatalf("readRunning: %v", err)
+	}
+	if len(payload.Active) != 1 {
+		t.Fatalf("active = %d, want 1", len(payload.Active))
+	}
+	if payload.Active[0].LogPath != procExec {
+		t.Fatalf("LogPath = %q, want %q", payload.Active[0].LogPath, procExec)
+	}
+}

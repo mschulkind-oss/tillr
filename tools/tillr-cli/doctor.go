@@ -280,7 +280,7 @@ func doctorGatePolicyWarning(root, storePath string) string {
 	if storeErr != nil && settingsErr != nil {
 		return ""
 	}
-	return `built-in gate defaults run before-merge against green; add config/tillr/gate-policy.json with landing_strategy: "after-merge", lane_base: "tip", and a heavy cadence (for example 120 minutes / 30 commits) for multi-lane throughput`
+	return `built-in gate defaults run before-merge against green; add config/tillr/gate-policy.json with landing_strategy: "after-merge", lane_base: "tip", and a heavy cadence (for example 120 minutes / 30 commits) for multi-lane throughput, e.g. {"landing_strategy":"after-merge","lane_base":"tip","heavy_cadence":{"interval_minutes":120,"commit_threshold":30},"decouple_trunk":true}`
 }
 
 func singleLine(s string) string {

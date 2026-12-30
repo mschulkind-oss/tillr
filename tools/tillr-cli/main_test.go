@@ -385,3 +385,17 @@ func envWithout(key string) []string {
 	}
 	return env
 }
+
+func TestInitHintsStoreInit(t *testing.T) {
+	dir := stubDir(t, stub{"store", 0})
+	code, stdout, stderr := runWrapper(t, dir, "", "init")
+	if code != 2 {
+		t.Fatalf("tillr init exit = %d, want 2 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "tillr store init") {
+		t.Fatalf("tillr init stderr = %q, want hint mentioning 'tillr store init'", stderr)
+	}
+	if ran, _ := recorded(t, dir, "store"); ran {
+		t.Fatal("tillr init unexpectedly executed tillr-store")
+	}
+}

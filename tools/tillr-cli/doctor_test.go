@@ -191,7 +191,7 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 		}
 	}
 	warning := lines[len(lines)-1]
-	for _, want := range []string{"WARN gate-policy:", "before-merge", "green", `landing_strategy: "after-merge"`, `lane_base: "tip"`, "120 minutes / 30 commits", "multi-lane throughput"} {
+	for _, want := range []string{"WARN gate-policy:", "before-merge", "green", `landing_strategy: "after-merge"`, `lane_base: "tip"`, "120 minutes / 30 commits", "multi-lane throughput", `"heavy_cadence"`, `"interval_minutes"`, `"commit_threshold"`, `"decouple_trunk"`} {
 		if !strings.Contains(warning, want) {
 			t.Errorf("warning %q does not contain %q", warning, want)
 		}

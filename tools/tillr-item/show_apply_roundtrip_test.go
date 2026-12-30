@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -62,6 +63,16 @@ func TestShowWidenApplyRoundTripKeepsIntakeSource(t *testing.T) {
 	code, shown := run(t, "show", id, "--store", storePath)
 	if code != 0 {
 		t.Fatalf("show exit=%d out=%s", code, shown)
+	}
+	codeJSON, shownJSON := run(t, "show", id, "--store", storePath, "--json")
+	if codeJSON != 0 {
+		t.Fatalf("show --json exit=%d out=%s", codeJSON, shownJSON)
+	}
+	if !bytes.Equal(shown, shownJSON) {
+		t.Fatalf("show --json differed from default show:\ndefault:\n%s\n--json:\n%s", shown, shownJSON)
+	}
+	if codeBoth, outBoth := run(t, "show", id, "--store", storePath, "--json", "--text"); codeBoth == 0 {
+		t.Fatalf("show --json --text unexpectedly succeeded: %s", outBoth)
 	}
 	var env map[string]any
 	if err := json.Unmarshal(shown, &env); err != nil {

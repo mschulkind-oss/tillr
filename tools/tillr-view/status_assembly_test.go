@@ -935,3 +935,60 @@ func TestStatusWritesNothing(t *testing.T) {
 		t.Fatalf("the records file changed: %d bytes before, %d after", len(before), len(after))
 	}
 }
+
+func TestStatusBoardMatchesCountsForLiveLeaseRuns(t *testing.T) {
+	path := countsStore(t)
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Add a leased lane with a run.allocate event and no runs row yet, matching how live
+	// drain runs appear before their terminal runs row is written.
+	for _, stmt := range []string{
+		`INSERT INTO items (item_id, title, body_ref, state, rank, updated_at, intake_source, category, roadmap_milestone)
+		 VALUES ('item-f', 'leased without runs row', 'items/f.md', 'in-queue', '00000006', 6000, 'apply', 'fix', 'Fixer')`,
+		`INSERT INTO lanes (lane_id, state, run_id) VALUES ('lane-f', 'leased', 'run-f')`,
+		`INSERT INTO events (ts, kind, object_type, object_id, payload)
+		 VALUES (6000, 'run.allocate', 'run', 'run-f', '{"run_id":"run-f","item_id":"item-f","lane_id":"lane-f","backend":"pi","seat":"build","started_at_ms":6000}')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatalf("seeding leased run: %v", err)
+		}
+	}
+	db.Close()
+
+	code, out := runView(t, "status", "--store", path)
+	if code != 0 {
+		t.Fatalf("status exited %d: %s", code, out)
+	}
+	status := decodeAssembled(t, out)
+	if status.Payload.Counts == nil {
+		t.Fatalf("missing counts: %s", out)
+	}
+	liveRuns := 0
+	sawRunF := false
+	for _, r := range status.Payload.Runs {
+		if r.RunID == "run-f" {
+			sawRunF = true
+		}
+		if r.State == "running" || r.State == "staged" || r.State == "stopping" {
+			liveRuns++
+		}
+	}
+	if !sawRunF {
+		t.Fatalf("runs missing leased-lane run-f:\n%s", out)
+	}
+	if liveRuns != status.Payload.Counts.RunsLive {
+		t.Fatalf("live runs in payload = %d, counts.runs_live = %d; status must not contradict itself:\n%s", liveRuns, status.Payload.Counts.RunsLive, out)
+	}
+	workingItems := 0
+	for _, it := range status.Payload.Items {
+		if it.State == "working" {
+			workingItems++
+		}
+	}
+	if want := status.Payload.Counts.ByState["working"]; workingItems != want {
+		t.Fatalf("items with state==working = %d, counts.by_state.working = %d:\n%s", workingItems, want, out)
+	}
+}

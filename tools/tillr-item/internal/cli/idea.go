@@ -119,10 +119,26 @@ func ideaFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, fail(openFailure(err))
 	}
 	defer s.Close()
+	intakeCfg := config.Intake
+	if len(config.Sync.Roadmaps) > 0 {
+		if intakeCfg.Dir == "" {
+			intakeCfg.Dir = "docs/ideas"
+		}
+		if len(intakeCfg.Paths) == 0 {
+			seen := map[string]bool{"docs/design/": true}
+			intakeCfg.Paths = []string{"docs/design/"}
+			for _, r := range config.Sync.Roadmaps {
+				if r != "" && !seen[r] {
+					seen[r] = true
+					intakeCfg.Paths = append(intakeCfg.Paths, r)
+				}
+			}
+		}
+	}
 	var result record.Envelope
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
-		result, err = item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config.Intake, denyList, dest, at, *by, *via)
+		result, err = item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, intakeCfg, denyList, dest, at, *by, *via)
 		if err != nil {
 			return err
 		}

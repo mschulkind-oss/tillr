@@ -38,6 +38,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -247,6 +248,15 @@ func runningFace(args []string) (record.Envelope, int) {
 	}
 	if *loopDir == "" {
 		*loopDir = defaultLoopDir(*storePath, "")
+		if *root != "" && filepath.Base(filepath.Dir(*storePath)) != ".tillr" {
+			if _, err := os.Stat(*loopDir); errors.Is(err, os.ErrNotExist) {
+				if rootLoop := settings.EffectiveLoopDir(*root); rootLoop != "" {
+					if _, err := os.Stat(rootLoop); err == nil {
+						*loopDir = rootLoop
+					}
+				}
+			}
+		}
 	}
 	if *laneRoot == "" {
 		*laneRoot = defaultLaneRoot(filepath.Dir(*storePath))
@@ -671,7 +681,7 @@ func buildRunningPayload(now time.Time, snap snapshot, domain *storeDomain, verd
 			Workflow:    live.Workflow,
 			Node:        live.Node,
 			StartedAtMS: live.StartedAtMS,
-			LogPath:     runLogPath(laneRoot, live.LaneID, live.RunID),
+			LogPath:     resolveRunningLogPath(laneRoot, domain.loopDir, live.LaneID, live.RunID),
 			WorkerPID:   live.RunnerPID,
 			WorkerLive:  workerProcessLive(live.RunnerPID, live.RunnerStart),
 		}
@@ -1934,4 +1944,28 @@ func shortItemIDs(ids []string) map[string]string {
 	resolve(func(id string) string { return shortItemHash(id, false) })
 	resolve(func(id string) string { return shortItemHash(id, true) })
 	return out
+}
+
+// resolveRunningLogPath returns the lane log path when it exists, or the run's existing
+// artifact under loopDir (proc-exec.jsonl, run.stderr, or the run directory) when the
+// lane log is absent, falling back to runLogPath otherwise.
+func resolveRunningLogPath(laneRoot, loopDir, laneID, runID string) string {
+	p := runLogPath(laneRoot, laneID, runID)
+	if p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if loopDir != "" && runID != "" {
+		for _, candidate := range []string{
+			filepath.Join(loopDir, runID, "proc-exec.jsonl"),
+			filepath.Join(loopDir, runID, "run.stderr"),
+			filepath.Join(loopDir, runID),
+		} {
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+		}
+	}
+	return p
 }

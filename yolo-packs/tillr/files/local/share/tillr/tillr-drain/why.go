@@ -130,6 +130,15 @@ func whyFace(args []string) int {
 	if err := checkStoreSchemaVersion(s, *path); err != nil {
 		return fail(err)
 	}
+	var hasPendingEvents bool
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_item_pending_events')`).Scan(&hasPendingEvents)
+	}); err != nil {
+		return fail(err)
+	}
+	if !hasPendingEvents {
+		return fail(drain.Incompatiblef("the store %s: missing drain projection table active_item_pending_events (store schema migrating or not yet migrated by tillr-drain)", *path))
+	}
 	defName := ""
 	usesDocumentPrereqs := false
 	if decl, derr := definition.ForStore(ctx, s); derr == nil {

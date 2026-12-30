@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -258,6 +259,12 @@ func (obs *observations) newestLoopResult() loopResult {
 		return loopResult{Path: path,
 			Note:      "the loop result file could not be read: " + err.Error(),
 			BuildNote: "the loop result file could not be read",
+		}
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return loopResult{Path: path,
+			Note:      "no live loop (empty loop result file " + path + ")",
+			BuildNote: "the newest loop result file is empty",
 		}
 	}
 	env, err := record.Decode(raw)

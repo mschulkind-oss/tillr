@@ -647,11 +647,15 @@ func showFace(args []string) (record.Envelope, int) {
 	id := fs.String("item", "", "the item to show (or positional <id>)")
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
+	asJSON := fs.Bool("json", false, "print the item.record as JSON (default)")
 	text := fs.Bool("text", false, "print a human-readable summary instead of the item.record")
 	allowMissingDesignDoc := fs.Bool("allow-missing-design-doc", false, "return the stored item.record even if design_doc is absent on disk")
 	resolvedID, err := parseItemArgs(fs, args, id)
 	if err != nil {
 		return record.Envelope{}, fail(err)
+	}
+	if *asJSON && *text {
+		return record.Envelope{}, fail(item.Usagef("show takes --json or --text, not both"))
 	}
 	*id = resolvedID
 	if *path == "" || *id == "" {

@@ -110,6 +110,9 @@ func resolve(args []string) (dispatch, error) {
 	}
 	noun, rest := args[0], args[1:]
 	if !isNoun(noun) {
+		if noun == "init" {
+			return dispatch{}, usagef("%q is not a tillr noun; did you mean \"tillr store init\"? (nouns: %s)", noun, nounList())
+		}
 		return dispatch{}, usagef("%q is not a tillr noun; name one of: %s", noun, nounList())
 	}
 	name := "tillr-" + noun

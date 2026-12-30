@@ -2730,7 +2730,9 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 			}
 			return p
 		case shadowpartition.BucketReady:
-			if item.Finished {
+			if active != nil && isLiveRunState(active.State) {
+				p.State = "working"
+			} else if item.Finished {
 				p.State = "finished"
 			} else if len(waitingOn) > 0 {
 				p.State = "blocked"

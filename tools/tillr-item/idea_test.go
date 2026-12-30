@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -209,5 +210,23 @@ func TestIdeaHelpNamesForegroundDesignHandoff(t *testing.T) {
 	code, out = run(t, "--help")
 	if code != 0 || !strings.Contains(string(out), "idea      Save rich foreground context for the design seat") {
 		t.Fatalf("top-level --help exit=%d does not name the foreground handoff:\n%s", code, out)
+	}
+}
+
+func TestIdeaWorksWithSyncRoadmapsWithoutIntake(t *testing.T) {
+	root, path, _ := ideaFixture(t)
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[sync]\nroadmaps = [\"roadmap.md\"]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := ideaRun(t, []byte("An idea backed by sync roadmaps"), "--root", root, "--store", path, "--to", "first", "--now", "2026-12-30T00:00:00Z")
+	if code != 0 {
+		t.Fatalf("idea with [sync] roadmaps failed: exit=%d out=%s", code, out)
+	}
+	var env map[string]any
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatalf("decode idea output: %v (%s)", err, out)
+	}
+	if env["kind"] != "item.idea" {
+		t.Fatalf("kind = %v, want item.idea", env["kind"])
 	}
 }

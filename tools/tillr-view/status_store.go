@@ -386,14 +386,25 @@ func (v view) assembleStoreBoard() (boardAssembly, error) {
 	if v.domain == nil {
 		return board, nil
 	}
+	baseRuns := v.domain.reconciledRuns()
+	runs := baseRuns
+	if live := liveRuns(v.domain.lanes, baseRuns, v.domain.allocations); len(live) > 0 {
+		runs = append(append([]storeRun{}, baseRuns...), live...)
+	}
+	runsByItem := map[string][]storeRun{}
+	for _, run := range runs {
+		runsByItem[run.ItemID] = append(runsByItem[run.ItemID], run)
+		board.runs = append(board.runs, runRecordOf(run))
+	}
 	for _, it := range v.domain.items {
-		board.items = append(board.items, v.domain.itemRecordOf(it))
+		rec := v.domain.itemRecordOf(it)
+		if activeRun(runsByItem[it.ItemID]) != nil {
+			rec.State = "working"
+		}
+		board.items = append(board.items, rec)
 	}
 	for _, c := range v.domain.candidates {
 		board.candidates = append(board.candidates, v.domain.candidateStatusOf(c))
-	}
-	for _, run := range v.domain.reconciledRuns() {
-		board.runs = append(board.runs, runRecordOf(run))
 	}
 	board.items = rankOrdered(board.items)
 	return board, nil
