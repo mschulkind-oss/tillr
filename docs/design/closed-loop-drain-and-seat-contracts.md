@@ -3,7 +3,7 @@ title: "The drain closes every fault and sends work to a seat that can finish it
 status: accepted
 stage: DESIGN
 updated: 2026-12-30
-next: "Expand the companion implementation-plan seed against the current source tree and stage the isolated pilot."
+next: "Run the companion implementation plan starting with strict pilot admission."
 summary: "Check recovery across machines, bound task escalation, and measure both in an isolated rollout."
 ---
 
@@ -13,7 +13,7 @@ summary: "Check recovery across machines, bound task escalation, and measure bot
 
 > **In short.** The [drain](../roadmap.md) should prove what happens after it hands off a fault and change course when a task exceeds its seat. Repeating the same brief or asking an operator to clear a hold does neither.
 
-**Reads with:** [Implementation-plan seed](closed-loop-drain-and-seat-contracts-plan.md) (build order and source seams), [statemap liveness](statemap-liveness.md) (local progress rules), and [escalation ladder](escalation-ladder.md) (existing owner authority and question delivery).
+**Reads with:** [Implementation plan](closed-loop-drain-and-seat-contracts-plan.md) (build order and source seams), [statemap liveness](statemap-liveness.md) (local progress rules), and [escalation ladder](escalation-ladder.md) (existing owner authority and question delivery).
 
 ---
 

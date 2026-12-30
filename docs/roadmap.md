@@ -40,7 +40,7 @@ A row can contain both a defect and a feature. Only the defect inherits the case
 
 **Value delivered:** A fault takes a checked next step, tasks move to a seat that can finish them, and the owner sees a real decision when needed. **Why here:** Test these dispatch changes on a named set of work before exposing the existing queue. The pilot parks existing backlog without changing its order or milestones. **Exit cutoff:** Verify the isolated admission boundary, recovery and escalation replays, and the paired benchmark results before considering broader admission.
 
-1. [Close drain faults and size work to seat contracts](design/closed-loop-drain-and-seat-contracts.md) ([implementation-plan seed](design/closed-loop-drain-and-seat-contracts-plan.md)). Admit only the named checker, recovery, seat, benchmark and replay items and their eligible attached work.
+1. [Close drain faults and size work to seat contracts](design/closed-loop-drain-and-seat-contracts.md) ([implementation plan](design/closed-loop-drain-and-seat-contracts-plan.md)). Admit only the named checker, recovery, seat, benchmark and replay items and their eligible attached work.
 
 ## Milestone 1 — Finish Ticket Zero
 
