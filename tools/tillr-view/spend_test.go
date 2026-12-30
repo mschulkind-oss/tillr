@@ -73,3 +73,11 @@ func TestPassSpendSeparatesInheritedCostAndPrintsMissingCounts(t *testing.T) {
 		t.Fatal("spend line is not measurement-only")
 	}
 }
+
+func TestPassSpendPrintsUnknownDifferentlyFromMeasuredZero(t *testing.T) {
+	unknown := (passSpend{Runs: 1, Unreported: 1, TokensUnreported: 1, CostUnreported: 1}).String()
+	zero := (passSpend{Runs: 1}).String()
+	if !strings.HasPrefix(unknown, "cost unknown, tokens unknown") || !strings.HasPrefix(zero, "$0.000000, 0 tokens") {
+		t.Fatalf("unknown: %s; measured zero: %s", unknown, zero)
+	}
+}

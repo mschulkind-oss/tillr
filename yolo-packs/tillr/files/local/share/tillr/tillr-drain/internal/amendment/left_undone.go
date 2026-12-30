@@ -1,6 +1,7 @@
 package amendment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -324,7 +326,12 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 	}
 	if len(answerRaw) > 0 {
 		var payload LeftUndoneAnswerPayload
-		if err := json.Unmarshal(answerRaw, &payload); err != nil {
+		if err := run.ValidateEndingJSON(answerRaw); err != nil {
+			return LeftUndoneDesignResult{Kind: LeftUndoneSettleMalformed, ErrorReason: leftUndoneAnswerError("malformed %s: %v", LeftUndoneAnswerFile, err)}
+		}
+		dec := json.NewDecoder(bytes.NewReader(answerRaw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&payload); err != nil {
 			return LeftUndoneDesignResult{
 				Kind:        LeftUndoneSettleMalformed,
 				ErrorReason: leftUndoneAnswerError("malformed %s: %v", LeftUndoneAnswerFile, err),
@@ -360,6 +367,9 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 					ErrorReason: leftUndoneAnswerError("invalid left-undone status %q for %s (allowed: stands, rejected, owner)", ans.Status, ans.EntryID),
 				}
 			}
+			if _, duplicate := byID[ans.EntryID]; duplicate {
+				return LeftUndoneDesignResult{Kind: LeftUndoneSettleMalformed, ErrorReason: leftUndoneAnswerError("duplicate answer for entry %s", ans.EntryID)}
+			}
 			byID[ans.EntryID] = ans
 		}
 		for _, p := range pending {
@@ -369,6 +379,9 @@ func ParseLeftUndoneDesignAnswerWithSplit(answerRaw, amendRaw, splitRaw []byte, 
 					ErrorReason: leftUndoneAnswerError("%s is missing an answer for pending entry %s", LeftUndoneAnswerFile, p.EntryID),
 				}
 			}
+		}
+		if len(byID) != len(pending) {
+			return LeftUndoneDesignResult{Kind: LeftUndoneSettleMalformed, ErrorReason: leftUndoneAnswerError("%s must answer exactly the pending entries", LeftUndoneAnswerFile)}
 		}
 		if hasOwner {
 			return LeftUndoneDesignResult{

@@ -26,6 +26,17 @@ The item's criteria, quoted verbatim. Every criterion maps to a verification lin
 
 1. {{CRITERION_1}}
 
+## Settled decisions - do not redesign
+
+{{SETTLED}}
+
+If this brief is wrong about the tree, name the `definition` obstacle with the evidence;
+do not invent a mechanism.
+
+## Facts carried
+
+{{FACTS}}
+
 ## Scope and boundaries
 
 Change what the work needs, and nothing the work does not need. Do not change files outside the target worktree or touch denied paths:
@@ -60,17 +71,6 @@ These are seats tillr runs as nodes; a worker cannot start one.
 
 Give mechanical searching, editing and checking to the cheaper sub-agents your own harness offers.
 Your harness's configuration chooses those sub-agents' models; tillr's policy does not.
-
-## Settled decisions - do not redesign
-
-{{SETTLED}}
-
-If this brief is wrong about the tree, name the `definition` obstacle with the evidence;
-do not invent a mechanism.
-
-## Facts carried
-
-{{FACTS}}
 
 ## Method
 

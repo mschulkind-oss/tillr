@@ -426,6 +426,22 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 						continue
 					}
 				}
+				if footer := footerResult(extractAssistantText(resp.Content)); footer == "done" || footer == "no_change" || footer == "blocked" {
+					if err := validateEndingOutputs(endingCfg, footer != "blocked"); err != nil {
+						limit := cfg.MaxKeepGoingNudges
+						if limit <= 0 {
+							limit = defaultMaxKeepGoingNudges
+						}
+						if nudges >= limit {
+							return ExitFailed
+						}
+						nudges++
+						if err := sess.AppendMessage(Message{Role: RoleUser, Content: []ContentBlock{{Type: BlockText, Text: err.Error()}}}); err != nil {
+							return ExitFailed
+						}
+						continue
+					}
+				}
 				if nudge, ok := keepGoingNudge(endingCfg, stopReason, extractAssistantText(resp.Content), nudges, cfg.MaxKeepGoingNudges); ok {
 					nudges++
 					_ = emit.emit(map[string]any{
@@ -706,6 +722,11 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 	const prog = "native-agent"
 	fs := flag.NewFlagSet("tillr-run "+prog, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: tillr-run native-agent [flags]")
+		fmt.Fprintln(stderr, "Ending tools check staged JSON and allow only effective filer criterion IDs in left_undone. Use an exact saved request quote when no filer criterion applies. Correct validation errors in the same session.")
+		fs.PrintDefaults()
+	}
 	backend := fs.String("backend", "", "the backend name from staging")
 	model := fs.String("model", "", "the model id from staging")
 	effort := fs.String("effort", "", "the reasoning effort tier")

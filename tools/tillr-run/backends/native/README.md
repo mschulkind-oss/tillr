@@ -47,3 +47,12 @@ run-native --backend native --model ID [--effort LEVEL]
   slice 5. Until then, `native-agent` refuses when `TILLR_NATIVE_MOCK_URL` is
   unset, and accepts only a loopback `http://127.0.0.1` / `http://[::1]` /
   `http://localhost` mock endpoint for offline tests.
+
+### Correcting an ending before exit
+
+`land` checks required JSON outputs and validates `left_undone` before parking.
+A request with no filer criteria can still report unfinished work: copy an exact
+quote from the saved request words and omit `criterion_id`. Standard criteria
+such as `c1` are not filer criteria. A validation error is returned to the same
+session so the agent can correct it without discarding the answer or commit.
+The drain validates those files again before it records a handoff.

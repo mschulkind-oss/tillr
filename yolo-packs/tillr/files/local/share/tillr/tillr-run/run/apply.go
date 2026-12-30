@@ -478,6 +478,29 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		payload.EndingCallFailed = len(stamps) > 0
 		payload.EndingCallFailures24h = endingCallFailuresWithin24h(stamps)
 	}
+	// The usage event is appended first, so the row's event_seq still names the event
+	// that last wrote it: Apply's finish event is the final write.
+	var recorded bool
+	if payload.Backend != "command" && payload.State != StatePaused {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, payload.RunID, UsageKind).Scan(&recorded); err != nil {
+			return record.Envelope{}, err
+		}
+	}
+	if payload.Backend != "command" && payload.State != StatePaused && !recorded {
+		body, err := json.Marshal(UsageObservation{RunID: payload.RunID, Backend: payload.Backend, Usage: payload.Usage, Error: payload.SpendNote})
+		if err != nil {
+			return record.Envelope{}, Internalf("encoding the usage note for %q: %v", payload.RunID, err)
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       UsageKind,
+			ObjectType: "run",
+			ObjectID:   &payload.RunID,
+			Payload:    body,
+			At:         env.CreatedAt,
+		}); err != nil {
+			return record.Envelope{}, Internalf("appending the %s event: %v", UsageKind, err)
+		}
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the finish event: %v", err)

@@ -1587,8 +1587,8 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 	} else if !os.IsNotExist(err) {
 		return usage, "reading usage details: " + err.Error()
 	}
-	if runErr != nil && usage == nil {
-		return nil, "the extractor answered " + runErr.Error() + " and its report carries no spend"
+	if runErr != nil {
+		return usage, "the extractor answered " + runErr.Error()
 	}
 	if usage == nil {
 		return nil, "the backend report carries no spend measurement"
@@ -1895,6 +1895,7 @@ func appendResume(ctx context.Context, tx *store.Tx, req Request, laneID, sessio
 // that describe it. The lane's release is part of that transaction (Apply writes it), so
 // the record that says a run finished is the record that frees its lane.
 func writeTerminal(ctx context.Context, s *store.Store, payload Record, at time.Time, usageNote string) (record.Envelope, error) {
+	payload.SpendNote = usageNote
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the run record: %v", err)
@@ -1911,23 +1912,6 @@ func writeTerminal(ctx context.Context, s *store.Store, payload Record, at time.
 	var stored record.Envelope
 	err = waitBusy(ctx, func() error {
 		return s.WriteTx(ctx, func(tx *store.Tx) error {
-			// The usage event is appended first, so the row's event_seq still names the event
-			// that last wrote it: Apply's finish event is the final write.
-			if usageNote != "" {
-				body, err := json.Marshal(map[string]string{"run_id": payload.RunID, "backend": payload.Backend, "error": usageNote})
-				if err != nil {
-					return Internalf("encoding the usage note for %q: %v", payload.RunID, err)
-				}
-				if _, err := tx.Append(event.Event{
-					Kind:       UsageKind,
-					ObjectType: "run",
-					ObjectID:   &payload.RunID,
-					Payload:    body,
-					At:         at.UTC(),
-				}); err != nil {
-					return Internalf("appending the %s event: %v", UsageKind, err)
-				}
-			}
 			var err error
 			stored, err = Apply(ctx, tx, env)
 			return err

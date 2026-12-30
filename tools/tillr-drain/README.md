@@ -1766,3 +1766,23 @@ failure. The gate check `go-shard-helpers-test` runs
 `(cd tools/tillr-drain && go run ./cmd/cache-test --run TestTheComposedPipelineRunsEndToEndOnAFixture)`,
 the case that builds every sibling; without `--run` the program repeats the whole suite for
 each sibling.
+
+### Effective briefs and handoff evidence
+
+Use the effective instructions at the start of a filed-request brief. Amendments
+and recorded rulings take precedence over the saved request words, which remain
+at the end so a worker can quote them exactly. In `LEFT-UNDONE`, name an effective
+filer criterion or copy a request quote. When the request has no filer criteria,
+use the quote alone.
+
+The drain keeps a design answer and its candidate when settlement cannot validate
+the output. A held answer does not advance the work. When a design amendment
+stands, the drain records the amendment, the per-entry answers, and the next
+workflow step in one transaction. Replaying that settlement does not advance it
+again.
+
+`run.usage` records the first non-paused finish for an attributable run. A null
+measurement means the adapter did not report it; a reported zero stays zero.
+The run row carries current totals after any continuation. Read those rows for
+current usage rather than summing finish events. Item and pass views identify
+unpriced runs alongside the known total.

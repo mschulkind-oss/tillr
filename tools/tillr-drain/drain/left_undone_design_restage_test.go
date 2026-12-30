@@ -32,11 +32,11 @@ func shippedWorkflow(t *testing.T, name string) *Workflow {
 	return wf
 }
 
-// TestLeftUndoneDesignCommitSurvivesBuildRestage reproduces a build run that files left_undone
+// TestPilotEffectiveHandoff reproduces a build run that files left_undone
 // (other-seat) on a filed request, then a design run that commits its amended receipt. The next
 // workflow stage must retain that commit even when dispatch did not record a pending candidate and
 // the amendment does not request a candidate change.
-func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
+func TestPilotEffectiveHandoff(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name                    string
@@ -131,6 +131,34 @@ func TestLeftUndoneDesignCommitSurvivesBuildRestage(t *testing.T) {
 			if out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &res); out.err != nil {
 				t.Fatalf("settleLeftUndoneRun error = %v", out.err)
 			}
+			// Crash after the committed handoff but before the next actor consumes it.
+			// Reopen the drain/store twice and replay the old examination both times.
+			for range 2 {
+				next, err := NewLoop(l.cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l = next
+				if out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &res); out.err != nil || out.stop != "" {
+					t.Fatalf("replayed settlement: %+v", out)
+				}
+			}
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				var wakes int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE object_type='run' AND object_id=? AND kind=?`, d.RunRequest.RunID, nodeAdvancedKind).Scan(&wakes); err != nil {
+					return err
+				}
+				if wakes != 1 {
+					t.Fatalf("got %d wake events, want one", wakes)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(durableDir, amendmentStatementFile)); err != nil || string(raw) != string(stmt) {
+				t.Fatalf("committed answer bytes not retained: %s (%v)", raw, err)
+			}
+
 			if got := runGit(t, f.root, "rev-parse", pinRef(workRunID)); got != head {
 				t.Fatalf("original build run pin moved from %s to %s", head, got)
 			}

@@ -285,7 +285,7 @@ func TestWorkThenJudgeLeftUndoneOtherSeatDesignHandoff(t *testing.T) {
 		return f, l, itemID, d, head
 	}
 
-	t.Run("unlanded docs amendment claim is refused without advancing to judge", func(t *testing.T) {
+	t.Run("unlanded docs amendment holds the answer without advancing to judge", func(t *testing.T) {
 		f, l, itemID, d, _ := setupOtherSeat(t, "run-wtj-unlanded")
 		durableDir := run.DurableDir(l.laneDirPath("lane-1"), d.RunRequest.RunID)
 		if err := os.MkdirAll(durableDir, 0o755); err != nil {
@@ -309,8 +309,8 @@ func TestWorkThenJudgeLeftUndoneOtherSeatDesignHandoff(t *testing.T) {
 		if out.err != nil {
 			t.Fatalf("settleLeftUndoneRun error = %v", out.err)
 		}
-		if res.RefusedSteps[RefusalNodeOutput] != 1 {
-			t.Fatalf("RefusedSteps = %+v, want 1 %s", res.RefusedSteps, RefusalNodeOutput)
+		if res.Rejected != 0 {
+			t.Fatalf("output fault counted as a refused try: %+v", res.RefusedSteps)
 		}
 		if err := l.readStore(ctx, func(r *store.Reader) error {
 			ams, err := item.Amendments(r, itemID)
@@ -331,14 +331,12 @@ func TestWorkThenJudgeLeftUndoneOtherSeatDesignHandoff(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Must still route to design (never judge, never run-link-missing).
-		dNext := decisionFor(t, l, itemID).decision
-		if dNext.Action != ActionDispatch || dNext.Reason != ReasonLeftUndoneDesign {
-			t.Fatalf("next decision = %+v, want %s dispatch", dNext, ReasonLeftUndoneDesign)
+		if next := decisionFor(t, l, itemID).decision; next.Action != ActionHold || next.Reason != ReasonSettleFailed || next.Attempt != d.Attempt {
+			t.Fatalf("next decision = %+v, want settlement hold on attempt %d", next, d.Attempt)
 		}
 	})
 
-	t.Run("design exit 0 without output records node-output-missing instead of run-link-missing", func(t *testing.T) {
+	t.Run("design exit 0 without output holds settlement rather than charging a try", func(t *testing.T) {
 		f, l, itemID, d, _ := setupOtherSeat(t, "run-wtj-empty")
 		stamp := l.cfg.Now().Format(time.RFC3339)
 		rec := run.Record{RunID: d.RunRequest.RunID, ItemID: itemID, LaneID: "lane-1", Backend: "designer", State: run.StateExited, ExitCode: intPtr(0), StartedAt: stamp, FinishedAt: stamp, EndCause: run.EndNormalExit}
@@ -349,24 +347,11 @@ func TestWorkThenJudgeLeftUndoneOtherSeatDesignHandoff(t *testing.T) {
 		if out.err != nil {
 			t.Fatalf("settleLeftUndoneRun error = %v", out.err)
 		}
-		if res.RefusedSteps[RefusalNodeOutput] != 1 {
-			t.Fatalf("RefusedSteps = %+v, want 1 %s", res.RefusedSteps, RefusalNodeOutput)
+		if res.Rejected != 0 {
+			t.Fatalf("output fault counted as a refused try: %+v", res.RefusedSteps)
 		}
-		if err := l.readStore(ctx, func(r *store.Reader) error {
-			var step string
-			if err := r.QueryRow(`SELECT json_extract(payload,'$.step') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, d.RunRequest.RunID).Scan(&step); err != nil {
-				return err
-			}
-			if step != RefusalNodeOutput {
-				t.Fatalf("refusal step = %q, want %s", step, RefusalNodeOutput)
-			}
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		dNext := decisionFor(t, l, itemID).decision
-		if dNext.Action == ActionHold && strings.Contains(dNext.Reason, "run-link-missing") {
-			t.Fatalf("expected non-run-link-missing decision, got %+v", dNext)
+		if next := decisionFor(t, l, itemID).decision; next.Action != ActionHold || next.Reason != ReasonSettleFailed || next.Attempt != d.Attempt {
+			t.Fatalf("next decision = %+v, want settlement hold on attempt %d", next, d.Attempt)
 		}
 	})
 

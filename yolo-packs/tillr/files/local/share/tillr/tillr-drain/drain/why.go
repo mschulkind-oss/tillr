@@ -2158,6 +2158,17 @@ func whyInternal(r *store.Reader, tick Pass, policy *Policy, questions QuestionS
 				row.Why = note
 			}
 		}
+		if namedItem != "" {
+			var filedAt sql.NullInt64
+			if err := r.QueryRow(`SELECT MIN(ts) FROM events WHERE object_type='item' AND object_id=? AND kind=?`, it.ItemID, item.RecordKind).Scan(&filedAt); err != nil {
+				return answer, readFailure(err)
+			}
+			if filedAt.Valid {
+				now, _ := tick.At()
+				seconds := max(int64(0), (now.UnixMilli()-filedAt.Int64)/1000)
+				row.AgeSeconds = &seconds
+			}
+		}
 		row.Spend = spends[it.ItemID]
 		linkedAlerts, err := watchlinks.LinkedAlertsForItem(r, it.ItemID)
 		if err != nil {

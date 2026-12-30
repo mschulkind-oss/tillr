@@ -1315,7 +1315,46 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			leftUndone = lu
 		}
 	}
+	if !l.nonLanding && effectiveAccess == "write" && len(leftUndone) > 0 && formatResumePrompt != nil && !offered && stage.Kind == "agent" {
+		reprompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, d.ItemID, leftUndone)
+		if err != nil {
+			return true, err
+		}
+		if reprompt != "" {
+			if !rec.Resumed && d.RunRequest != nil {
+				rec.Resumed, err = l.continuationStarted(ctx, *d.RunRequest)
+				if err != nil {
+					return true, err
+				}
+			}
+			if !rec.Resumed {
+				*formatResumePrompt = reprompt
+				return true, nil
+			}
+		}
+	}
 	if !l.nonLanding && effectiveAccess == "write" && head == nodeBase && len(leftUndone) > 0 {
+		var validationErr error
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			validationErr = item.ValidateLeftUndoneEntries(r, d.ItemID, leftUndone)
+			return nil
+		}); err != nil {
+			return true, err
+		}
+		if validationErr != nil {
+			if !isStatementRejection(validationErr) {
+				return true, validationErr
+			}
+			step, detail := leftUndoneRecordRefusal(validationErr)
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}
+			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+				return true, err
+			}
+			if err := l.refuse(ctx, c, result, step); err != nil {
+				return true, err
+			}
+			return true, l.markExamined(ctx, d)
+		}
 		crit, ev := leftUndoneAsObstacle(leftUndone)
 		obs := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"CRITERIA": crit, "EVIDENCE": ev}}
 		if err := l.reportedBlock(ctx, d, formatObstacleReport(obs)); err != nil {
@@ -1972,6 +2011,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				return true, nil
 			}
 		}
+		if stage.Seat == "design" {
+			return true, l.holdInvalidDesignOutput(ctx, d, rec, target, base, head, outputErr.Error())
+		}
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
 		}
@@ -2067,6 +2109,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 	}
+	if !l.nonLanding && isConflictAnswerNode(d, "answer") {
+		if held, err := l.validateConflictAnswerOutput(ctx, d, rec, target, base, head); held || err != nil {
+			return true, err
+		}
+	}
 	if err := l.acceptNodeSettlementWithExtras(ctx, &d, artifacts, delivery, plannerFlaw); err != nil {
 		var flawErr plannerFlawCallError
 		if errors.As(err, &flawErr) {
@@ -2084,24 +2131,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		return true, err
 	}
-	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && len(leftUndone) > 0 && formatResumePrompt != nil && !offered && stage.Kind == "agent" {
-		reprompt, err := leftundonequote.Reprompt(ctx, l.cfg.Store, d.ItemID, leftUndone)
-		if err != nil {
-			return true, err
-		}
-		if reprompt != "" {
-			if !rec.Resumed && d.RunRequest != nil {
-				rec.Resumed, err = l.continuationStarted(ctx, *d.RunRequest)
-				if err != nil {
-					return true, err
-				}
-			}
-			if !rec.Resumed {
-				*formatResumePrompt = reprompt
-				return true, nil
-			}
-		}
-	}
+
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase && !isParallelWriterDecision(d) {
 		if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
 			return true, err
@@ -2909,50 +2939,56 @@ func (l *Loop) validateConflictCheckVerdict(ctx context.Context, target, base, h
 	})
 }
 
-func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, rec run.Record, target, base, head string, result *LoopResult) (bool, error) {
-	triage := d.BlockConflict.TriageVersion != ""
-	if !triage && d.BlockConflict.BodyRef == "" {
-		amendRaw, splitRaw := l.readRewriteAnswerFiles(d.LaneID, rec.RunID)
-		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
-			if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
-				ItemID:      d.ItemID,
-				DesignRunID: rec.RunID,
-				Statement:   ans.Raw,
-				At:          l.cfg.Now().UTC(),
-			}); valErr != nil {
-				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
-					return true, err
-				}
-				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "amendment statement", valErr.Error()); refErr != nil {
-					return true, refErr
-				}
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, valErr.Error()); stop != "" {
-					return true, retainedAfter(d.LaneID, stop)
-				}
-				return true, l.markExamined(ctx, d)
-			}
-		}
-		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleSplit {
-			if valErr := validateObstacleSplit(ctx, l.cfg.Store, d.ItemID, ans.Raw, l.cfg.Now().UTC()); valErr != nil {
-				if !isStatementRejection(valErr) {
-					return true, valErr
-				}
-				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
-					return true, err
-				}
-				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "split statement", valErr.Error()); refErr != nil {
-					return true, refErr
-				}
-				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, valErr.Error()); stop != "" {
-					return true, retainedAfter(d.LaneID, stop)
-				}
-				return true, l.markExamined(ctx, d)
-			}
-		}
-		if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
-			return true, err
+func (l *Loop) holdInvalidDesignOutput(ctx context.Context, d Decision, rec run.Record, target, base, head, detail string) error {
+	if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
+		return err
+	}
+	if !l.nonLanding && head != "" && d.LaneID != "" {
+		if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
+			return err
 		}
 	}
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, BaseSHA: base, HeadSHA: head, Worktree: target}
+	if err := l.holdItemFault(ctx, c, ReasonSettleFailed, detail); err != nil {
+		return err
+	}
+	if d.Workflow != nil {
+		if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+			return err
+		}
+	}
+	return l.markExamined(ctx, d)
+}
+
+func (l *Loop) validateConflictAnswerOutput(ctx context.Context, d Decision, rec run.Record, target, base, head string) (bool, error) {
+	if d.BlockConflict.TriageVersion != "" || d.BlockConflict.BodyRef != "" {
+		return false, nil
+	}
+	if err := l.captureDesignStatements(d.LaneID, rec.RunID); err != nil {
+		return true, err
+	}
+	amendRaw, splitRaw := l.readRewriteAnswerFiles(d.LaneID, rec.RunID)
+	var valErr error
+	if len(amendRaw) > 0 && len(splitRaw) > 0 {
+		return true, l.holdInvalidDesignOutput(ctx, d, rec, target, base, head, "submit either an amendment or a split, not both")
+	}
+	switch ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind {
+	case amendmentSettleAmended:
+		valErr = validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{ItemID: d.ItemID, DesignRunID: rec.RunID, Statement: ans.Raw, At: l.cfg.Now().UTC()})
+	case amendmentSettleSplit:
+		valErr = validateObstacleSplit(ctx, l.cfg.Store, d.ItemID, ans.Raw, l.cfg.Now().UTC())
+	}
+	if valErr == nil {
+		return false, nil
+	}
+	if !isStatementRejection(valErr) {
+		return true, valErr
+	}
+	return true, l.holdInvalidDesignOutput(ctx, d, rec, target, base, head, valErr.Error())
+}
+
+func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, rec run.Record, target, base, head string, result *LoopResult) (bool, error) {
+	triage := d.BlockConflict.TriageVersion != ""
 	ref, err := l.blockReference(ctx, d.ItemID)
 	if err != nil {
 		return true, err

@@ -8,6 +8,7 @@ function Kinds({ model }: { model: ModelUsage }) {
 }
 export function UsageSummary({ usage }: { usage?: UsageSum }) {
   return <div aria-label="Usage sum"><p>{usage?.lower_bound ? "≥ " : ""}{number(usage?.tokens)} tokens · {usage?.unrecorded_runs ?? "unknown"} unrecorded runs</p>
+    {usage?.cost_unrecorded_runs != null ? <p>Spend: {usage.cost_usd == null ? "unknown" : `${usage.cost_unrecorded_runs > 0 ? "≥ " : ""}$${usage.cost_usd.toFixed(6)}`} · {usage.cost_unrecorded_runs} unpriced runs</p> : null}
     <details><summary>Usage by model and backend</summary>{usage?.models.length ? <ul>{usage.models.map((model, i) => <Kinds key={i} model={model} />)}</ul> : <p>Model breakdown unrecorded.</p>}</details></div>;
 }
 export function RunUsageFigures({ usage }: { usage?: RunUsage }) {

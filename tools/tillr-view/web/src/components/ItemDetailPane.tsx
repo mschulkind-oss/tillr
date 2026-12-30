@@ -619,6 +619,8 @@ export function ItemDetailPane({
           </header>
 
           <Facts detail={detail} latestRun={latestRun} updatedAtMs={updatedAtMs} />
+          <p>Queue rank: {detail.place ?? "unranked"} · Age: {detail.age_seconds == null ? "unknown" : `${Math.floor(detail.age_seconds / 60)} min`} · Attempts shown: {item.attempts?.length ?? 0}</p>
+          {item.mover ? <p>Next action: {item.mover}</p> : null}
 
           {state === "blocked" ? (
             <>

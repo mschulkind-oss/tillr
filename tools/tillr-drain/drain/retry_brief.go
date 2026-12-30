@@ -643,6 +643,25 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 	}
 
 	var b strings.Builder
+	seenRulings := map[string]bool{}
+	for i := len(conflictOrder) - 1; i >= 0; i-- {
+		for _, ruling := range conflictByID[conflictOrder[i]].CitedDecisions {
+			if seenRulings[ruling.ID] {
+				continue
+			}
+			if len(seenRulings) == 0 {
+				b.WriteString("\n## Applicable rulings cited in this item's conflicts\n")
+			}
+			seenRulings[ruling.ID] = true
+			fmt.Fprintf(&b, "\n- **%s** (%s):\n%s\n", ruling.ID, ruling.Source, quoteBriefLines(ruling.Summary))
+		}
+	}
+	if len(itemDecisions) > 0 {
+		b.WriteString("\n## Recorded item rulings\n")
+		for _, dec := range itemDecisions {
+			fmt.Fprintf(&b, "\n- **%s** (by %s):\n%s\n", dec.DecisionID, dec.DecidedBy, quoteBriefLines(dec.Text))
+		}
+	}
 	if len(answered) > 0 {
 		b.WriteString("\n## Answered owner questions\n\n")
 		b.WriteString("Do not ask an answered question again; build from each recorded answer below.\n")
@@ -669,7 +688,7 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 	}
 	if leftUndoneInvalid {
 		b.WriteString("\n## Left-undone guardrail\n\n")
-		b.WriteString("Standard criteria cannot be listed in `LEFT-UNDONE` / `left_undone`. Omit `LEFT-UNDONE` / `left_undone` unless a live-run criterion genuinely applies.\n")
+		b.WriteString("Standard criteria cannot be listed in `LEFT-UNDONE` / `left_undone`. Use a saved request quote alone when no filer criterion applies.\n")
 	}
 	if detail := strings.TrimSpace(latestJudgeFindings.Detail); detail != "" {
 		b.WriteString("\n## Latest judge findings\n\n")

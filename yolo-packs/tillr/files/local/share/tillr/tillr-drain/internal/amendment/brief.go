@@ -107,7 +107,16 @@ func FormatWorkerAmendmentSection(ams []item.Amendment, reps map[string][]item.C
 	if len(ams) == 0 {
 		return ""
 	}
-	return formatAmendmentBody(ams[0], reps[ams[0].AmendmentID], false)
+	var b strings.Builder
+	b.WriteString("\nFollow the newest amendment where readings overlap. Earlier amendments still apply where not superseded.\n")
+	for i, am := range ams {
+		body := formatAmendmentBody(am, reps[am.AmendmentID], false)
+		if i > 0 {
+			body = strings.Replace(body, "## Current amendment", "## Earlier amendment", 1)
+		}
+		b.WriteString(body)
+	}
+	return b.String()
 }
 
 // FormatVerifierAmendmentSection renders the current amendment and every replaced

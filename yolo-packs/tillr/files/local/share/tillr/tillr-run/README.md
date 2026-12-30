@@ -423,3 +423,15 @@ exclude pairs identified by the correction events.
 
 `go test ./...` in this directory builds the binary and drives the faces against scratch
 lane roots and stub backends; the run package's own suite pins the schema and the mapping.
+
+### Usage and ending validation
+
+The native ending tools check staged JSON before parking. For `left_undone`, use
+an effective filer criterion ID or copy an exact quote from the saved request.
+When the tool refuses an ending, correct the output and call it again in the same
+session. See the [native adapter contract](backends/native/README.md).
+
+Each attributable run records one `run.usage` observation at its first non-paused
+finish, whether it succeeded, failed, or was reclaimed. Unreported measurements
+are null or absent, while measured zeros stay zero. The run row carries the
+current totals when a session continues after that finish.

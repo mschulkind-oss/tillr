@@ -1564,3 +1564,69 @@ func TestNativeLoopTrunkOverlapNoticeOnce(t *testing.T) {
 		t.Fatalf("unexpected trunk-overlap-ack.json: ok=%v err=%v ack=%+v", ok, err, ack)
 	}
 }
+
+func TestPilotEffectiveHandoff(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	durable := filepath.Join(root, "durable")
+	for _, dir := range []string{work, durable} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := initGitWorktree(t, work)
+	head := commitChange(t, work, "fixture.txt", "smaller fixture\n", "reduce fixture cost")
+	brief := filepath.Join(root, "brief.md")
+	words := "Measure total suite CPU. Reduce fixtures."
+	write(brief, fmt.Sprintf("## Saved request words (verbatim; %d bytes)\n%s", len(words), words))
+	write(filepath.Join(durable, run.EndingValidationFile), `{"left_undone_criterion_ids":[],"json_outputs":["answer"]}`)
+	answerPath := filepath.Join(root, "answer")
+	bad := `{"answer":"use the amended scope","answer":"use stale scope"}`
+	write(answerPath, bad)
+	landing := func(id, field string) native.TurnResponse {
+		return native.TurnResponse{ID: id, StopReason: native.StopToolUse, Content: []native.ContentBlock{{
+			Type: native.BlockToolUse, Name: "land", ID: id,
+			Input: json.RawMessage(`{"left_undone":[{` + field + `,"reason":"other-seat","evidence":"R-DFD1 assigns the measurement separately"}]}`),
+		}}}
+	}
+	turn := 0
+	prov := &funcProvider{fn: func(_ context.Context, req native.TurnRequest) (native.TurnResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return landing("bad-schema", `"quote":"Measure total suite CPU."`), nil
+		case 2:
+			last := req.Messages[len(req.Messages)-1].Content[0]
+			if !last.IsError || !strings.Contains(last.Content, "duplicate key") {
+				t.Fatalf("expected in-session validation error: %+v", last)
+			}
+			if raw, err := os.ReadFile(answerPath); err != nil || string(raw) != bad {
+				t.Fatalf("raw answer lost: %q, %v", raw, err)
+			}
+			write(answerPath, `{"answer":"use the amended scope"}`)
+			return landing("standard-criterion", `"criterion_id":"c1"`), nil
+		case 3:
+			last := req.Messages[len(req.Messages)-1].Content[0]
+			if !last.IsError || !strings.Contains(last.Content, "not an effective filer criterion") {
+				t.Fatalf("expected c1 refusal in-session: %+v", last)
+			}
+			return landing("quote-only", `"quote":"Measure total suite CPU."`), nil
+		default:
+			t.Fatalf("unexpected extra turn %d", turn)
+			return native.TurnResponse{}, nil
+		}
+	}}
+	var out bytes.Buffer
+	if code := native.Run(context.Background(), native.Config{Backend: "native", Model: "mock/test", SessionID: "11111111-1111-4111-8111-111111111111", ArtifactDir: root, WorkDir: work, DurableDir: durable, ArtifactsDir: root, BaseSHA: base, BriefPath: brief, EndingCapability: run.EndingCallSuspends, SessionMode: "new"}, prov, noopExec{}, &out); code != native.ExitOK || turn != 3 {
+		t.Fatalf("exit %d after %d turns: %s", code, turn, &out)
+	}
+	if offer, err := os.ReadFile(filepath.Join(durable, "landing-offer.json")); err != nil || !bytes.Contains(offer, []byte(head)) || !bytes.Contains(offer, []byte("Measure total suite CPU.")) || !bytes.Contains(offer, []byte("quote-only")) {
+		t.Fatalf("offer did not preserve candidate and quote: %s (%v)", offer, err)
+	}
+}

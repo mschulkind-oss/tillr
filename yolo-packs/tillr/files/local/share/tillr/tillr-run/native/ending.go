@@ -107,7 +107,7 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 	if ec.CallSuspends() && !ec.ReadOnly {
 		defs = append(defs, ToolDef{
 			Name:        toolLand,
-			Description: "Offer the commit at HEAD for landing, suspending this run until the gate answers.",
+			Description: "Offer the commit at HEAD for landing. Required JSON must validate before parking. In left_undone, copy a saved request quote or use an effective filer criterion ID; never use a standard criterion.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"left_undone":{"type":"array","description":"Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.","items":{"type":"object","properties":{"quote":{"type":"string"},"criterion_id":{"type":"string"},"reason":{"type":"string","enum":["other-seat","tree-does-not-establish","tree-contradicts","ruling-forbids"]},"evidence":{"type":"string"}},"required":["reason","evidence"],"additionalProperties":false}},"outside_work":{"type":"array","description":"Optional list of outside-work defects discovered while working (surface-and-continue).","items":{"type":"object","properties":{"title":{"type":"string"},"words":{"type":"string"},"cause_key":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"seat":{"type":"string","enum":["build","design"]}},"required":["title","words"],"additionalProperties":false}},"flake_claims":{"type":"array","description":"Optional list of failing tests judged unrelated to this change, with evidence for flake quarantine.","items":{"type":"object","properties":{"selector":{"type":"string"},"evidence":{"type":"string"},"output":{"type":"string"}},"required":["selector","evidence"],"additionalProperties":false}},"working_methods":{"type":"array","description":"Optional list of up to 3 reusable working methods discovered during this run (repository terms only; no item or run IDs).","items":{"type":"object","properties":{"method_key":{"type":"string"},"summary":{"type":"string"},"commands":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}},"symptom":{"type":"string"},"recipe":{"type":"string"},"retire_when":{"type":"string"}},"required":["method_key","summary","commands","recipe","retire_when"],"additionalProperties":false}}},"additionalProperties":false}`),
 		})
 		defs = append(defs, ToolDef{
@@ -156,6 +156,9 @@ func mergeEndingToolDefinitions(base []ToolDef, ec endingConfig) []ToolDef {
 func decodeToolInputMap(raw json.RawMessage) (map[string]any, error) {
 	if len(raw) == 0 {
 		return map[string]any{}, nil
+	}
+	if err := run.ValidateEndingJSON(raw); err != nil {
+		return nil, fmt.Errorf("invalid arguments: %w", err)
 	}
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -228,6 +231,16 @@ func executeEndingTool(ec endingConfig, sess *Session, call ContentBlock, batche
 		return fmt.Sprintf("%s: %v", call.Name, err), true, false
 	}
 
+	if call.Name == toolLand || call.Name == toolNoChange {
+		if err := validateEndingOutputs(ec, true); err != nil {
+			return err.Error(), true, false
+		}
+	}
+	if call.Name == toolLand {
+		if err := validateEndingCriterionIDs(ec, input["left_undone"]); err != nil {
+			return err.Error(), true, false
+		}
+	}
 	if !ec.CallSuspends() {
 		text, footerErr := executeFooterEndingTool(ec, call.Name, input)
 		return text, footerErr, false
@@ -323,6 +336,96 @@ func executeEndingTool(ec endingConfig, sess *Session, call ContentBlock, batche
 		}
 	}
 	return "", false, true
+}
+
+func readEndingValidation(ec endingConfig) (run.EndingValidation, error) {
+	var contract run.EndingValidation
+	if ec.DurableDir == "" {
+		return contract, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(ec.DurableDir, run.EndingValidationFile))
+	if os.IsNotExist(err) {
+		return contract, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &contract)
+	}
+	return contract, err
+}
+
+func validateEndingCriterionIDs(ec endingConfig, raw any) error {
+	contract, err := readEndingValidation(ec)
+	if err != nil {
+		return err
+	}
+	if raw == nil {
+		return nil
+	}
+	entries, ok := raw.([]any)
+	if !ok {
+		return fmt.Errorf("left_undone must be an array")
+	}
+	for i, entry := range entries {
+		fields, ok := entry.(map[string]any)
+		if !ok {
+			return fmt.Errorf("left_undone[%d] must be an object", i)
+		}
+		for name, value := range fields {
+			if !slices.Contains([]string{"quote", "criterion_id", "reason", "evidence"}, name) {
+				return fmt.Errorf("left_undone[%d] has unknown field %q", i, name)
+			}
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("left_undone[%d].%s must be a string", i, name)
+			}
+		}
+		id, _ := fields["criterion_id"].(string)
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if slices.Contains([]string{"c1", "c2", "c3", "c4"}, id) || (contract.LeftUndoneCriterionIDs != nil && !slices.Contains(contract.LeftUndoneCriterionIDs, id)) {
+			return fmt.Errorf("left_undone[%d].criterion_id %q is not an effective filer criterion; use a saved request quote alone when none applies", i, id)
+		}
+	}
+	return nil
+}
+
+func validateEndingOutputs(ec endingConfig, required bool) error {
+	contract, err := readEndingValidation(ec)
+	if err != nil {
+		return err
+	}
+	if required {
+		for _, name := range contract.JSONOutputs {
+			if err := validateEndingJSONFile(filepath.Join(ec.ArtifactsDir, name), true); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range contract.OptionalDurableJSON {
+		if err := validateEndingJSONFile(filepath.Join(ec.DurableDir, name), false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateEndingJSONFile(path string, required bool) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) && !required {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("write the required JSON output to %s before ending", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := run.ValidateEndingJSON(raw); err != nil {
+		return fmt.Errorf("correct the invalid JSON in %s before ending: %w", path, err)
+	}
+	return nil
 }
 
 func executeFooterEndingTool(ec endingConfig, name string, input map[string]any) (string, bool) {

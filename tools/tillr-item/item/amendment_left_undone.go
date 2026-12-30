@@ -174,25 +174,9 @@ func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUnd
 	if err != nil {
 		return err
 	}
-	stored, err := readCriteria(r, itemID)
+	filerCriteria, err := LeftUndoneCriterionIDs(r, itemID)
 	if err != nil {
 		return err
-	}
-	filerCriteria := make(map[string]bool, len(stored))
-	standardCriteria := make(map[string]bool, len(requestCriteria))
-	for _, c := range stored {
-		standard := false
-		for i, text := range requestCriteria {
-			if c.CriterionID == fmt.Sprintf("c%d", i+1) && c.Text == text {
-				standard = true
-				break
-			}
-		}
-		if standard {
-			standardCriteria[c.CriterionID] = true
-		} else {
-			filerCriteria[c.CriterionID] = true
-		}
 	}
 	for i, e := range entries {
 		quote := e.Quote
@@ -206,11 +190,11 @@ func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUnd
 			}
 		}
 		if cid != "" {
-			if standardCriteria[cid] {
+			if isStandardLeftUndoneCriterion(cid) {
 				return Rejectionf("criterion-standard", itemID, "left_undone[%d].criterion_id %q is a standard criterion, not a filer criterion", i, cid)
 			}
-			if !filerCriteria[cid] {
-				return Rejectionf("criterion-unknown", itemID, "left_undone[%d].criterion_id %q is not a filer criterion of %q", i, cid, itemID)
+			if !slices.Contains(filerCriteria, cid) {
+				return Rejectionf("criterion-unknown", itemID, "left_undone[%d].criterion_id %q is not a filer criterion of %q (standard criteria are not eligible)", i, cid, itemID)
 			}
 		}
 		if !IsValidLeftUndoneReason(e.Reason) {
@@ -221,6 +205,30 @@ func ValidateLeftUndoneEntries(r *store.Reader, itemID string, entries []LeftUnd
 		}
 	}
 	return nil
+}
+
+func isStandardLeftUndoneCriterion(id string) bool {
+	for i := range requestCriteria {
+		if id == fmt.Sprintf("c%d", i+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// LeftUndoneCriterionIDs lists the effective filer criteria a worker may report unfinished.
+func LeftUndoneCriterionIDs(r *store.Reader, itemID string) ([]string, error) {
+	stored, err := readCriteria(r, itemID)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, c := range stored {
+		if !isStandardLeftUndoneCriterion(c.CriterionID) {
+			ids = append(ids, c.CriterionID)
+		}
+	}
+	return ids, nil
 }
 
 // RecordLeftUndone validates and records a worker's left-undone list for one candidate commit.

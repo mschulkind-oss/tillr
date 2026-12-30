@@ -126,7 +126,7 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			env, err := item.FileRequest(ctx, tx, item.RequestFiling{
 				Title:       "Request needing design clarification",
-				Words:       []byte("Clarify the API contract and implement it."),
+				Words:       []byte("Clarify the API contract and implement it. Reduce fixture cost. Measure total suite CPU."),
 				Criteria:    []string{"API contract is implemented"},
 				Workflow:    item.SingleWorkerWorkflow,
 				Ordinary:    true,
@@ -170,10 +170,30 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		runGit(t, f.root, "commit", "-qm", "docs: settle API contract")
 		head := runGit(t, f.root, "rev-parse", TrunkRef)
 		c.DesignRunID = "run-design-1"
+		c.CitedDecisions = []item.CitedDecision{{ID: "R-DFD1", Authority: "owner", Source: "docs/design/drain-test-fixture-diet.md#R-DFD1", Summary: "Keep boundary assertions and measure cold suite CPU outside the lane timeout."}}
 		if err := l.recordBlockAnswer(ctx, Candidate{ItemID: itemID, RunID: c.DesignRunID, BaseSHA: base, HeadSHA: head, BlockConflict: &c}); err != nil {
 			t.Fatal(err)
 		}
 
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			for i, reading := range []item.AmendmentReading{
+				{Quote: "Reduce fixture cost.", Reading: "Keep real boundary assertions while converting pure transitions."},
+				{Quote: "Measure total suite CPU.", Reading: "Whole-suite CPU is a separate measurement, outside this lane."},
+			} {
+				stmt, err := json.Marshal(item.AmendmentStatement{
+					Reasons:  []item.AmendmentReason{{Flaw: "F1", Evidence: "R-DFD1"}},
+					Readings: []item.AmendmentReading{reading},
+					Criteria: map[string]item.AmendmentCriterion{"c5": {Action: item.AmendActionKeep}},
+				})
+				if err != nil {
+					return err
+				}
+				if _, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{ItemID: itemID, DesignRunID: []string{"run-amend-1", "run-amend-2"}[i], Statement: stmt, At: l.cfg.Now()}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		// Next builder runs in a new session: its staged brief must carry the landed design record's path and heading.
 		p2 := decisionFor(t, l, itemID)
 		if p2.decision.Action != ActionDispatch || p2.decision.Reason != ReasonConflictAnswered || p2.decision.RunRequest.SessionTurn {
@@ -206,6 +226,15 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 			if !strings.Contains(brief, want) {
 				t.Fatalf("new builder brief missing %q:\n%s", want, brief)
 			}
+		}
+
+		for _, want := range []string{"Whole-suite CPU is a separate measurement", "Keep real boundary assertions", "**R-DFD1**", "The saved request below is provenance"} {
+			if i := strings.Index(brief, want); i < 0 || i > strings.Index(brief, "## Saved request words") {
+				t.Fatalf("effective brief missing %q before provenance:\n%s", want, brief)
+			}
+		}
+		if !strings.HasSuffix(brief, "Measure total suite CPU.") {
+			t.Fatal("original request bytes were not retained")
 		}
 
 		// If the next builder still raises the same obstacle after the design answer,

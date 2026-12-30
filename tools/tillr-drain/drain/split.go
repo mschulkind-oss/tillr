@@ -1324,7 +1324,7 @@ func (l *Loop) captureDesignStatements(lane, runID string) error {
 	}
 	durable := run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)
 	outDir := nodeOutputsDir(l.cfg.Root, runID)
-	for _, name := range []string{amendmentStatementFile, rewriteSplitFile} {
+	for _, name := range []string{amendmentStatementFile, rewriteSplitFile, leftUndoneAnswerFile} {
 		b, err := os.ReadFile(filepath.Join(durable, name))
 		if err != nil || len(strings.TrimSpace(string(b))) == 0 {
 			continue
@@ -1731,11 +1731,15 @@ func (l *Loop) readLeftUndoneAnswerFile(lane, runID string) []byte {
 
 func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time, result *LoopResult) laneOutcome {
 	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
-		if err := l.markExamined(ctx, decision); err != nil {
-			return laneOutcome{err: err}
-		}
-		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "left-undone design run failed")}
+		return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, "left-undone design run did not finish; inspect the retained answer and candidate", at, result)
 	}
+	var alreadyAdvanced bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return leftUndoneAdvanceRecorded(r, request.RunID, &alreadyAdvanced)
+	}); err != nil || alreadyAdvanced {
+		return laneOutcome{err: err}
+	}
+
 	var pending []item.LeftUndoneEntry
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var rerr error
@@ -1773,35 +1777,11 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 				return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, reason, at, result)
 			}
 		}
-		s, err := store.Open(ctx, l.cfg.Store, true)
-		if err != nil {
-			return laneOutcome{err: err}
+		var statement item.AmendmentStatement
+		if err := json.Unmarshal(ans.AmendRaw, &statement); err != nil {
+			return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, err.Error(), at, result)
 		}
-		var am item.Amendment
-		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
-			var err error
-			am, err = item.RecordAmendment(ctx, tx, item.AmendmentInput{
-				ItemID:      request.ItemID,
-				DesignRunID: request.RunID,
-				Statement:   ans.AmendRaw,
-				At:          at,
-			})
-			if err != nil {
-				return err
-			}
-			_, err = item.AnswerLeftUndone(ctx, tx, item.LeftUndoneAnswerInput{
-				ItemID:      request.ItemID,
-				DesignRunID: request.RunID,
-				AmendmentID: am.AmendmentID,
-				Answers:     ans.Answers,
-				At:          at,
-			})
-			return err
-		})
-		s.Close()
-		if writeErr != nil {
-			return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, writeErr.Error(), at, result)
-		}
+
 		if !l.nonLanding && lane != "" && newHead != "" && newHead != oldHead {
 			if err := l.pinLane(ctx, lane, request.ItemID, request.RunID, newHead); err != nil {
 				return laneOutcome{err: err}
@@ -1820,7 +1800,7 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 			Ready:     decision.LeftUndoneWorkflow != nil,
 			Candidate: decision.LeftUndoneCandidate,
 		}
-		if am.Statement.RequiresCandidateChange && restored.Decision.Workflow != nil && len(restored.Decision.Workflow.Stages) > 0 {
+		if statement.RequiresCandidateChange && restored.Decision.Workflow != nil && len(restored.Decision.Workflow.Stages) > 0 {
 			stage := restored.Decision.Workflow.Stages[0]
 			restored.Decision.Action = ActionDispatch
 			restored.Decision.Reason = "workflow-next-node"
@@ -1927,9 +1907,27 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 			return laneOutcome{err: err}
 		}
 		advErr := s2.WriteTx(ctx, func(tx *store.Tx) error {
+			var exists bool
+			if err := leftUndoneAdvanceRecorded(tx.Reader(), request.RunID, &exists); err != nil || exists {
+				return err
+			}
+			am, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+				ItemID: request.ItemID, DesignRunID: request.RunID, Statement: ans.AmendRaw, At: at,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := item.AnswerLeftUndone(ctx, tx, item.LeftUndoneAnswerInput{
+				ItemID: request.ItemID, DesignRunID: request.RunID, AmendmentID: am.AmendmentID, Answers: ans.Answers, At: at,
+			}); err != nil {
+				return err
+			}
 			return appendEffect(tx, nodeAdvancedKind, request.RunID, restored, at)
 		})
 		s2.Close()
+		if isStatementRejection(advErr) {
+			return l.refuseLeftUndoneDesignRun(ctx, decision, request, lane, advErr.Error(), at, result)
+		}
 		return laneOutcome{err: advErr}
 
 	case leftUndoneSettleSplit:
@@ -2051,25 +2049,15 @@ func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, reque
 	}
 }
 
+func leftUndoneAdvanceRecorded(r *store.Reader, runID string, exists *bool) error {
+	return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, runID, nodeAdvancedKind).Scan(exists)
+}
+
 func (l *Loop) refuseLeftUndoneDesignRun(ctx context.Context, decision Decision, request run.Request, lane, reason string, at time.Time, result *LoopResult) laneOutcome {
 	if recErr := l.recordRewriteRejection(ctx, request.ItemID, request.ItemID, request.RunID, reason, at); recErr != nil {
 		return laneOutcome{err: recErr}
 	}
-	cand := Candidate{
-		ItemID:        request.ItemID,
-		LaneID:        lane,
-		RunID:         request.RunID,
-		Worktree:      l.laneTarget(lane),
-		BaseSHA:       l.settleBase(lane, ""),
-		HeadSHA:       l.headOf(ctx, lane),
-		Request:       &request,
-		Seat:          "design",
-		RefusalDetail: reason,
-	}
-	if err := l.refuse(ctx, cand, result, RefusalNodeOutput); err != nil {
-		return laneOutcome{err: err}
-	}
-	return laneOutcome{err: l.markExamined(ctx, decision)}
+	return laneOutcome{err: l.holdInvalidDesignOutput(ctx, decision, run.Record{RunID: request.RunID}, l.laneTarget(lane), l.settleBase(lane, ""), l.headOf(ctx, lane), reason)}
 }
 
 func leftUndoneRecordRefusal(err error) (string, string) {

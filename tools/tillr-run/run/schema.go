@@ -22,10 +22,8 @@ const (
 	// FinishKind is the event appended in the transaction that writes the terminal
 	// state.
 	FinishKind = "run.finish"
-	// UsageKind is the event that records a run whose spend could not be read: the
-	// backend's extractor failed, or wrote a report this utility could not parse, so the
-	// record says "unknown" and the failure is in the log as its own event rather than
-	// folded into the finish. A failed extraction never changes the run's own outcome.
+	// UsageKind records the first non-paused finish's usage for an attributable run.
+	// Later continuations refresh the run row, not the initial accounting event.
 	UsageKind = "run.usage"
 	// CopiedUsageKind preserves the old tokens, cost, source run and operator reason
 	// when a correction removes usage copied from an earlier run.
@@ -90,6 +88,15 @@ const Version = "0.1.0"
 // registered`. run.request is deliberately NOT registered: it is an input record kind,
 // never an event, and registering it would claim a state transition that does not
 // exist.
+// UsageObservation captures what was measured at finish. Nil usage or a nil
+// measurement means unknown, not zero. The runs projection carries current totals.
+type UsageObservation struct {
+	RunID   string `json:"run_id"`
+	Backend string `json:"backend"`
+	Usage   *Usage `json:"usage"`
+	Error   string `json:"error,omitempty"`
+}
+
 func init() {
 	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, OfferCheckKind, SideDutyFailedKind, SideDutyClearedKind, ToolCallStallKind, WorkerStartedKind, ActivityKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {

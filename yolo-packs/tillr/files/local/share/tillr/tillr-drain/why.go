@@ -345,6 +345,20 @@ func whyFace(args []string) int {
 					return fail(drain.Externalf("writing why: %v", err))
 				}
 				if !*asJSON {
+					fmt.Printf("%s · queue place %s · attempts %d\n", whyRowLabel(row), whyPlace(row.Place), row.Decision.Attempt)
+					if row.AgeSeconds != nil {
+						fmt.Printf("age: %s\n", time.Duration(*row.AgeSeconds)*time.Second)
+					} else {
+						fmt.Println("age: unknown")
+					}
+					if row.Spend != nil {
+						cost := "unknown"
+						if row.Spend.CostUSD != nil {
+							cost = fmt.Sprintf("$%.6f", *row.Spend.CostUSD)
+						}
+						fmt.Printf("spend: %s (%d run(s) without priced usage)\n", cost, row.Spend.CostUnreported)
+					}
+					fmt.Printf("next action: %s\n", row.Mover)
 					for _, detail := range answer.OmittedDetails {
 						fmt.Printf("detail omitted: %s\n", detail)
 					}

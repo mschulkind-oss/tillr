@@ -1,7 +1,10 @@
 package run
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -458,4 +461,69 @@ func lastVerdictDeclaration(reportBody string) (string, bool) {
 func strMap(m map[string]any, k string) string {
 	v, _ := m[k].(string)
 	return strings.TrimSpace(v)
+}
+
+// EndingValidationFile is staged per run, outside the worktree. It is an
+// early validation aid, not authority to settle or retry an item.
+const EndingValidationFile = "ending-validation.json"
+
+type EndingValidation struct {
+	LeftUndoneCriterionIDs []string `json:"left_undone_criterion_ids"`
+	JSONOutputs            []string `json:"json_outputs,omitempty"`
+	OptionalDurableJSON    []string `json:"optional_durable_json,omitempty"`
+}
+
+// ValidateEndingJSON checks that no JSON object at any depth has duplicate keys.
+func ValidateEndingJSON(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value func() error
+	value = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			keys := map[string]bool{}
+			for decoder.More() {
+				key, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := key.(string)
+				if !ok {
+					return fmt.Errorf("expected object key")
+				}
+				if keys[name] {
+					return fmt.Errorf("duplicate key %q", name)
+				}
+				keys[name] = true
+				if err := value(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := value(); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("unexpected delimiter %s", delim)
+		}
+		_, err = decoder.Token()
+		return err
+	}
+	if err := value(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return fmt.Errorf("trailing JSON content")
+	}
+	return nil
 }

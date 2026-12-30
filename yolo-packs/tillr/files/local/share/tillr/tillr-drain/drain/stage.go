@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1156,7 +1157,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		if err != nil {
 			return err
 		}
-		brief += guidance
+		if guidance != "" {
+			brief = guidance + "\n" + brief
+		}
 		seat := stagedSeat(recorded, spec)
 		if isDesignItemStaged(recorded) && recorded.DesignDoc != "" && s.Store != "" {
 			if seat == "design" || seat == "plan" {
@@ -1251,17 +1254,31 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 			var reps map[string][]item.CriterionReplacement
 			var lu []item.LeftUndoneEntry
 			if db, err := store.OpenRead(ctx, s.Store); err == nil {
-				_ = db.ReadTx(ctx, func(r *store.Reader) error {
-					ams, _ = item.Amendments(r, spec.ItemID)
-					reps, _ = criterionReplacementsFor(r, spec.ItemID)
-					if stagedSeat(recorded, spec) == "verify" {
-						lu, _ = item.LeftUndoneEntries(r, spec.ItemID)
+				err := db.ReadTx(ctx, func(r *store.Reader) error {
+					var readErr error
+					ams, readErr = item.Amendments(r, spec.ItemID)
+					if readErr != nil {
+						return readErr
 					}
-					return nil
+					reps, readErr = criterionReplacementsFor(r, spec.ItemID)
+					if readErr != nil {
+						return readErr
+					}
+					if stagedSeat(recorded, spec) == "verify" {
+						lu, readErr = item.LeftUndoneEntries(r, spec.ItemID)
+					}
+					return readErr
 				})
 				db.Close()
+				if err != nil {
+					return err
+				}
+			} else {
+				return err
 			}
-			brief += formatWorkerAmendmentBrief(ams, reps)
+			if amendments := formatWorkerAmendmentBrief(ams, reps); amendments != "" {
+				brief = amendments + "\n" + brief
+			}
 			brief += formatVerifierLeftUndoneBody(lu)
 		}
 	}
@@ -1280,6 +1297,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		brief += fmt.Sprintf("\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
 	}
 	if requestWords != nil {
+		brief += "\nThe saved request below is provenance. Where it conflicts with a recorded amendment or ruling, follow the effective instructions above.\n"
 		brief += requestWordsSuffix(requestWords)
 	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
@@ -1328,6 +1346,35 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) (retErr error) {
 		path := filepath.Join(metadataDir, policy.SubagentPolicyFile)
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return Externalf("clearing %s: %v", path, err)
+		}
+	}
+	if requestWords != nil || spec.Node != nil && len(spec.Node.Outputs) > 0 || len(spec.LeftUndone) > 0 {
+		contract := run.EndingValidation{}
+		if spec.BlockConflict != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 {
+			contract.OptionalDurableJSON = []string{amendmentStatementFile, rewriteSplitFile}
+			if len(spec.LeftUndone) > 0 {
+				contract.OptionalDurableJSON = append(contract.OptionalDurableJSON, leftUndoneAnswerFile)
+			}
+		}
+		if requestWords != nil {
+			err := s.readEndingCriteria(ctx, spec.ItemID, &contract)
+			if err != nil {
+				return err
+			}
+		}
+		if spec.Node != nil {
+			for name, kind := range spec.Node.Outputs {
+				if kind == "json" {
+					contract.JSONOutputs = append(contract.JSONOutputs, name)
+				}
+			}
+			sort.Strings(contract.JSONOutputs)
+		}
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(durableDir, run.EndingValidationFile), []byte(mustJSON(contract)), 0o644); err != nil {
+			return err
 		}
 	}
 	if spec.BlockConflict != nil {
@@ -3212,4 +3259,17 @@ func (s *LaneStager) breakerTriageBrief(ctx context.Context, spec StageSpec, bas
 	}
 	fmt.Fprintf(&b, "\nRecent trunk commits:\n\n%s\n", quoteBriefLines(clip(log, 2400)))
 	return b.String(), nil
+}
+
+func (s *LaneStager) readEndingCriteria(ctx context.Context, itemID string, contract *run.EndingValidation) error {
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.ReadTx(ctx, func(r *store.Reader) error {
+		ids, err := item.LeftUndoneCriterionIDs(r, itemID)
+		contract.LeftUndoneCriterionIDs = ids
+		return err
+	})
 }

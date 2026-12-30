@@ -681,60 +681,7 @@ func CheckSplitJSONSurrogates(raw []byte) error {
 	return nil
 }
 
-// UniqueJSON checks that no JSON object at any depth has duplicate keys.
-func UniqueJSON(raw []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value func() error
-	value = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delim {
-		case '{':
-			keys := map[string]bool{}
-			for decoder.More() {
-				key, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := key.(string)
-				if !ok {
-					return fmt.Errorf("expected object key")
-				}
-				if keys[name] {
-					return fmt.Errorf("duplicate key %q", name)
-				}
-				keys[name] = true
-				if err := value(); err != nil {
-					return err
-				}
-			}
-		case '[':
-			for decoder.More() {
-				if err := value(); err != nil {
-					return err
-				}
-			}
-		default:
-			return fmt.Errorf("unexpected delimiter %s", delim)
-		}
-		_, err = decoder.Token()
-		return err
-	}
-	if err := value(); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return fmt.Errorf("trailing JSON content")
-	}
-	return nil
-}
+func UniqueJSON(raw []byte) error { return run.ValidateEndingJSON(raw) }
 
 func FormatDefectiveBrief(parent, runID, target, outPath, seats string, words []byte, wordsSuffix func([]byte) string, criteria []Criterion, statement *item.SplitStatement, landings []item.SplitPartLanding, defectiveParts []item.DefectivePartFindings, priorRefusal *RefusedPayload) string {
 	var b strings.Builder

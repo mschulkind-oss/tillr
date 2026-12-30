@@ -34,6 +34,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-drain/stop"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
@@ -2287,8 +2288,10 @@ type itemDetail struct {
 	RoadmapMilestone string   `json:"roadmap_milestone,omitempty"`
 	AllowedPaths     []string `json:"allowed_paths"`
 	// Place is counted in the full order, just as in the snapshot.
-	Place     int            `json:"place,omitempty"`
-	Projected itemProjection `json:"projected_state"`
+	Rank       string         `json:"rank,omitempty"`
+	AgeSeconds *int64         `json:"age_seconds"`
+	Place      int            `json:"place,omitempty"`
+	Projected  itemProjection `json:"projected_state"`
 }
 
 type criterionSupersessionView struct {
@@ -2357,12 +2360,20 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 	places := itemPlaces(items)
 	out := itemData{
 		Item: itemDetail{ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, BodyRef: it.BodyRef,
-			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, Category: it.Category, RoadmapMilestone: it.RoadmapMilestone, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
+			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, Category: it.Category, RoadmapMilestone: it.RoadmapMilestone, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID], Rank: it.Rank},
 		Criteria:       []criterionView{},
 		BlockedBy:      []string{},
 		Decisions:      []dispatchView{},
 		Attempts:       []attemptView{},
 		ClosedBlockers: []string{},
+	}
+	var filedAt sql.NullInt64
+	if err := r.QueryRow(`SELECT MIN(ts) FROM events WHERE object_type='item' AND object_id=? AND kind=?`, id, item.RecordKind).Scan(&filedAt); err != nil {
+		return nil, unreadable(err)
+	}
+	if filedAt.Valid {
+		seconds := max(int64(0), (s.clock().UnixMilli()-filedAt.Int64)/1000)
+		out.Item.AgeSeconds = &seconds
 	}
 	var children map[string]childrenView
 	out.Progress, children, err = readWorkerRecords(r, "", id)

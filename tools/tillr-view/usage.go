@@ -37,10 +37,12 @@ type runUsage struct {
 	OutputTPS     *float64     `json:"output_tokens_per_second,omitempty"`
 }
 type usageSum struct {
-	Tokens         *int64       `json:"tokens"`
-	Models         []modelUsage `json:"models"`
-	UnrecordedRuns int          `json:"unrecorded_runs"`
-	LowerBound     bool         `json:"lower_bound"`
+	Tokens             *int64       `json:"tokens"`
+	CostUSD            *float64     `json:"cost_usd"`
+	CostUnrecordedRuns int          `json:"cost_unrecorded_runs"`
+	Models             []modelUsage `json:"models"`
+	UnrecordedRuns     int          `json:"unrecorded_runs"`
+	LowerBound         bool         `json:"lower_bound"`
 }
 
 func readUsage(r *store.Reader, run storeRun) (runUsage, error) {
@@ -278,6 +280,14 @@ func sumUsage(r *store.Reader, runs []storeRun) (usageSum, error) {
 			}
 		} else {
 			out.Tokens = addToken(out.Tokens, u.Tokens)
+		}
+		if run.CostUSD != nil {
+			if out.CostUSD == nil {
+				out.CostUSD = new(float64)
+			}
+			*out.CostUSD += *run.CostUSD
+		} else if u.SpendStatus != "not-applicable" && run.Backend != "command" {
+			out.CostUnrecordedRuns++
 		}
 		for _, m := range u.Models {
 			name := ""

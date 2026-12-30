@@ -98,6 +98,7 @@ type WhyRow struct {
 	OwnerBlocking      *bool  `json:"owner_blocking,omitempty"`
 	OwnerDeliveryState string `json:"owner_delivery_state,omitempty"`
 
+	AgeSeconds       *int64               `json:"age_seconds,omitempty"`
 	Place            int                  `json:"place,omitempty"`
 	ItemID           string               `json:"item_id"`
 	Kind             string               `json:"kind,omitempty"`

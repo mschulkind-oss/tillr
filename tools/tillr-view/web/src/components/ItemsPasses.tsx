@@ -814,7 +814,7 @@ export function PassSpend({ pass }: { pass: PassRow }) {
     ["Spend started in this loop", pass.spend_started_in_loop],
     ["Spend carried over from earlier loops", pass.spend_carried_over],
   ] as const).map(([label, total]) => <p key={label}>{label}: {total ?
-    `${total.tokens_unreported ? "≥ " : ""}${total.tokens} tokens · ${total.tokens_unreported} unrecorded runs` : "not recorded"}</p>)}</>;
+    `${total.runs > 0 && total.tokens_unreported === total.runs ? "tokens unknown" : `${total.tokens_unreported ? "≥ " : ""}${total.tokens} tokens`} · ${total.runs > 0 && total.cost_unreported === total.runs ? "cost unknown" : `${total.cost_unreported ? "≥ " : ""}$${total.cost_usd.toFixed(6)}`} · ${total.tokens_unreported} unrecorded runs` : "not recorded"}</p>)}</>;
 }
 
 function answer(pass: PassRow): string {

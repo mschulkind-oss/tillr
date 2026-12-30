@@ -287,6 +287,7 @@ export interface ModelUsage {
   input?: number | null; output?: number | null; cache_read?: number | null; cache_write?: number | null;
 }
 export interface UsageSum {
+  cost_usd?: number | null; cost_unrecorded_runs?: number;
   tokens: number | null; models: ModelUsage[]; unrecorded_runs: number; lower_bound: boolean;
 }
 export interface RunUsage {
@@ -992,6 +993,9 @@ export interface AttemptView {
 }
 
 export interface ItemDetail {
+  rank?: string;
+  place?: number;
+  age_seconds?: number | null;
   selected_workflow?: string;
   workflow_source?: string;
   item_id: string;

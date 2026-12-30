@@ -32,7 +32,18 @@ func (s passSpend) String() string {
 	if s.TokensUnreported > 0 || s.CostUnreported > 0 {
 		qualifier = "lower bound: "
 	}
-	return fmt.Sprintf("%s$%f, %d tokens; %d unreported run(s); %d token-unreported, %d cost-unreported; parent %d tokens $%f, %d child run(s) %d tokens $%f; parent calls: %d read, %d non-check shell", qualifier, s.CostUSD, s.Tokens, s.Unreported, s.TokensUnreported, s.CostUnreported, s.ParentTokens, s.ParentCostUSD, s.ChildRuns, s.ChildTokens, s.ChildCostUSD, s.ParentReadCalls, s.ParentSearchBashCalls)
+	cost, tokens := fmt.Sprintf("$%f", s.CostUSD), fmt.Sprintf("%d tokens", s.Tokens)
+	parentCost, parentTokens := fmt.Sprintf("$%f", s.ParentCostUSD), fmt.Sprintf("%d tokens", s.ParentTokens)
+	if s.Runs > 0 && s.CostUnreported == s.Runs {
+		cost, parentCost = "cost unknown", "cost unknown"
+	}
+	if s.Runs > 0 && s.TokensUnreported == s.Runs {
+		tokens, parentTokens = "tokens unknown", "tokens unknown"
+	}
+	if s.Unreported == s.Runs {
+		qualifier = ""
+	}
+	return fmt.Sprintf("%s%s, %s; %d unreported run(s); %d token-unreported, %d cost-unreported; parent %s %s, %d child run(s) %d tokens $%f; parent calls: %d read, %d non-check shell", qualifier, cost, tokens, s.Unreported, s.TokensUnreported, s.CostUnreported, parentTokens, parentCost, s.ChildRuns, s.ChildTokens, s.ChildCostUSD, s.ParentReadCalls, s.ParentSearchBashCalls)
 }
 
 func readPassSpend(r *store.Reader, decisions []passDecision) (*passSpend, *passSpend, error) {

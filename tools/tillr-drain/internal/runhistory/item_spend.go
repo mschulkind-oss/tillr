@@ -13,6 +13,8 @@ import (
 // the same figures the runs table holds in usage_tokens and usage_cost_usd. Every figure is
 // nil when no run of the item reported it, because a sum of nothing is not a zero.
 type ItemSpend struct {
+	CostUnreported        int      `json:"cost_unreported"`
+	TokensUnreported      int      `json:"tokens_unreported"`
 	Runs                  int      `json:"runs"`
 	Tokens                *int64   `json:"tokens"`
 	CostUSD               *float64 `json:"cost_usd"`
@@ -65,6 +67,8 @@ func ReadItemSpends(r *store.Reader, itemIDs []string) (map[string]*ItemSpend, e
 	}
 	// The parent's share is the total less the child's, only on a run whose total is known.
 	query := `SELECT item_id, COUNT(*),
+ SUM(CASE WHEN ` + col("usage_cost_usd") + ` IS NULL AND COALESCE(` + col("backend") + `,'') != 'command' THEN 1 ELSE 0 END),
+ SUM(CASE WHEN ` + col("usage_tokens") + ` IS NULL AND COALESCE(` + col("backend") + `,'') != 'command' THEN 1 ELSE 0 END),
  SUM(` + col("usage_tokens") + `), SUM(` + col("usage_cost_usd") + `),
  SUM(CASE WHEN ` + col("usage_tokens") + ` IS NOT NULL THEN ` + col("usage_tokens") + ` - COALESCE(` + col("child_tokens") + `, 0) END),
  SUM(CASE WHEN ` + col("usage_cost_usd") + ` IS NOT NULL THEN ` + col("usage_cost_usd") + ` - COALESCE(` + col("child_cost_usd") + `, 0) END),
@@ -88,7 +92,7 @@ func ReadItemSpends(r *store.Reader, itemIDs []string) (map[string]*ItemSpend, e
 			childTokens, reads, search      sql.NullInt64
 			cost, parentCost, childCost     sql.NullFloat64
 		)
-		if err := rows.Scan(&id, &s.Runs, &tokens, &cost, &parentTokens, &parentCost, &childRuns, &childTokens, &childCost, &reads, &search); err != nil {
+		if err := rows.Scan(&id, &s.Runs, &s.CostUnreported, &s.TokensUnreported, &tokens, &cost, &parentTokens, &parentCost, &childRuns, &childTokens, &childCost, &reads, &search); err != nil {
 			return nil, storelog.ReadFailure(err)
 		}
 		i64 := func(n sql.NullInt64) *int64 {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -183,4 +184,89 @@ func TestAnAliasedBackendReadsTheExtractorBesideItsAdapter(t *testing.T) {
 	if rec.Usage.CostUSD == nil || *rec.Usage.CostUSD != 0.03 {
 		t.Fatalf("the aliased backend's cost is %+v, want $0.03", rec.Usage.CostUSD)
 	}
+}
+
+func TestPilotActualUsage(t *testing.T) {
+	ctx := context.Background()
+	assertUsage := func(t *testing.T, s *store.Store, id string, tokens *int64, cost *float64) {
+		t.Helper()
+		var observations []run.UsageObservation
+		events, err := s.Events(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if e.Kind != run.UsageKind || e.ObjectID == nil || *e.ObjectID != id {
+				continue
+			}
+			var obs run.UsageObservation
+			if err := json.Unmarshal(e.Payload, &obs); err != nil {
+				t.Fatal(err)
+			}
+			observations = append(observations, obs)
+		}
+		if len(observations) != 1 {
+			t.Fatalf("expected one usage observation for %s, got %+v", id, observations)
+		}
+		var gotT *int64
+		var gotC *float64
+		if u := observations[0].Usage; u != nil {
+			gotT, gotC = u.Tokens, u.CostUSD
+		}
+		if (gotT == nil) != (tokens == nil) || (gotC == nil) != (cost == nil) || gotT != nil && *gotT != *tokens || gotC != nil && *gotC != *cost {
+			t.Fatalf("unexpected usage %+v", observations[0])
+		}
+	}
+	tokens, cost := int64(1500), 0.03
+	for _, tc := range []struct {
+		name, report, exit string
+		known              bool
+	}{
+		{"known", "report/done.md", "0", true},
+		{"failed-extractor-with-data", "report/done.md", "1", true},
+		{"unknown", "report/missing.md", "0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backends, adapter := backendWithExtractor(t, contractFile(t, tc.report), tc.exit)
+			if tc.name == "failed-extractor-with-data" {
+				if err := os.WriteFile(adapter, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec, s := execFixture(t, backends, adapter, "fixture")
+			if tc.name == "failed-extractor-with-data" && (rec.ExitCode == nil || *rec.ExitCode != 1) {
+				t.Fatalf("expected failed run: %+v", rec)
+			}
+			body, err := json.Marshal(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := run.Apply(ctx, tx, record.Envelope{RecordVersion: record.SupportedVersion, Kind: run.RecordKind, ID: "run-record-" + rec.RunID, Producer: record.Producer{System: record.System, Utility: run.Utility, Version: run.Version}, CreatedAt: time.Now().UTC(), Subject: &record.Subject{Kind: "run", ID: rec.RunID}, Payload: body})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.known {
+				assertUsage(t, s, rec.RunID, &tokens, &cost)
+			} else {
+				assertUsage(t, s, rec.RunID, nil, nil)
+			}
+		})
+	}
+	t.Run("abandoned-and-replayed-reaper", func(t *testing.T) {
+		s, _ := leaseFixture(t)
+		until := claim(t, s, "lane-abandoned", "run-abandoned", time.Now().UTC(), 1000)
+		for range 2 {
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := run.ReapExpiredLeasesWithUsage(ctx, tx, time.UnixMilli(until), map[string]*run.Usage{
+					"run-abandoned": {Tokens: &tokens, CostUSD: &cost, PartialCost: true, PartialTokens: true},
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		assertUsage(t, s, "run-abandoned", &tokens, &cost)
+	})
 }
