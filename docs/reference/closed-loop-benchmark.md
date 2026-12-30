@@ -1,0 +1,102 @@
+# Closed-loop benchmark
+
+`tillr-bench closed-loop` compares seat contracts against replay records. It does
+not run the drain, deliver owner prompts, or change consultation policy. Use only
+trusted offline adapters: the program isolates replay state, not executables.
+A runner must simulate asks and cords and honor the frozen treatment and limits.
+Use a separate reviewer executable with no access to runner logs or arm labels.
+Do not use live treatment adapters before the seat contracts and rung ladder are
+available.
+
+## Freeze and run
+
+Use `tillr-bench freeze` to create each case. Copy `base_sha` from its `inputs/`
+and `inputs_sha256` from its sibling `inputs.sha256`. For an older frozen
+record, regenerate it or compute the digest with `bench.ClosedLoopInputsDigest`.
+The old run request and sealed results are not used. The brief, fence, optional
+conflict context and base bundle are the common inputs to both arms.
+
+Write a version 1 JSON manifest with these fields:
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` |
+| `records` | Path to the frozen records, relative to the manifest or absolute |
+| `contract_id`, `contract` | Versioned seat contract identity and text |
+| `model` | Exact model and revision to use in both arms |
+| `runner_id`, `reviewer_id` | Distinct executable SHA-256 digests (`sha256sum`) |
+| `limits` | `timeout_ms`, `max_attempts`, `max_tokens` (all positive) |
+| `sample_rule`, `repetitions` | How cases were selected and how many times every pair runs |
+| `rubric` | Independent criteria for scope, evidence and retained behavior |
+| `cases` | Entries with `id`, `project`, `base_sha`, `inputs_sha256`, optional `public_codes` |
+| `comparisons` | Entries with `switch`, `control_policy`, `treatment_policy` |
+
+The switches are `spikes`, `designer-tool-limits` and `rung-ladder`. Each entry
+runs off versus on for only that switch. For `rung-ladder`, off means the existing
+retry policy. The other conditions must stay fixed by the adapter. Each policy
+identity should name its exact effective version. `public_codes` lists the
+approved candidate IDs, choices and bounded-default evidence codes for the case;
+use descriptive, non-secret codes so the owner can relate them to the timeline.
+Never put prompt text, credentials or customer data in the codes.
+
+```sh
+tillr-bench closed-loop --manifest manifest.json --check
+umask 077
+tillr-bench closed-loop --manifest manifest.json --runner /path/to/runner \
+  --reviewer /path/to/reviewer > results.json
+```
+
+Check verifies pinned inputs and prints the manifest SHA-256 without running an
+adapter. Execution verifies the executable digests and snapshots the case inputs
+before predictions. Both arms get a fresh non-landing store, worktree and
+session per repetition. The report includes every scheduled row; a missing
+measurement is not zero. The first-pass denominator includes invalid outputs,
+timeouts and other failed runs. Keep the command, date, manifest and full report
+together when publishing evidence. Review briefs, artifact patches and free-text
+responses for sensitive data before sharing them outside the benchmark.
+
+## Offline adapter protocol
+
+Each invocation reads one JSON object on stdin (`version`, `phase`, `input`) and
+writes one JSON object to stdout. See the source types named below for the exact
+fields. Do not embed raw transcripts or an owner label in a response. The
+wall-time limit is enforced per invocation; the runner must enforce attempt and
+token limits during execution, not only report them afterwards.
+
+| Phase | Input | Output |
+| --- | --- | --- |
+| `cold-fit` (runner) | `ColdFitInput`: contract and task, no arm or outcome | `{"fit":"..."}` |
+| `run` (runner) | `ClosedLoopRunInput`: local replay paths, shared inputs and one switch | `ClosedLoopObservation`, echoing `run_id` |
+| `quality` (reviewer) | `ClosedLoopReviewInput`: opaque ID, task, rubric, patch and proof status | `ClosedLoopQuality`, echoing `review_id` |
+| `survey` (runner) | `run` and already collected `outcome` | `ClosedLoopSurvey`, echoing `run_id` |
+
+Review and survey start after the run outcomes are fixed. Quality review is
+blinded and sent in opaque-ID order, though patches may themselves reveal the
+arm. Failed or unavailable quality reviews remain null; missing surveys do not
+alter the outcomes. Return a structured invalid or timeout observation before
+the hard deadline when known attempts, usage or candidate evidence can still be
+reported. If the adapter is killed or cannot produce valid JSON, the row records
+that failure with unknown measurements.
+
+## Owner calibration
+
+The `owner_queue` is a local review packet, not a notification or live decision
+request. It includes questions and cord pulls, including those for which no ask
+was made. Use the row's case timeline, candidate time, rank, choices and evidence
+to review both asked and defaulted candidates. The operator supplies a separate
+JSON file with `version`, `manifest_sha256` and `started_at` copied from the
+report, `owner` identifying the human reviewer, and `judgments`. Each judgment
+has `run_id`, `candidate_id`, `label` (`should-have-asked`, `bounded-default`, or
+`ask-earlier`), and a nonempty `rationale`.
+
+```sh
+tillr-bench closed-loop --report results.json --owner-review human.json > reviewed.json
+```
+
+The operator attests that the file came from the human owner; attribution is not
+authentication. Agent surveys are never a source of judgments. A second judgment
+for the same candidate is refused; later imports can fill outstanding judgments.
+By effective policy and project, the report counts false positives (asked when
+a default was preferred), misses (defaulted when an ask was preferred), late
+asks (asked but should have asked earlier), and incomplete judgments (no human
+review yet). No policy is tuned by importing these labels.

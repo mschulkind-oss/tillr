@@ -116,6 +116,15 @@ func freezeOne(ctx context.Context, root, out string, c candidate, opt Options) 
 		return fmt.Errorf("repo.bundle: %w", err)
 	}
 
+	// Pin the replay inputs for paired benchmarks without exposing sealed outputs.
+	digest, err := ClosedLoopInputsDigest(inputs)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "inputs.sha256"), []byte(digest+"\n"), 0o644); err != nil {
+		return err
+	}
+
 	// sealed/
 	patch, err := changePatch(ctx, root, c, stage)
 	if err != nil {

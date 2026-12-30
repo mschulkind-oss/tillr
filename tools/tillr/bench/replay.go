@@ -41,11 +41,12 @@ const nonLandingDefinition = `{
 // ReplayRoot is a staged, disposable replay root: a standalone clone, a store of its own
 // and one lane directory, all made from a task record's inputs/ and nothing else.
 type ReplayRoot struct {
-	Dir      string // <scratch>/replay-<id>
-	Lane     string // the lane's directory name
-	LaneDir  string // <Dir>/.tillr/lanes/<lane>
-	Worktree string // <LaneDir>/worktree, checked out at BaseSHA
-	BaseSHA  string
+	Dir       string // <scratch>/replay-<id>
+	Lane      string // the lane's directory name
+	LaneDir   string // <Dir>/.tillr/lanes/<lane>
+	Worktree  string // <LaneDir>/worktree, checked out at BaseSHA
+	BaseSHA   string
+	SessionID string
 }
 
 // Remove deletes the replay root. It is safe to call more than once.
@@ -135,6 +136,13 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 	if got := strings.TrimSpace(string(head)); got != rr.BaseSHA {
 		return nil, fmt.Errorf("the bundle's clone is at %s, not base_sha %s", got, rr.BaseSHA)
 	}
+	trackedState, err := git(ctx, rr.Dir, nil, nil, "ls-tree", "HEAD", "--", ".tillr")
+	if err != nil {
+		return nil, err
+	}
+	if len(trackedState) != 0 {
+		return nil, fmt.Errorf("replay base must not contain tracked .tillr state")
+	}
 	// .tillr is the replay root's own state, never part of the clone's tree.
 	exclude := filepath.Join(rr.Dir, ".git", "info", "exclude")
 	if err := appendLine(exclude, "/.tillr/"); err != nil {
@@ -171,6 +179,7 @@ func StageReplayRoot(ctx context.Context, inputsDir, scratch, id, storeBin strin
 	if err != nil {
 		return nil, err
 	}
+	rr.SessionID = session
 	files := []struct {
 		name string
 		body []byte

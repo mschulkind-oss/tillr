@@ -17,6 +17,9 @@ const usage = `usage:
   tillr-bench shortlist --root <repo> [--json]
   tillr-bench freeze --root <repo> --out <dir> <run-id>...
   tillr-bench dry-run --records <dir> [--scratch <dir>] [--gate-bin <path>] [--store-bin <path>] [<task-id>...]
+  tillr-bench closed-loop --manifest <file> --check
+  tillr-bench closed-loop --manifest <file> --runner <path> --reviewer <path> [--scratch <dir>] [--store-bin <path>]
+  tillr-bench closed-loop --report <file> --owner-review <file>
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -35,6 +38,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return freeze(ctx, args[1:], stdout, stderr)
 	case "dry-run":
 		return dryRun(ctx, args[1:], stdout, stderr)
+	case "closed-loop":
+		return closedLoop(ctx, args[1:], stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -155,4 +160,74 @@ func dryRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func closedLoop(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("closed-loop", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	manifest := fs.String("manifest", "", "versioned paired manifest")
+	check := fs.Bool("check", false, "verify frozen inputs without running any adapter")
+	runner := fs.String("runner", "", "trusted offline runner executable")
+	reviewer := fs.String("reviewer", "", "independent offline reviewer executable")
+	scratch := fs.String("scratch", "", "parent directory for disposable replay roots")
+	store := fs.String("store-bin", "", "tillr-store executable (default: tillr-store on PATH)")
+	reportPath := fs.String("report", "", "result packet to calibrate offline")
+	ownerPath := fs.String("owner-review", "", "explicit human owner judgments to import")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	fail := func(err error) int { fmt.Fprintf(stderr, "tillr-bench closed-loop: %v\n", err); return 1 }
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	var report bench.ClosedLoopReport
+	switch {
+	case *reportPath != "" && *ownerPath != "" && *manifest == "" && !*check && *runner == "" && *reviewer == "" && *scratch == "" && *store == "":
+		var review bench.OwnerReview
+		if err := readClosedLoopFile(*reportPath, &report); err != nil {
+			return fail(err)
+		}
+		if err := readClosedLoopFile(*ownerPath, &review); err != nil {
+			return fail(err)
+		}
+		if err := report.Calibrate(&review); err != nil {
+			return fail(err)
+		}
+	case *manifest != "" && *reportPath == "" && *ownerPath == "" && (*check && *runner == "" && *reviewer == "" && *scratch == "" && *store == "" || !*check && *runner != "" && *reviewer != ""):
+		plan, err := bench.LoadClosedLoopManifest(ctx, *manifest)
+		if err != nil {
+			return fail(err)
+		}
+		if *check {
+			if _, err := fmt.Fprintf(stdout, "closed-loop manifest sha256:%s: frozen inputs verified\n", plan.Identity()); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		runAdapter, reviewAdapter, err := plan.Commands(*runner, *reviewer)
+		if err != nil {
+			return fail(err)
+		}
+		report, err = plan.RunClosedLoop(ctx, *scratch, *store, runAdapter, reviewAdapter)
+		if err != nil {
+			return fail(err)
+		}
+	default:
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(report); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func readClosedLoopFile(path string, dst any) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return bench.DecodeClosedLoopJSON(f, dst)
 }
