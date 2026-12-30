@@ -280,3 +280,32 @@ func TestSettleSupersedesRecordedDeliveryWithNewDecision(t *testing.T) {
 		return nil
 	})
 }
+
+func TestCheckNodeOutputsMissingFileListsOutputDirEntries(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	d := Decision{
+		RunRequest: &run.Request{RunID: "run-1"},
+		NodeIndex:  0,
+		Workflow: &Workflow{
+			Stages: []WorkflowStage{{
+				ID:      "2_objective_preflight",
+				Outputs: map[string]string{"preflight_result": "json"},
+			}},
+		},
+	}
+	dir := nodeOutputsDir(root, d.RunRequest.RunID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "preflight_result.json"), []byte(`{"ok":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := checkNodeOutputs(root, d)
+	if err == nil {
+		t.Fatal("expected node-output-missing error")
+	}
+	if !strings.Contains(err.Error(), "preflight_result.json") {
+		t.Fatalf("error = %q, want actual output file preflight_result.json listed", err.Error())
+	}
+}

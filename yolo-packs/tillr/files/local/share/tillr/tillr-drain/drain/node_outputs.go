@@ -287,6 +287,9 @@ func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
 		}
 		info, err = os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
+			if found := listOutputDirFiles(dir); len(found) > 0 {
+				return nil, fmt.Errorf("node-output-missing: %s.%s: file missing or not a regular file (found in output dir: %s)", stage.ID, name, strings.Join(found, ", "))
+			}
 			return nil, fmt.Errorf("node-output-missing: %s.%s: file missing or not a regular file", stage.ID, name)
 		}
 		raw, err := os.ReadFile(path)
@@ -305,6 +308,25 @@ func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
 		artifacts = append(artifacts, nodeArtifact{Name: name, Type: stage.Outputs[name], SHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Location: path})
 	}
 	return artifacts, nil
+}
+
+// listOutputDirFiles returns up to 10 sorted entry names present in dir so
+// node-output-missing errors surface filename mismatches (such as <name>.json).
+func listOutputDirFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	const maxEntries = 10
+	names := make([]string, 0, min(len(entries), maxEntries))
+	for _, entry := range entries {
+		if len(names) == maxEntries {
+			names = append(names, "...")
+			break
+		}
+		names = append(names, entry.Name())
+	}
+	return names
 }
 
 // Acceptance and the passed outcome share a transaction. A crash cannot leave
