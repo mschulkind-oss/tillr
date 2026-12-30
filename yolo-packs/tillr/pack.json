@@ -198,7 +198,7 @@
       "via": "pack",
       "from": "files/local/share/tillr",
       "inputs": ["statemap", "tillr", "tillr-drain", "tillr-gate", "tillr-item", "tillr-land", "tillr-loop", "tillr-roll", "tillr-run", "tillr-view"],
-      "build": "go -C tillr-view build -trimpath -ldflags=\"-s -w -X main.buildRevision=${YOLO_PACK_COMMIT:-$(cut -c8-15 tillr/buildstamp/support-revision)}\" -tags observatory -o ../.bin/tillr-view .",
+      "build": "go -C tillr-view build -trimpath -ldflags='-s -w' -tags observatory -o ../.bin/tillr-view .",
       "run": ".bin/tillr-view"
     },
     {

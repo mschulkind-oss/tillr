@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/readiness"
+	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/cutoffadmission"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -31,7 +32,8 @@ import (
 
 const defaultStatuslineMaxLanes = 12
 
-// buildRevision is set by the tillr pack's build command when Go cannot read VCS metadata.
+// buildRevision can override the statusline revision via -ldflags when Go has no VCS metadata;
+// otherwise embeddedStatuslineRevision falls back to the embedded buildstamp.SupportRevision().
 var buildRevision string
 
 // statuslineRevisionProvider is replaceable in tests; production prefers embedded VCS metadata.
@@ -47,7 +49,11 @@ func embeddedStatuslineRevision() string {
 			}
 		}
 	}
-	return statuslineRevision(vcsRevision, buildRevision)
+	fallback := buildRevision
+	if strings.TrimSpace(fallback) == "" {
+		fallback = strings.TrimPrefix(buildstamp.SupportRevision(), "sha256:")
+	}
+	return statuslineRevision(vcsRevision, fallback)
 }
 
 func statuslineRevision(vcsRevision, fallbackRevision string) string {

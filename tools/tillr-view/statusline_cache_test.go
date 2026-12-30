@@ -27,6 +27,7 @@ func TestStatuslineCacheHitInvalidationAndFreshBypass(t *testing.T) {
 
 	now := time.Now().UTC()
 	want := statuslinePayload{
+		Revision:    shortStatuslineRevision(statuslineRevisionProvider()),
 		Text:        "tillr stopped · 1 queued",
 		Queued:      1,
 		TargetLanes: 10,

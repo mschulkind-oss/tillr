@@ -181,11 +181,12 @@ func TestStatuslineTILLR489TokenHeldQueueIsNotRunnableSupply(t *testing.T) {
 			execStatuslineStore(t, storePath,
 				queuedItemSQL("hotpath-build", "a"), holdSQL("hotpath-build", tokenBreakerReason),
 				queuedItemSQL("hotpath-companion", "b"), holdSQL("hotpath-companion", tokenBreakerReason))
-			prefix := "⚠ LOOP STOPPED · tillr stopped"
+			rev := shortStatuslineRevision(statuslineRevisionProvider())
+			prefix := "⚠ LOOP STOPPED · " + statuslineTillrLabel(rev, "stopped")
 			if active {
 				execStatuslineStore(t, storePath, fmt.Sprintf(`INSERT INTO drain_sessions (session_id, started_at, refreshed_at, next_pass_at) VALUES ('sess-1', %d, %d, %d)`,
 					statuslineQueueNow.Add(-time.Hour).UnixMilli(), statuslineQueueNow.UnixMilli(), statuslineQueueNow.Add(time.Minute).UnixMilli()))
-				prefix = "tillr 0/"
+				prefix = statuslineTillrLabel(rev, "0/")
 			}
 			seedStatuslineDisposition(t, storePath, true, map[string]string{"hotpath-build": tokenBreakerReason, "hotpath-companion": tokenBreakerReason})
 			before := dumpStatuslineTables(t, storePath)
