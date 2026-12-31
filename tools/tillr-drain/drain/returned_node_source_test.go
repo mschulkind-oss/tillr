@@ -209,3 +209,63 @@ func TestReturnedNodeSourceSkippedPredecessorOptionalInput(t *testing.T) {
 		})
 	}
 }
+
+func TestCarryReturnedNodeInputsHandlesNonSessionReturnAtLaterNode(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+
+	itemID := "item-non-session-return"
+	w := &Workflow{
+		Name:    "audible-deliver",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "1_implement_and_render", Kind: "agent", Seat: "build", Access: "write", Outputs: map[string]string{"render_manifest": "json"}},
+			{ID: "2_objective_preflight", Kind: "command"},
+			{ID: "3_audio_judge", Kind: "agent", Seat: "review", Access: "read_only"},
+			{ID: "4_mechanical_gate", Kind: "command", Inputs: map[string]string{"render_manifest": "json"}},
+		},
+		Edges: []WorkflowEdge{
+			{From: "1_implement_and_render", FromOutput: "render_manifest", To: "4_mechanical_gate", ToInput: "render_manifest"},
+		},
+	}
+
+	manifestPath := "/tmp/render-manifest-a6.json"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES
+ (?,6,'1_implement_and_render',?,'passed'),
+ (?,6,'2_objective_preflight',?,'passed'),
+ (?,6,'3_audio_judge',?,'passed'),
+ (?,6,'4_mechanical_gate',?,'refused')`,
+			itemID, "run-"+itemID+"-a6-n1",
+			itemID, "run-"+itemID+"-a6-n2",
+			itemID, "run-"+itemID+"-a6-n3",
+			itemID, "run-"+itemID+"-a6-n4",
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,6,'1_implement_and_render',?,'render_manifest','json','sha-rm',?)`,
+			itemID, "run-"+itemID+"-a6-n1", manifestPath); err != nil {
+			return err
+		}
+		d := Decision{
+			Action:     ActionDispatch,
+			ItemID:     itemID,
+			Attempt:    7,
+			NodeIndex:  3,
+			Workflow:   w,
+			RunRequest: &run.Request{RunID: "run-" + itemID + "-a7-n4", Backend: "command", SessionTurn: false},
+			Returned:   &ReturnedEnding{Cause: RefusalNoOp, RunID: "run-" + itemID + "-a6-n4"},
+		}
+		return carryReturnedNodeInputs(tx, d)
+	})
+
+	paths, err := l.nodeInputPaths(ctx, Decision{ItemID: itemID, Attempt: 7, NodeIndex: 3, Workflow: w})
+	if err != nil {
+		t.Fatalf("nodeInputPaths on attempt 7 failed: %v", err)
+	}
+	got := paths["render_manifest"]
+	if len(got) != 1 || got[0].Producer != "1_implement_and_render" || got[0].Path != manifestPath {
+		t.Fatalf("paths[render_manifest] = %+v, want [{Producer:1_implement_and_render Path:%s}]", got, manifestPath)
+	}
+}

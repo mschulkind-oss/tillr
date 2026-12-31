@@ -547,7 +547,7 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 		old = d.Returned.WorkerSession
 	}
 	allowSplitDonorCarry := d.NodeIndex > 0 && d.SplitDonor != nil && d.ReusedAttempt > 0
-	if d.RunRequest == nil || d.Workflow == nil || (old == nil && !conflictBuildReturn(d.Returned) && !((d.Action == ActionRetry || d.BreakerRetryRunID != "") && d.NodeIndex > 0 && d.SplitDonor == nil) && !allowSplitDonorCarry) {
+	if d.RunRequest == nil || d.Workflow == nil || d.NodeIndex <= 0 || (old == nil && d.Returned == nil && d.Action != ActionRetry && d.BreakerRetryRunID == "" && !allowSplitDonorCarry) {
 		return nil
 	}
 	fromAttempt := d.ReusedAttempt
@@ -558,6 +558,13 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 	}
 	for i := 0; i < d.NodeIndex; i++ {
 		id := d.Workflow.Stages[i].ID
+		var alreadyInAttempt bool
+		if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?)`, d.ItemID, d.Attempt, id).Scan(&alreadyInAttempt); err != nil {
+			return err
+		}
+		if alreadyInAttempt {
+			continue
+		}
 		source, ok, err := returnedNodeSource(tx.Reader(), d.ItemID, fromAttempt, d.Attempt, id)
 		if err != nil {
 			return err
