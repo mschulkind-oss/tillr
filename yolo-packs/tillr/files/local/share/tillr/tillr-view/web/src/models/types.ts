@@ -993,7 +993,6 @@ export interface AttemptView {
 }
 
 export interface ItemDetail {
-  rank?: string;
   place?: number;
   age_seconds?: number | null;
   selected_workflow?: string;

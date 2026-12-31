@@ -163,6 +163,12 @@ func TestShardsLandlockPolicyGrantsRepoEdgesAcrossShards(t *testing.T) {
 				filepath.Join(repoRoot, "tools/tillr/checkresult"),
 			},
 		},
+		{
+			name:        "tillr-view builds its own binary with statemap outside snapshot tests",
+			importPath:  "github.com/mschulkind-oss/tillr-view",
+			activeTests: []string{"TestStatusPrintsGreenRangeAttributionUnavailableAndOverruns"},
+			wantRO:      []string{filepath.Join(repoRoot, "tools/statemap")},
+		},
 		// The standalone statemap module is outside DiscoverTillrModules, so
 		// go run needs a scoped source read rather than a graph build target.
 		{

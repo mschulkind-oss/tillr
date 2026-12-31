@@ -1974,11 +1974,6 @@
       "tools/gate/go-test-edges.json": [
         "TestArchitecture"
       ],
-      "tools/statemap/": [
-        "TestNotifyRelayColdStartsSerializeAcrossServers",
-        "TestStatuslineCrossReaderTrunkWatermarkAgreement",
-        "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
-      ],
       "tools/tillr-drain/": [
         "TestArchitecture"
       ],

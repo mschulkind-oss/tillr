@@ -376,14 +376,17 @@ func TestAdminRowCarriesAllColumnsAndRelations(t *testing.T) {
 	}
 	// An item's row relates to its criteria and events: relations are looked up through
 	// indexes only, so runs (no item_id index) is not probed.
-	_, body, _ = h.get("/api/v1/admin/tables/items/rows/1")
+	status, body, raw = h.get("/api/v1/admin/tables/items/rows/1")
+	if status != http.StatusOK {
+		t.Fatalf("%d: %s", status, raw)
+	}
 	rel := map[string]float64{}
 	for _, v := range body["data"].(map[string]any)["related"].([]any) {
 		r := v.(map[string]any)
 		rel[r["table"].(string)+"."+r["column"].(string)] = r["count"].(float64)
 	}
 	if rel["item_criteria.item_id"] != 2 || rel["events.object_id"] != 4 {
-		t.Fatalf("item relations: %v", rel)
+		t.Fatalf("item relations: %v: %s", rel, raw)
 	}
 }
 

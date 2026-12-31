@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,13 +15,15 @@ import (
 )
 
 func TestWatchWaitDeliversAddressedWhaleDutyThroughForegroundCursor(t *testing.T) {
-	t.Run("relay-hint", func(t *testing.T) { checkDutyThroughForegroundCursor(t) })
+	t.Run("relay-hint", func(t *testing.T) { checkDutyThroughForegroundCursor(t, "operator-session") })
 	// --no-notify means no wake hint ever arrives, so the handoff is only
 	// delivered if the foreground waiter recovers from the missed hint itself.
-	t.Run("missed-hint", func(t *testing.T) { checkDutyThroughForegroundCursor(t, "--no-notify") })
+	t.Run("missed-hint", func(t *testing.T) {
+		checkDutyThroughForegroundCursor(t, "foreground", "--owner", "foreground", "--no-notify")
+	})
 }
 
-func checkDutyThroughForegroundCursor(t *testing.T, extra ...string) {
+func checkDutyThroughForegroundCursor(t *testing.T, recipient string, extra ...string) {
 	s, rules := fixture(t, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -59,7 +62,7 @@ func checkDutyThroughForegroundCursor(t *testing.T, extra ...string) {
 	case <-time.After(hangGuard):
 		t.Fatal("wait did not become idle")
 	}
-	const handoff = `{"decision":"escalate","recipient":"foreground","completion":"a named repair owns the gap","payload":{"responsibility":"trunk-roll","oldest_subject":"tip-123","count":1}}`
+	handoff := fmt.Sprintf(`{"decision":"escalate","recipient":%q,"completion":"a named repair owns the gap","payload":{"responsibility":"trunk-roll","oldest_subject":"tip-123","count":1}}`, recipient)
 	var seq int64
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		id := "trunk-roll"

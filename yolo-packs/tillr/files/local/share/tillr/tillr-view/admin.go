@@ -852,6 +852,15 @@ func (s *server) adminRowPayload(r *store.Reader, req *http.Request) (any, *apiF
 		if !ok || text == "" || c.Name == t.RowidAlias {
 			continue
 		}
+		// An object id read in any table is also the object an event names.
+		// Probe this before generic column matches can exhaust the budget.
+		if events != nil && strings.HasSuffix(c.Name, "_id") && c.Name != "object_id" {
+			if oc := events.column("object_id"); oc != nil && oc.Indexed {
+				if f := probe(events, "object_id", text); f != nil {
+					return nil, f
+				}
+			}
+		}
 		for _, name := range schema.order {
 			u := schema.tables[name]
 			if !u.Browsable {
@@ -880,14 +889,6 @@ func (s *server) adminRowPayload(r *store.Reader, req *http.Request) (any, *apiF
 							return nil, f
 						}
 					}
-				}
-			}
-		}
-		// An object id read in any table is also the object an event names.
-		if events != nil && strings.HasSuffix(c.Name, "_id") && c.Name != "object_id" {
-			if oc := events.column("object_id"); oc != nil && oc.Indexed {
-				if f := probe(events, "object_id", text); f != nil {
-					return nil, f
 				}
 			}
 		}

@@ -2287,11 +2287,10 @@ type itemDetail struct {
 	Category         string   `json:"category,omitempty"`
 	RoadmapMilestone string   `json:"roadmap_milestone,omitempty"`
 	AllowedPaths     []string `json:"allowed_paths"`
+	AgeSeconds       *int64   `json:"age_seconds"`
 	// Place is counted in the full order, just as in the snapshot.
-	Rank       string         `json:"rank,omitempty"`
-	AgeSeconds *int64         `json:"age_seconds"`
-	Place      int            `json:"place,omitempty"`
-	Projected  itemProjection `json:"projected_state"`
+	Place     int            `json:"place,omitempty"`
+	Projected itemProjection `json:"projected_state"`
 }
 
 type criterionSupersessionView struct {
@@ -2360,7 +2359,7 @@ func (s *server) itemRead(r *store.Reader, req *http.Request) (any, *apiFailure)
 	places := itemPlaces(items)
 	out := itemData{
 		Item: itemDetail{ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, BodyRef: it.BodyRef,
-			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, Category: it.Category, RoadmapMilestone: it.RoadmapMilestone, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID], Rank: it.Rank},
+			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, Category: it.Category, RoadmapMilestone: it.RoadmapMilestone, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
 		Criteria:       []criterionView{},
 		BlockedBy:      []string{},
 		Decisions:      []dispatchView{},

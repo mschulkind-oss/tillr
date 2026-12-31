@@ -68,11 +68,11 @@ func TestStatusPrintsGreenRangeAttributionUnavailableAndOverruns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings(trunk_after TEXT, result TEXT)`); err != nil {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS landings(landing_id TEXT PRIMARY KEY, item_id TEXT, run_id TEXT, trunk_after TEXT, result TEXT, event_seq INTEGER NOT NULL DEFAULT 0)`); err != nil {
 			return err
 		}
 		for _, sha := range []string{red, tip} {
-			if _, err := tx.Exec(`INSERT INTO landings(trunk_after,result) VALUES(?,'landed')`, sha); err != nil {
+			if _, err := tx.Exec(`INSERT INTO landings(landing_id,trunk_after,result) VALUES(?,?,'landed')`, sha, sha); err != nil {
 				return err
 			}
 		}
@@ -109,9 +109,9 @@ func TestStatusPrintsGreenRangeAttributionUnavailableAndOverruns(t *testing.T) {
 	if err := json.Unmarshal(out, &env); err != nil {
 		t.Fatal(err)
 	}
-	code, waiting := runView(t, "waiting", "--history", "--json", "--store", path, "--root", root)
+	code, waiting, stderr := runViewStderr(t, "waiting", "--history", "--json", "--store", path, "--root", root)
 	if code != 0 || !strings.Contains(string(waiting), green[:12]) || !strings.Contains(string(waiting), "ago") {
-		t.Fatalf("waiting %d: %s", code, waiting)
+		t.Fatalf("waiting %d: stdout=%q stderr=%q", code, waiting, stderr)
 	}
 	heavy := env.Payload.Heavy
 	if len(heavy.Overruns) != 1 || heavy.Overruns[0].DurationMS != 125 || heavy.Overruns[0].BudgetMS != 100 {

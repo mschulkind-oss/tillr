@@ -1,3 +1,7 @@
 Hold
+PilotCord
+PilotCordHold
+PilotPressure
 Read
 ReadForItems
+ReadPilotPressure

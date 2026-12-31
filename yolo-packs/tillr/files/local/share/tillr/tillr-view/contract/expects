@@ -42,8 +42,12 @@ symbol alarms Stored
 symbol alarms Window
 symbol competition VerifyBundle
 symbol faults Hold
+symbol faults PilotCord
+symbol faults PilotCordHold
+symbol faults PilotPressure
 symbol faults Read
 symbol faults ReadForItems
+symbol faults ReadPilotPressure
 symbol heavy Green
 symbol heavy GitOutput
 symbol heavy HeavyStatus
