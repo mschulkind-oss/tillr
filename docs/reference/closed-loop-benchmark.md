@@ -63,6 +63,16 @@ fields. Do not embed raw transcripts or an owner label in a response. The
 wall-time limit is enforced per invocation; the runner must enforce attempt and
 token limits during execution, not only report them afterwards.
 
+Use `usage.status: "partial"` to report any measured token and cost floors
+from interrupted work. An omitted status remains valid in version 1. Each row
+reports `budget_status` separately from its run status: `exceeded` means the
+reported tokens are already over `max_tokens`; `within` requires a measured
+(or legacy unqualified) total at or below the limit; `indeterminate` means no
+usable total or over-limit floor was reported. An over-limit report is not
+`invalid-output` and does not by itself suppress proof or independent review.
+Set `seat_timeout: true` when a seat times out but the runner can still return
+an observation. This flag is separate from the run's `timeout`.
+
 | Phase | Input | Output |
 | --- | --- | --- |
 | `cold-fit` (runner) | `ColdFitInput`: contract and task, no arm or outcome | `{"fit":"..."}` |

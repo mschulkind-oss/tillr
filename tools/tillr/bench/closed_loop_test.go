@@ -166,6 +166,10 @@ func TestPilotPairedBenchmark(t *testing.T) {
 		t.Fatalf("missing measurements: %+v", report.Rows)
 	}
 	for i, row := range report.Rows {
+		wantBudget := []string{"indeterminate", "indeterminate", "indeterminate", "within"}[i]
+		if row.BudgetStatus != wantBudget {
+			t.Errorf("row %d: budget_status = %q, want %q", i, row.BudgetStatus, wantBudget)
+		}
 		if row.Enabled != (i%2 == 1) || row.Repetition != i/2+1 || row.BaseSHA != r.Base || (row.Quality != nil) != (i >= 2) {
 			t.Errorf("row %d: %+v", i, row)
 		}
@@ -178,6 +182,90 @@ func TestPilotPairedBenchmark(t *testing.T) {
 	}
 	if left, err := os.ReadDir(scratch); err != nil || len(left) != 0 {
 		t.Errorf("disposable roots not cleaned: %v, %v", left, err)
+	}
+}
+
+func TestClosedLoopBudgetStatus(t *testing.T) {
+	identity(t)
+	r, records := frozen(t, "run-a", nil)
+	cases := []struct {
+		name, observation, status, budget string
+	}{
+		{"measured breach", `"usage":{"status":"measured","tokens":1001,"cost_usd":0.02}`, "completed", "exceeded"},
+		{"partial breach after seat timeout", `"usage":{"status":"partial","tokens":1001,"cost_usd":0.02},"seat_timeout":true,"timeout":false`, "completed", "exceeded"},
+		{"unknown usage", `"usage":{"status":"unknown"}`, "completed", "indeterminate"},
+		{"partial floor at limit", `"usage":{"status":"partial","tokens":1000}`, "completed", "indeterminate"},
+		{"exact usage at limit", `"usage":{"status":"measured","tokens":1000}`, "completed", "within"},
+		{"reported run timeout", `"usage":{"status":"partial","tokens":1001},"timeout":true`, "timeout", "exceeded"},
+		{"invalid usage status", `"usage":{"status":"estimated","tokens":1001}`, "invalid-output", "indeterminate"},
+		{"negative usage", `"usage":{"status":"partial","tokens":-1}`, "invalid-output", "indeterminate"},
+	}
+	manifest := bench.ClosedLoopManifest{
+		Version: bench.ClosedLoopVersion, Records: records, ContractID: "design-v1", Contract: "Work within the fence.", Model: "fixture-no-model",
+		RunnerID: strings.Repeat("a", 64), ReviewerID: strings.Repeat("b", 64), Limits: bench.ClosedLoopLimits{TimeoutMS: 5000, MaxAttempts: 2, MaxTokens: 1000},
+		SampleRule: "All fixture observations, no replacements", Repetitions: len(cases) / 2, Rubric: "Scope, evidence and retained behavior",
+		Cases:       []bench.ClosedLoopCase{{ID: "run-a", Project: "fixture", BaseSHA: r.Base, InputsSHA256: strings.TrimSpace(read(t, records, "run-a", "inputs.sha256"))}},
+		Comparisons: []bench.ClosedLoopComparison{{Switch: "spikes", ControlPolicy: "spikes-off-v1", TreatmentPolicy: "spikes-on-v1"}},
+	}
+	b, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := bench.LoadClosedLoopManifest(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var i int
+	runner := func(_ context.Context, phase string, in, out any) error {
+		switch phase {
+		case "cold-fit":
+			return bench.DecodeClosedLoopJSON(strings.NewReader(`{"fit":"fixture fit"}`), out)
+		case "run":
+			run := in.(bench.ClosedLoopRunInput)
+			response := fmt.Sprintf(`{"run_id":%q,"proof":"pass",%s}`, run.RunID, cases[i].observation)
+			i++
+			return bench.DecodeClosedLoopJSON(strings.NewReader(response), out)
+		case "survey":
+			return nil
+		default:
+			return fmt.Errorf("unexpected phase %s", phase)
+		}
+	}
+	reviewer := func(_ context.Context, _ string, in, out any) error {
+		input := in.(bench.ClosedLoopReviewInput)
+		*out.(*bench.ClosedLoopQuality) = bench.ClosedLoopQuality{ReviewID: input.ReviewID, Scope: "within fence", Evidence: input.Proof, RetainedBehavior: "unchanged"}
+		return nil
+	}
+	report, err := plan.RunClosedLoop(t.Context(), t.TempDir(), storeBin(t), runner, reviewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Rows) != len(cases) {
+		t.Fatalf("got %d rows, want %d", len(report.Rows), len(cases))
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := report.Rows[i]
+			if row.Status != tc.status || row.BudgetStatus != tc.budget {
+				t.Fatalf("status = %q, budget_status = %q; want %q, %q", row.Status, row.BudgetStatus, tc.status, tc.budget)
+			}
+			if tc.status == "completed" && (row.Observation.InvalidOutput || row.Observation.Proof != "pass" || row.Quality == nil || row.Quality.Evidence != "pass") {
+				t.Fatalf("lost proof or independent review: %+v", row)
+			}
+		})
+	}
+	partial, err := json.Marshal(report.Rows[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"budget_status":"exceeded"`, `"tokens":1001`, `"cost_usd":0.02`, `"status":"partial"`, `"seat_timeout":true`, `"timeout":false`, `"proof":"pass"`} {
+		if !bytes.Contains(partial, []byte(field)) {
+			t.Errorf("partial row missing %s: %s", field, partial)
+		}
 	}
 }
 

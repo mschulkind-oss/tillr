@@ -364,6 +364,7 @@ type ClosedLoopObservation struct {
 	Proof         string                  `json:"proof"` // pass, fail, or missing
 	InvalidOutput bool                    `json:"invalid_output"`
 	Timeout       bool                    `json:"timeout"`
+	SeatTimeout   bool                    `json:"seat_timeout,omitempty"`
 	Candidates    []ConsultationCandidate `json:"candidates"`
 	Children      []CheckpointChild       `json:"children,omitempty"`
 }
@@ -388,18 +389,19 @@ type ClosedLoopQuality struct {
 type ClosedLoopCall func(context.Context, string, any, any) error
 
 type ClosedLoopRow struct {
-	RunID       string                `json:"run_id"`
-	Case        string                `json:"case"`
-	Project     string                `json:"project"`
-	BaseSHA     string                `json:"base_sha"`
-	Switch      string                `json:"switch"`
-	Enabled     bool                  `json:"enabled"`
-	Policy      string                `json:"policy"`
-	Repetition  int                   `json:"repetition"`
-	ElapsedMS   int64                 `json:"elapsed_ms"`
-	Status      string                `json:"status"`
-	Observation ClosedLoopObservation `json:"observation"`
-	Quality     *ClosedLoopQuality    `json:"quality"`
+	RunID        string                `json:"run_id"`
+	Case         string                `json:"case"`
+	Project      string                `json:"project"`
+	BaseSHA      string                `json:"base_sha"`
+	Switch       string                `json:"switch"`
+	Enabled      bool                  `json:"enabled"`
+	Policy       string                `json:"policy"`
+	Repetition   int                   `json:"repetition"`
+	ElapsedMS    int64                 `json:"elapsed_ms"`
+	Status       string                `json:"status"`
+	BudgetStatus string                `json:"budget_status"`
+	Observation  ClosedLoopObservation `json:"observation"`
+	Quality      *ClosedLoopQuality    `json:"quality"`
 }
 
 type ClosedLoopPrediction struct {
@@ -492,7 +494,7 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 					}
 					id := fmt.Sprintf("run-%d", len(report.Rows)+1)
 					row := ClosedLoopRow{RunID: id, Case: c.ID, Project: c.Project, BaseSHA: c.BaseSHA, Switch: cmp.Switch, Enabled: enabled, Policy: policy, Repetition: rep,
-						Status: "staging-failed", Observation: ClosedLoopObservation{RunID: id, Proof: "missing"}}
+						Status: "staging-failed", BudgetStatus: "indeterminate", Observation: ClosedLoopObservation{RunID: id, Proof: "missing"}}
 					start := time.Now()
 					stageCtx, cancel := context.WithTimeout(ctx, timeout)
 					root, err := StageReplayRoot(stageCtx, c.inputsDir, filepath.Join(tmp, "roots"), id, storeBin)
@@ -521,6 +523,7 @@ func (p *ClosedLoopPlan) RunClosedLoop(ctx context.Context, scratch, storeBin st
 						row.Status = "runner-failed"
 					default:
 						row.Observation = observation
+						row.BudgetStatus = observation.tokenBudgetStatus(m.Limits.MaxTokens)
 						row.Status = "completed"
 						if observation.InvalidOutput {
 							row.Status = "invalid-output"
@@ -598,7 +601,12 @@ func (o ClosedLoopObservation) validFor(r ClosedLoopRow, limits ClosedLoopLimits
 	if o.RunID != r.RunID || o.Proof != "pass" && o.Proof != "fail" && o.Proof != "missing" {
 		return false
 	}
-	if o.Attempts != nil && (*o.Attempts < 0 || *o.Attempts > limits.MaxAttempts) || o.Usage.Tokens != nil && (*o.Usage.Tokens < 0 || *o.Usage.Tokens > limits.MaxTokens) || o.Usage.CostUSD != nil && (*o.Usage.CostUSD < 0 || math.IsNaN(*o.Usage.CostUSD) || math.IsInf(*o.Usage.CostUSD, 0)) {
+	switch o.Usage.Status {
+	case "", "measured", "unknown", "partial":
+	default:
+		return false
+	}
+	if o.Attempts != nil && (*o.Attempts < 0 || *o.Attempts > limits.MaxAttempts) || o.Usage.Tokens != nil && *o.Usage.Tokens < 0 || o.Usage.CostUSD != nil && (*o.Usage.CostUSD < 0 || math.IsNaN(*o.Usage.CostUSD) || math.IsInf(*o.Usage.CostUSD, 0)) {
 		return false
 	}
 	if o.ChangedPlanMS != nil && (*o.ChangedPlanMS < 0 || *o.ChangedPlanMS > limits.TimeoutMS) {
@@ -623,6 +631,20 @@ func (o ClosedLoopObservation) validFor(r ClosedLoopRow, limits ClosedLoopLimits
 		seen[c.ID] = true
 	}
 	return true
+}
+
+func (o ClosedLoopObservation) tokenBudgetStatus(maxTokens int64) string {
+	switch {
+	case o.Usage.Tokens == nil:
+		return "indeterminate"
+	case *o.Usage.Tokens > maxTokens:
+		return "exceeded"
+	case o.Usage.Status == "" || o.Usage.Status == "measured":
+		return "within"
+	default:
+		// A floor can prove a breach, but cannot prove the total stayed within budget.
+		return "indeterminate"
+	}
 }
 
 func callClosedLoop(ctx context.Context, timeout time.Duration, call ClosedLoopCall, phase string, in, out any) error {
