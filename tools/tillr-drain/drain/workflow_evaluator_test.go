@@ -1131,3 +1131,126 @@ func (s *pilotSpikeSteps) Run(ctx context.Context, req run.Request) (run.Record,
 	err = db.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	return rec, report, err
 }
+
+type audibleDeliverSteps struct {
+	*judgeRouteSteps
+	root string
+}
+
+func (s audibleDeliverSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if req.Backend == "command" {
+		rec := run.Record{
+			RunID:      req.RunID,
+			ItemID:     req.ItemID,
+			LaneID:     req.LaneID,
+			Backend:    "command",
+			State:      run.StateExited,
+			ExitCode:   countPtr(0),
+			StartedAt:  "2026-11-15T00:00:00Z",
+			FinishedAt: "2026-11-15T00:00:00Z",
+		}
+		fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		return rec, "pass\n", nil
+	}
+	if req.NodeID == "1_implement_and_render" {
+		target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/result.txt"), "phase-5a-candidate\n")
+		runGit(s.t, target, "add", "tools/item-a/result.txt")
+		runGit(s.t, target, "commit", "-qm", "implement and render")
+	}
+	if req.NodeID == "3_audio_judge" {
+		evalReq := req
+		evalReq.Node = "judge"
+		rec, log, err := s.judgeRouteSteps.Run(ctx, evalReq)
+		if err == nil {
+			outDir := nodeOutputsDir(s.root, req.RunID)
+			if mkErr := os.MkdirAll(outDir, 0o755); mkErr != nil {
+				return rec, log, mkErr
+			}
+			if wErr := os.WriteFile(filepath.Join(outDir, "audio_verdict"), []byte(`{"ok":true}`), 0o644); wErr != nil {
+				return rec, log, wErr
+			}
+			fixtureWrite(s.t, s.f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS read_only_runs (run_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, item_id TEXT NOT NULL, lane_id TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0)`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT OR IGNORE INTO read_only_runs(run_id, group_id, item_id, lane_id, settled) VALUES(?,?,?,?,1)`, req.RunID, req.RunID, req.ItemID, req.LaneID)
+				return err
+			})
+		}
+		return rec, log, err
+	}
+	return s.judgeRouteSteps.Run(ctx, req)
+}
+
+func TestTerminalReadOnlyCommandNodeIgnoresPriorAttemptPreservedWork(t *testing.T) {
+	f, l, s := judgeRouteFixture(t, "pass")
+	l.cfg.Steps = audibleDeliverSteps{judgeRouteSteps: s, root: f.root}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), `{"audible-preflight":{"argv":["true"]},"audible-gate-deliver":{"argv":["true"]}}`)
+	wf := `{"name":"audible-deliver","version":1,"stages":[{"id":"1_implement_and_render","kind":"agent","seat":"build","access":"write"},{"id":"2_objective_preflight","kind":"command","command_ref":"audible-preflight","access":"read_only"},{"id":"3_audio_judge","kind":"agent","seat":"review","access":"read_only","judge_classes":["verification-only"],"outputs":{"audio_verdict":"json"}},{"id":"4_mechanical_gate","kind":"command","command_ref":"audible-gate-deliver","access":"read_only","inputs":{"audio_verdict":"json"}}],"edges":[{"from_node":"1_implement_and_render","to_node":"2_objective_preflight"},{"from_node":"2_objective_preflight","to_node":"3_audio_judge"},{"from_node":"3_audio_judge","from_output":"audio_verdict","to_node":"4_mechanical_gate","to_input":"audio_verdict"}],"exit":{"requires_nodes":["1_implement_and_render","2_objective_preflight","3_audio_judge","4_mechanical_gate"],"evaluator_slot":"3_audio_judge"}}`
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/audible-deliver@v1.json"), wf)
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools/item-a/result.txt"), "base\n")
+	runGit(t, f.root, "add", "config/tillr", "tools/item-a/result.txt")
+	runGit(t, f.root, "commit", "-qm", "audible-deliver workflow")
+
+	// Seed a conflicting preserved commit from an earlier attempt (e.g. a1-n1) so
+	// preservedWorkForDecision across 3_audio_judge would dig it up if applyPreserved
+	// runs on 4_mechanical_gate.
+	priorWT := filepath.Join(t.TempDir(), "prior-wt")
+	runGit(t, f.root, "worktree", "add", "--detach", priorWT, "HEAD")
+	writeForkFile(t, filepath.Join(priorWT, "tools/item-a/result.txt"), "prior-attempt-conflicting-edit\n")
+	runGit(t, priorWT, "add", "tools/item-a/result.txt")
+	runGit(t, priorWT, "commit", "-qm", "prior attempt work")
+	priorHead := runGit(t, priorWT, "rev-parse", "HEAD")
+	priorRef := preservedPrefix + "run-item-a-prior-n1"
+	runGit(t, f.root, "update-ref", priorRef, priorHead)
+	runGit(t, f.root, "worktree", "remove", "--force", priorWT)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET workflow='audible-deliver@v1' WHERE item_id='item-a'`); err != nil {
+			return err
+		}
+		return appendEffect(tx, workPreservedKind, "run-item-a-prior-n1", PreservedWork{
+			ItemID:     "item-a",
+			RunID:      "run-item-a-prior-n1",
+			LaneID:     "lane-1",
+			Ref:        priorRef,
+			Repository: f.root,
+			Reason:     "blocked",
+			Summary:    "1 files, +1 -1 lines",
+		}, l.cfg.Now())
+	})
+
+	result := &LoopResult{}
+	for i := 0; i < 12; i++ {
+		graphPass(t, l, result)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if state != StateLanded {
+			t.Fatalf("item-a state = %q, want %q (detail=%q)", state, StateLanded, result.Detail)
+		}
+		var clearedCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='item-a'`, laneCopyClearedKind).Scan(&clearedCount); err != nil {
+			return err
+		}
+		if clearedCount != 0 {
+			t.Fatalf("unexpected drain.lane-copy-cleared count = %d", clearedCount)
+		}
+		var noOpCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.step')=?`, RefusalKind, RefusalNoOp).Scan(&noOpCount); err != nil {
+			return err
+		}
+		if noOpCount != 0 {
+			t.Fatalf("unexpected RefusalNoOp count = %d", noOpCount)
+		}
+		return nil
+	})
+}

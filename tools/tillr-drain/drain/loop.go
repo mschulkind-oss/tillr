@@ -3724,7 +3724,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 			continue
 		}
-		applyPreserved := retryDonor != nil || spec.Continue || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil
+		readOnlyOrCommandNode := spec.Node != nil && (spec.Node.Access == "read_only" || spec.Node.Access == "read-only" || spec.Node.Kind == "command")
+		normalWorkflowAdvance := decision.Reason == "workflow-next-node" && !decision.WorkflowRestart
+		applyPreserved := !readOnlyOrCommandNode && (retryDonor != nil || (spec.Continue && !normalWorkflowAdvance) || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil)
 		if !boundRetry && !l.nonLanding && applyPreserved && (retryDonor != nil || (!freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
 			(spec.KeptHeadSHA == "" || spec.KeptHeadSHA == spec.BaseSHA))) {
 			prevRun := spec.PreviousRunID
