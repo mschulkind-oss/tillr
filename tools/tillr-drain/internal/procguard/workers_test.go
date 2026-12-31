@@ -460,3 +460,85 @@ func TestWorkersStagingIsNoRecordedPIDNotOpenStage(t *testing.T) {
 		t.Errorf("pre-spawn run without open stage = %+v, want unspawned (staging)", w)
 	}
 }
+
+func TestWorkersClearsReleasedExaminationOwner(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	loopDir := filepath.Join(dir, "loop")
+	ctx := context.Background()
+
+	s, err := store.InitFixture(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	here, err := CurrentLoopOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, _, _ := strings.Cut(here.Domain, ":")
+	otherNS := *here
+	otherNS.Domain = boot + ":pid:[999999999]"
+	otherNS.PID = 4242
+
+	liveStream := filepath.Join(loopDir, "run-released", "run.stderr")
+	if err := os.MkdirAll(filepath.Dir(liveStream), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(liveStream, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	_ = event.Register(ExaminationClaimedKind, drainmodel.Utility)
+	_ = event.Register(ExaminationReleasedKind, drainmodel.Utility)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		seedWorkerStart(t, tx, "lane-1", "item-released", "run-released", &otherNS)
+		ownerRaw, err := json.Marshal(&otherNS)
+		if err != nil {
+			return err
+		}
+		runID := "run-released"
+		if _, err := tx.Append(event.Event{
+			Kind:       ExaminationClaimedKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    ownerRaw,
+			At:         time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       ExaminationReleasedKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    []byte(`{}`),
+			At:         time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	var got []Worker
+	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
+		var rerr error
+		got, rerr = Workers(r, storePath, loopDir)
+		return rerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Alive {
+		t.Fatalf("Workers after ExaminationReleasedKind = %+v, want Alive=false", got)
+	}
+}

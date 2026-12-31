@@ -647,7 +647,7 @@ func (l *Loop) resolvePreflightElsewhere(ctx context.Context, itemID, runID, bas
 		if err != nil {
 			return err
 		}
-		return endItemUnfinishedRunsInTx(ctx, tx, itemID, runID, l.cfg.Now().UTC())
+		return endItemUnfinishedRunsInTx(ctx, tx, itemID, "", l.cfg.Now().UTC())
 	})
 }
 

@@ -92,6 +92,15 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 		return err
 	}
 	if retired {
+		for _, node := range parallelNodes(d) {
+			id := node.RunRequest.RunID
+			if _, err := tx.Exec(`DELETE FROM node_runs WHERE run_id=? AND outcome='running' AND NOT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM seat_dispatches WHERE run_id=? AND NOT EXISTS(SELECT 1 FROM runs WHERE run_id=?)`, id, id); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	restored, err := restorePendingBeforeClaim(tx, d, claimSeq, at)

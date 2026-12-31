@@ -163,6 +163,7 @@ func readWorkerPending(r *store.Reader) (map[string]*workerPendingState, map[str
 		GraphChangedKind,
 		ExaminationClaimedKind,
 		ExaminationOwnerKind,
+		ExaminationReleasedKind,
 		ExaminationDoneKind,
 		run.ResumeKind,
 	)
@@ -210,6 +211,11 @@ func readWorkerPending(r *store.Reader) (map[string]*workerPendingState, map[str
 				if err := json.Unmarshal(e.Payload, &st.examiner); err != nil {
 					return nil, nil, err
 				}
+			}
+		case ExaminationReleasedKind:
+			if st := byRun[*e.ObjectID]; st != nil {
+				st.owner = nil
+				st.examiner = nil
 			}
 		case ExaminationDoneKind:
 			if st := byRun[*e.ObjectID]; st != nil {
