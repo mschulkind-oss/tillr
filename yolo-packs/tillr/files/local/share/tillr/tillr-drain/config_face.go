@@ -218,6 +218,10 @@ func collectConfigSettings(ctx context.Context, root, storePath string) ([]confi
 	effectiveOrdinary := asInt(last.Value)
 	last.Status = laneStatus(ctx, storePath, live, effectiveOrdinary, false)
 
+	minLanesSetting := configSetting{Key: runtimeconfig.MinLanes, Value: 1, Source: sourceBuiltinDefault}
+	add(minLanesSetting)
+	out[len(out)-1].Status = settledStatus(live)
+
 	expressCount, expressSet, expressSource, expressDetail, err := resolveExpressLaneOption(cfg)
 	if err != nil {
 		return nil, err

@@ -1200,6 +1200,25 @@ func (c PreservedConflict) Brief() string {
 	return b.String()
 }
 
+// CleanUntrackedNoBackup removes an untracked 0-byte `.nobackup` marker file
+// inside a git worktree so legacy worktrees created before the worktree guard
+// do not trip `lane-holds-uncommitted-work (?? .nobackup)`. Tracked or
+// non-empty `.nobackup` files are never removed.
+func CleanUntrackedNoBackup(ctx context.Context, gitFn func(context.Context, string, ...string) (string, error), worktree string) {
+	if gitFn == nil || worktree == "" {
+		return
+	}
+	nb := filepath.Join(worktree, ".nobackup")
+	info, err := os.Lstat(nb)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		return
+	}
+	if _, err := gitFn(ctx, worktree, "--no-optional-locks", "ls-files", "--error-unmatch", "--", ".nobackup"); err == nil {
+		return
+	}
+	_ = os.Remove(nb)
+}
+
 func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p preserved.PreservedWork) (*PreservedConflict, error) {
 	if p.Ref == "" {
 		return nil, nil
@@ -1207,6 +1226,7 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 	if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.Ref); err != nil {
 		return nil, &PreserveHoldError{Reason: drainmodel.ReasonPreservedWorkMissing, Err: fmt.Errorf("preserved work ref %s is missing in %s: %w", p.Ref, target, err)}
 	}
+	CleanUntrackedNoBackup(ctx, h.git, target)
 	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
 		return nil, err

@@ -1804,6 +1804,7 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	// Any existing worktree is checked, whatever its head: reuse and clearing both delete
 	// untracked and modified files, so uncovered ones are refused before either runs.
 	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
+		lanepool.CleanUntrackedNoBackup(ctx, s.git, worktree)
 		status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 		if err != nil {
 			return err
